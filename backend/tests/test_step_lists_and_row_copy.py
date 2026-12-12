@@ -159,3 +159,26 @@ def test_declare_steps_keeps_a_row_copy_that_was_made_ahead_of_it() -> None:
     assert typed_register._TYPED_OP_SNAPSHOT is made_ahead
     assert governed_subops_for(_BUILT_IN)
     assert governed_subops_for(_OWN) == ()
+
+
+def test_own_step_lists_around_declare_steps_put_the_lists_of_before_back() -> None:
+    """A test fixture gives the test its own step lists, and the test declares one step.
+
+    The monkeypatch of the test is put back after the fixture ends, as in
+    pytest. The lists of before are in the register again, and the copy of
+    the stored rows of before is kept. So a later run of the registrars that
+    only copies the rows finds the built-in lists.
+    """
+    before = _a_row_copy("made.before")
+    typed_register._TYPED_OP_SNAPSHOT = before
+    register_governed_subops(
+        composite_op_id=_BUILT_IN, connector_id="x-1.0", sub_op_ids=("GET:/b",)
+    )
+    built_in_lists = governed_subops_for(_BUILT_IN)
+
+    with pytest.MonkeyPatch.context() as one_test, own_step_lists():
+        declare_steps(one_test, _OWN, "x-1.0", ("POST:/a",))
+
+    assert governed_subops_for(_BUILT_IN) == built_in_lists
+    assert governed_subops_for(_OWN) == ()
+    assert typed_register._TYPED_OP_SNAPSHOT is before
