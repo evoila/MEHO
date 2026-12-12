@@ -653,10 +653,13 @@ async def approved_run_refusal(
     # Before an approved multi-step operation starts, whoever approved it, its
     # step lists are checked again: a step the tenant may not use now refuses
     # the whole run, so no step of it runs.
-    from meho_backplane.operations._validate import unavailable_step
+    from meho_backplane.operations._audit import policy_rule_var
+    from meho_backplane.operations._validate import refused_before_model_rule, unavailable_step
 
     unavailable = await unavailable_step(operator.tenant_id, descriptor)
     if unavailable is not None:
+        # The denial's audit row names the rule, as the gate's own refusal does.
+        policy_rule_var.set(refused_before_model_rule(STEP_NOT_AVAILABLE))
         return _refusal(run, unavailable, new_approval=False, code=STEP_NOT_AVAILABLE)
     rights = await _asker_rights_refusal(
         run,

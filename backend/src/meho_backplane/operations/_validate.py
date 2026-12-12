@@ -728,19 +728,22 @@ REFUSALS_BEFORE_MODEL: Final[dict[str, str]] = {
 }
 
 
+def refused_before_model_rule(rule_id: str) -> RuleStamp:
+    """The rule ``gate:<rule_id>`` of a refusal before the policy model, for the audit row."""
+    return RuleStamp(
+        source="gate",
+        rule_id=rule_id,
+        text=REFUSALS_BEFORE_MODEL[rule_id],
+        decided=True,
+        verdict="deny",
+    )
+
+
 def _refused_before_model(rule_id: str, reason: str) -> CallDecision:
     """Refuse a call before the policy model, and keep the rule ``gate:<rule_id>`` for the row."""
     from meho_backplane.operations.decide_call import CallDecision
 
-    keep_rule(
-        RuleStamp(
-            source="gate",
-            rule_id=rule_id,
-            text=REFUSALS_BEFORE_MODEL[rule_id],
-            decided=True,
-            verdict="deny",
-        )
-    )
+    keep_rule(refused_before_model_rule(rule_id))
     return CallDecision(PermissionVerdict.DENY, reason, f"gate:{rule_id}", None)
 
 
@@ -875,7 +878,7 @@ async def unavailable_step(tenant_id: Any, descriptor: EndpointDescriptor) -> st
         return None
     called = connector_key(descriptor.product, descriptor.version, descriptor.impl_id)
     found = await _first_unavailable_step(
-        tenant_id, descriptor.op_id, (called,), {descriptor.op_id}
+        tenant_id, descriptor.op_id, (called,), (descriptor.op_id,), set()
     )
     if found is None:
         return None
@@ -887,7 +890,11 @@ async def unavailable_step(tenant_id: Any, descriptor: EndpointDescriptor) -> st
 
 
 async def _first_unavailable_step(
-    tenant_id: Any, op_id: str, connectors: tuple[str, ...], seen: set[str]
+    tenant_id: Any,
+    op_id: str,
+    connectors: tuple[str, ...],
+    path: tuple[str, ...],
+    checked: set[tuple[str, tuple[str, ...]]],
 ) -> tuple[str, str] | None:
     """The first step on the step lists of *op_id* that the tenant may not use, with why.
 
@@ -895,8 +902,11 @@ async def _first_unavailable_step(
     connector in *connectors* (the connector of the call, and of the lists
     above), because a list declared under one version of a product also
     counts for a call on another version. A step that is itself a
-    multi-step operation with step lists is walked the same way; *seen*
-    holds the operations on the way, so a list that leads back ends.
+    multi-step operation with step lists is walked the same way. *path*
+    holds the operations on the way to this one, so a list that leads back
+    ends. *checked* holds each nested operation with the connectors it was
+    walked on, so an operation that several lists share is walked once for
+    each set of connectors, and again for another set.
     """
     from meho_backplane.operations.call_level import step_not_available
     from meho_backplane.operations.governed_subops import governed_subops_for
@@ -909,10 +919,10 @@ async def _first_unavailable_step(
                 why = await step_not_available(tenant_id, step_gate_row(connector_id, step))
                 if why is not None:
                     return step, why
-            if step in seen or not governed_subops_for(step):
+            if step in path or (step, on) in checked or not governed_subops_for(step):
                 continue
-            seen.add(step)
-            found = await _first_unavailable_step(tenant_id, step, on, seen)
+            checked.add((step, on))
+            found = await _first_unavailable_step(tenant_id, step, on, (*path, step), checked)
             if found is not None:
                 return found
     return None

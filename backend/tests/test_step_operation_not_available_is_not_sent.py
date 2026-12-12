@@ -244,8 +244,8 @@ async def stored() -> None:
     await _store_multi(_NO_ROW_MULTI, blank, "safe", "read", _NO_ROW_STEP)
 
 
-def _turn(op_id: str, *, enabled: bool) -> None:
-    """The tenant's Admin turns *op_id* on or off on the REST route of the tenant settings."""
+def _turn(op_id: str, *, enabled: bool, connector_id: str = _CONNECTOR) -> None:
+    """The tenant's Admin turns *op_id* of *connector_id* on or off on the REST route."""
     signed = mint_token(
         _KEY,
         sub="admin-person",
@@ -257,7 +257,7 @@ def _turn(op_id: str, *, enabled: bool) -> None:
     with respx.mock(assert_all_called=False) as router:
         _mock_jwks(router, public_jwks(_KEY))
         response = TestClient(main_app).put(
-            f"/api/v1/connectors/{_CONNECTOR}/tenant-settings/operations/{op_id}",
+            f"/api/v1/connectors/{connector_id}/tenant-settings/operations/{op_id}",
             json={"enabled": enabled},
             headers={"Authorization": f"Bearer {signed}"},
         )

@@ -23,10 +23,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor, Tenant
+from meho_backplane.db.models import AuditLog, EndpointDescriptor, Tenant
 from meho_backplane.operations import (
     DispatchChild,
     dispatch,
@@ -218,9 +219,9 @@ async def test_a_turned_off_step_of_a_nested_list_refuses_the_whole_call() -> No
 
 @pytest.mark.usefixtures("stored")
 async def test_step_lists_that_lead_back_end() -> None:
-    """Two multi-step operations list each other; the walk ends and the call is checked."""
+    """Two multi-step operations list each other; the link back comes first, and the walk ends."""
     await _store_typed(_INNER_STEP, "safe", "read")
-    await _multi(_INNER_MULTI, inner, (_INNER_STEP, _OUTER_MULTI))
+    await _multi(_INNER_MULTI, inner, (_OUTER_MULTI, _INNER_STEP))
     await _multi(_OUTER_MULTI, outer, (_READ_STEP, _INNER_MULTI))
     _turn(_INNER_STEP, enabled=False)
 
@@ -228,6 +229,65 @@ async def test_step_lists_that_lead_back_end() -> None:
 
     assert _refusal(_OUTER_MULTI, _INNER_STEP, TURNED_OFF) in str(result.error), result
     assert _SENT == []
+
+
+# One nested operation, listed on two versions ----------------------------------
+
+_DEEP = "offstep.thing.deep"
+_NEST = "offstep.multi.nest"
+_TOP = "offstep.multi.top"
+
+
+async def nest(
+    operator: Any, target: Any, params: dict[str, Any], dispatch_child: DispatchChild
+) -> Any:
+    """Send the deep step."""
+    del dispatch_child
+    return await _send_step(operator, target, _DEEP, "safe")
+
+
+async def top(
+    operator: Any, target: Any, params: dict[str, Any], dispatch_child: DispatchChild
+) -> Any:
+    """Call the nested multi-step operation."""
+    return await dispatch_child(connector_id=_CONNECTOR, op_id=_NEST, params={})
+
+
+@pytest.mark.parametrize("first", [_CONNECTOR, _NEW_VERSION], ids=["old_first", "new_first"])
+@pytest.mark.usefixtures("stored")
+async def test_a_nested_step_off_on_one_version_refuses_the_call(first: str) -> None:
+    """The parent lists the nested operation under both versions; its step is off only on one."""
+    register_connector_v2(
+        product="offstep", version="2.x", impl_id="offstep", cls=_OffStepConnector
+    )
+    for version in ("1.x", "2.x"):
+        await register_typed_operation(
+            product="offstep",
+            version=version,
+            impl_id="offstep",
+            op_id=_DEEP,
+            handler=_direct,
+            summary="Made-up operation.",
+            description="Made-up operation.",
+            parameter_schema={"type": "object"},
+            safety_level="safe",
+            requires_approval=False,
+            when_to_use=None,
+            embedding_service=_embedding(),
+            **_facts("read"),
+        )
+        await _multi(_NEST, nest, (_DEEP,), version=version)
+    second = _NEW_VERSION if first == _CONNECTOR else _CONNECTOR
+    await _multi(_TOP, top, (_NEST,), list_on=first)
+    register_governed_subops(composite_op_id=_TOP, connector_id=second, sub_op_ids=(_NEST,))
+    _turn(_DEEP, enabled=False, connector_id=_NEW_VERSION)
+
+    result = await _call(_TOP)
+
+    assert result.status == "denied", result
+    assert _refusal(_TOP, _DEEP, TURNED_OFF) in str(result.error)
+    assert _SENT == []
+    assert await _approval_requests() == 0
 
 
 # One list for two versions ----------------------------------------------------
@@ -310,6 +370,16 @@ async def test_a_step_turned_off_while_the_call_waits_stops_the_approved_run() -
     assert resumed.status == "denied", resumed
     assert _refusal(_TWO_CHANGES, _SECOND, TURNED_OFF) in str(resumed.error)
     assert _SENT == [], "neither step runs"
+    async with get_sessionmaker()() as session:
+        rows = (
+            (await session.execute(select(AuditLog).where(AuditLog.path == _TWO_CHANGES)))
+            .scalars()
+            .all()
+        )
+    denied = [row for row in rows if row.policy_rule is not None]
+    assert [row.policy_rule for row in denied] == ["gate:step_not_available"], [
+        (row.policy_rule, row.payload) for row in rows
+    ]
 
 
 @pytest.mark.usefixtures("stored")
