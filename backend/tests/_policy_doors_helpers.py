@@ -62,6 +62,7 @@ from meho_backplane.ui.auth.flow import clear_discovery_cache, reset_verifier_st
 from meho_backplane.ui.auth.session_store import create_session, reset_fernet_cache_for_testing
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
 from meho_backplane.ui.templating import reset_templating_for_testing
+from tests._agent_grants import give_read_everything
 from tests._hard_to_undo_helpers import TENANT, finish, start
 from tests._oidc_jwt_helpers import make_rsa_keypair, mint_token, public_jwks
 from tests._oidc_jwt_helpers import mock_discovery_and_jwks as mock_jwks
@@ -197,11 +198,22 @@ def doors_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     _reset()
 
 
+#: The agent of a hosted agent run in the door tests.
+HOSTED_AGENT: Final[str] = "agent:cell-helper"
+
+
 def seed_tenant() -> None:
+    """The tenant of the cells, and a grant for its two agents.
+
+    An agent with no matching grant is refused. With the "read everything"
+    grant the level decides: ``safe`` runs, every other level waits.
+    """
+
     async def _do() -> None:
         async with get_sessionmaker()() as session, session.begin():
             if await session.get(Tenant, TENANT) is None:
                 session.add(Tenant(id=TENANT, slug="cells", name="Tenant cells"))
+        await give_read_everything(TENANT, _AGENT, HOSTED_AGENT)
 
     asyncio.run(_do())
 

@@ -664,6 +664,7 @@ def test_create_persists_and_redirects() -> None:
                 "system_prompt": "You are a new agent.",
                 "turn_budget": "10",
                 "enabled": "true",
+                "starting_grants": "none",
             },
             headers=_csrf_headers(csrf),
         )
@@ -699,6 +700,7 @@ def test_create_duplicate_name_renders_inline() -> None:
                 "model_tier": "standard",
                 "system_prompt": "Another agent named dup.",
                 "turn_budget": "10",
+                "starting_grants": "none",
             },
             headers=_csrf_headers(csrf),
         )

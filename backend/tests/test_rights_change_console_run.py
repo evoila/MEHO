@@ -54,6 +54,7 @@ from meho_backplane.operations.rights_change_console import params_write_credent
 from meho_backplane.policy.shadow import asked_of
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 
 _CONNECTOR_ID = "keycloak-admin-26.x"
 _TARGET_NAME = "keycloak-console-rights"
@@ -137,6 +138,12 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
     reset_dispatcher_caches()
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_required_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, "console-rights-admin", "agent:helper")
 
 
 @pytest.fixture

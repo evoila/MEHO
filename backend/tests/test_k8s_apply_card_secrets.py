@@ -40,6 +40,7 @@ from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
 )
+from tests._agent_grants import give_read_everything
 from tests._target_hash_helpers import record_target_hash
 from tests.conftest import MehoLogs
 from tests.test_k8s_apply_card_through_dispatch import (
@@ -94,15 +95,20 @@ def _audit_text() -> str:
 
 
 def _agent_preview(manifest: str) -> dict[str, Any]:
-    return asyncio.run(
-        preview_dispatch(
-            operator=_agent(),
+    """The preview an agent gets. The agent has a grant, so the manifest check answers."""
+    agent = _agent()
+
+    async def _do() -> dict[str, Any]:
+        await give_read_everything(agent.tenant_id, agent.sub)
+        return await preview_dispatch(
+            operator=agent,
             connector_id=_CONNECTOR_ID,
             op_id="k8s.apply",
             target=_Target(),
             params={"manifest": manifest},
         )
-    )
+
+    return asyncio.run(_do())
 
 
 def _approve_and_run(monkeypatch: pytest.MonkeyPatch, row: ApprovalRequest) -> Any:

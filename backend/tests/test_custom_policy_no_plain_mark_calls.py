@@ -55,6 +55,7 @@ from meho_backplane.operations.caller_address import CALLER_ADDRESS_MARKER
 from meho_backplane.policy import fixed_rules
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 from tests._grant_rows import seed_grant_row
 from tests._hard_to_undo_helpers import (
     RUNS,
@@ -76,7 +77,6 @@ _OP = "plainmark.widget.tune"
 @pytest.fixture(autouse=True)
 def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     start(monkeypatch)
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "off")
     # The marks a test declares are dropped after it.
     monkeypatch.setattr(op_classes, "_PER_CALL_APPROVAL", set(op_classes._PER_CALL_APPROVAL))
     monkeypatch.setattr(op_classes, "_WAIT_WHEN_SET", dict(op_classes._WAIT_WHEN_SET))
@@ -269,6 +269,8 @@ async def test_each_caller_waits_and_the_request_shows_the_level(
 ) -> None:
     await _register()
     await seed_target(_TARGET, _PRODUCT, _VERSION)
+    # An agent needs a grant. With it, its call waits like the others.
+    await give_read_everything(TENANT, "agent-plain", "agent:plain-mark-helper")
 
     # The card holds the level in force: the floor of the open row lifts it to dangerous.
     await _waits_at_level(await _call_as(caller, client), "dangerous")

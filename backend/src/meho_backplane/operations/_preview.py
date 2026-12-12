@@ -744,7 +744,7 @@ def stored_requester_record(effect: Mapping[str, Any] | None) -> Any:
     """The requester record of a card, as stored; ``None`` when it has none.
 
     The internal record first, then the ``permission_preflight["requester"]``
-    record that a card shows when ``AGENT_GRANT_REQUIRED`` is not ``off``.
+    record that a card shows.
     The caller checks the shape.
     """
     if not effect:

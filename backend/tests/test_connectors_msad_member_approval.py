@@ -53,6 +53,7 @@ from meho_backplane.operations.service_grants import (
     ServicePrincipalGrantService,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 _CONNECTOR_ID = "msad-ssh-2022.x"
 _MEMBER_OPS = ("msad.group.add-member", "msad.group.remove-member")
@@ -166,6 +167,8 @@ async def test_web_console_member_write_waits_for_approval(op_id: str) -> None:
 async def test_token_and_agent_member_write_waits_for_approval(
     op_id: str, operator: Operator
 ) -> None:
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(operator.tenant_id, operator.sub)
     result, run_mock = await _run(op_id, dict(_MEMBER_PARAMS), operator)
 
     assert result.status == "awaiting_approval", result.error

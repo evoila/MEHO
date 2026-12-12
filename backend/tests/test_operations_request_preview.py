@@ -1586,11 +1586,14 @@ async def test_preview_dangerous_op_with_approval_waits_for_a_person(
 @pytest.mark.parametrize(
     ("safety_level", "grant_verdict", "expected_verdict", "expected_status"),
     [
-        pytest.param("caution", None, "needs-approval", "awaiting_approval", id="caution-default"),
         pytest.param(
-            "dangerous", None, "needs-approval", "awaiting_approval", id="dangerous-default"
+            "caution", "auto-execute", "needs-approval", "awaiting_approval", id="caution-grant"
         ),
-        pytest.param("safe", None, "auto-execute", "ok", id="safe-default"),
+        pytest.param(
+            "dangerous", "auto-execute", "needs-approval", "awaiting_approval", id="dangerous-grant"
+        ),
+        pytest.param("safe", "auto-execute", "auto-execute", "ok", id="safe-grant"),
+        pytest.param("safe", None, "deny", "denied", id="safe-no-grant"),
         pytest.param("caution", "deny", "deny", "denied", id="caution-denied-by-grant"),
     ],
 )
@@ -1604,9 +1607,9 @@ async def test_preview_verdict_for_an_agent_follows_its_grants(
 ) -> None:
     """For an agent the preview verdict is the agent's own gate result (#4923).
 
-    Without a grant row the agent gets the safety-level default (a ``safe``
-    op runs at once, a ``caution`` or ``dangerous`` op waits, #3980); a
-    deny grant row refuses an op the default would park. In
+    With an ``auto-execute`` grant row a ``safe`` op runs at once and a
+    ``caution`` or ``dangerous`` op waits (#3980). With no grant row the
+    agent is refused, also on a ``safe`` op; a deny grant row refuses too. In
     every case the dispatcher then does the same thing with the identical
     arguments, so a preview never lies about a call.
     """

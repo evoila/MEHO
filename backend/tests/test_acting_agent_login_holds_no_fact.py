@@ -37,7 +37,6 @@ from tests.test_approved_run_rights import (
     client,
     op,
     stub_embedding_service,
-    switch,
 )
 from tests.test_approved_run_rights_cases import _register_agent_login
 from tests.test_approved_run_rights_hosted import _hosted_run
@@ -48,7 +47,6 @@ __all__ = [
     "client",
     "op",
     "stub_embedding_service",
-    "switch",
 ]
 
 #: Every login of an acting agent the checks saw: (kind, platform admin fact).
@@ -84,9 +82,8 @@ def test_the_login_of_an_acting_agent_holds_no_fact() -> None:
 @pytest.mark.parametrize("platform_admin", [True, False], ids=["platform_admin", "plain_admin"])
 @pytest.mark.usefixtures("op")
 async def test_a_rerun_with_the_own_login_gives_the_agent_no_fact(
-    switch: str, client: tuple[httpx.AsyncClient, Any], platform_admin: bool
+    client: tuple[httpx.AsyncClient, Any], platform_admin: bool
 ) -> None:
-    del switch
     await _register_agent_login()
     await _grant(_OP, "needs-approval")
     starter = _person("person-1", TenantRole.TENANT_ADMIN).model_copy(

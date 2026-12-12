@@ -186,7 +186,7 @@ async def test_unregistered_agent_is_refused() -> None:
 
 
 async def test_unregistered_agent_is_told_a_register_command_with_a_starting_grant() -> None:
-    """The register command in the text must work with every AGENT_GRANT_REQUIRED value."""
+    """The register command in the text names a starting grant, so it works as written."""
     tenant_id = uuid4()
     with pytest.raises(AgentIdentityRequiredError) as caught:
         await resolve_agent_admission(_operator(tenant_id))

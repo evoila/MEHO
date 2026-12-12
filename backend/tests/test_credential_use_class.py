@@ -17,7 +17,8 @@ logs in with the stored guest password).
 
   - a person in the web console runs ``safe`` and ``caution`` at once;
   - a person with a token runs ``safe`` at once, and ``caution`` waits;
-  - an agent waits, also with an ``auto-execute`` grant;
+  - an agent with an ``auto-execute`` grant waits; an agent with no grant
+    is refused;
   - a service login waits, with a standing grant and with a run approval.
 
   After an Admin approves in the web console, the call runs once.
@@ -657,8 +658,6 @@ async def test_a_person_runs_the_call_at_once_by_its_risk_level(call: Any, op_id
 
 _WAITING_CALLS = [
     (_token_person, _CAUTION_OP),
-    (_agent, _SAFE_OP),
-    (_agent, _CAUTION_OP),
     (_agent_with_grant, _SAFE_OP),
     (_agent_with_grant, _CAUTION_OP),
     (_service_with_grant, _SAFE_OP),
@@ -668,8 +667,6 @@ _WAITING_CALLS = [
 ]
 _WAITING_IDS = [
     "token-person-caution",
-    "agent-safe",
-    "agent-caution",
     "agent-grant-safe",
     "agent-grant-caution",
     "service-standing-grant-safe",
@@ -677,6 +674,16 @@ _WAITING_IDS = [
     "service-run-approval-safe",
     "service-run-approval-caution",
 ]
+
+
+@pytest.mark.parametrize("op_id", [_SAFE_OP, _CAUTION_OP])
+async def test_an_agent_with_no_grant_is_refused(op_id: str) -> None:
+    result = await _agent(op_id)
+
+    assert result.status == "denied", result
+    assert result.extras["error_code"] == "agent_no_grant"
+    assert _RUNS == []
+    assert await _requests() == []
 
 
 @pytest.mark.parametrize(("call", "op_id"), _WAITING_CALLS, ids=_WAITING_IDS)
@@ -900,7 +907,7 @@ async def test_the_approval_card_names_what_a_waiting_call_of_the_class_does(
 ) -> None:
     monkeypatch.setitem(_DECLARED, _SAFE_OP, op_class)
 
-    result = await _agent(_SAFE_OP)
+    result = await _agent_with_grant(_SAFE_OP)
 
     assert result.status == "awaiting_approval", result
     (request,) = await _requests()

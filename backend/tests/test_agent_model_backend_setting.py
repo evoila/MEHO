@@ -45,6 +45,7 @@ from meho_backplane.agent.models import (
     vcf_paif_backend_builder,
 )
 from meho_backplane.agent.run import AgentDefinition, AgentRunEventKind, PydanticAgentRun
+from meho_backplane.agents.grant_sets import StartingGrants, StartingGrantSet
 from meho_backplane.agents.schemas import AgentDefinitionCreate, AgentModelTier
 from meho_backplane.agents.service import AgentDefinitionService
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
@@ -151,6 +152,7 @@ async def _seed_definition(name: str, model_tier: AgentModelTier = AgentModelTie
         tenant_id=_TENANT,
         created_by_sub="seed-admin",
         payload=AgentDefinitionCreate(
+            starting_grants=StartingGrants(set=StartingGrantSet.READ_EVERYTHING),
             name=name,
             identity_ref=f"agent:{name}",
             model_tier=model_tier,

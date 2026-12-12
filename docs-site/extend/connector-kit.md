@@ -507,7 +507,7 @@ that MEHO checks on its own (both in
 `meho_backplane.operations.governed_subops`). MEHO checks an agent's
 grants for each listed step before the call starts. When an operation
 declares neither, MEHO refuses an agent's call of it with
-`agent_steps_not_declared` once `AGENT_GRANT_REQUIRED` is `on`. Check
+`agent_steps_not_declared`. Check
 this in your package's own CI: after your operations are registered,
 `composites_without_declared_steps(op_ids)` from the same module must
 return an empty list for the ids of your multi-step operations that

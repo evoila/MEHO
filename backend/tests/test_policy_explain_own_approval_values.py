@@ -279,10 +279,17 @@ async def test_a_question_with_groups_for_a_machine_login_reads_false(
     found = {}
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
-        for principal in ("agent", "service", "person"):
+        for principal in ("service", "person"):
             body = PLATFORM_TOKEN.ask(
                 client, key, "demo.thing.write", groups=["Operators"], principal=principal
             )
             assert body["answer"] == "wait", (principal, body)
             found[principal] = body["own_approval"]
-    assert found == {"agent": MACHINE, "service": MACHINE, "person": _NULL}
+        # A made-up agent has no grant, so its call is refused and nothing waits.
+        agent = PLATFORM_TOKEN.ask(
+            client, key, "demo.thing.write", groups=["Operators"], principal="agent"
+        )
+    assert found == {"service": MACHINE, "person": _NULL}
+    assert agent["answer"] == "deny", agent
+    assert agent["today"]["reason"].startswith("agent_no_grant:"), agent
+    assert agent.get("own_approval") is None, agent

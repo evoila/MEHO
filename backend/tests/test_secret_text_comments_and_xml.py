@@ -45,6 +45,7 @@ from meho_backplane.operations._secret_values import hide_secret_values
 from meho_backplane.redaction.secret_markup import hide_secret_xml
 from meho_backplane.redaction.secret_text import hide_secret_text
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 # Made-up values, built from parts so secret scanners do not flag the source.
 _FAKE_COMMENT = "FAKE" + "-made-up-comment-1104"
@@ -783,6 +784,9 @@ async def _read(principal_kind: PrincipalKind, *, reveal: bool) -> Any:
         # A person's reveal shows values only in the web console.
         web_session=principal_kind is PrincipalKind.USER,
     )
+    # An agent needs a grant. With it, a ``safe`` read runs at once.
+    if principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(operator.tenant_id, operator.sub)
     params: dict[str, Any] = {"name": "app"}
     if reveal:
         params["reveal_secret"] = True

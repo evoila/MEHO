@@ -876,10 +876,9 @@ def result_denied(
     the refusal without human intervention. ``error_code`` is ``denied``,
     or :data:`READ_SCOPE_DENIED_CODE` when the reason starts with that
     code (the gate's stable marker for a read-scope refusal), or
-    ``agent_no_grant`` when an agent has no grant and the
-    ``AGENT_GRANT_REQUIRED`` switch is on (#6189), or
+    ``agent_no_grant`` when an agent has no grant (#6189), or
     ``agent_steps_not_declared`` when an agent calls a multi-step operation
-    whose steps are not declared and the switch is on (#6298), or
+    whose steps are not declared (#6298), or
     ``insufficient_role`` when a caller with the Reader role asks for a
     change.
 

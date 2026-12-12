@@ -10,8 +10,7 @@ both and fails on any difference. It prints each differing case with both answer
 * **Calls.** 7 caller kinds x 6 logins (the five login groups, and a
   platform admin in another tenant) x 4 risk levels x 32 combinations of
   five marks (requires approval, write, credential read, caller address,
-  role floor) x the grants of the caller kind (``_GRANTS``); the agent
-  rows run with each ``AGENT_GRANT_REQUIRED`` setting: 41,472 cases.
+  role floor) x the grants of the caller kind (``_GRANTS``).
   Today's side is ``policy_gate``; the evaluator's side is
   ``evaluate_call``, with the same lookups. Both must give the same
   verdict, the same reason class, the same approver groups and the same
@@ -112,7 +111,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "off")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -230,8 +228,6 @@ _GRANTS = {
     "person": ("none", "standing"),
 }
 _AGENT_CALLERS = ("agent", "read_only_agent", "hosted_run")
-#: The ``AGENT_GRANT_REQUIRED`` settings the agent rows run with.
-_MODES = ("off", "observe", "on")
 _WORK_REF = "run-parity"
 
 
@@ -240,7 +236,6 @@ class _Call:
     caller: str
     login: str
     grant: str
-    mode: str = "off"
 
     @property
     def sub(self) -> str:
@@ -261,9 +256,8 @@ def _grants_of(caller: str) -> tuple[str, ...]:
 def _all_calls() -> tuple[_Call, ...]:
     calls = []
     for caller, login in itertools.product(_CALLERS, _LOGINS):
-        modes = _MODES if caller in _AGENT_CALLERS else ("off",)
-        for grant, mode in itertools.product(_grants_of(caller), modes):
-            calls.append(_Call(caller, login, grant, mode))
+        for grant in _grants_of(caller):
+            calls.append(_Call(caller, login, grant))
     return tuple(calls)
 
 
@@ -282,8 +276,7 @@ _AGENT_ROWS = {
 
 def _grant_rows(call: _Call, now: datetime) -> list[Any]:
     """The rows that give *call* its grant."""
-    if call.grant == "none" or call.mode != "off":
-        # The rows of a grant are the same in every mode; seed them once.
+    if call.grant == "none":
         return []
     if call.grant in _AGENT_ROWS:
         return [
@@ -422,25 +415,22 @@ def _case_text(call: _Call, level: str, mask: int, answers: dict[str, Any]) -> s
     marks = ",".join(sorted(_marks(mask))) or "no marks"
     return (
         f"caller={call.caller} login={call.login} grant={call.grant} "
-        f"agent_grant_required={call.mode} level={level} marks=[{marks}]\n"
+        f"level={level} marks=[{marks}]\n"
         f"  today={answers['today']} reason={answers['today_reason']!r}\n"
         f"  evaluator={answers['evaluator']} trace={list(answers['trace'])}"
     )
 
 
-#: The kinds of answer each mode's table must reach, so a check that never runs cannot pass.
+#: The kinds of answer the table must reach, so a check that never runs cannot pass.
 _REACHED = {
-    "off": {
-        "run/default",
-        "run/standing_grant",
-        "run/run_approval",
-        "run/agent_grant",
-        "wait/wait",
-        "deny/role_floor",
-        "deny/agent_rule",
-    },
-    "observe": {"run/agent_grant", "wait/wait", "deny/agent_rule"},
-    "on": {"run/agent_grant", "wait/wait", "deny/agent_rule", "deny/agent_no_grant"},
+    "run/default",
+    "run/standing_grant",
+    "run/run_approval",
+    "run/agent_grant",
+    "wait/wait",
+    "deny/role_floor",
+    "deny/agent_rule",
+    "deny/agent_no_grant",
 }
 
 

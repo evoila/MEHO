@@ -191,10 +191,12 @@ async def create_agent(
     the ``agent_definition_tenant_name_idx`` unique index enforces).
     The system prompt / toolset content is never bound to the audit row;
     only the agent name and the starting grant pick are. A missing pick
-    (while the switch is not ``off`` and the agent has no grant) or an
-    unknown target name returns 422 and writes nothing. A pick that adds
-    grants is for a person only, the same rule as the grant routes: an
-    agent, service or runner login gets 403 ``human_principal_required``.
+    (while the agent has no grant) or an unknown target name returns 422
+    and writes nothing. A pick only adds grants and never takes one away;
+    to narrow an agent that already has a wider grant, revoke that grant
+    (``meho agent grant revoke``). A pick that adds grants is for a
+    person only, the same rule as the grant routes: an agent, service or
+    runner login gets 403 ``human_principal_required``.
     The answer lists the live grants of the agent in ``live_grants``.
     """
     structlog.contextvars.bind_contextvars(
@@ -247,8 +249,10 @@ async def edit_agent(
     (``exclude_unset``), so a PATCH can change a single field. ``name``
     is not updatable -- renaming is a delete + recreate. A cross-tenant
     / absent name returns 404 ``agent_not_found``. A new ``identity_ref``
-    that names an agent with no grant needs ``starting_grants`` while the
-    switch is not ``off``, the same rules and errors as a create (#6389).
+    that names an agent with no grant needs ``starting_grants``, the same
+    rules and errors as a create (#6389). A pick only adds grants and
+    never takes one away; to narrow an agent that already has a wider
+    grant, revoke that grant (``meho agent grant revoke``).
     The answer lists the live grants of the agent in ``live_grants``.
     """
     structlog.contextvars.bind_contextvars(

@@ -813,9 +813,11 @@ async def test_agent_destructive_without_preview_hash_is_refused(embedding: list
     connector = _register_recording_connector()
     register_preview_builder(_OP_ID, _blast_radius_builder)
     await _insert_destructive_descriptor(embedding=embedding)
+    agent = _operator(sub="agent:deleter", principal_kind=PrincipalKind.AGENT)
+    await give_known_person(agent)
 
     result = await dispatch(
-        operator=_operator(sub="agent:deleter", principal_kind=PrincipalKind.AGENT),
+        operator=agent,
         connector_id=_CONNECTOR_ID,
         op_id=_OP_ID,
         target=_FakeTarget(),

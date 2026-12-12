@@ -47,6 +47,7 @@ from meho_backplane.policy.evaluate import (
     evaluate,
 )
 from meho_backplane.policy.stamp import RuleStamp, deciding_rule, row_rule
+from tests._agent_grants import give_read_everything
 from tests._oidc_jwt_helpers import make_rsa_keypair, mint_token, public_jwks
 from tests._oidc_jwt_helpers import mock_discovery_and_jwks as mock_jwks
 from tests.test_ui_operations import (
@@ -220,6 +221,7 @@ def test_a_destructive_call_waits() -> None:
 def test_an_agents_credential_read_waits(token_caller: Any) -> None:
     declare_op_classes(credential_read=[_CREDENTIAL_OP])
     _seed(_CREDENTIAL_OP, method="GET", safety_level="safe")
+    asyncio.run(give_read_everything(_TENANT_A, "example-agent"))
     # A safe read: only the credential floor makes it wait.
     assert token_caller(_CREDENTIAL_OP, kind="agent")["status"] == "awaiting_approval"
 
@@ -268,7 +270,8 @@ def test_the_floor_order_names_a_tie_by_the_later_floor() -> None:
         risk="caution",
         op_class=frozenset({"credential_waits"}),
     )
-    decision = evaluate(asker, asked, Lookups())
+    # The agent has a grant, so the floors decide and not the missing grant.
+    decision = evaluate(asker, asked, Lookups(agent_grant=(Verdict.RUN, "row")))
     assert (decision.verdict, decision.rule.rule_id) == (Verdict.WAIT, "token_runs_only_safe")
 
 

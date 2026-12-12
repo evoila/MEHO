@@ -65,6 +65,7 @@ from meho_backplane.policy.evaluate import Verdict
 from meho_backplane.policy.shadow import evaluate_call
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._time_limits import coverage_time_limit
 from tests.test_credential_calls_always_wait import (
     _TENANT,
@@ -143,7 +144,13 @@ def _row(rows: list[EndpointDescriptor], op_id: str) -> EndpointDescriptor:
 async def _gate(
     operator: Operator, row: EndpointDescriptor, params: dict[str, Any] | None = None
 ) -> tuple[PermissionVerdict, str, Any]:
-    """The verdict of today's gate and of the shadow evaluator for one call."""
+    """The verdict of today's gate and of the shadow evaluator for one call.
+
+    An agent needs a grant to ask at all, so an agent caller gets the "read
+    everything" grant first. It lets none of these calls run: they wait.
+    """
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(operator.tenant_id, operator.sub)
     descriptor = await lookup_descriptor(
         tenant_id=_TENANT,
         product=row.product,

@@ -33,6 +33,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
+from meho_backplane.agents.grant_sets import StartingGrants, StartingGrantSet
 from meho_backplane.agents.schemas import (
     AgentDefinitionCreate,
     AgentDefinitionUpdate,
@@ -111,6 +112,7 @@ def _create_body(
     identity_ref (e.g. cross-tenant probes) pass it explicitly.
     """
     return AgentDefinitionCreate(
+        starting_grants=StartingGrants(set=StartingGrantSet.NONE),
         name=name,
         identity_ref=identity_ref if identity_ref is not None else f"agent:{name}",
         model_tier=AgentModelTier.DEEP,

@@ -11,6 +11,10 @@ refuses a values file that still sets one of them ("additional properties
 holds an install variable of a removed key, and the install notes say
 nothing about sandbox mode.
 
+The rule "an agent with no grant is refused" has no chart key either:
+Helm refuses ``config.agentGrantRequired`` like any key it does not know,
+and no render holds ``AGENT_GRANT_REQUIRED``.
+
 Two sign-in keys stay and render as they did:
 ``config.freshSignInMaxAgeSeconds`` and ``config.approvalSignInLevel``.
 Skips where ``helm`` is absent unless ``MEHO_REQUIRE_HELM=1``.
@@ -181,8 +185,10 @@ _REMOVED_KEYS: dict[str, tuple[Any, str]] = {
     "sandboxMode.deleteGrantsFromApi": (True, "sandboxMode"),
 }
 
-#: The install variables that the removed keys filled.
+#: The install variables that the removed keys filled, and the removed
+#: agent grant setting, which never had a chart key.
 _REMOVED_VARIABLES = (
+    "AGENT_GRANT_REQUIRED",
     "APPROVAL_ALLOW_SELF_APPROVAL",
     "CUSTOM_POLICY",
     "MEHO_SANDBOX_DELETE_GRANTS_FROM_API",
@@ -222,6 +228,19 @@ def test_a_removed_key_on_the_command_line_is_refused(key: str) -> None:
     result = _helm_template(_CHART_DIR, flag, f"{key}={shown}")
     assert result.returncode != 0, key
     assert name in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("value", ["on", "off", "observe"])
+def test_a_values_file_with_an_agent_grant_key_is_refused(tmp_path: Path, value: str) -> None:
+    """No chart key switches the agent grant rule: Helm says "additional properties"."""
+    values = _values_file(tmp_path, _nested("config.agentGrantRequired", value))
+    result = _helm_template(_CHART_DIR, "-f", values)
+    assert result.returncode != 0
+    assert result.stdout == ""
+    refusals = [line for line in result.stderr.splitlines() if _NOT_ALLOWED.search(line)]
+    assert [line for line in refusals if "agentGrantRequired" in line], result.stderr
+    # Without the key the same chart renders.
+    assert _helm_template(_CHART_DIR).returncode == 0
 
 
 def test_the_values_file_and_its_schema_name_no_removed_key() -> None:

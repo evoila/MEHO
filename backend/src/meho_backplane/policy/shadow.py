@@ -63,7 +63,6 @@ from meho_backplane.policy.evaluate import (
 )
 from meho_backplane.policy.shadow_results import Difference, Outcome, record, record_soon
 from meho_backplane.policy.stamp import RuleStamp, forget_rule, keep_rule
-from meho_backplane.settings import get_settings
 
 __all__ = [
     "POLICY_SHADOW_COMPARED_TOTAL",
@@ -271,7 +270,7 @@ async def evaluate_call(
     actor_sub = resolve_actor_sub()
     asker = asker_of(operator, acting_agent=actor_sub)
     asked = asked_of(descriptor, connector_id=connector_id, target=target, params=params)
-    found: dict[str, Any] = {"agent_grant_required": get_settings().agent_grant_required}
+    found: dict[str, Any] = {}
     if asker.kind == "agent":
         found["agent_grant"] = await _agent_grant(operator, descriptor.op_id, target)
     if actor_sub is not None:

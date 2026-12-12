@@ -26,9 +26,8 @@ in the same order:
    (:func:`~meho_backplane.operations._request_preview.governance_and_gate`),
    asked with ``decide_only`` so it writes nothing: no audit row, no
    approval request, no grant use. This is the gate the preview and
-   ``meho policy explain`` use too. It runs inside
-   :func:`~meho_backplane.auth.permissions.agent_no_grant_log_scope`, as in
-   the preview. A call that would wait for approval with the final risk
+   ``meho policy explain`` use too. A call that would wait for approval
+   with the final risk
    level ``destructive`` needs a preview first; a call without one is
    refused, so the answer says that instead.
 
@@ -43,7 +42,6 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.permissions import agent_no_grant_log_scope
 from meho_backplane.db.models import PermissionVerdict
 from meho_backplane.operations._lookup import _render_connector_id
 from meho_backplane.operations._request_preview import _resolve_descriptor, governance_and_gate
@@ -182,14 +180,13 @@ async def run_now(
     descriptor, connector_id = found
     if _params_error(descriptor, op_id, {}, 0.0) is not None:
         return RunNow(False, FAILS_INPUT_CHECK)
-    with agent_no_grant_log_scope():
-        fields, _gate = await governance_and_gate(
-            operator=operator,
-            descriptor=descriptor,
-            target=resolved,
-            connector_id=connector_id,
-            params={},
-        )
+    fields, _gate = await governance_and_gate(
+        operator=operator,
+        descriptor=descriptor,
+        target=resolved,
+        connector_id=connector_id,
+        params={},
+    )
     # ``policy_verdict`` is the final answer: the gate, then the step checks.
     verdict = PermissionVerdict(fields["policy_verdict"])
     if verdict is PermissionVerdict.AUTO_EXECUTE:

@@ -58,6 +58,7 @@ from meho_backplane.operations.service_grants import credential_grant_reason
 from meho_backplane.operations.wait_when_set import raise_descriptor_for_params
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._confirmed_facts import confirmed_facts
 from tests.test_credential_calls_always_wait import (
     _TENANT,
@@ -338,6 +339,10 @@ async def _verdict(
     )
     assert descriptor is not None, row.op_id
     raise_descriptor_for_params(descriptor, params)
+    # An agent needs a grant to ask at all. The "read everything" grant lets
+    # none of the calls that must wait run at once.
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(_TENANT, operator.sub)
     token = work_ref_var.set(_RUN)
     try:
         verdict, reason = await policy_gate(

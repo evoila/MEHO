@@ -481,6 +481,8 @@ async def test_a_take_off_on_mehos_own_secret_store_is_refused_for_everyone(
     fields = {"high_risk": True, "high_risk_source": "meho"} if stored else {}
     row = await _seed(f"own-vault-{stored}-{caller}", product="vault", **fields)
     asker = _platform_admin() if caller == "platform_admin" else _agent(TenantRole.TENANT_ADMIN)
+    # The agent has a grant, so the operation's own check is what refuses.
+    await give_known_person(asker)
 
     preview = await preview_operation(asker, _args(_UNMARK, row.id, reason=_REASON))
     call = await call_operation(asker, _args(_UNMARK, row.id, reason=_REASON))

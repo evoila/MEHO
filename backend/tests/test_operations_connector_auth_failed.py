@@ -83,6 +83,7 @@ from meho_backplane.operations._errors import (
 from meho_backplane.operations._handler_resolve import get_or_create_connector_instance
 from meho_backplane.operations.dispatcher import _profile_expiry_statuses
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._confirmed_facts import confirmed_facts
 
 # ---------------------------------------------------------------------------
@@ -678,6 +679,8 @@ async def _restage_hint_via_dispatch(
     )
     target = _FakeTarget(name=target_name, host="vrli.example.test")
     target.secret_ref = secret_ref
+    if caller is PrincipalKind.AGENT:
+        await give_read_everything(_TENANT, "op-restage-hint")
     result = await dispatch(
         operator=Operator(
             sub="op-restage-hint",

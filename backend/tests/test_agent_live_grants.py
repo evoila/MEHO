@@ -43,7 +43,6 @@ from tests.test_agent_starting_grants import (  # noqa: F401 -- the autouse fixt
     _seed_tenants,
     _settings_env,
     _stub_vault_write,
-    _switch,
 )
 from tests.test_agent_starting_grants_edit import _seed_definition, _send
 
@@ -95,12 +94,11 @@ def _past() -> datetime:
 
 @pytest.mark.asyncio
 async def test_create_without_pick_lists_the_one_live_grant(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
     grant_id = await _add_grant(sub)
-    _switch(monkeypatch, "on")
     resp = _send(client, "POST", "/api/v1/agents", _definition(sub))
     assert resp.status_code == 201, resp.text
     body = resp.json()
@@ -120,13 +118,12 @@ async def test_create_without_pick_lists_the_one_live_grant(
 
 @pytest.mark.asyncio
 async def test_create_lists_an_all_operations_grant_on_one_named_target(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
     target_id = await _seed_target("alpha-vault", aliases=[])
     await _add_grant(sub, op_pattern="*", target_scope=target_id)
-    _switch(monkeypatch, "on")
     resp = _send(client, "POST", "/api/v1/agents", _definition(sub))
     assert resp.status_code == 201, resp.text
     (grant,) = resp.json()["live_grants"]
@@ -137,13 +134,12 @@ async def test_create_lists_an_all_operations_grant_on_one_named_target(
 
 @pytest.mark.asyncio
 async def test_create_lists_the_end_date_of_a_grant(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
     ends = _future()
     await _add_grant(sub, verdict="needs-approval", expires_at=ends)
-    _switch(monkeypatch, "on")
     resp = _send(client, "POST", "/api/v1/agents", _definition(sub))
     assert resp.status_code == 201, resp.text
     (grant,) = resp.json()["live_grants"]
@@ -153,12 +149,11 @@ async def test_create_lists_the_end_date_of_a_grant(
 
 @pytest.mark.asyncio
 async def test_a_grant_that_ran_out_is_not_live_and_the_pick_is_asked(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
     await _add_grant(sub, expires_at=_past())
-    _switch(monkeypatch, "on")
     refused = _send(client, "POST", "/api/v1/agents", _definition(sub))
     assert refused.status_code == 422, refused.text
     assert refused.json()["detail"].startswith("starting_grants_required:")
@@ -171,11 +166,10 @@ async def test_a_grant_that_ran_out_is_not_live_and_the_pick_is_asked(
 
 @pytest.mark.asyncio
 async def test_create_with_a_pick_lists_the_grant_it_wrote(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
-    _switch(monkeypatch, "on")
     resp = _send(client, "POST", "/api/v1/agents", _definition(sub, {"set": "read-everything"}))
     assert resp.status_code == 201, resp.text
     (grant,) = resp.json()["live_grants"]
@@ -184,11 +178,10 @@ async def test_create_with_a_pick_lists_the_grant_it_wrote(
 
 @pytest.mark.asyncio
 async def test_patch_to_an_agent_with_a_live_grant_lists_it(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     _old, new = await _seed_definition()
     await _add_grant(new, op_pattern="k8s.*")
-    _switch(monkeypatch, "on")
     resp = _send(client, "PATCH", "/api/v1/agents/triage", {"identity_ref": new})
     assert resp.status_code == 200, resp.text
     assert [g["op_pattern"] for g in resp.json()["live_grants"]] == ["k8s.*"]
@@ -222,28 +215,17 @@ async def test_mcp_create_answer_names_the_live_grants() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_edit_answer_names_the_live_grants(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_mcp_edit_answer_names_the_live_grants() -> None:
     _old, new = await _seed_definition()
     await _add_grant(new, expires_at=_future())
-    _switch(monkeypatch, "on")
     result = await _edit_handler(_operator(), {"name": "triage", "identity_ref": new})
     (grant,) = result["live_grants"]
     assert grant["expires_at"] is not None
 
 
 @pytest.mark.parametrize("tool", ["meho_agents_create", "meho_agents_edit"])
-def test_mcp_tool_text_is_unchanged_while_the_switch_is_off(tool: str) -> None:
+def test_mcp_tool_text_names_live_grants(tool: str) -> None:
     defn = _registered(tool, mcp_agents)
-    assert tool_for_settings(defn, _operator()) is defn
-    assert "live_grants" not in defn.description
-
-
-@pytest.mark.parametrize("tool", ["meho_agents_create", "meho_agents_edit"])
-def test_mcp_tool_text_names_live_grants_while_the_switch_is_on(
-    monkeypatch: pytest.MonkeyPatch, tool: str
-) -> None:
-    defn = _registered(tool, mcp_agents)
-    _switch(monkeypatch, "on")
     assert "live_grants" in tool_for_settings(defn, _operator()).description
 
 

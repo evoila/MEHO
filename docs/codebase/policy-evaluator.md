@@ -52,7 +52,7 @@ All are frozen dataclasses.
 |---|---|
 | `Asker` | Who asks: kind (`person`, `agent`, `service`, `runner`), sub, tenant, roles (the tenant role plus the flags `approver`, `sa_operator`, `platform_admin`), via (`web` or `token`), the acting agent of a hosted run. |
 | `Asked` | What is asked: connector id, op id, group key, category, risk level, "always wait" (the effective approval flag), labels, mutating, op class marks, caller address, target. |
-| `Lookups` | What the caller found in the database for this call: the matching agent grant (also of the hosted agent), a standing grant, a run approval, the read-scope refusal, `AGENT_GRANT_REQUIRED`. The evaluator never reads the database itself. |
+| `Lookups` | What the caller found in the database for this call: the matching agent grant (also of the hosted agent), a standing grant, a run approval, the read-scope refusal. The evaluator never reads the database itself. |
 | `RuleRef` | The rule that decided: source (see [Rule sources](#rule-sources)), rule id, policy version (empty in part 1), text. |
 | `Decision` | Verdict (`run`, `wait`, `deny`), the rule, the groups that may approve (only for `wait`), `waits_because` (`token_call` for a person's `caution` call that waits only because it came with a token), every step in order (`steps`, each a `Step` with its rule and verdict), and the same steps as text lines (`trace`). |
 
@@ -135,8 +135,7 @@ The order is fixed.
    - "always wait" makes every caller wait.
 4. **Per-principal steps**, in today's order:
    - an agent grant replaces the agent default (the floors and ceilings
-     still apply); with `AGENT_GRANT_REQUIRED=on` an agent without a
-     grant is denied;
+     still apply); an agent without a grant is denied;
    - a hosted agent run gets the stricter of the caller and the agent,
      with today's shortcut: when the agent waits and the caller is not an
      agent, the agent's answer stands;
@@ -309,7 +308,7 @@ The verdict is the same.
 | Label | The rule |
 |---|---|
 | `agent_grant:agent_grant` | An agent grant decided. |
-| `agent_grant:agent_no_grant` | No grant covers the agent's call, and `AGENT_GRANT_REQUIRED` is on. |
+| `agent_grant:agent_no_grant` | No grant covers the agent's call. |
 | `standing_grant:standing_grant` | A standing grant cleared a service login's wait. |
 | `standing_grant:sandbox_delete_grant` | A sandbox delete grant cleared a delete (before release 0.50; MEHO makes no such grant any more). |
 | `run_approval:run_approval` | A run approval cleared a service login's wait. |
@@ -664,7 +663,7 @@ the two answers.
 today's code and through the evaluator. It fails on any difference. It
 runs in the normal unit test job, in about 90 seconds.
 
-- **Calls** (41,472 cases, one test per `AGENT_GRANT_REQUIRED` setting):
+- **Calls**:
   7 caller kinds (a person in the web interface, a person with a token,
   an agent, a `read_only` agent, a service login, a runner, a hosted
   agent run) x 6 logins (the five login groups, and a platform admin in
@@ -677,8 +676,7 @@ runs in the normal unit test job, in about 90 seconds.
   `waits_because`.
   - Grants of the agent rows (agent, `read_only` agent, hosted run): none,
     an agent grant that runs, one that denies, one that needs approval,
-    and a wide grant that denies next to a narrower one that runs. These
-    rows run with `AGENT_GRANT_REQUIRED` set to `off`, `observe` and `on`.
+    and a wide grant that denies next to a narrower one that runs.
   - Grants of a service login: none, a standing grant, and a run approval
     of the operations that do not show a secret.
   - Grants of a person and a runner: none, and a standing grant.
@@ -710,14 +708,13 @@ before and after the import; it does not compare them with the evaluator.
 The test prints up to 20 differing cases, each like this:
 
 ```
-caller=service login=Operators grant=standing agent_grant_required=off level=dangerous marks=[write]
+caller=service login=Operators grant=standing level=dangerous marks=[write]
   today={'verdict': 'run', 'class': 'standing_grant', ...} reason='auto-granted by ...'
   evaluator={'verdict': 'wait', 'class': 'wait', ...} trace=['default service.dangerous: wait', ...]
 ```
 
-- The first line is the case: who asks, the login, the grant, the
-  `AGENT_GRANT_REQUIRED` setting, the risk level and the marks of the
-  operation.
+- The first line is the case: who asks, the login, the grant, the risk
+  level and the marks of the operation.
 - `today` is what MEHO does now, with today's reason text. `evaluator`
   is the evaluator's answer, with every step it took (`trace`).
 - The reason class says what let a call run (`default`,

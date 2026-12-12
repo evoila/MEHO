@@ -68,6 +68,7 @@ from meho_backplane.operations.approval_rerun import (
 )
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
@@ -106,6 +107,12 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
     get_settings.cache_clear()
     clear_jwks_cache()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_required_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, _REQUESTER_SUB)
 
 
 async def _not_called(target: Any, params: dict[str, Any]) -> dict[str, Any]:

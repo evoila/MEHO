@@ -348,9 +348,8 @@ async def test_an_agent_s_call_is_refused_before_its_first_change_when_one_conne
     monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
 ) -> None:
     """The step is a read on the list's connector and a write on the call's connector."""
-    from tests.test_agent_grant_required import _grant, _operator, _switch
+    from tests.test_agent_grant_required import _grant, _operator
 
-    _switch(monkeypatch, "on")
     register_governed_subops(composite_op_id=_RUN, connector_id=_NEW, sub_op_ids=(_STEP,))
     monkeypatch.setitem(_HANDLERS, _OLD, _change_then_tidy_on_old)
     await _register_run(stub_embedding_service, _OLD)

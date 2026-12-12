@@ -32,6 +32,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestKey, AuditLog
 from meho_backplane.operations import dispatch, register_typed_operation, reset_dispatcher_caches
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests.test_destructive_preview_binding import _operator
 
 from . import _reveal_fetch_helpers as reveal_helpers
@@ -108,6 +109,8 @@ async def _call(
     agent: str | None = None, run: uuid.UUID | None = None, key: str = _KEY
 ) -> uuid.UUID:
     """Call the dangerous operation for the person; the call waits for approval."""
+    if agent is not None:
+        await give_read_everything(_person().tenant_id, agent)
     with _as(agent, run):
         parked = await dispatch(
             operator=_person(),

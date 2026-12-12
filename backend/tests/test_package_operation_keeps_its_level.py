@@ -38,6 +38,7 @@ from meho_backplane.operations import dispatch, register_typed_operation
 from meho_backplane.operations.ingest.schemas import SafetyLevel
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 from tests._hard_to_undo_helpers import (
     RUNS,
     TENANT,
@@ -122,7 +123,6 @@ _CALLERS = ("person-console", "person-token", "agent-token")
 @pytest.fixture(autouse=True)
 def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     start(monkeypatch)
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "off")
     monkeypatch.setattr(op_classes, "_PER_CALL_APPROVAL", set(op_classes._PER_CALL_APPROVAL))
     monkeypatch.setattr(op_classes, "_WAIT_WHEN_SET", dict(op_classes._WAIT_WHEN_SET))
     cls = type(
@@ -238,6 +238,8 @@ async def test_a_call_gets_the_answer_of_the_declared_level(
     elif caller == "person-token":
         status = await _by_token(client, kind=None, sub="person-token", op_id=op.op_id)
     else:
+        # An agent needs a grant. With it, its call gets the answer of the level.
+        await give_read_everything(TENANT, "agent-token")
         status = await _by_token(client, kind="agent", sub="agent-token", op_id=op.op_id)
 
     if op.answer == "runs":

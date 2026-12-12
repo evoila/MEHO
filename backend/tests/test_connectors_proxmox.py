@@ -70,6 +70,7 @@ from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.redaction.flight_recorder import SECRET_FAMILY_OMITTED_MARKER
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 from tests.conftest import MehoLogs
 
 # --- Fake, obviously-non-real credential values ---------------------------
@@ -845,6 +846,8 @@ async def test_api_get_dispatch_answers_a_redirect_with_an_error(
 ) -> None:
     """Through dispatch the error names the status and host names only."""
     operator = _AGENT_OPERATOR if who == "agent" else _OPERATOR
+    if who == "agent":
+        await give_read_everything(_TENANT_ID, operator.sub)
     location, marks = _marked_location(absolute=absolute)
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:

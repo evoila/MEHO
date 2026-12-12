@@ -11,6 +11,7 @@
   "tests/acceptance/test_g41_kb_canary.py": 5.63,
   "tests/acceptance/test_g51_memory_canary.py": 28.5,
   "tests/acceptance/test_g81_audit_query_acceptance.py": 33.88,
+  "tests/cross/test_agent_grant_setting_is_gone.py": 3.0,
   "tests/cross/test_api_v1_connectors_ingest.py": 28.38,
   "tests/cross/test_app_starts.py": 0.15,
   "tests/cross/test_approval_table_snapshot.py": 4.73,

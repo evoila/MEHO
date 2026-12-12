@@ -61,6 +61,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import dispatch
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests.test_connectors_keycloak_meho_access_guard import _approve_and_run
 from tests.test_connectors_keycloak_user_login_guard import (  # noqa: F401  (fixtures)
     _ADMIN_REALM,
@@ -452,6 +453,9 @@ async def test_the_write_is_refused_before_approval(
     granted: bool,
 ) -> None:
     caller = _CALLERS[caller_kind]()
+    if caller.principal_kind is PrincipalKind.AGENT:
+        # An agent with no grant at all is refused before this check runs.
+        await give_read_everything(_TENANT_ID, caller.sub)
     if granted:
         await _grant(caller, op_id)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
@@ -476,6 +480,9 @@ async def test_the_write_is_refused_when_it_runs(
     granted: bool,
 ) -> None:
     caller = _CALLERS[caller_kind]()
+    if caller.principal_kind is PrincipalKind.AGENT:
+        # An agent with no grant at all is refused before this check runs.
+        await give_read_everything(_TENANT_ID, caller.sub)
     if granted:
         await _grant(caller, op_id)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:

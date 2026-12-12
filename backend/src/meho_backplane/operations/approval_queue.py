@@ -4407,8 +4407,7 @@ def _with_requester_record(
     The record is kept under an internal key
     (:data:`~meho_backplane.operations._preview.AGENT_REQUESTER_RECORD_KEY`).
     The REST and MCP approval tools leave it out.
-    While ``AGENT_GRANT_REQUIRED`` is not ``off``, the card also shows it
-    under ``permission_preflight["requester"]``.
+    The card also shows it under ``permission_preflight["requester"]``.
 
     A person's or a service login's record, of its own request or of a run it
     started, is kept only under
@@ -4422,7 +4421,6 @@ def _with_requester_record(
     )
     from meho_backplane.operations.approved_step_check import requester_record
     from meho_backplane.operations.secondary_target_policy import requester_subject
-    from meho_backplane.settings import get_settings
 
     record_keys = (AGENT_REQUESTER_RECORD_KEY, REQUESTER_RECORD_KEY)
     proposed_effect = {k: v for k, v in proposed_effect.items() if k not in record_keys}
@@ -4434,8 +4432,6 @@ def _with_requester_record(
     if requester is not None and not _is_agent_record(record):
         return {**proposed_effect, REQUESTER_RECORD_KEY: record}
     effect = {**proposed_effect, AGENT_REQUESTER_RECORD_KEY: record}
-    if get_settings().agent_grant_required == "off":
-        return effect
     preflight = effect.get(_PERMISSION_PREFLIGHT_KEY)
     preflight = dict(preflight) if isinstance(preflight, dict) else {}
     preflight.setdefault(_REQUESTER_KEY, record)

@@ -64,6 +64,7 @@ from meho_backplane.operations.role_floors import (
 )
 from meho_backplane.settings import get_settings
 
+from ._agent_grants import give_read_everything
 from ._oidc_jwt_helpers import (
     AUDIENCE,
     DEFAULT_TENANT_ID,
@@ -605,6 +606,8 @@ async def _readers_agent_call(op_id: str) -> OperationResult:
         principal_kind=PrincipalKind.AGENT,
         client_id=_AGENT_CLIENT,
     )
+    # The agent has a grant: the rule for a Reader is what these tests check.
+    await give_read_everything(agent.tenant_id, agent.sub)
     return await dispatch(
         operator=agent, connector_id=_CONNECTOR, op_id=op_id, target=None, params={"op": op_id}
     )

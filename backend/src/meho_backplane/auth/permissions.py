@@ -35,18 +35,23 @@ most restrictive across all three:
    before the first glob metacharacter ``*``/``?``/``[``) — more specific
    grants override broader defaults. On a specificity tie, fold to the
    most-restrictive verdict (fail-closed). When no row matches, use the
-   ``safety_level`` default. With ``AGENT_GRANT_REQUIRED=on`` (#6189), an
-   agent login with no matching row gets ``deny`` on every level instead,
-   with a reason that starts with ``agent_no_grant:``; ``observe`` keeps
-   the default and logs ``agent_no_grant_would_deny``.
+   ``safety_level`` default. An agent login with no matching row gets
+   ``deny`` on every level instead, with a reason that starts with
+   ``agent_no_grant:`` (#6189).
 
 3. **Op-requirement gate.** The op's ``safety_level`` drives the
    default verdict (used when no row matches) and a ceiling on how
-   permissive a row can be. The rule (#3980, decision
-   ``approval-groups-and-self-approval.md``): an agent runs only ``safe``
-   operations at once; every other level waits for a person's approval.
-   A row can make an agent stricter (``deny``), but never lets a non-safe
-   op run at once.
+   permissive this resolver's verdict can be: above ``safe`` it is at
+   most ``needs-approval``. A row can make an agent stricter (``deny``).
+   This verdict alone does not decide whether an agent's call runs or
+   waits. The call decision
+   (:mod:`meho_backplane.operations.decide_call`) takes a ``deny`` from
+   here, and a row's own ``needs-approval`` for a ``safe`` call. The
+   policy (:func:`meho_backplane.policy.model.decide`) decides run or
+   wait: ``safe`` calls run at once by default; ``caution`` and
+   ``dangerous`` calls wait for a person with the default policy, and an
+   admin's policy can let agents run them at once; ``destructive`` calls
+   always wait.
 
    Safety-level defaults (no matching permission row):
 
@@ -108,9 +113,7 @@ References
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Collection
 from datetime import UTC, datetime
 from fnmatch import fnmatch
 from typing import Any
@@ -121,12 +124,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.models import AgentPermission, PermissionVerdict
-from meho_backplane.settings import get_settings
 
 __all__ = [
     "agent_grant_name",
-    "agent_no_grant_already_logged",
-    "agent_no_grant_log_scope",
     "matched_grant",
     "resolve_verdict",
 ]
@@ -152,11 +152,12 @@ _SAFETY_DEFAULT: dict[str, PermissionVerdict] = {
 #: carrying a verdict more permissive than the ceiling is tightened
 #: to the ceiling value.  ``safe`` has no ceiling (any verdict is
 #: valid -- the ``None`` sentinel is handled in ``_apply_ceiling``).
-#: Every other level is capped at ``needs-approval``, so no row lets an
-#: agent run a non-safe op at once (#3980). ``destructive`` waits for a
-#: person's approval under the group rules, after the preview check
-#: (#3197); it is still never grantable, because a row can only make it
-#: stricter. Agents never approve.
+#: Every other level is capped at ``needs-approval`` in this resolver's
+#: verdict (#3980). Whether an agent's ``caution`` or ``dangerous`` call
+#: runs at once or waits is the policy's answer
+#: (:func:`meho_backplane.policy.model.decide`): with the default policy
+#: it waits for a person. ``destructive`` always waits for a person's
+#: approval, after the preview check (#3197). Agents never approve.
 _SAFETY_CEILING: dict[str, PermissionVerdict | None] = {
     "safe": None,
     "caution": PermissionVerdict.NEEDS_APPROVAL,
@@ -346,79 +347,8 @@ def _pick_raw_verdict(
 
 
 # ---------------------------------------------------------------------------
-# No grant at all (AGENT_GRANT_REQUIRED, #6189)
+# No grant at all (#6189)
 # ---------------------------------------------------------------------------
-
-
-#: The ``agent_no_grant_would_deny`` lines already written in this call, as
-#: ``(agent, op_id, target_id)``. ``None`` outside a call: then each check logs.
-_no_grant_logged: ContextVar[set[tuple[str, str, str | None]] | None] = ContextVar(
-    "_no_grant_logged", default=None
-)
-
-
-@contextmanager
-def agent_no_grant_log_scope(*, new: bool = False) -> Iterator[None]:
-    """Log ``agent_no_grant_would_deny`` at most once per call inside this block.
-
-    One call can check the same grant more than once: a destructive call
-    builds its preview again to check the preview hash, and a preview with
-    a check before the wait for approval runs the policy gate twice. Inside
-    this block, a second check of the same agent, operation and target
-    writes no second line. ``new=True`` starts a fresh call (a top-level
-    ``dispatch``); otherwise an open block is reused, so a preview built
-    inside a call counts as part of that call.
-    """
-    if not new and _no_grant_logged.get() is not None:
-        yield
-        return
-    token = _no_grant_logged.set(set())
-    try:
-        yield
-    finally:
-        _no_grant_logged.reset(token)
-
-
-#: True inside :func:`agent_no_grant_already_logged`.
-_no_grant_log_muted: ContextVar[bool] = ContextVar("_no_grant_log_muted", default=False)
-
-
-@contextmanager
-def agent_no_grant_already_logged() -> Iterator[None]:
-    """Count the ``agent_no_grant_would_deny`` lines of this block as written.
-
-    A check inside this block writes no line, but it marks its agent,
-    operation and target as logged in the open call. An approved call
-    that resumes uses it: its lines were written when the call was made
-    (#6314), so a step check of the resumed call writes them no second time.
-    """
-    token = _no_grant_log_muted.set(True)
-    try:
-        yield
-    finally:
-        _no_grant_log_muted.reset(token)
-
-
-def _log_would_deny(
-    *, operator: Operator, agent: str, op_id: str, target_str: str | None, safety_level: str
-) -> None:
-    """Write ``agent_no_grant_would_deny`` unless this call already wrote it."""
-    logged = _no_grant_logged.get()
-    key = (agent, op_id, target_str)
-    if logged is not None:
-        if key in logged:
-            return
-        logged.add(key)
-    if _no_grant_log_muted.get():
-        return
-    _log.info(
-        "agent_no_grant_would_deny",
-        agent=agent,
-        tenant_id=str(operator.tenant_id),
-        op_id=op_id,
-        target_id=target_str,
-        safety_level=safety_level,
-    )
 
 
 def agent_grant_name(operator: Operator) -> str:
@@ -428,37 +358,16 @@ def agent_grant_name(operator: Operator) -> str:
     return operator.sub
 
 
-def _no_grant_refusal(
-    *,
-    operator: Operator,
-    op_id: str,
-    safety_level: str,
-    target_str: str | None,
-) -> tuple[PermissionVerdict, str] | None:
-    """Apply ``AGENT_GRANT_REQUIRED`` to an agent call that no grant matches.
+def _no_grant_refusal(*, operator: Operator, op_id: str) -> tuple[PermissionVerdict, str] | None:
+    """Refuse an agent call that no grant matches.
 
-    ``on`` returns a ``deny`` whose reason starts with ``agent_no_grant:``.
-    ``observe`` logs ``agent_no_grant_would_deny`` (once per call, see
-    :func:`agent_no_grant_log_scope`) and returns ``None``, so the
-    risk-level default applies as before. ``off`` returns ``None``.
-    Only agent logins are checked: people, service accounts and runners
-    never reach this table.
+    Returns a ``deny`` whose reason starts with ``agent_no_grant:``. Only
+    agent logins are checked: for a person, a service account or a runner
+    it returns ``None``, and the risk-level default applies.
     """
     if operator.principal_kind is not PrincipalKind.AGENT:
         return None
-    mode = get_settings().agent_grant_required
-    if mode == "off":
-        return None
     agent = agent_grant_name(operator)
-    if mode == "observe":
-        _log_would_deny(
-            operator=operator,
-            agent=agent,
-            op_id=op_id,
-            target_str=target_str,
-            safety_level=safety_level,
-        )
-        return None
     reason = (
         f"agent_no_grant: agent {agent} has no grant that covers operation "
         f"{op_id!r}, and MEHO requires a grant for every agent call. "
@@ -511,8 +420,8 @@ async def matched_grant(
 
     Returns ``(verdict, source)`` of the most specific matching row (ties
     fold to the strictest), or ``None`` when no row matches. It only reads:
-    no ceiling, no ``AGENT_GRANT_REQUIRED`` rule and no log line. The policy
-    evaluator (:mod:`meho_backplane.policy.evaluate`) applies those itself.
+    no ceiling, and no refusal of an agent with no grant. The caller applies
+    those itself.
     """
     _, matching = await _matching_rows(
         session, operator=operator, op_id=op_id, target_str=_target_str(target_id)
@@ -607,9 +516,7 @@ async def resolve_verdict(
 
     # --- Gate 3: pick verdict -----------------------------------------
     if not matching:
-        refusal = _no_grant_refusal(
-            operator=operator, op_id=op_id, safety_level=safety_level, target_str=target_str
-        )
+        refusal = _no_grant_refusal(operator=operator, op_id=op_id)
         if refusal is not None:
             return refusal
     raw_verdict, source = _pick_raw_verdict(matching, safety_level)

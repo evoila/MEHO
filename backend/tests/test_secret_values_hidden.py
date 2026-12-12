@@ -94,6 +94,7 @@ from meho_backplane.operations.reveal_console_only import (
 from meho_backplane.redaction import redact
 from meho_backplane.redaction.resolver import get_default_policy
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._result_store_helpers import MemoryResultStore
 from tests._reveal_fetch_helpers import fetch_on_value_page
 
@@ -243,6 +244,9 @@ async def _read(
     approved: bool = False,
     console_value_page: bool = False,
 ) -> Any:
+    # An agent needs a grant. With it, a ``safe`` read runs at once.
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(operator.tenant_id, operator.sub)
     params: dict[str, Any] = {"path": "app/db"}
     if reveal:
         params["reveal_secret"] = True

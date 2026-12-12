@@ -143,6 +143,8 @@ CONTRACT_TESTS: tuple[str, ...] = (
     "tests/cross/test_platform_admin_fact_set_for_a_person_only.py",
     # Names of removed install variables, read from every file in the package.
     "tests/cross/test_removed_variables.py",
+    # The name of the removed agent grant setting, read from every file in the package.
+    "tests/cross/test_agent_grant_setting_is_gone.py",
     # Imports of the new policy model, read from every module in the package.
     "tests/cross/test_policy_approvals_part.py",
     # Calls of the level code, read from every module in the package.

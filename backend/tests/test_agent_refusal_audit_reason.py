@@ -130,12 +130,13 @@ def _refusal(rows: list[AuditLog]) -> AuditLog:
 
 
 async def _seed_deny_grant() -> None:
+    """A ``deny`` row for the vault operations: it is narrower than the agent's ``*`` row."""
     async with get_sessionmaker()() as session:
         session.add(
             AgentPermission(
                 tenant_id=_TENANT_A,
                 principal_sub=_AGENT,
-                op_pattern="*",
+                op_pattern="vault.*",
                 verdict="deny",
                 created_by_sub="seed-admin",
             )
@@ -168,7 +169,7 @@ async def test_agent_grant_and_role_refusals_get_different_codes(
     assert role_row.payload["error"]["reason_code"] == ROLE_INSUFFICIENT
     assert "needs the tenant_admin role" in role_row.payload["error"]["reason"]
     assert grant_row.payload["error"]["reason_code"] == AGENT_GRANT_DENIED
-    assert "pattern='*'" in grant_row.payload["error"]["reason"]
+    assert "pattern='vault.*'" in grant_row.payload["error"]["reason"]
     assert "agent agent:reader acting for" in grant_row.payload["error"]["reason"]
 
 

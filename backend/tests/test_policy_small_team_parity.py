@@ -13,7 +13,7 @@
   whole install, every operation keeps its risk level, its "always wait",
   who may approve it, and the answer of the real policy check
   (``policy_gate``: run, wait or refuse, and the reason) for seven kinds of
-  caller, with grants and a run approval, also with ``AGENT_GRANT_REQUIRED=on``.
+  caller, with grants and a run approval.
   A file with a stricter approve entry or a named operation fails this check. A
   binding in the file fails the ``validate`` check: an install's file may not
   hold bindings.
@@ -444,25 +444,6 @@ async def test_importing_the_file_changes_no_operation() -> None:
     assert all(
         changed[k]["gate"] == with_file[k]["gate"] for k in with_file if k[1] != waits_now[1]
     )
-
-
-@pytest.mark.asyncio
-async def test_importing_the_file_changes_no_operation_when_agents_need_a_grant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Same comparison with ``AGENT_GRANT_REQUIRED=on``: the file still changes no answer."""
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "on")
-    await _register_all()
-    rows = await _all_rows()
-    assert len(rows) > 100, "the registrars registered too few operations"
-    await _seed_grants(rows)
-
-    without_file = await _answers(rows)
-
-    await _store_install_policy(_small_team())
-    with_file = await _answers(rows)
-
-    assert with_file == without_file
 
 
 @pytest.mark.asyncio

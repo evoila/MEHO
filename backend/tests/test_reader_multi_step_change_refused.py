@@ -64,6 +64,7 @@ from meho_backplane.operations.typed_register import (
 from meho_backplane.settings import get_settings
 from tests import _composite_wait_audit_helpers as h
 from tests import _credential_step_always_waits_helpers as s
+from tests._agent_grants import give_read_everything
 from tests._composite_wait_audit_helpers import NoOpVaultConnector
 from tests.test_agent_grant_required import _AGENT, _TENANT, _reset_state, stub_embedding_service
 from tests.test_approved_run_rights import _required_settings_env, _token
@@ -99,6 +100,8 @@ async def _stand_ins(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
         await h.register_composite(
             session, s.COMPOSITE_OP_ID, "one_step_composite", module=s.__name__
         )
+    # The agent has a grant: the rules for a Reader are what these tests check.
+    await give_read_everything(_TENANT, _AGENT)
     yield
     for op_id in (_CLASS_STEP, s.WRITE_STEP, s.MINT_STEP):
         _DECLARED.pop(op_id, None)

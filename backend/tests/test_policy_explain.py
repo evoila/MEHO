@@ -188,7 +188,6 @@ async def test_a_destructive_call_waits_by_the_fixed_rule(
 async def test_deny_for_an_agent_without_a_grant(
     client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "on")
     get_settings.cache_clear()
     await _setup(embedding)
     key = make_rsa_keypair("kid-expl-deny")

@@ -33,6 +33,7 @@ from meho_backplane.operations import dispatch, register_typed_operation, reset_
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests.test_destructive_preview_binding import _operator
 
 from . import _reveal_fetch_helpers as reveal_helpers
@@ -114,6 +115,8 @@ def _in_console(operator: Operator) -> Operator:
 
 async def _call(operator: Operator, *, key: str | None = _KEY, **params: Any) -> uuid.UUID:
     """Call the dangerous operation; the call waits for approval."""
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(operator.tenant_id, operator.sub)
     parked = await dispatch(
         operator=operator,
         connector_id=reveal_helpers.CONNECTOR_ID,

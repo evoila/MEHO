@@ -43,6 +43,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ServicePrincipalGrant, Target
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.typed_register import register_typed_operation
+from tests._agent_grants import give_read_everything
 from tests._grant_rows import seed_grant_row
 from tests._hard_to_undo_helpers import (
     RUNS,
@@ -203,7 +204,12 @@ def _agent() -> Operator:
 
 
 async def _seed_grants() -> None:
-    """A standing grant of the service login for each of the seven calls."""
+    """A standing grant of the service login for each of the seven calls, and a grant for the agent.
+
+    An agent with no grant is refused. With the "read everything" grant its
+    calls get the answer of their level.
+    """
+    await give_read_everything(TENANT, "agent:deliver")
     for op_id in _SEVEN:
         await seed_grant_row(
             model=ServicePrincipalGrant,

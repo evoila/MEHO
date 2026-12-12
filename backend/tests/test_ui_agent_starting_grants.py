@@ -36,7 +36,6 @@ from meho_backplane.auth.agent_principals import (
 )
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AgentDefinition, AgentPermission, Target
-from meho_backplane.settings import get_settings
 from tests.test_ui_agents import (  # noqa: F401 -- the autouse fixtures apply by import
     _OP_A,
     _TENANT_A,
@@ -54,11 +53,6 @@ from tests.test_ui_agents import (  # noqa: F401 -- the autouse fixtures apply b
 
 _REGISTER = "/ui/agents/principals/register"
 _CREATE = "/ui/agents/create"
-
-
-def _switch(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", mode)
-    get_settings.cache_clear()
 
 
 def _seed_target(name: str, *, tenant_id: uuid.UUID = _TENANT_A) -> str:
@@ -172,15 +166,9 @@ def test_pick_has_three_options_and_none_is_selected(path: str) -> None:
         "read-targets",
     ]
     assert not any("checked" in r for r in radios)
-    # With the switch off (the default) the pick is optional.
-    assert not any("required" in r for r in radios)
-    assert "(optional)" in body
 
 
-def test_pick_is_required_while_the_switch_is_not_off(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "observe")
+def test_the_register_form_marks_the_pick_required() -> None:
     client, mock, _csrf = _admin_client(with_csrf=False)
     try:
         body = client.get(_REGISTER).text
@@ -190,6 +178,7 @@ def test_pick_is_required_while_the_switch_is_not_off(
     assert len(radios) == 3
     assert all("required" in r for r in radios)
     assert not any("checked" in r for r in radios)
+    assert re.search(r"Starting grants\s*<span[^>]*>\(optional\)", body) is None
 
 
 def _help_texts(body: str) -> dict[str, str]:
@@ -205,40 +194,26 @@ def _help_texts(body: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("path", [_REGISTER, _CREATE])
-@pytest.mark.parametrize("mode", ["off", "observe"])
-def test_help_says_the_limits_need_the_switch_on(
-    monkeypatch: pytest.MonkeyPatch, path: str, mode: str
-) -> None:
-    """With the switch off or observe, the text does not promise limits MEHO does not apply."""
-    _switch(monkeypatch, mode)
+def test_help_states_the_limits(path: str) -> None:
     client, mock, _csrf = _admin_client(with_csrf=False)
     try:
         texts = _help_texts(client.get(path).text)
     finally:
         mock.stop()
-    assert "runs nothing until" not in texts["none"]
-    assert f"AGENT_GRANT_REQUIRED is {mode}" in texts["none"]
-    assert "can still run safe operations" in texts["none"]
-    assert "only when AGENT_GRANT_REQUIRED is on" in texts["none"]
-    assert "only on the targets" not in texts["read-targets"]
-    assert f"AGENT_GRANT_REQUIRED is {mode}" in texts["read-targets"]
-    assert "also run on other targets" in texts["read-targets"]
-    assert texts["read-everything"].startswith("Safe operations run at once on every target.")
-
-
-@pytest.mark.parametrize("path", [_REGISTER, _CREATE])
-def test_help_states_the_limits_with_the_switch_on(
-    monkeypatch: pytest.MonkeyPatch, path: str
-) -> None:
-    _switch(monkeypatch, "on")
-    client, mock, _csrf = _admin_client(with_csrf=False)
-    try:
-        texts = _help_texts(client.get(path).text)
-    finally:
-        mock.stop()
-    assert texts["none"] == "The agent runs nothing until an admin adds a grant."
-    assert texts["read-targets"] == "The same, but only on the targets you pick below."
-    assert "AGENT_GRANT_REQUIRED" not in texts["read-everything"]
+    assert texts["none"] == (
+        "Adds no grant. The agent keeps the grants it has. An agent with no grant runs nothing."
+    )
+    assert texts["read-targets"] == (
+        "The same kind of grant, one for each target you pick below. A pick "
+        "adds grants and never takes one away: to narrow an agent that "
+        "already has a wider grant, revoke that grant on the agent grants page."
+    )
+    assert texts["read-everything"] == (
+        "One grant for every operation on every target. Safe calls run at once by "
+        "default. The policy decides if caution and dangerous calls wait; with the "
+        "default policy they wait for a person. Destructive calls always wait."
+    )
+    assert not [text for text in texts.values() if "AGENT_GRANT_REQUIRED" in text]
 
 
 def test_pick_lists_only_the_tenants_live_targets() -> None:
@@ -265,16 +240,15 @@ def test_pick_says_when_the_tenant_has_no_targets() -> None:
     assert "data-no-targets" in body
 
 
-def test_edit_form_shows_the_pick_without_marking_it_required(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_edit_form_shows_the_pick_without_marking_it_required() -> None:
     """The edit form shows the pick; the service asks for it only when needed (#6389)."""
     client, mock, csrf = _admin_client()
     _seed_principal(tenant_id=_TENANT_A, keycloak_client_id="agent-triage")
     try:
-        created = client.post(_CREATE, data=_create_form(), headers=_csrf_headers(csrf))
+        created = client.post(
+            _CREATE, data=_create_form(starting_grants="none"), headers=_csrf_headers(csrf)
+        )
         assert created.status_code == 204, created.text
-        _switch(monkeypatch, "on")
         body = client.get("/ui/agents/triage/edit").text
     finally:
         mock.stop()
@@ -495,11 +469,8 @@ def test_create_none_writes_nothing_and_goes_back_to_the_list() -> None:
     assert _grant_rows("agent-triage") == []
 
 
-def test_create_missing_pick_with_the_switch_on_shows_the_text_next_to_the_field(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """With the switch on and no grant on the agent, the service needs a pick."""
-    _switch(monkeypatch, "on")
+def test_create_missing_pick_shows_the_text_next_to_the_field() -> None:
+    """With no grant on the agent, the service needs a pick."""
     client, mock, csrf = _admin_client()
     _seed_principal(tenant_id=_TENANT_A, keycloak_client_id="agent-triage")
     try:

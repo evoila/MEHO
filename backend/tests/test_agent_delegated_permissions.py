@@ -130,8 +130,21 @@ async def test_agent_deny_grant_denies_an_op_the_person_may_run() -> None:
     assert "agent agent:reader acting for alice" in reason
 
 
-async def test_agent_safety_default_applies_without_a_grant() -> None:
-    """With no grant, a caution op waits for approval, as for the agent alone."""
+@pytest.mark.parametrize("level", ["safe", "caution"])
+async def test_an_agent_without_a_grant_is_refused(level: str) -> None:
+    """With no grant, the run's agent is refused, as the agent alone is."""
+    with actor_delegation(_AGENT):
+        verdict, reason = await policy_gate(
+            operator=_person(), descriptor=_descriptor(safety_level=level), target=None
+        )
+    assert verdict is PermissionVerdict.DENY
+    assert reason is not None
+    assert "agent agent:reader acting for alice: agent_no_grant:" in reason
+
+
+async def test_a_caution_op_waits_with_an_auto_execute_grant() -> None:
+    """A grant lets the agent ask; a caution op then waits for approval."""
+    await _seed_grant("notes.item.*", "auto-execute")
     with actor_delegation(_AGENT):
         verdict, _reason = await policy_gate(
             operator=_person(), descriptor=_descriptor(safety_level="caution"), target=None
@@ -141,7 +154,7 @@ async def test_agent_safety_default_applies_without_a_grant() -> None:
 
 async def test_agent_auto_execute_grant_runs_a_safe_op() -> None:
     """When both may run the op, it runs."""
-    await _seed_grant("vault.kv.*", "auto-execute")
+    await _seed_grant("notes.item.*", "auto-execute")
     with actor_delegation(_AGENT):
         verdict, reason = await policy_gate(
             operator=_person(), descriptor=_descriptor(), target=None
@@ -152,7 +165,7 @@ async def test_agent_auto_execute_grant_runs_a_safe_op() -> None:
 
 async def test_person_requires_approval_still_applies_when_the_agent_may_run() -> None:
     """The person's own approval rule still holds inside a direct run."""
-    await _seed_grant("vault.kv.*", "auto-execute")
+    await _seed_grant("notes.item.*", "auto-execute")
     with actor_delegation(_AGENT):
         verdict, reason = await policy_gate(
             operator=_person(),
@@ -166,6 +179,7 @@ async def test_person_requires_approval_still_applies_when_the_agent_may_run() -
 
 async def test_grant_for_another_agent_does_not_apply() -> None:
     """Only the run's own agent grants count."""
+    await _seed_grant("*", "auto-execute")
     await _seed_grant("*", "deny", principal_sub="agent:other")
     with actor_delegation(_AGENT):
         verdict, _reason = await policy_gate(
@@ -268,6 +282,7 @@ async def test_a_wait_or_a_refusal_of_the_agent_uses_no_standing_grant_of_the_ca
 
 async def test_agent_needs_approval_does_not_use_the_person_standing_grant() -> None:
     """A call that waits for approval does not record a standing grant as used."""
+    await _seed_grant("*", "auto-execute")
     async with get_sessionmaker()() as session:
         if await session.get(Tenant, _TENANT) is None:
             session.add(Tenant(id=_TENANT, slug="t-4237", name="Tenant 4237"))

@@ -61,6 +61,10 @@ answers work the same on every install:
   `sandbox_mode` field. Test mode has its own field `yolo_mode`
   ([test-mode.md](test-mode.md)).
 
+An agent login with no matching grant is refused on every install, on
+every risk level (`agent_no_grant`); there is no setting for it
+([agent-permission-model.md](agent-permission-model.md)).
+
 
 ## The file
 

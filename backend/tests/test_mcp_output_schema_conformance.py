@@ -66,6 +66,7 @@ from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import RESULT_COMPLETE_RESPONSE_WIRE_MIN_BYTES, get_settings
 from meho_backplane.topology.resolvers import NodeNotFoundError
 from meho_backplane.topology.schemas import TopologyEdge, TopologyEdgeEndpoint
+from tests._agent_grants import give_read_everything
 from tests._result_store_helpers import MemoryResultStore
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
@@ -1180,6 +1181,7 @@ async def test_topology_annotate_parked_branch_conforms(
     """
     client, _op = custom_client
     await _seed_tenant()
+    await give_read_everything(OPERATOR_TENANT_ID, "op-conformance")
     await _seed_node(kind="service", name="svc-x")
     await _seed_node(kind="database", name="db-y")
     payload = _assert_conforms(
@@ -1249,6 +1251,7 @@ async def test_meho_targets_register_parked_branch_conforms(
     """
     client, _op = custom_client
     await _seed_tenant()
+    await give_read_everything(OPERATOR_TENANT_ID, "op-conformance")
     payload = _assert_conforms(
         "meho_targets_register",
         _call(

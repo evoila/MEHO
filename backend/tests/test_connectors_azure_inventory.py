@@ -71,6 +71,7 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
+from tests._agent_grants import give_read_everything
 from tests._azure_fixtures import (
     ARM_BASE,
     ARM_HOST,
@@ -678,6 +679,8 @@ async def test_without_names_only_the_calling_target_is_read(azure: AzureConnect
 async def test_an_agent_cannot_read_a_subscription_it_may_not_use(azure: AzureConnector) -> None:
     """A deny grant on target B keeps B out of the query; a needs-approval grant too."""
     agent = _caller(PrincipalKind.AGENT, "agent-azure-reader")
+    # The agent may read everything else; the grants below are on B and C only.
+    await give_read_everything(MEHO_TENANT, agent.sub)
     target_b = await _add_target("azure-sub-b", SUBSCRIPTION_B)
     target_c = await _add_target("azure-sub-c", SUBSCRIPTION_C)
     async with get_sessionmaker()() as session:

@@ -50,6 +50,7 @@ from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.operations.op_policy import apply_step_policy
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._run_after_approval_helpers import as_the_asker
 from tests._step_lists import own_step_lists
 
@@ -96,7 +97,11 @@ async def _handler(target: Any, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _register(embedding: AsyncMock) -> None:
-    """A ``safe`` operation: every caller runs it at once without an override."""
+    """A ``safe`` operation: every caller runs it at once without an override.
+
+    The agent holds the "read everything" grant: an agent with no grant is refused.
+    """
+    await give_read_everything(_TENANT, "agent:stepovr")
     await register_typed_operation(
         **_FIX,
         op_id=_OP,

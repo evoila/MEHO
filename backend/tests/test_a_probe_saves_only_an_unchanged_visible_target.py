@@ -38,6 +38,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditLog
 from meho_backplane.operations import dispatch
 from meho_backplane.operations._target_connector_limit import connector_id_of, connector_limit
+from tests._agent_grants import give_read_everything
 from tests._oidc_jwt_helpers import (
     make_rsa_keypair,
     mint_token,
@@ -191,6 +192,7 @@ async def test_a_move_to_another_connector_still_in_view_answers_409() -> None:
     """preferred_impl_id moves to a connector the hosted agent's list also keeps: in view, 409."""
     row = await _target("agent-impl-in-view")
     agent = _login("agent:prober", PrincipalKind.AGENT)
+    await give_read_everything(_TENANT_ID, agent.sub)
     limit = frozenset(
         {TARGETS_REGISTRY_CONNECTOR_ID, connector_id_of(_FenceRest), connector_id_of(_FenceSoap)}
     )

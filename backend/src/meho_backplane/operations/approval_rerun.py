@@ -113,7 +113,6 @@ from meho_backplane.operations.uncertain_outcome import (
     connection_lost_after_send,
     with_uncertain_outcome,
 )
-from meho_backplane.settings import get_settings
 
 __all__ = [
     "RERUN_AUDIT_PATH",
@@ -554,10 +553,9 @@ async def _rights_refusal(
 ) -> ApprovalError | None:
     """Refuse the re-run when a new call of *operator* made now would not run.
 
-    The steps of a multi-step operation are checked too, while
-    ``AGENT_GRANT_REQUIRED`` is ``on``, so a refused step refuses the re-run
-    before MEHO takes it. An operation MEHO does not find refuses the re-run
-    (``operation_not_found``).
+    The steps of a multi-step operation are checked too, so a refused step
+    refuses the re-run before MEHO takes it. An operation MEHO does not find
+    refuses the re-run (``operation_not_found``).
     """
     from meho_backplane.operations._lookup import lookup_descriptor, parse_connector_id
     from meho_backplane.operations.wait_when_set import raise_descriptor_for_call
@@ -592,7 +590,7 @@ async def _rights_refusal(
             preview_hash=request.preview_hash,
         )
         step_reason = None
-        if refusal is None and get_settings().agent_grant_required == "on":
+        if refusal is None:
             step_reason = await approved_step_refusal(
                 operator=operator,
                 descriptor=descriptor,

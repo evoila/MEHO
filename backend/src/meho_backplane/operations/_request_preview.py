@@ -70,7 +70,6 @@ from typing import TYPE_CHECKING, Any, Final
 import structlog
 
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.permissions import agent_no_grant_log_scope
 from meho_backplane.connectors import resolve_connector_or_label
 from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
 from meho_backplane.op_classes import SECRET_REQUEST_OP_CLASSES
@@ -688,14 +687,13 @@ async def _stop_of_the_call(
         # the stop is repaired.
         raise_descriptor_for_reveal(descriptor, reveal_secret=reveal_secret)
         raise_descriptor_for_params(descriptor, params)
-        with agent_no_grant_log_scope():
-            governance = await _governance_fields(
-                operator=operator,
-                descriptor=descriptor,
-                target=target,
-                connector_id=connector_id,
-                params=params,
-            )
+        governance = await _governance_fields(
+            operator=operator,
+            descriptor=descriptor,
+            target=target,
+            connector_id=connector_id,
+            params=params,
+        )
         return {**envelope, **governance}
     return {
         **envelope,
@@ -802,8 +800,8 @@ async def governance_and_gate(
     person's call that runs at once). A call that would run at once is
     also checked step by step (:func:`preview_step_verdict`, #5492): a
     multi-step operation reads as covered only when its write steps are
-    too. With ``AGENT_GRANT_REQUIRED=on`` a call that would run or wait
-    reads as ``deny`` when a write step has no grant or a ``deny`` grant,
+    too. A call that would run or wait reads as ``deny`` when a write step
+    of an agent's call has no grant or a ``deny`` grant,
     or when an agent calls a multi-step operation that changes something
     and declares no steps (:func:`agent_step_refusal`), as the dispatcher
     refuses it.
@@ -835,7 +833,7 @@ async def governance_and_gate(
     stamp = take_rule()
     step_stamp = None
     step_refusal = None
-    if verdict is not PermissionVerdict.DENY and get_settings().agent_grant_required == "on":
+    if verdict is not PermissionVerdict.DENY:
         # The same up-front check the dispatcher runs (#6189).
         step_refusal = await agent_step_refusal(
             operator=operator, descriptor=descriptor, connector_id=connector_id, target=target
@@ -1214,31 +1212,29 @@ async def _preview_with_governance(
     # the agent sees one follows the op and PREVIEW_TYPED_WRITES alone.
     previewable = _is_previewable(descriptor)
     raise_descriptor_for_params(descriptor, params)
-    # The park check and the governance fields each run the policy gate.
-    with agent_no_grant_log_scope():
-        envelope = await _park_check_envelope(
-            operator=operator,
-            descriptor=descriptor,
-            connector_id=connector_id,
-            op_id=op_id,
-            target=target,
-            params=params,
-        ) or await _preview_resolved_op(
-            operator=operator,
-            connector_id=connector_id,
-            op_id=op_id,
-            descriptor=descriptor,
-            target=target,
-            params=params,
-            previewable=previewable,
-        )
-        governance = await _governance_fields(
-            operator=operator,
-            descriptor=descriptor,
-            target=target,
-            connector_id=connector_id,
-            params=params,
-        )
+    envelope = await _park_check_envelope(
+        operator=operator,
+        descriptor=descriptor,
+        connector_id=connector_id,
+        op_id=op_id,
+        target=target,
+        params=params,
+    ) or await _preview_resolved_op(
+        operator=operator,
+        connector_id=connector_id,
+        op_id=op_id,
+        descriptor=descriptor,
+        target=target,
+        params=params,
+        previewable=previewable,
+    )
+    governance = await _governance_fields(
+        operator=operator,
+        descriptor=descriptor,
+        target=target,
+        connector_id=connector_id,
+        params=params,
+    )
     # A call that would wait gets the op's check of its card, as the call does.
     if (
         envelope.get("status") == "ok"

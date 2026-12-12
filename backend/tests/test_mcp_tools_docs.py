@@ -65,6 +65,7 @@ from meho_backplane.untrusted_text import (
     NEUTRALISED_DELIMITER,
     wrap_untrusted_text,
 )
+from tests._agent_grants import give_read_everything
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
     isolated_registry,  # noqa: F401 — pytest-discovered autouse fixture
@@ -1299,6 +1300,7 @@ def test_tools_call_search_docs_deny_row_for_another_target_does_not_block(
     _seed_collection_sync(backend=_SOFT_SCOPE_ON)
     asyncio.run(_seed_target())
     asyncio.run(_deny_target(str(uuid.uuid4())))
+    asyncio.run(give_read_everything(OPERATOR_TENANT_ID, _AGENT_CLIENT_ID))
     fake = _fake_corpus(_SAMPLE_CHUNK)
     with patch(_CORPUS_SEAM, new=fake):
         response = _search_call(agent_docs_client, {"collection": "vmware", "target": "vcenter-01"})

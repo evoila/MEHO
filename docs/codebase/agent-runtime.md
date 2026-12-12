@@ -1138,8 +1138,8 @@ The agent runtime closes that gap with a wrapped `call_operation`. On
    original in-memory `params` (passed through `call_operation_with_approval`
    in `operations/meta_tools.py`). The dispatcher does not ask for the
    approval again, but it checks the agent's rights as for a new call made
-   now (`operations/approved_run_rights.py`): a `deny` grant, or no grant
-   with the switch `on`, refuses the run.
+   now (`operations/approved_run_rights.py`): a `deny` grant, or no
+   matching grant, refuses the run.
    If the waiting row is a composite sub-op (`resume_parent` set), the waiter
    runs the parent composite again with the approved sub-op cleared, through
    the same helper the operator surface uses. That re-run uses the target the

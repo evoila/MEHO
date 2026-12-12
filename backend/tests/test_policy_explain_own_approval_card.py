@@ -44,6 +44,7 @@ from tests.test_rights_change_console_run import (
     keycloak,  # noqa: F401 -- fixture: registers the Keycloak operations
 )
 
+from ._agent_grants import give_read_everything
 from ._own_approval_cases import DEPENDS, MACHINE, call
 
 _OP = "keycloak.authflow.ensure_approval_flow"
@@ -173,6 +174,8 @@ async def test_case_d_a_machine_login_reads_false_and_the_approve_refuses_it(
 ) -> None:
     await _seed_demo_target()
     asker = _machine(kind, web=False)
+    # An agent needs a grant. With it, its call waits like the service login's.
+    await give_read_everything(_TENANT_ID, _machine(PrincipalKind.AGENT, web=False).sub)
     answer = await explain_call(
         CallQuestion(
             asker=asker, me=True, connector_id=_CONNECTOR_ID, op_id=_OP, target=target_name

@@ -10380,7 +10380,7 @@
           "agents"
         ],
         "summary": "Create Agent",
-        "description": "Create one agent definition under the operator's tenant.\n\n``tenant_admin`` only. A duplicate ``(tenant, name)`` returns 409\n``agent_already_exists`` (the per-tenant name natural-key contract\nthe ``agent_definition_tenant_name_idx`` unique index enforces).\nThe system prompt / toolset content is never bound to the audit row;\nonly the agent name and the starting grant pick are. A missing pick\n(while the switch is not ``off`` and the agent has no grant) or an\nunknown target name returns 422 and writes nothing. A pick that adds\ngrants is for a person only, the same rule as the grant routes: an\nagent, service or runner login gets 403 ``human_principal_required``.\nThe answer lists the live grants of the agent in ``live_grants``.",
+        "description": "Create one agent definition under the operator's tenant.\n\n``tenant_admin`` only. A duplicate ``(tenant, name)`` returns 409\n``agent_already_exists`` (the per-tenant name natural-key contract\nthe ``agent_definition_tenant_name_idx`` unique index enforces).\nThe system prompt / toolset content is never bound to the audit row;\nonly the agent name and the starting grant pick are. A missing pick\n(while the agent has no grant) or an unknown target name returns 422\nand writes nothing. A pick only adds grants and never takes one away;\nto narrow an agent that already has a wider grant, revoke that grant\n(``meho agent grant revoke``). A pick that adds grants is for a\nperson only, the same rule as the grant routes: an agent, service or\nrunner login gets 403 ``human_principal_required``.\nThe answer lists the live grants of the agent in ``live_grants``.",
         "operationId": "create_agent_api_v1_agents_post",
         "parameters": [
           {
@@ -10486,7 +10486,7 @@
           "agents"
         ],
         "summary": "Edit Agent",
-        "description": "Apply a partial update to one agent definition by name.\n\n``tenant_admin`` only. Only the fields the caller set are applied\n(``exclude_unset``), so a PATCH can change a single field. ``name``\nis not updatable -- renaming is a delete + recreate. A cross-tenant\n/ absent name returns 404 ``agent_not_found``. A new ``identity_ref``\nthat names an agent with no grant needs ``starting_grants`` while the\nswitch is not ``off``, the same rules and errors as a create (#6389).\nThe answer lists the live grants of the agent in ``live_grants``.",
+        "description": "Apply a partial update to one agent definition by name.\n\n``tenant_admin`` only. Only the fields the caller set are applied\n(``exclude_unset``), so a PATCH can change a single field. ``name``\nis not updatable -- renaming is a delete + recreate. A cross-tenant\n/ absent name returns 404 ``agent_not_found``. A new ``identity_ref``\nthat names an agent with no grant needs ``starting_grants``, the same\nrules and errors as a create (#6389). A pick only adds grants and\nnever takes one away; to narrow an agent that already has a wider\ngrant, revoke that grant (``meho agent grant revoke``).\nThe answer lists the live grants of the agent in ``live_grants``.",
         "operationId": "edit_agent_api_v1_agents__name__patch",
         "parameters": [
           {
@@ -48038,7 +48038,7 @@
         "properties": {
           "set": {
             "$ref": "#/components/schemas/StartingGrantSet",
-            "description": "'none': MEHO writes no grant. With AGENT_GRANT_REQUIRED='on' the agent then runs nothing until an admin adds a grant; with 'off' or 'observe' it can still run safe operations at once. 'read-everything': safe operations run at once on every target; everything else waits for a person's approval. 'read-targets': one grant for each target in 'targets'; safe operations run at once there. Only with 'on' does this keep the agent off other targets."
+            "description": "'none': MEHO writes no grant. An agent with no grant runs nothing until an admin adds one. 'read-everything': one grant for every operation on every target. Safe calls run at once by default. The policy decides if caution and dangerous calls wait; with the default policy they wait for a person. Destructive calls always wait. 'read-targets': one such grant for each target in 'targets'; it covers only that target. A pick adds grants and never takes one away: to narrow an agent that already has a wider grant, revoke that grant (meho agent grant revoke)."
           },
           "targets": {
             "items": {

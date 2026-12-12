@@ -48,6 +48,7 @@ from meho_backplane.operations.approval_queue import approve_request, resume_dis
 from meho_backplane.operations.governed_subops import _REGISTRY, register_governed_subops
 from meho_backplane.operations.meta_tools import preview_operation
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 from . import _composite_wait_audit_helpers as h
 from . import _credential_step_always_waits_helpers as s
@@ -85,6 +86,12 @@ def _state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     clear_registry()
     reset_broadcast_client_for_testing()
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_state: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT, "agent-login", "agent-standin")
 
 
 @pytest.fixture(autouse=True)

@@ -42,6 +42,7 @@ from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
 )
+from tests._agent_grants import give_read_everything
 from tests._targets_helpers import _insert_target
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
@@ -196,6 +197,7 @@ async def test_an_agent_call_waits_for_approval(
     _agent_client: TestClient,
     _seeded_target: TargetORM,
 ) -> None:
+    await give_read_everything(OPERATOR_TENANT_ID, "agent:fixer")
     body = _update_call(
         _agent_client, {"target_id": str(_seeded_target.id), "secret_ref": _NEW_REF}
     )
@@ -209,6 +211,7 @@ async def test_an_extras_changes_call_waits_then_changes_only_the_named_key(
     _seeded_target: TargetORM,
 ) -> None:
     start = {"tags": ["a"], "limits": {"cpu": 2}, "strict": True, "retries": 3, "gone": "x"}
+    await give_read_everything(OPERATOR_TENANT_ID, "agent:fixer")
     async with get_sessionmaker()() as session, session.begin():
         stored = await session.get(TargetORM, _seeded_target.id)
         assert stored is not None

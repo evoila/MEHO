@@ -33,8 +33,7 @@ surface, or in the agent's own wait) and every re-run check:
   does not go ahead.
 * **Once**: the approved call goes ahead once in a run.
 * **The grants of an agent that asked**, and of the acting agent of a
-  hosted agent run: a ``deny`` grant, or no grant while
-  ``AGENT_GRANT_REQUIRED`` is ``on``, refuses the run.
+  hosted agent run: a ``deny`` grant, or no grant, refuses the run.
 * **A revoked agent login** (the caller, or the acting agent of a hosted
   agent run) and a blocked login refuse the run.
 

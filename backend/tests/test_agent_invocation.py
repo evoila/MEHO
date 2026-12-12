@@ -64,6 +64,7 @@ from meho_backplane.agent.run import (
     AgentRunEventKind,
     PydanticAgentRun,
 )
+from meho_backplane.agents.grant_sets import StartingGrants, StartingGrantSet
 from meho_backplane.agents.schemas import AgentDefinitionCreate, AgentModelTier
 from meho_backplane.agents.service import AgentDefinitionService
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
@@ -161,8 +162,13 @@ async def _seed_definition(
     toolset: dict[str, Any] | None = None,
     system_prompt: str = "You read secrets via MEHO operations.",
     turn_budget: int = 5,
+    starting_grants: str = "read-everything",
 ) -> None:
     """Insert an agent definition for *tenant_id* via the CRUD service.
+
+    The agent gets the starting grant set *starting_grants*. With
+    ``read-everything`` its ``safe`` calls run at once and every other level
+    waits for a person; with ``none`` it has no grant and runs nothing.
 
     G11.2-T8 (#1099): the service now rejects an ``identity_ref`` that
     doesn't resolve to a registered principal, so seed the matching
@@ -204,6 +210,7 @@ async def _seed_definition(
             toolset=toolset or {},
             turn_budget=turn_budget,
             enabled=enabled,
+            starting_grants=StartingGrants(set=StartingGrantSet(starting_grants)),
         ),
     )
 
@@ -1549,7 +1556,7 @@ async def test_direct_run_is_limited_by_the_agent_grants(
     identities.
     """
     await _seed_echo_op(stub_embedding_service)
-    await _seed_definition(toolset={"meta_tools": ["call_operation"]})
+    await _seed_definition(toolset={"meta_tools": ["call_operation"]}, starting_grants="none")
     await _seed_agent_grant(principal_sub="agent:reader", op_pattern="*", verdict="deny")
     invoker = _invoker_with(_call_op_then_text("answer"))
     person = _make_operator(sub="alice")
@@ -1582,7 +1589,7 @@ async def test_direct_run_by_an_agent_caller_starts_only_its_own_definition(
     audit row names the agent as subject and actor.
     """
     await _seed_echo_op(stub_embedding_service)
-    await _seed_definition(toolset={"meta_tools": ["call_operation"]})
+    await _seed_definition(toolset={"meta_tools": ["call_operation"]}, starting_grants="none")
     await _seed_agent_grant(principal_sub="agent:caller", op_pattern="*", verdict="auto-execute")
     await _seed_agent_grant(principal_sub="agent:reader", op_pattern="*", verdict="deny")
     invoker = _invoker_with(_call_op_then_text("answer"))
@@ -1610,7 +1617,7 @@ async def test_streamed_direct_run_is_limited_by_the_agent_grants(
 ) -> None:
     """The streamed run path applies the agent's grants the same way (#4237)."""
     await _seed_echo_op(stub_embedding_service)
-    await _seed_definition(toolset={"meta_tools": ["call_operation"]})
+    await _seed_definition(toolset={"meta_tools": ["call_operation"]}, starting_grants="none")
     await _seed_agent_grant(principal_sub="agent:reader", op_pattern="*", verdict="deny")
     invoker = _invoker_with(_call_op_then_text("answer"))
     person = _make_operator(sub="alice")

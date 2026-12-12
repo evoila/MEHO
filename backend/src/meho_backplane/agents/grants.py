@@ -287,8 +287,8 @@ def _refuse_credential_auto_execute(payload: AgentGrantCreate) -> None:
       it matches waiting;
     * a ``needs-approval`` or ``deny`` grant: it never runs a call at once;
     * a credential read that is marked in code as one that returns no
-      secret value: its calls run at once, and with ``AGENT_GRANT_REQUIRED``
-      on an agent needs a grant for them.
+      secret value: its calls run at once, and an agent needs a grant for
+      them.
     """
     from meho_backplane.operations.service_grants import credential_call_waits, credential_refusal
 

@@ -51,6 +51,7 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
 
+from ._agent_grants import give_read_everything
 from ._vault_fakes import install_fake_client
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000000c8")
@@ -173,6 +174,8 @@ def _names_nothing(text: str) -> None:
 
 
 async def _send(connector_id: str, op_id: str, params: dict[str, Any]) -> OperationResult:
+    # An agent needs a grant. With it, its call reaches the checks of the move.
+    await give_read_everything(_TENANT_ID, _AGENT.sub)
     with connector_limit(_NO_KEYCLOAK):
         return await dispatch(
             operator=_AGENT,
