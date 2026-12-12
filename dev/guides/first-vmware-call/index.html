@@ -2254,6 +2254,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#multi-step-operations-wait-for-a-person" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multi-step operations wait for a person
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#when-it-does-not-work" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3382,6 +3393,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#multi-step-operations-wait-for-a-person" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multi-step operations wait for a person
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#when-it-does-not-work" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3596,6 +3618,33 @@ the login and the connector. The command then exits with 0. A long list
 comes back as a link to the stored result (<code>result handle:</code>). See
 <a href="../first-operations/">Run your first operations</a> for the rest of the
 ladder.</p>
+<h2 id="multi-step-operations-wait-for-a-person">Multi-step operations wait for a person<a class="headerlink" href="#multi-step-operations-wait-for-a-person" title="Permanent link">&para;</a></h2>
+<p>A multi-step operation runs other operations as its steps. MEHO looks
+for a stored row for each step: a known operation with its facts. The
+VMware connector package ships no stored rows for these steps. For an
+operation of a connector package, a step with no stored row counts as
+<code>dangerous</code>. The operation gets the highest level of itself and its
+steps. For an imported operation, a step with no stored row counts as
+<code>destructive</code>.</p>
+<p>On a target marked high risk, a step with no stored row counts as
+<code>destructive</code>, so the operation is <code>destructive</code> too.</p>
+<p><strong>Check one call.</strong> Ask <code>meho policy explain</code> with the target of the
+call, for example
+<code>meho policy explain vmware-rest-9.0 vmware.composite.datastore.dir.create --me --target &lt;target-name&gt;</code>.
+The answer says if your call runs, waits for a person or is denied, and
+why. When the call waits, the answer also says who may approve it on
+your install.
+<a href="../policy-file/#why-does-a-call-run-wait-or-fail-meho-policy-explain">Why does a call run, wait or fail?</a>
+explains the answer, how to ask for another login, and what the answer
+does not check.
+<a href="../who-is-calling/">Who is calling</a> says which calls wait for which kind
+of caller.
+<a href="../approvals-and-break-glass/#who-may-approve">Who may approve</a> says who
+approves a waiting call.
+<code>GET /api/v1/operations/governed-subops</code> lists the steps of an
+operation.</p>
+<p><strong>What comes later.</strong> A later version of the VMware connector package
+ships the step rows with their facts.</p>
 <h2 id="when-it-does-not-work">When it does not work<a class="headerlink" href="#when-it-does-not-work" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
