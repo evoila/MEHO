@@ -14,6 +14,8 @@ You have a running MEHO and a login. These pages take you to real work:
    approve their own changes, an Operator needs a second person (with one
    narrow exception), and a Reader cannot run changes. Read
    [Who may approve](../guides/approvals-and-break-glass.md#who-may-approve).
+   Many VMware multi-step operations wait for a person:
+   [Multi-step operations wait for a person](../guides/first-vmware-call.md#multi-step-operations-wait-for-a-person).
 
 More guides are in [Do real work](../guides/index.md).
 
