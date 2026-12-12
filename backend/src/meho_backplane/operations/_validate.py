@@ -722,6 +722,9 @@ REFUSALS_BEFORE_MODEL: Final[dict[str, str]] = {
     "reader_change": "a caller with the Reader role may not ask for a change",
     "requester_check": "the operation's own check refuses who asks for this call",
     "mcp_profile": "the MCP profile of the session refuses this call",
+    "step_not_available": (
+        "a step of the call has an operation that the tenant may not use, so it is not sent"
+    ),
 }
 
 
@@ -792,8 +795,9 @@ async def policy_gate(
 async def gate_decision(facts: CallFacts) -> CallDecision:
     """The answer of the policy gate for *facts*, with the rule and the level in force.
 
-    Three refusals run first: an agent login that MEHO revoked, a caller who
-    may not ask for this call at all (a Reader who asks for a change, the
+    Four refusals run first: an agent login that MEHO revoked, a step whose
+    operation the tenant may not use (:func:`_unavailable_step`), a caller
+    who may not ask for this call at all (a Reader who asks for a change, the
     operation's own requester check), and an MCP profile with a connector
     list (#6099). Each keeps its own rule for the audit row
     (:data:`REFUSALS_BEFORE_MODEL`, ``gate:<rule>``). Then
@@ -815,6 +819,9 @@ async def gate_decision(facts: CallFacts) -> CallDecision:
     revoked = await _revoked_agent_denial(operator)
     if revoked is not None:
         return _refused_before_model("agent_revoked", revoked)
+    unavailable = await _unavailable_step(operator.tenant_id, descriptor)
+    if unavailable is not None:
+        return _refused_before_model("step_not_available", unavailable)
     # The row the checks below read to tell whether the call is a change. For
     # a step of a multi-step operation it is the stored row of the step's
     # operation, and the handler's label never makes the step lighter.
@@ -835,6 +842,38 @@ async def gate_decision(facts: CallFacts) -> CallDecision:
     if profile_denial is not None:
         return _refused_before_model("mcp_profile", profile_denial)
     return await decide_call(facts)
+
+
+async def _unavailable_step(tenant_id: Any, descriptor: EndpointDescriptor) -> str | None:
+    """Why a step of this call may not be sent, or ``None``.
+
+    A step's operation is found the way a direct call finds it
+    (:func:`~meho_backplane.operations.call_level.step_not_available`). For a
+    step row, the step itself counts. For a multi-step operation, every step on
+    its registered step lists counts, so the call is refused before anything
+    runs and before any approval request is made. A step whose operation has
+    no stored row at all keeps the rule of a step with no stored row.
+    """
+    from meho_backplane.operations.call_level import step_not_available
+    from meho_backplane.operations.governed_subops import governed_subops_for
+    from meho_backplane.operations.write_steps import is_step_row, step_gate_row
+
+    if is_step_row(descriptor):
+        why = await step_not_available(tenant_id, descriptor)
+        if why is None:
+            return None
+        return f"policy_denied: the step {descriptor.op_id!r} is not sent: {why}."
+    if descriptor.source_kind != "composite":
+        return None
+    for surface in governed_subops_for(descriptor.op_id):
+        for step in surface.sub_op_ids:
+            why = await step_not_available(tenant_id, step_gate_row(surface.connector_id, step))
+            if why is not None:
+                return (
+                    f"policy_denied: {descriptor.op_id!r} runs nothing, because its step "
+                    f"{step!r} is not available: {why}."
+                )
+    return None
 
 
 async def _revoked_agent_denial(operator: Operator) -> str | None:

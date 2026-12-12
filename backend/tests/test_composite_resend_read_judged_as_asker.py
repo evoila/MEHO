@@ -32,7 +32,7 @@ from meho_backplane.auth.principal_block import reset_block_cache
 from meho_backplane.broadcast import reset_broadcast_client_for_testing
 from meho_backplane.connectors.registry import clear_registry
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor
+from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
 from meho_backplane.operations import (
     DispatchChild,
     dispatch,
@@ -40,6 +40,7 @@ from meho_backplane.operations import (
     register_typed_operation,
     reset_dispatcher_caches,
 )
+from meho_backplane.operations._preview import AGENT_REQUESTER_RECORD_KEY, REQUESTER_RECORD_KEY
 from meho_backplane.operations.approval_queue import resume_dispatch_after_approval
 from meho_backplane.operations.composite import run_governed_subop
 from meho_backplane.operations.governed_subops import register_governed_subops
@@ -220,3 +221,38 @@ async def test_a_read_sent_again_with_its_stored_row_runs_to_the_end() -> None:
 
     assert resumed.status == "ok", resumed
     assert _SENT == [_READ, _READ, _WAITING_READ]
+
+
+async def _forget_who_asked(request_id: UUID) -> None:
+    """The stored request loses its record of who asked."""
+    async with get_sessionmaker()() as session:
+        request = await session.get(ApprovalRequest, request_id)
+        assert request is not None
+        request.proposed_effect = {
+            key: value
+            for key, value in (request.proposed_effect or {}).items()
+            if key not in (REQUESTER_RECORD_KEY, AGENT_REQUESTER_RECORD_KEY)
+        }
+        await session.commit()
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_read_sent_again_with_no_record_of_the_asker_is_not_sent() -> None:
+    asker = h.operator(sub="op-asker").model_copy(update={"mcp_tool_profile": "watch"})
+    first = await dispatch(
+        operator=asker, connector_id=h.CONNECTOR_ID, op_id=_MULTI_STEP, target=None, params={}
+    )
+    assert first.status == "awaiting_approval", first
+    request_id = UUID(first.extras["approval_request_id"])
+    await h.approve(request_id)
+    await _forget_who_asked(request_id)
+    async with get_sessionmaker()() as session:
+        forgotten = await session.get(ApprovalRequest, request_id)
+        assert forgotten is not None
+
+    resumed = await resume_dispatch_after_approval(
+        operator=h.operator(sub="op-approver"), request=forgotten, params=None
+    )
+
+    assert resumed.status != "ok", resumed
+    assert _SENT == [_READ], "the read is sent once"

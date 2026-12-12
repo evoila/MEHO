@@ -402,7 +402,9 @@ with the platform admin claim keeps its own role.
   `safe`. A read-only MCP profile uses the same rule
   ([mcp.md](mcp.md));
 - for a step of a multi-step operation: the stored row of the step's
-  operation decides (its level, its approval marks and its facts), and the
+  operation decides (its level, its approval marks and its facts; the row
+  a direct call of that operation finds for the tenant, with the tenant's
+  copy of the connector, its on/off setting and an installed package), and the
   level its handler gives counts only when it is stricter. A step whose
   operation has no stored row is a change, also when the handler names it a
   read (`step_as_stored` in `operations/call_level.py`);

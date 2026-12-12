@@ -598,10 +598,14 @@ approvals:
 ### The decision of a call (`decide_call`)
 
 `policy_gate` in `operations/_validate.py` decides every call. It runs
-three refusals first: an agent login that MEHO revoked, a caller who may
-not ask for this call at all (for example a Reader who asks for a change),
-and an MCP profile with a connector list. Each of them keeps its own rule
-for the audit row (`gate:agent_revoked`, `gate:reader_change`,
+four refusals first: an agent login that MEHO revoked, a step whose
+operation the tenant may not use (the tenant turned it off, its package is
+not installed, or the tenant's own copy of the connector does not have it;
+for a multi-step operation every step on its step lists counts, so the
+call runs nothing), a caller who may not ask for this call at all (for
+example a Reader who asks for a change), and an MCP profile with a
+connector list. Each of them keeps its own rule for the audit row
+(`gate:agent_revoked`, `gate:step_not_available`, `gate:reader_change`,
 `gate:requester_check`, `gate:mcp_profile`). Then it asks `decide_call` in
 `operations/decide_call.py`. There is no switch: since release 0.50 every
 call goes this way.

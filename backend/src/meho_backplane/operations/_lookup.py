@@ -52,11 +52,12 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy import ColumnElement, SQLColumnExpression, and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from meho_backplane.connector_packages import installed_connector_package_names
@@ -86,7 +87,9 @@ __all__ = [
     "package_visible_group_clause",
     "parse_connector_id",
     "shipped_profile_triples",
+    "usable_row",
     "visible_scope_clause",
+    "why_not_usable",
 ]
 
 
@@ -405,32 +408,131 @@ async def lookup_descriptor(
     """
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        result = await session.execute(
-            select(EndpointDescriptor).where(
-                visible_scope_clause(
-                    EndpointDescriptor,
-                    tenant_id=tenant_id,
-                    product=product,
-                    version=version,
-                    impl_id=impl_id,
-                ),
-                EndpointDescriptor.product == product,
-                EndpointDescriptor.version == version,
-                EndpointDescriptor.impl_id == impl_id,
-                EndpointDescriptor.op_id == op_id,
-                enabled_for_tenant_clause(tenant_id=tenant_id),
-                installed_owner_clause(),
-            )
+        row = await usable_row(
+            session,
+            tenant_id=tenant_id,
+            product=product,
+            version=version,
+            impl_id=impl_id,
+            op_id=op_id,
         )
-        row = result.scalar_one_or_none()
         if row is None:
             return None
-        # Imported here: the module imports this one.
-        from meho_backplane.operations._code_presence import row_code_missing
-
-        if await row_code_missing(session, tenant_id=tenant_id, row=row):
-            return None
         return await apply_effective_policy(session, tenant_id=tenant_id, row=row)
+
+
+async def usable_row(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    product: str,
+    version: str,
+    impl_id: str,
+    op_id: str,
+) -> EndpointDescriptor | None:
+    """The stored row of *op_id* that *tenant_id* may use, or ``None``.
+
+    The one way MEHO finds the row of an operation, for a direct call
+    (:func:`lookup_descriptor`) and for a step of a multi-step operation:
+    the tenant's view of the connector (:func:`visible_scope_clause`), the
+    tenant's on/off setting (:func:`enabled_for_tenant_clause`), an
+    installed package (:func:`installed_owner_clause`), and the code of the
+    connector (:func:`~meho_backplane.operations._code_presence.row_code_missing`).
+    The row is the stored one, with no operator override applied.
+    """
+    result = await session.execute(
+        select(EndpointDescriptor).where(
+            visible_scope_clause(
+                EndpointDescriptor,
+                tenant_id=tenant_id,
+                product=product,
+                version=version,
+                impl_id=impl_id,
+            ),
+            EndpointDescriptor.product == product,
+            EndpointDescriptor.version == version,
+            EndpointDescriptor.impl_id == impl_id,
+            EndpointDescriptor.op_id == op_id,
+            enabled_for_tenant_clause(tenant_id=tenant_id),
+            installed_owner_clause(),
+        )
+    )
+    row = result.scalar_one_or_none()
+    if row is None:
+        return None
+    # Imported here: the module imports this one.
+    from meho_backplane.operations._code_presence import row_code_missing
+
+    if await row_code_missing(session, tenant_id=tenant_id, row=row):
+        return None
+    return row
+
+
+#: Why a stored row of an operation is not one the tenant may use.
+TURNED_OFF: Final[str] = "the tenant turned this operation off"
+PACKAGE_NOT_INSTALLED: Final[str] = "the package of this operation is not installed"
+CODE_MISSING: Final[str] = "the code of this operation is not in this MEHO"
+NOT_IN_TENANT_COPY: Final[str] = (
+    "the tenant's own copy of the connector does not have this operation"
+)
+
+
+async def why_not_usable(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    product: str,
+    version: str,
+    impl_id: str,
+    op_id: str,
+) -> str | None:
+    """Why the tenant may not use a stored row of *op_id*, or ``None``.
+
+    ``None`` when the tenant may use the row (:func:`usable_row` finds it),
+    and when no row of the operation is stored at all, in any tenant, any
+    state or any package. Otherwise one of :data:`TURNED_OFF`,
+    :data:`PACKAGE_NOT_INSTALLED`, :data:`CODE_MISSING` and
+    :data:`NOT_IN_TENANT_COPY`.
+    """
+    key = (
+        EndpointDescriptor.product == product,
+        EndpointDescriptor.version == version,
+        EndpointDescriptor.impl_id == impl_id,
+        EndpointDescriptor.op_id == op_id,
+    )
+    if await usable_row(
+        session,
+        tenant_id=tenant_id,
+        product=product,
+        version=version,
+        impl_id=impl_id,
+        op_id=op_id,
+    ):
+        return None
+    if (await session.execute(select(EndpointDescriptor.id).where(*key).limit(1))).first() is None:
+        return None
+    scope = visible_scope_clause(
+        EndpointDescriptor,
+        tenant_id=tenant_id,
+        product=product,
+        version=version,
+        impl_id=impl_id,
+    )
+    seen = (
+        await session.execute(select(EndpointDescriptor).where(scope, *key).limit(1))
+    ).scalar_one_or_none()
+    if seen is None:
+        return NOT_IN_TENANT_COPY
+    one_row = EndpointDescriptor.id == seen.id
+    turned_on = select(EndpointDescriptor.id).where(
+        one_row, enabled_for_tenant_clause(tenant_id=tenant_id)
+    )
+    if (await session.execute(turned_on)).first() is None:
+        return TURNED_OFF
+    installed = select(EndpointDescriptor.id).where(one_row, installed_owner_clause())
+    if (await session.execute(installed)).first() is None:
+        return PACKAGE_NOT_INSTALLED
+    return CODE_MISSING
 
 
 async def descriptor_exists_any_state(
