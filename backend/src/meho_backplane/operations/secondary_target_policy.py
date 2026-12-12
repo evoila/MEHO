@@ -190,7 +190,9 @@ async def _refusal(
         if verdict is PermissionVerdict.NEEDS_APPROVAL and approved:
             continue  # satisfied by this operation's own approval
         if for_others and reason is not None:
-            profile_reason = await _profile_denial(operator, descriptor, write.connector_id, target)
+            profile_reason = await _profile_denial(
+                operator, descriptor, write.connector_id, target, None
+            )
             reason = _ASKER_PROFILE_REFUSES if reason == profile_reason else reason
         if verdict is PermissionVerdict.NEEDS_APPROVAL:
             return (

@@ -16,8 +16,10 @@ REST and MCP call doors:
   only read steps. No approval request is stored and the step is not sent.
 * The operation registers no step list: it is ``safe``, so the call of a
   Reader's agent runs at once. When it reaches a change step, the step is
-  refused with the Reader sentence and is not sent; a read step is sent
-  once. No approval request is stored.
+  refused with the Reader sentence and is not sent. A step whose operation
+  has no stored row counts as a change, also when its handler names a read:
+  it is refused the same way. A read step with its stored row is sent once.
+  No approval request is stored.
 * An Operator's agent login and hosted run: a list with a declared read
   step runs at once; a listed plain write step makes the operation
   ``dangerous``, so the whole call waits once; a credential step does not
@@ -202,8 +204,25 @@ async def test_a_reader_change_step_not_on_a_list_is_refused_when_the_call_reach
 
 @pytest.mark.parametrize("step", list(_READ_STEPS.values()), ids=list(_READ_STEPS))
 @pytest.mark.parametrize("login", _LOGINS)
-async def test_a_reader_multi_step_read_runs_at_once(step: str, login: str) -> None:
-    """What is ``safe``, a Reader's agent runs at once: no request waits."""
+async def test_a_reader_read_step_with_no_stored_row_is_refused_when_the_call_reaches_it(
+    step: str, login: str
+) -> None:
+    """The handler names a read, but the step's operation has no stored row: it is a change."""
+    result = await _run(login, TenantRole.READ_ONLY, step, "safe")
+
+    assert s.sent == [], "the step is not sent"
+    assert await _requests() == []
+    assert result.status != "ok", result
+    assert _ANSWER in str(result.error), result
+    await _assert_refused_row(step)
+
+
+@pytest.mark.parametrize("login", _LOGINS)
+async def test_a_reader_multi_step_read_runs_at_once_when_its_step_is_stored(login: str) -> None:
+    """A read step whose operation is stored at ``safe``: a Reader's agent runs it at once."""
+    step = _READ_STEPS["list_name"]
+    await h.store_step_rows(s.CONNECTOR_ID, (step,))
+
     result = await _run(login, TenantRole.READ_ONLY, step, "safe")
 
     assert result.status == "ok", result.error

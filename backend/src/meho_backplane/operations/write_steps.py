@@ -28,6 +28,7 @@ One list and one row, read by:
 from __future__ import annotations
 
 from typing import Any, Final, NamedTuple
+from weakref import WeakSet
 
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations._lookup import parse_connector_id
@@ -38,6 +39,7 @@ __all__ = [
     "WRITE_STEP_LEVEL",
     "WriteStep",
     "declared_write_steps",
+    "is_step_row",
     "is_write_step",
     "step_gate_row",
     "write_steps",
@@ -45,6 +47,9 @@ __all__ = [
 
 #: The level every shipped write step is checked at.
 WRITE_STEP_LEVEL: Final = "dangerous"
+
+#: Every row :func:`step_gate_row` built: the rows of a step of a multi-step operation.
+_STEP_ROWS: Final[WeakSet[EndpointDescriptor]] = WeakSet()
 
 
 class WriteStep(NamedTuple):
@@ -66,10 +71,13 @@ def step_gate_row(
     It is built in memory and never stored. It names the step's connector,
     and it declares no fact. *safety_level* and *requires_approval* are
     what the handler of the multi-step operation declares for the step; the
-    defaults are the values of every shipped write step.
+    defaults are the values of every shipped write step. The row counts as
+    the row of a step (:func:`is_step_row`): the checks of the gate that ask
+    whether a call is a change read the stored row of the step's operation
+    (:func:`~meho_backplane.operations.call_level.step_as_stored`).
     """
     product, version, impl_id = parse_connector_id(connector_id)
-    return EndpointDescriptor(
+    row = EndpointDescriptor(
         product=product,
         version=version,
         impl_id=impl_id,
@@ -79,6 +87,13 @@ def step_gate_row(
         requires_approval=requires_approval,
         parameter_schema={} if parameter_schema is None else parameter_schema,
     )
+    _STEP_ROWS.add(row)
+    return row
+
+
+def is_step_row(row: Any) -> bool:
+    """True for a row :func:`step_gate_row` built: the row of a step of a multi-step operation."""
+    return row in _STEP_ROWS
 
 
 def is_write_step(connector_id: str, op_id: str) -> bool:

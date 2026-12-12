@@ -100,7 +100,7 @@ from typing import Any, Final, NamedTuple, cast
 import structlog
 
 from meho_backplane.auth.caller_kind import caller_kind
-from meho_backplane.auth.delegation import resolve_actor_sub
+from meho_backplane.auth.delegation import acting_agent_login, resolve_actor_sub
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole, is_human_principal
 from meho_backplane.auth.permissions import matched_grant, resolve_verdict
 from meho_backplane.db.engine import get_sessionmaker
@@ -370,15 +370,7 @@ def _agents(operator: Operator, actor_sub: str | None) -> list[Operator]:
     if operator.principal_kind is PrincipalKind.AGENT:
         agents.append(operator)
     if actor_sub is not None:
-        agents.append(
-            operator.model_copy(
-                update={
-                    "sub": actor_sub,
-                    "principal_kind": PrincipalKind.AGENT,
-                    "client_id": actor_sub,
-                }
-            )
-        )
+        agents.append(acting_agent_login(operator, actor_sub))
     return agents
 
 

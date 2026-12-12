@@ -1101,36 +1101,35 @@ async def _read_again_refusal(
     :func:`policy_gate`). ``None`` when the policy lets the read go ahead
     with no person. Any other answer (it must wait, or it is denied) stops
     the run with ``composite_resume_read_not_sent``, and the read is not
-    sent. An approval of this run does not cover the read here.
+    sent. An approval of this run does not cover the read here. In a run
+    after a person's approval, the read is judged as the one who asked
+    (:func:`~meho_backplane.operations.secondary_target_policy.run_step_caller`),
+    as at its first send; with no readable record of who asked, it is not sent.
     """
-    from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
-    from meho_backplane.operations._lookup import parse_connector_id
+    from meho_backplane.db.models import PermissionVerdict
     from meho_backplane.operations._validate import policy_gate
     from meho_backplane.operations.op_policy import apply_step_policy
+    from meho_backplane.operations.secondary_target_policy import act_binding, run_step_caller
     from meho_backplane.operations.wait_when_set import raise_descriptor_for_call
+    from meho_backplane.operations.write_steps import step_gate_row
     from meho_backplane.policy.stamp import take_rule
 
-    product, version, impl_id = parse_connector_id(connector_id)
-    descriptor = EndpointDescriptor(
-        product=product,
-        version=version,
-        impl_id=impl_id,
-        op_id=op_id,
-        source_kind="composite",
-        safety_level=safety_level,
-        requires_approval=requires_approval,
-        parameter_schema={},
-    )
+    descriptor = step_gate_row(connector_id, op_id, safety_level, requires_approval)
     await apply_step_policy(tenant_id=operator.tenant_id, step=descriptor)
     # The rules of this call, as at the first send; a step never asks for hidden values.
     raise_descriptor_for_call(descriptor, params, reveal_secret=False)
-    verdict, _reason = await policy_gate(
-        operator=operator,
-        descriptor=descriptor,
-        target=target,
-        connector_id=connector_id,
-        params=params,
-    )
+    caller = run_step_caller(operator)
+    if isinstance(caller, str):
+        return _stopped_at_unfinished(journal, op_id)
+    judged, judged_act = caller
+    with act_binding(judged_act):
+        verdict, _reason = await policy_gate(
+            operator=judged,
+            descriptor=descriptor,
+            target=target,
+            connector_id=connector_id,
+            params=params,
+        )
     take_rule()
     if verdict is PermissionVerdict.AUTO_EXECUTE:
         _log.info("composite_step_read_again", composite_op_id=journal.composite_op_id, op_id=op_id)

@@ -51,7 +51,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor
@@ -62,12 +62,12 @@ from meho_backplane.op_classes import (
     params_make_credential_call,
     waits_when_set,
 )
-from meho_backplane.operations._lookup import connector_key
+from meho_backplane.operations._lookup import connector_key, visible_scope_clause
 from meho_backplane.operations._preview import has_blast_radius_preview
 from meho_backplane.operations.attribute_rules import LEVELS, leaves_out_a_fact
 from meho_backplane.operations.caller_address import has_caller_address
 from meho_backplane.operations.governed_subops import governed_subops_for
-from meho_backplane.operations.write_steps import step_gate_row
+from meho_backplane.operations.write_steps import WRITE_STEP_LEVEL, step_gate_row
 from meho_backplane.policy.level import LevelInForce, Step, level_in_force, of_a_package
 from meho_backplane.targets.high_risk import is_high_risk
 
@@ -82,6 +82,7 @@ __all__ = [
     "call_level",
     "is_open_row",
     "raised_when_called",
+    "step_as_stored",
     "stored_row_of",
     "with_stored_facts",
 ]
@@ -154,21 +155,28 @@ class _WithStoredFacts:
 async def _stored_row(
     session: AsyncSession, tenant_id: Any, row: EndpointDescriptor
 ) -> EndpointDescriptor | None:
-    """The stored row of the operation of *row*; a tenant's own row wins over the built-in one."""
+    """The stored row of the operation of *row* that the tenant may use, or ``None``.
+
+    The tenant's view is the one of a lookup
+    (:func:`~meho_backplane.operations._lookup.visible_scope_clause`): when the
+    tenant has its own copy of the connector, only that copy counts, and a
+    built-in row of the connector is hidden from the tenant.
+    """
     found = (
         await session.execute(
-            select(EndpointDescriptor)
-            .where(
+            select(EndpointDescriptor).where(
+                visible_scope_clause(
+                    EndpointDescriptor,
+                    tenant_id=tenant_id,
+                    product=row.product,
+                    version=row.version,
+                    impl_id=row.impl_id,
+                ),
                 EndpointDescriptor.product == row.product,
                 EndpointDescriptor.version == row.version,
                 EndpointDescriptor.impl_id == row.impl_id,
                 EndpointDescriptor.op_id == row.op_id,
-                or_(
-                    EndpointDescriptor.tenant_id.is_(None),
-                    EndpointDescriptor.tenant_id == tenant_id,
-                ),
             )
-            .order_by(EndpointDescriptor.tenant_id.is_(None))
         )
     ).scalars()
     return found.first()
@@ -203,6 +211,80 @@ async def with_stored_facts(
     if stored is None:
         return descriptor
     return cast("EndpointDescriptor", _WithStoredFacts(descriptor, stored))
+
+
+class _StepAsStored:
+    """A step row, as the checks that ask "is this a change" read it.
+
+    The stored row of the step's operation counts: its level, its approval
+    marks and its facts. The level and the approval marks the handler of
+    the multi-step operation gives the step count only when they are
+    stricter, so the handler's label never makes a step lighter.
+    """
+
+    def __init__(self, row: EndpointDescriptor, stored: EndpointDescriptor) -> None:
+        self._row = row
+        self._stored = stored
+
+    @property
+    def safety_level(self) -> str:
+        return max(
+            (
+                _known_or_destructive(self._row.safety_level),
+                _known_or_destructive(self._stored.safety_level),
+            ),
+            key=LEVELS.index,
+        )
+
+    @property
+    def requires_approval(self) -> bool:
+        return bool(self._row.requires_approval) or bool(self._stored.requires_approval)
+
+    @property
+    def policy_always_wait(self) -> bool:
+        return bool(getattr(self._row, "policy_always_wait", False)) or bool(
+            getattr(self._stored, "policy_always_wait", False)
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stored, name)
+
+
+class _StepWithNoStoredRow:
+    """A step row whose operation has no stored row: it counts as a change."""
+
+    def __init__(self, row: EndpointDescriptor) -> None:
+        self._row = row
+
+    @property
+    def safety_level(self) -> str:
+        return max(
+            (_known_or_destructive(self._row.safety_level), WRITE_STEP_LEVEL), key=LEVELS.index
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._row, name)
+
+
+def _known_or_destructive(level: str) -> str:
+    """*level*, or ``destructive`` when it is not one of the four levels."""
+    return level if level in LEVELS else "destructive"
+
+
+async def step_as_stored(tenant_id: Any, row: EndpointDescriptor) -> EndpointDescriptor:
+    """The step row *row* as the checks that ask "is this a change" read it.
+
+    The stored row of the step's operation (:func:`with_stored_facts`,
+    :func:`stored_row_of`) gives the level, the approval marks and the facts;
+    the handler's label counts only where it is stricter
+    (:class:`_StepAsStored`). A step whose operation has no stored row is a
+    change: it counts at least as :data:`WRITE_STEP_LEVEL`
+    (:class:`_StepWithNoStoredRow`).
+    """
+    stored = stored_row_of(await with_stored_facts(tenant_id, row))
+    if stored is None:
+        return cast("EndpointDescriptor", _StepWithNoStoredRow(row))
+    return cast("EndpointDescriptor", _StepAsStored(row, stored))
 
 
 def stored_row_of(row: EndpointDescriptor) -> EndpointDescriptor | None:

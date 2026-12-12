@@ -2213,8 +2213,10 @@ class EndpointDescriptor(Base):
     # Two more facts from the op's own definition in code. ``effect`` is
     # ``read`` (a call changes nothing in the target and nothing in MEHO's
     # stores) or ``change``. ``deletes`` is true when a call removes an
-    # object, an entry or a membership. NULL means "not declared". No rule
-    # reads them yet. Ingested ops leave both NULL.
+    # object, an entry or a membership. NULL means "not declared". A
+    # confirmed group of an import stores the facts on its rows. The rule of
+    # a change (``role_floors.asks_for_change``) reads ``effect``: the Reader
+    # check and the read-only check of an MCP profile both use it.
     effect: Mapped[str | None] = mapped_column(Text, nullable=True)
     deletes: Mapped[bool | None] = mapped_column(sa.Boolean(), nullable=True)
     # Four more yes/no facts from the op's own definition in code: no later

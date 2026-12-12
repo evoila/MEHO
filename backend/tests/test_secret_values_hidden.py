@@ -290,6 +290,159 @@ def test_kv_read_of_another_shape_is_hidden_whole() -> None:
     assert shown == {"secret": {"a": _HIDDEN}, "list": [_HIDDEN, _HIDDEN]}
 
 
+@pytest.mark.parametrize("version", [3, 0, None], ids=["number", "zero", "null"])
+def test_kv_read_of_a_deleted_version_hides_nothing(version: int | None) -> None:
+    """A deleted version has ``data: null`` and its version: there is no value to hide."""
+    answer = {"data": None, "version": version}
+    shown = hide_secret_values("vault.kv.read", answer)
+    assert shown == {"data": None, "version": version}
+    assert fingerprinted_paths(fingerprint_hidden_values(answer, shown)) == frozenset()
+
+
+@pytest.mark.parametrize("version", [2, None], ids=["number", "null"])
+def test_kv_read_of_a_normal_secret_keeps_the_names_and_the_version(version: int | None) -> None:
+    answer = {"data": {"username": "app", "password": _PASSWORD}, "version": version}
+    shown = hide_secret_values("vault.kv.read", answer)
+    assert shown == {"data": {"username": _HIDDEN, "password": _HIDDEN}, "version": version}
+
+
+#: A made-up text where a version number belongs.
+_ODD_VERSION = "made-up-" + "version-text"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"data": None, "version": _ODD_VERSION},
+        {"data": None, "version": True},
+        {"data": None, "version": 3.5},
+        {"data": None, "version": [_ODD_VERSION]},
+        {"data": None, "version": {"number": _ODD_VERSION}},
+        {"data": None, "version": 3, "note": _ODD_VERSION},
+        {"data": None, "version": 3, "password": _PASSWORD},
+        {"data": None},
+        {"data": None, "note": _ODD_VERSION},
+    ],
+    ids=[
+        "null-data-text-version",
+        "null-data-boolean-version",
+        "null-data-fraction-version",
+        "null-data-list-version",
+        "null-data-map-version",
+        "null-data-one-more-field",
+        "null-data-secret-named-field",
+        "null-data-no-version",
+        "null-data-other-field-no-version",
+    ],
+)
+def test_kv_read_with_no_data_outside_the_exact_shape_is_hidden_whole(
+    answer: dict[str, Any],
+) -> None:
+    """``data: null`` stays only next to a ``version`` that is a whole number or null, alone.
+
+    Every leaf of any other answer with ``data: null`` is the placeholder:
+    no version, no text and no ``null`` of the answer is left.
+    """
+    shown = hide_secret_values("vault.kv.read", answer)
+
+    assert set(shown) == set(answer)
+    assert _leaves(shown) == {_HIDDEN}
+    assert _ODD_VERSION not in str(shown)
+    assert _PASSWORD not in str(shown)
+    # The stored copy of the answer holds a fingerprint for each field.
+    stored = fingerprint_hidden_values(answer, shown)
+    assert _ODD_VERSION not in str(stored)
+    assert _PASSWORD not in str(stored)
+    assert all(str(leaf).startswith(_FINGERPRINT) for leaf in _leaves(stored))
+
+
+#: A made-up key and value inside a field of a secret.
+_INNER_KEY = "made-up-" + "inner-key"
+_INNER_VALUE = "made-up-" + "inner-value"
+
+
+@pytest.mark.parametrize("version", [3, _ODD_VERSION], ids=["number", "text"])
+def test_kv_read_hides_a_map_under_data_as_one_value(version: Any) -> None:
+    """A field under ``data`` that holds a map is one hidden value: no key inside it is left."""
+    answer = {"data": {"accounts": {_INNER_KEY: _INNER_VALUE}}, "version": version}
+    shown = hide_secret_values("vault.kv.read", answer)
+
+    assert set(shown) == {"data", "version"}
+    assert shown["data"] == {"accounts": _HIDDEN}
+    stored = fingerprint_hidden_values(answer, shown)
+    assert set(stored["data"]) == {"accounts"}
+    assert str(stored["data"]["accounts"]).startswith(_FINGERPRINT)
+    for copy in (shown, stored):
+        assert _INNER_KEY not in str(copy)
+        assert _INNER_VALUE not in str(copy)
+
+
+def test_kv_read_of_a_secret_with_no_field_has_no_hidden_value() -> None:
+    """``data: {}`` and a version number: nothing is hidden, and no fingerprint is stored."""
+    answer: dict[str, Any] = {"data": {}, "version": 3}
+    shown = hide_secret_values("vault.kv.read", answer)
+
+    assert shown == {"data": {}, "version": 3}
+    assert fingerprinted_paths(fingerprint_hidden_values(answer, shown)) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"username": "app", "password": _PASSWORD}],
+    ids=["no-field", "two-fields"],
+)
+@pytest.mark.parametrize(
+    "version",
+    ["bad", _ODD_VERSION, True, 3.5, [3], {"number": 3}],
+    ids=["short-text", "text", "boolean", "fraction", "list", "map"],
+)
+def test_kv_read_hides_a_version_that_is_not_a_whole_number(
+    fields: dict[str, Any], version: Any
+) -> None:
+    """Such a ``version`` gets the hidden mark, and the stored copy holds its fingerprint."""
+    answer = {"data": fields, "version": version}
+    shown = hide_secret_values("vault.kv.read", answer)
+
+    assert shown == {"data": dict.fromkeys(fields, _HIDDEN), "version": _HIDDEN}
+    stored = fingerprint_hidden_values(answer, shown)
+    assert fingerprinted_paths(stored) == {"version", *(f"data.{name}" for name in fields)}
+    assert str(stored["version"]).startswith(_FINGERPRINT)
+    assert repr(version) not in str(stored)
+
+
+def _leaves(node: Any) -> set[Any]:
+    """Every value of *node* that is not a map or a list."""
+    if isinstance(node, dict):
+        return set().union(*(_leaves(value) for value in node.values()))
+    if isinstance(node, list):
+        return set().union(*(_leaves(item) for item in node))
+    return {node}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"version": 3},
+        {"data": [_PASSWORD], "version": 3},
+        {"data": _PASSWORD, "version": 3},
+        {"data": 0, "version": 3},
+        {"data": False, "version": 3},
+        None,
+    ],
+    ids=["no-data-key", "data-list", "data-text", "data-zero", "data-false", "no-answer"],
+)
+def test_kv_read_without_a_data_map_or_null_is_hidden_whole(answer: Any) -> None:
+    """Only ``data: null`` means "no value". Every other odd shape stays hidden whole."""
+    shown = hide_secret_values("vault.kv.read", answer)
+    assert _PASSWORD not in str(shown)
+    assert 3 not in (shown.values() if isinstance(shown, dict) else ())
+    if isinstance(answer, dict):
+        assert set(shown) == set(answer)
+        assert shown["version"] == _HIDDEN
+    else:
+        assert shown == _HIDDEN
+
+
 def test_guest_env_read_keeps_names_and_hides_values() -> None:
     shown = hide_secret_values(
         "vmware.composite.vm.guest.env.read",
@@ -428,6 +581,165 @@ async def test_kv_read_default_answer_has_names_and_no_values(
     assert set(result.result["data"]) >= {*_PLAIN_NAMES, "password", "private_key", "number"}
     dumped = result.model_dump_json()
     assert [value for value in _planted_values() if value in dumped] == []
+
+
+async def _deleted_version_handler(
+    operator: Operator, target: Any, params: dict[str, Any]
+) -> dict[str, Any]:
+    """Module-level ``vault.kv.read`` stand-in: the answer for a deleted version."""
+    return {"data": None, "version": 3}
+
+
+async def test_kv_read_of_a_deleted_version_answers_with_no_data_and_the_version(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """The caller sees that the version has no data; the audit row stores no fingerprint."""
+    await _register("vault.kv.read", _deleted_version_handler, stub_embedding_service)
+
+    result = await _read(_operator(PrincipalKind.AGENT), reveal=False)
+
+    assert result.status == "ok", result.error
+    assert result.result == {"data": None, "version": 3}
+    (row,) = await _audit_rows("vault.kv.read")
+    assert row.raw_payload == {"data": None, "version": 3}
+
+
+async def _text_version_handler(
+    operator: Operator, target: Any, params: dict[str, Any]
+) -> dict[str, Any]:
+    """Module-level ``vault.kv.read`` stand-in: no data, and a text where the version belongs."""
+    return {"data": None, "version": _ODD_VERSION}
+
+
+async def test_kv_read_with_no_data_and_a_text_version_is_hidden_whole(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """The caller gets no field of such an answer, and the audit row stores none of it."""
+    await _register("vault.kv.read", _text_version_handler, stub_embedding_service)
+
+    result = await _read(_operator(PrincipalKind.AGENT), reveal=False)
+
+    assert result.status == "ok", result.error
+    assert result.result == {"data": _HIDDEN, "version": _HIDDEN}
+    assert _ODD_VERSION not in result.model_dump_json()
+    (row,) = await _audit_rows("vault.kv.read")
+    assert set(row.raw_payload) == {"data", "version"}
+    assert all(value.startswith(_FINGERPRINT) for value in row.raw_payload.values())
+    assert _ODD_VERSION not in f"{row.raw_payload} {row.payload}"
+
+
+#: A made-up key name inside a ``version`` that is not a number.
+_VERSION_KEY = "private-" + "text"
+
+
+async def _no_data_map_version_handler(
+    operator: Operator, target: Any, params: dict[str, Any]
+) -> dict[str, Any]:
+    """Module-level ``vault.kv.read`` stand-in: no data, and a map where the version belongs."""
+    return {"data": None, "version": {_VERSION_KEY: {}}}
+
+
+async def test_kv_read_with_no_data_and_a_map_version_keeps_no_key_of_it(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """The version is one hidden value: no key of it is in the answer or in the audit row."""
+    await _register("vault.kv.read", _no_data_map_version_handler, stub_embedding_service)
+
+    result = await _read(_operator(PrincipalKind.AGENT), reveal=False)
+
+    assert result.status == "ok", result.error
+    assert result.result == {"data": _HIDDEN, "version": _HIDDEN}
+    (row,) = await _audit_rows("vault.kv.read")
+    assert set(row.raw_payload) == {"data", "version"}
+    assert row.raw_payload["version"].startswith(_FINGERPRINT)
+    assert _VERSION_KEY not in f"{result.model_dump_json()} {row.raw_payload} {row.payload}"
+
+
+@pytest.mark.parametrize(
+    "version",
+    [{_VERSION_KEY: {}}, [_VERSION_KEY], [{_VERSION_KEY: 1}], []],
+    ids=["map", "list", "list-of-maps", "empty-list"],
+)
+def test_kv_read_with_no_data_hides_a_map_or_list_version_as_one_value(version: Any) -> None:
+    answer = {"data": None, "version": version}
+    shown = hide_secret_values("vault.kv.read", answer)
+
+    assert shown == {"data": _HIDDEN, "version": _HIDDEN}
+    stored = fingerprint_hidden_values(answer, shown)
+    assert fingerprinted_paths(stored) == {"data", "version"}
+    assert _VERSION_KEY not in f"{shown} {stored}"
+
+
+async def _empty_secret_text_version_handler(
+    operator: Operator, target: Any, params: dict[str, Any]
+) -> dict[str, Any]:
+    """Module-level ``vault.kv.read`` stand-in: no field, and a text where the version belongs."""
+    return {"data": {}, "version": "bad"}
+
+
+async def test_kv_read_with_no_field_and_a_text_version_keeps_the_text_nowhere(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """The caller gets the hidden mark for the version; the audit row stores its fingerprint."""
+    await _register("vault.kv.read", _empty_secret_text_version_handler, stub_embedding_service)
+
+    result = await _read(_operator(PrincipalKind.AGENT), reveal=False)
+
+    assert result.status == "ok", result.error
+    assert result.result == {"data": {}, "version": _HIDDEN}
+    (row,) = await _audit_rows("vault.kv.read")
+    assert set(row.raw_payload) == {"data", "version"}
+    assert row.raw_payload["data"] == {}
+    assert row.raw_payload["version"].startswith(_FINGERPRINT)
+    assert "'bad'" not in f"{result.result} {row.raw_payload} {row.payload}"
+
+
+async def _numbered_secret_handler(
+    operator: Operator, target: Any, params: dict[str, Any]
+) -> dict[str, Any]:
+    """Module-level ``vault.kv.read`` stand-in: two fields and a version number."""
+    return {"data": {"username": "app", "password": _PASSWORD}, "version": 4}
+
+
+async def test_kv_read_with_fields_and_a_version_number_keeps_the_number(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """The fields are hidden and fingerprinted; the version number stays in both places."""
+    await _register("vault.kv.read", _numbered_secret_handler, stub_embedding_service)
+
+    result = await _read(_operator(PrincipalKind.AGENT), reveal=False)
+
+    assert result.status == "ok", result.error
+    assert result.result == {"data": {"username": _HIDDEN, "password": _HIDDEN}, "version": 4}
+    (row,) = await _audit_rows("vault.kv.read")
+    assert row.raw_payload["version"] == 4
+    assert fingerprinted_paths(row.raw_payload) == {"data.username", "data.password"}
+    assert _PASSWORD not in f"{row.raw_payload} {row.payload}"
+
+
+async def _map_under_data_handler(
+    operator: Operator, target: Any, params: dict[str, Any]
+) -> dict[str, Any]:
+    """Module-level ``vault.kv.read`` stand-in: a field that holds a map, and a text version."""
+    return {"data": {"accounts": {_INNER_KEY: _INNER_VALUE}}, "version": _ODD_VERSION}
+
+
+async def test_kv_read_with_a_map_under_data_shows_and_stores_no_key_inside_it(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """The caller and the audit row get the name ``accounts`` and one hidden value for it."""
+    await _register("vault.kv.read", _map_under_data_handler, stub_embedding_service)
+
+    result = await _read(_operator(PrincipalKind.AGENT), reveal=False)
+
+    assert result.status == "ok", result.error
+    assert result.result["data"] == {"accounts": _HIDDEN}
+    (row,) = await _audit_rows("vault.kv.read")
+    assert set(row.raw_payload["data"]) == {"accounts"}
+    assert row.raw_payload["data"]["accounts"].startswith(_FINGERPRINT)
+    for copy in (result.model_dump_json(), f"{row.raw_payload} {row.payload}"):
+        assert _INNER_KEY not in copy
+        assert _INNER_VALUE not in copy
 
 
 #: Every kind of login outside the web console: (kind, in a hosted agent run).

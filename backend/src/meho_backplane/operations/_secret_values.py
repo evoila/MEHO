@@ -113,19 +113,44 @@ def _hide_all(node: Any) -> Any:
     return SECRET_VALUE_PLACEHOLDER
 
 
+def _is_kv_version(value: Any) -> bool:
+    """True for the ``version`` of a deleted version: a whole number or ``null``."""
+    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+
 def _hide_kv_data(answer: Any, raw: Any) -> Any:
     """``vault.kv.read``: keep the key names under ``data``, hide every value.
 
-    The other fields (``version``) carry no secret and stay. An answer of
-    another shape is hidden whole.
+    ``version`` stays when it is a whole number or ``null``; any other
+    ``version`` is hidden like a value under ``data``, as one value: no key
+    and no item of it is left. The other fields carry no secret and stay.
+    An answer of another shape is hidden whole, with the same rule for
+    ``version``.
+
+    A deleted version answers with ``data: null`` and its version number:
+    it has no value to hide. This answer stays as it is, only in its exact
+    shape: the two fields ``data`` and ``version`` and no other, ``data``
+    is ``null``, and ``version`` is a whole number or ``null``.
     """
     del raw
-    if not isinstance(answer, Mapping) or not isinstance(answer.get("data"), Mapping):
+    if (
+        isinstance(answer, Mapping)
+        and set(answer) == {"data", "version"}
+        and answer["data"] is None
+        and _is_kv_version(answer["version"])
+    ):
+        return {"data": None, "version": answer["version"]}
+    if not isinstance(answer, Mapping):
         return _hide_all(answer)
-    shown, _ = scrub_secret_named_values(
-        {key: value for key, value in answer.items() if key != "data"}, hide_numbers=True
-    )
-    shown["data"] = {str(key): SECRET_VALUE_PLACEHOLDER for key in answer["data"]}
+    if isinstance(answer.get("data"), Mapping):
+        shown, _ = scrub_secret_named_values(
+            {key: value for key, value in answer.items() if key != "data"}, hide_numbers=True
+        )
+        shown["data"] = {str(key): SECRET_VALUE_PLACEHOLDER for key in answer["data"]}
+    else:
+        shown = _hide_all(answer)
+    if "version" in answer and not _is_kv_version(answer["version"]):
+        shown["version"] = SECRET_VALUE_PLACEHOLDER
     return shown
 
 

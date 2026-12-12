@@ -523,9 +523,10 @@ Practical consequences for an operator standing up a v0.2 deploy:
 holds the cross-tenant *platform* capability (e.g. an MSP operator
 managing every tenant). The backplane reads it into
 `Operator.platform_admin` and defaults it to **`False`** when the claim
-is absent or malformed, so every existing token — and every agent /
-service principal — is non-platform-admin unless the realm explicitly
-grants the claim (fail-closed). The backplane reads the claim under the
+is absent or malformed (fail-closed). The fact counts for a person
+only: an agent, service or runner login is never a platform admin,
+also when the realm grants it the claim or the realm role. Such a
+login has the rights of its own role in its own tenant. The backplane reads the claim under the
 name `platform_admin` by default, overridable with
 `JWT_PLATFORM_ADMIN_CLAIM_NAME`.
 
