@@ -1449,8 +1449,8 @@ The web console is the one place where MEHO shows a secret value.
   - an exception in the route body: `failed` / `error`. The reason is set
     only after the answer is built, so a try that stops on an exception
     never says `released`.
-  - a request that is cancelled inside the route body, for example when
-    the server stops: `failed` / `error` too.
+  - a request that is cancelled before its answer is built, for example
+    when the server stops during the read: `failed` / `error` too.
 
   A client that drops the connection inside the route is no such stop. The
   server does not cancel the request, so the route runs to its end and
@@ -1485,8 +1485,10 @@ The web console is the one place where MEHO shows a secret value.
 - Tests: `backend/tests/test_ui_secret_values.py`,
   `backend/tests/test_ui_secret_values_no_data.py`,
   `backend/tests/test_ui_vault.py`,
-  `backend/tests/test_ui_vault_value_read.py` (a cancelled read, and the
-  `303` in the published API file), `backend/tests/test_ui_operations.py`.
+  `backend/tests/test_ui_vault_value_read.py` (a cancelled read, a read
+  whose client drops the connection, the `303` in the published API
+  file, and the upgrade row of the two reasons),
+  `backend/tests/test_ui_operations.py`.
 
 ## Passkey touch routes
 
