@@ -508,7 +508,12 @@ async def _approve_if_still_pending(
     write. An approve that waited, for example for the lock of its sign-in,
     until the run passed its deadline matches no row either: it gets the
     same 409, and nothing is stored.
+
+    The row is locked first, and the time of the write is read after the
+    lock. So an approve that waited for the row, while another write held
+    it and rolled back, compares the deadline with the time after the wait.
     """
+    await session.execute(select(RunApproval.id).where(RunApproval.id == row.id).with_for_update())
     written_at = datetime.now(UTC)
     stored = await session.execute(
         update(RunApproval)

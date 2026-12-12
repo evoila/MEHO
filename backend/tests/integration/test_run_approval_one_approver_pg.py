@@ -26,13 +26,14 @@ import asyncio
 import time
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
 import respx
 from httpx import ASGITransport
-from sqlalchemy import select
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.jwt import clear_jwks_cache
@@ -228,3 +229,76 @@ async def test_two_approves_of_one_pending_run_at_the_same_time_give_one_200_and
     assert rows[loser].status_code == 409
     assert await _uses(rows[winner], auth_time) == [SignInUse("approval")]
     assert await _uses(rows[loser], auth_time) == []
+
+
+#: Seconds from the request of the run to its deadline in the late case.
+_DEADLINE_SECONDS = 2.0
+
+
+async def _wait_for_a_row_lock_wait() -> None:
+    """Return once a statement of the database waits for a row lock."""
+    give_up = time.monotonic() + _WAIT_SECONDS
+    while time.monotonic() < give_up:
+        async with get_sessionmaker()() as session:
+            waiting = await session.scalar(
+                text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+            )
+        if waiting:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("no approve waited for the row lock")
+
+
+async def test_an_approve_that_waits_for_the_row_past_the_deadline_gets_409(
+    _client: tuple[httpx.AsyncClient, Any],
+) -> None:
+    """Another approve holds the row past the deadline and rolls back.
+
+    The approve of the person waits for the row lock. The other approve
+    rolls back after the deadline of the run. The waiting approve is
+    refused with ``409``, nothing is stored, and its sign-in is not
+    recorded as used.
+    """
+    client, key = _client
+    await _seed()
+    asked = await client.post(_BASE, headers=_service(key), json=_BODY)
+    assert asked.status_code == 201, asked.text
+    run_approval_id = uuid.UUID(asked.json()["id"])
+    deadline = datetime.now(UTC) + timedelta(seconds=_DEADLINE_SECONDS)
+    async with get_sessionmaker()() as session:
+        await session.execute(
+            update(RunApproval).where(RunApproval.id == run_approval_id).values(expires_at=deadline)
+        )
+        await session.commit()
+    person = _PEOPLE[0]
+    auth_time = int(time.time())
+
+    async with get_sessionmaker()() as other:
+        # The other approve: it writes the row and holds its lock.
+        await other.execute(
+            update(RunApproval)
+            .where(RunApproval.id == run_approval_id)
+            .values(approved_at=datetime.now(UTC), approved_by_sub=_PEOPLE[1])
+        )
+        approve = asyncio.create_task(
+            client.post(
+                f"{_BASE}/{run_approval_id}/approve", headers=_sign_in(key, person, auth_time)
+            )
+        )
+        await _wait_for_a_row_lock_wait()
+        assert datetime.now(UTC) < deadline, "the approve reached the row after the deadline"
+        await asyncio.sleep((deadline - datetime.now(UTC)).total_seconds() + 0.5)
+        await other.rollback()
+    answer = await asyncio.wait_for(approve, _WAIT_SECONDS)
+
+    assert answer.status_code == 409, answer.text
+    assert "is expired; only a pending one can be approved" in answer.json()["detail"]
+    async with get_sessionmaker()() as session:
+        row = await session.get(RunApproval, run_approval_id)
+        assert row is not None
+        assert row.approved_at is None
+        assert row.approved_by_sub is None
+        rows = (await session.scalars(select(AuditLog))).all()
+    approve_rows = [r for r in rows if r.payload.get("op_id") == "run_approval.approve"]
+    assert [r.status_code for r in approve_rows] == [409]
+    assert await _uses(approve_rows[0], auth_time) == []
