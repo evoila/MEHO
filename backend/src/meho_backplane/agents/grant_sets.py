@@ -9,17 +9,24 @@ or creates an agent definition
 (:meth:`~meho_backplane.agents.service.AgentDefinitionService.create`),
 they pick one of three sets (#6191):
 
-* ``none`` -- no row. The agent then runs nothing until an admin adds a
-  grant.
+* ``none`` -- no row. An agent with no grant runs nothing until an admin
+  adds one.
 * ``read-everything`` -- one row: ``op_pattern="*"``, ``target_scope="*"``,
   ``auto-execute``.
 * ``read-targets`` -- one row per named target: ``op_pattern="*"``,
-  ``target_scope=<target id>``, ``auto-execute``. The agent runs nothing
-  on other targets.
+  ``target_scope=<target id>``, ``auto-execute``. The rows cover only
+  those targets.
 
-The risk-level ceiling (``auth/permissions.py``) keeps every operation
-above ``safe`` waiting for a person's approval, so ``auto-execute`` here
-means "``safe`` operations run at once". The rows are ordinary
+A pick only adds rows. It never takes a grant away: an agent that already
+has a wider grant keeps it, also after a pick of ``read-targets`` or
+``none``. To narrow such an agent, an admin revokes the wider grant
+(``meho agent grant revoke``).
+
+A row alone never makes a call run or wait. The policy decides that
+(:func:`meho_backplane.policy.model.decide`): ``safe`` calls run at once;
+``caution`` and ``dangerous`` calls wait for a person with the default
+policy, and an admin's policy can let agents run them at once;
+``destructive`` calls always wait. The rows are ordinary
 ``agent_permission`` rows: they show in ``meho agent grant list`` and an
 admin removes them like any other grant.
 
@@ -87,12 +94,16 @@ class StartingGrantSet(StrEnum):
 
 #: What each set does.
 STARTING_GRANT_SETS_TEXT: Final[str] = (
-    "'none': MEHO writes no grant. The agent then runs nothing until an admin "
-    "adds a grant. "
-    "'read-everything': safe operations run at once on every target; "
-    "everything else waits for a person's approval. "
-    "'read-targets': one grant for each target in 'targets'; safe operations "
-    "run at once there, and the agent runs nothing on other targets."
+    "'none': MEHO writes no grant. An agent with no grant runs nothing until "
+    "an admin adds one. "
+    "'read-everything': one grant for every operation on every target. Safe "
+    "calls run at once. The policy decides if caution and dangerous calls "
+    "wait; with the default policy they wait for a person. Destructive calls "
+    "always wait. "
+    "'read-targets': one such grant for each target in 'targets'; it covers "
+    "only that target. "
+    "A pick adds grants and never takes one away: to narrow an agent that "
+    "already has a wider grant, revoke that grant (meho agent grant revoke)."
 )
 
 
@@ -172,8 +183,10 @@ class StartingGrantsError(ValueError):
 
 
 _READ_EVERYTHING_TEXT: Final[str] = (
-    "'read-everything' (safe operations run at once on every target; "
-    "everything else waits for a person's approval)"
+    "'read-everything' (one grant for every operation on every target: safe "
+    "calls run at once; the policy decides if caution and dangerous calls "
+    "wait, and with the default policy they wait for a person; destructive "
+    "calls always wait)"
 )
 
 

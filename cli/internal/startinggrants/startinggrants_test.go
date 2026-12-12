@@ -107,22 +107,28 @@ func TestRequestErrorPrintsTheChoicesWhenPickIsMissing(t *testing.T) {
 	}
 }
 
-// The texts say what each pick does: with none the agent runs nothing, and
-// read-targets keeps it to the named targets. They name no server setting.
+// The texts say what each pick does: an agent with no grant runs nothing,
+// the policy decides which calls wait, and a pick only adds grants. They
+// name no server setting.
 func TestTextsSayWhatEachPickDoes(t *testing.T) {
 	cmd := &cobra.Command{Use: "x"}
 	AddFlags(cmd, &Flags{})
 	texts := map[string]string{"choices": Choices, "--grants help": cmd.Flags().Lookup("grants").Usage}
 	for name, text := range texts {
 		for _, want := range []string{
-			"no grant; the agent runs nothing until an admin adds a grant",
-			"and only there",
+			"no grant; an agent with no grant runs nothing until an admin adds one",
+			"one grant for every operation on every target",
+			"the policy decides if caution and dangerous calls wait",
+			"destructive calls always wait",
+			"one such grant for each target you name",
+			"a pick adds grants and never takes one away",
+			"meho agent grant revoke",
 		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s %q does not contain %q", name, text, want)
 			}
 		}
-		for _, gone := range []string{"AGENT_GRANT", "observe", "that no grant covers"} {
+		for _, gone := range []string{"AGENT_GRANT", "observe", "that no grant covers", "everything else waits", "only there"} {
 			if strings.Contains(text, gone) {
 				t.Errorf("%s still says %q", name, gone)
 			}

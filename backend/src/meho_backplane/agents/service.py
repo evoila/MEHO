@@ -208,9 +208,9 @@ class AgentDefinitionService:
             When ``identity_ref`` does not resolve to a registered,
             non-revoked agent principal in *tenant_id* (G11.2-T8 #1099).
         StartingGrantsError
-            No starting grant pick while the switch is not ``off`` and the
-            agent has no live grant, or a target name that does not
-            resolve (#6191). Nothing is written.
+            No starting grant pick while the agent has no live grant, or
+            a target name that does not resolve (#6191). Nothing is
+            written.
         ValueError
             When *name* contains characters outside the safe set.
         """

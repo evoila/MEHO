@@ -41,11 +41,16 @@ most restrictive across all three:
 
 3. **Op-requirement gate.** The op's ``safety_level`` drives the
    default verdict (used when no row matches) and a ceiling on how
-   permissive a row can be. The rule (#3980, decision
-   ``approval-groups-and-self-approval.md``): an agent runs only ``safe``
-   operations at once; every other level waits for a person's approval.
-   A row can make an agent stricter (``deny``), but never lets a non-safe
-   op run at once.
+   permissive this resolver's verdict can be: above ``safe`` it is at
+   most ``needs-approval``. A row can make an agent stricter (``deny``).
+   This verdict alone does not decide whether an agent's call runs or
+   waits. The call decision
+   (:mod:`meho_backplane.operations.decide_call`) takes a ``deny`` from
+   here, and a row's own ``needs-approval`` for a ``safe`` call. The
+   policy (:func:`meho_backplane.policy.model.decide`) decides run or
+   wait: ``safe`` calls run at once; ``caution`` and ``dangerous`` calls
+   wait for a person with the default policy, and an admin's policy can
+   let agents run them at once; ``destructive`` calls always wait.
 
    Safety-level defaults (no matching permission row):
 
@@ -146,11 +151,12 @@ _SAFETY_DEFAULT: dict[str, PermissionVerdict] = {
 #: carrying a verdict more permissive than the ceiling is tightened
 #: to the ceiling value.  ``safe`` has no ceiling (any verdict is
 #: valid -- the ``None`` sentinel is handled in ``_apply_ceiling``).
-#: Every other level is capped at ``needs-approval``, so no row lets an
-#: agent run a non-safe op at once (#3980). ``destructive`` waits for a
-#: person's approval under the group rules, after the preview check
-#: (#3197); it is still never grantable, because a row can only make it
-#: stricter. Agents never approve.
+#: Every other level is capped at ``needs-approval`` in this resolver's
+#: verdict (#3980). Whether an agent's ``caution`` or ``dangerous`` call
+#: runs at once or waits is the policy's answer
+#: (:func:`meho_backplane.policy.model.decide`): with the default policy
+#: it waits for a person. ``destructive`` always waits for a person's
+#: approval, after the preview check (#3197). Agents never approve.
 _SAFETY_CEILING: dict[str, PermissionVerdict | None] = {
     "safe": None,
     "caution": PermissionVerdict.NEEDS_APPROVAL,

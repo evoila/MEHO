@@ -310,8 +310,9 @@ toolset is the diagnose-only posture):
 Create its agent principal with the starting grant set `read-everything`
 (`meho agent-principal register checks-investigator --grants read-everything`,
 see `agent-permission-grants.md`, "Starting grant sets"). The agent only reads.
-The set gives `auto-execute` on every operation and target, and the risk-level
-ceiling makes anything above `safe` that it tries wait for a person. An agent
+The set gives `auto-execute` on every operation and target. The policy decides
+which calls wait: with the default policy, anything above `safe` that the agent
+tries waits for a person, and a `destructive` call always waits. An agent
 with no grant runs nothing, so it needs this set. The definition then needs no
 `starting_grants`: its agent already has a grant.
 
@@ -332,12 +333,14 @@ This wiring never executes a change op:
   outside this module, and is exactly why #2717 made the transport a
   connector operation rather than a private helper.
 - `recommended_action` is persisted as memory text only.
-- Any write op the **agent** attempts is not executed by this wiring: the
-  policy gate parks it as a durable `ApprovalRequest`
-  (`operations/approval_queue.py`, #817), because no agent grant lets an
-  operation above `safe` run at once (the risk-level ceiling in
-  `auth/permissions.py`). Approval + execution is a separate,
-  operator-driven step (R2 territory), not this hook.
+- With the default policy, any write op the **agent** attempts is not
+  executed by this wiring: the policy gate parks it as a durable
+  `ApprovalRequest` (`operations/approval_queue.py`, #817), because the
+  default policy makes every agent call above `safe` wait for a person
+  (`policy/model.py`). An admin's policy can let agents run `caution` and
+  `dangerous` calls at once; a `destructive` call always waits.
+  Approval + execution is a separate, operator-driven step (R2
+  territory), not this hook.
 
 The topology reads and memory read/write run under a synthetic per-tenant
 `Operator` confined to the Sensor's own tenant — no cross-tenant reach, the

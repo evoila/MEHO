@@ -16,12 +16,16 @@ from meho_backplane.agents.grant_sets import (
 )
 
 _TEXT = (
-    "'none': MEHO writes no grant. The agent then runs nothing until an admin "
-    "adds a grant. "
-    "'read-everything': safe operations run at once on every target; "
-    "everything else waits for a person's approval. "
-    "'read-targets': one grant for each target in 'targets'; safe operations "
-    "run at once there, and the agent runs nothing on other targets."
+    "'none': MEHO writes no grant. An agent with no grant runs nothing until "
+    "an admin adds one. "
+    "'read-everything': one grant for every operation on every target. Safe "
+    "calls run at once. The policy decides if caution and dangerous calls "
+    "wait; with the default policy they wait for a person. Destructive calls "
+    "always wait. "
+    "'read-targets': one such grant for each target in 'targets'; it covers "
+    "only that target. "
+    "A pick adds grants and never takes one away: to narrow an agent that "
+    "already has a wider grant, revoke that grant (meho agent grant revoke)."
 )
 
 

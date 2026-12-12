@@ -345,7 +345,8 @@ Its README lists the commands. In short:
 1. Turn on `CHECKS_AGENT_EVENTS`.
 2. Register the login `agent:checks-investigator` with
    `--grants read-everything`, then create the agent from the file. The agent
-   only reads; anything else it tries waits for a person's approval.
+   only reads; with the default policy, anything else it tries waits for a
+   person's approval.
 3. Create the trigger with the filter from `trigger.json`. It matches
    `check.dashboard.changed` events that are worse and are not known noise.
 
@@ -373,7 +374,7 @@ this page is its agent-run twin.
 | `403 insufficient_role` on `scheduler create` / `cancel` | Creating and cancelling triggers need **tenant_admin**; listing is operator. | Use a tenant_admin session to author triggers. |
 | `scheduler create` answers 422 | MEHO checks the trigger when you create it: a cron expression that does not parse, an unknown `--timezone`, or missing `--inputs` on a `cron` / `one_off` trigger. No trigger is made. | Fix the 5-field expression, the IANA timezone or the inputs, and create it again. |
 | A Sensor trigger never starts the agent | `CHECKS_AGENT_EVENTS` is off, or the trigger's filter does not match. | Turn the switch on (see [Start an agent when a Sensor or Dashboard changes](#start-an-agent-when-a-sensor-or-dashboard-changes)). Check the filter with `meho scheduler list --json`. |
-| A scheduled write is stuck `awaiting_approval` | Working as designed — every agent write above `safe` waits for a person, under the agent's subject. | Approve it as yourself; because the requester is the agent, it is not your own change. A `dangerous` or `destructive` write needs an admin ([approvals](approvals-and-break-glass.md)). |
+| A scheduled write is stuck `awaiting_approval` | Working as designed — with the default policy, every agent write above `safe` waits for a person, under the agent's subject. | Approve it as yourself; because the requester is the agent, it is not your own change. A `dangerous` or `destructive` write needs an admin ([approvals](approvals-and-break-glass.md)). |
 | A run interrupted mid-flight (scheduler restart) shows as failed | The default `--in-flight-policy=fail_into_audit` records a killed-mid-run trigger as a failure rather than silently resuming it. | Set `--in-flight-policy=resume` at create time if you want interrupted runs picked back up on restart. |
 
 **Next:** [Event ingestion](event-ingestion.md).

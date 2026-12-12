@@ -201,8 +201,8 @@ class AgentPrincipalService:
         AgentPrincipalExistsError
             Duplicate ``(tenant_id, name)`` (DB unique-index or Keycloak 409).
         StartingGrantsError
-            No starting grant pick while the switch is not ``off``, or a
-            target name that does not resolve (a ``ValueError``).
+            No starting grant pick, or a target name that does not
+            resolve (a ``ValueError``).
         KeycloakAdminNotConfiguredError / KeycloakAdminError
             Keycloak admin unconfigured / any Admin API failure.
         SchedulerVaultBrokerError

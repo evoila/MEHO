@@ -340,15 +340,20 @@ The console forms show the same list next to the starting grant choices.
 
 Every operation has a **safety level**: `safe`, `caution`, `dangerous`,
 or `destructive`. You see it as `safety_level` in the
-`search_operations` results. When a grant with `auto-execute` matches a
-call, the safety level sets what happens:
+`search_operations` results. A grant with `auto-execute` that matches a
+call does not alone make the call run or wait. The policy decides that,
+by the safety level:
 
 | Safety level | With an `auto-execute` grant |
 |---|---|
 | `safe` (reads) | Runs without approval. |
-| `caution` | Waits until a second person approves. |
-| `dangerous` | Waits until a person approves. |
-| `destructive` | Waits until a person approves. The agent must preview the operation first. |
+| `caution` | The policy decides. With the default policy it waits until a person approves. |
+| `dangerous` | The policy decides. With the default policy it waits until a person approves. |
+| `destructive` | Always waits until a person approves. The agent must preview the operation first. |
+
+An admin's policy can let agents run `caution` and `dangerous` calls at
+once (see [Rules for agents](policy-file.md#rules-for-agents)). A person
+with the right role approves a waiting call.
 
 ### What the agent may do with no grants
 
@@ -371,18 +376,24 @@ definition (`meho agent create`), you pick its first grants with
 
 | `--grants` | What MEHO writes | What the agent can do |
 |---|---|---|
-| `none` | No grant. | Nothing, until an admin adds a grant. |
-| `read-everything` | One grant: every operation, every target, `auto-execute`. | `safe` operations run at once on every target in this tenant, also on targets added later. Everything else waits for a person's approval. |
-| `read-targets` | One grant for each target you name with `--target <name>`: every operation, that target, `auto-execute`. | The same, but only on the targets you named. The agent can run nothing on other targets. |
+| `none` | No grant. | An agent with no grant runs nothing, until an admin adds one. |
+| `read-everything` | One grant: every operation, every target, `auto-execute`. | The grant covers every operation on every target in this tenant, also on targets added later. `safe` calls run at once. The policy decides if `caution` and `dangerous` calls wait; with the default policy they wait for a person. `destructive` calls always wait. |
+| `read-targets` | One grant for each target you name with `--target <name>`: every operation, that target, `auto-execute`. | The same, but each grant covers only its target. |
 
 Good to know:
 
 - **When MEHO asks.** `register` always needs a pick. A definition needs
   a pick only when its agent has no grant yet.
-- **No grant lets a change run alone.** `read-everything` and
-  `read-targets` give `auto-execute`, but the ceiling in
-  [How a grant works](#how-a-grant-works) still makes every `caution`,
-  `dangerous` and `destructive` call wait for a person.
+- **A pick adds grants and never takes one away.** An agent that
+  already has a wider grant keeps it, also when you pick `read-targets`
+  or `none` for it. To narrow such an agent, revoke the wider grant with
+  `meho agent grant revoke`.
+- **The policy decides which calls wait.** `read-everything` and
+  `read-targets` give `auto-execute`, but a grant alone lets no change
+  run. With the default policy, every `caution` and `dangerous` call of
+  an agent waits for a person. An admin's policy can let agents run
+  them at once (see [Rules for agents](policy-file.md#rules-for-agents)).
+  A `destructive` call always waits.
 - **The grants are normal grants.** They show in
   `meho agent grant list`, and you remove them with
   `meho agent grant revoke` like any other grant. The audit row of the
@@ -435,7 +446,7 @@ else.
     |---|---|
     | `k8s.pod.list` (`safe`) on `cluster-a` | Runs at once. |
     | `k8s.pod.list` (`safe`) on `cluster-c` | Refused with `agent_no_grant`. No grant covers `cluster-c`. |
-    | `k8s.scale` (`dangerous`) on `cluster-b` | Waits until a person approves. A grant never lets a change run alone. |
+    | `k8s.scale` (`dangerous`) on `cluster-b` | With the default policy, waits until a person approves. A grant alone lets no change run. |
 
 To give the agent a third target later, add one more grant:
 
@@ -458,12 +469,13 @@ to every run of the agent:
   do only what both you and the agent may do. The audit rows show your
   sub.
 
-The safety-level table above applies to both kinds of run. A `caution`,
-`dangerous` or `destructive` operation waits until a person approves,
-even when you may run it yourself. A call with no grant is refused in
+The safety-level table above applies to both kinds of run. With the
+default policy, a `caution` or `dangerous` operation waits until a
+person approves, even when you may run it yourself. A `destructive`
+operation always waits. A call with no grant is refused in
 both kinds of run, also when you may run it yourself.
 See [Approvals and break-glass](approvals-and-break-glass.md) for which
-calls wait for a second person.
+calls wait for a person.
 
 So the read-only recipe below works for both ways to start a run.
 Step 6 shows both ways.
@@ -477,7 +489,7 @@ A grant has four parts:
 | `--principal` | The agent's client id, `agent:<name>`. |
 | `--op` | Which operations. A pattern: `*` matches anything, `?` matches one character. Examples: `*`, `k8s.*`, `k8s.pod.list`. |
 | `--target` | Which target, by its UUID. Leave it out, or use `*`, for any target. |
-| `--verdict` | `auto-execute` (run without approval), `needs-approval` (wait for a second person), or `deny`. |
+| `--verdict` | `auto-execute` (the policy decides if the call runs at once or waits), `needs-approval` (a `safe` call waits for a person; above `safe` the policy decides), or `deny`. |
 
 When MEHO checks a call, it follows these rules:
 
@@ -489,19 +501,22 @@ When MEHO checks a call, it follows these rules:
 3. If two matching grants are equally specific, the stricter verdict
    wins.
 4. If no grant matches, the call is refused (`agent_no_grant`).
-5. Last, MEHO applies a **ceiling**. A grant can never make an operation
-   more open than this:
+5. Last, **the policy decides** if a call with a matching
+   `auto-execute` grant runs at once or waits:
 
-| Safety level | The most open verdict a grant can give |
+| Safety level | A call with a matching `auto-execute` grant |
 |---|---|
-| `safe` | `auto-execute` (no limit) |
-| `caution` | `needs-approval` |
-| `dangerous` | `needs-approval` |
-| `destructive` | `needs-approval`. No grant lets it run without a person. |
+| `safe` | Runs at once. |
+| `caution` | The policy decides. With the default policy it waits for a person. |
+| `dangerous` | The policy decides. With the default policy it waits for a person. |
+| `destructive` | Always waits for a person. No grant and no policy lets it run without a person. |
 
-So a grant can always make an operation **stricter**. It can never
-let a `caution`, `dangerous` or `destructive` operation run on its own:
-these always wait for a person's approval. An agent never approves.
+So a grant can always make an operation **stricter**. A grant alone
+never lets a `caution`, `dangerous` or `destructive` operation run: the
+policy decides that. An admin's policy can let agents run `caution` and
+`dangerous` calls at once (see
+[Rules for agents](policy-file.md#rules-for-agents)). An agent never
+approves.
 
 Grants only check operations that run through `call_operation`. The
 discovery tools (`meho_connector_list`, `list_operation_groups`,
@@ -620,7 +635,7 @@ meho agent run-status <run-id>
 when the run is done, the `output` or the `error`. The status is one
 of: `pending`, `running`, `succeeded`, `failed`, `cancelled`.
 
-Sometimes the agent calls an operation that needs a second person's
+Sometimes the agent calls an operation that needs a person's
 approval. The run then waits, and `run-status` still shows `running`.
 If a run seems to stop moving, check `meho approvals list`. Approve or
 reject the request with `meho approvals approve <id>` (see

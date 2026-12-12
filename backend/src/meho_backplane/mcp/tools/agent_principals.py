@@ -162,10 +162,13 @@ register_mcp_tool(
 # ---------------------------------------------------------------------------
 
 
-async def _register_handler(
-    operator: Operator,
-    arguments: dict[str, Any],
-) -> dict[str, Any]:
+def _register_caller_check(operator: Operator) -> None:
+    """Refuse a machine login on the register tool.
+
+    The dispatcher runs this before the input check (#5770), so a machine
+    login gets the people-only answer on the first try, also when its call
+    has no ``starting_grants``.
+    """
     ensure_human_mcp_caller(
         operator,
         "meho_agent_principals_register",
@@ -173,6 +176,13 @@ async def _register_handler(
         "CLI: `meho agent-principal register <name> --grants none` (or "
         "`--grants read-everything`, or `--grants read-targets --target <target>`).",
     )
+
+
+async def _register_handler(
+    operator: Operator,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    _register_caller_check(operator)
     name = _require_name(arguments)
     owner_sub: str | None = arguments.get("owner_sub") or None
     if owner_sub is not None and not isinstance(owner_sub, str):
@@ -266,11 +276,12 @@ register_mcp_tool(
                 },
                 "starting_grants": STARTING_GRANTS_JSON_SCHEMA,
             },
-            "required": ["name"],
+            "required": ["name", "starting_grants"],
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=_register_caller_check,
     ),
     handler=_register_handler,
 )

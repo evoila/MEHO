@@ -56,7 +56,9 @@ func newEditCmd() *cobra.Command {
 			"@<path>, or @-; each must be a JSON object. A 404 means the " +
 			"name doesn't exist in your tenant.\n\n" +
 			"--grants picks the first grants of the agent a new " +
-			"--identity-ref names; it needs --identity-ref. MEHO needs the " +
+			"--identity-ref names; it needs --identity-ref. A pick adds grants " +
+			"and never takes one away: to narrow an agent that already has a " +
+			"wider grant, revoke that grant (meho agent grant revoke). MEHO needs the " +
 			"pick when that agent has no grant yet. The CLI never picks for " +
 			"you: when MEHO needs a pick and --grants is missing, it prints " +
 			"the three choices and changes nothing. With --grants, the CLI " +

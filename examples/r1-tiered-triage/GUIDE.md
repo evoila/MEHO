@@ -136,8 +136,7 @@ meho agent create r1-deep-tier-investigator \
 ```
 
 `--grants none` again: the login still has no grant at this point, so
-MEHO asks for the pick when the switch is `observe` or `on`. The grants
-come in Step 3.
+MEHO asks for the pick. The grants come in Step 3.
 
 > Note on `--toolset @<path>` / `--output-schema @<path>`: each flag
 > uses `loadJSONObjectFlag` (see

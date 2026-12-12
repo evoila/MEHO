@@ -301,6 +301,9 @@ def test_required_text_says_the_agent_runs_nothing_with_none() -> None:
         require_pick(None)
     text = str(info.value)
     assert "'none' (the agent runs nothing until an admin adds a grant)" in text
+    assert "the policy decides if caution and dangerous calls wait" in text
+    assert "destructive calls always wait" in text
+    assert "everything else waits" not in text
     assert "observe" not in text
     for choice in ("'none'", "'read-everything'", "'read-targets'"):
         assert choice in text

@@ -958,7 +958,8 @@
           }
         },
         "required": [
-          "name"
+          "name",
+          "starting_grants"
         ],
         "type": "object"
       },

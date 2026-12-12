@@ -592,9 +592,12 @@ async def test_mcp_definition_create_needs_the_pick() -> None:
     assert await _grants(sub) == []
 
 
+# The tool, its module, and whether its schema says the pick is required.
+# A definition needs the pick only when its agent has no grant yet.
 _PICK_TOOLS = [
-    ("meho_agent_principals_register", mcp_agent_principals),
-    ("meho_agents_create", mcp_agents),
+    ("meho_agent_principals_register", mcp_agent_principals, True),
+    ("meho_agents_create", mcp_agents, False),
+    ("meho_agents_edit", mcp_agents, False),
 ]
 
 
@@ -607,15 +610,39 @@ def _registered(tool: str, module: Any) -> ToolDefinition:
     return entry[0]
 
 
-@pytest.mark.parametrize(("tool", "module"), _PICK_TOOLS)
-def test_mcp_tools_show_the_pick(tool: str, module: Any) -> None:
+@pytest.mark.parametrize(("tool", "module", "required"), _PICK_TOOLS)
+def test_mcp_tools_show_the_pick(tool: str, module: Any, required: bool) -> None:
     """The pick is part of the tool on every install: no setting adds or hides it."""
     defn = _registered(tool, module)
     shown = tool_for_settings(defn, _operator())
     assert shown.inputSchema["properties"]["starting_grants"] == STARTING_GRANTS_JSON_SCHEMA
-    assert "starting_grants" not in shown.inputSchema["required"]
+    assert ("starting_grants" in shown.inputSchema["required"]) is required
     assert "starting_grants" in shown.description
     assert "AGENT_GRANT_REQUIRED" not in shown.description
+
+
+@pytest.mark.asyncio
+async def test_mcp_call_without_a_pick_is_refused() -> None:
+    """``tools/call`` refuses a register with no pick and creates nothing."""
+    _registered("meho_agent_principals_register", mcp_agent_principals)
+    await _seed_tenants()
+    factory, kc = _mock_kc()
+    with (
+        patch(_KC_PATH, factory),
+        patch("meho_backplane.mcp.handlers.write_mcp_audit_row", new=AsyncMock()),
+        pytest.raises(McpInvalidParamsError) as refused,
+    ):
+        await handle_tools_call(
+            _operator(),
+            {"name": "meho_agent_principals_register", "arguments": {"name": "bot"}},
+        )
+    assert str(refused.value) == (
+        "tools/call 'meho_agent_principals_register': arguments failed inputSchema: "
+        'params: required property missing: "starting_grants" (required)'
+    )
+    kc.create_client.assert_not_awaited()
+    assert await _principals() == []
+    assert await _grants("agent:bot") == []
 
 
 @pytest.mark.asyncio

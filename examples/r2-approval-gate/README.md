@@ -140,10 +140,8 @@ For a change-class op like `vmware.composite.vm.snapshot.revert`:
 - A grant with verdict `needs-approval` passes through the ceiling
   unchanged.
 
-With the switch `on`, the op is refused unless a grant covers it. So
-insert one `AgentPermission` row; the op then waits for a person's
-approval in every state of the switch (with `off` or `observe` it waits
-also without the row):
+The op is refused unless a grant covers it. So insert one
+`AgentPermission` row; the op then waits for a person's approval:
 
 | Column | Value | Meaning |
 |---|---|---|

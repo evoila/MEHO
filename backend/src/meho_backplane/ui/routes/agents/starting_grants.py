@@ -56,7 +56,9 @@ TARGETS_FIELD: Final[str] = "starting_grant_targets"
 GRANT_SET_MAX: Final[int] = 32
 
 _READ_EVERYTHING_HELP: Final[str] = (
-    "Safe operations run at once on every target. Everything else waits for a person's approval."
+    "One grant for every operation on every target. Safe calls run at once. "
+    "The policy decides if caution and dangerous calls wait; with the default "
+    "policy they wait for a person. Destructive calls always wait."
 )
 
 
@@ -75,7 +77,11 @@ _CHOICES: Final[tuple[dict[str, str], ...]] = (
     {
         "value": StartingGrantSet.READ_TARGETS.value,
         "label": "Read some targets",
-        "help": "The same, but only on the targets you pick below.",
+        "help": (
+            "The same kind of grant, one for each target you pick below. A pick "
+            "adds grants and never takes one away: to narrow an agent that "
+            "already has a wider grant, revoke that grant on the agent grants page."
+        ),
     },
 )
 

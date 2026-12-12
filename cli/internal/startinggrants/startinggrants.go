@@ -6,11 +6,16 @@
 // edit` share. With them a person picks an agent's first grants when
 // they create it, or when an edit points a definition at another agent:
 //
-//   - none: no grant is written. The agent runs nothing until an admin
-//     adds a grant.
-//   - read-everything: safe operations run at once on every target;
-//     everything else waits for a person's approval.
-//   - read-targets: the same, only on the targets named with --target.
+//   - none: no grant is written. An agent with no grant runs nothing
+//     until an admin adds one.
+//   - read-everything: one grant for every operation on every target.
+//     Safe calls run at once. The policy decides if caution and dangerous
+//     calls wait; with the default policy they wait for a person.
+//     Destructive calls always wait.
+//   - read-targets: one such grant for each target named with --target.
+//
+// A pick adds grants and never takes one away. To narrow an agent that
+// already has a wider grant, revoke that grant (`meho agent grant revoke`).
 //
 // The CLI never picks for the person. When MEHO needs a pick and the
 // flag is missing, the backend answers 422 starting_grants_required and
@@ -40,15 +45,23 @@ const (
 
 // Choices is the text the CLI prints when a pick is missing or wrong.
 const Choices = "pick the agent's first grants with --grants:\n" +
-	"  --grants none                      no grant; the agent runs nothing until an admin adds a grant\n" +
-	"  --grants read-everything           safe operations run at once on every target; everything else waits for a person's approval\n" +
+	"  --grants none                      no grant; an agent with no grant runs nothing until an admin adds one\n" +
+	"  --grants read-everything           one grant for every operation on every target: safe calls run at once;\n" +
+	"                                     the policy decides if caution and dangerous calls wait (with the default\n" +
+	"                                     policy they wait for a person); destructive calls always wait\n" +
 	"  --grants read-targets --target <name> [--target <name> ...]\n" +
-	"                                     safe operations run at once on the targets you name, and only there"
+	"                                     one such grant for each target you name\n" +
+	"a pick adds grants and never takes one away; to narrow an agent that already has a wider grant, " +
+	"revoke that grant (meho agent grant revoke)"
 
 const grantsFlagHelp = "the agent's first grants: none, read-everything or read-targets. " +
-	"none: no grant; the agent runs nothing until an admin adds a grant. " +
-	"read-everything: safe operations run at once on every target; everything else waits for a person's approval. " +
-	"read-targets: safe operations run at once on the targets you name with --target, and only there"
+	"none: no grant; an agent with no grant runs nothing until an admin adds one. " +
+	"read-everything: one grant for every operation on every target: safe calls run at once; " +
+	"the policy decides if caution and dangerous calls wait (with the default policy they wait for a person); " +
+	"destructive calls always wait. " +
+	"read-targets: one such grant for each target you name with --target. " +
+	"a pick adds grants and never takes one away; to narrow an agent that already has a wider grant, " +
+	"revoke that grant (meho agent grant revoke)"
 
 const targetFlagHelp = "a target name for --grants read-targets; repeat the flag for more targets"
 

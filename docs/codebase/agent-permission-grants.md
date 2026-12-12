@@ -166,12 +166,16 @@ definition, they pick the agent's first grants in the field
 
 | `set` | Rows written | What the agent can do |
 |---|---|---|
-| `none` | no row | Nothing runs until an admin adds a grant. Discovery tools still work. |
-| `read-everything` | one row: `op_pattern="*"`, `target_scope="*"`, `auto-execute` | `safe` operations run at once on every target in this tenant, also on targets added later. Everything above `safe` waits for a person under the default policy (the agent rules of the policy file decide it). |
-| `read-targets` | one row per named target: `op_pattern="*"`, `target_scope=<target id>`, `auto-execute` | The same, but only on those targets. The agent runs nothing on other targets. |
+| `none` | no row | An agent with no grant runs nothing until an admin adds one. Discovery tools still work. |
+| `read-everything` | one row: `op_pattern="*"`, `target_scope="*"`, `auto-execute` | `safe` operations run at once on every target in this tenant, also on targets added later. Everything above `safe` waits for a person under the default policy (the agent rules of the policy file decide it). `destructive` always waits. |
+| `read-targets` | one row per named target: `op_pattern="*"`, `target_scope=<target id>`, `auto-execute` | The same, but each row covers only its target. |
 
 Rules:
 
+- A pick only adds rows. It never takes a grant away: an agent that
+  already has a wider grant keeps it, also after a pick of `read-targets`
+  or `none`. To narrow such an agent, revoke the wider grant
+  (`meho agent grant revoke`).
 - `targets` is a list of target names (or aliases), used only by
   `read-targets`. They are resolved in the caller's tenant with
   `targets/resolver.py::resolve_target`. A name that matches no target,
@@ -179,7 +183,11 @@ Rules:
   `starting_grants_target_ambiguous`) and writes nothing. The same target
   named twice gives one row.
 - Register refuses a request without the field: 422
-  `starting_grants_required`, with the three choices in the text.
+  `starting_grants_required`, with the three choices in the text. The
+  MCP tool `meho_agent_principals_register` lists the field as required
+  in its input schema, so `tools/call` refuses a call without it at the
+  input check ("required property missing"). A machine login gets the
+  people-only answer first (the tool's `caller_check`).
 - For a definition the field is required only when the agent that
   `identity_ref` names has no live (not expired) grant yet. This holds at
   create, and at edit (`PATCH /api/v1/agents/{name}`,
