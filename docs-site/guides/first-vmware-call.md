@@ -230,53 +230,42 @@ operation of a connector package, a step with no stored row counts as
 steps. For an imported operation, a step with no stored row counts as
 `destructive`.
 
-**Which operations.** On `vmware-rest-9.0` this holds for 366
-multi-step operations: 355 that change something and 11 that only read.
+On a target marked high risk, a step with no stored row counts as
+`destructive`, so the operation is `destructive` too.
 
-- 312 are `dangerous`: 287 registered `dangerous`, and 25 registered
-  `caution` that rise to `dangerous`. Two of the 25 only read:
-  `vmware.composite.host.storage.rescan` and
-  `vmware.composite.lcm.depot.sync`.
-- 54 are registered `destructive` and stay `destructive`.
+**Which calls wait.** A person's call and an agent's call of such an
+operation always wait for a person. A standing grant or a run approval
+can cover a call of a service login, but not in these cases:
 
-On `vmware-rest-8.0` it holds for 363 operations: 310 `dangerous` (25 of
-them rise from `caution`) and 53 `destructive`. 210 of them wait for a
-person on every call. One operation of `installer-rest-9.1` is
-`dangerous` for the same reason. MEHO's own level check gave these
-numbers, with version 0.4.1 of the VMware connector package.
+- the operation is `destructive`;
+- the operation says it cannot be undone and has no preview that shows
+  what else is affected (MEHO holds it at `dangerous`);
+- the connector package marks each call of the operation for its own
+  approval, for example a call that handles a password or runs inside a
+  guest machine.
 
-To see one operation, ask `meho policy explain`, for example
-`meho policy explain vmware-rest-9.0 vmware.composite.datastore.dir.create --me`.
-The answer names the reason `step_row_missing_in_package`.
+**Check one operation.** Ask `meho policy explain` with the target of
+the call, for example
+`meho policy explain vmware-rest-9.0 vmware.composite.datastore.dir.create --me --target <target-name>`.
+The line `Today:` of the answer names the rule that decided:
+
+- `model:destructive_waits` or `model:always_waits`: every call waits
+  for a person. No standing grant and no run approval covers it.
+- `model:waits_for_person`: a person approves the call. For a service
+  login, a standing grant or a run approval can cover it.
+
+The same line names the reason `step_row_missing_in_package` when a step
+with no stored row set the level.
 `GET /api/v1/operations/governed-subops` lists the steps of an
 operation.
 
-**Who may approve.**
-
-- A `dangerous` call: an Operator, an Admin or a Platform Admin.
-- A `destructive` call: an Admin or a Platform Admin.
-- A Reader approves nothing and cannot run these operations.
-
-**Which wait for a person on every call.** On `vmware-rest-9.0`, 211
-operations wait for a person on every call: 209 of the `dangerous` ones
-(203 changes and 6 reads) and 2 `destructive` ones. No standing grant
-and no run approval covers them.
-
-- 191 of them say they cannot be undone, and they have no preview that
-  shows what else is affected. MEHO holds such an operation at
-  `dangerous`, and every call waits.
-- The other 20: the package marks each call of the operation for its
-  own approval, for example a call that handles a password or runs
-  inside a guest machine.
-- The 6 reads: `vmware.composite.vm.guest.env.read`,
-  `vmware.composite.vm.guest.file.read`,
-  `vmware.composite.vm.guest.file.list`,
-  `vmware.composite.vm.guest.process.list`,
-  `vmware.lcm.config_profile.check` and
-  `vmware.lcm.config_profile.show`.
-
-The other 103 `dangerous` operations get the normal answer for
-`dangerous`: a standing grant may cover a call.
+**Who may approve.** By default, an Operator, an Admin or a Platform
+Admin approves a `dangerous` call, and an Admin or a Platform Admin
+approves a `destructive` call. A Reader approves nothing and cannot run
+these operations. A stored policy file can ask for a higher role: see
+[Who may approve](approvals-and-break-glass.md#who-may-approve). The
+line `Who may approve` of `meho policy explain` shows the roles for your
+install.
 
 **What comes later.** A later version of the VMware connector package
 ships the step rows with their facts.
