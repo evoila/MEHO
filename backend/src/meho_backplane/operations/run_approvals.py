@@ -494,7 +494,7 @@ async def _load(
 
 
 async def _approve_if_still_pending(
-    session: AsyncSession, row: RunApproval, approver_sub: str, now: datetime
+    session: AsyncSession, row: RunApproval, approver_sub: str
 ) -> None:
     """Store the approve of *row* only while it is still pending.
 
@@ -503,7 +503,13 @@ async def _approve_if_still_pending(
     one of them only. The update of the other one matches no row: that
     person gets :exc:`RunApprovalConflictError` (HTTP 409), and the row keeps
     the name of the one person who approved it.
+
+    The update also asks that ``expires_at`` lies after the time of the
+    write. An approve that waited, for example for the lock of its sign-in,
+    until the run passed its deadline matches no row either: it gets the
+    same 409, and nothing is stored.
     """
+    written_at = datetime.now(UTC)
     stored = await session.execute(
         update(RunApproval)
         .where(
@@ -512,15 +518,19 @@ async def _approve_if_still_pending(
             RunApproval.revoked_at.is_(None),
             RunApproval.ended_at.is_(None),
             RunApproval.expired_at.is_(None),
+            RunApproval.expires_at > written_at,
         )
-        .values(approved_at=now, approved_by_sub=approver_sub)
+        .values(approved_at=written_at, approved_by_sub=approver_sub)
         .returning(RunApproval.id)
+        # The database decides the match; the row is read again below.
+        .execution_options(synchronize_session=False)
     )
     approved = stored.scalar_one_or_none() is not None
     await session.refresh(row)
     if not approved:
         raise RunApprovalConflictError(
-            f"run approval {row.id} is {_status(row, now)}; only a pending one can be approved"
+            f"run approval {row.id} is {_status(row, written_at)}; "
+            "only a pending one can be approved"
         )
 
 
@@ -718,7 +728,7 @@ class RunApprovalService:
             notes = (await with_wait_notes(_read(row, now))).entries_that_wait
             if sign_in_key is not None:
                 await take_approval_lock(session, SIGN_IN_LOCK_SCOPE, sign_in_key)
-            await _approve_if_still_pending(session, row, operator.sub, now)
+            await _approve_if_still_pending(session, row, operator.sub)
             read = _read(row, now).model_copy(update={"entries_that_wait": notes})
             if commit is None:
                 await session.commit()
