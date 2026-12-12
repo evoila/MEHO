@@ -3473,7 +3473,7 @@ calls the caller may make.</p>
 <tr>
 <td>An agent login</td>
 <td>An identity that an admin registered for an AI agent (<code>meho agent-principal register</code>). It has its own login and its own grants.</td>
-<td>Only <code>safe</code> operations. Agent rules for <code>service_agent</code> can let <code>caution</code> or <code>dangerous</code> run. A grant with the verdict <code>deny</code> refuses the call; no other grant makes a call run. The setting <code>AGENT_GRANT_REQUIRED</code> has three values: <code>off</code> (the default), <code>observe</code> (MEHO only logs the call that it would refuse) and <code>on</code> (a call that no grant covers is refused, also a <code>safe</code> one).</td>
+<td>Only <code>safe</code> operations. Agent rules for <code>service_agent</code> can let <code>caution</code> or <code>dangerous</code> run. A call that no grant covers is refused, also a <code>safe</code> one. A grant with the verdict <code>deny</code> refuses the call. A grant never lets more run than the policy allows.</td>
 <td>service agent</td>
 </tr>
 <tr>
@@ -3485,7 +3485,7 @@ calls the caller may make.</p>
 <tr>
 <td>A hosted agent run (experimental)</td>
 <td>MEHO runs the agent on its own server. A run started by hand (<code>meho agent run</code>) acts for the person who started it. MEHO asks for the agent and for that person, and the stricter answer wins. A run that MEHO starts on its own (by the scheduler) uses the agent's own login, as in the agent login row. See <a href="../hosted-agents/#who-the-grants-apply-to">Who the grants apply to</a>.</td>
-<td>Only <code>safe</code> operations, unless agent rules for <code>service_agent</code> let more run. With <code>AGENT_GRANT_REQUIRED</code> on, a call that no grant of the agent covers is refused, also in a run started by hand.</td>
+<td>Only <code>safe</code> operations, unless agent rules for <code>service_agent</code> let more run. A call that no grant of the agent covers is refused, also in a run started by hand.</td>
 <td>service agent</td>
 </tr>
 </tbody>

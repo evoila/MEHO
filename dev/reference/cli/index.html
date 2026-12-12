@@ -18625,7 +18625,7 @@
 <ul>
 <li><code>--backplane</code> — backplane URL to query (defaults to the URL recorded by the most recent <code>meho login</code>)</li>
 <li><code>--disabled</code> — create the definition parked (enabled=false; default is enabled)</li>
-<li><code>--grants</code> — the agent's first grants: none, read-everything or read-targets. none: no grant; with AGENT_GRANT_REQUIRED=on the agent runs nothing until an admin adds a grant. read-everything: safe operations run at once on every target; everything else waits for a person's approval. read-targets: safe operations run at once on the targets you name with --target; with AGENT_GRANT_REQUIRED=on, only there. Note: with AGENT_GRANT_REQUIRED off (the default) or observe, the agent can also run safe operations that no grant covers, on any target</li>
+<li><code>--grants</code> — the agent's first grants: none, read-everything or read-targets. none: no grant; an agent with no grant runs nothing until an admin adds one. read-everything: one grant for every operation on every target: safe calls run at once by default; the policy decides if caution and dangerous calls wait (with the default policy they wait for a person); destructive calls always wait. read-targets: one such grant for each target you name with --target. a pick adds grants and never takes one away; to narrow an agent that already has a wider grant, revoke that grant (meho agent grant revoke)</li>
 <li><code>--identity-ref</code> — reference to the agent principal whose permissions bound the toolset</li>
 <li><code>--json</code> — emit raw AgentDefinitionRead JSON instead of the human summary</li>
 <li><code>--model-tier</code> — logical model tier: standard | fast | deep</li>
@@ -18652,7 +18652,7 @@
 <li><code>--backplane</code> — backplane URL to query (defaults to the URL recorded by the most recent <code>meho login</code>)</li>
 <li><code>--disabled</code> — disable (park) the definition</li>
 <li><code>--enabled</code> — enable the definition</li>
-<li><code>--grants</code> — the agent's first grants: none, read-everything or read-targets. none: no grant; with AGENT_GRANT_REQUIRED=on the agent runs nothing until an admin adds a grant. read-everything: safe operations run at once on every target; everything else waits for a person's approval. read-targets: safe operations run at once on the targets you name with --target; with AGENT_GRANT_REQUIRED=on, only there. Note: with AGENT_GRANT_REQUIRED off (the default) or observe, the agent can also run safe operations that no grant covers, on any target</li>
+<li><code>--grants</code> — the agent's first grants: none, read-everything or read-targets. none: no grant; an agent with no grant runs nothing until an admin adds one. read-everything: one grant for every operation on every target: safe calls run at once by default; the policy decides if caution and dangerous calls wait (with the default policy they wait for a person); destructive calls always wait. read-targets: one such grant for each target you name with --target. a pick adds grants and never takes one away; to narrow an agent that already has a wider grant, revoke that grant (meho agent grant revoke)</li>
 <li><code>--identity-ref</code> — new identity reference</li>
 <li><code>--json</code> — emit raw AgentDefinitionRead JSON instead of the human summary</li>
 <li><code>--model-tier</code> — new model tier: standard | fast | deep</li>
@@ -18808,7 +18808,7 @@
 </code></pre></div>
 <ul>
 <li><code>--backplane</code> — backplane URL (defaults to the URL recorded by the most recent <code>meho login</code>)</li>
-<li><code>--grants</code> — the agent's first grants: none, read-everything or read-targets. none: no grant; with AGENT_GRANT_REQUIRED=on the agent runs nothing until an admin adds a grant. read-everything: safe operations run at once on every target; everything else waits for a person's approval. read-targets: safe operations run at once on the targets you name with --target; with AGENT_GRANT_REQUIRED=on, only there. Note: with AGENT_GRANT_REQUIRED off (the default) or observe, the agent can also run safe operations that no grant covers, on any target</li>
+<li><code>--grants</code> — the agent's first grants: none, read-everything or read-targets. none: no grant; an agent with no grant runs nothing until an admin adds one. read-everything: one grant for every operation on every target: safe calls run at once by default; the policy decides if caution and dangerous calls wait (with the default policy they wait for a person); destructive calls always wait. read-targets: one such grant for each target you name with --target. a pick adds grants and never takes one away; to narrow an agent that already has a wider grant, revoke that grant (meho agent grant revoke)</li>
 <li><code>--json</code> — emit raw AgentPrincipalRead JSON instead of the human summary</li>
 <li><code>--owner-sub</code> — OIDC sub of the kill-switch owner (defaults to the caller's sub)</li>
 <li><code>--target</code> — a target name for --grants read-targets; repeat the flag for more targets</li>

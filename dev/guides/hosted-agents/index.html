@@ -3861,8 +3861,8 @@ Use your own names.</p>
 <p><code>--grants</code> picks the agent's first grants. <code>none</code> writes no grant: this
 guide adds the grants by hand in Step 5. The other choices are in
 <a href="#starting-grants-pick-them-when-you-create-the-agent">Starting grants</a>.
-When your MEHO needs a pick and you leave <code>--grants</code> out, the CLI creates
-nothing and prints the three choices.</p>
+When you leave <code>--grants</code> out, the CLI creates nothing and prints the
+three choices.</p>
 <p>The output looks like this:</p>
 <div class="highlight"><pre><span></span><code>registered agent principal "pod-reader"
   id:                  3f2b7c1e-...
@@ -4226,7 +4226,7 @@ the full set, run <code>meho agent edit &lt;name&gt; --toolset '{}'</code>.</p>
 <tr>
 <td><code>--grants</code></td>
 <td>only when MEHO asks</td>
-<td>The agent's first grants, as in Step 1. MEHO asks only when the switch <code>AGENT_GRANT_REQUIRED</code> is <code>observe</code> or <code>on</code> and the agent has no grant yet. <code>pod-reader</code> still has none, so this guide passes <code>--grants none</code> again.</td>
+<td>The agent's first grants, as in Step 1. MEHO asks only when the agent has no grant yet. <code>pod-reader</code> still has none, so this guide passes <code>--grants none</code> again.</td>
 </tr>
 </tbody>
 </table>
@@ -4256,41 +4256,14 @@ live grants of agent:&lt;other-agent&gt;:
 <h2 id="step-5-set-permissions-grants">Step 5 — Set permissions (grants)<a class="headerlink" href="#step-5-set-permissions-grants" title="Permanent link">&para;</a></h2>
 <p>Every operation has a <strong>safety level</strong>: <code>safe</code>, <code>caution</code>, <code>dangerous</code>,
 or <code>destructive</code>. You see it as <code>safety_level</code> in the
-<code>search_operations</code> results. The safety level sets what happens when
-no grant matches.</p>
-<h3 id="what-the-agent-may-do-with-no-grants">What the agent may do with no grants<a class="headerlink" href="#what-the-agent-may-do-with-no-grants" title="Permanent link">&para;</a></h3>
-<p>The server setting <code>AGENT_GRANT_REQUIRED</code> decides what an agent may do
-when none of its grants matches a call. An admin of the MEHO install sets
-it (on Kubernetes with <code>extraEnv</code> in the chart values). It has three
-states:</p>
-<table>
-<thead>
-<tr>
-<th><code>AGENT_GRANT_REQUIRED</code></th>
-<th>An agent with no matching grant</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>off</code> (the default)</td>
-<td>Gets the safety-level default in the table below.</td>
-</tr>
-<tr>
-<td><code>on</code></td>
-<td>Runs nothing. Every call is refused, also a <code>safe</code> one. The error code is <code>agent_no_grant</code>. The error names the agent and the operation, and says how an admin adds a grant.</td>
-</tr>
-<tr>
-<td><code>observe</code></td>
-<td>The same as <code>off</code>. MEHO also writes one log line <code>agent_no_grant_would_deny</code> for each call that <code>on</code> would refuse. Use it to find agents that still need a grant before you turn the switch <code>on</code>.</td>
-</tr>
-</tbody>
-</table>
-<p>With the switch <code>off</code> or <code>observe</code>:</p>
+<code>search_operations</code> results. A grant with <code>auto-execute</code> that matches a
+call does not alone make the call run or wait. The policy decides that,
+by the safety level:</p>
 <table>
 <thead>
 <tr>
 <th>Safety level</th>
-<th>With no grant</th>
+<th>With an <code>auto-execute</code> grant</th>
 </tr>
 </thead>
 <tbody>
@@ -4300,24 +4273,29 @@ states:</p>
 </tr>
 <tr>
 <td><code>caution</code></td>
-<td>Waits until a second person approves.</td>
+<td>The policy decides. With the default policy it waits until a person approves.</td>
 </tr>
 <tr>
 <td><code>dangerous</code></td>
-<td>Waits until a person approves.</td>
+<td>The policy decides. With the default policy it waits until a person approves.</td>
 </tr>
 <tr>
 <td><code>destructive</code></td>
-<td>Waits until a person approves. The agent must preview the operation first.</td>
+<td>Always waits until a person approves. The agent must preview the operation first.</td>
 </tr>
 </tbody>
 </table>
-<p>So with the switch <code>off</code>, a new agent can already run <strong>every <code>safe</code>
-operation</strong> on every connector and target, with no grant at all. With
-the switch <code>on</code>, it can run nothing until it has a grant.</p>
-<p>The switch changes only agents. People (in the web interface or with a
-token), service accounts and runners keep their rules in every state.
-The discovery tools stay open for an agent in every state (see
+<p>An admin's policy can let agents run <code>caution</code> and <code>dangerous</code> calls at
+once (see <a href="../policy-file/#rules-for-agents">Rules for agents</a>). A person
+with the right role approves a waiting call.</p>
+<h3 id="what-the-agent-may-do-with-no-grants">What the agent may do with no grants<a class="headerlink" href="#what-the-agent-may-do-with-no-grants" title="Permanent link">&para;</a></h3>
+<p>An agent with no matching grant runs nothing. Every call is refused,
+also a <code>safe</code> one. The error code is <code>agent_no_grant</code>. The error names
+the agent and the operation, and says how an admin adds a grant. This
+holds on every MEHO install; there is no setting for it.</p>
+<p>This rule is only for agents. People (in the web interface or with a
+token), service accounts and runners keep their own rules.
+The discovery tools stay open for an agent with no grant (see
 <a href="#how-a-grant-works">How a grant works</a>), so a new agent can look around
 and see what it could ask for.</p>
 <h3 id="starting-grants-pick-them-when-you-create-the-agent">Starting grants: pick them when you create the agent<a class="headerlink" href="#starting-grants-pick-them-when-you-create-the-agent" title="Permanent link">&para;</a></h3>
@@ -4336,45 +4314,48 @@ definition (<code>meho agent create</code>), you pick its first grants with
 <tr>
 <td><code>none</code></td>
 <td>No grant.</td>
-<td>With the switch <code>on</code>: nothing, until an admin adds a grant.</td>
+<td>An agent with no grant runs nothing, until an admin adds one.</td>
 </tr>
 <tr>
 <td><code>read-everything</code></td>
 <td>One grant: every operation, every target, <code>auto-execute</code>.</td>
-<td><code>safe</code> operations run at once on every target in this tenant, also on targets added later. Everything else waits for a person's approval.</td>
+<td>The grant covers every operation on every target in this tenant, also on targets added later. <code>safe</code> calls run at once by default. The policy decides if <code>caution</code> and <code>dangerous</code> calls wait; with the default policy they wait for a person. <code>destructive</code> calls always wait.</td>
 </tr>
 <tr>
 <td><code>read-targets</code></td>
 <td>One grant for each target you name with <code>--target &lt;name&gt;</code>: every operation, that target, <code>auto-execute</code>.</td>
-<td>The same, but only on the targets you named. With the switch <code>on</code>, the agent can run nothing on other targets.</td>
+<td>The same, but each grant covers only its target.</td>
 </tr>
 </tbody>
 </table>
 <p>Good to know:</p>
 <ul>
-<li><strong>When MEHO asks.</strong> With the switch <code>observe</code> or <code>on</code>, <code>register</code>
-  needs a pick. A definition needs a pick only when its agent has no
-  grant yet. With the switch <code>off</code>, you may leave <code>--grants</code> out.</li>
-<li><strong><code>none</code> and <code>read-targets</code> limit the agent only with the switch
-  <code>on</code>.</strong> With <code>off</code> or <code>observe</code>, the agent can still run every <code>safe</code>
-  operation on every target, as in the table above.</li>
-<li><strong>No grant lets a change run alone.</strong> <code>read-everything</code> and
-  <code>read-targets</code> give <code>auto-execute</code>, but the ceiling in
-  <a href="#how-a-grant-works">How a grant works</a> still makes every <code>caution</code>,
-  <code>dangerous</code> and <code>destructive</code> call wait for a person.</li>
+<li><strong>When MEHO asks.</strong> <code>register</code> always needs a pick. A definition needs
+  a pick only when its agent has no grant yet.</li>
+<li><strong>A pick adds grants and never takes one away.</strong> An agent that
+  already has a wider grant keeps it, also when you pick <code>read-targets</code>
+  or <code>none</code> for it. To narrow such an agent, revoke the wider grant with
+  <code>meho agent grant revoke</code>.</li>
+<li><strong>The policy decides which calls wait.</strong> <code>read-everything</code> and
+  <code>read-targets</code> give <code>auto-execute</code>, but a grant alone lets no change
+  run. With the default policy, every <code>caution</code> and <code>dangerous</code> call of
+  an agent waits for a person. An admin's policy can let agents run
+  them at once (see <a href="../policy-file/#rules-for-agents">Rules for agents</a>).
+  A <code>destructive</code> call always waits.</li>
 <li><strong>The grants are normal grants.</strong> They show in
   <code>meho agent grant list</code>, and you remove them with
   <code>meho agent grant revoke</code> like any other grant. The audit row of the
   creation names the set you picked.</li>
-<li><strong>Agents that existed before the upgrade</strong> got one "read everything"
+<li><strong>An upgrade hands out no grant.</strong> Before an upgrade, make a grant
+  for each agent that must keep working. An agent that existed when your
+  MEHO ran release 0.47, 0.48 or 0.49 may hold one "read everything"
   grant, marked <code>meho:upgrade-read-everything</code> in the <code>CREATED_BY</code>
-  column. So they keep working when the switch goes <code>on</code>. Remove it to
-  narrow such an agent. See
+  column. Remove it to narrow such an agent. See
   <a href="../../install/upgrades/#version-specific-notes">Upgrades</a>.</li>
 </ul>
 <h3 id="example-an-agent-that-reads-two-systems">Example: an agent that reads two systems<a class="headerlink" href="#example-an-agent-that-reads-two-systems" title="Permanent link">&para;</a></h3>
 <p>Goal: <code>report-reader</code> reads <code>cluster-a</code> and <code>cluster-b</code>, and nothing
-else. This example assumes the switch is <code>on</code>.</p>
+else.</p>
 <ol>
 <li>
 <p>Register the agent, and pick read access to the two targets:</p>
@@ -4421,7 +4402,7 @@ and MEHO creates nothing.</p>
 </tr>
 <tr>
 <td><code>k8s.scale</code> (<code>dangerous</code>) on <code>cluster-b</code></td>
-<td>Waits until a person approves. A grant never lets a change run alone.</td>
+<td>With the default policy, waits until a person approves. A grant alone lets no change run.</td>
 </tr>
 </tbody>
 </table>
@@ -4444,13 +4425,13 @@ to every run of the agent:</p>
   do only what both you and the agent may do. The audit rows show your
   sub.</li>
 </ul>
-<p>The safety-level table above applies to both kinds of run. With no
-grant, a <code>caution</code>, <code>dangerous</code> or <code>destructive</code> operation waits until a
-person approves, even when you may run it yourself. With the switch
-<code>AGENT_GRANT_REQUIRED</code> <code>on</code>, a call with no grant is refused in both
-kinds of run, also when you may run it yourself.
+<p>The safety-level table above applies to both kinds of run. With the
+default policy, a <code>caution</code> or <code>dangerous</code> operation waits until a
+person approves, even when you may run it yourself. A <code>destructive</code>
+operation always waits. A call with no grant is refused in
+both kinds of run, also when you may run it yourself.
 See <a href="../approvals-and-break-glass/">Approvals and break-glass</a> for which
-calls wait for a second person.</p>
+calls wait for a person.</p>
 <p>So the read-only recipe below works for both ways to start a run.
 Step 6 shows both ways.</p>
 <h3 id="how-a-grant-works">How a grant works<a class="headerlink" href="#how-a-grant-works" title="Permanent link">&para;</a></h3>
@@ -4477,7 +4458,7 @@ Step 6 shows both ways.</p>
 </tr>
 <tr>
 <td><code>--verdict</code></td>
-<td><code>auto-execute</code> (run without approval), <code>needs-approval</code> (wait for a second person), or <code>deny</code>.</td>
+<td><code>auto-execute</code> (the policy decides if the call runs at once or waits), <code>needs-approval</code> (a <code>safe</code> call waits for a person; above <code>safe</code> the policy decides), or <code>deny</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -4490,50 +4471,50 @@ Step 6 shows both ways.</p>
    <code>k8s.pod.list</code> beats <code>k8s.*</code>, and <code>k8s.*</code> beats <code>*</code>.</li>
 <li>If two matching grants are equally specific, the stricter verdict
    wins.</li>
-<li>If no grant matches, the safety-level default from the table above
-   applies. With the switch <code>AGENT_GRANT_REQUIRED</code> <code>on</code>, the call is
-   refused instead (<code>agent_no_grant</code>).</li>
-<li>Last, MEHO applies a <strong>ceiling</strong>. A grant can never make an operation
-   more open than this:</li>
+<li>If no grant matches, the call is refused (<code>agent_no_grant</code>).</li>
+<li>Last, <strong>the policy decides</strong> if a call with a matching
+   <code>auto-execute</code> grant runs at once or waits:</li>
 </ol>
 <table>
 <thead>
 <tr>
 <th>Safety level</th>
-<th>The most open verdict a grant can give</th>
+<th>A call with a matching <code>auto-execute</code> grant</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>safe</code></td>
-<td><code>auto-execute</code> (no limit)</td>
+<td>Runs at once by default.</td>
 </tr>
 <tr>
 <td><code>caution</code></td>
-<td><code>needs-approval</code></td>
+<td>The policy decides. With the default policy it waits for a person.</td>
 </tr>
 <tr>
 <td><code>dangerous</code></td>
-<td><code>needs-approval</code></td>
+<td>The policy decides. With the default policy it waits for a person.</td>
 </tr>
 <tr>
 <td><code>destructive</code></td>
-<td><code>needs-approval</code>. No grant lets it run without a person.</td>
+<td>Always waits for a person. No grant and no policy lets it run without a person.</td>
 </tr>
 </tbody>
 </table>
-<p>So a grant can always make an operation <strong>stricter</strong>. It can never
-let a <code>caution</code>, <code>dangerous</code> or <code>destructive</code> operation run on its own:
-these always wait for a person's approval. An agent never approves.</p>
+<p>So a grant can always make an operation <strong>stricter</strong>. A grant alone
+never lets a <code>caution</code>, <code>dangerous</code> or <code>destructive</code> operation run: the
+policy decides that. An admin's policy can let agents run <code>caution</code> and
+<code>dangerous</code> calls at once (see
+<a href="../policy-file/#rules-for-agents">Rules for agents</a>). An agent never
+approves.</p>
 <p>Grants only check operations that run through <code>call_operation</code>. The
 discovery tools (<code>meho_connector_list</code>, <code>list_operation_groups</code>,
 <code>search_operations</code>, <code>list_targets</code>) are not affected by grants.
 A docs lookup that names a target (<code>search_docs</code> or <code>ask_docs</code> with
-<code>target</code>) is checked like a <code>safe</code> call on that target. With <code>off</code> or
-<code>observe</code>, it runs when no grant covers it or when a grant with
-<code>auto-execute</code> covers it. With <code>on</code>, it runs only when a grant with
-<code>auto-execute</code> covers it. A <code>needs-approval</code> or <code>deny</code> grant refuses it
-in every state, because a docs lookup cannot wait for approval. The
+<code>target</code>) is checked like a <code>safe</code> call on that target. It runs only
+when a grant with <code>auto-execute</code> covers it. No grant, or a
+<code>needs-approval</code> or <code>deny</code> grant, refuses it, because a docs lookup
+cannot wait for approval. The
 grants are matched on the operation <code>meho.docs.search</code> (for <code>search_docs</code>)
 and <code>meho.docs.ask</code> (for <code>ask_docs</code>).</p>
 <h3 id="recipe-a-read-only-agent-for-one-operation-on-one-target">Recipe: a read-only agent for one operation on one target<a class="headerlink" href="#recipe-a-read-only-agent-for-one-operation-on-one-target" title="Permanent link">&para;</a></h3>
@@ -4561,9 +4542,9 @@ meho<span class="w"> </span>agent<span class="w"> </span>grant<span class="w"> <
 <li>Every other operation matches only <code>*</code>. The verdict is <code>deny</code>, even
   for <code>safe</code> reads.</li>
 </ul>
-<p>With the switch <code>on</code>, the second grant alone would be enough: no grant
-already means "refused". Keep the <code>deny</code> grant anyway. It keeps the agent
-read-only on one thing in every switch state.</p>
+<p>The second grant alone would be enough: no grant already means
+"refused". Keep the <code>deny</code> grant anyway. It makes the limit plain to
+read in the grant list.</p>
 <p>Check the grants:</p>
 <div class="highlight"><pre><span></span><code>meho<span class="w"> </span>agent<span class="w"> </span>grant<span class="w"> </span>list<span class="w"> </span>--principal<span class="w"> </span>agent:pod-reader
 </code></pre></div>
@@ -4627,7 +4608,7 @@ you its run id instead.</p>
 <p><code>run-status</code> shows the <code>status</code>, the number of <code>turns</code> used, and,
 when the run is done, the <code>output</code> or the <code>error</code>. The status is one
 of: <code>pending</code>, <code>running</code>, <code>succeeded</code>, <code>failed</code>, <code>cancelled</code>.</p>
-<p>Sometimes the agent calls an operation that needs a second person's
+<p>Sometimes the agent calls an operation that needs a person's
 approval. The run then waits, and <code>run-status</code> still shows <code>running</code>.
 If a run seems to stop moving, check <code>meho approvals list</code>. Approve or
 reject the request with <code>meho approvals approve &lt;id&gt;</code> (see
@@ -4671,10 +4652,8 @@ agent's prompt when the trigger fires. Creating a trigger needs
   <a href="../scheduler/">scheduler guide</a> explains where to store it. Without
   it, the scheduler skips the fire and shows
   <code>last_skip_reason=credentials_unresolved</code>.</li>
-<li>The grants from Step 5 must exist. Otherwise, with the switch <code>off</code>,
-  the agent runs with the safety-level defaults, which allow every <code>safe</code>
-  operation. With the switch <code>on</code>, every call is refused with
-  <code>agent_no_grant</code>.</li>
+<li>The grants from Step 5 must exist. Otherwise every call is refused
+  with <code>agent_no_grant</code>.</li>
 </ul>
 <p>After the time passes, find the run and check it:</p>
 <div class="highlight"><pre><span></span><code>meho<span class="w"> </span>scheduler<span class="w"> </span>list
@@ -4794,17 +4773,17 @@ window starts, or when you raise or clear the cap.</p>
 </tr>
 <tr>
 <td>A call is refused with <code>agent_no_grant</code></td>
-<td>The switch <code>AGENT_GRANT_REQUIRED</code> is <code>on</code>, and no grant of the agent covers this operation on this target.</td>
+<td>No grant of the agent covers this operation on this target.</td>
 <td>Add a grant with <code>meho agent grant create --principal agent:&lt;name&gt;</code>.</td>
 </tr>
 <tr>
 <td><code>agent-principal register</code> or <code>agent create</code> prints the three <code>--grants</code> choices and creates nothing</td>
-<td>The switch is <code>observe</code> or <code>on</code>, and you did not pick the agent's first grants.</td>
+<td>You did not pick the agent's first grants. <code>agent-principal register</code> always needs a pick; <code>agent create</code> needs one when the agent has no grant yet.</td>
 <td>Run the command again with <code>--grants none</code>, <code>--grants read-everything</code>, or <code>--grants read-targets --target &lt;name&gt;</code>.</td>
 </tr>
 <tr>
 <td>An agent's multi-step call that waited for approval is refused when a person runs it</td>
-<td>The call started to wait while the switch was <code>off</code>, and the switch is <code>on</code> now. MEHO checks each step of such a call again before it runs, and it cannot check a call that started to wait while the switch was <code>off</code>.</td>
+<td>No grant of the agent covers a step of the call any more, for example because an admin changed a grant while the call waited. MEHO checks each step of such a call again before it runs.</td>
 <td>The agent asks again. Its new request is checked against its grants.</td>
 </tr>
 <tr>

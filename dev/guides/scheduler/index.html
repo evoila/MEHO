@@ -3846,8 +3846,7 @@ explanation is in the <a href="../sensors-quickstart/">Sensors quickstart</a>.</
 <p><strong>2. Make a small agent that can only read.</strong> First give it a login. Then
 create it, and give it two grants: deny everything, then allow the pod list.
 <code>--grants none</code> picks no starting grant, because the two grants come last.
-MEHO asks for this pick when the switch <code>AGENT_GRANT_REQUIRED</code> is <code>observe</code>
-or <code>on</code> (see <a href="../hosted-agents/#starting-grants-pick-them-when-you-create-the-agent">Hosted agents</a>).</p>
+MEHO always asks for this pick (see <a href="../hosted-agents/#starting-grants-pick-them-when-you-create-the-agent">Hosted agents</a>).</p>
 <div class="highlight"><pre><span></span><code>meho<span class="w"> </span>agent-principal<span class="w"> </span>register<span class="w"> </span>pod-reader<span class="w"> </span>--grants<span class="w"> </span>none
 
 cat<span class="w"> </span>&gt;<span class="w"> </span>pod-reader-toolset.json<span class="w"> </span><span class="s">&lt;&lt;'JSON'</span>
@@ -3908,7 +3907,8 @@ Its README lists the commands. In short:</p>
 <li>Turn on <code>CHECKS_AGENT_EVENTS</code>.</li>
 <li>Register the login <code>agent:checks-investigator</code> with
    <code>--grants read-everything</code>, then create the agent from the file. The agent
-   only reads; anything else it tries waits for a person's approval.</li>
+   only reads; with the default policy, anything else it tries waits for a
+   person's approval.</li>
 <li>Create the trigger with the filter from <code>trigger.json</code>. It matches
    <code>check.dashboard.changed</code> events that are worse and are not known noise.</li>
 </ol>
@@ -3961,7 +3961,7 @@ this page is its agent-run twin.</p>
 </tr>
 <tr>
 <td>A scheduled write is stuck <code>awaiting_approval</code></td>
-<td>Working as designed — every agent write above <code>safe</code> waits for a person, under the agent's subject.</td>
+<td>Working as designed — with the default policy, every agent write above <code>safe</code> waits for a person, under the agent's subject.</td>
 <td>Approve it as yourself; because the requester is the agent, it is not your own change. A <code>dangerous</code> or <code>destructive</code> write needs an admin (<a href="../approvals-and-break-glass/">approvals</a>).</td>
 </tr>
 <tr>
