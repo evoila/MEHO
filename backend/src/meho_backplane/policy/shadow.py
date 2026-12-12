@@ -43,7 +43,7 @@ import structlog
 from prometheus_client import Counter
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from meho_backplane.auth.delegation import resolve_actor_sub
+from meho_backplane.auth.delegation import acting_agent_login, resolve_actor_sub
 from meho_backplane.auth.operator import Operator, PrincipalKind, is_human_principal
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor, PermissionVerdict
@@ -275,9 +275,7 @@ async def evaluate_call(
     if asker.kind == "agent":
         found["agent_grant"] = await _agent_grant(operator, descriptor.op_id, target)
     if actor_sub is not None:
-        agent = operator.model_copy(
-            update={"sub": actor_sub, "principal_kind": PrincipalKind.AGENT, "client_id": actor_sub}
-        )
+        agent = acting_agent_login(operator, actor_sub)
         found["acting_agent_grant"] = await _agent_grant(agent, descriptor.op_id, target)
     if asker.kind == "service":
         found.update(

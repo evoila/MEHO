@@ -434,10 +434,10 @@ class Settings(BaseModel):
         :class:`~meho_backplane.auth.operator.TenantRole` and marks a
         genuine platform / cross-tenant operator. The claim is
         **optional** and **fail-closed** — tokens that carry no claim
-        (or a malformed value) resolve to ``False``, so every existing
-        token and every agent / service principal is non-platform-admin
-        unless a realm explicitly grants the claim. Override only when
-        the realm exposes the flag under a different attribute.
+        (or a malformed value) resolve to ``False``. The fact counts for
+        a person only: an agent, service or runner login is never a
+        platform admin, also when its token carries the claim. Override
+        only when the realm exposes the flag under a different attribute.
     jwt_platform_admin_role_name:
         Optional **alternative** source for the cross-tenant
         ``platform_admin`` flag: the name of a Keycloak **realm role**

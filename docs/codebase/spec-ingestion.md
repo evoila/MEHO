@@ -3194,10 +3194,13 @@ derives from the JWT — there is no body / query parameter that can
 override the operator's tenant — with one deliberate exception:
 `POST /ingest` accepts an optional body `tenant_id` that selects the
 *write* scope. Omitted or null means the built-in scope, which needs
-`platform_admin`. The operator's own tenant UUID means their tenant
-scope. Any other UUID gets a 403 from the service-layer guard, unless
-the caller has `platform_admin` (see "Platform-admin ingest into
-another tenant" below).
+a person who is a `platform_admin`. The operator's own tenant UUID
+means their tenant scope. Any other UUID gets a 403 from the
+service-layer guard, unless the caller is a person who is a
+`platform_admin` (see "Platform-admin ingest into another tenant"
+below). The platform admin fact counts for a person only, so an agent,
+service or runner login gets 403 for the built-in scope and for
+another tenant.
 
 Mutating an *existing* built-in (global, `tenant_id IS NULL`) row is
 a stricter case: `PATCH /groups`, `PATCH /operations`, `POST
