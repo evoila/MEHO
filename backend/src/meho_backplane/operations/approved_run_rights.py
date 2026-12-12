@@ -139,6 +139,8 @@ APPROVER_ROLE_NOT_RECORDED: Final[str] = "approver_role_not_recorded"
 APPROVER_MAY_NOT_APPROVE_NOW: Final[str] = "approver_may_not_approve_now"
 APPROVER_MAY_NOT_APPROVE_STEP_LEVEL: Final[str] = "approver_may_not_approve_step_level"
 REQUESTER_RECORD_MISSING: Final[str] = "requester_record_missing"
+#: A step on the step lists of the approved multi-step operation is one the tenant may not use.
+STEP_NOT_AVAILABLE: Final[str] = "step_not_available"
 
 #: The answer when no approval is bound to a run that goes on after one.
 _NO_APPROVAL_TEXT: Final[str] = "no approval is bound to this run"
@@ -648,6 +650,14 @@ async def approved_run_refusal(
     if composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL:
         why = "the approved call runs only as the top-level call"
         return _refusal(run, why, new_approval=True, code=NOT_THE_APPROVED_CALL)
+    # Before an approved multi-step operation starts, whoever approved it, its
+    # step lists are checked again: a step the tenant may not use now refuses
+    # the whole run, so no step of it runs.
+    from meho_backplane.operations._validate import unavailable_step
+
+    unavailable = await unavailable_step(operator.tenant_id, descriptor)
+    if unavailable is not None:
+        return _refusal(run, unavailable, new_approval=False, code=STEP_NOT_AVAILABLE)
     rights = await _asker_rights_refusal(
         run,
         operator=operator,

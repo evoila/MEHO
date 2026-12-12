@@ -1533,7 +1533,8 @@ What such a profile does (`mcp/profiles.py`):
   a typed operation that is not `safe`. A step of a multi-step operation
   counts with the stored row of its own operation, as the tenant sees it
   (the row a direct call of that operation finds: the tenant's copy of the
-  connector, its on/off setting, an installed package): its level, its
+  connector, its on/off setting, an installed package; a step whose
+  operation has a row the tenant may not use is never sent): its level, its
   approval marks and its facts; the level its handler gives counts only
   when it is stricter, and a step with no stored row counts as a change
   (`step_as_stored` in `operations/call_level.py`). The deny comes before

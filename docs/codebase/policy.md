@@ -600,15 +600,26 @@ approvals:
 `policy_gate` in `operations/_validate.py` decides every call. It runs
 four refusals first: an agent login that MEHO revoked, a step whose
 operation the tenant may not use (the tenant turned it off, its package is
-not installed, or the tenant's own copy of the connector does not have it;
-for a multi-step operation every step on its step lists counts, so the
-call runs nothing), a caller who may not ask for this call at all (for
+not installed, MEHO left it out when it started, its code is not here, or
+the tenant's own copy of the connector does not have it; a row of another
+tenant never counts), a caller who may not ask for this call at all (for
 example a Reader who asks for a change), and an MCP profile with a
 connector list. Each of them keeps its own rule for the audit row
 (`gate:agent_revoked`, `gate:step_not_available`, `gate:reader_change`,
 `gate:requester_check`, `gate:mcp_profile`). Then it asks `decide_call` in
 `operations/decide_call.py`. There is no switch: since release 0.50 every
 call goes this way.
+
+Such a step is never sent: the gate refuses it at the step
+(`unavailable_step` in `operations/_validate.py`). Before a multi-step call
+starts, the same check reads its step lists, also the step lists of a
+multi-step operation on them (a list that leads back ends), each step on
+the connector of its list and on the connector of the call. It runs at the
+first call and again before an approved run starts, whoever approved it
+(`approved_run_refusal` in `operations/approved_run_rights.py`). It
+refuses the whole call before the start when it finds such a step on the
+step lists: nothing runs and no approval request is made. A step found
+only later is refused when it is reached.
 
 **One place gives the answer.** `gate_decision` (the three refusals, then
 `decide_call`) returns the verdict, the reason, the rule and the level in

@@ -472,6 +472,7 @@ async def usable_row(
 TURNED_OFF: Final[str] = "the tenant turned this operation off"
 PACKAGE_NOT_INSTALLED: Final[str] = "the package of this operation is not installed"
 CODE_MISSING: Final[str] = "the code of this operation is not in this MEHO"
+LEFT_OUT_AT_START: Final[str] = "MEHO left this operation out when it started"
 NOT_IN_TENANT_COPY: Final[str] = (
     "the tenant's own copy of the connector does not have this operation"
 )
@@ -489,10 +490,11 @@ async def why_not_usable(
     """Why the tenant may not use a stored row of *op_id*, or ``None``.
 
     ``None`` when the tenant may use the row (:func:`usable_row` finds it),
-    and when no row of the operation is stored at all, in any tenant, any
-    state or any package. Otherwise one of :data:`TURNED_OFF`,
-    :data:`PACKAGE_NOT_INSTALLED`, :data:`CODE_MISSING` and
-    :data:`NOT_IN_TENANT_COPY`.
+    and when neither a built-in row nor a row of the tenant itself is stored
+    for the operation, in any state or any package: a row of another tenant
+    never counts. Otherwise one of :data:`TURNED_OFF`,
+    :data:`PACKAGE_NOT_INSTALLED`, :data:`LEFT_OUT_AT_START`,
+    :data:`CODE_MISSING` and :data:`NOT_IN_TENANT_COPY`.
     """
     key = (
         EndpointDescriptor.product == product,
@@ -509,7 +511,11 @@ async def why_not_usable(
         op_id=op_id,
     ):
         return None
-    if (await session.execute(select(EndpointDescriptor.id).where(*key).limit(1))).first() is None:
+    own_or_built_in = or_(
+        EndpointDescriptor.tenant_id.is_(None), EndpointDescriptor.tenant_id == tenant_id
+    )
+    stored = select(EndpointDescriptor.id).where(own_or_built_in, *key).limit(1)
+    if (await session.execute(stored)).first() is None:
         return None
     scope = visible_scope_clause(
         EndpointDescriptor,
@@ -529,9 +535,12 @@ async def why_not_usable(
     )
     if (await session.execute(turned_on)).first() is None:
         return TURNED_OFF
-    installed = select(EndpointDescriptor.id).where(one_row, installed_owner_clause())
+    installed = select(EndpointDescriptor.id).where(one_row, _package_installed_clause())
     if (await session.execute(installed)).first() is None:
         return PACKAGE_NOT_INSTALLED
+    kept = select(EndpointDescriptor.id).where(one_row, left_out_row_clause())
+    if (await session.execute(kept)).first() is None:
+        return LEFT_OUT_AT_START
     return CODE_MISSING
 
 
