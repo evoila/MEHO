@@ -200,16 +200,18 @@ def test_help_states_the_limits(path: str) -> None:
         texts = _help_texts(client.get(path).text)
     finally:
         mock.stop()
-    assert texts["none"] == "The agent runs nothing until an admin adds a grant."
+    assert texts["none"] == (
+        "Adds no grant. The agent keeps the grants it has. An agent with no grant runs nothing."
+    )
     assert texts["read-targets"] == (
         "The same kind of grant, one for each target you pick below. A pick "
         "adds grants and never takes one away: to narrow an agent that "
         "already has a wider grant, revoke that grant on the agent grants page."
     )
     assert texts["read-everything"] == (
-        "One grant for every operation on every target. Safe calls run at once. "
-        "The policy decides if caution and dangerous calls wait; with the default "
-        "policy they wait for a person. Destructive calls always wait."
+        "One grant for every operation on every target. Safe calls run at once by "
+        "default. The policy decides if caution and dangerous calls wait; with the "
+        "default policy they wait for a person. Destructive calls always wait."
     )
     assert not [text for text in texts.values() if "AGENT_GRANT_REQUIRED" in text]
 

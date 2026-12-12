@@ -48,9 +48,10 @@ most restrictive across all three:
    (:mod:`meho_backplane.operations.decide_call`) takes a ``deny`` from
    here, and a row's own ``needs-approval`` for a ``safe`` call. The
    policy (:func:`meho_backplane.policy.model.decide`) decides run or
-   wait: ``safe`` calls run at once; ``caution`` and ``dangerous`` calls
-   wait for a person with the default policy, and an admin's policy can
-   let agents run them at once; ``destructive`` calls always wait.
+   wait: ``safe`` calls run at once by default; ``caution`` and
+   ``dangerous`` calls wait for a person with the default policy, and an
+   admin's policy can let agents run them at once; ``destructive`` calls
+   always wait.
 
    Safety-level defaults (no matching permission row):
 

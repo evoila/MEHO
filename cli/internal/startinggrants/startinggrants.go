@@ -9,9 +9,9 @@
 //   - none: no grant is written. An agent with no grant runs nothing
 //     until an admin adds one.
 //   - read-everything: one grant for every operation on every target.
-//     Safe calls run at once. The policy decides if caution and dangerous
-//     calls wait; with the default policy they wait for a person.
-//     Destructive calls always wait.
+//     Safe calls run at once by default. The policy decides if caution
+//     and dangerous calls wait; with the default policy they wait for a
+//     person. Destructive calls always wait.
 //   - read-targets: one such grant for each target named with --target.
 //
 // A pick adds grants and never takes one away. To narrow an agent that
@@ -46,9 +46,9 @@ const (
 // Choices is the text the CLI prints when a pick is missing or wrong.
 const Choices = "pick the agent's first grants with --grants:\n" +
 	"  --grants none                      no grant; an agent with no grant runs nothing until an admin adds one\n" +
-	"  --grants read-everything           one grant for every operation on every target: safe calls run at once;\n" +
-	"                                     the policy decides if caution and dangerous calls wait (with the default\n" +
-	"                                     policy they wait for a person); destructive calls always wait\n" +
+	"  --grants read-everything           one grant for every operation on every target: safe calls run at once\n" +
+	"                                     by default; the policy decides if caution and dangerous calls wait (with\n" +
+	"                                     the default policy they wait for a person); destructive calls always wait\n" +
 	"  --grants read-targets --target <name> [--target <name> ...]\n" +
 	"                                     one such grant for each target you name\n" +
 	"a pick adds grants and never takes one away; to narrow an agent that already has a wider grant, " +
@@ -56,7 +56,7 @@ const Choices = "pick the agent's first grants with --grants:\n" +
 
 const grantsFlagHelp = "the agent's first grants: none, read-everything or read-targets. " +
 	"none: no grant; an agent with no grant runs nothing until an admin adds one. " +
-	"read-everything: one grant for every operation on every target: safe calls run at once; " +
+	"read-everything: one grant for every operation on every target: safe calls run at once by default; " +
 	"the policy decides if caution and dangerous calls wait (with the default policy they wait for a person); " +
 	"destructive calls always wait. " +
 	"read-targets: one such grant for each target you name with --target. " +

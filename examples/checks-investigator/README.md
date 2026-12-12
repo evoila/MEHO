@@ -30,7 +30,7 @@ meho agent-principal register checks-investigator --grants read-everything
 
 The client id is `agent:checks-investigator`. The grant covers every
 operation on every target in this tenant, also on targets added later.
-`safe` calls run at once. The agent only reads. With the default policy,
+`safe` calls run at once by default. The agent only reads. With the default policy,
 anything else it tries waits until a person approves it. Without a grant,
 the agent could run nothing. See the
 [hosted agents guide](../../docs-site/guides/hosted-agents.md#starting-grants-pick-them-when-you-create-the-agent).

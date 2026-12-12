@@ -23,9 +23,9 @@ has a wider grant keeps it, also after a pick of ``read-targets`` or
 (``meho agent grant revoke``).
 
 A row alone never makes a call run or wait. The policy decides that
-(:func:`meho_backplane.policy.model.decide`): ``safe`` calls run at once;
-``caution`` and ``dangerous`` calls wait for a person with the default
-policy, and an admin's policy can let agents run them at once;
+(:func:`meho_backplane.policy.model.decide`): ``safe`` calls run at once
+by default; ``caution`` and ``dangerous`` calls wait for a person with the
+default policy, and an admin's policy can let agents run them at once;
 ``destructive`` calls always wait. The rows are ordinary
 ``agent_permission`` rows: they show in ``meho agent grant list`` and an
 admin removes them like any other grant.
@@ -97,9 +97,9 @@ STARTING_GRANT_SETS_TEXT: Final[str] = (
     "'none': MEHO writes no grant. An agent with no grant runs nothing until "
     "an admin adds one. "
     "'read-everything': one grant for every operation on every target. Safe "
-    "calls run at once. The policy decides if caution and dangerous calls "
-    "wait; with the default policy they wait for a person. Destructive calls "
-    "always wait. "
+    "calls run at once by default. The policy decides if caution and "
+    "dangerous calls wait; with the default policy they wait for a person. "
+    "Destructive calls always wait. "
     "'read-targets': one such grant for each target in 'targets'; it covers "
     "only that target. "
     "A pick adds grants and never takes one away: to narrow an agent that "
@@ -184,9 +184,9 @@ class StartingGrantsError(ValueError):
 
 _READ_EVERYTHING_TEXT: Final[str] = (
     "'read-everything' (one grant for every operation on every target: safe "
-    "calls run at once; the policy decides if caution and dangerous calls "
-    "wait, and with the default policy they wait for a person; destructive "
-    "calls always wait)"
+    "calls run at once by default; the policy decides if caution and "
+    "dangerous calls wait, and with the default policy they wait for a "
+    "person; destructive calls always wait)"
 )
 
 

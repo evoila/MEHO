@@ -154,8 +154,8 @@ it as a data step: every agent that existed then got one row,
 `op_pattern="*"`, `target_scope="*"`, `verdict="auto-execute"`,
 `created_by_sub="meho:upgrade-read-everything"`. A database that ran it
 then keeps those rows. They are ordinary grants: with such a row, `safe`
-runs at once, and the default policy makes every other level wait for
-approval. The marker shows in `meho agent grant list` (the `CREATED_BY`
+runs at once by default, and the default policy makes every other level
+wait for approval. The marker shows in `meho agent grant list` (the `CREATED_BY`
 column), and an admin removes the row like any other grant.
 
 ## Starting grant sets (`agents/grant_sets.py`, #6191)
@@ -167,7 +167,7 @@ definition, they pick the agent's first grants in the field
 | `set` | Rows written | What the agent can do |
 |---|---|---|
 | `none` | no row | An agent with no grant runs nothing until an admin adds one. Discovery tools still work. |
-| `read-everything` | one row: `op_pattern="*"`, `target_scope="*"`, `auto-execute` | `safe` operations run at once on every target in this tenant, also on targets added later. Everything above `safe` waits for a person under the default policy (the agent rules of the policy file decide it). `destructive` always waits. |
+| `read-everything` | one row: `op_pattern="*"`, `target_scope="*"`, `auto-execute` | `safe` operations run at once by default on every target in this tenant, also on targets added later. Everything above `safe` waits for a person under the default policy (the agent rules of the policy file decide it). `destructive` always waits. |
 | `read-targets` | one row per named target: `op_pattern="*"`, `target_scope=<target id>`, `auto-execute` | The same, but each row covers only its target. |
 
 Rules:

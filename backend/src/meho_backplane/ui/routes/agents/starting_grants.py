@@ -56,9 +56,9 @@ TARGETS_FIELD: Final[str] = "starting_grant_targets"
 GRANT_SET_MAX: Final[int] = 32
 
 _READ_EVERYTHING_HELP: Final[str] = (
-    "One grant for every operation on every target. Safe calls run at once. "
-    "The policy decides if caution and dangerous calls wait; with the default "
-    "policy they wait for a person. Destructive calls always wait."
+    "One grant for every operation on every target. Safe calls run at once by "
+    "default. The policy decides if caution and dangerous calls wait; with the "
+    "default policy they wait for a person. Destructive calls always wait."
 )
 
 
@@ -67,7 +67,9 @@ _CHOICES: Final[tuple[dict[str, str], ...]] = (
     {
         "value": StartingGrantSet.NONE.value,
         "label": "None",
-        "help": "The agent runs nothing until an admin adds a grant.",
+        "help": (
+            "Adds no grant. The agent keeps the grants it has. An agent with no grant runs nothing."
+        ),
     },
     {
         "value": StartingGrantSet.READ_EVERYTHING.value,

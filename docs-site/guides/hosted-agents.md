@@ -377,7 +377,7 @@ definition (`meho agent create`), you pick its first grants with
 | `--grants` | What MEHO writes | What the agent can do |
 |---|---|---|
 | `none` | No grant. | An agent with no grant runs nothing, until an admin adds one. |
-| `read-everything` | One grant: every operation, every target, `auto-execute`. | The grant covers every operation on every target in this tenant, also on targets added later. `safe` calls run at once. The policy decides if `caution` and `dangerous` calls wait; with the default policy they wait for a person. `destructive` calls always wait. |
+| `read-everything` | One grant: every operation, every target, `auto-execute`. | The grant covers every operation on every target in this tenant, also on targets added later. `safe` calls run at once by default. The policy decides if `caution` and `dangerous` calls wait; with the default policy they wait for a person. `destructive` calls always wait. |
 | `read-targets` | One grant for each target you name with `--target <name>`: every operation, that target, `auto-execute`. | The same, but each grant covers only its target. |
 
 Good to know:
@@ -506,7 +506,7 @@ When MEHO checks a call, it follows these rules:
 
 | Safety level | A call with a matching `auto-execute` grant |
 |---|---|
-| `safe` | Runs at once. |
+| `safe` | Runs at once by default. |
 | `caution` | The policy decides. With the default policy it waits for a person. |
 | `dangerous` | The policy decides. With the default policy it waits for a person. |
 | `destructive` | Always waits for a person. No grant and no policy lets it run without a person. |
