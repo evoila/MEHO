@@ -233,39 +233,21 @@ steps. For an imported operation, a step with no stored row counts as
 On a target marked high risk, a step with no stored row counts as
 `destructive`, so the operation is `destructive` too.
 
-**Which calls wait.** A person's call and an agent's call of such an
-operation always wait for a person. A standing grant or a run approval
-can cover a call of a service login, but not in these cases:
-
-- the operation is `destructive`;
-- the operation says it cannot be undone and has no preview that shows
-  what else is affected (MEHO holds it at `dangerous`);
-- the connector package marks each call of the operation for its own
-  approval, for example a call that handles a password or runs inside a
-  guest machine.
-
-**Check one operation.** Ask `meho policy explain` with the target of
-the call, for example
+**Check one call.** Ask `meho policy explain` with the target of the
+call, for example
 `meho policy explain vmware-rest-9.0 vmware.composite.datastore.dir.create --me --target <target-name>`.
-The line `Today:` of the answer names the rule that decided:
-
-- `model:destructive_waits` or `model:always_waits`: every call waits
-  for a person. No standing grant and no run approval covers it.
-- `model:waits_for_person`: a person approves the call. For a service
-  login, a standing grant or a run approval can cover it.
-
-The same line names the reason `step_row_missing_in_package` when a step
-with no stored row set the level.
+The answer says if your call runs, waits for a person or is denied, and
+why. When the call waits, the answer also says who may approve it on
+your install.
+[Why does a call run, wait or fail?](policy-file.md#why-does-a-call-run-wait-or-fail-meho-policy-explain)
+explains the answer, how to ask for another login, and what the answer
+does not check.
+[Who is calling](who-is-calling.md) says which calls wait for which kind
+of caller.
+[Who may approve](approvals-and-break-glass.md#who-may-approve) says who
+approves a waiting call.
 `GET /api/v1/operations/governed-subops` lists the steps of an
 operation.
-
-**Who may approve.** By default, an Operator, an Admin or a Platform
-Admin approves a `dangerous` call, and an Admin or a Platform Admin
-approves a `destructive` call. A Reader approves nothing and cannot run
-these operations. A stored policy file can ask for a higher role: see
-[Who may approve](approvals-and-break-glass.md#who-may-approve). The
-line `Who may approve` of `meho policy explain` shows the roles for your
-install.
 
 **What comes later.** A later version of the VMware connector package
 ships the step rows with their facts.
