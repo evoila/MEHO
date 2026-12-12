@@ -220,6 +220,67 @@ comes back as a link to the stored result (`result handle:`). See
 [Run your first operations](first-operations.md) for the rest of the
 ladder.
 
+## Multi-step operations wait for a person
+
+A multi-step operation runs other operations as its steps. MEHO looks
+for a stored row for each step: a known operation with its facts. The
+VMware connector package ships no stored rows for these steps. For an
+operation of a connector package, a step with no stored row counts as
+`dangerous`. The operation gets the highest level of itself and its
+steps. For an imported operation, a step with no stored row counts as
+`destructive`.
+
+**Which operations.** On `vmware-rest-9.0` this holds for 366
+multi-step operations: 355 that change something and 11 that only read.
+
+- 312 are `dangerous`: 287 registered `dangerous`, and 25 registered
+  `caution` that rise to `dangerous`. Two of the 25 only read:
+  `vmware.composite.host.storage.rescan` and
+  `vmware.composite.lcm.depot.sync`.
+- 54 are registered `destructive` and stay `destructive`.
+
+On `vmware-rest-8.0` it holds for 363 operations: 310 `dangerous` (25 of
+them rise from `caution`) and 53 `destructive`. 210 of them wait for a
+person on every call. One operation of `installer-rest-9.1` is
+`dangerous` for the same reason. MEHO's own level check gave these
+numbers, with version 0.4.1 of the VMware connector package.
+
+To see one operation, ask `meho policy explain`, for example
+`meho policy explain vmware-rest-9.0 vmware.composite.datastore.dir.create --me`.
+The answer names the reason `step_row_missing_in_package`.
+`GET /api/v1/operations/governed-subops` lists the steps of an
+operation.
+
+**Who may approve.**
+
+- A `dangerous` call: an Operator, an Admin or a Platform Admin.
+- A `destructive` call: an Admin or a Platform Admin.
+- A Reader approves nothing and cannot run these operations.
+
+**Which wait for a person on every call.** On `vmware-rest-9.0`, 211
+operations wait for a person on every call: 209 of the `dangerous` ones
+(203 changes and 6 reads) and 2 `destructive` ones. No standing grant
+and no run approval covers them.
+
+- 191 of them say they cannot be undone, and they have no preview that
+  shows what else is affected. MEHO holds such an operation at
+  `dangerous`, and every call waits.
+- The other 20: the package marks each call of the operation for its
+  own approval, for example a call that handles a password or runs
+  inside a guest machine.
+- The 6 reads: `vmware.composite.vm.guest.env.read`,
+  `vmware.composite.vm.guest.file.read`,
+  `vmware.composite.vm.guest.file.list`,
+  `vmware.composite.vm.guest.process.list`,
+  `vmware.lcm.config_profile.check` and
+  `vmware.lcm.config_profile.show`.
+
+The other 103 `dangerous` operations get the normal answer for
+`dangerous`: a standing grant may cover a call.
+
+**What comes later.** A later version of the VMware connector package
+ships the step rows with their facts.
+
 ## When it does not work
 
 | What you see | Why, and what to do |
