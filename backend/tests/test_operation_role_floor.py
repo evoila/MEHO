@@ -78,6 +78,7 @@ from meho_backplane.operations.role_floors import (
 )
 from meho_backplane.operations.secondary_target_policy import bind_approved_requester
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._people_behind_helpers import give_known_person
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000000f1")
@@ -115,6 +116,12 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     clear_jwks_cache()
     reset_dispatcher_caches()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, "agent:a", "agent:helper")
 
 
 @pytest_asyncio.fixture

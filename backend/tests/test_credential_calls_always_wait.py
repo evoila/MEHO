@@ -91,6 +91,7 @@ from meho_backplane.policy.evaluate import Verdict
 from meho_backplane.policy.shadow import evaluate_call
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._run_after_approval_helpers import as_the_asker
 
 _TENANT = uuid.uuid4()
@@ -560,6 +561,8 @@ async def test_a_service_call_of_a_safe_op_with_no_secret_value_runs(op_id: str)
 async def test_an_approved_run_does_not_cover_a_step_that_makes_a_credential(
     operator: Operator, safety_level: str
 ) -> None:
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(_TENANT, operator.sub)
     token = approved_run_var.set(True)
     try:
         result = await as_the_asker(

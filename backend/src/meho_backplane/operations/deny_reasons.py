@@ -12,11 +12,11 @@ text.
   refused the call. In a run that a person started, this is the agent's
   own grant, not the person's.
 * ``agent_no_grant`` — an agent has no grant that covers the call, and
-  ``AGENT_GRANT_REQUIRED=on`` says it needs one (#6189).
+  every agent call needs one (#6189).
 * ``agent_steps_not_declared`` — an agent called a multi-step operation
-  that changes something, and its connector does not list the steps. With
-  ``AGENT_GRANT_REQUIRED=on`` MEHO cannot check the agent's grants for each
-  step, so it refuses the call before it starts (#6298).
+  that changes something, and its connector does not list the steps. MEHO
+  cannot check the agent's grants for each step, so it refuses the call
+  before it starts (#6298).
 * ``role_insufficient`` — the caller's role is below what the operation
   or tool needs.
 * ``insufficient_role`` — a caller with the Reader role asked for a

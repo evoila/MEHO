@@ -310,7 +310,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from meho_backplane.auth.caller_record import apply_caller_block, caller_columns
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.permissions import agent_no_grant_log_scope
 from meho_backplane.auth.principal_block import PrincipalBlockedStepError, raise_if_send_refused
 from meho_backplane.auth.principal_block_agents import agent_name_of_token
 from meho_backplane.auth.principal_block_run import (
@@ -1409,18 +1408,11 @@ async def _agent_step_refusal(
     steps (#6298). Run before the call waits for approval. An approved
     call is checked again by :func:`approved_step_refusal` (#6314).
 
-    Only for an agent with ``AGENT_GRANT_REQUIRED`` not ``off`` and only at
-    the top level: the steps of the call are checked here, with the same
-    list the preview checks, so the call never stops half-way at a step the
-    agent's grants refuse. With ``observe`` the check only writes the
-    ``agent_no_grant_would_deny`` line of each uncovered step and returns
-    ``None``, so the verdict stays as it was.
+    Only for an agent and only at the top level: the steps of the call are
+    checked here, with the same list the preview checks, so the call never
+    stops half-way at a step the agent's grants refuse.
     """
-    if (
-        get_settings().agent_grant_required == "off"
-        or not _agent_acts(operator)
-        or composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL
-    ):
+    if not _agent_acts(operator) or composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL:
         return None
     return await agent_step_refusal(
         operator=operator, descriptor=descriptor, connector_id=connector_id, target=target
@@ -4751,43 +4743,41 @@ async def dispatch(
                         operator_sub=operator.sub,
                     )
                     return blocked_step
-                with agent_no_grant_log_scope():
-                    return await _dispatch_now(
-                        operator=operator,
-                        connector_id=connector_id,
-                        op_id=op_id,
-                        target=target,
-                        params=params,
-                        _approved=_approved,
-                        preview_hash=preview_hash,
-                        idempotency_key=idempotency_key,
-                    )
+                return await _dispatch_now(
+                    operator=operator,
+                    connector_id=connector_id,
+                    op_id=op_id,
+                    target=target,
+                    params=params,
+                    _approved=_approved,
+                    preview_hash=preview_hash,
+                    idempotency_key=idempotency_key,
+                )
             not_started = await new_call_refusal(op_id, operator, approved=_approved)
             if not_started is not None:
                 return not_started
             caller_payload: dict[str, Any] = {}
             apply_caller_block(caller_payload, operator)
-            with agent_no_grant_log_scope(new=True):
-                async with track_operation(
-                    op_id=op_id,
+            async with track_operation(
+                op_id=op_id,
+                connector_id=connector_id,
+                operator_sub=operator.sub,
+                tenant_id=operator.tenant_id,
+                approved_run=_approved,
+                caller=caller_columns(operator),
+                caller_payload=caller_payload,
+            ):
+                return await _dispatch_now(
+                    operator=operator,
                     connector_id=connector_id,
-                    operator_sub=operator.sub,
-                    tenant_id=operator.tenant_id,
-                    approved_run=_approved,
-                    caller=caller_columns(operator),
-                    caller_payload=caller_payload,
-                ):
-                    return await _dispatch_now(
-                        operator=operator,
-                        connector_id=connector_id,
-                        op_id=op_id,
-                        target=target,
-                        params=params,
-                        _approved=_approved,
-                        preview_hash=preview_hash,
-                        idempotency_key=idempotency_key,
-                        console_value_page=console_value_page,
-                    )
+                    op_id=op_id,
+                    target=target,
+                    params=params,
+                    _approved=_approved,
+                    preview_hash=preview_hash,
+                    idempotency_key=idempotency_key,
+                    console_value_page=console_value_page,
+                )
     finally:
         policy_rule_var.reset(rule_token)
 

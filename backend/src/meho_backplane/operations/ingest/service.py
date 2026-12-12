@@ -493,7 +493,7 @@ class ReviewService:
         (#3800). Every review and enable path keeps the strict check.
         """
         if tenant_id is None:
-            if self._operator.tenant_role is not TenantRole.TENANT_ADMIN:
+            if self._operator.effective_tenant_role is not TenantRole.TENANT_ADMIN:
                 raise ConnectorNotFoundError(
                     connector_id=connector_id,
                     tenant_id=tenant_id,

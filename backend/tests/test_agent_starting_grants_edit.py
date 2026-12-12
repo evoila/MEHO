@@ -6,8 +6,7 @@
 * ``PATCH /api/v1/agents/{name}`` and ``meho_agents_edit`` ask for the
   pick when ``identity_ref`` changes to an agent with no live grant, the
   same rule as a create.
-* The ``starting_grants_required`` text is true for the switch value:
-  with ``observe`` it does not say that the agent runs nothing.
+* The ``starting_grants_required`` text names the three choices.
 
 The helpers and the autouse fixtures come from
 ``test_agent_starting_grants.py``.
@@ -51,7 +50,6 @@ from tests.test_agent_starting_grants import (  # noqa: F401 -- the autouse fixt
     _seed_tenants,
     _settings_env,
     _stub_vault_write,
-    _switch,
 )
 
 from ._oidc_jwt_helpers import make_rsa_keypair, mint_token, mock_discovery_and_jwks, public_jwks
@@ -122,13 +120,9 @@ async def _identity_ref() -> str:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["on", "observe"])
 @pytest.mark.asyncio
-async def test_patch_to_an_agent_without_grant_needs_the_pick(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
+async def test_patch_to_an_agent_without_grant_needs_the_pick(client: TestClient) -> None:
     old, new = await _seed_definition()
-    _switch(monkeypatch, mode)
     resp = _send(client, "PATCH", "/api/v1/agents/triage", {"identity_ref": new})
     assert resp.status_code == 422, resp.text
     detail = resp.json()["detail"]
@@ -142,11 +136,10 @@ async def test_patch_to_an_agent_without_grant_needs_the_pick(
 
 @pytest.mark.asyncio
 async def test_patch_with_a_pick_writes_grants_to_the_new_agent(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     _old, new = await _seed_definition()
     target_id = await _seed_target("vault-a", aliases=[])
-    _switch(monkeypatch, "on")
     resp = _send(
         client,
         "PATCH",
@@ -167,11 +160,10 @@ async def test_patch_with_a_pick_writes_grants_to_the_new_agent(
 
 @pytest.mark.asyncio
 async def test_patch_to_an_agent_with_a_grant_needs_no_pick(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     _old, new = await _seed_definition()
     await _seed_grant(new)
-    _switch(monkeypatch, "on")
     resp = _send(client, "PATCH", "/api/v1/agents/triage", {"identity_ref": new})
     assert resp.status_code == 200, resp.text
     assert await _identity_ref() == new
@@ -180,32 +172,20 @@ async def test_patch_to_an_agent_with_a_grant_needs_no_pick(
 
 @pytest.mark.asyncio
 async def test_patch_that_keeps_the_agent_needs_no_pick(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     """Sending the same identity_ref (the console edit form always does) asks nothing."""
     old, _new = await _seed_definition(old_has_grant=False)
-    _switch(monkeypatch, "on")
     resp = _send(client, "PATCH", "/api/v1/agents/triage", {"identity_ref": old, "turn_budget": 9})
     assert resp.status_code == 200, resp.text
     assert resp.json()["turn_budget"] == 9
 
 
 @pytest.mark.asyncio
-async def test_patch_without_pick_works_as_before_when_switch_is_off(
+async def test_patch_unknown_target_changes_nothing(
     client: TestClient,
 ) -> None:
-    _old, new = await _seed_definition()
-    resp = _send(client, "PATCH", "/api/v1/agents/triage", {"identity_ref": new})
-    assert resp.status_code == 200, resp.text
-    assert await _grants(new) == []
-
-
-@pytest.mark.asyncio
-async def test_patch_unknown_target_changes_nothing(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
     old, new = await _seed_definition()
-    _switch(monkeypatch, "on")
     resp = _send(
         client,
         "PATCH",
@@ -256,9 +236,8 @@ async def test_patch_pick_without_identity_ref_is_422(client: TestClient) -> Non
 
 
 @pytest.mark.asyncio
-async def test_mcp_edit_needs_the_pick(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_mcp_edit_needs_the_pick() -> None:
     old, new = await _seed_definition()
-    _switch(monkeypatch, "on")
     with pytest.raises(McpInvalidParamsError, match="starting_grants_required"):
         await _edit_handler(_operator(), {"name": "triage", "identity_ref": new})
     assert await _identity_ref() == old
@@ -283,18 +262,8 @@ async def test_mcp_edit_pick_from_a_machine_login_is_refused(kind: PrincipalKind
     assert await _grants(new) == []
 
 
-def test_mcp_edit_is_unchanged_while_the_switch_is_off() -> None:
+def test_mcp_edit_shows_the_pick() -> None:
     defn = _registered("meho_agents_edit", mcp_agents)
-    assert "starting_grants" not in defn.inputSchema["properties"]
-    assert tool_for_settings(defn, _operator()) is defn
-
-
-@pytest.mark.parametrize("mode", ["observe", "on"])
-def test_mcp_edit_shows_the_pick_while_the_switch_is_not_off(
-    monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    defn = _registered("meho_agents_edit", mcp_agents)
-    _switch(monkeypatch, mode)
     shown = tool_for_settings(defn, _operator())
     assert shown.inputSchema["properties"]["starting_grants"] == STARTING_GRANTS_JSON_SCHEMA
     assert shown.inputSchema["required"] == ["name"]
@@ -302,13 +271,11 @@ def test_mcp_edit_shows_the_pick_while_the_switch_is_not_off(
 
 
 @pytest.mark.asyncio
-async def test_mcp_edit_call_with_a_pick_is_refused_while_the_switch_is_off() -> None:
+async def test_mcp_edit_call_takes_a_pick() -> None:
+    """``tools/call`` checks the input against the tool that ``tools/list`` shows."""
     _registered("meho_agents_edit", mcp_agents)
-    old, new = await _seed_definition()
-    with (
-        patch("meho_backplane.mcp.handlers.write_mcp_audit_row", new=AsyncMock()),
-        pytest.raises(McpInvalidParamsError, match="starting_grants"),
-    ):
+    _old, new = await _seed_definition()
+    with patch("meho_backplane.mcp.handlers.write_mcp_audit_row", new=AsyncMock()):
         await handle_tools_call(
             _operator(),
             {
@@ -320,8 +287,8 @@ async def test_mcp_edit_call_with_a_pick_is_refused_while_the_switch_is_off() ->
                 },
             },
         )
-    assert await _identity_ref() == old
-    assert await _grants(new) == []
+    assert await _identity_ref() == new
+    assert [(r.op_pattern, r.target_scope) for r in await _grants(new)] == [("*", "*")]
 
 
 # ---------------------------------------------------------------------------
@@ -329,32 +296,14 @@ async def test_mcp_edit_call_with_a_pick_is_refused_while_the_switch_is_off() ->
 # ---------------------------------------------------------------------------
 
 
-def _required_text(monkeypatch: pytest.MonkeyPatch, mode: str) -> str:
-    _switch(monkeypatch, mode)
+def test_required_text_says_the_agent_runs_nothing_with_none() -> None:
     with pytest.raises(ValueError, match="starting_grants_required") as info:
         require_pick(None)
-    return str(info.value)
-
-
-def test_required_text_with_the_switch_on_says_the_agent_runs_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    text = _required_text(monkeypatch, "on")
+    text = str(info.value)
     assert "'none' (the agent runs nothing until an admin adds a grant)" in text
+    assert "the policy decides if caution and dangerous calls wait" in text
+    assert "destructive calls always wait" in text
+    assert "everything else waits" not in text
     assert "observe" not in text
-
-
-def test_required_text_with_the_switch_observe_says_nothing_is_refused_yet(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    text = _required_text(monkeypatch, "observe")
-    assert "AGENT_GRANT_REQUIRED is 'observe'" in text
-    assert "refuses no call of the agent yet" in text
-    assert "the agent can still run safe operations at once" in text
-    assert "the agent runs nothing until" not in text
     for choice in ("'none'", "'read-everything'", "'read-targets'"):
         assert choice in text
-
-
-def test_no_text_while_the_switch_is_off() -> None:
-    require_pick(None)

@@ -45,6 +45,7 @@ from meho_backplane.settings import get_settings
 from meho_backplane.spaces import store
 from meho_backplane.spaces.models import ResourceAssignment, SpaceMember
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
+from tests._agent_grants import give_read_everything
 
 _ISSUER = "https://idp.example.test/realms/demo"
 _ASSERTION = {
@@ -852,6 +853,8 @@ async def test_agent_completes_every_write_after_admin_approval(
     get_settings.cache_clear()
     agent = _operator(world.tenant_a, TenantRole.OPERATOR, PrincipalKind.AGENT)
     agent = agent.model_copy(update={"sub": "agent-1"})
+    # An agent needs a grant. With it, each write waits for a person.
+    await give_read_everything(world.tenant_a, "agent-1")
     approver = _operator(world.tenant_a, TenantRole.TENANT_ADMIN)
     await _member(world, "owner-1", "owner")
 

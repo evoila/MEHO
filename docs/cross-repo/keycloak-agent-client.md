@@ -213,11 +213,10 @@ curl -X POST https://meho.example.com/api/v1/agent-principals \
 
 `--grants` (REST: `starting_grants`) picks the agent's first grants:
 `none`, `read-everything`, or `read-targets` with one `--target <name>`
-per target. MEHO needs the pick when the switch `AGENT_GRANT_REQUIRED`
-is `observe` or `on`. Without it, MEHO answers
+per target. MEHO always needs the pick. Without it, MEHO answers
 `422 starting_grants_required` and creates nothing. This example picks
-`none`: with the switch `on`, the agent runs nothing until you add a
-grant with `meho agent grant create`. See
+`none`: the agent runs nothing until you add a grant with
+`meho agent grant create`. See
 [Hosted agents](../../docs-site/guides/hosted-agents.md#starting-grants-pick-them-when-you-create-the-agent).
 
 On success you get back the record including:

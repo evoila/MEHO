@@ -47,8 +47,9 @@ from meho_backplane.main import app
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.registry import get_tool, registered_tool_names
 from meho_backplane.op_classes import declare_op_classes
-from meho_backplane.operations import dispatch, register_typed_operation
+from meho_backplane.operations import dispatch, governed_subops, register_typed_operation
 from meho_backplane.operations._validate import policy_gate
+from meho_backplane.operations.governed_subops import declare_no_governed_subops
 from meho_backplane.operations.grant_approval import register_rights_change_op
 from meho_backplane.operations.role_floors import (
     READER_CHANGE_CODE,
@@ -149,9 +150,14 @@ async def multi_step_composite(operator: Operator, target: Any, params: dict[str
 
 
 @pytest.fixture
-async def kinds(stub_embedding_service: AsyncMock) -> AsyncIterator[None]:
+async def kinds(
+    stub_embedding_service: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[None]:
     """One stand-in operation per kind of change, and one plain read."""
     _RUNS.clear()
+    # The multi-step stand-in makes its change without a checked step.
+    monkeypatch.setattr(governed_subops, "_NO_STEPS", set(governed_subops._NO_STEPS))
+    declare_no_governed_subops([_KINDS["multi_step"][0]])
     register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
     declare_op_classes(credential_write=[_KINDS["credential_write"][0]])
     register_rights_change_op(_KINDS["rights_change"][0])

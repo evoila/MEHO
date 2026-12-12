@@ -350,10 +350,9 @@ async def _card_as_read(surface: str, request_id: uuid.UUID, tenant_id: uuid.UUI
     "surface", ["rest as a person", "rest as the agent", "meho_approvals_get", "web console"]
 )
 async def test_no_approvals_read_shows_the_recorded_profile(
-    surface: str, monkeypatch: pytest.MonkeyPatch
+    surface: str,
 ) -> None:
     """The stored record keeps the profile for the run; the card a reader gets has none."""
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "observe")
     get_settings.cache_clear()
     tenant_id, _ = await _seed()
     asker = _asker(tenant_id, PrincipalKind.AGENT)

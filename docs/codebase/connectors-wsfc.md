@@ -112,8 +112,7 @@ covers the call. Every other call that policy allows waits for approval.
 Examples: a person's call in the web console, a call with a person's token from
 the CLI, MCP or REST, and an agent call. When the matching agent grant says `deny`, MEHO refuses the agent call and
 asks no person to approve it. So an agent grant can deny the move, but it cannot
-make the move run at once. When `AGENT_GRANT_REQUIRED` is `on`, an agent with no
-matching grant is refused. A person with the Admin role can make the op
+make the move run at once. An agent with no matching grant is refused. A person with the Admin role can make the op
 stricter: raise its risk level or require approval. No setting lowers the risk
 level. So no setting lets a person's token
 call or an agent call run at once.

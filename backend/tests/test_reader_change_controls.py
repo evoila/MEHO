@@ -42,7 +42,8 @@ from meho_backplane.db.models import ApprovalRequest, Target
 from meho_backplane.main import app
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.op_classes import declare_op_classes
-from meho_backplane.operations import dispatch, register_typed_operation
+from meho_backplane.operations import dispatch, governed_subops, register_typed_operation
+from meho_backplane.operations.governed_subops import declare_no_governed_subops
 from meho_backplane.operations.grant_approval import register_rights_change_op
 from tests import _composite_wait_audit_helpers as h
 from tests._people_behind_helpers import give_known_person
@@ -128,9 +129,14 @@ async def register_stand_ins(embedding: Any, module: str = __name__) -> None:
 
 
 @pytest.fixture
-async def stand_ins(stub_embedding_service: AsyncMock) -> AsyncIterator[None]:
+async def stand_ins(
+    stub_embedding_service: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[None]:
     """The stand-ins of :func:`register_stand_ins`, with a clean run count."""
     RUNS.clear()
+    # The multi-step stand-in makes its change without a checked step.
+    monkeypatch.setattr(governed_subops, "_NO_STEPS", set(governed_subops._NO_STEPS))
+    declare_no_governed_subops([KINDS["multi_step"][0]])
     await register_stand_ins(stub_embedding_service)
     yield
     RUNS.clear()

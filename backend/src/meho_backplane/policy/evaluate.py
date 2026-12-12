@@ -174,7 +174,6 @@ class Lookups:
     ``standing_grant`` and ``run_approval`` are the ids of a live grant or
     run approval that covers a service login's call. ``read_scope_denial``
     is the refusal text of a service login's read scope.
-    ``agent_grant_required`` is the setting at the time of the call.
     ``rights_change_refusal`` is the refusal text of the checks of who may
     make a change of rights, for an admin's call in the web console, and
     ``rights_change_waits`` is ``True`` when that call waits all the same
@@ -186,7 +185,6 @@ class Lookups:
     standing_grant: str | None = None
     run_approval: str | None = None
     read_scope_denial: str | None = None
-    agent_grant_required: str = "off"
     rights_change_refusal: str | None = None
     rights_change_waits: bool = False
 
@@ -284,8 +282,8 @@ def _apply_floors(steps: _Steps, hits: list[FloorHit]) -> None:
         steps.tighten(Verdict(hit.verdict), _floor_rule(hit), on_tie=True)
 
 
-def _agent_start(asked: Asked, grant: tuple[Verdict, str] | None, mode: str) -> _Steps:
-    """The shipped default for an agent, replaced by its grant when one covers the call."""
+def _agent_start(asked: Asked, grant: tuple[Verdict, str] | None) -> _Steps:
+    """The shipped default for an agent: its grant when one covers the call, else a refusal."""
     if asked.risk == "safe":
         default = Verdict.RUN
     elif asked.risk in KNOWN_NON_SAFE:
@@ -296,7 +294,7 @@ def _agent_start(asked: Asked, grant: tuple[Verdict, str] | None, mode: str) -> 
     if grant is not None:
         verdict, source = grant
         steps.set(verdict, RuleRef(source="agent_grant", rule_id="agent_grant", text=source))
-    elif mode == "on":
+    else:
         steps.set(
             Verdict.DENY,
             RuleRef(
@@ -308,8 +306,8 @@ def _agent_start(asked: Asked, grant: tuple[Verdict, str] | None, mode: str) -> 
     return steps
 
 
-def _agent(asker: Asker, asked: Asked, grant: tuple[Verdict, str] | None, mode: str) -> _Steps:
-    steps = _agent_start(asked, grant, mode)
+def _agent(asker: Asker, asked: Asked, grant: tuple[Verdict, str] | None) -> _Steps:
+    steps = _agent_start(asked, grant)
     _apply_floors(steps, call_floors(asker, asked))
     if asker.tenant_role is TenantRole.READ_ONLY:
         steps.tighten(
@@ -434,7 +432,7 @@ def _for_caller(
     asker: Asker, asked: Asked, found: Lookups, grant: tuple[Verdict, str] | None
 ) -> _Steps:
     if asker.kind == "agent":
-        return _agent(asker, asked, grant, found.agent_grant_required)
+        return _agent(asker, asked, grant)
     return _non_agent(asker, asked, found)
 
 

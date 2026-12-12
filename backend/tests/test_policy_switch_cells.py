@@ -49,6 +49,7 @@ from meho_backplane.operations.service_grants import (
 from meho_backplane.policy.fixed_rules import FIXED_RULES
 from meho_backplane.policy.level import Step
 from meho_backplane.policy.stamp import take_rule
+from tests._agent_grants import give_read_everything
 from tests._grant_rows import seed_grant_row
 from tests._hard_to_undo_helpers import (
     TENANT,
@@ -122,6 +123,12 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     add_connector(_PRODUCT["product"], _PRODUCT["version"], _PRODUCT["impl_id"])
     yield
     finish()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(TENANT, "agent:cell-helper")
 
 
 @pytest.fixture

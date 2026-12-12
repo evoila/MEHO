@@ -37,6 +37,7 @@ from meho_backplane.operations._preview import AGENT_REQUESTER_RECORD_KEY, REQUE
 from meho_backplane.operations.approval_queue import resume_dispatch_after_approval
 from tests import _composite_wait_audit_helpers as h
 from tests import _custom_policy_run_steps_helpers as c
+from tests._agent_grants import give_read_everything
 from tests._custom_policy_run_steps_helpers import Step
 
 #: A child call that runs at once for an Operator.
@@ -147,6 +148,7 @@ async def test_an_agent_record_with_the_flag_set_by_hand_is_no_platform_admin(
     session: AsyncSession, stub_embedding_service: AsyncMock, judged_as: list[Operator]
 ) -> None:
     agent = h.operator(sub="agent:flag-2", principal_kind=PrincipalKind.AGENT)
+    await give_read_everything(agent.tenant_id, agent.sub)
     await _child_judged_as(session, stub_embedding_service, agent, True)
     (judge,) = judged_as
     assert judge.principal_kind is PrincipalKind.AGENT

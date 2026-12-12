@@ -139,8 +139,12 @@ CONTRACT_TESTS: tuple[str, ...] = (
     "tests/cross/test_op_classes.py",
     # Every login that the package's own code builds, also in connector folders.
     "tests/cross/test_in_code_logins_have_a_kind.py",
+    # Every place in the package that sets the platform admin fact on a login.
+    "tests/cross/test_platform_admin_fact_set_for_a_person_only.py",
     # Names of removed install variables, read from every file in the package.
     "tests/cross/test_removed_variables.py",
+    # The name of the removed agent grant setting, read from every file in the package.
+    "tests/cross/test_agent_grant_setting_is_gone.py",
     # Imports of the new policy model, read from every module in the package.
     "tests/cross/test_policy_approvals_part.py",
     # Calls of the level code, read from every module in the package.
@@ -173,6 +177,8 @@ CONTRACT_TESTS: tuple[str, ...] = (
     "tests/cross/test_target_lookups_use_the_caller_view.py",
     # Test files that call the target resolver, read from every test file.
     "tests/cross/test_target_view_test_default.py",
+    # Reads of the role group of a caller, read from every module in the package.
+    "tests/cross/test_role_checks_read_the_helper.py",
 )
 
 _DOTTED = re.compile(r"\bmeho_backplane(?:\.[A-Za-z0-9_]+)+")

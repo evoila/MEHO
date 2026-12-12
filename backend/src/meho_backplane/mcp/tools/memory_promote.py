@@ -123,12 +123,13 @@ async def _meho_memory_promote_handler(
     (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`).
     A session below that role never reaches this handler (the role
     filter in :func:`~meho_backplane.mcp.registry.all_tools_for` hides
-    the tool; the dispatcher's call-time re-check rejects an explicit
-    ``tools/call`` invocation with a ``-32601`` ``method_not_found``).
+    the tool; the dispatcher's call-time re-check refuses an explicit
+    ``tools/call`` with the text ``forbidden: 'meho_memory_promote'
+    requires a higher role``, and the audit row has status 403).
     A Platform Admin whose role group in the tenant is below Admin
-    passes the gate and reaches this handler. The service then answers
-    by the role group
-    (:func:`~meho_backplane.memory.rbac.assert_can_promote`).
+    passes the gate and reaches this handler. The service reads the same
+    role (:func:`~meho_backplane.memory.rbac.assert_can_promote`), so it
+    answers this person as an Admin of the tenant.
     """
     source_scope = MemoryScope(arguments["source_scope"])
     source_slug: str = arguments["slug"]

@@ -44,13 +44,13 @@ from tests._decision_name_reads import (
     GUESSED_CLASS,
     HARD_TO_UNDO,
     HTTP_VERB,
-    MODULE_SCOPE,
     NAME_LIST,
     NAME_PATTERN,
     RULE_TEXT,
     NameRead,
     name_reads,
 )
+from tests._source_reads import MODULE_SCOPE
 
 SOURCE_ROOT: Final[Path] = Path(meho_backplane.__file__).resolve().parent
 

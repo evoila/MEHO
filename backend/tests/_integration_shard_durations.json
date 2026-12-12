@@ -55,7 +55,6 @@
   "tests/integration/test_mcp_inspector.py": 5.11,
   "tests/integration/test_memory_eligibility_pg.py": 7.07,
   "tests/integration/test_memory_service_account_roundtrip_e2e.py": 4.8,
-  "tests/integration/test_migration_0155_agent_read_everything_pg.py": 5.97,
   "tests/integration/test_migration_0178_people_behind_pg.py": 4.99,
   "tests/integration/test_operation_policy_override_pg.py": 5.78,
   "tests/integration/test_operations_ingest_github.py": 0.0,

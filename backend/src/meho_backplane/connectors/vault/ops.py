@@ -286,10 +286,11 @@ _VAULT_KV_READ_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "data": {
-            "type": "object",
+            "type": ["object", "null"],
             "description": (
                 "KV v2 secret data dict. By default it holds the key names, "
-                "and every value is [REDACTED:secret_value]."
+                "and every value is [REDACTED:secret_value]. null when the "
+                "version was deleted: it has no data."
             ),
         },
         "version": {
@@ -330,6 +331,7 @@ _VAULT_KV_READ_LLM_INSTRUCTIONS: dict[str, Any] = {
     "output_shape": (
         "On success: {'data': {<key name>: '[REDACTED:secret_value]', ...}, "
         "'version': <int|null>}. The values are hidden by default. "
+        "A deleted version gives 'data': null with its version number. "
         "On failure: the dispatcher wraps the raised exception into a "
         "connector_error OperationResult with extras.exception_class set "
         "to the Vault-side error type ('VaultUnreachableError', "

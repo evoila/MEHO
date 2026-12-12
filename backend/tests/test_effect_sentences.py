@@ -52,6 +52,7 @@ from meho_backplane.policy.store import connector_id_of
 from meho_backplane.redaction import middleware, parse_policy
 from meho_backplane.redaction.resolver import clear_overrides, register_policy
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests.approval_table import register_all_descriptors
 from tests.cross.test_op_texts_match_declared_attributes import CAN_BE_UNDONE
 from tests.test_operations_request_preview import _FakeTarget
@@ -336,6 +337,8 @@ async def test_a_sent_value_wins_over_the_default() -> None:
 async def test_a_parked_call_stores_the_sentence_on_its_approval_request() -> None:
     """The whole call: an agent's ``topology.delete_node`` waits; its request holds the sentence."""
     await _rows()
+    # An agent needs a grant. With it, the call waits for a person.
+    await give_read_everything(_TENANT, "agent:sentence")
     params = {"node_id": "8d0b8a5e-8a4e-4c55-9d1f-0b8e0c1d7834"}
     result = await dispatch(
         operator=_operator(PrincipalKind.AGENT),
@@ -531,6 +534,7 @@ _DELETE_PARAMS = {"node_id": "8d0b8a5e-8a4e-4c55-9d1f-0b8e0c1d7834"}
 
 
 async def _park_delete_node() -> ApprovalRequest:
+    await give_read_everything(_TENANT, "agent:sentence")
     result = await dispatch(
         operator=_operator(PrincipalKind.AGENT),
         connector_id="topology-graph-1.x",

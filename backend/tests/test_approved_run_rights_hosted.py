@@ -3,8 +3,8 @@
 
 """An approved request is checked again when it runs: hosted runs and other callers.
 
-Each test goes through the whole path, with ``AGENT_GRANT_REQUIRED`` ``off``
-and ``on``. The operation is a stand-in that counts its runs.
+Each test goes through the whole path. The operation is a stand-in that
+counts its runs.
 
 * A registered agent is the acting agent of a hosted agent run that a
   person started. The call waits, and an admin revokes the agent login on
@@ -60,7 +60,6 @@ from tests.test_approved_run_rights import (
     client,
     op,
     stub_embedding_service,
-    switch,
 )
 from tests.test_approved_run_rights_cases import _register_agent_login, _revoke_on_route
 
@@ -70,7 +69,6 @@ __all__ = [
     "client",
     "op",
     "stub_embedding_service",
-    "switch",
 ]
 
 
@@ -108,11 +106,10 @@ async def _denied_rows() -> list[AuditLog]:
 @pytest.mark.parametrize("path", ["new_call", "approve_rest", "waiter"])
 @pytest.mark.usefixtures("op")
 async def test_revoked_acting_agent_runs_nothing(
-    switch: str, client: tuple[httpx.AsyncClient, Any], path: str
+    client: tuple[httpx.AsyncClient, Any], path: str
 ) -> None:
     from meho_backplane.agent.approval_wait import _resume_approved_or_already_resumed
 
-    del switch
     await _register_agent_login()
     await _grant(_OP, "needs-approval")
     with _hosted_run():
@@ -160,9 +157,8 @@ async def test_revoked_acting_agent_runs_nothing(
 
 @pytest.mark.usefixtures("op")
 async def test_rerun_after_the_acting_agent_was_revoked_runs_nothing(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
-    del switch
     await _register_agent_login()
     await _grant(_OP, "needs-approval")
     with _hosted_run():
@@ -194,9 +190,8 @@ async def test_rerun_after_the_acting_agent_was_revoked_runs_nothing(
 )
 @pytest.mark.usefixtures("op")
 async def test_rerun_by_another_caller_writes_its_audit_row(
-    switch: str, client: tuple[httpx.AsyncClient, Any], role: TenantRole, detail: str
+    client: tuple[httpx.AsyncClient, Any], role: TenantRole, detail: str
 ) -> None:
-    del switch
     request_id = await _park_and_fail_first_run(client, _person("person-1"))
 
     response = await _rerun(client, request_id, _token(client[1], "person-2", role=role))

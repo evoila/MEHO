@@ -3,7 +3,7 @@
 
 """The up-front step check of an agent's multi-step call (#6285).
 
-With ``AGENT_GRANT_REQUIRED=on`` the dispatcher checks every listed write
+The dispatcher checks every listed write
 step of a multi-step operation before the call waits for approval or runs
 a step. #6189 refuses a step that no grant covers. This module covers the
 rest:
@@ -11,10 +11,8 @@ rest:
 * A write step that meets a ``deny`` grant refuses the call up front, with
   the code ``agent_grant_denied``. The preview shows it, also for a call
   that waits for approval.
-* With ``observe`` or ``off`` such a call runs or waits as before, and the
-  preview of a multi-step call is unchanged with the switch off.
 * People and service accounts on the multi-step path are not touched by
-  the switch.
+  agent grants.
 * The CI check: every multi-step operation that changes something declares
   its steps, or declares that it has none.
 """
@@ -54,7 +52,6 @@ from tests.test_agent_grant_required import (
     _register_multi_step_op,
     _required_settings_env,
     _reset_state,
-    _switch,
     stub_embedding_service,
 )
 from tests.test_operations_dispatcher import _FakeTarget
@@ -78,10 +75,9 @@ async def _preview(operator: Operator) -> dict[str, Any]:
 
 @pytest.mark.parametrize("op_verdict", ["auto-execute", "needs-approval"])
 async def test_denied_write_step_is_refused_up_front(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, op_verdict: str
+    stub_embedding_service: AsyncMock, op_verdict: str
 ) -> None:
     """The op has a grant, a deny grant meets its write step: refused before anything."""
-    _switch(monkeypatch, "on")
     await _register_multi_step_op(stub_embedding_service)
     await _grant(_MULTI_OP, op_verdict)
     await _grant(_WRITE_STEP, "deny")
@@ -105,10 +101,9 @@ async def test_denied_write_step_is_refused_up_front(
 
 
 async def test_step_with_no_grant_is_still_refused_first_as_no_grant(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
     """A deny grant on another op does not change the no-grant refusal."""
-    _switch(monkeypatch, "on")
     await _register_multi_step_op(stub_embedding_service)
     await _grant(_MULTI_OP, "auto-execute")
     await _grant("POST:/v1/other/{path}", "deny")
@@ -120,90 +115,26 @@ async def test_step_with_no_grant_is_still_refused_first_as_no_grant(
     assert _MULTI_RUNS == []
 
 
-@pytest.mark.parametrize("mode", ["observe", "off"])
-@pytest.mark.parametrize("op_verdict", ["auto-execute", "needs-approval"])
-async def test_denied_write_step_is_left_to_the_step_gate_when_not_on(
-    monkeypatch: pytest.MonkeyPatch,
-    stub_embedding_service: AsyncMock,
-    mode: str,
-    op_verdict: str,
-) -> None:
-    """With ``observe`` or ``off`` the call is not refused up front.
-
-    The operation has a write step, so it counts as ``dangerous`` and the
-    call waits for a person. The denied step is left to the step gate.
-    """
-    _switch(monkeypatch, mode)
-    await _register_multi_step_op(stub_embedding_service)
-    await _grant(_MULTI_OP, op_verdict)
-    await _grant(_WRITE_STEP, "deny")
-
-    result = await _dispatch(_operator(), _MULTI_OP)
-
-    assert result.status == "awaiting_approval", result
-    assert _MULTI_RUNS == []
-
-
-# --- With the switch off, the preview is unchanged ---------------------------------
-
-
-@pytest.mark.parametrize(
-    ("op_verdict", "step_verdict", "verdict", "reason_part"),
-    [
-        # The operation has a write step, so it is ``dangerous`` and waits itself.
-        ("auto-execute", None, "needs-approval", "level in force: dangerous"),
-        ("auto-execute", "deny", "needs-approval", "level in force: dangerous"),
-        ("needs-approval", "deny", "needs-approval", None),
-        ("needs-approval", None, "needs-approval", None),
-    ],
-)
-async def test_preview_of_a_multi_step_call_is_unchanged_with_the_switch_off(
-    stub_embedding_service: AsyncMock,
-    op_verdict: str,
-    step_verdict: str | None,
-    verdict: str,
-    reason_part: str | None,
-) -> None:
-    await _register_multi_step_op(stub_embedding_service)
-    await _grant(_MULTI_OP, op_verdict)
-    if step_verdict is not None:
-        await _grant(_WRITE_STEP, step_verdict)
-
-    preview = await _preview(_operator())
-
-    assert preview["policy_verdict"] == verdict, preview
-    reason = preview["policy_reason"] or ""
-    assert "agent_no_grant" not in reason
-    assert "grant denies" not in reason
-    if reason_part is not None:
-        assert reason_part in reason
-
-
 # --- People and service accounts ----------------------------------------------------
 
 
 @pytest.mark.parametrize("kind", [PrincipalKind.USER, PrincipalKind.SERVICE])
-async def test_people_and_services_on_the_multi_step_path_behave_as_before(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, kind: PrincipalKind
+async def test_people_and_services_on_the_multi_step_path_are_not_checked_by_agent_grants(
+    stub_embedding_service: AsyncMock, kind: PrincipalKind
 ) -> None:
-    """Switch on or off: the same answer and the same preview.
-
-    The operation has a write step, so it is ``dangerous``: the call waits
-    for a person in both switch states.
-    """
+    """The operation has a write step, so it is ``dangerous``: the call waits for a person."""
     await _register_multi_step_op(stub_embedding_service)
     # Agent grants do not apply to them, also not a deny on the write step.
     await _grant(_WRITE_STEP, "deny")
-    answers: dict[str, tuple[str, str, str | None]] = {}
-    for mode in ("off", "on"):
-        _switch(monkeypatch, mode)
-        result = await _dispatch(_operator(kind), _MULTI_OP)
-        preview = await _preview(_operator(kind))
-        answers[mode] = (result.status, preview["policy_verdict"], preview["policy_reason"])
 
-    assert answers["on"] == answers["off"]
-    assert answers["on"][0] == "awaiting_approval"
-    assert answers["on"][1] == "needs-approval"
+    result = await _dispatch(_operator(kind), _MULTI_OP)
+    preview = await _preview(_operator(kind))
+
+    assert result.status == "awaiting_approval"
+    assert preview["policy_verdict"] == "needs-approval"
+    reason = preview["policy_reason"] or ""
+    assert "agent_no_grant" not in reason
+    assert "grant denies" not in reason
     assert _MULTI_RUNS == []
 
 

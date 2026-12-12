@@ -135,7 +135,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_JWKS_CACHE_TTL_SECONDS", "300")
     monkeypatch.setenv("KEYCLOAK_JWT_LEEWAY_SECONDS", "30")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("AGENT_GRANT_REQUIRED", raising=False)
     monkeypatch.delenv("GIT_SHA", raising=False)
     monkeypatch.delenv("CHART_VERSION", raising=False)
     get_settings.cache_clear()

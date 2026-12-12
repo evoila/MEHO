@@ -77,6 +77,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.service_grants import _delete_shaped_reason_by_pattern
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 _CONNECTOR_ID = "pfsense-ssh-2.7"
 _TENANT_ID = UUID("00000000-0000-0000-0000-000000003850")
@@ -1324,6 +1325,7 @@ async def test_agent_principal_cannot_run_either_op(
     """An agent never runs either op; its request waits for a person (#3980)."""
     recorder = _RecordingPfSense(config_before=_AFTER_ADD)
     await _bootstrap(recorder)
+    await give_read_everything(_TENANT_ID, "agent-1")
     result = await dispatch(
         operator=_make_operator(sub="agent-1", principal_kind=PrincipalKind.AGENT),
         connector_id=_CONNECTOR_ID,

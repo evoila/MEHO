@@ -1472,11 +1472,12 @@ The web console is the one place where MEHO shows a secret value.
   | `run_denied`, `run_awaiting_approval` | `refused` | The run ended with this status and no value. On the Vault and Operations pages the outcome is `failed`. |
   | `run_error` | `failed` | The run ended with an error. |
   | `run_ok_nothing_released` | `failed` | Vault and Operations pages: the run ended `ok`, and MEHO put no secret value back into its answer. |
-  | `no_value` | `failed` | The run ended `ok` with no hidden field that has a value, for example `{"data": {}}`. The value page shows no field of the result and says that the request has no hidden value. |
+  | `no_value` | `failed` | The run ended `ok` with no hidden field that has a value (for `vault.kv.read`, `version` never counts as such a field), for example an empty Vault secret (`{"data": {}}`) or a deleted Vault version (`{"data": null, "version": 3}`). The value page shows no field of the result and says that the request has no hidden value. |
   | `no_connector` | `failed` | Vault page: no Vault connector is ingested, so no read ran. The row has no `connector_id`. |
   | `request_refused` | `refused` | Operations page: the route refused the request before the run, for example a ticket id that is too long. The answer is the same `422` as before. |
   | `error` | `failed` | The try stopped on an error, for example a database error. On the Vault and Operations pages: any exception in the route body. `not_found` comes only from a lookup that answered "no such request". |
 - Tests: `backend/tests/test_ui_secret_values.py`,
+  `backend/tests/test_ui_secret_values_no_data.py`,
   `backend/tests/test_ui_vault.py`, `backend/tests/test_ui_operations.py`.
 
 ## Passkey touch routes

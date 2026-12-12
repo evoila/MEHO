@@ -9,7 +9,7 @@ override row raises the step's risk level. A person approves the step, and
 then MEHO runs the operation again: on the REST approve route, through
 ``approve_request`` with ``resume_dispatch_after_approval``, or in the
 agent's own wait. Each test runs for an agent's request and a person's
-request, with ``AGENT_GRANT_REQUIRED`` ``off`` and ``on``.
+request.
 
 * A raise to ``dangerous`` that an ``operator``-role person approved runs
   nothing of the step.
@@ -53,7 +53,6 @@ from tests.test_approved_run_rights import (
     _reset_state,
     client,
     stub_embedding_service,
-    switch,
 )
 from tests.test_operations_dispatcher import _NoOpVaultConnector
 
@@ -62,7 +61,6 @@ __all__ = [
     "_reset_state",
     "client",
     "stub_embedding_service",
-    "switch",
 ]
 
 _PARENT = "vault.kv.step_risk_rises"
@@ -214,9 +212,8 @@ async def _run(
 @pytest.mark.parametrize("kind", ["agent", "person"])
 @pytest.mark.usefixtures("parent")
 async def test_step_whose_risk_level_went_up(
-    switch: str, client: tuple[httpx.AsyncClient, Any], kind: str, path: str, change: str
+    client: tuple[httpx.AsyncClient, Any], kind: str, path: str, change: str
 ) -> None:
-    del switch
     requester = _requester(kind)
     if kind == "agent":
         await _declare_the_step_facts()
@@ -238,11 +235,8 @@ async def test_step_whose_risk_level_went_up(
 
 
 @pytest.mark.usefixtures("parent")
-async def test_refused_step_says_to_start_a_new_run(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
-) -> None:
+async def test_refused_step_says_to_start_a_new_run(client: tuple[httpx.AsyncClient, Any]) -> None:
     """The full answer of a refused step names a next step that works."""
-    del switch
     request_id = await _park_step(_person("person-1"), card="dangerous")
     await _raise_step_level("destructive")
 

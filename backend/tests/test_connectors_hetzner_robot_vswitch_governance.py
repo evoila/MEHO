@@ -243,8 +243,8 @@ async def test_human_login_waits_and_robot_is_not_called(op_id: str) -> None:
     assert await _approval_count() == 1
 
 
-async def test_agent_without_permission_waits_for_a_person() -> None:
-    """An agent's request waits for a person's approval (#3980); it does not run."""
+async def test_agent_without_permission_is_refused() -> None:
+    """An agent with no grant is refused; its request does not run and does not wait."""
     target = await _setup(ADD_OP)
     result = await dispatch(
         operator=make_operator("robot-agent", principal_kind=PrincipalKind.AGENT),
@@ -253,8 +253,9 @@ async def test_agent_without_permission_waits_for_a_person() -> None:
         target=target,
         params=membership_params(321),
     )
-    assert result.status == "awaiting_approval", result
-    assert await _approval_count() == 1
+    assert result.status == "denied", result
+    assert result.extras["error_code"] == "agent_no_grant", result
+    assert await _approval_count() == 0
 
 
 async def test_service_login_waits_for_approval() -> None:

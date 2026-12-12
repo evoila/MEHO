@@ -178,8 +178,9 @@ class IllegalOperationRunTransitionError(OperationRunError):
 class UnauthorizedOperationRunCancellationError(OperationRunError):
     """The operator lacks the role required to cancel a run.
 
-    Raised by :func:`cancel_run` when ``operator.tenant_role`` ranks below
-    :data:`_MIN_CANCEL_ROLE`. Distinct from
+    Raised by :func:`cancel_run` when the role of the caller
+    (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`)
+    ranks below :data:`_MIN_CANCEL_ROLE`. Distinct from
     :class:`IllegalOperationRunTransitionError` so the caller maps
     authorization failures to 403 and state failures to 409.
     """
@@ -566,18 +567,14 @@ async def cancel_run(
             run another principal started.
         IllegalOperationRunTransitionError: The run is already terminal.
     """
-    if _ROLE_RANK.index(operator.tenant_role) < _ROLE_RANK.index(_MIN_CANCEL_ROLE):
-        raise UnauthorizedOperationRunCancellationError(
-            operator_sub=operator.sub,
-            role=operator.tenant_role,
-        )
+    role = operator.effective_tenant_role
+    if _ROLE_RANK.index(role) < _ROLE_RANK.index(_MIN_CANCEL_ROLE):
+        raise UnauthorizedOperationRunCancellationError(operator_sub=operator.sub, role=role)
 
     row = await session.get(OperationRun, run_id)
     if row is None:
         raise OperationRunNotFoundError(run_id)
     if not may_stop_run(operator, row.identity_sub):
-        raise OperationRunNotOwnedCancellationError(
-            operator_sub=operator.sub, role=operator.tenant_role
-        )
+        raise OperationRunNotOwnedCancellationError(operator_sub=operator.sub, role=role)
 
     return await transition(session, row, OperationRunStatus.CANCELLED)

@@ -53,6 +53,7 @@ from typing import Final
 from meho_backplane import delete_names
 from meho_backplane.broadcast import events
 from tests import _write_words
+from tests._source_reads import ScopeReader
 
 #: The op id is matched against a pattern, or a part of it is cut out.
 NAME_PATTERN: Final = "name-pattern"
@@ -81,9 +82,6 @@ RULE_TEXT: Final[dict[str, str]] = {
 }
 
 ALL_RULES: Final[frozenset[str]] = frozenset(RULE_TEXT)
-
-#: The scope name of code that is in no function.
-MODULE_SCOPE: Final = "<module>"
 
 #: Modules that hold lists of names: the delete names, and the write words
 #: that only tests read.
@@ -153,17 +151,6 @@ _REGEX_CALLS: Final[frozenset[str]] = frozenset(
 _SAME_TEXT_CALLS: Final[frozenset[str]] = frozenset(
     {"casefold", "lower", "lstrip", "rstrip", "strip", "upper"}
 )
-#: Where the search for the expression of a read ends.
-_EXPRESSION_ENDS: Final = (
-    ast.BoolOp,
-    ast.IfExp,
-    ast.Lambda,
-    ast.ListComp,
-    ast.SetComp,
-    ast.DictComp,
-    ast.GeneratorExp,
-)
-
 #: What a name of a scope can stand for.
 _OP_ID: Final = "op-id"
 _LIST: Final = "list"
@@ -346,22 +333,15 @@ class _Known:
     of_class: bool = False
 
 
-class _Scanner(ast.NodeVisitor):
+# ast.NodeVisitor is named too, so the linter knows the visit_ methods.
+class _Scanner(ScopeReader, ast.NodeVisitor):
     def __init__(self, module: str, rules: frozenset[str]) -> None:
+        super().__init__()
         self.reads: list[NameRead] = []
         self._module = module
         self._rules = rules
-        self._scope: list[str] = []
-        self._path: list[ast.AST] = []
         self._lookup_keys: set[int] = set()
         self._known: list[_Known] = [_Known({kind: set() for kind in _KINDS})]
-
-    def visit(self, node: ast.AST) -> None:
-        self._path.append(node)
-        try:
-            super().visit(node)
-        finally:
-            self._path.pop()
 
     def _names(self, kind: str) -> set[str]:
         return self._known[-1].names[kind]
@@ -390,7 +370,7 @@ class _Scanner(ast.NodeVisitor):
             return _REGEX
         return None
 
-    def _visit_names_of(self, node: ast.AST) -> None:
+    def read_scope(self, node: ast.AST) -> None:
         """Read the scope *node*.
 
         First the parts that Python reads with the names around it. Then
@@ -417,34 +397,16 @@ class _Scanner(ast.NodeVisitor):
         self._learn_imports(list(node.body))
         self.generic_visit(node)
 
-    def _expression(self) -> ast.AST:
-        """Return the expression of the node that is being read (see the module text)."""
-        around: list[ast.expr] = []
-        for node in reversed(self._path):
-            if isinstance(node, ast.keyword):
-                continue
-            if isinstance(node, _EXPRESSION_ENDS) or not isinstance(node, ast.expr):
-                break
-            around.append(node)
-        comparisons = [node for node in around if isinstance(node, ast.Compare)]
-        calls = [node for node in around if isinstance(node, ast.Call)]
-        if comparisons:
-            return comparisons[-1]
-        if calls:
-            return calls[0]
-        return around[0] if around else self._path[-1]
-
     def _add(self, node: ast.AST, rule: str, what: str, code: str | None = None) -> None:
         """Add a read at *node*. With *code*, *node* is the expression of the read itself."""
         if rule not in self._rules:
             return
-        function = ".".join(self._scope) or MODULE_SCOPE
-        expression = self._expression() if code is None else node
+        expression = self.expression() if code is None else node
         self.reads.append(
             NameRead(
                 self._module,
                 getattr(node, "lineno", 0),
-                function,
+                self.function(),
                 rule,
                 what,
                 ast.unparse(expression) if code is None else code,
@@ -480,34 +442,20 @@ class _Scanner(ast.NodeVisitor):
             return func.attr == "get" and bool(node.args) and _is_op_id_key(node.args[0])
         return False
 
-    def _visit_scope(self, node: _Function | ast.ClassDef) -> None:
-        self._scope.append(node.name)
-        self._visit_names_of(node)
-        self._scope.pop()
-
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        self._visit_scope(node)
-
-    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-        self._visit_scope(node)
-
-    def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        self._visit_scope(node)
-
     def visit_Lambda(self, node: ast.Lambda) -> None:
-        self._visit_names_of(node)
+        self.read_scope(node)
 
     def visit_ListComp(self, node: ast.ListComp) -> None:
-        self._visit_names_of(node)
+        self.read_scope(node)
 
     def visit_SetComp(self, node: ast.SetComp) -> None:
-        self._visit_names_of(node)
+        self.read_scope(node)
 
     def visit_DictComp(self, node: ast.DictComp) -> None:
-        self._visit_names_of(node)
+        self.read_scope(node)
 
     def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
-        self._visit_names_of(node)
+        self.read_scope(node)
 
     def visit_Expr(self, node: ast.Expr) -> None:
         if not _is_text(node.value):
@@ -549,7 +497,7 @@ class _Scanner(ast.NodeVisitor):
             self._add(node, NAME_LIST, f"reads the name list {node.id}")
         elif node.id in GUESSING_FUNCTIONS or node.id in self._names(_GUESS):
             self._add(node, GUESSED_CLASS, f"reads {node.id}")
-        elif self._is_glob_name(node.id) and not self._is_glob_attribute(self._path[-2]):
+        elif self._is_glob_name(node.id) and not self._is_glob_attribute(self.path[-2]):
             self._add(node, NAME_PATTERN, f"reads the pattern matcher {node.id}")
         elif node.id == "hard_to_undo":
             self._add(node, HARD_TO_UNDO, "reads hard_to_undo")

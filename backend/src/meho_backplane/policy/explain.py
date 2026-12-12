@@ -218,12 +218,11 @@ async def _gate_answer(
     kept none. A question with groups unbinds the hosted agent of the
     caller's run, so its grants are never read: the made-up login asks alone.
     """
-    from meho_backplane.auth.permissions import agent_no_grant_log_scope
     from meho_backplane.operations._request_preview import governance_and_gate
 
     actor = {} if question.me else {ACTOR_SUB_KEY: None}
     try:
-        with agent_no_grant_log_scope(), structlog.contextvars.bound_contextvars(**actor):
+        with structlog.contextvars.bound_contextvars(**actor):
             fields, gate = await governance_and_gate(
                 operator=question.asker,
                 descriptor=descriptor,

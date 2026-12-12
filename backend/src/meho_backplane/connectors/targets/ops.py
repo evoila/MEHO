@@ -545,10 +545,9 @@ async def targets_remove(operator: Operator, target: Any, params: dict[str, Any]
     The REST route asks for ``tenant_admin``; so does this op. Any other
     role is refused before the target is looked up.
     """
-    if operator.tenant_role is not TenantRole.TENANT_ADMIN:
-        raise ValueError(
-            f"targets.remove needs the tenant_admin role; your role is {operator.tenant_role}"
-        )
+    role = operator.effective_tenant_role
+    if role is not TenantRole.TENANT_ADMIN:
+        raise ValueError(f"targets.remove needs the tenant_admin role; your role is {role}")
     target_id = _parse_target_id(params)
     force = bool(params.get("force", False))
     sessionmaker = get_sessionmaker()

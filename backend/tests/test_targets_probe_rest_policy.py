@@ -26,6 +26,7 @@ from meho_backplane.connectors.targets.probe import TARGETS_PROBE_OP_ID
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ServicePrincipalReadScope
 
+from ._agent_grants import give_read_everything
 from ._oidc_jwt_helpers import (
     DEFAULT_TENANT_ID,
     make_rsa_keypair,
@@ -51,6 +52,8 @@ _KEY = make_rsa_keypair("kid-probe-rest-policy")
 async def _deny(kind: str, sub: str, target_id: uuid.UUID) -> None:
     """Deny *sub* the probe of *target_id*: a deny grant, or a read scope without it."""
     if kind == "agent":
+        # An agent needs a grant for the probe itself. The deny row of one target wins there.
+        await give_read_everything(uuid.UUID(DEFAULT_TENANT_ID), sub)
         await _deny_on_target(sub, target_id)
         return
     async with get_sessionmaker()() as session:

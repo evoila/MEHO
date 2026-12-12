@@ -553,10 +553,15 @@ class Operator(BaseModel):
         (:func:`~meho_backplane.operations.role_floors.reader_change_denial`),
         the role floor of an operation for the person who asks
         (:func:`~meho_backplane.operations.role_floors.asker_floor_denial`),
-        and the role checks of the MCP door
-        (:func:`~meho_backplane.mcp.registry.tool_role_gate_met`) all read
-        it. A person's own request still follows the approve rule for
-        one's own request.
+        the role checks of the MCP door
+        (:func:`~meho_backplane.mcp.registry.tool_role_gate_met`), and the
+        role checks of the shared code behind these doors (the memory
+        scopes, the session store, the previews, the stop of a run, the
+        read of a built-in connector in the connector review,
+        ``targets.probe`` and ``targets.remove``) all read it. A person's
+        own request still follows the approve rule for one's own request.
+        A guard test names every other read of :attr:`tenant_role`
+        (``tests/cross/test_role_checks_read_the_helper.py``).
         """
         if self.platform_admin and self.tenant_chosen and is_human_principal(self):
             return TenantRole.TENANT_ADMIN
@@ -576,7 +581,7 @@ class Operator(BaseModel):
         console
         (:func:`~meho_backplane.operations.grant_approval.check_rights_change_approval`).
         """
-        is_admin = self.tenant_role == TenantRole.TENANT_ADMIN or self.platform_admin
+        is_admin = self.effective_tenant_role == TenantRole.TENANT_ADMIN
         return is_admin and self.tenant_chosen and is_human_principal(self)
 
 
@@ -632,5 +637,5 @@ def may_stop_run(operator: Operator, owner_sub: str) -> bool:
     """
     if operator.sub == owner_sub:
         return True
-    is_admin = operator.tenant_role is TenantRole.TENANT_ADMIN or operator.platform_admin
+    is_admin = operator.effective_tenant_role is TenantRole.TENANT_ADMIN
     return is_admin and operator.tenant_chosen and is_human_principal(operator)

@@ -158,6 +158,8 @@ async def world(stub_embedding_service: AsyncMock) -> dict[str, uuid.UUID]:
         embedding_service=stub_embedding_service,
         changes_rights=False,
     )
+    # The agent has a grant, so its calls wait for a person.
+    await give_known_person(_agent())
     return {
         "one": await _target("box-one", aliases=["one-alias"]),
         "two": await _target("box-two", aliases=["two-alias"], host="other.invalid"),

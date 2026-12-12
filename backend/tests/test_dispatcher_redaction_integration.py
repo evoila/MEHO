@@ -54,6 +54,7 @@ from meho_backplane.redaction import (
     register_policy,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -316,9 +317,7 @@ async def test_agent_path_redacts_response_and_audits_raw(
         summary="Read secrets via agent-path.",
         description="Read.",
         parameter_schema={"type": "object"},
-        # Safe op: an agent dispatching this auto-executes (no permission
-        # row needed; the resolver's safety_level default is auto-execute
-        # for safe ops).
+        # Safe op: an agent with the "read everything" grant runs it at once.
         safety_level="safe",
         when_to_use=None,
         embedding_service=stub_embedding_service,
@@ -327,6 +326,7 @@ async def test_agent_path_redacts_response_and_audits_raw(
     )
 
     operator = _make_operator(principal_kind=PrincipalKind.AGENT)
+    await give_read_everything(operator.tenant_id, operator.sub)
     target = _FakeTarget(product="vault")
 
     result = await dispatch(

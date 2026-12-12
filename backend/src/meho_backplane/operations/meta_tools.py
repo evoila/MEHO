@@ -1628,7 +1628,8 @@ async def search_operations(
     group_key: str | None = arguments.get("group")
     limit = min(max(int(arguments.get("limit", 10)), 1), SEARCH_LIMIT_MAX)
     show_scores = (
-        bool(arguments.get("include_scores")) and operator.tenant_role == TenantRole.TENANT_ADMIN
+        bool(arguments.get("include_scores"))
+        and operator.effective_tenant_role == TenantRole.TENANT_ADMIN
     )
     started = time.monotonic()
     sessionmaker = get_sessionmaker()

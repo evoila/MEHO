@@ -379,11 +379,10 @@ async def test_expired_grant_not_honored(
     """An AGENT with an *expired* ``auto-execute`` grant does not move.
 
     The resolver excludes a grant whose ``expires_at`` is in the past, so
-    the agent reverts to the ``dangerous`` baseline, which for an agent is
-    ``needs-approval`` (``_SAFETY_DEFAULT["dangerous"]`` in
-    :mod:`meho_backplane.auth.permissions`, #3980). The point of the
+    the agent has no matching grant and its call is refused
+    (``agent_no_grant``). The point of the
     criterion — an expired grant grants nothing, and ``read_secret`` /
-    ``write_secret`` never run — holds: the move waits for a person.
+    ``write_secret`` never run — holds.
     """
     fake = install_fake_client(monkeypatch, secret={"password": _SECRET_VALUE})
     agent_sub = "agent:expired-grant"
@@ -394,11 +393,11 @@ async def test_expired_grant_not_honored(
 
     result = await _dispatch_move(_make_operator(agent_sub, principal_kind=PrincipalKind.AGENT))
 
-    # Parked, not executed: the expired grant authorizes nothing.
-    assert result.status == "awaiting_approval", result.error
-    # The source is never read. The only read is the sink lookup for the
-    # approval card (does the sink secret exist?).
-    assert [c["path"] for c in fake.secrets.kv.v2.read_calls] == ["secret/db/replica"]
+    # Refused, not executed: the expired grant authorizes nothing.
+    assert result.status == "denied", result.error
+    assert result.extras["error_code"] == "agent_no_grant"
+    # Nothing is read and nothing is written.
+    assert fake.secrets.kv.v2.read_calls == []
     assert fake.secrets.kv.v2.put_calls == []
 
 

@@ -56,6 +56,7 @@ from meho_backplane.operations.preview_needs_switch import preview_needs_switch
 from meho_backplane.operations.typed_register import clear_typed_op_snapshot
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests.approval_table import register_all_descriptors
 from tests.mcp_test_fixtures import build_operator
 from tests.test_effect_sentences import _CASES as _EFFECT_CASES
@@ -144,6 +145,12 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     clear_typed_op_snapshot()
     get_settings.cache_clear()
     reset_dispatcher_caches()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT, "agent:preview")
 
 
 def _tool_text(monkeypatch: pytest.MonkeyPatch, *, short: bool) -> str:

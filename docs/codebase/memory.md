@@ -215,7 +215,10 @@ operator console persisted `expires_at = null` and the expiry sweeper
    target-scoped writes without a `target_name`.
 2. Check RBAC: `read_only` can write no scope. `tenant` writes need
    `tenant_admin`. Any other operator can write the three user-flavoured
-   scopes and `target`.
+   scopes and `target`. The role is the one every role check reads,
+   `Operator.effective_tenant_role`: a Platform Admin counts as
+   `tenant_admin` in every tenant, whatever their role group there is.
+   The forget and the promote read the same role.
 3. Compute `source_id` via `encode_source_id`.
 4. Check the caller `metadata` as a lesson header
    (`meho_backplane/lesson_header.py`, the same header as knowledge;
@@ -480,6 +483,9 @@ row that did not come from this source, MEHO answers 409. A step to
 `target` by a role below `tenant_admin` raises `NotImplementedError`
 (REST answers 501), because per-target access checks are not built.
 On MCP, `meho_memory_promote` needs `tenant_admin` for every step.
+A Platform Admin counts as `tenant_admin` for each of these checks
+(`Operator.effective_tenant_role`); an agent login and a service login
+keep their own role, also with the platform admin claim.
 
 ## Dependencies
 

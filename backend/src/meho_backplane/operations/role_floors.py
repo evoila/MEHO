@@ -183,7 +183,8 @@ def asks_for_change(descriptor: EndpointDescriptor, params: dict[str, Any] | Non
 
     That is a call at any risk level above ``safe`` (a write, a delete, a
     multi-step operation that changes something), an operation that always
-    waits for approval, a write (class ``write``, or marked by its connector
+    waits for approval, an operation that declares an effect other than
+    ``read``, a write (class ``write``, or marked by its connector
     as a safe write), a credential write or mint, a change of rights, and a
     multi-step operation that registers a step list
     (:func:`~meho_backplane.operations.governed_subops.register_governed_subops`),
@@ -220,6 +221,9 @@ def asks_for_change(descriptor: EndpointDescriptor, params: dict[str, Any] | Non
             )
         return True
     if getattr(descriptor, "policy_always_wait", False):
+        return True
+    if getattr(descriptor, "effect", None) not in (None, "read"):
+        # An operation that declares an effect other than a read is a change.
         return True
     op_class = resolve_op_class(op_id, getattr(descriptor, "op_class", None))
     if op_class in _CHANGE_CLASSES or is_safe_write(op_id) or is_credential_capable(op_id):

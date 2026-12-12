@@ -129,9 +129,7 @@ steps a real call of the read takes for the same caller, in the same order
    input (`{}`).
 4. The call's own policy gate (`governance_and_gate`, asked with
    `decide_only`: it writes no audit row, no approval request and no grant
-   use). It runs inside `agent_no_grant_log_scope`, as in the preview, so
-   one request by an agent with no grant writes the
-   `agent_no_grant_would_deny` line once.
+   use).
 
 The answer does not cover the rate limit, the limit of calls at the same
 time, or the audit-row check, because these change from moment to moment.

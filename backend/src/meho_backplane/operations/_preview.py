@@ -744,7 +744,7 @@ def stored_requester_record(effect: Mapping[str, Any] | None) -> Any:
     """The requester record of a card, as stored; ``None`` when it has none.
 
     The internal record first, then the ``permission_preflight["requester"]``
-    record that a card shows when ``AGENT_GRANT_REQUIRED`` is not ``off``.
+    record that a card shows.
     The caller checks the shape.
     """
     if not effect:
@@ -1320,7 +1320,8 @@ async def _k8s_apply_preview(ctx: PreviewContext) -> dict[str, Any] | None:
         None
         if ctx.agent_preview
         else ApplySummaries(
-            read_live=ctx.operator.tenant_role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN)
+            read_live=ctx.operator.effective_tenant_role
+            in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN)
         )
     )
     token = apply_summaries_var.set(summaries)

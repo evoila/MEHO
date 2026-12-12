@@ -40,8 +40,7 @@ the level every shipped write step uses), raised by the override rows of
 the step's operation and by the classification like at the step gate, and
 with ``decide_only=True``, so nothing is written and no grant is used.
 
-With ``AGENT_GRANT_REQUIRED=on`` (#6189) the dispatcher checks the same
-list for an agent call before anything runs
+The dispatcher checks the same list for an agent call before anything runs
 (:func:`agent_step_refusal`): a write step that no grant covers
 refuses the whole call with ``agent_no_grant``, and a write step that a
 ``deny`` grant meets refuses it with ``agent_grant_denied`` (#6285). A
@@ -55,11 +54,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import structlog
-
 from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.operator import Operator, PrincipalKind
-from meho_backplane.auth.permissions import agent_grant_name, agent_no_grant_already_logged
+from meho_backplane.auth.permissions import agent_grant_name
 from meho_backplane.broadcast.history import WRITE_OP_CLASSES
 from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
 from meho_backplane.operations._audit import descriptor_op_class
@@ -78,7 +75,6 @@ from meho_backplane.operations.write_steps import (
     declared_write_steps,
 )
 from meho_backplane.policy.stamp import forget_rule, keep_rule, take_rule
-from meho_backplane.settings import get_settings
 
 if TYPE_CHECKING:
     from meho_backplane.operations.decide_call import PolicyDocuments
@@ -87,11 +83,8 @@ __all__ = [
     "agent_acts",
     "agent_step_refusal",
     "has_steps_to_check",
-    "mark_step_lines_logged",
     "preview_step_verdict",
 ]
-
-_log = structlog.get_logger(__name__)
 
 
 async def _step_verdict(
@@ -236,22 +229,13 @@ def has_steps_to_check(descriptor: EndpointDescriptor) -> bool:
     ) or _undeclared_write_composite(descriptor)
 
 
-def _steps_not_declared_refusal(operator: Operator, descriptor: EndpointDescriptor) -> str | None:
+def _steps_not_declared_refusal(operator: Operator, descriptor: EndpointDescriptor) -> str:
     """Refuse an agent's call of a multi-step write that lists no steps (#6298).
 
     MEHO cannot check the agent's grants for steps it does not know, so the
-    call could stop half-way at a step the grants refuse. ``on`` refuses
-    the call; ``observe`` logs one line and lets it go on.
+    call could stop half-way at a step the grants refuse.
     """
     agent = _agent_label(operator)
-    if get_settings().agent_grant_required != "on":
-        _log.info(
-            "agent_steps_not_declared_would_deny",
-            agent=agent,
-            tenant_id=str(operator.tenant_id),
-            op_id=descriptor.op_id,
-        )
-        return None
     return (
         f"{AGENT_STEPS_NOT_DECLARED}: agent {agent} may not run the multi-step "
         f"operation {descriptor.op_id!r}: it changes something, but its connector "
@@ -271,10 +255,10 @@ async def agent_step_refusal(
 ) -> str | None:
     """The refusal for a write step the agent's grants refuse, or ``None``.
 
-    With ``AGENT_GRANT_REQUIRED=on`` a write step is refused when the call
-    reaches it if no grant covers it, or if a ``deny`` grant meets it
-    (#6285). The multi-step operation would then stop half-way. The
-    dispatcher calls this before it stores an approval request or runs a
+    A write step is refused when the call reaches it if no grant covers
+    it, or if a ``deny`` grant meets it (#6285). The multi-step operation
+    would then stop half-way. The dispatcher calls this before it stores an
+    approval request or runs a
     step, and again when an approved call resumes (#6298), with the same
     step list the preview checks, and refuses the whole call instead. A
     step with no grant gives a reason that starts with ``agent_no_grant:``.
@@ -283,16 +267,10 @@ async def agent_step_refusal(
 
     A multi-step operation that changes something and declares no steps
     is refused for an agent with ``agent_steps_not_declared:`` (#6298).
-
-    With ``observe`` only the ``agent_no_grant_would_deny`` and
-    ``agent_steps_not_declared_would_deny`` lines are written and this
-    returns ``None``: a ``deny`` grant on a step is left to the step gate,
-    as before.
     """
     op_id = descriptor.op_id
     if agent_acts(operator) and _undeclared_write_composite(descriptor):
         return _steps_not_declared_refusal(operator, descriptor)
-    refuse_denied_steps = get_settings().agent_grant_required == "on"
     for step in declared_write_steps(op_id, connector_id):
         step_op_id = step.op_id
         verdict, reason = await _step_verdict(
@@ -306,7 +284,7 @@ async def agent_step_refusal(
                 f"{step_op_id} that no grant covers, so MEHO refuses the call "
                 f"before any step runs ({reason})"
             )
-        if refuse_denied_steps and deny_reason_code(reason) == AGENT_GRANT_DENIED:
+        if deny_reason_code(reason) == AGENT_GRANT_DENIED:
             agent = _agent_label(operator)
             return (
                 f"agent {agent} may not run the operation {op_id!r}: it has a write "
@@ -314,19 +292,3 @@ async def agent_step_refusal(
                 f"before any step runs ({reason}). {_how_to_change_grant(agent)}"
             )
     return None
-
-
-async def mark_step_lines_logged(
-    *, operator: Operator, descriptor: EndpointDescriptor, connector_id: str, target: Any
-) -> None:
-    """Mark the ``agent_no_grant_would_deny`` lines of the write steps as written.
-
-    With ``observe`` :func:`agent_step_refusal` wrote them when the call was
-    made. An approved call that resumes runs this first, so the step gate
-    of the resumed call does not write them again (#6314).
-    """
-    with agent_no_grant_already_logged():
-        for step in declared_write_steps(descriptor.op_id, connector_id):
-            await _step_verdict(
-                operator=operator, step=step, target=target, connector_id=connector_id
-            )

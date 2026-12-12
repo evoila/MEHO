@@ -8,7 +8,7 @@ Covers the service, the REST routes and the admin MCP tools:
 * each set writes the right ``agent_permission`` rows;
 * ``read-targets`` with an unknown, ambiguous or other-tenant name writes
   nothing and creates no login;
-* the pick is required while ``AGENT_GRANT_REQUIRED`` is not ``off``;
+* the pick is required;
 * for a definition, only when its agent has no live grant;
 * the audit row of the creation names the set.
 """
@@ -89,7 +89,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ADMIN_URL", "https://keycloak.test/admin/realms/meho")
     monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_ID", "meho-admin")
     monkeypatch.setenv("KEYCLOAK_ADMIN_CLIENT_SECRET", "made-up-admin-secret")
-    monkeypatch.delenv("AGENT_GRANT_REQUIRED", raising=False)
     get_settings.cache_clear()
     clear_jwks_cache()
     yield
@@ -109,11 +108,6 @@ def _stub_vault_write(monkeypatch: pytest.MonkeyPatch) -> None:
 def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     install_fake_vault(monkeypatch)
     yield TestClient(app)
-
-
-def _switch(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", mode)
-    get_settings.cache_clear()
 
 
 def _mock_kc() -> tuple[MagicMock, AsyncMock]:
@@ -387,13 +381,9 @@ def _post(
         return client.post(path, json=body, headers={"Authorization": f"Bearer {token}"})
 
 
-@pytest.mark.parametrize("mode", ["on", "observe"])
 @pytest.mark.asyncio
-async def test_register_without_pick_is_refused_when_switch_is_not_off(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
+async def test_register_without_pick_is_refused(client: TestClient) -> None:
     await _seed_tenants()
-    _switch(monkeypatch, mode)
     resp = _post(client, "/api/v1/agent-principals", {"name": "bot"})
     assert resp.status_code == 422, resp.text
     detail = resp.json()["detail"]
@@ -406,25 +396,11 @@ async def test_register_without_pick_is_refused_when_switch_is_not_off(
 
 
 @pytest.mark.asyncio
-async def test_register_without_pick_works_as_before_when_switch_is_off(
+async def test_register_audit_row_names_the_set_and_targets(
     client: TestClient,
 ) -> None:
     await _seed_tenants()
-    resp = _post(client, "/api/v1/agent-principals", {"name": "bot"})
-    assert resp.status_code == 201, resp.text
-    assert await _grants("agent:bot") == []
-    audit = (await _audit_rows())[-1]
-    assert audit.payload["op_id"] == "agent_principal.register"
-    assert audit.payload["starting_grants"] == "not-chosen"
-
-
-@pytest.mark.asyncio
-async def test_register_audit_row_names_the_set_and_targets(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    await _seed_tenants()
     target_id = await _seed_target("vault-a", aliases=[])
-    _switch(monkeypatch, "on")
     resp = _post(
         client,
         "/api/v1/agent-principals",
@@ -479,13 +455,12 @@ async def _definitions() -> list[AgentDefinition]:
 
 @pytest.mark.asyncio
 async def test_definition_for_agent_without_grant_needs_the_pick(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
     # An expired grant is not a live grant.
     await _seed_grant(sub, expires_at=datetime.now(UTC) - timedelta(hours=1))
-    _switch(monkeypatch, "on")
     resp = _post(client, "/api/v1/agents", _definition(sub))
     assert resp.status_code == 422, resp.text
     assert resp.json()["detail"].startswith("starting_grants_required:")
@@ -494,11 +469,10 @@ async def test_definition_for_agent_without_grant_needs_the_pick(
 
 @pytest.mark.asyncio
 async def test_definition_pick_writes_grants_to_its_agent(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
-    _switch(monkeypatch, "on")
     resp = _post(client, "/api/v1/agents", _definition(sub, {"set": "read-everything"}))
     assert resp.status_code == 201, resp.text
     rows = await _grants(sub)
@@ -510,12 +484,11 @@ async def test_definition_pick_writes_grants_to_its_agent(
 
 @pytest.mark.asyncio
 async def test_definition_for_agent_with_grant_needs_no_pick(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
     await _seed_grant(sub)
-    _switch(monkeypatch, "on")
     resp = _post(client, "/api/v1/agents", _definition(sub))
     assert resp.status_code == 201, resp.text
     assert len(await _grants(sub)) == 1
@@ -599,10 +572,9 @@ async def test_mcp_register_takes_the_pick() -> None:
 )
 @pytest.mark.asyncio
 async def test_mcp_register_refuses_a_missing_or_bad_pick(
-    monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any], expected: str
+    arguments: dict[str, Any], expected: str
 ) -> None:
     await _seed_tenants()
-    _switch(monkeypatch, "on")
     factory, kc = _mock_kc()
     with patch(_KC_PATH, factory), pytest.raises(McpInvalidParamsError, match=expected):
         await _register_handler(_operator(), arguments)
@@ -610,10 +582,9 @@ async def test_mcp_register_refuses_a_missing_or_bad_pick(
 
 
 @pytest.mark.asyncio
-async def test_mcp_definition_create_needs_the_pick(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_mcp_definition_create_needs_the_pick() -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
-    _switch(monkeypatch, "on")
     with pytest.raises(McpInvalidParamsError, match="starting_grants_required"):
         await _create_handler(_operator(), _definition(sub))
     result = await _create_handler(_operator(), _definition(sub, {"set": "none"}))
@@ -621,9 +592,12 @@ async def test_mcp_definition_create_needs_the_pick(monkeypatch: pytest.MonkeyPa
     assert await _grants(sub) == []
 
 
+# The tool, its module, and whether its schema says the pick is required.
+# A definition needs the pick only when its agent has no grant yet.
 _PICK_TOOLS = [
-    ("meho_agent_principals_register", mcp_agent_principals),
-    ("meho_agents_create", mcp_agents),
+    ("meho_agent_principals_register", mcp_agent_principals, True),
+    ("meho_agents_create", mcp_agents, False),
+    ("meho_agents_edit", mcp_agents, False),
 ]
 
 
@@ -636,39 +610,50 @@ def _registered(tool: str, module: Any) -> ToolDefinition:
     return entry[0]
 
 
-@pytest.mark.parametrize(("tool", "module"), _PICK_TOOLS)
-def test_mcp_tools_are_unchanged_while_the_switch_is_off(tool: str, module: Any) -> None:
+@pytest.mark.parametrize(("tool", "module", "required"), _PICK_TOOLS)
+def test_mcp_tools_show_the_pick(tool: str, module: Any, required: bool) -> None:
+    """The pick is part of the tool on every install: no setting adds or hides it."""
     defn = _registered(tool, module)
-    assert "starting_grants" not in defn.inputSchema["properties"]
-    assert "starting_grants" not in defn.description
-    assert "AGENT_GRANT_REQUIRED" not in defn.description
-    assert tool_for_settings(defn, _operator()) is defn
-
-
-@pytest.mark.parametrize("mode", ["observe", "on"])
-@pytest.mark.parametrize(("tool", "module"), _PICK_TOOLS)
-def test_mcp_tools_show_the_pick_while_the_switch_is_not_off(
-    monkeypatch: pytest.MonkeyPatch, tool: str, module: Any, mode: str
-) -> None:
-    defn = _registered(tool, module)
-    _switch(monkeypatch, mode)
     shown = tool_for_settings(defn, _operator())
     assert shown.inputSchema["properties"]["starting_grants"] == STARTING_GRANTS_JSON_SCHEMA
-    assert shown.inputSchema["required"] == defn.inputSchema["required"]
-    assert shown.description.startswith(defn.description)
+    assert ("starting_grants" in shown.inputSchema["required"]) is required
     assert "starting_grants" in shown.description
-    assert "starting_grants" not in defn.inputSchema["properties"]
+    assert "AGENT_GRANT_REQUIRED" not in shown.description
 
 
 @pytest.mark.asyncio
-async def test_mcp_call_with_a_pick_is_refused_while_the_switch_is_off() -> None:
+async def test_mcp_call_without_a_pick_is_refused() -> None:
+    """``tools/call`` refuses a register with no pick and creates nothing."""
     _registered("meho_agent_principals_register", mcp_agent_principals)
     await _seed_tenants()
     factory, kc = _mock_kc()
     with (
         patch(_KC_PATH, factory),
         patch("meho_backplane.mcp.handlers.write_mcp_audit_row", new=AsyncMock()),
-        pytest.raises(McpInvalidParamsError, match="starting_grants"),
+        pytest.raises(McpInvalidParamsError) as refused,
+    ):
+        await handle_tools_call(
+            _operator(),
+            {"name": "meho_agent_principals_register", "arguments": {"name": "bot"}},
+        )
+    assert str(refused.value) == (
+        "tools/call 'meho_agent_principals_register': arguments failed inputSchema: "
+        'params: required property missing: "starting_grants" (required)'
+    )
+    kc.create_client.assert_not_awaited()
+    assert await _principals() == []
+    assert await _grants("agent:bot") == []
+
+
+@pytest.mark.asyncio
+async def test_mcp_call_takes_a_pick() -> None:
+    """``tools/call`` checks the input against the tool that ``tools/list`` shows."""
+    _registered("meho_agent_principals_register", mcp_agent_principals)
+    await _seed_tenants()
+    factory, kc = _mock_kc()
+    with (
+        patch(_KC_PATH, factory),
+        patch("meho_backplane.mcp.handlers.write_mcp_audit_row", new=AsyncMock()),
     ):
         await handle_tools_call(
             _operator(),
@@ -677,8 +662,8 @@ async def test_mcp_call_with_a_pick_is_refused_while_the_switch_is_off() -> None
                 "arguments": {"name": "bot", "starting_grants": {"set": "read-everything"}},
             },
         )
-    kc.create_client.assert_not_awaited()
-    assert await _grants("agent:bot") == []
+    kc.create_client.assert_awaited_once()
+    assert len(await _grants("agent:bot")) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -709,11 +694,10 @@ async def test_definition_pick_from_a_machine_login_is_refused(
 
 @pytest.mark.asyncio
 async def test_definition_with_set_none_from_a_service_login_works(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
-    _switch(monkeypatch, "on")
     resp = _post(client, "/api/v1/agents", _definition(sub, {"set": "none"}), kind="service")
     assert resp.status_code == 201, resp.text
     assert await _grants(sub) == []

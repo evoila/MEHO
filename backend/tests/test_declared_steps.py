@@ -64,6 +64,7 @@ from meho_backplane.operations.typed_register import (
 )
 from meho_backplane.policy.stamp import take_rule
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 _TENANT = uuid.UUID("77777777-6980-4000-8000-000000000001")
 
@@ -439,6 +440,8 @@ async def test_a_reader_and_a_readers_agent_run_every_migration_inventory(
 ) -> None:
     """The gate lets the call run at once; the handler then fails on the made-up source."""
     await _built_in_rows()
+    # An agent needs a grant for the call and for each step.
+    await give_read_everything(_TENANT, "agent:reader-tool")
     for adapter in SOURCE_ADAPTERS:
         assert governed_subops_for(adapter.op_id), adapter.op_id
         target = await _seed_target(adapter.product)

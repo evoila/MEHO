@@ -639,14 +639,17 @@ server name). No product path calls them yet.
   `PS*` need an RSA key, `ES256` an EC key of the curve P-256 (and so on),
   `EdDSA` an OKP key of the curve Ed25519 or Ed448. Any other entry makes the list incomplete, whatever its `use`
   says. No entry makes the check fail with an error of its own.
-- Then only keys that can sign a login are compared, on both sides. A key
+- On MEHO's own side, only keys that can sign a login are kept. A key
   counts as a signing key only when it can sign: its key type is RSA or
   EC, or OKP with the curve Ed25519 or Ed448; and `use` is `sig` or
   absent, `key_ops` (when present) names `sign` or `verify`, and `alg`
-  (when present) is a signature algorithm. So a key marked
+  (when present) is a signature algorithm. So on MEHO's side a key marked
   `"use": "enc"`, a key with `key_ops: ["encrypt"]` and
   `alg: "RSA-OAEP"`, and an X25519 or X448 key (they only agree on a
   shared secret) are left out.
+- On the target, every read entry counts, whatever its `use`, `key_ops`
+  or `alg` says. An entry of the target with the key id and the public
+  parts of one of MEHO's signing keys is a match.
 - Keys are compared by key id and by their public parts only. MEHO's own
   code reads them from the entry: the modulus and the exponent of an RSA
   key, the curve and the public value of an EC or OKP key. The numbers
@@ -1026,6 +1029,10 @@ params={"target_id": "<target-uuid>"})`. It is the opposite of
   remove a target, the same rule as the REST route. Any other role gets
   an error and the target stays. The call runs, once approved, under the
   login of the person who approved it, so that person's role counts.
+  The role is the one every role check reads,
+  `Operator.effective_tenant_role`: a Platform Admin counts as
+  `tenant_admin` in every tenant, whatever their role group there is.
+  `targets.probe` reads the same role for its own check (not a Reader).
   The sandbox exception of #5480 (a service login under a live delete
   grant) no longer happens: since release 0.50 MEHO makes no delete
   grant.

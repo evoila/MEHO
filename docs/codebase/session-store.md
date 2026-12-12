@@ -92,6 +92,11 @@ lowest tenant role that has it:
 | read quarantine | `tenant_admin` | `GET .../uploads/{seq}` of a quarantined upload |
 | set retention | `tenant_admin` | `GET` / `PUT /api/v1/sessions/retention` |
 
+The role is the one every role check reads,
+`Operator.effective_tenant_role` (`has_right` in
+`session_store/rights.py`): a Platform Admin has every right in every
+tenant, whatever their role group there is.
+
 Only a person may use these routes. An agent, service or runner login gets
 `403`. Every query is limited to the caller's tenant: another tenant's
 session is `404 session_not_found`, and the same session id in two tenants

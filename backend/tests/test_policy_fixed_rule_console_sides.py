@@ -27,6 +27,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.operations import dispatch
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 from tests._keycloak_access_guard_helpers import platform_admins_not_counted
 from tests.test_rights_change_console_run import (
     _CONNECTOR_ID,
@@ -122,6 +123,12 @@ def _outside_the_login_realm(monkeypatch: pytest.MonkeyPatch, case: _Case) -> No
         monkeypatch.setattr(_LOGIN_REALMS, lambda: {"another-login-realm"})
 
 
+async def _hosted_agent_has_a_grant(case: _Case) -> None:
+    """The agent of a hosted run needs a grant. With it, the call waits like the others."""
+    if case.hosted_run:
+        await give_read_everything(_TENANT_ID, "agent:helper")
+
+
 async def _assert_waits(result: dict[str, Any], write: respx.Route) -> None:
     assert result["status"] == "awaiting_approval", result
     assert not write.called
@@ -136,6 +143,7 @@ async def test_a_member_add_waits_for_every_caller(
     case: _Case,
 ) -> None:
     _outside_the_login_realm(monkeypatch, case)
+    await _hosted_agent_has_a_grant(case)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         put = _mount(mock, group=_PLAIN_GROUP)
         if case.hosted_run:
@@ -154,6 +162,7 @@ async def test_a_credential_delete_waits_for_every_caller(
     case: _Case,
 ) -> None:
     _outside_the_login_realm(monkeypatch, case)
+    await _hosted_agent_has_a_grant(case)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         delete = _mount_delete(mock)
         if case.hosted_run:

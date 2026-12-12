@@ -57,6 +57,7 @@ from pydantic import ValidationError
 
 from meho_backplane.agents.grant_sets import (
     PERSON_ONLY_REMEDIATION,
+    STARTING_GRANTS_JSON_SCHEMA,
     StartingGrantsError,
     audit_fields,
     writes_rows,
@@ -77,7 +78,6 @@ from meho_backplane.input_refusal import refusal_text
 from meho_backplane.mcp.human_only import ensure_human_mcp_caller
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError
-from meho_backplane.mcp.tools._starting_grants import with_starting_grants
 
 _log = structlog.get_logger(__name__)
 
@@ -271,7 +271,10 @@ register_mcp_tool(
             "duplicate name returns an error with detail "
             "'agent_already_exists'; an unknown / cross-tenant / revoked "
             "identity_ref returns 'identity_ref_unknown'. "
-            "Response: {name, agent: {...}}."
+            "Response: {name, agent: {...}}. "
+            "starting_grants picks the first grants of that agent; it is "
+            "required while the agent has no grant yet. The answer lists the "
+            "agent's live grants in live_grants."
         ),
         inputSchema={
             "type": "object",
@@ -317,6 +320,7 @@ register_mcp_tool(
                     "type": "boolean",
                     "description": "Soft on/off switch (default true).",
                 },
+                "starting_grants": STARTING_GRANTS_JSON_SCHEMA,
             },
             "required": [
                 "name",
@@ -329,11 +333,6 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
-        for_settings=with_starting_grants(
-            "starting_grants picks the first grants of that agent; it is "
-            "required while the agent has no grant yet. The answer lists the "
-            "agent's live grants in live_grants."
-        ),
     ),
     handler=_create_handler,
 )
@@ -396,7 +395,10 @@ register_mcp_tool(
             "cross-tenant name returns 'agent_not_found'; an "
             "identity_ref update that doesn't resolve to a registered, "
             "non-revoked tenant principal returns 'identity_ref_unknown' "
-            "Response: {name, agent: {...}}."
+            "Response: {name, agent: {...}}. "
+            "starting_grants picks the first grants of the agent a new "
+            "identity_ref names; it is required while that agent has no grant yet. "
+            "The answer lists the agent's live grants in live_grants."
         ),
         inputSchema={
             "type": "object",
@@ -421,17 +423,13 @@ register_mcp_tool(
                 "turn_budget": {"type": "integer", "minimum": 1, "maximum": 1000},
                 "output_schema": {"type": ["object", "null"]},
                 "enabled": {"type": "boolean"},
+                "starting_grants": STARTING_GRANTS_JSON_SCHEMA,
             },
             "required": ["name"],
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
-        for_settings=with_starting_grants(
-            "starting_grants picks the first grants of the agent a new "
-            "identity_ref names; it is required while that agent has no grant yet. "
-            "The answer lists the agent's live grants in live_grants."
-        ),
     ),
     handler=_edit_handler,
 )

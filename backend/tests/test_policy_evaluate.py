@@ -142,21 +142,16 @@ def test_runner_is_a_token_caller() -> None:
     assert evaluate(_asker("runner"), _asked("caution"), Lookups()).verdict is Verdict.WAIT
 
 
-@pytest.mark.parametrize(
-    ("risk", "expected"),
-    [
-        ("safe", Verdict.RUN),
-        ("caution", Verdict.WAIT),
-        ("destructive", Verdict.WAIT),
-        ("odd", Verdict.DENY),
-    ],
-)
-def test_agent_defaults(risk: str, expected: Verdict) -> None:
-    assert evaluate(_asker("agent"), _asked(risk), Lookups()).verdict is expected
+@pytest.mark.parametrize("risk", ["safe", "caution", "destructive", "odd"])
+def test_an_agent_without_a_grant_is_denied_on_every_level(risk: str) -> None:
+    decision = evaluate(_asker("agent"), _asked(risk), Lookups())
+    assert decision.verdict is Verdict.DENY
+    assert decision.rule.rule_id == "agent_no_grant"
 
 
 def test_read_only_ceiling_makes_an_agent_wait_also_on_safe() -> None:
-    decision = evaluate(_asker("agent", role="read_only"), _asked("safe"), Lookups())
+    found = Lookups(agent_grant=(Verdict.RUN, "row"))
+    decision = evaluate(_asker("agent", role="read_only"), _asked("safe"), found)
     assert decision.verdict is Verdict.WAIT
     assert decision.rule.rule_id == "read_only_ceiling"
 
@@ -180,12 +175,10 @@ def test_agent_grant_can_deny_and_can_run_a_safe_call() -> None:
     assert evaluate(_asker("agent"), _asked("odd"), run).verdict is Verdict.RUN
 
 
-def test_agent_grant_required_denies_an_agent_without_a_grant() -> None:
-    decision = evaluate(_asker("agent"), _asked("safe"), Lookups(agent_grant_required="on"))
+def test_an_agent_without_a_grant_is_denied() -> None:
+    decision = evaluate(_asker("agent"), _asked("safe"), Lookups())
     assert decision.verdict is Verdict.DENY
     assert decision.rule.rule_id == "agent_no_grant"
-    observe = Lookups(agent_grant_required="observe")
-    assert evaluate(_asker("agent"), _asked("safe"), observe).verdict is Verdict.RUN
 
 
 def test_read_scope_denies_a_service_read() -> None:
@@ -230,8 +223,10 @@ def test_no_connector_means_no_grant() -> None:
 
 def test_hosted_run_takes_the_stricter_answer() -> None:
     person = _asker(via="web", acting_agent="agent:helper")
+    # The agent has a grant: an agent with no grant is denied.
+    run = Lookups(acting_agent_grant=(Verdict.RUN, "row"))
     # The agent waits on caution; the person in the web would run it.
-    decision = evaluate(person, _asked("caution"), Lookups())
+    decision = evaluate(person, _asked("caution"), run)
     assert decision.verdict is Verdict.WAIT
     assert decision.rule.text.startswith("agent agent:helper acting for person-1")
     assert decision.waits_because is None
@@ -243,13 +238,17 @@ def test_hosted_run_takes_the_stricter_answer() -> None:
 def test_hosted_run_keeps_todays_skip_of_the_callers_role_floor() -> None:
     """When the agent waits and the caller is not an agent, today's gate stops there."""
     person = _asker(via="web", acting_agent="agent:helper")
-    assert evaluate(person, _asked("caution", op_id=_FLOOR_OP), Lookups()).verdict is Verdict.WAIT
-    assert evaluate(person, _asked("safe", op_id=_FLOOR_OP), Lookups()).verdict is Verdict.DENY
+    # The agent has a grant: an agent with no grant is denied.
+    run = Lookups(acting_agent_grant=(Verdict.RUN, "row"))
+    assert evaluate(person, _asked("caution", op_id=_FLOOR_OP), run).verdict is Verdict.WAIT
+    assert evaluate(person, _asked("safe", op_id=_FLOOR_OP), run).verdict is Verdict.DENY
 
 
 def test_hosted_run_of_an_agent_caller_uses_both_grants() -> None:
     agent = _asker("agent", acting_agent="agent:helper")
-    found = Lookups(agent_grant=(Verdict.DENY, "caller row"))
+    found = Lookups(
+        agent_grant=(Verdict.DENY, "caller row"), acting_agent_grant=(Verdict.RUN, "row")
+    )
     decision = evaluate(agent, _asked("caution"), found)
     assert decision.verdict is Verdict.DENY
     assert decision.rule.text == "caller row"

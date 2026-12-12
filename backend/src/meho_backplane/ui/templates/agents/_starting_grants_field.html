@@ -4,8 +4,7 @@
 
   The starting grant pick (#6192). Included by the register-principal
   modal and by the create-agent form. Three choices; none is selected at
-  first. While AGENT_GRANT_REQUIRED is not "off" (``grants_required``)
-  the register form requires the choice. The agent definition forms
+  first. The register form requires the choice. The agent definition forms
   never mark it required: the service asks for it only when the agent
   has no grant yet, and its error shows next to the field (#6389). For
   "read-targets" the person ticks targets from the tenant's list.
@@ -14,7 +13,6 @@
   :func:`~meho_backplane.ui.routes.agents.starting_grants.pick_context`):
     * ``grant_set_choices``  -- the three choices (value, label, help).
     * ``grant_target_names`` -- the tenant's target names.
-    * ``grants_required``    -- whether the choice is required.
     * ``pick_for_definition`` -- set by the agent definition forms
       (create and edit); the choice is not marked required, and a hint
       says the pick is needed only for an agent with no grants.
@@ -25,7 +23,7 @@
 {%- set picked = values.get("starting_grants") or "" if values else "" -%}
 {%- set picked_targets = values.get("starting_grant_targets") or [] if values else [] -%}
 {%- set for_definition = pick_for_definition is defined and pick_for_definition -%}
-{%- set mark_required = grants_required and not for_definition -%}
+{%- set mark_required = not for_definition -%}
 <fieldset class="flex flex-col gap-1" data-field="starting_grants" aria-describedby="starting-grants-hint">
   <legend class="text-sm font-medium">
     Starting grants

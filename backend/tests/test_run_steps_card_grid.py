@@ -88,7 +88,11 @@ from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.document import document_of, parse_policy_file
 from tests import _composite_wait_audit_helpers as h
 from tests import _custom_policy_run_steps_helpers as c
-from tests._people_behind_helpers import give_known_person, give_service_a_known_person
+from tests._people_behind_helpers import (
+    give_agent_a_known_person,
+    give_known_person,
+    give_service_a_known_person,
+)
 from tests._step_lists import declare_steps
 from tests._targets_helpers import _insert_target
 
@@ -836,6 +840,7 @@ async def test_a_caution_step_not_on_the_card_waits_in_the_agent_s_own_wait(
     await _register(monkeypatch, session, stub_embedding_service, "caution")
     await h.store_step_rows(_CONNECTOR, (_OFF,), level="caution")
     agent = h.operator(sub="agent-grid-1", principal_kind=PrincipalKind.AGENT)
+    await give_known_person(agent)
     steps = [_step(_STEP["caution"], "caution"), _step(_OFF, "caution")]
     first = await dispatch(
         operator=agent, connector_id=_CONNECTOR, op_id=_RUN, target=None, params={"steps": steps}
@@ -1474,6 +1479,7 @@ async def test_a_root_shell_step_waits_in_a_hosted_agent_run_with_no_approval(
     await _register_safe_run(session, stub_embedding_service)
     person = h.operator(sub="person-hosted-1")
     await give_known_person(person)
+    await give_agent_a_known_person(person.tenant_id, "agent-hosted-1")
 
     with structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: "agent-hosted-1"}):
         result = await dispatch(

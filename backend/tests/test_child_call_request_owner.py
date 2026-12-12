@@ -67,7 +67,10 @@ from meho_backplane.operations.secondary_target_policy import (
 from tests import _composite_wait_audit_helpers as h
 from tests import _custom_policy_run_steps_helpers as c
 from tests._custom_policy_run_steps_helpers import Step
-from tests._people_behind_helpers import give_service_a_known_person
+from tests._people_behind_helpers import (
+    give_agent_a_known_person,
+    give_service_a_known_person,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -111,6 +114,7 @@ async def _starter(kind: str, role: TenantRole) -> tuple[Operator, AbstractConte
         await give_service_a_known_person(h.TENANT_ID, c.SERVICE_SUB)
         return h.operator(sub=c.SERVICE_SUB, principal_kind=PrincipalKind.SERVICE), nullcontext()
     if kind == "hosted":
+        await give_agent_a_known_person(h.TENANT_ID, _AGENT_SUB)
         hosted = structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: _AGENT_SUB})
         return delegated_operator(_person(_PERSON_SUB, role)), hosted
     if kind == "console":
@@ -377,7 +381,6 @@ async def test_child_record_of_a_person_or_service_starter_stays_internal(
     from meho_backplane.api.v1.approvals import _proposed_effect_for
     from meho_backplane.mcp.tools.approvals import _effect_for
 
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "observe")
     caller, own = await _child_waits(monkeypatch, session, stub_embedding_service, starter=starter)
 
     stored = own.proposed_effect

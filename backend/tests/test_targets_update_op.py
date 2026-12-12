@@ -57,6 +57,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.role_floors import READER_CHANGE_SENTENCE, role_floor_for
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._people_behind_helpers import give_known_person
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
@@ -81,6 +82,12 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     clear_jwks_cache()
     reset_dispatcher_caches()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, "agent:a")
 
 
 @pytest_asyncio.fixture(autouse=True)

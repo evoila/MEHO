@@ -69,6 +69,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.role_floors import READER_CHANGE_SENTENCE
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._grant_rows import grant_use_rows, seed_grant_row, soon
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
@@ -429,6 +430,8 @@ async def test_the_texts_say_who_may_ask_and_who_approves() -> None:
 
 async def test_an_agent_login_waits_for_a_person() -> None:
     row = await _seed("agent-asks")
+    # An agent needs a grant. With it, the call waits for a person.
+    await give_read_everything(_TENANT_ID, "agent-1")
 
     call = await call_operation(_operator("agent-1", kind=PrincipalKind.AGENT), _args(row.id))
     assert call["status"] == "awaiting_approval", call

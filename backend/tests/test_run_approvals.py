@@ -63,6 +63,7 @@ from meho_backplane.operations.run_approvals import (
 from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
+from tests._agent_grants import give_read_everything
 from tests._confirmed_facts import confirmed_facts
 from tests._people_behind_helpers import give_service_a_known_person
 
@@ -684,6 +685,8 @@ async def test_snapshot_save_waits_for_an_agent_login_and_a_person_token(
     descriptor = _snapshot_descriptor()
     assert descriptor.safety_level == "caution"
     assert descriptor.requires_approval is True
+    if kind is PrincipalKind.AGENT:
+        await give_read_everything(_TENANT_A, f"caller-{kind.value}")
 
     verdict, reason = await policy_gate(
         operator=_operator(sub=f"caller-{kind.value}", kind=kind),

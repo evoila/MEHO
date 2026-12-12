@@ -338,10 +338,10 @@ async def targets_probe(operator: Operator, target: Any, params: dict[str, Any])
     the dispatcher answers ``target_secret_not_found`` or
     ``connector_vault_forbidden`` with its ``error_code``, as for a call.
     """
-    if operator.tenant_role is TenantRole.READ_ONLY:
+    role = operator.effective_tenant_role
+    if role is TenantRole.READ_ONLY:
         raise ValueError(
-            "targets.probe needs the operator or tenant_admin role; "
-            f"your role is {operator.tenant_role}"
+            f"targets.probe needs the operator or tenant_admin role; your role is {role}"
         )
     sessionmaker = get_sessionmaker()
     try:

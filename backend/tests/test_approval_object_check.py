@@ -60,6 +60,7 @@ from meho_backplane.operations.approval_rerun import (
     rerun_failed_request,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._run_after_approval_helpers import (
     approve_as_an_admin,
     store_made_up_operation,
@@ -129,6 +130,12 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_required_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, "agent-object-check")
 
 
 @pytest.fixture(autouse=True)

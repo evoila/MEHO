@@ -78,6 +78,7 @@ from meho_backplane.mcp.tools.topology_bulk_import import _bulk_import_handler
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._people_behind_helpers import give_agent_a_known_person
 
 from ._oidc_jwt_helpers import make_rsa_keypair, mint_token, mock_discovery_and_jwks, public_jwks
@@ -112,6 +113,12 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     clear_jwks_cache()
     reset_dispatcher_caches()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, "agent:proposer", "user:boss@example.com")
 
 
 @pytest.fixture

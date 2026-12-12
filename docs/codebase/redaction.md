@@ -837,8 +837,15 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
   person or a service principal asked for the values:
   - `vault.kv.read` keeps the key names under `data` and hides every value
     (`[REDACTED:secret_value]`), whatever the key name is (`ssh_key`,
-    `value`, `pin`, a number). `version` stays. An answer of another shape
-    is hidden whole.
+    `value`, `pin`, a number). `version` stays when it is a whole number
+    or `null`; any other `version` is hidden like a value under `data`,
+    and on the value page it never counts as a field with a value
+    (`shown_field_names`). An answer of another shape
+    is hidden whole. A deleted version answers with `data: null` and its
+    version number: it has no value, so this answer stays as it is. MEHO
+    keeps it only in its exact shape: the two fields `data` and `version`
+    and no other, `data` is `null`, and `version` is a whole number or
+    `null` (`true` and `false` are not whole numbers here).
   - `vmware.composite.vm.guest.env.read` keeps each variable name and hides
     the value (`NAME=[REDACTED:secret_value]`).
   - Every other operation, a secret read (a `credential_read` op, a class

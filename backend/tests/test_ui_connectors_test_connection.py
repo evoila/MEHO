@@ -1340,6 +1340,26 @@ def test_a_declared_test_read_that_is_a_write_does_not_run(
     assert _ROTATE not in _audit_op_ids()
 
 
+#: A made-up ``GET`` at ``safe`` whose stored row declares a change.
+_DECLARED_CHANGE = "GET:/declared-change"
+
+
+def test_the_picker_never_lists_or_runs_a_read_that_declares_a_change() -> None:
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _register(_WithoutTestRead)
+    _seed_op(_LIST)
+    declared_change = _op_row(_DECLARED_CHANGE)
+    declared_change.effect = "change"
+    _add(declared_change)
+    _seed_target()
+    listed = _post()
+    assert f'value="{_LIST}"' in listed.text
+    assert f'value="{_DECLARED_CHANGE}"' not in listed.text
+    refused = _post(data={"op_id": _DECLARED_CHANGE})
+    assert _states(refused.text) == ["ok", "ok", "not_run"]
+    assert _DECLARED_CHANGE not in _audit_op_ids()
+
+
 def _approval_off(*op_ids: str) -> None:
     _add(
         *[

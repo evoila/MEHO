@@ -47,6 +47,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ServicePrincipalGrant, Target
 from meho_backplane.operations.approval_queue import ApprovalError, approve_request
 from meho_backplane.operations.meta_tools import call_operation
+from tests._agent_grants import give_read_everything
 from tests.test_rights_change_approve_every_approver import _PLATFORM_ADMIN
 from tests.test_rights_change_console_run import (
     _ADD,
@@ -212,6 +213,9 @@ async def test_every_caller_waits_and_when_the_note_shows(
     if not login_realm:
         monkeypatch.setattr(_LOGIN_REALMS, lambda: {"another-login-realm"})
     admin_count(_admins(count, caller))
+    # An agent with no grant is refused. With this grant the call of the
+    # agent and of the hosted agent run waits like every other call.
+    await give_read_everything(_TENANT_ID, _ASKER, "agent:helper")
     if caller.grant_row:
         await _grant_row()
 
