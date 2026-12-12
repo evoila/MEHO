@@ -77,6 +77,7 @@ from meho_backplane.operations._secret_values import has_caller_only_fields
 from meho_backplane.operations.deny_reasons import AGENT_REVEAL_REFUSED, REVEAL_CONSOLE_ONLY
 from meho_backplane.operations.op_class_of import request_op_class, request_write_note_op_class
 from meho_backplane.operations.requester_run_text import approved_step
+from meho_backplane.operations.reveal_console_only import REVEAL_RULE_TEXT
 from meho_backplane.operations.uncertain_outcome import result_ended_without_outcome
 from meho_backplane.settings import get_settings
 
@@ -263,7 +264,8 @@ def result_waiting_for_requester(request: ApprovalRequest) -> OperationResult:
 def _reveal_next_step(request: ApprovalRequest, minutes: int) -> str:
     return (
         f"Approved. The operation did not run. It runs once, when the person "
-        f"who asked {show_value_step_for(request)}, within {minutes} minutes."
+        f"who asked {show_value_step_for(request)}, within {minutes} minutes. "
+        f"{REVEAL_RULE_TEXT}"
     )
 
 
@@ -703,14 +705,16 @@ def _is_a_reveal_text(request: ApprovalRequest) -> str:
     """The refusal of ``run_approved_request`` on a request stored with ``reveal_secret``.
 
     The refusal comes before the check of the approval, so the approval may
-    be used up or too old. The text promises nothing about the button: it
-    names the page that shows whether the value can still be seen.
+    be used up or too old. An approved request shows the button also after
+    the time limit, and only a press gives the answer. So the text promises
+    no value: it says that the page tells, after the press, whether the
+    value can still be seen.
     """
     return (
         "This approval is for a secret value; it is not run with "
         "`run_approved_request`. Nothing ran, and this call used up nothing. "
-        "The value page of the request in the web console "
-        f"(`/ui/secret-values/{request.id}`) shows whether the value can still be seen."
+        f"{REVEAL_RULE_TEXT} The person who asked {show_value_step_for(request)}, "
+        "and the page then says whether the value can still be seen."
     )
 
 

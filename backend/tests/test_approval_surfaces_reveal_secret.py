@@ -208,6 +208,32 @@ def test_modal_of_a_pending_plain_request_says_that_approving_runs_it() -> None:
     assert SHOW_VALUE_STEP not in banner
 
 
+def _approve_confirmation(body: str) -> str:
+    """The last text a person reads before the approve is sent, up to its buttons."""
+    return body.split('data-approval-confirm="approve"')[1].split("<button")[0]
+
+
+def test_final_confirmation_of_a_reveal_request_says_that_approving_runs_nothing() -> None:
+    """The same words as the banner: the person who asked runs it with "Show value"."""
+    confirmation = _one_line(html.unescape(_approve_confirmation(_modal(_seed(reveal=True)))))
+
+    assert "Approving runs nothing." in confirmation
+    assert f"runs once, when the person who asked {SHOW_VALUE_STEP}." in confirmation
+    assert "There is no un-approve." in confirmation
+    assert "Approving dispatches" not in confirmation
+    assert "immediately" not in confirmation
+
+
+def test_final_confirmation_of_a_plain_request_says_that_approving_runs_it() -> None:
+    confirmation = _one_line(html.unescape(_approve_confirmation(_modal(_seed(reveal=False)))))
+
+    assert "Approving dispatches" in confirmation
+    assert "immediately" in confirmation
+    assert "There is no un-approve." in confirmation
+    assert "Approving runs nothing" not in confirmation
+    assert SHOW_VALUE_STEP not in confirmation
+
+
 def test_modal_of_a_decided_reveal_request_still_names_it() -> None:
     rid = _seed(
         reveal=True,

@@ -980,7 +980,7 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
   On a credential read that hides its values by
   default (`vault.kv.read`) the flag also raises the call to at least
   `caution` with approval (`operations/credential_read.py`), so a
-  person's reveal waits for a second person too. The people's call
+  person's reveal waits for approval too. The people's call
   sites are the three console value pages (`ui/routes/operations/routes.py`,
   `ui/routes/vault/routes.py`, `ui/routes/secret_values/routes.py`).
   A call that waits for approval keeps the choice: `create_pending_request`
@@ -1011,9 +1011,12 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
     call with `reveal_secret: true` outside the web console is refused: it
     does not run and returns no value." and the sentence). The Operations
     page of the web console shows this description too, so it also says
-    that a signed-in person can ask there, and that after a second person
-    approves, the person who asked presses "Show value" on the value page
-    and sees the values once. The person who approved cannot: the value
+    that a signed-in person can ask there, and that after the request is
+    approved, the person who asked presses "Show value" on the value page
+    and sees the values once. It names no second person: the approve rule
+    gives the same answer for a person's own request, so a person whose
+    role may approve the level can approve their own request. Another
+    person who approved cannot see the values: the value
     page answers 404 to anyone but the person who asked. The other texts
     of the operation say that the values are hidden by default;
   - the short `params` text of `call_operation` under
@@ -1023,31 +1026,43 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
     (`_secret_values.REVEAL_NOT_IN_BACKGROUND`);
   - the text of `POST /api/v1/operations/call` in the OpenAPI file. It is
     built from the constant: the part of the call route is added to its
-    docstring (`_with_reveal_text` in `api/v1/operations.py`). No REST
+    docstring (`_with_reveal_text` in `api/v1/operations.py`). It names
+    both answers of a refused call to an operation that takes the flag:
+    `denied`, and `error` with `audit_commit_failed` and `retry: true`
+    when MEHO cannot save the audit record of the refusal. No REST
     route fetches an approved value. The refusal of `run_approved_request`
     on a request stored with `reveal_secret` comes before the check of
     the approval, so its text does not say whether the approval was used
-    or is too old: it says "this call used up nothing" and names the
-    value page, which shows whether the value can still be seen;
+    or is too old: it says "this call used up nothing", the sentence, and
+    that the person who asked presses "Show value" on the value page,
+    and that the page then says whether the value can still be seen. The
+    value page shows the button of an approved request also after the
+    time limit; only a press gives the answer;
   - the note of a run approval that lists `vault.kv.read`
     (`operations/run_approval_notes.py`).
 
   The forms say "refused" and "does not run", and nothing about reading,
   so they are true for every operation, also for one that changes
   something. The texts of an approved request (the answer to the approver,
-  the refusal of `run_approved_request`, the status answer on MCP and the
-  text of `meho_approvals_get`) name only the value page of the web
-  console, and the button on it: the operation runs when the person who
-  asked presses "Show value" there, not when the page is opened
-  (`approved_reveal.SHOW_VALUE_STEP`). The text an agent gets for a
+  the refusal of `run_approved_request` and the text of
+  `meho_approvals_get`) say the sentence and name only the value page of
+  the web console, and the button on it: the operation runs when the
+  person who asked presses "Show value" there, not when the page is opened
+  (`approved_reveal.SHOW_VALUE_STEP`). The status read on MCP of such a
+  request is refused with the refusal text above. The final confirmation
+  of the approval window in the web console uses the same words as its
+  banner: approving runs nothing. The text an agent gets for a
   refused call stays the one of release v0.49.0.
   `tests/cross/test_reveal_secret_texts.py` reads every text in the source
-  outside the console pages, every tool text under each mix of the four
+  outside the console pages, every tool text under each mix of the three
   switches that change it, and every text of the published API
   description (`cli/api/openapi.json`). It fails when a text says that a
   value is returned, shown, seen, read or fetched outside the web
   console, also when the sentence names the web console next to the
-  command line, REST or MCP. It also fails when the sentence is written a
+  command line, REST or MCP. A "no" word takes back such a promise only
+  when it is about the giving itself ("returns no value", "is never
+  shown"). A "no" word that widens the promise does not ("not only to
+  admins but also to operators", "not just", "no less than"). It also fails when the sentence is written a
   second time: in a text or a docstring of the source, or in a published
   text that is not the one the route has now. And it fails when a text
   names another person than the one who asked at "Show value", or when

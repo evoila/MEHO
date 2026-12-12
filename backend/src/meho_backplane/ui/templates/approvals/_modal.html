@@ -1357,9 +1357,16 @@
       {% endif %}
       <div x-show="armed === 'approve'" x-cloak class="flex flex-col items-stretch gap-2">
         <p class="text-xs text-muted [overflow-wrap:anywhere]" data-approval-confirm="approve">
+          {% if runs_on_approve %}
           Approving dispatches <span class="font-mono">{{ request.op_id }}</span>
           via <span class="font-mono">{{ request.connector_id }}</span> immediately{% if safety %}
           at safety level <span class="font-semibold">{{ safety }}</span>{% endif %}.
+          {% else %}
+          Approving runs nothing. <span class="font-mono">{{ request.op_id }}</span>
+          via <span class="font-mono">{{ request.connector_id }}</span>{% if safety %}
+          at safety level <span class="font-semibold">{{ safety }}</span>{% endif %}
+          runs once, when the person who asked {{ show_value_step }}.
+          {% endif %}
           There is no un-approve.
           {% if approve_right.self_approval %}
             <span class="font-semibold" data-approval-confirm="self-approval">This is your own change: the audit log records a self-approval.</span>

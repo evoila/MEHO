@@ -271,8 +271,8 @@ VAULT_KV_READ_PARAMETER_SCHEMA: dict[str, Any] = {
 #: where the call is refused, and how the person gets the values.
 _KV_READ_REVEAL_TEXT: str = (
     REVEAL_OUTSIDE_CONSOLE_TEXT
-    + " A signed-in person can ask for the values in the web console: after a "
-    'second person approves, the person who asked presses "Show value" on the '
+    + " A signed-in person can ask for the values in the web console: after the "
+    'request is approved, the person who asked presses "Show value" on the '
     "value page of the request in the web console and sees the values once."
 )
 
