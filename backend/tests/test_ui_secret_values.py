@@ -391,11 +391,15 @@ def test_the_approval_texts_name_the_button_that_runs_the_operation() -> None:
     assert f"{button} (`/ui/secret-values/{request_id}`)" in next_step
     assert "opens" not in next_step
     # The refusal of run_approved_request names the button too, and promises no value:
-    # the page says after the press whether the value can still be seen.
+    # the page says after the press whether the value can still be seen. The refusal
+    # fits a request in any state, so it names the press only for a page with the button.
     refusal = approved_reveal_texts._is_a_reveal_text(opened)
     assert (
-        f"The person who asked {button} (`/ui/secret-values/{request_id}`), "
-        "and the page then says whether the value can still be seen."
+        "The value page of the request in the web console "
+        f"(`/ui/secret-values/{request_id}`) shows the state of the request. "
+        'If it shows "Show value", the person who asked presses "Show value" '
+        "in the web console, and the page then says whether the value can "
+        "still be seen."
     ) in refusal
     assert "runs once" not in refusal
 

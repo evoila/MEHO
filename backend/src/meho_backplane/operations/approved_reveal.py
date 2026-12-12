@@ -704,17 +704,22 @@ def show_value_step_for(request: ApprovalRequest) -> str:
 def _is_a_reveal_text(request: ApprovalRequest) -> str:
     """The refusal of ``run_approved_request`` on a request stored with ``reveal_secret``.
 
-    The refusal comes before the check of the approval, so the approval may
-    be used up or too old. An approved request shows the button also after
-    the time limit, and only a press gives the answer. So the text promises
-    no value: it says that the page tells, after the press, whether the
-    value can still be seen.
+    The refusal comes before the check of the status and of the approval. So
+    the request may wait or be denied, and its page then has no "Show value".
+    Or the approval may be used up or too old: an approved request shows the
+    button also after the time limit, and only a press gives the answer. So
+    the text promises no value and no button. It says that the page shows
+    the state of the request, and that the page tells, after a press of
+    "Show value", whether the value can still be seen.
     """
     return (
         "This approval is for a secret value; it is not run with "
         "`run_approved_request`. Nothing ran, and this call used up nothing. "
-        f"{REVEAL_RULE_TEXT} The person who asked {show_value_step_for(request)}, "
-        "and the page then says whether the value can still be seen."
+        f"{REVEAL_RULE_TEXT} The value page of the request in the web console "
+        f"(`/ui/secret-values/{request.id}`) shows the state of the request. "
+        'If it shows "Show value", the person who asked presses "Show value" '
+        "in the web console, and the page then says whether the value can "
+        "still be seen."
     )
 
 

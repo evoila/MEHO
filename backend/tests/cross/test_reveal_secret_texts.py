@@ -853,14 +853,20 @@ def test_the_refusal_says_that_the_answer_comes_after_the_press() -> None:
 
     Only a press gives the answer. So the refusal does not say that the
     page shows whether the value can still be seen: it names the press, and
-    says that the page tells it then.
+    says that the page tells it then. The refusal also comes before the
+    check of the status, and the page of a request that is not approved has
+    no "Show value". So the text names the press only for a page that shows
+    the button.
     """
     request: Any = SimpleNamespace(id=uuid.uuid4())
     refusal = approved_reveal._is_a_reveal_text(request)
 
     assert (
-        f"The person who asked {SHOW_VALUE_STEP} (`/ui/secret-values/{request.id}`), "
-        "and the page then says whether the value can still be seen."
+        "The value page of the request in the web console "
+        f"(`/ui/secret-values/{request.id}`) shows the state of the request. "
+        'If it shows "Show value", the person who asked presses "Show value" '
+        "in the web console, and the page then says whether the value can "
+        "still be seen."
     ) in refusal
     assert "shows whether" not in refusal
     assert wrong_person_at_the_button(refusal) == []

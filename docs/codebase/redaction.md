@@ -1032,12 +1032,16 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
     when MEHO cannot save the audit record of the refusal. No REST
     route fetches an approved value. The refusal of `run_approved_request`
     on a request stored with `reveal_secret` comes before the check of
-    the approval, so its text does not say whether the approval was used
-    or is too old: it says "this call used up nothing", the sentence, and
-    that the person who asked presses "Show value" on the value page,
-    and that the page then says whether the value can still be seen. The
-    value page shows the button of an approved request also after the
-    time limit; only a press gives the answer;
+    the status and of the approval, so its text does not say whether the
+    request is approved, or whether the approval was used or is too old:
+    it says "this call used up nothing" and the sentence. It names the
+    value page and says that the page shows the state of the request. It
+    says that the person who asked presses "Show value" in the web
+    console if the page shows it, and that the page then says whether
+    the value can still be seen. The page of a request that is not
+    approved has no "Show value". The value page shows the button of an
+    approved request also after the time limit; only a press gives the
+    answer;
   - the note of a run approval that lists `vault.kv.read`
     (`operations/run_approval_notes.py`).
 
