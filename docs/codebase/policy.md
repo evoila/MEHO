@@ -1157,9 +1157,10 @@ level. Nothing is written before the click.
   `changed_operations` (0). The MCP tool `meho_connector_edit_op` waits too and still
   refuses a looser edit first. `meho connector edit-op` and
   `remove-override` print the request id and who approves it.
-- Every check of the edit runs before the request waits, as for a person
-  with a fresh sign-in (`ReviewService.check_op_edit`,
-  `check_override_removal`): a refused edit makes no request. A login that
+- Every check of the edit runs before the request waits
+  (`ReviewService.check_op_edit`, `check_override_removal`), except the
+  fresh sign-in: the sign-in that counts is the one of the person who
+  approves. A refused edit makes no request. A login that
   is not a person (an agent, a service login, a hosted agent run) gets
   `403`.
 - An Admin approves with a click in the web console. Only a platform admin
@@ -1168,7 +1169,15 @@ level. Nothing is written before the click.
 - The approval card holds the full effect: the connector, the operation,
   the scope and the tenant of the operation row, the old and new risk
   level and approval (both, also when one stays the same), the other
-  fields, the reason and `ends_approval`.
+  fields, the reason, `ends_approval` and `needs_fresh_sign_in`. The last
+  one is the answer of the edit's own fresh sign-in rule
+  (`op_policy._refuse_without_fresh_sign_in`). The Approve button and the
+  approve read it (`approval_queue.fresh_sign_in_missing`): when it is
+  true, the approve needs a sign-in at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old, also from the robot login of
+  test mode, and the request stays waiting until then. A card of a policy
+  edit without `needs_fresh_sign_in` asks for the fresh sign-in too. The
+  run checks the same rule with the login of the person who clicked.
 - The approved run checks the card's record of who asked again, also when
   the person who asked clicks. Then it runs `apply_policy_edit` or
   `remove_override` with the person who clicked as the operator, in the

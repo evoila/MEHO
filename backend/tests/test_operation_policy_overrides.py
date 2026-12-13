@@ -1248,6 +1248,45 @@ async def test_mcp_edit_tool_refuses_to_loosen_and_a_raise_waits(embedding: Asyn
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_clean_registry")
+async def test_mcp_edit_tool_refuses_an_edit_that_lowers_a_tenant_copy(
+    embedding: AsyncMock,
+) -> None:
+    """The install keeps its level, a tenant's own copy would go down: refused, nothing waits."""
+    import meho_backplane.mcp.tools.connector_admin as ca_mod
+
+    tenant_id = uuid.uuid4()
+    await _register_for_rest(embedding, safety_level="dangerous")
+    await _ingest_tenant_copy(embedding, tenant_id, requires_approval=False)
+    async with get_sessionmaker()() as session:
+        session.add(
+            OperationPolicyOverride(
+                tenant_id=None,
+                **_TYPED,
+                op_id="typedpets.pet.update",
+                safety_level="dangerous",
+                set_by_sub="fixture-admin",
+            )
+        )
+        await session.commit()
+    admin = _operator(uuid.uuid4(), platform_admin=True, auth_time=_now())
+    arguments = {
+        "connector_id": _TYPED_CONNECTOR,
+        "op_id": "typedpets.pet.update",
+        "tenant_id": None,
+        "safety_level": "dangerous",
+    }
+
+    with pytest.raises(McpInvalidParamsError) as caught:
+        await ca_mod._edit_op_handler(admin, arguments)
+
+    assert "pull request" in str(caught.value)
+    assert await _waiting() == []
+    assert await _effective(tenant_id) == ("dangerous", False)
+    assert len(await _everything_stored_overrides()) == 1
+
+
+@pytest.mark.asyncio
 async def test_mcp_edit_tool_reports_an_unknown_risk_level_and_nothing_waits(
     embedding: AsyncMock,
 ) -> None:

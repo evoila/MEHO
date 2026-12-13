@@ -1469,7 +1469,7 @@ is in the service, so every way in gets it.
 | set the level back to the classification | same scope | same scope | override field removed, value from code applies |
 | remove an override (`remove_override`, `ReviewService.remove_op_override`) | platform admin: any scope; tenant admin: own tenant only | the named scope | override row deleted; when that ends approval in the scope, the approval-off checks apply |
 | a level below the classification | anyone | - | refused, `risk_level_below_classification`: open a pull request |
-| `requires_approval=false` where the classification requires it | platform admin, with a non-empty `reason` and a person present | whole install (built-in) or the row's tenant | override `false`; listed in the reduced-approval report |
+| `requires_approval=false` where the classification requires it | platform admin, with a non-empty `reason` and a fresh sign-in | whole install (built-in) or the row's tenant | override `false`; listed in the reduced-approval report |
 | `requires_approval=false` on a destructive operation | anyone | - | always refused, `approval_off_destructive` |
 | `requires_approval=false` on an operation with a caller-address parameter | anyone | - | always refused, `approval_off_caller_address` |
 | `requires_approval=false` on an operation registered as a change of rights (`register_rights_change_op`, `register_grant_op`) | anyone | - | always refused, `approval_off_rights_change`; an older override row with approval off does not count either |
@@ -1489,7 +1489,7 @@ wait.
 **Every edit that ends approval passes the same checks.** The rule looks
 at the result, not at the field in the request. When the effective
 approval goes from required to not required, the edit needs
-`platform_admin`, a reason and a person present, and it is refused for a
+`platform_admin`, a reason and a fresh sign-in, and it is refused for a
 destructive operation and by the MCP tool. This also covers removing an
 override that required approval, and setting a level back from
 `destructive` (which ends the approval that `destructive` brings). A
@@ -1543,15 +1543,20 @@ level and approval edits"). The caller names only an override of the
 tenant they act in, or the install-wide one: a request that names
 another tenant's override gets `403`, also for a platform admin. When
 the removal ends approval in that scope, the request needs
-`platform_admin` (`403`) and a reason (`400`). It needs no fresh
-sign-in: the click in the web console is the proof. `404`
+`platform_admin` (`403`) and a reason (`400`). The ask needs no fresh
+sign-in: the sign-in that counts is the one of the person who approves
+it. `404`
 when the scope has no override. The audit row is a
 `meho_connector_edit_op` row with `override_removed=true` and
 `override_tenant_id`.
 
-"A person present" is the fresh sign-in check on REST
-(`auth/fresh_sign_in.py`, see `approvals.md`) and the web session in the
-console. A tenant admin may now edit the risk level and approval of a
+An edit that ends approval in any scope it reaches, lowers the level in
+force in any of them, or asks to turn approval off, needs a fresh sign-in of the
+person who changes it: the sign-in time of that login is at most
+`PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (`op_policy._refuse_without_fresh_sign_in`,
+`auth/fresh_sign_in.py`, see `approvals.md`). That holds on every door:
+the edit in the console reads the session's login, and the approved run
+reads the login of the person who clicked. A tenant admin may now edit the risk level and approval of a
 built-in operation without `platform_admin`: the change is an override
 for their tenant, not a write to the shared row. Every other field of a
 built-in row still needs `platform_admin`.
@@ -1567,8 +1572,9 @@ refuses `requires_approval=false` and any level below the current one
 with an admin's token. REST maps refusals to `400` and a tenant admin
 turning approval off to `403`. An edit of the risk level or approval
 answers `202` and waits until an admin approves it in the web console;
-it needs no fresh sign-in (see `policy.md`, "Risk level and approval
-edits").
+the ask needs no fresh sign-in (see `policy.md`, "Risk level and approval
+edits"). The MCP tool also refuses an install-wide edit that would lower
+the level of a tenant's own copy.
 
 **Audit.** The `meho_connector_edit_op` row carries `changes`
 (`{field: {"old", "new"}}` for the risk level, approval and

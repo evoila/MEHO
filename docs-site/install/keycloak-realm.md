@@ -138,8 +138,9 @@ a new sign-in. Reject needs no new sign-in.
 
 In the web interface a signed-in person with the right role approves
 with one click, also a `destructive` operation. The console asks for no
-new sign-in. Only for the approve of the person's own change of rights
-it shows **Sign in to approve** when the sign-in is older than 5 minutes
+new sign-in. Only for the approve of the person's own change of rights,
+and of an edit that turns approval off or lowers a risk level, it shows **Sign in to approve** when the
+sign-in is older than 5 minutes
 (see [The web console session](#the-web-console-session)).
 
 Create a second public client with these settings:
@@ -711,7 +712,7 @@ without it, the command writes the all-zero UUID to the three groups.
 
 A person in **`MEHO-Admins`** may approve their own changes, on
 purpose: with a click in the web interface, or on the command line.
-Approving their own change of rights needs a fresh sign-in. They may also approve other people's `dangerous` and
+Approving their own change of rights, or an edit that turns approval off or lowers a risk level, needs a fresh sign-in. They may also approve other people's `dangerous` and
 `destructive` changes. Agents and other machine logins never approve. The
 rules for every group are in
 [Approvals and break-glass](../guides/approvals-and-break-glass.md#who-may-approve).
@@ -1220,8 +1221,8 @@ The two MEHO settings are `UI_SESSION_SLIDING_EXTENSION_SECONDS`
 
 **Approving in the console needs only the session.** The console session
 may be hours old: a signed-in person with the right role approves with
-one click, also a `destructive` operation. One approval needs a fresh
-sign-in: approving your own change of rights needs the sign-in behind
+one click, also a `destructive` operation. Two approvals need a fresh
+sign-in: approving your own change of rights, and approving an edit that turns approval off or lowers a risk level. They need the sign-in behind
 the session to be at most 5 minutes old
 (`PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`). When it is older,
 the request shows **Sign in to approve** in place of **Approve**. That
@@ -1554,7 +1555,7 @@ usually appear:
 | Everyone gets the same role, whatever their group | A fixed-value (Hardcoded claim) `tenant_role` mapper is still on the client | Delete it, and add the User Attribute mapper of Step 3 in the admin console. On an existing realm, do not run `meho admin keycloak bootstrap-clients` for this: it rewrites all the mappers and clients. |
 | Token issued, every call 401s with `invalid_token` or `missing_sub`; the decoded token has no `sub` | The `basic` scope is not a default scope on the client | Step 4 — assign it, re-login (existing tokens stay broken). |
 | `meho approvals approve` fails with `approval_sign_in_required` right after you signed in | The access token was not made for the approval client: the chart's `config.keycloakCliApproveClientId` does not name the client | Check the client ID in Step 2. Or approve in the web interface. |
-| For your own change of rights, the console shows **Sign in to approve** right after you signed in with your password | The access token of `meho-web` has no `auth_time` (the `basic` scope is missing on `meho-web`), or `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` is very short | Step 4 — assign `basic` to `meho-web` as a default scope, then sign in again. |
+| For your own change of rights, or for an edit that turns approval off or lowers a risk level, the console shows **Sign in to approve** right after you signed in with your password | The access token of `meho-web` has no `auth_time` (the `basic` scope is missing on `meho-web`), or `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` is very short | Step 4 — assign `basic` to `meho-web` as a default scope, then sign in again. |
 | The browser shows "Client not found" or "Invalid parameter: redirect_uri" during `meho approvals approve` | `meho-cli-approve` is missing, or `http://127.0.0.1:*` is not one of its redirect URIs | Step 2 — create it, or add the redirect URI with `keycloak.client.update`. Use `meho admin keycloak bootstrap-clients` only on a new realm. |
 | `meho login` times out before you can approve | An ambient wrapper timeout (CI step, IDE task) shorter than the approval wait | Run `meho login` in a real terminal, or raise the wrapper timeout. |
 | MCP login fails with `invalid_scope` ("Invalid scopes: …") and the Keycloak login page never appears | The client asked for a scope that `meho-mcp` does not offer: `offline_access`, `mcp:read`, `mcp:execute` or `mcp:admin` | Create the scope if it is missing (for example with `keycloak.client_scope.create`), then assign it as an **optional** scope on `meho-mcp` (see the MCP client table above). On a new realm, `meho admin keycloak bootstrap-clients` does both. |

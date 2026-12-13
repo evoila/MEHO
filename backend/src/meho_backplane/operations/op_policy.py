@@ -550,11 +550,16 @@ class PolicyEditResult:
     ``approval_ended_for_tenants`` names the tenants whose own copy of the
     operation lost its approval requirement through an install-wide
     change, while the built-in operation kept it.
+    ``needs_fresh_sign_in`` is the answer of the fresh sign-in rule
+    (:func:`_refuse_without_fresh_sign_in`): the person who makes the change
+    needs a fresh sign-in. The approval card of an edit carries it, and the
+    approve asks for the fresh sign-in by it.
     """
 
     changes: dict[str, dict[str, Any]]
     scope: Literal["tenant", "install"]
     approval_ended_for_tenants: tuple[UUID, ...] = ()
+    needs_fresh_sign_in: bool = False
 
 
 @dataclass(frozen=True)
@@ -659,7 +664,7 @@ def _refuse_without_fresh_sign_in(
     lowers: bool,
     who: _Requester,
     asks_approval_off: bool = False,
-) -> None:
+) -> bool:
     """Refuse an edit that loosens, unless a person who signed in just now makes it.
 
     An edit loosens when it ends approval in any scope it reaches (*old* to
@@ -670,13 +675,13 @@ def _refuse_without_fresh_sign_in(
     from the login of the person who changes it. No time, and a login that
     is not a person, are refused. The check of an ask skips it
     (``who.check_only``): the sign-in that counts is the one of the run.
+    Returns whether the edit needs the fresh sign-in, for the approval card.
     """
     ends_approval = (old.requires_approval and not new.requires_approval) or bool(lost)
     lowers = lowers or SAFETY_RANK[new.safety_level] < SAFETY_RANK[old.safety_level]
-    if not (ends_approval or lowers or asks_approval_off) or who.check_only:
-        return
-    if has_fresh_sign_in(who.operator):
-        return
+    needs = ends_approval or lowers or asks_approval_off
+    if not needs or who.check_only or has_fresh_sign_in(who.operator):
+        return needs
     raise OpPolicyEditError(
         "needs_fresh_sign_in",
         "turning approval off or lowering a risk level needs a person who signed in "
@@ -890,7 +895,10 @@ async def apply_policy_edit(
     lost = _tenants_losing_approval(tenants, before=mine, after=candidate)
     _refuse_unless_may_end_approval(row.op_id, old=old, new=new, lost=lost, who=who)
     lowers = _lowers_a_tenant_level(tenants, before=mine, after=candidate)
-    _refuse_without_fresh_sign_in(
+    if tighten_only and lowers:
+        # The edited scope keeps its level, but a tenant it reaches goes down.
+        raise _edit_tool_cannot_loosen()
+    needs_fresh_sign_in = _refuse_without_fresh_sign_in(
         old=old,
         new=new,
         lost=lost,
@@ -918,6 +926,7 @@ async def apply_policy_edit(
         ),
         scope=_scope_label(scope_tenant_id),
         approval_ended_for_tenants=lost,
+        needs_fresh_sign_in=needs_fresh_sign_in,
     )
 
 
@@ -979,7 +988,9 @@ async def remove_override(
     who = _Requester(operator, reason, False, check_only)
     _refuse_unless_may_end_approval(key.op_id, old=old, new=new, lost=lost, who=who)
     lowers = _lowers_a_tenant_level(tenants, before=mine, after=None)
-    _refuse_without_fresh_sign_in(old=old, new=new, lost=lost, lowers=lowers, who=who)
+    needs_fresh_sign_in = _refuse_without_fresh_sign_in(
+        old=old, new=new, lost=lost, lowers=lowers, who=who
+    )
     await session.delete(mine)
     await session.flush()
     return PolicyEditResult(
@@ -991,6 +1002,7 @@ async def remove_override(
         ),
         scope=_scope_label(scope_tenant_id),
         approval_ended_for_tenants=lost,
+        needs_fresh_sign_in=needs_fresh_sign_in,
     )
 
 

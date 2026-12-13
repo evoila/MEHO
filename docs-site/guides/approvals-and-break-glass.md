@@ -140,9 +140,9 @@ command line, a step that runs a script gets no question: the run stops
 at it and says to approve that request on its own, with
 `meho approvals approve <id>`. In the console, filter the Pending tab to
 the change ticket and use **Approve group in order**. The page asks for
-no new sign-in between steps, also not for a `destructive` step. Only one
-kind of step needs a fresh sign-in: your own change of rights. When your
-sign-in is too old for it, the run stops there and shows **Sign in
+no new sign-in between steps, also not for a `destructive` step. Two
+kinds of step need a fresh sign-in: your own change of rights, and
+an edit that turns approval off or lowers a risk level. When your sign-in is too old for it, the run stops there and shows **Sign in
 again**. Sign in, then start the run again; the steps that ran OK are
 skipped.
 
@@ -180,12 +180,12 @@ your realm asks for one) or with a passkey
   token, an API token or an agent token never approves either.
 - Reject needs no new sign-in, in the console or on the command line.
 
-**One approval needs a fresh sign-in:** approving your own change of
-rights. Your sign-in must then be at most 5 minutes old (an admin can
+**Two approvals need a fresh sign-in:** approving your own change of
+rights, and approving an edit that turns approval off or lowers a risk level. Your sign-in must then be at most 5 minutes old (an admin can
 change the limit with `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`). When it is
 older, the request shows **Sign in to approve** instead of **Approve**:
 click it, sign in, then open the request again and approve. When another
-Admin approves your change, a normal session is enough.
+Admin approves your change of rights, a normal session is enough.
 
 Without a browser (for example over SSH), the command prints the sign-in
 link and stops. Approve in the console instead.
@@ -617,7 +617,11 @@ What changes, and what does not:
 
 - The robot login approves and rejects every waiting request in the web
   console with its session, also its own change of rights or of the
-  policy: no fresh sign-in is asked from it at an approve. The audit row of the approve or reject says so:
+  policy: no fresh sign-in is asked from it for its own change. The
+  approve of an edit that turns approval off or lowers a risk level asks the robot for a fresh
+  sign-in, as it asks every person: its session's sign-in must be at most
+  5 minutes old, else the request stays waiting and shows **Sign in to
+  approve**. The audit row of the approve or reject says so:
   `approval_auth.test_mode_robot: true`,
   `approval_auth.method: test_mode_robot_session` and
   `rule: test_mode:robot_approval`.

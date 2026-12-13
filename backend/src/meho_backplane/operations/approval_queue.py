@@ -2702,12 +2702,14 @@ def fresh_sign_in_missing(
     (:mod:`meho_backplane.auth.fresh_sign_in`). *approval_auth* is the proof
     of the approve; its ``auth_time`` is the time of the sign-in. No proof
     counts as too old (fail closed). The robot login of test mode is not
-    asked for its own change of rights (:func:`_is_test_mode_robot_proof`).
+    asked for its own change of rights (:func:`_is_test_mode_robot_proof`);
+    for a policy edit that loosens, it is asked like every person.
     """
+    loosens = _policy_edit_loosens(request)
     own_rights_change = is_rights_change(request) and is_self_approval(operator.sub, request)
-    if not (own_rights_change or _policy_edit_loosens(request)):
+    if not (own_rights_change or loosens):
         return False
-    if own_rights_change and _is_test_mode_robot_proof(approval_auth, operator):
+    if not loosens and _is_test_mode_robot_proof(approval_auth, operator):
         return False
     if approval_auth is None:
         return True
@@ -2723,25 +2725,19 @@ _POLICY_EDIT_OPS: Final[frozenset[str]] = frozenset({"policy.op_edit", "policy.o
 
 
 def _policy_edit_loosens(request: ApprovalRequest) -> bool:
-    """Whether *request* is a policy edit whose card turns approval off or lowers the level.
+    """Whether *request* is a policy edit whose approved run needs a fresh sign-in.
 
-    The card is the preview its park stored: ``ends_approval``, and the old
-    and new level in ``changes``. The run checks the same with the edit's
-    own rule (:mod:`meho_backplane.operations.op_policy`).
+    The card is the preview its park stored. Its ``needs_fresh_sign_in`` is
+    the answer of the edit's own rule
+    (:mod:`meho_backplane.operations.op_policy`), worked out when the edit
+    was asked, so the approve and the run ask in the same cases. A card of a
+    policy edit without that field needs the fresh sign-in (fail closed).
+    Every other request is not a policy edit and is answered ``False`` here.
     """
     if request.op_id not in _POLICY_EDIT_OPS:
         return False
-    from meho_backplane.operations.op_policy import SAFETY_RANK
-
-    card = _approved_preview_body(request.proposed_effect)
-    if card.get("ends_approval") is True:
-        return True
-    changes = card.get("changes")
-    level = changes.get("safety_level") if isinstance(changes, dict) else None
-    if not isinstance(level, dict):
-        return False
-    old, new = level.get("old"), level.get("new")
-    return old in SAFETY_RANK and new in SAFETY_RANK and SAFETY_RANK[new] < SAFETY_RANK[old]
+    answer = _approved_preview_body(request.proposed_effect).get("needs_fresh_sign_in")
+    return answer is not False
 
 
 def _is_test_mode_robot_proof(approval_auth: ApprovalAuth | None, operator: Operator) -> bool:
@@ -2906,7 +2902,8 @@ async def approve_request(
         DelegatedDecisionForbiddenError: *reason* is a valid delegated
             decision but test mode is off (#3693).
         ApprovalSignInTooOldError: The request is the approver's own
-            change of rights, and the sign-in is older than
+            change of rights, or a policy edit whose card says
+            ``needs_fresh_sign_in``, and the sign-in is older than
             ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` (:func:`fresh_sign_in_missing`).
     """
     request, rule = await _load_pending_for_approval(

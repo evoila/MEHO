@@ -8,8 +8,9 @@ A console approve takes the session's own sign-in
 approves with one click, also a ``destructive`` request. The console asks
 for no new sign-in.
 
-One approve asks for a fresh sign-in: a person who approves their own
-change of rights needs a sign-in at most
+Two approves ask for a fresh sign-in: a person who approves their own
+change of rights, and the approve of a policy edit that turns approval off
+or lowers a risk level, need a sign-in at most
 ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old
 (:func:`~meho_backplane.operations.approval_queue.fresh_sign_in_missing`).
 The approval window then shows a link to a new console login that asks
@@ -22,8 +23,9 @@ imported group.
 
 Test mode (``YOLO_MODE``): the one robot login it names decides with the
 proof of its own session, marked as the robot's, and no fresh sign-in is
-asked from it for an approve. Every other login, and every other step
-that needs a fresh sign-in, keeps its rule.
+asked from it for the approve of its own change of rights. The approve of
+a policy edit that loosens asks it like every person. Every other login,
+and every other step that needs a fresh sign-in, keeps its rule.
 """
 
 from __future__ import annotations

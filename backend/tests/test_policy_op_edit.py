@@ -32,6 +32,8 @@ import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from meho_backplane.auth.approval_sign_in import ApprovalAuth
+from meho_backplane.auth.approval_sign_in import test_mode_robot_auth as robot_auth
 from meho_backplane.auth.delegation import actor_delegation
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.policy.op_edit import (
@@ -54,7 +56,12 @@ from meho_backplane.db.models import (
 from meho_backplane.mcp.server import McpInvalidParamsError
 from meho_backplane.mcp.tools.connector_admin import _edit_op_handler
 from meho_backplane.operations._preview import AGENT_REQUESTER_RECORD_KEY, REQUESTER_RECORD_KEY
-from meho_backplane.operations.approval_queue import UnauthorizedApprovalError
+from meho_backplane.operations.approval_queue import (
+    ApprovalSignInTooOldError,
+    UnauthorizedApprovalError,
+    approve_request,
+    resume_dispatch_after_approval,
+)
 from meho_backplane.operations.ingest import ReviewService
 from meho_backplane.operations.typed_register import (
     clear_typed_op_snapshot,
@@ -512,6 +519,212 @@ async def test_the_approved_run_reads_the_sign_in_of_the_person_who_clicked(
     assert "needs a person who signed in just now" in said
     assert POLICY_CHANGED_REFUSAL not in said
     assert len(await _overrides(_RESTART)) == 1
+
+
+def _two_hours_ago(operator: Operator) -> Operator:
+    return operator.model_copy(update={"auth_time": int(time.time()) - 7200})
+
+
+async def _approve_is_refused_for_an_old_sign_in(
+    request_id: uuid.UUID, approver: Operator, proof: ApprovalAuth
+) -> None:
+    """The approve with *proof* is refused, and the request stays pending."""
+    async with get_sessionmaker()() as session:
+        with pytest.raises(ApprovalSignInTooOldError):
+            await approve_request(session, request_id, operator=approver, approval_auth=proof)
+        await session.rollback()
+    assert [r.id for r in await h.pending_requests()] == [request_id]
+
+
+def _old_session_proof() -> ApprovalAuth:
+    return ApprovalAuth(channel="web", method="session", auth_time=int(time.time()) - 7200)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_removal_that_lowers_only_a_tenant_copy_waits_for_a_recent_sign_in(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """The card shows no lower level for the install; the approve still asks for the sign-in."""
+    await _setup(embedding)
+    await _tenant_copy(_STOP, safety_level="caution", requires_approval=False)
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            OperationPolicyOverride(
+                tenant_id=None,
+                product="opedit",
+                version="1.x",
+                impl_id="opedit",
+                op_id=_STOP,
+                safety_level="dangerous",
+                set_by_sub="fixture",
+            )
+        )
+    key = make_rsa_keypair("kid-opedit-copy-lowered")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, sub="platform-a", platform_admin=True)
+        request_id = _waits(_delete(client, bearer, _STOP))
+    approver = h.person("platform-b")
+
+    await _approve_is_refused_for_an_old_sign_in(
+        request_id, _two_hours_ago(approver), _old_session_proof()
+    )
+    assert len(await _overrides(_STOP)) == 1
+
+    await h.approve(request_id, approver)
+    assert await _overrides(_STOP) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_card_without_the_sign_in_answer_waits_for_a_recent_sign_in(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """A stored card of a policy edit with no ``needs_fresh_sign_in`` asks for the sign-in.
+
+    The edit is a raise, whose own card says no fresh sign-in is needed.
+    With the field gone from the stored card, the approve asks for it. The
+    approve with a fresh sign-in goes on; the run builds the card again,
+    with the field, so it differs from the stored one and writes nothing.
+    """
+    await _setup(embedding)
+    key = make_rsa_keypair("kid-opedit-card-without-answer")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        request_id = _waits(_patch(client, _token(key), _RESTART, {"safety_level": "dangerous"}))
+    async with get_sessionmaker()() as session, session.begin():
+        request = await session.get(ApprovalRequest, request_id)
+        assert request is not None
+        effect = dict(request.proposed_effect)
+        preview = dict(effect["preview"])
+        assert preview.pop("needs_fresh_sign_in") is False
+        request.proposed_effect = {**effect, "preview": preview}
+    approver = h.person("admin-b", platform_admin=False)
+
+    await _approve_is_refused_for_an_old_sign_in(
+        request_id, _two_hours_ago(approver), _old_session_proof()
+    )
+    assert await _overrides(_RESTART) == []
+
+    await h.approve(request_id, approver)
+    assert await h.pending_requests() == []
+    (request,) = await h.requests()
+    _refused_as_changed(request)
+    assert await _overrides(_RESTART) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_approval_off_that_the_code_keeps_on_waits_for_a_recent_sign_in(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """Approval stays on through the code, so the card ends nothing; the approve still asks."""
+    await _setup(embedding)
+    key = make_rsa_keypair("kid-opedit-off-kept")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, sub="platform-a", platform_admin=True, **_fresh())
+        request_id = _waits(_patch(client, bearer, _STOP, _OFF))
+    approver = h.person("platform-b")
+
+    await _approve_is_refused_for_an_old_sign_in(
+        request_id, _two_hours_ago(approver), _old_session_proof()
+    )
+
+    await h.approve(request_id, approver)
+    assert await h.pending_requests() == []
+    (run_row,) = await h.audit_rows("DISPATCH", POLICY_OP_EDIT_OP_ID)
+    assert run_row.operator_sub == "platform-b"
+    assert run_row.status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_the_test_mode_robot_approving_its_own_lowering_needs_a_recent_sign_in(
+    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test mode lifts the sign-in for the robot's own change of rights, not for a lowering."""
+    monkeypatch.setenv("YOLO_MODE", "true")
+    monkeypatch.setenv("YOLO_MODE_ROBOT_SUB", "robot-a")
+    get_settings.cache_clear()
+    await _setup(embedding)
+    await _raise_now(h.person("admin-a", platform_admin=False), _RESTART, "dangerous")
+    key = make_rsa_keypair("kid-opedit-robot")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, sub="robot-a")
+        request_id = _waits(_delete(client, bearer, _RESTART, tenant_id=str(h.TENANT)))
+    robot = h.person("robot-a", platform_admin=False)
+
+    old = _two_hours_ago(robot)
+    await _approve_is_refused_for_an_old_sign_in(request_id, old, robot_auth(old))
+    assert len(await _overrides(_RESTART)) == 1
+
+    # A session the robot signed in to just now approves, and the edit runs.
+    async with get_sessionmaker()() as session:
+        request = await approve_request(
+            session, request_id, operator=robot, approval_auth=robot_auth(robot)
+        )
+        await session.commit()
+    await resume_dispatch_after_approval(operator=robot, request=request)
+    assert await _overrides(_RESTART) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_rest_approve_of_a_lowering_is_refused_whatever_the_sign_in(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """A policy edit is a change of rights: only the web console approves it, at any sign-in age."""
+    await _setup(embedding)
+    await _raise_now(h.person("admin-a", platform_admin=False), _RESTART, "dangerous")
+    key = make_rsa_keypair("kid-opedit-rest-approve")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        request_id = _waits(_delete(client, _token(key), _RESTART, tenant_id=str(h.TENANT)))
+        (request,) = await h.requests()
+        for auth_time in (int(time.time()) - 7200, int(time.time())):
+            bearer = _token(
+                key, sub="admin-b", fresh_sign_in=True, extra_claims={"auth_time": auth_time}
+            )
+            refused = client.post(
+                f"/api/v1/approvals/{request_id}/approve",
+                json={"params": request.params},
+                headers={"Authorization": f"Bearer {bearer}"},
+            )
+            assert refused.status_code == 403, refused.text
+            assert refused.json()["detail"].startswith("rights_change_required")
+    assert [r.id for r in await h.pending_requests()] == [request_id]
+    assert len(await _overrides(_RESTART)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_click_from_an_old_session_on_an_edit_that_ends_approval_runs_nothing(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """The card ends approval: the Approve click needs a recent sign-in first."""
+    await _setup(embedding)
+    await ReviewService(h.person("platform-c")).edit_op(
+        _CONNECTOR, _RESTART, tenant_id=None, requires_approval=True
+    )
+    key = make_rsa_keypair("kid-opedit-ends-approval")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, sub="platform-a", platform_admin=True, **_fresh())
+        request_id = _waits(_patch(client, bearer, _RESTART, _OFF))
+        (request,) = await h.requests()
+        assert request.proposed_effect["preview"]["ends_approval"] is True
+        assert request.proposed_effect["preview"]["needs_fresh_sign_in"] is True
+
+        old = await h.console_approve(client, key, request_id, sub="platform-b", signed_in_ago=7200)
+        assert [r.id for r in await h.pending_requests()] == [request_id], old.text
+        assert len(await _overrides(_RESTART)) == 1
+
+        fresh = await h.console_approve(client, key, request_id, sub="platform-b")
+        assert fresh.status_code == 200, fresh.text
+    assert await _overrides(_RESTART) == []
 
 
 # ---------------------------------------------------------------------------
