@@ -14,13 +14,19 @@ call with a secret-named param.
   after the request ends. The approved call gets the full text.
 * The card hides the whole value: the text step runs before the value-shape
   engine, and it runs over a card that a connector's builder made too.
+* A text with a character no reader can encode (a lone surrogate) is hidden
+  whole on the card and in an answer, and the call is kept in the store.
+* The park check and the card read a text param in a worker thread, so
+  other work goes on meanwhile.
 * Controls: a text with no secret-named field is stored and shown as it is;
   a param named ``password`` is kept as it was.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import uuid
 from typing import Any
 from unittest.mock import AsyncMock
@@ -29,12 +35,13 @@ import pytest
 
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest
-from meho_backplane.operations import register_typed_operation
+from meho_backplane.operations import _preview, approval_queue, register_typed_operation
 from meho_backplane.operations._preview import PreviewContext, register_preview_builder
 from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
 )
+from meho_backplane.redaction.secret_fields import SECRET_FIELD_MARKER
 from tests._hard_to_undo_helpers import service_client
 from tests._oidc_jwt_helpers import mint_token
 from tests.test_policy_switch_cells import _NONE, _PRODUCT, _caller
@@ -51,6 +58,10 @@ __all__ = ["_env", "stored_policy"]
 
 _WRITE = "cellbox.cfg.put"
 _COPY = "cellbox.cfg.copy"
+_READ = "cellbox.cfg.read"
+
+#: A text with a lone surrogate, which no YAML reader can encode.
+_SURROGATE_TEXT = "a: \ud800\npassword: x1madeupS1\n"
 
 _PLAIN_TEXT = "host=db.example.test\nport=5432\n"
 
@@ -248,9 +259,11 @@ async def _copy_into_card(ctx: PreviewContext) -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_a_card_a_connector_builds_hides_a_field_in_a_text(
-    stored_policy: uuid.UUID,
+    stored_policy: uuid.UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del stored_policy
+    # A copy of the table, so the builder of this test leaves with the test.
+    monkeypatch.setattr(_preview, "_PREVIEW_BUILDERS", dict(_preview._PREVIEW_BUILDERS))
     register_preview_builder(_COPY, _copy_into_card)
     await _register(_COPY, cfg_put, "dangerous", "change")
     content = '{"db": {"host": "db", "password": "x1madeupW1"}}'
@@ -274,3 +287,104 @@ async def test_a_card_a_connector_builds_hides_a_field_in_a_text(
     )
     assert "x1madeupW1" not in json.dumps(row.proposed_effect, default=str)
     assert "x1madeupW1" not in seen
+
+
+@pytest.mark.asyncio
+async def test_a_text_with_a_lone_surrogate_is_kept_in_the_store(
+    stored_policy: uuid.UUID,
+) -> None:
+    del stored_policy
+    await _register(_WRITE, cfg_put, "dangerous", "change")
+    # Sent as escaped JSON: the reader of the request makes the lone surrogate.
+    body = json.dumps(_body(_WRITE, {"name": "app", "content": _SURROGATE_TEXT}))
+    async with service_client() as (ac, key):
+        called = await ac.post(
+            "/api/v1/operations/call",
+            content=body,
+            headers={
+                "Authorization": f"Bearer {_token(key, 'service_agent', 'Admin')}",
+                "Content-Type": "application/json",
+            },
+        )
+        assert called.json()["status"] == "awaiting_approval", called.text
+        request_id = uuid.UUID(called.json()["extras"]["approval_request_id"])
+        async with get_sessionmaker()() as session:
+            row = await session.get(ApprovalRequest, request_id)
+        assert row is not None
+        seen = await _read_as_another_person(ac, key, row)
+
+    assert (row.params, row.execution_handle is not None) == (None, True)
+    assert row.proposed_effect is not None
+    assert row.proposed_effect["params_echo"]["content"] == SECRET_FIELD_MARKER
+    assert "x1madeupS1" not in seen
+
+
+async def cfg_read(target: Any, params: dict[str, Any]) -> dict[str, Any]:
+    del target, params
+    return {"content": _SURROGATE_TEXT}
+
+
+@pytest.mark.asyncio
+async def test_an_answer_text_with_a_lone_surrogate_is_hidden_whole(
+    stored_policy: uuid.UUID,
+) -> None:
+    del stored_policy
+    await _register(_READ, cfg_read, "safe", "read")
+    async with service_client() as (ac, key):
+        answer = await ac.post(
+            "/api/v1/operations/call",
+            json=_body(_READ, {}),
+            headers={"Authorization": f"Bearer {_token(key, 'service_agent', 'Admin')}"},
+        )
+
+    assert (answer.status_code, answer.json()["status"]) == (200, "ok"), answer.text
+    assert answer.json()["result"]["content"] == SECRET_FIELD_MARKER
+
+
+@pytest.mark.asyncio
+async def test_other_work_goes_on_while_a_text_param_is_read(
+    stored_policy: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The park check and the card read the text in a worker thread.
+
+    Each read of the text waits for the event loop to answer. On the loop
+    thread itself no answer can come, and the wait ends with ``False``.
+    """
+    del stored_policy
+    await _register(_WRITE, cfg_put, "dangerous", "change")
+    waiting: list[threading.Event] = []
+    answered: list[bool] = []
+
+    def _waits_for_other_work(real: Any) -> Any:
+        def read(node: Any, **kwargs: Any) -> Any:
+            if "x1madeupT1" in json.dumps(node, default=str):
+                event = threading.Event()
+                waiting.append(event)
+                answered.append(event.wait(5))
+            return real(node, **kwargs)
+
+        return read
+
+    for module in (approval_queue, _preview):
+        monkeypatch.setattr(
+            module,
+            "hide_secret_text_leaves",
+            _waits_for_other_work(module.hide_secret_text_leaves),
+        )
+
+    async def _other_work() -> None:
+        while True:
+            for event in waiting:
+                event.set()
+            await asyncio.sleep(0.01)
+
+    other = asyncio.create_task(_other_work())
+    try:
+        async with service_client() as (ac, key):
+            row = await _park(ac, key, {"name": "app", "content": "password: x1madeupT1\n"})
+    finally:
+        other.cancel()
+
+    assert row.params is None
+    assert len(answered) >= 2
+    assert all(answered), answered

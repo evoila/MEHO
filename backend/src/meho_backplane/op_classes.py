@@ -563,13 +563,15 @@ def declare_hidden_stored_param(
 
 
 def hidden_stored_param_refusal(op_id: str, params: Mapping[str, Any]) -> str | None:
-    """The refusal *op_id* declared for a request whose param is kept only in the hand-off.
+    """The refusal *op_id* declared for a request whose params are kept only in the hand-off.
 
-    ``None`` when *op_id* declared no refusal text, or when
-    :func:`hidden_stored_param` does not hide a param of *params*.
+    The text names what to set for the hand-off key. It answers every call of
+    *op_id* that MEHO cannot keep for want of the key, whatever rule kept its
+    params in the hand-off. ``None`` when *op_id* declared no refusal text, or
+    when *params* has no such param.
     """
     entry = _HIDDEN_STORED_PARAMS.get(op_id)
-    if entry is None or entry[2] is None or hidden_stored_param(op_id, params) is None:
+    if entry is None or entry[2] is None or entry[0] not in params:
         return None
     return entry[2]
 

@@ -75,6 +75,7 @@ where a malicious approver swaps the params between the "request" and the
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import uuid
@@ -2515,8 +2516,7 @@ async def create_pending_request(
             isinstance(parent_op_id, str) and classify_op(parent_op_id) in SECRET_REQUEST_OP_CLASSES
         )
         or (params is not None and hidden_stored_param(op_id, params) is not None)
-        or holds_secret_named_value(params)
-        or (resume_parent is not None and holds_secret_named_value(resume_parent.get("params")))
+        or await params_hold_secret_named_value(params, resume_parent)
     ):
         handoff_payload = {"params": params, "resume_parent": resume_parent}
         stored_params = None
@@ -3143,6 +3143,22 @@ async def withdraw_request(
     )
     request._audit_id = withdraw_audit_id  # type: ignore[attr-defined]
     return request
+
+
+async def params_hold_secret_named_value(params: Any, resume_parent: dict[str, Any] | None) -> bool:
+    """True when *params* or the parent's params hold a value under a secret name.
+
+    :func:`holds_secret_named_value` for both, in a worker thread, as the
+    answer path runs the text step: a large text param must not hold up
+    other requests.
+    """
+
+    def _check() -> bool:
+        return holds_secret_named_value(params) or (
+            resume_parent is not None and holds_secret_named_value(resume_parent.get("params"))
+        )
+
+    return await asyncio.to_thread(_check)
 
 
 def holds_secret_named_value(params: Any) -> bool:

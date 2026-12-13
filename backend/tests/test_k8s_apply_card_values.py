@@ -16,7 +16,8 @@ stand-in Kubernetes API server of ``test_k8s_apply_card_through_dispatch``.
 * The ``binaryData`` of a Secret inside another object is hidden on the card.
 * A ServiceAccount that names a Secret is kept like a call with a secret:
   with the key of the encrypted handoff it waits and the row holds no
-  manifest; without the key it is refused with the reason of the store.
+  manifest; without the key it is refused with the text of ``k8s.apply``
+  that names what to set in the Helm chart.
 * A manifest that is not valid YAML is refused before the wait, with the
   place the YAML reader stopped at and no text of the manifest.
 """
@@ -30,10 +31,10 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select
 
+from meho_backplane.connectors.kubernetes.op_classes import HANDOFF_KEY_REFUSAL
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.operations import _preview, dispatch
-from meho_backplane.operations.dispatcher import HANDOFF_KEY_MISSING_REASON
 from meho_backplane.redaction.path_glob import path_matches
 from meho_backplane.settings import get_settings
 from tests.test_k8s_apply_card_through_dispatch import (
@@ -219,7 +220,7 @@ def test_a_service_account_that_names_a_secret_is_refused_without_the_handoff_ke
     result, stored = asyncio.run(_do())
 
     assert result.status == "denied", result
-    assert result.extras["reason"] == HANDOFF_KEY_MISSING_REASON
+    assert result.extras["reason"] == HANDOFF_KEY_REFUSAL
     assert stored == 0
     # Only the card's read and dry run reached the cluster: the stand-in
     # server refuses an apply that is not a dry run.

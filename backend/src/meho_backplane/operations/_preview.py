@@ -76,6 +76,7 @@ writes are the separate follow-up #1452).
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
@@ -96,7 +97,7 @@ from meho_backplane.broadcast.events import (
 from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
 from meho_backplane.operations.op_class_of import descriptor_op_class
 from meho_backplane.redaction import apply_connector_boundary_redaction, get_default_policy, redact
-from meho_backplane.redaction.secret_text import hide_secret_text_leaves
+from meho_backplane.redaction.secret_text import hide_secret_text, hide_secret_text_leaves
 from meho_backplane.settings import parse_bool_env
 
 if TYPE_CHECKING:
@@ -253,9 +254,15 @@ def preview_failure_reason(exc: Exception) -> str:
 
 
 def _redact_preview_message(message: str) -> str:
-    """Tier-1-redact one builder fault message; withhold it on any failure."""
+    """Hide the secrets of one builder fault message; withhold it on any failure.
+
+    The text step of the answers runs first, then the packaged engine.
+    """
     try:
-        redacted = redact(message, get_default_policy()).redacted
+        # The text step first: a connector can echo a manifest or a config
+        # file in its error, and the engine can erase a field name that the
+        # text step needs to hide the whole value.
+        redacted = redact(hide_secret_text(message), get_default_policy()).redacted
     except Exception:  # fail-closed: this path must never leak and never raise
         return _PREVIEW_ERROR_WITHHELD
     if not isinstance(redacted, str):  # pragma: no cover -- str in, str out
@@ -1034,7 +1041,9 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
         # No bespoke builder, not credential-class: fall back to the generic
         # params-echo default so every approval-gated op gets param-level
         # legibility for free.
-        return _generic_params_echo(ctx, op_class=op_class)
+        # In a worker thread, as the answer path: the text step of a large
+        # text param must not hold up other requests.
+        return await asyncio.to_thread(_generic_params_echo, ctx, op_class=op_class)
 
     try:
         preview = await builder(ctx)
@@ -1046,8 +1055,12 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
         # safety-relevant action. Never let a dry-run fault block it.
         marker = _preview_unavailable_marker(ctx, exc, op_id=op_id, op_class=op_class)
         if not ctx.agent_preview:
-            marker.update(_preview_failure_keys(ctx, exc, op_id=op_id, marker=marker))
-        return marker
+            failure_keys = await asyncio.to_thread(
+                _preview_failure_keys, ctx, exc, op_id=op_id, marker=marker
+            )
+            marker.update(failure_keys)
+        # The keys a failed preview still shows can echo a text param.
+        return await asyncio.to_thread(hide_secret_text_leaves, marker)
 
     if preview is None:
         return None
@@ -1056,7 +1069,7 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
     # hides a secret-named field inside a text it copied.
     return {
         "op_class": op_class,
-        "preview": hide_secret_text_leaves(preview),
+        "preview": await asyncio.to_thread(hide_secret_text_leaves, preview),
     }
 
 
@@ -1349,7 +1362,10 @@ async def _k8s_apply_preview(ctx: PreviewContext) -> dict[str, Any] | None:
     finally:
         apply_summaries_var.reset(token)
     shown = plain_copy(result)
-    return {**shown, **_k8s_apply_manifest_echo(ctx, shown, summaries)}
+    # In a worker thread, as the answer path: the hiding of a large
+    # manifest must not hold up other requests.
+    echo = await asyncio.to_thread(_k8s_apply_manifest_echo, ctx, shown, summaries)
+    return {**shown, **echo}
 
 
 def _name_objects_as_on_card(ctx: PreviewContext, exc: Exception) -> None:
