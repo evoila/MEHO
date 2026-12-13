@@ -4591,6 +4591,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.0</strong></td>
+<td>The approve of a request whose login that asked is blocked (by its id, or an agent by its agent name) is refused, and nothing is stored: <code>POST /api/v1/approvals/{id}/approve</code> and <code>/decide</code> answer <code>409 principal_blocked</code>, the web console shows a banner, and the request waits. A block that comes after the approve ends that approval: its run, a run by the one who asked and a re-run (<code>asker_blocked</code>) run nothing, also after the block is lifted.</td>
+<td>None. To let a blocked login's request run, lift the block, then approve the request.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
 <td><code>meho policy explain</code> now asks the same approve rule as the approve itself. So the part "may I approve my own request?" of explain can now say yes where it said no, for example for an Operator's own <code>dangerous</code> request. Explain keeps the two parts callers read: the answer and the approvers.</td>
 <td>No action. A script that read explain's old approval answer reads the new one.</td>
 </tr>
