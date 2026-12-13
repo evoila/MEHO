@@ -5071,6 +5071,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.0</strong></td>
+<td>A run approval covers a call only while the person who approved it may still approve that call.</td>
+<td>Nothing to do. Such a call waits for a person's approval. To list it in a new run approval, the run first ends its live one (<code>POST /api/v1/service-principals/run-approvals/{id}/end</code>); while it is live, a new request for the same run gets 409.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
 <td>A person approves a run approval only inside its deadline (<code>expires_at</code>). An approve that arrives after the deadline answers 409 and stores nothing: the request is not approved, no successful approve is recorded, and the run gets no cover from it. This also holds for an approve that waited for the lock of its sign-in or of the row past the deadline.</td>
 <td>Approve a run approval before its deadline. When the deadline passed, the run asks again with a new request.</td>
 </tr>
