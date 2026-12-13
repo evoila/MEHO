@@ -154,10 +154,12 @@ async def consult_and_record_run_approval(
     Called by the policy gate for a service principal whose call would wait
     for approval and that no standing grant covers. The run reference is
     the request's ``Meho-Work-Ref``; a call without one is never covered.
-    An operation with a delete sign, one that connects to an address the
-    caller gives, one that runs a command as root on the host, one a
-    connector marks for per-call approval, or one that reads, writes or
-    makes a credential, is never covered.
+    An operation that declares all nine facts is covered by its level; only
+    the mark "a person approves each call" keeps a run approval from it. An
+    operation that leaves out a fact is never covered when it has a delete
+    sign, connects to an address the caller gives, runs a command as root on
+    the host, has a connector's per-call mark, or reads, writes or makes a
+    credential (:func:`_never_covered`).
 
     On a hit with ``record=True`` it writes one ``approval.decision`` audit
     row (same shape as a standing grant use) in its own committed

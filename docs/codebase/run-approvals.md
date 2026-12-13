@@ -95,11 +95,13 @@ The status of that row stays `expired`.
 The policy gate decides with `decide_call` (`operations/decide_call.py`).
 It asks for a standing grant, then a run approval, only for a waiting call
 of a service login below `destructive` (`_caller_answer`, `_coverable`,
-`_cover`). Three kinds of call wait for a person on every call, and no
+`_cover`). Five kinds of call wait for a person on every call, and no
 run approval covers them:
 
-- a Keycloak write in MEHO's own login realm: the operation's check of the
-  call's input says no (`grant_cover_refusal` in
+- a Keycloak write in a protected realm (MEHO's own login realm,
+  Keycloak's `master` realm, or the target's admin realm; a write that sets
+  only harmless keys such as a display name is not held): the operation's
+  check of the call's input says no (`grant_cover_refusal` in
   `operations/grant_cover_check.py`, registered in
   `connectors/keycloak/ops_write_login_realm_rule.py`), so `_cover` looks
   up no grant and no run approval;
@@ -111,7 +113,14 @@ run approval covers them:
 - an operation that its connector marked "a person approves each call"
   (`declare_per_call_approval`): `call_level` makes every call of it
   always wait in the same way, and `_never_covered` in
-  `operations/run_approval_gate.py` refuses it too.
+  `operations/run_approval_gate.py` refuses it too;
+- an operation named under `approvals.operations` of the policy file: its
+  answer is `model:operation_waits` (`decide` in `policy/model.py`), which
+  `_coverable` does not let a cover clear;
+- a call for which a stored part of the policy file cannot be read: every
+  call waits, also a `safe` read. Its answer is
+  `model:policy_not_readable_waits` (`decide` in `policy/model.py`), which
+  `_coverable` does not let a cover clear either.
 
 For an operation that leaves out one of the nine facts, `_cover` looks up
 nothing when a fixed rule holds for it (`policy/fixed_rules.fixed_rule_for`,
@@ -414,7 +423,7 @@ See [The people behind a request](approvals.md#the-people-behind-a-request).
 
 | Verb | Path | Who |
 |---|---|---|
-| `POST` | `/api/v1/service-principals/run-approvals` | a service principal; others get 403 `service_principal_required`. 422 for a delete entry, an entry that runs a command as root on the host, a target kind the tenant does not allow, a bad expiry; 409 when the run already has a live request. 422 also for an entry that reads, writes or makes a credential |
+| `POST` | `/api/v1/service-principals/run-approvals` | a service principal; others get 403 `service_principal_required`. 422 for a delete entry, an entry that runs a command as root on the host, a target kind the tenant does not allow, a bad expiry; 409 when the run already has a live request. 422 also for an entry that no run approval can cover: for an operation that declares all nine facts, one whose level in force is `destructive` or whose every call waits (for example a credential write or a credential that it makes); for an operation that leaves out one of the nine facts, one that reads, writes or makes a credential. A `dangerous` operation that declares its facts and reads a credential can be listed |
 | `GET` | `/api/v1/service-principals/run-approvals` | approvals access (`operator` role or `approver`); filters `principal_sub`, `status` |
 | `GET` | `.../{id}` | approvals access; 404 across tenants |
 | `POST` | `.../{id}/approve` | a person with approvals access and a token of the approval client, like approving one request: a machine token gets 403 `human_principal_required`, a stored login token gets 401 `approval_sign_in_required` with the RFC 9470 challenge. Nothing else about the sign-in is asked. The approve takes the lock of its sign-in and commits the audit row of the request (`run_approval.approve`, with the sign-in in `approval_auth`) together with the approve, so the removal of the person's own block sees it (`auth/sign_in_use.py`). Only one person approves a pending request: the approve is stored only while the request is still pending (`_approve_if_still_pending`), so of two approves at the same moment one gets 200 and the other 409, and the request names the one person who approved it. The decision is stored only inside the deadline: the approve locks the row first and reads the time of the write after the lock, and the same update asks that `expires_at` lies after that time. So an approve after the deadline (for example one that waited for the lock of its sign-in, or for the row while another write held it and rolled back) answers 409 and stores no approve. The route records the 409 as a refusal in the audit row of the request; no successful approve is recorded, and the sign-in is not counted as used. The whole answer, with `entries_that_wait`, is built before the commit: 200 means the approve is stored, and an error means it is not. 409 when not pending; 403 `role_floor_required` when an entry needs a higher role; 403 `approval_group_required` when the one approve rule does not let the person's role approve an entry at its level in force, the same rule as approving one request; 422 when MEHO cannot find an entry's operation in the tenant, because its risk level is not known |
