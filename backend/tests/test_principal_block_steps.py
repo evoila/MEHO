@@ -556,8 +556,8 @@ def _break_list_after_the_asker_check(monkeypatch: pytest.MonkeyPatch) -> None:
     """The run claim comes after the check of the person who asked; the list breaks there."""
     claim = approval_queue.claim_resume
 
-    async def _claim_then_break(request_id: UUID) -> bool:
-        claimed = await claim(request_id)
+    async def _claim_then_break(request_id: UUID, **kwargs: Any) -> bool:
+        claimed = await claim(request_id, **kwargs)
         await _unreadable(monkeypatch)(h.operator())
         return claimed
 

@@ -532,10 +532,12 @@ async def _resume_approved_or_already_resumed(
     from meho_backplane.operations.approval_handoff import consume as consume_handoff
     from meho_backplane.operations.approval_handoff import discard as discard_handoff
     from meho_backplane.operations.approval_queue import (
+        ApprovalNotFoundError,
         RunTargets,
         claim_resume,
         get_request,
         persist_resume_result,
+        refusal_if_claim_lost_to_a_block,
         refuse_resume_if_asker_blocked,
         refuse_resume_if_call_host_differs,
         refuse_resume_if_parent_changed,
@@ -543,6 +545,7 @@ async def _resume_approved_or_already_resumed(
         refuse_resume_if_release_changed,
         refuse_resume_if_step_has_no_parent,
         refuse_resume_if_target_changed,
+        stop_signal_result,
     )
     from meho_backplane.operations.op_class_of import request_op_class
     from meho_backplane.operations.shutdown_drain import is_draining, shutting_down_result
@@ -552,7 +555,16 @@ async def _resume_approved_or_already_resumed(
     # run later.
     op_id = str(call_arguments.get("op_id") or awaiting_envelope.get("op_id") or "")
     if is_draining():
-        return shutting_down_result(op_id).model_dump(mode="json")
+        # The same answer as the run after an approve: a block of the asker,
+        # read from the database, ends the request; else the claim stays free.
+        try:
+            async with get_sessionmaker()() as session:
+                stopping = await get_request(
+                    session, tenant_id=operator.tenant_id, request_id=approval_request_id
+                )
+        except ApprovalNotFoundError:
+            return shutting_down_result(op_id).model_dump(mode="json")
+        return (await stop_signal_result(operator, stopping)).model_dump(mode="json")
 
     # Load the parked row (tenant-isolated). Its pre-generated
     # ``approval.request`` audit id is bound below so the resumed dispatch
@@ -638,9 +650,13 @@ async def _resume_approved_or_already_resumed(
     # above. The claim and the custody row come next, so this is the last
     # point at which both are still untouched.
     if is_draining():
-        return shutting_down_result(op_id).model_dump(mode="json")
+        return (await stop_signal_result(operator, request)).model_dump(mode="json")
 
-    if not await claim_resume(approval_request_id):
+    # The claim asks in the same statement that the login that asked is not blocked.
+    if not await claim_resume(approval_request_id, asker=request):
+        blocked = await refusal_if_claim_lost_to_a_block(operator, request)
+        if blocked is not None:
+            return blocked.model_dump(mode="json")
         return await _lost_claim_envelope(
             operator=operator,
             original_envelope=awaiting_envelope,
