@@ -95,7 +95,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from typing import Any, Final, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
 import structlog
 
@@ -124,6 +124,9 @@ from meho_backplane.policy.model import (
 )
 from meho_backplane.policy.stamp import RuleStamp, keep_rule
 from meho_backplane.targets.high_risk import is_high_risk
+
+if TYPE_CHECKING:
+    from meho_backplane.operations.approval_queue import ApprovePolicy
 
 __all__ = [
     "REALM_NOT_KNOWN",
@@ -282,6 +285,8 @@ class _Inputs:
     cells: PolicyCells
     limits: AgentLimits
     op_rule: Any
+    #: The policy files of this decision, as the approve rule reads them.
+    approve_policy: ApprovePolicy
     #: An agent, a service login or a hosted run whose role is below the operation's role.
     below_role: bool = False
 
@@ -462,8 +467,12 @@ async def _input_needs_person(facts: CallFacts) -> bool:
     return refusal is not None
 
 
-async def _cover(facts: CallFacts) -> tuple[Cover, str] | None:
-    """A live standing grant or run approval that covers a waiting service call."""
+async def _cover(facts: CallFacts, inputs: _Inputs) -> tuple[Cover, str] | None:
+    """A live standing grant or run approval that covers a waiting service call.
+
+    A run approval's cover asks the approve rule at the level in force and
+    with the policy files of this decision (*inputs*).
+    """
     from meho_backplane.operations._validate import _grant_or_run_approval
     from meho_backplane.operations.grant_cover_check import grant_cover_refusal
 
@@ -486,11 +495,15 @@ async def _cover(facts: CallFacts) -> tuple[Cover, str] | None:
         preview_hash=facts.preview_hash,
         params=facts.params,
         decide_only=facts.decide_only,
+        level=inputs.level.level,
+        policy=inputs.approve_policy,
     )
     return cleared
 
 
-async def _cover_in_an_ordinary_realm(facts: CallFacts) -> tuple[Cover, str] | None:
+async def _cover_in_an_ordinary_realm(
+    facts: CallFacts, inputs: _Inputs
+) -> tuple[Cover, str] | None:
     """With no params: the grant or run approval that would cover the call in an ordinary realm.
 
     A call with no params does not name the realm it writes, so the input check
@@ -520,6 +533,8 @@ async def _cover_in_an_ordinary_realm(facts: CallFacts) -> tuple[Cover, str] | N
         preview_hash=facts.preview_hash,
         params=None,
         decide_only=True,
+        level=inputs.level.level,
+        policy=inputs.approve_policy,
     )
 
 
@@ -544,12 +559,12 @@ async def _caller_answer(
         and not inputs.below_role
         and _coverable(answer)
     ):
-        found = await _cover(facts)
+        found = await _cover(facts, inputs)
         if found is not None:
             covered = _ask(inputs, column, found[0])
             if covered.answer == "run":
                 return covered, found[1]
-        realm_cover = await _cover_in_an_ordinary_realm(facts)
+        realm_cover = await _cover_in_an_ordinary_realm(facts, inputs)
         if realm_cover is not None and _ask(inputs, column, realm_cover[0]).answer == "run":
             # A cover lets the call run in an ordinary realm only: it waits, and says both cases.
             return ModelAnswer("wait", REALM_RULE), None
@@ -586,6 +601,7 @@ async def _wait(
     facts: CallFacts, answer: ModelAnswer, inputs: _Inputs, *, realm: bool
 ) -> CallDecision:
     from meho_backplane.operations._validate import CREDENTIAL_WAIT_NOTE, _null_target_park_hint
+    from meho_backplane.operations.run_approval_gate import approver_wait_note
 
     level = inputs.level
     # With no params only a call that the policy or a cover lets run waits by the realm rule.
@@ -612,6 +628,16 @@ async def _wait(
         )
         if hint is not None:
             reason = f"{reason}; {hint}"
+        note = await approver_wait_note(
+            operator=facts.operator,
+            descriptor=facts.descriptor,
+            target=facts.target,
+            connector_id=facts.connector_id,
+            level=level.level,
+            policy=inputs.approve_policy,
+        )
+        if note is not None:
+            reason = f"{reason}; {note}"
     _stamp(answer.rule, "wait", level, text)
     return CallDecision(PermissionVerdict.NEEDS_APPROVAL, reason, answer.rule, level)
 
@@ -630,6 +656,8 @@ def machine_call(operator: Operator, actor_sub: str | None) -> bool:
 
 
 async def _inputs(facts: CallFacts, actor_sub: str | None) -> _Inputs:
+    from meho_backplane.operations.approval_queue import ApprovePolicy
+
     operator, descriptor = facts.operator, facts.descriptor
     machine = machine_call(operator, actor_sub)
     level = facts.level
@@ -647,6 +675,7 @@ async def _inputs(facts: CallFacts, actor_sub: str | None) -> _Inputs:
         cells=PolicyCells.default() if is_open_row(descriptor) or below_role else cells,
         limits=limits,
         op_rule=operation_rule_for(descriptor.op_id, documents.install, documents.tenant),
+        approve_policy=ApprovePolicy(documents.install, documents.tenant),
         below_role=below_role,
     )
 

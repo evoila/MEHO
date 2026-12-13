@@ -136,15 +136,19 @@ covers the call, it calls `consult_and_record_run_approval`:
 - An entry must match the connector id and op id exactly, and the target
   as in the table above. An exact target wins over a target kind.
 - A matching row covers the call only while the person who approved it
-  may approve this call. The gate asks the one approve rule again
-  (`approved_run_rights.approve_rule_now`, the same rule as for one
-  approved call): with the row's `approver_role` and `approver_relation`,
-  the call's level in force (`call_level`) and the stricter entries of the
-  policy stored at the time of the call. So a level raised after the
-  approve, or a stricter `approvals` entry stored after it, can end the
-  cover of that call. The call then waits for a person. The row and its
-  other entries stay as they are, and the gate looks at the other live
-  rows. It logs `run_approval_approver_may_not_approve`.
+  may approve this call. The gate asks the one approve rule
+  (`approved_run_rights.approve_rule_answer`, the same rule as for one
+  approved call) with the row's `approver_role` and `approver_relation`,
+  the level in force that `decide_call` decided with, and the policy files
+  it decided with: the stored ones, or the file given to
+  `POST /api/v1/policy/explain`. It reads neither of them a second time.
+  So a level raised after the approve (also by an override), or a stricter
+  `approvals` entry stored after it, can end the cover of that call. The
+  call then waits for a person, and its wait reason names the run approval
+  and says that the person who approved it may not approve the call at
+  this level (`approver_wait_note`). The row and its other entries stay as
+  they are, and the gate looks at the other live rows. It logs
+  `run_approval_approver_may_not_approve`.
 - On a match it writes one `approval.decision` audit row (the same shape
   as a standing-grant use: `decision=auto-approved`,
   `reviewed_by=run_approval:<id>`, plus `run_approval_id`,
@@ -165,9 +169,10 @@ and each write step must be on the list.
 Since release 0.50 this holds only for an open row: a typed or
 multi-step operation that leaves out one of the nine facts (every
 connector package operation today). For every other operation a run
-approval covers a waiting call by level only, up to `dangerous`, never
-`destructive`; only the mark "a person approves each call" and a call
-that always waits keep it from covering
+approval covers a waiting call by its level, up to `dangerous`, never
+`destructive`, and only while the person who approved it may approve the
+call at that level. Besides that, only the mark "a person approves each
+call" and a call that always waits keep it from covering
 ([policy.md](policy.md), "The decision of a call").
 
 The automation design decided that a call that runs a command as root on a
@@ -247,9 +252,10 @@ Details: [approvals.md](approvals.md#steps-of-an-approved-multi-step-operation).
 Since release 0.50 this holds only for an open row: a typed or
 multi-step operation that leaves out one of the nine facts (every
 connector package operation today). For every other operation a run
-approval covers a waiting call by level only, up to `dangerous`, never
-`destructive`; only the mark "a person approves each call" and a call
-that always waits keep it from covering
+approval covers a waiting call by its level, up to `dangerous`, never
+`destructive`, and only while the person who approved it may approve the
+call at that level. Besides that, only the mark "a person approves each
+call" and a call that always waits keep it from covering
 ([policy.md](policy.md), "The decision of a call").
 
 A connector marks an operation with `declare_per_call_approval(op_ids)`
@@ -298,9 +304,10 @@ Marked today:
 Since release 0.50 this holds only for an open row: a typed or
 multi-step operation that leaves out one of the nine facts (every
 connector package operation today). For every other operation a run
-approval covers a waiting call by level only, up to `dangerous`, never
-`destructive`; only the mark "a person approves each call" and a call
-that always waits keep it from covering
+approval covers a waiting call by its level, up to `dangerous`, never
+`destructive`, and only while the person who approved it may approve the
+call at that level. Besides that, only the mark "a person approves each
+call" and a call that always waits keep it from covering
 ([policy.md](policy.md), "The decision of a call").
 
 A call that reads, writes, makes or uses a credential always waits for a
@@ -447,4 +454,6 @@ read, from the registry; the notes of show and approve), `tests/test_credential_
 (every registered credential read, write and mint, from the registry;
 refusals at create time), `tests/test_api_v1_run_approvals.py`
 (REST rules), `tests/migrations/test_migration_0143_add_run_approval.py`,
+`tests/migrations/test_migration_0209_add_run_approval_approver_role.py`
+(the approver's role and relation),
 `cli/internal/cmd/approvals/runs_test.go`.

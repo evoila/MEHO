@@ -25,9 +25,11 @@ ungated for a service principal (e.g. `POST:/vcenter/vm/{vm}/hardware/disk`).
 **Since release 0.50.** The policy model decides every call
 (`decide_call`, see [policy.md](policy.md), "The decision of a call").
 For an operation that declares all nine facts, a live standing grant or
-run approval covers a waiting call of a service login by level only: up
+run approval covers a waiting call of a service login by its level: up
 to `dangerous`, never `destructive`, also for a credential call or an
-address from the caller. No cover helps a Keycloak write in MEHO's
+address from the caller. A run approval covers it only while the person
+who approved it may approve the call at that level
+([run-approvals.md](run-approvals.md)). No cover helps a Keycloak write in MEHO's
 own login realm (`grant_cover_check.py`), a call that always waits by a
 rule for the call itself ("wait when set", a credential call by its input
 or its connector's mark), or an operation marked "a person approves each

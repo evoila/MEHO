@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from sqlalchemy import select
@@ -30,7 +30,10 @@ from meho_backplane.operations.run_approvals import as_utc, target_kinds_enabled
 from meho_backplane.operations.service_grants import never_covered_reason
 from meho_backplane.policy.fixed_rules import root_shell_rule
 
-__all__ = ["consult_and_record_run_approval"]
+if TYPE_CHECKING:
+    from meho_backplane.operations.approval_queue import ApprovePolicy
+
+__all__ = ["approver_wait_note", "consult_and_record_run_approval"]
 
 _log = structlog.get_logger(__name__)
 
@@ -72,7 +75,7 @@ def _target_fields(target: Any) -> tuple[uuid.UUID | None, str | None]:
     )
 
 
-def _never_covered(descriptor: EndpointDescriptor) -> bool:
+def _never_covered(descriptor: EndpointDescriptor, *, log: bool = True) -> bool:
     """True when no run approval covers *descriptor*.
 
     An operation that declares all nine facts is covered by level only: the
@@ -88,63 +91,48 @@ def _never_covered(descriptor: EndpointDescriptor) -> bool:
     if not leaves_out_a_fact(descriptor):
         return needs_per_call_approval(descriptor.op_id, descriptor.product, descriptor.impl_id)
     never = never_covered_reason(descriptor)
-    if never is not None and never[0] == "credential":
+    if log and never is not None and never[0] == "credential":
         _log.info("run_approval_refused_credential", op_id=descriptor.op_id, reason=never[1])
     if never is not None:
         return True
     rule = root_shell_rule(descriptor.op_id)
-    if rule is not None:
+    if log and rule is not None:
         _log.info("run_approval_refused_fixed_rule", op_id=descriptor.op_id, fixed_rule=rule)
     return rule is not None
 
 
-async def _approver_may_approve(row: RunApproval, level: str, op_id: str) -> bool:
-    """True when the person who approved *row* may approve a call of *op_id* at *level* now.
+def _approver_may_approve(row: RunApproval, level: str, op_id: str, policy: ApprovePolicy) -> bool:
+    """True when the person who approved *row* may approve a call of *op_id* at *level*.
 
-    The one approve rule, with the role and the relation the approve stored
-    on the row and the policy stored now
-    (:func:`~meho_backplane.operations.approved_run_rights.approve_rule_now`).
-    A row with no stored role covers no call.
+    The one approve rule
+    (:func:`~meho_backplane.operations.approved_run_rights.approve_rule_answer`),
+    with the role and the relation the approve stored on the row. *level* is
+    the level in force the policy gate decided with, and *policy* the policy
+    files it decided with. A row with no stored role covers no call.
     """
-    from meho_backplane.operations.approved_run_rights import approve_rule_now
+    from meho_backplane.operations.approved_run_rights import approve_rule_answer
 
-    answer = await approve_rule_now(
-        row.tenant_id, row.approver_role, row.approver_relation, level, op_id
-    )
-    if answer is not None and answer[0]:
-        return True
-    _log.info(
-        "run_approval_approver_may_not_approve",
-        run_approval_id=str(row.id),
-        op_id=op_id,
-        level_in_force=level,
-        rule=None if answer is None else answer[1],
-    )
-    return False
+    answer = approve_rule_answer(row.approver_role, row.approver_relation, level, op_id, policy)
+    return answer is not None and answer[0]
 
 
-async def _find_covering(
+async def _matching_rows(
     operator: Operator,
     *,
     work_ref: str,
     connector_id: str,
-    descriptor: EndpointDescriptor,
+    op_id: str,
     target: Any,
-) -> tuple[RunApproval, str] | None:
-    """The live run approval that covers this call, and how its list matched it.
+) -> list[tuple[RunApproval, str]]:
+    """The live run approvals of this run whose list names the call, and how each list matched.
 
-    A run approval covers the call only while the person who approved it
-    may approve the call at its level in force now, under the policy stored
-    now (:func:`_approver_may_approve`). The other rows are still looked at.
+    The newest approve first. One database session reads the rows and the
+    tenant setting for target kinds.
     """
-    from meho_backplane.operations.call_level import call_level
-
-    op_id = descriptor.op_id
     target_id, target_product = _target_fields(target)
-    level: str | None = None
     now = datetime.now(UTC)
-    sessionmaker = get_sessionmaker()
-    async with sessionmaker() as session:
+    found: list[tuple[RunApproval, str]] = []
+    async with get_sessionmaker()() as session:
         rows = (
             await session.scalars(
                 select(RunApproval)
@@ -171,13 +159,79 @@ async def _find_covering(
             )
             if matched_by == "kind" and not await target_kinds_enabled(session, operator.tenant_id):
                 matched_by = None
-            if matched_by is None:
-                continue
-            if level is None:
-                level = (await call_level(operator.tenant_id, descriptor, target)).level
-            if await _approver_may_approve(row, level, op_id):
-                return row, matched_by
+            if matched_by is not None:
+                found.append((row, matched_by))
+    return found
+
+
+async def _find_covering(
+    operator: Operator,
+    *,
+    work_ref: str,
+    connector_id: str,
+    op_id: str,
+    target: Any,
+    level: str,
+    policy: ApprovePolicy,
+) -> tuple[RunApproval, str] | None:
+    """The live run approval that covers this call, and how its list matched it.
+
+    A run approval covers the call only while the person who approved it
+    may approve the call: at *level*, the level in force the policy gate
+    decided with, under *policy*, the policy files it decided with
+    (:func:`_approver_may_approve`). The other rows are still looked at.
+    """
+    for row, matched_by in await _matching_rows(
+        operator, work_ref=work_ref, connector_id=connector_id, op_id=op_id, target=target
+    ):
+        if _approver_may_approve(row, level, op_id, policy):
+            return row, matched_by
+        _log.info(
+            "run_approval_approver_may_not_approve",
+            run_approval_id=str(row.id),
+            op_id=op_id,
+            level_in_force=level,
+        )
     return None
+
+
+async def approver_wait_note(
+    *,
+    operator: Operator,
+    descriptor: EndpointDescriptor,
+    target: Any,
+    connector_id: str,
+    level: str,
+    policy: ApprovePolicy,
+) -> str | None:
+    """Why a run approval that lists this waiting call does not cover it; ``None`` otherwise.
+
+    The text names the run approval and says that the person who approved
+    it may not approve the call at *level* under *policy*. ``None`` when the
+    call has no run reference, when no run approval covers such an
+    operation, when no live run approval of the run lists the call, or when
+    the person who approved one of them may approve it.
+    """
+    from meho_backplane.operations._audit import work_ref_var
+
+    work_ref = work_ref_var.get()
+    if not work_ref or _never_covered(descriptor, log=False):
+        return None
+    rows = await _matching_rows(
+        operator,
+        work_ref=work_ref,
+        connector_id=connector_id,
+        op_id=descriptor.op_id,
+        target=target,
+    )
+    if not rows or any(
+        _approver_may_approve(row, level, descriptor.op_id, policy) for row, _ in rows
+    ):
+        return None
+    return (
+        f"run approval {rows[0][0].id} lists this call, but the person who approved it "
+        f"may not approve it at the level {level}"
+    )
 
 
 async def consult_and_record_run_approval(
@@ -186,6 +240,8 @@ async def consult_and_record_run_approval(
     descriptor: EndpointDescriptor,
     target: Any,
     connector_id: str,
+    level: str,
+    policy: ApprovePolicy,
     record: bool = True,
 ) -> uuid.UUID | None:
     """Return the id of the live run approval that covers this call, or ``None``.
@@ -213,8 +269,10 @@ async def consult_and_record_run_approval(
         operator,
         work_ref=work_ref,
         connector_id=connector_id,
-        descriptor=descriptor,
+        op_id=descriptor.op_id,
         target=target,
+        level=level,
+        policy=policy,
     )
     if found is None:
         return None

@@ -37,6 +37,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     AuditLog,
     EndpointDescriptor,
+    OperationPolicyOverride,
     PermissionVerdict,
     RunApproval,
     Target,
@@ -45,6 +46,7 @@ from meho_backplane.db.models import (
 )
 from meho_backplane.operations import (
     approval_queue,
+    decide_call,
     dispatch,
     register_typed_operation,
     reset_dispatcher_caches,
@@ -567,6 +569,8 @@ async def test_destructive_call_waits_even_when_it_is_on_the_list(run_ref: str) 
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await s.commit()
@@ -705,6 +709,8 @@ async def test_safe_root_command_waits_even_when_it_is_on_the_list(
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await s.commit()
@@ -1253,7 +1259,7 @@ async def test_the_approve_stores_the_role_and_relation_the_rule_read(run_ref: s
 
 @pytest.mark.asyncio
 async def test_a_level_raised_after_an_operators_approve_ends_the_cover(run_ref: str) -> None:
-    """Only an Admin approves ``dangerous``: the Operator's list no longer covers the call."""
+    """Only an Admin approves ``dangerous``: the Operator's list does not cover the raised call."""
     await _store_policy(_DANGEROUS_ADMIN)
     target = await _target("vc-a")
     approval_id = await _approved(
@@ -1343,4 +1349,83 @@ async def test_dispatch_of_a_call_raised_after_an_operators_approve_waits(run_re
     )
 
     assert result.status == "awaiting_approval", result
+    assert await _use_rows(approval_id) == []
+
+
+async def _override_level(op_id: str, level: str) -> None:
+    """A tenant override that sets the level of *op_id*."""
+    async with get_sessionmaker()() as s:
+        s.add(
+            OperationPolicyOverride(
+                tenant_id=_TENANT_A,
+                product="vmware",
+                version="9.0",
+                impl_id="vmware-rest",
+                op_id=op_id,
+                safety_level=level,
+                set_by_sub="admin-a",
+            )
+        )
+        await s.commit()
+
+
+#: A tenant policy in which only a Platform Admin approves a ``dangerous`` call.
+_DANGEROUS_PLATFORM_ADMIN = "policy: v1\napprovals:\n  levels:\n    dangerous: Platform Admin\n"
+
+
+@pytest.mark.asyncio
+async def test_an_override_that_raises_the_level_after_the_approve_ends_the_cover(
+    run_ref: str,
+) -> None:
+    """An override raises a listed ``caution`` operation to ``dangerous``: the call waits."""
+    await _store_policy(_DANGEROUS_ADMIN)
+    target = await _target("vc-a")
+    approval_id = await _approved(
+        RunApprovalEntry(connector_id=_CONNECTOR, op_id=_WRITE_OP, target_id=target.id)
+    )
+    assert (await _verdict(target))[0] is PermissionVerdict.AUTO_EXECUTE
+    await _override_level(_WRITE_OP, "dangerous")
+
+    verdict, reason = await _verdict(target)
+
+    assert verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert reason is not None and "level in force: dangerous" in reason
+    assert (
+        f"run approval {approval_id} lists this call, but the person who approved it "
+        "may not approve it at the level dangerous"
+    ) in reason
+    assert len(await _use_rows(approval_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_cover_asks_the_approve_rule_at_the_level_the_gate_decided_with(
+    run_ref: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The level rises to ``destructive`` while the gate decides at ``dangerous``.
+
+    Only a Platform Admin approves ``dangerous``; an Admin approved the list.
+    The gate decides with ``dangerous``, so the approve rule answers for
+    ``dangerous`` too, and the call waits.
+    """
+    target = await _target("vc-a")
+    approval_id = await _approved(
+        RunApprovalEntry(connector_id=_CONNECTOR, op_id=_DANGEROUS_OP, target_id=target.id),
+        approver=_admin(),
+    )
+    await _store_policy(_DANGEROUS_PLATFORM_ADMIN)
+    level_of_the_call = decide_call.call_level
+
+    async def raised_right_after_the_read(*args: Any, **kwargs: Any) -> Any:
+        # The real level of the call; then an override that raises it lands at once.
+        answer = await level_of_the_call(*args, **kwargs)
+        await _override_level(_DANGEROUS_OP, "destructive")
+        return answer
+
+    monkeypatch.setattr(decide_call, "call_level", raised_right_after_the_read)
+    dangerous = _descriptor(_DANGEROUS_OP, safety_level="dangerous")
+
+    verdict, reason = await _verdict(target, descriptor=dangerous)
+
+    assert verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert reason is not None and "level in force: dangerous" in reason
     assert await _use_rows(approval_id) == []

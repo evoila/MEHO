@@ -138,11 +138,17 @@ def client(key: Any) -> Iterator[TestClient]:
         yield TestClient(app)
 
 
-def _service(key: Any, *, tenant: uuid.UUID = _TENANT_A, sub: str = _SERVICE_SUB) -> dict[str, str]:
+def _service(
+    key: Any,
+    *,
+    tenant: uuid.UUID = _TENANT_A,
+    sub: str = _SERVICE_SUB,
+    role: TenantRole = TenantRole.OPERATOR,
+) -> dict[str, str]:
     token = mint_token(
         key,
         sub=sub,
-        tenant_role=TenantRole.OPERATOR.value,
+        tenant_role=role.value,
         tenant_id=str(tenant),
         principal_kind="service",
     )
@@ -775,7 +781,7 @@ def _call_stub(client: TestClient, key: Any, connector_id: str) -> dict[str, Any
 def test_a_call_raised_after_the_approve_runs_only_when_the_approver_may_approve_it(
     client: TestClient, key: Any, stub_call: str, approver_role: TenantRole, covered: bool
 ) -> None:
-    """Only an Admin approves ``dangerous``: an Operator's list stops covering the raised call."""
+    """Only an Admin approves ``dangerous``: an Operator's list does not cover the raised call."""
     from .test_run_approvals import _STUB_OP
 
     _store_dangerous_admin()
@@ -804,3 +810,39 @@ def test_a_call_raised_after_the_approve_runs_only_when_the_approver_may_approve
     else:
         assert answer["status"] == "awaiting_approval", answer
         assert answer["result"] is None, answer
+
+
+def test_policy_explain_with_a_file_asks_the_approve_rule_under_that_file(
+    client: TestClient, key: Any, stub_call: str
+) -> None:
+    """The file of the question decides who may approve, also for the cover of a run approval."""
+    from .test_run_approvals import _STUB_OP
+
+    _raise_the_stub_to_dangerous()
+    service = _service(key, role=TenantRole.TENANT_ADMIN)
+    asked = client.post(
+        _BASE,
+        headers=service,
+        json={
+            "work_ref": "run-0001",
+            "entries": [{"connector_id": stub_call, "op_id": _STUB_OP}],
+            "reason": "deploy",
+        },
+    )
+    assert asked.status_code == 201, asked.text
+    approved = client.post(
+        f"{_BASE}/{asked.json()['id']}/approve", headers=_person(key, role=TenantRole.OPERATOR)
+    )
+    assert approved.status_code == 200, approved.text
+    question = {"connector_id": stub_call, "op_id": _STUB_OP, "me": True}
+    headers = {**service, "Meho-Work-Ref": "run-0001"}
+
+    stored = client.post("/api/v1/policy/explain", headers=headers, json=question)
+    with_file = client.post(
+        "/api/v1/policy/explain", headers=headers, json={**question, "file": _DANGEROUS_ADMIN}
+    )
+
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["answer"] == "run", stored.json()
+    assert with_file.status_code == 200, with_file.text
+    assert with_file.json()["answer"] == "wait", with_file.json()
