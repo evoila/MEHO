@@ -4613,10 +4613,17 @@ every edit that ends approval, also removing an override that required
 it (`meho connector remove-override`, `DELETE
 /api/v1/connectors/{id}/operation-overrides/{op_id}`), and also when
 approval ends only for a tenant's own copy of a built-in operation that
-an install-wide override reached: in the console
-the web session is the person; on
-REST it is the **fresh sign-in check**,
-`auth/fresh_sign_in.py:has_fresh_sign_in`:
+an install-wide override reached. Such an edit, and every edit that
+lowers the level in force in any scope it reaches, also needs the
+**fresh sign-in check** of the person who changes it
+(`operations/op_policy.py:_refuse_without_fresh_sign_in`, which calls
+`auth/fresh_sign_in.py:has_fresh_sign_in`). It holds on every door: the
+edit of one operation in the console (the session's login), and the run
+of an approved `policy.op_edit` or `policy.op_remove_override` (the login
+of the person who clicked). A REST or CLI edit waits for approval, and
+the check of that ask skips the sign-in (`check_only`). A refusal has the
+code `needs_fresh_sign_in`; the approved run keeps that sentence and does
+not answer "The policy changed". The check:
 
 * the caller is a human principal (`PrincipalKind.USER`); agents,
   service principals and runners always fail;
@@ -4629,15 +4636,17 @@ REST it is the **fresh sign-in check**,
   long-lived refreshed CLI token does not pass; a token without
   `auth_time` fails.
 
-A failed check answers `401` with `WWW-Authenticate: Bearer
+A failed check over REST answers `401` with `WWW-Authenticate: Bearer
 error="insufficient_user_authentication", max_age=<N>`
 (`fresh_sign_in_challenge`, RFC 9470 section 3). The CLI prints the
-message and says to run `meho login` again. The MCP edit tool never
-loosens, so this check has no MCP path. The same limit is asked in two
-more places: when a person removes a block on their own login
-(`check_fresh_approval_sign_in`, see `principal-block.md`), and when a
-person approves their own change of rights (`fresh_sign_in_missing`). An
-approve of any other request needs no fresh sign-in. Two edits of
+message and says to run `meho login` again. The console shows the "Sign
+in again" panel. The MCP edit tool never loosens, so this check has no
+MCP path. The same limit is asked in more places: when a person removes
+a block on their own login (`check_fresh_approval_sign_in`, see
+`principal-block.md`), and at the approve (`fresh_sign_in_missing`) of a
+person's own change of rights and of a policy edit whose card turns
+approval off or lowers the level. An approve of any other request needs
+no fresh sign-in. Two edits of
 the same operation cannot slip past the check together: edits and
 removals of one operation run one at a time, across all scopes, under
 a per-operation lock (see `spec-ingestion.md`, "Edits of one operation
@@ -5900,7 +5909,7 @@ no new gate, service call, route, or migration.
 | `GET` | `/ui/approvals` | Content-negotiated. A normal navigation (no `HX-Request`) → the **full-page console**: status tabs (Pending / Approved / Rejected / Expired / All, plus an "Outcome unknown" tab, #5026), a `work_ref` filter, an oldest/newest toggle (`order`, #3596), and the decision-history list. The bell's `hx-get` (`HX-Request: true`) → the pending **panel** modal fragment, oldest first with step numbers when a change ticket has two or more pending requests (#3596). (G10.8-T #1827) |
 | `GET` | `/ui/approvals/list` | Decision-history partial — the HTMX swap target for the status tabs / `work_ref` filter / oldest-newest toggle / "Load more" offset pager. Reuses `list_pending(status=…, work_ref=…, offset=…, order=…)`; `tab=all` passes `status=None`. `order` is `oldest`, `newest`, or empty (the default rule in "Chains of requests under one change ticket" below); any other value is a 422. Pages with a real offset, not the badge's 50-row glance cap. (G10.8-T #1827) |
 | `GET` | `/ui/approvals/{id}` | Request-detail modal. A pending row offers Approve/Deny; a **decided** row renders read-only with a decision banner ("Approved/Rejected by X at T"). An approved row also shows how its run ended; a failed run turns the banner red (#3543). The `proposed_effect` envelope renders **structurally** (#2447), not as raw JSON (below). |
-| `POST` | `/ui/approvals/{id}/approve` | Approve in-process + start the parked op in the background + the fail-open `approval.approved` add-on step event. Answers within about a second, however long the op runs (#5110, below). The session's own sign-in is enough. Only the approve of the person's own change of rights needs a fresh sign-in; then the modal re-renders with the sign-in link. |
+| `POST` | `/ui/approvals/{id}/approve` | Approve in-process + start the parked op in the background + the fail-open `approval.approved` add-on step event. Answers within about a second, however long the op runs (#5110, below). The session's own sign-in is enough. The approve of the person's own change of rights, and of an edit that turns approval off or lowers a risk level, needs a fresh sign-in, also from the robot login of test mode for such an edit; then the modal re-renders with the sign-in link. |
 | `GET` | `/ui/approvals/{id}/run` | The run part of the outcome card, as it is now (#5110). Asks again every 3 seconds while the run goes on. |
 | `GET` | `/ui/approvals/{id}/row` | One row of the history list, as it is now (#5110). Asks again every 3 seconds while the run goes on. |
 | `GET` | `/ui/runs/notices?run_id=` | The "the run has ended" notices for up to 20 runs this person started (#5110, below). |

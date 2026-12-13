@@ -6,8 +6,9 @@
 Some actions must come from a person who just signed in, not from a token
 that an agent or a script could hold. These are the dangerous settings:
 turning approval off or lowering a risk level for an operation (#4711),
-removing a block on the person's own login, and approving the person's own
-change of rights. An approve of any other request needs no fresh sign-in.
+removing a block on the person's own login, approving the person's own
+change of rights, and approving an edit that turns approval off or lowers
+a risk level. An approve of any other request needs no fresh sign-in.
 The proof is the token's ``auth_time`` claim (OIDC Core section 2): the
 time of the last sign-in. A token refresh keeps that time (RFC 9470
 section 6.1), so an old sign-in stays old however often the token is

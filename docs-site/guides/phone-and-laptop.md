@@ -225,8 +225,8 @@ your fingerprint or your PIN. You are signed in.
 
 1. Open the request on the approvals page and click **Approve**. Your
    session is enough.
-2. Only for your own change of rights: when your sign-in is older than 5
-   minutes, the request shows **Sign in to approve** instead of
+2. Only for your own change of rights, and for an edit that turns approval off or lowers a risk level: when your
+   sign-in is older than 5 minutes, the request shows **Sign in to approve** instead of
    **Approve**. Click it, then click **Sign in with Passkey** and confirm
    on the device. Then open the request again and click **Approve**.
 

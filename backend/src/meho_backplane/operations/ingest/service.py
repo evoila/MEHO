@@ -213,7 +213,6 @@ from meho_backplane.operations.tenant_operation_settings import (
     set_group_setting,
     set_operation_setting,
 )
-from meho_backplane.settings import get_settings
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
@@ -1270,7 +1269,6 @@ class ReviewService:
         is_enabled: bool | None = None,
         llm_instructions: dict[str, object] | None = None,
         reason: str | None = None,
-        person_present: bool = False,
         tighten_only: bool = False,
         policy_scope_tenant_id: UUID | _UnsetType | None = _UNSET,
         card_check: Callable[[PolicyEditResult, UUID | None, UUID | None], None] | None = None,
@@ -1345,7 +1343,6 @@ class ReviewService:
             is_enabled=is_enabled,
             llm_instructions=llm_instructions,
             reason=reason,
-            person_present=person_present,
             tighten_only=tighten_only,
             policy_scope_tenant_id=policy_scope_tenant_id,
             card_check=card_check,
@@ -1369,7 +1366,6 @@ class ReviewService:
         is_enabled: bool | None,
         llm_instructions: dict[str, object] | None,
         reason: str | None,
-        person_present: bool,
         tighten_only: bool,
         policy_scope_tenant_id: UUID | _UnsetType | None,
         card_check: Callable[[PolicyEditResult, UUID | None, UUID | None], None] | None,
@@ -1409,7 +1405,6 @@ class ReviewService:
                 safety_level=safety_level,
                 requires_approval=requires_approval,
                 reason=reason,
-                person_present=person_present,
                 tighten_only=tighten_only,
                 scope_tenant_id=policy_scope_tenant_id,
             )
@@ -1467,9 +1462,9 @@ class ReviewService:
         safety_level: str | None,
         requires_approval: bool | None,
         reason: str | None,
-        person_present: bool,
         tighten_only: bool,
         scope_tenant_id: UUID | _UnsetType | None = _UNSET,
+        check_only: bool = False,
     ) -> PolicyEditResult:
         """Store a risk level / approval edit as an override; return what changed.
 
@@ -1479,10 +1474,11 @@ class ReviewService:
 
         The rules are in :func:`~meho_backplane.operations.op_policy.apply_policy_edit`:
         the risk level can only go up; turning approval off needs
-        ``platform_admin``, a reason and *person_present* (a fresh sign-in on
-        REST, the web session in the console) and is never allowed for a
-        destructive operation; *tighten_only* (the MCP tool) refuses every
-        loosening. *scope_tenant_id*, when given, replaces that choice of
+        ``platform_admin`` and a reason, and is never allowed for a
+        destructive operation; an edit that turns approval off or lowers the
+        level in force needs a fresh sign-in of the operator, unless
+        *check_only* (the checks of an ask); *tighten_only* (the MCP tool)
+        refuses every loosening. *scope_tenant_id*, when given, replaces that choice of
         scope: the approved run of ``policy.op_edit`` stores the override in
         the scope its approval card names, not in the approver's scope.
         """
@@ -1500,9 +1496,8 @@ class ReviewService:
             safety_level=safety_level,
             requires_approval=requires_approval,
             reason=reason,
-            person_present=person_present,
             tighten_only=tighten_only,
-            max_age_seconds=get_settings().per_action_sign_in_max_age_seconds,
+            check_only=check_only,
         )
 
     def _policy_scope_tenant_id(self, scope: ConnectorScope) -> UUID | None:
@@ -1531,8 +1526,9 @@ class ReviewService:
         """Run the checks of one :meth:`edit_op` and write nothing.
 
         For an edit that waits for an admin's click in the web console
-        (``policy.op_edit``). The checks run as for a person with a fresh
-        sign-in, because the approved run is that click. *row_edit* says
+        (``policy.op_edit``). The checks skip the fresh sign-in
+        (``check_only``): the sign-in that counts is the one of the person
+        who clicks, at the run. *row_edit* says
         whether the edit also sets ``custom_description`` or ``is_enabled``.
         *policy_scope_tenant_id* is where the override goes; left out, it is
         worked out from the operator, as :meth:`edit_op` does.
@@ -1560,9 +1556,9 @@ class ReviewService:
                 safety_level=safety_level,
                 requires_approval=requires_approval,
                 reason=reason,
-                person_present=True,
                 tighten_only=tighten_only,
                 scope_tenant_id=policy_scope_tenant_id,
+                check_only=True,
             )
             result = await _with_both_values(
                 session, result, OpKey.of(op_row), policy_scope_tenant_id, op_row
@@ -1591,9 +1587,9 @@ class ReviewService:
     ) -> tuple[PolicyEditResult, UUID | None]:
         """Run the checks of one :meth:`remove_op_override` and write nothing.
 
-        Like :meth:`check_op_edit`: the checks run as for a person with a
-        fresh sign-in. Returns what would change (always the old and new
-        risk level and approval) and the tenant of the operation row that
+        Like :meth:`check_op_edit`: the checks skip the fresh sign-in.
+        Returns what would change (always the old and new risk level and
+        approval) and the tenant of the operation row that
         the scope sees (``None`` for the install's row). Raises the errors
         of :meth:`remove_op_override`.
         """
@@ -1606,8 +1602,7 @@ class ReviewService:
                 scope_tenant_id=override_tenant_id,
                 operator=self._operator,
                 reason=reason,
-                person_present=True,
-                max_age_seconds=get_settings().per_action_sign_in_max_age_seconds,
+                check_only=True,
             )
             result = await _with_both_values(session, result, key, override_tenant_id, row)
             row_tenant_id = None if row is None else row.tenant_id
@@ -1621,7 +1616,6 @@ class ReviewService:
         *,
         override_tenant_id: UUID | None,
         reason: str | None,
-        person_present: bool,
         card_check: Callable[[PolicyEditResult, UUID | None, UUID | None], None] | None = None,
     ) -> None:
         """Remove one stored risk level / approval override (#4711).
@@ -1635,8 +1629,9 @@ class ReviewService:
 
         When the removal ends approval in that scope, or for a tenant whose
         own copy of the operation the install-wide override reached, it
-        passes the same checks as turning approval off: ``platform_admin``,
-        a reason and *person_present* (:class:`OpPolicyEditError`
+        passes the same checks as turning approval off: ``platform_admin``
+        and a reason. A removal that ends approval or lowers the level in
+        force needs a fresh sign-in of the operator (:class:`OpPolicyEditError`
         otherwise). A scope without an override raises
         :class:`~meho_backplane.operations.op_policy.OverrideNotFoundError`.
 
@@ -1655,8 +1650,6 @@ class ReviewService:
                 scope_tenant_id=override_tenant_id,
                 operator=self._operator,
                 reason=reason,
-                person_present=person_present,
-                max_age_seconds=get_settings().per_action_sign_in_max_age_seconds,
             )
             if card_check is not None:
                 card_check(

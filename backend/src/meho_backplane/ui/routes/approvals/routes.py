@@ -1135,9 +1135,10 @@ async def _render_detail_modal(
     the normal place to approve).
 
     An approve takes the session's own sign-in
-    (:mod:`meho_backplane.ui.routes.approvals.sign_in`). Only the approve
-    of the person's own change of rights needs a fresh sign-in: when the
-    session's sign-in is too old for it, the modal offers the sign-in link
+    (:mod:`meho_backplane.ui.routes.approvals.sign_in`). The approve of the
+    person's own change of rights, and of a policy edit that turns approval
+    off or lowers a risk level, needs a fresh sign-in: when the session's
+    sign-in is too old for it, the modal offers the sign-in link
     in place of the Approve button (``approve_needs_sign_in``); the POST
     checks again either way.
     """
@@ -1377,7 +1378,8 @@ async def _commit_decision(
     A reject by the robot login of test mode carries its proof, so the row
     records it. The self-approval guard, role gate, tenant-isolation 404,
     already-decided 409 and the fresh sign-in for the approve of the
-    person's own change of rights all live in the service
+    person's own change of rights, or of a policy edit that turns approval
+    off or lowers a risk level, all live in the service
     (:func:`~meho_backplane.operations.approval_queue.approve_request` /
     :func:`reject_request`); this projects each onto the same HTTP status
     the REST surface uses so the modal can render a consistent banner. The
@@ -1450,8 +1452,8 @@ async def _commit_decision(
             detail=f"This request was already {exc.status}.",
         ) from exc
     except ApprovalSignInTooOldError as exc:
-        # The approve of the person's own change of rights: the same 401
-        # challenge as REST; the modal shows the sign-in link.
+        # The approve of the person's own change of rights, or of a policy edit
+        # that loosens: the same 401 challenge as REST; the modal shows the link.
         raise fresh_sign_in_challenge(
             f"fresh_sign_in_required: {WEB_FRESH_SIGN_IN_REMEDIATION}",
             max_age_seconds=exc.max_age_seconds,

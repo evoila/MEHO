@@ -88,6 +88,7 @@ from meho_backplane.operations.tenant_operation_settings import tenant_setting_r
 from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
 from meho_backplane.ui.reason import clean_reason
+from meho_backplane.ui.routes.approvals.sign_in import fresh_sign_in_url
 from meho_backplane.ui.routes.connectors.review_attributes import load_group_attributes
 from meho_backplane.ui.routes.connectors.review_copy import (
     COPY_LABELS,
@@ -290,6 +291,29 @@ def _render_edit_rejected(request: Request, *, message: str, status_code: int) -
         title="Edit rejected",
         message=message,
         status_code=status_code,
+    )
+    response.headers[REVIEW_EDIT_REFUSED_HEADER] = "1"
+    return response
+
+
+def _render_sign_in_again(request: Request) -> HTMLResponse:
+    """The "Sign in again" panel of an edit that needs a newer sign-in; nothing was stored.
+
+    The panel of "Confirm as suggested", in the row's error slot as the
+    "Edit rejected" panel goes there (:func:`_render_edit_rejected`).
+    """
+    response = get_templates().TemplateResponse(
+        request,
+        "connectors/_review_confirm_panel.html",
+        {
+            "title": "Sign in again",
+            "message": (
+                "Turning approval off or lowering a risk level needs a recent sign-in. "
+                "Sign in again, then make the change. Nothing was stored."
+            ),
+            "link": fresh_sign_in_url("/ui/connectors/registry"),
+        },
+        status_code=403,
     )
     response.headers[REVIEW_EDIT_REFUSED_HEADER] = "1"
     return response
@@ -634,9 +658,10 @@ async def submit_op_edit(
 ) -> HTMLResponse:
     """Apply one per-op edit, then re-render just that op row.
 
-    The console counts as a person (#4711): it calls the shared edit with
-    ``person_present=True``, so a platform admin can turn approval off here
-    with a reason, without a fresh sign-in.
+    The console calls the shared edit with the login of its session (#4711).
+    Turning approval off or lowering a risk level needs that session's
+    sign-in to be at most ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old; else
+    the answer is the "Sign in again" panel and nothing is stored.
 
     Builds an :class:`EditOpBody` from the submitted controls and calls
     :func:`apply_op_edit` in-process (TENANT_ADMIN -- the route gates
@@ -684,11 +709,12 @@ async def submit_op_edit(
             op_id,
             body,
             operator,
-            person_present=True,
             prefer=prefer,
             one_copy_only=True,
         )
     except HTTPException as exc:
+        if isinstance(exc.detail, str) and exc.detail.startswith("needs_fresh_sign_in"):
+            return _render_sign_in_again(request)
         if names_several_copies(exc):
             pick = await render_pick_copy(
                 request, connector_id=connector_id, operator=operator, refused=True

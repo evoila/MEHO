@@ -18,9 +18,12 @@ Never turn test mode on for an install that reaches real systems.
   message.
 - With test mode on, the robot login approves every waiting request in
   the web console with its session, also its own change of rights or of
-  the policy: no fresh sign-in is asked from it at an approve. Its
-  decisions are marked on the approval row. Every other login keeps every
-  sign-in rule: a person who approves their own change of rights needs a
+  the policy: no fresh sign-in is asked from it for its own change. Its
+  decisions are marked on the approval row. The approve of a policy edit
+  that turns approval off or lowers a risk level asks the robot for a
+  fresh sign-in like every person (`fresh_sign_in_missing`, the card's
+  `needs_fresh_sign_in`; a card without it asks for the sign-in too). Every other login keeps every sign-in rule: a
+  person who approves their own change of rights, or an edit that turns approval off or lowers a risk level, needs a
   fresh sign-in.
 - The robot login keeps its role. A robot login with the Reader role is
   refused like any Reader. The approve rules (who may approve which risk
@@ -103,8 +106,10 @@ A console approve (`POST /ui/approvals/{id}/approve`):
    carries `test_mode_robot: true`.
 
 The Approve button: `approve_sign_in_state` tells the console that the
-robot login needs no fresh sign-in, so the button is active on every
-request, also on its own change of rights.
+robot login needs no fresh sign-in for its own change of rights, so the
+button is active there. For an edit that turns approval off or lowers a risk level, the robot
+login is asked like every person: with a session sign-in older than
+`PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`, the button is the sign-in link.
 
 A console reject (`POST /ui/approvals/{id}/reject`) needs no new sign-in
 for anyone. A reject by the robot login passes `test_mode_robot_auth` to

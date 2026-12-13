@@ -354,11 +354,28 @@ Round-trip shape:
 5. **302 to the original `return_to`.** Operator lands on the page
    they were originally bounced from.
 
-**The console approval sign-in (#6282).** When MEHO requires the
-approval level, an approve in the console needs one more sign-in with the
-console's approval client (`UI_KEYCLOAK_APPROVE_CLIENT_ID`, default
-`meho-web-approve`, the secret of `meho-web`, bound to the approval
-sign-in flow). `meho_backplane.ui.auth.approval_sign_in_routes` adds two
+**A fresh sign-in in the console.** An approve in the console needs only
+the session. These console steps need the session's own sign-in to be at
+most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (5 minutes by default):
+
+- approving your own change of rights;
+- approving a policy edit (`policy.op_edit`, `policy.op_remove_override`)
+  that turns approval off or lowers a risk level;
+- an edit of one operation in the review drawer that turns approval off
+  or lowers a risk level;
+- confirming a group of imported operations.
+
+The check reads the sign-in time (`auth_time`) of the session's login, not
+the `acr` mark (`auth/fresh_sign_in.py:has_fresh_sign_in`,
+`ui/routes/approvals/sign_in.py`). When the sign-in is older, the console
+shows "Sign in again" with the login link (`?fresh_sign_in=1`) and stores
+nothing. Removing a block on your own login also checks the `acr` mark
+([`principal-block.md`](principal-block.md)).
+
+**The console approval sign-in (#6282).** The console's approval client
+(`UI_KEYCLOAK_APPROVE_CLIENT_ID`, default `meho-web-approve`, the secret
+of `meho-web`, bound to the approval sign-in flow) has its own sign-in.
+`meho_backplane.ui.auth.approval_sign_in_routes` adds two
 routes to the same router: `GET /ui/auth/approval-sign-in?return_to=…`
 (needs a session; PKCE, `prompt=login`, `max_age=0`,
 `acr_values=meho-approve`; the pending flow keeps the session id, so the
@@ -366,11 +383,10 @@ callback does not need the `SameSite=Strict` session cookie) and
 `GET /ui/auth/approval-callback` (same `state` and binding-cookie checks,
 code exchange with the approval client, JWT check, then the token is
 kept Fernet-encrypted in `web_session.approval_token` only when `azp` is
-the approval client and `sub` is the session's person). The approvals
-modal links there instead of `?fresh_sign_in=1` under `required`
-(`ui/routes/approvals/sign_in.py`). The normal login above does not
-change. Details: [`approvals.md`](approvals.md), "The console approval
-asks for the same level".
+the approval client and `sub` is the session's person). The Approve
+button and the "Sign in again" panels link to the normal login with
+`?fresh_sign_in=1` (`fresh_sign_in_url` in `ui/routes/approvals/sign_in.py`).
+The normal login above does not change.
 
 Expired-callback-state recovery (G0.29 #2089, Leg 1): the
 authorization round-trip has a short window (the verifier-store TTL,

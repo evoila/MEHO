@@ -340,9 +340,7 @@ async def _admin_turns_approval_on(
             safety_level=None,
             requires_approval=True,
             reason="test: approval on",
-            person_present=True,
             tighten_only=False,
-            max_age_seconds=300,
         )
     async with get_sessionmaker()() as s:
         return (

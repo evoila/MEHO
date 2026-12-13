@@ -11,9 +11,11 @@ a change of the policy. The REST routes,
 
 * only a person asks: an agent login, a service login and a hosted agent
   run are refused before anything waits (:func:`op_edit_requester_refusal`);
-* every check of the edit runs before the request waits, as for a person
-  with a fresh sign-in (:func:`check_op_edit`); a refused edit makes no
-  request;
+* every check of the edit runs before the request waits, except the
+  fresh sign-in (:func:`check_op_edit`); a refused edit makes no request.
+  The card carries ``needs_fresh_sign_in``, the answer of the edit's own
+  rule: the approve of such an edit, and its run, need a fresh sign-in of
+  the person who clicks;
 * the request waits until an admin approves it with a click in the web
   console. Only a platform admin approves an edit that ends approval
   (``ends_approval`` on the card) or that changes the whole install
@@ -324,6 +326,7 @@ def _card(
         "changes": result.changes,
         "reason": params.get("reason"),
         "ends_approval": _ends_approval(result),
+        "needs_fresh_sign_in": result.needs_fresh_sign_in,
     }
 
 
@@ -523,12 +526,14 @@ def _card_check(
 async def policy_op_edit(operator: Operator, target: Any, params: dict[str, Any]) -> dict[str, Any]:
     """Run one approved risk level / approval edit.
 
-    Op-id: ``policy.op_edit``. Targetless. It runs the edit as a person in
-    the web console (``person_present``), with *operator* (the person who
-    clicked) as the one who changes it. After an approval the override
-    goes where the card says, and the write compares its effect with the
-    card in its own transaction: on a difference, or when the edit checks
-    now refuse it, it writes nothing and answers :data:`POLICY_CHANGED_REFUSAL`.
+    Op-id: ``policy.op_edit``. Targetless. It runs the edit with *operator*
+    (the person who clicked) as the one who changes it, so an edit that
+    turns approval off or lowers a level needs that person's fresh sign-in
+    (``needs_fresh_sign_in``, with its own sentence). After an approval the
+    override goes where the card says, and the write compares its effect
+    with the card in its own transaction: on a difference, or when another
+    edit check refuses it, it writes nothing and answers
+    :data:`POLICY_CHANGED_REFUSAL`.
     """
     del target
     from meho_backplane.operations.ingest.service import ReviewService
@@ -549,14 +554,14 @@ async def policy_op_edit(operator: Operator, target: Any, params: dict[str, Any]
             params["op_id"],
             tenant_id=_uuid_or_none(params.get("tenant_id")),
             reason=params.get("reason"),
-            person_present=True,
             tighten_only=bool(params.get("tighten_only")),
             **fields,
             **scope,
         )
-    except OpPolicyEditError:
+    except OpPolicyEditError as exc:
         # The checks passed at the ask; a refusal now means the policy changed.
-        if not approved:
+        # The sign-in of the person who clicked is checked only here.
+        if not approved or exc.code == "needs_fresh_sign_in":
             raise
         raise ValueError(POLICY_CHANGED_REFUSAL) from None
     return {
@@ -574,7 +579,7 @@ async def policy_op_remove_override(
     Op-id: ``policy.op_remove_override``. Targetless. Like
     :func:`policy_op_edit`; the scope is in *params*. After an approval, an
     override that is gone, or a removal the checks now refuse, counts as a
-    changed policy.
+    changed policy. A missing fresh sign-in keeps its own sentence.
     """
     del target
     from meho_backplane.operations.ingest.service import ReviewService
@@ -588,11 +593,12 @@ async def policy_op_remove_override(
             params["op_id"],
             override_tenant_id=_uuid_or_none(params.get("override_tenant_id")),
             reason=params.get("reason"),
-            person_present=True,
             card_check=_card_check(card, _removal_card, params) if approved else None,
         )
-    except (OverrideNotFoundError, OpPolicyEditError):
-        if not approved:
+    except (OverrideNotFoundError, OpPolicyEditError) as exc:
+        if not approved or (
+            isinstance(exc, OpPolicyEditError) and exc.code == "needs_fresh_sign_in"
+        ):
             raise
         raise ValueError(POLICY_CHANGED_REFUSAL) from None
     return {"connector_id": params["connector_id"], "op_id": params["op_id"]}

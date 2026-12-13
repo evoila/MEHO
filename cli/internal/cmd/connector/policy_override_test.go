@@ -71,7 +71,7 @@ func TestRunEditOpRejectsUnknownSafety(t *testing.T) {
 // TestIsFreshSignInRequired tells the fresh sign-in 401 apart from a
 // plain expired token.
 func TestIsFreshSignInRequired(t *testing.T) {
-	fresh := []byte(`{"detail": "approval_off_needs_fresh_sign_in: sign in again"}`)
+	fresh := []byte(`{"detail": "needs_fresh_sign_in: sign in again"}`)
 	if !isFreshSignInRequired(fresh) {
 		t.Error("fresh sign-in body not recognised")
 	}
@@ -188,7 +188,7 @@ func TestRunRemoveOverrideFreshSignIn(t *testing.T) {
 	srv := mockBackplane(t, map[string]mockHandler{
 		"DELETE /api/v1/connectors/vault-1.x/operation-overrides/vault.kv.delete": func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(t, w, http.StatusUnauthorized, map[string]any{
-				"detail": "approval_off_needs_fresh_sign_in: sign in again",
+				"detail": "needs_fresh_sign_in: sign in again",
 			})
 		},
 	})

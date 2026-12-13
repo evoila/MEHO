@@ -311,7 +311,6 @@ async def test_an_operation_edit_waits_for_an_import_and_refuses_its_second_copy
             _GROUPED,
             EditOpBody(requires_approval=True),
             _person(platform_admin=True),
-            person_present=True,
             one_copy_only=True,
         ),
     )
@@ -351,7 +350,6 @@ async def test_an_import_that_starts_during_the_copy_lookup_commits_after_the_ed
         _GROUPED,
         EditOpBody(requires_approval=True),
         _person(platform_admin=True),
-        person_present=True,
         one_copy_only=True,
     )
     seen_by_the_edit = list(tenant_rows_seen)

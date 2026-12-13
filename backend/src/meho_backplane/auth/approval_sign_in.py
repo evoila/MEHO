@@ -24,8 +24,9 @@ MEHO asks nothing more about the sign-in of an approve: not how old it is,
 not its ``acr``, and not what else it approved. One sign-in approves any
 number of requests, also ``destructive`` ones.
 
-One approve asks more: a person who approves their own change of rights
-needs a sign-in at most ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old, the
+Two approves ask more: a person who approves their own change of rights,
+and the approve of a policy edit that turns approval off or lowers a risk
+level, need a sign-in at most ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old, the
 limit of the dangerous settings
 (:mod:`meho_backplane.auth.fresh_sign_in`). That check needs the request,
 so it lives in
