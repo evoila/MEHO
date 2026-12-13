@@ -1596,6 +1596,11 @@ approvals surface, the call runs as that person; its steps and child calls
 are judged as the one who asked. Every refusal of the approved call
 carries its code, on the first run (the `reason_code` of the result and
 of the audit row) and in the 409 answer of a re-run.
+An approved multi-step operation whose step lists hold a step the tenant
+may not use now does not start: its code is `step_not_available`, and its
+answer is the sentence a first call gets ("'<operation>' runs nothing,
+because its step '<step>' is not available: <why>"). A re-run of it gets
+403 `approval_rerun_refused` (`rights_refused`) with that sentence.
 MEHO does not read the role of the login that asked again then, because
 it has no newer token of that login. A role lowered while the request
 waits counts at a re-run. To stop a login at once, block it.
@@ -2925,6 +2930,7 @@ There is no MCP tool for it; the agent working surface is unchanged.
 | A `destructive` request: a new server-side preview has the approved `preview_hash`. | same (`preview_changed`) |
 | A `destructive` request: the live card builds, and the object it names is still the one on the approval card, or is gone (`approval_object_check.py`, same check as every approved run). | same (`object_changed`) |
 | An operation whose card shows the object as it is now: that state is still the one on the approval card (`approval_state_pin.py`, same check as every approved run). | same (`object_changed`) |
+| No step on the step lists of a multi-step operation is an operation the tenant may not use now (`step_not_available`, the same check as a first call). | 403 `approval_rerun_refused` (`rights_refused`) |
 | The caller's role is `operator` or higher, from the caller's token now. | 403 `insufficient_role` (`insufficient_role`); a Reader also gets the plain sentence in `message` |
 | A new call of the caller, made now, would not be refused: no `deny` grant, a matching grant (also for the steps of a multi-step operation), a role that meets the operation's floor, an agent login MEHO has not revoked (`approved_run_rights.py`, the same checks as every approved run). | 403 `approval_rerun_refused` (`rights_refused`) |
 | The risk level did not go up to `destructive`, and not to `dangerous` past what the person who approved may approve. | 409 `approval_rerun_needs_new_approval` (`risk_raised`) |

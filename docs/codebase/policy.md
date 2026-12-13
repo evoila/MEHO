@@ -605,15 +605,39 @@ approvals:
 ### The decision of a call (`decide_call`)
 
 `policy_gate` in `operations/_validate.py` decides every call. It runs
-three refusals first: an agent login that MEHO revoked, a caller who may
-not ask for this call at all (for example a Reader who asks for a change),
-and an MCP profile with a connector list. Each of them keeps its own rule
-for the audit row (`gate:agent_revoked`, `gate:reader_change`,
+four refusals first: an agent login that MEHO revoked, a step whose
+operation the tenant may not use (the tenant turned it off with its own
+setting, it is imported and not switched on, its package is not installed, MEHO left it out when it
+started, its code is not here, the tenant's own copy of the connector does
+not have it, or MEHO cannot use it here for a reason it has no name for; a
+row of another tenant never counts), a caller who may not ask for this call at all (for
+example a Reader who asks for a change), and an MCP profile with a
+connector list. Each of them keeps its own rule for the audit row
+(`gate:agent_revoked`, `gate:step_not_available`, `gate:reader_change`,
 `gate:requester_check`, `gate:mcp_profile`). Then it asks `decide_call` in
 `operations/decide_call.py`. There is no switch: since release 0.50 every
 call goes this way.
 
-**One place gives the answer.** `gate_decision` (the three refusals, then
+Such a step is never sent: the gate refuses it at the step
+(`unavailable_step` in `operations/_validate.py`). Before a multi-step call
+starts, the same check reads its step lists, also the step lists of a
+multi-step operation on them (a list that leads back ends), each step on
+the connector of its list and on the connector of the call. It runs at the
+first call and again before an approved run starts, whoever approved it
+(`approved_run_refusal` in `operations/approved_run_rights.py`). It
+refuses the whole call before the start when it finds such a step on the
+step lists: nothing runs and no approval request is made. A step found
+only later is refused when it is reached.
+
+A step whose operation was imported from a spec and is not switched on
+refuses the whole multi-step call, with the reason "this operation is
+imported and not switched on" (`imported_and_off_clause` in
+`operations/_lookup.py`). The reason is true when nobody switched it on
+after the import and when a person switched it off: MEHO cannot tell the
+two apart. A built-in operation that the tenant turned off with its own
+setting refuses the call with "the tenant turned this operation off".
+
+**One place gives the answer.** `gate_decision` (the four refusals, then
 `decide_call`) returns the verdict, the reason, the rule and the level in
 force (`CallDecision`). A call, a preview, `meho policy explain`, the
 import card of a policy file (`policy/agent_rules_plan.py`) and the

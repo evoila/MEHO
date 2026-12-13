@@ -46,6 +46,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditLog, EndpointDescriptor, PermissionVerdict, Target
 from meho_backplane.operations import _left_out, dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE, import_handler
+from meho_backplane.operations._lookup import CODE_MISSING
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.declared_effects import is_declared_read, record_declared_effect
 from meho_backplane.operations.governed_subops import (
@@ -294,7 +295,7 @@ async def test_a_reader_is_refused_a_read_whose_step_changes_rights() -> None:
                 impl_id="stepbox",
                 op_id=step_id,
                 source_kind="typed",
-                handler_ref="meho_backplane.connectors.stepbox_pkg.ops:member_add",
+                handler_ref="tests.test_declared_steps.stepbox_peek",
                 safety_level="dangerous",
                 requires_approval=False,
                 parameter_schema={},
@@ -705,3 +706,43 @@ async def test_a_refused_imported_read_stores_the_reader_rule() -> None:
             )
         ).all()
     assert rules == ["gate:reader_change"]
+
+
+@pytest.mark.asyncio
+async def test_a_call_whose_step_has_no_code_here_runs_nothing() -> None:
+    """A stored step row whose handler does not import: the parent call is refused by name."""
+    step_id, parent_id = "stepbox.group.list_gone", "stepbox.composite.gone_view"
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            EndpointDescriptor(
+                product="stepbox",
+                version="1.x",
+                impl_id="stepbox",
+                op_id=step_id,
+                source_kind="typed",
+                handler_ref="meho_backplane.connectors.stepbox_gone.ops.list_gone",
+                safety_level="safe",
+                requires_approval=False,
+                parameter_schema={},
+                effect="read",
+                changes_rights=False,
+                credential="none",
+            )
+        )
+    register_governed_subops(
+        composite_op_id=parent_id, connector_id="stepbox-1.x", sub_op_ids=(step_id,)
+    )
+
+    answer, reason = await policy_gate(
+        operator=_reader(PrincipalKind.USER),
+        descriptor=_composite_read(parent_id),
+        target=None,
+        connector_id="stepbox-1.x",
+        params={},
+        decide_only=True,
+    )
+    kept = take_rule()
+
+    assert answer is PermissionVerdict.DENY, reason
+    assert kept is not None and f"{kept.source}:{kept.rule_id}" == "gate:step_not_available"
+    assert f"its step {step_id!r} is not available: {CODE_MISSING}." in str(reason)

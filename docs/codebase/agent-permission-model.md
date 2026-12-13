@@ -135,8 +135,9 @@ One row = one permission grant for a principal.
 
 ### Principal-kind branch
 
-Since release 0.50, `policy_gate` (`_validate.py`) runs three refusals
-(a revoked agent, a caller who may not ask, an MCP profile) and then asks
+Since release 0.50, `policy_gate` (`_validate.py`) runs four refusals
+(a revoked agent, a step whose operation the tenant may not use, a caller
+who may not ask, an MCP profile) and then asks
 `decide_call` for every kind of caller. `decide_call` refuses a person
 below the op's role floor; an agent login and a service login are not
 checked for the floor (see
@@ -389,7 +390,11 @@ with the platform admin claim keeps its own role.
   `safe`. A read-only MCP profile uses the same rule
   ([mcp.md](mcp.md));
 - for a step of a multi-step operation: the stored row of the step's
-  operation decides (its level, its approval marks and its facts), and the
+  operation decides (its level, its approval marks and its facts; the row
+  a direct call of that operation finds for the tenant, with the tenant's
+  copy of the connector, its on/off setting and an installed package; a
+  step whose operation has a row the tenant may not use is never sent,
+  also when that operation is imported and not switched on), and the
   level its handler gives counts only when it is stricter. A step whose
   operation has no stored row is a change, also when the handler names it a
   read (`step_as_stored` in `operations/call_level.py`);

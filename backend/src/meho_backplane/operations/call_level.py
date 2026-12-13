@@ -62,7 +62,7 @@ from meho_backplane.op_classes import (
     params_make_credential_call,
     waits_when_set,
 )
-from meho_backplane.operations._lookup import connector_key, visible_scope_clause
+from meho_backplane.operations._lookup import connector_key, usable_row, why_not_usable
 from meho_backplane.operations._preview import has_blast_radius_preview
 from meho_backplane.operations.attribute_rules import LEVELS, leaves_out_a_fact
 from meho_backplane.operations.caller_address import has_caller_address
@@ -157,29 +157,44 @@ async def _stored_row(
 ) -> EndpointDescriptor | None:
     """The stored row of the operation of *row* that the tenant may use, or ``None``.
 
-    The tenant's view is the one of a lookup
-    (:func:`~meho_backplane.operations._lookup.visible_scope_clause`): when the
-    tenant has its own copy of the connector, only that copy counts, and a
-    built-in row of the connector is hidden from the tenant.
+    It is found the way a direct call finds it
+    (:func:`~meho_backplane.operations._lookup.usable_row`): the tenant's view
+    of the connector, the tenant's on/off setting, an installed package and
+    the code of the connector.
     """
-    found = (
-        await session.execute(
-            select(EndpointDescriptor).where(
-                visible_scope_clause(
-                    EndpointDescriptor,
-                    tenant_id=tenant_id,
-                    product=row.product,
-                    version=row.version,
-                    impl_id=row.impl_id,
-                ),
-                EndpointDescriptor.product == row.product,
-                EndpointDescriptor.version == row.version,
-                EndpointDescriptor.impl_id == row.impl_id,
-                EndpointDescriptor.op_id == row.op_id,
-            )
+    return await usable_row(
+        session,
+        tenant_id=tenant_id,
+        product=row.product,
+        version=row.version,
+        impl_id=row.impl_id,
+        op_id=row.op_id,
+    )
+
+
+async def step_not_available(tenant_id: Any, row: EndpointDescriptor) -> str | None:
+    """Why the tenant may not use the operation of the step row *row*, or ``None``.
+
+    A stored row of the operation exists, but a direct call of the
+    operation does not find it
+    (:func:`~meho_backplane.operations._lookup.why_not_usable`), for one of
+    seven reasons: the tenant turned it off with its own setting, it is
+    imported and not switched on, its package is not installed, MEHO left
+    it out when it started, its code is not in this MEHO, the tenant's own
+    copy of the connector does not have it, or MEHO cannot use it here for
+    a reason it has no name for.
+    A step whose operation has no row at all is not such a step: it keeps
+    the rule of a step with no stored row.
+    """
+    async with get_sessionmaker()() as session:
+        return await why_not_usable(
+            session,
+            tenant_id=tenant_id,
+            product=row.product,
+            version=row.version,
+            impl_id=row.impl_id,
+            op_id=row.op_id,
         )
-    ).scalars()
-    return found.first()
 
 
 def as_registered(row: EndpointDescriptor) -> EndpointDescriptor:

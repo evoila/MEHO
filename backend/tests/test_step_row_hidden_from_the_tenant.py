@@ -6,11 +6,10 @@
 When the tenant has its own copy of a connector, only that copy counts
 (:func:`~meho_backplane.operations._lookup.visible_scope_clause`): the
 built-in rows of that connector are hidden from the tenant. A step whose
-operation is in the built-in rows but not in the tenant's copy has no
-stored row for the tenant, so it counts as a change: the call of the
-multi-step operation waits for a person, and the step is not sent. After
-a person approves, the step gate judges the step as the one who asked and
-refuses it, so the step is not sent then either.
+operation is in the built-in rows but not in the tenant's copy is a step
+the tenant may not use: the call of the multi-step operation is refused
+before it runs, the answer names the step, the step is not sent, and no
+approval request is made.
 
 The test drives ``dispatch`` as an agent login with the Reader role. The
 tenant's copy of the connector holds the multi-step operation and leaves
@@ -24,14 +23,9 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor
-from meho_backplane.operations._lookup import lookup_descriptor
-from meho_backplane.operations.approval_queue import (
-    approve_request,
-    resume_dispatch_after_approval,
-)
+from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
+from meho_backplane.operations._lookup import NOT_IN_TENANT_COPY, lookup_descriptor
 from meho_backplane.operations.call_level import with_stored_facts
 
 from ._oidc_jwt_helpers import DEFAULT_TENANT_ID
@@ -76,35 +70,24 @@ async def test_a_step_hidden_from_the_tenant_is_a_change() -> None:
 
     result = await _readers_agent_call(_PLAIN_READ_AS_STEP)
 
-    # The level in force of the call counts the step as a change, so the call
-    # waits for a person, and nothing runs.
-    assert result.status == "awaiting_approval", result
+    assert result.status == "denied", result
+    assert (
+        f"{_PLAIN_READ_AS_STEP!r} runs nothing, because its step {_PLAIN_READ!r} is not "
+        f"available: {NOT_IN_TENANT_COPY}."
+    ) in str(result.error), result
     assert _RAN == [], "neither the operation nor its step runs"
 
 
 @pytest.mark.usefixtures("stored_reader_kinds")
-async def test_after_an_approval_the_hidden_step_is_not_sent() -> None:
+async def test_a_hidden_step_makes_no_approval_request() -> None:
     await _tenant_copy_without_the_step()
-    waiting = await _readers_agent_call(_PLAIN_READ_AS_STEP)
-    assert waiting.status == "awaiting_approval", waiting
-    approver = Operator(
-        sub="admin-person",
-        raw_jwt="<test-raw-jwt>",
-        tenant_id=uuid.UUID(DEFAULT_TENANT_ID),
-        tenant_role=TenantRole.TENANT_ADMIN,
-    )
+
+    result = await _readers_agent_call(_PLAIN_READ_AS_STEP)
+
+    assert result.status == "denied", result
     async with get_sessionmaker()() as session:
-        request = await approve_request(
-            session,
-            uuid.UUID(waiting.extras["approval_request_id"]),
-            operator=approver,
-            params=None,
-        )
-        await session.commit()
-
-    resumed = await resume_dispatch_after_approval(operator=approver, request=request, params=None)
-
-    assert resumed.status == "denied", resumed
+        requests = (await session.execute(select(ApprovalRequest))).scalars().all()
+    assert list(requests) == [], "no approval request is made"
     assert f"step {_PLAIN_READ}" not in _RAN, "the step is not sent"
 
 
