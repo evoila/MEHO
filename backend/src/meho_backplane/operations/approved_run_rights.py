@@ -312,16 +312,31 @@ async def _approve_rule_now(run: ApprovedRun, level: str, op_id: str) -> tuple[b
     stricter entries of the stored policy files for *op_id* now. Gives yes or
     no and the rule; ``None`` when the row records no role.
     """
+    payload = await _approved_decision(run)
+    role = payload.get("approver_role") if payload is not None else None
+    relation = payload.get("approver_relation") if payload is not None else None
+    return await approve_rule_now(run.tenant_id, role, relation, level, op_id)
+
+
+async def approve_rule_now(
+    tenant_id: uuid.UUID, role: object, relation: object, level: str, op_id: str
+) -> tuple[bool, str] | None:
+    """The one approve rule for a recorded *role* and *relation*, at *level*, by the policy now.
+
+    The check of an approval at the time of a call: of one approved call
+    (:func:`_approve_rule_now`) and of a run approval's cover
+    (:mod:`meho_backplane.operations.run_approval_gate`). It reads the
+    stricter entries of the policy files stored in *tenant_id* now for
+    *op_id*. Gives yes or no and the rule; ``None`` when no known role or
+    relation is recorded.
+    """
     from meho_backplane.operations.approval_queue import load_approve_policy
     from meho_backplane.policy.approvals_part import ROLES
     from meho_backplane.policy.approve_rule import RELATIONS, may_approve
 
-    payload = await _approved_decision(run)
-    role = payload.get("approver_role") if payload is not None else None
-    relation = payload.get("approver_relation") if payload is not None else None
     if role not in ROLES or relation not in RELATIONS:
         return None
-    policy = await load_approve_policy(run.tenant_id)
+    policy = await load_approve_policy(tenant_id)
     answer = may_approve(role, level, relation=relation, stricter=policy.stricter(op_id))
     return answer.yes, answer.rule
 

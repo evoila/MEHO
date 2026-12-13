@@ -98,15 +98,50 @@ def _never_covered(descriptor: EndpointDescriptor) -> bool:
     return rule is not None
 
 
+async def _approver_may_approve(row: RunApproval, level: str, op_id: str) -> bool:
+    """True when the person who approved *row* may approve a call of *op_id* at *level* now.
+
+    The one approve rule, with the role and the relation the approve stored
+    on the row and the policy stored now
+    (:func:`~meho_backplane.operations.approved_run_rights.approve_rule_now`).
+    A row with no stored role covers no call.
+    """
+    from meho_backplane.operations.approved_run_rights import approve_rule_now
+
+    answer = await approve_rule_now(
+        row.tenant_id, row.approver_role, row.approver_relation, level, op_id
+    )
+    if answer is not None and answer[0]:
+        return True
+    _log.info(
+        "run_approval_approver_may_not_approve",
+        run_approval_id=str(row.id),
+        op_id=op_id,
+        level_in_force=level,
+        rule=None if answer is None else answer[1],
+    )
+    return False
+
+
 async def _find_covering(
     operator: Operator,
     *,
     work_ref: str,
     connector_id: str,
-    op_id: str,
+    descriptor: EndpointDescriptor,
     target: Any,
 ) -> tuple[RunApproval, str] | None:
+    """The live run approval that covers this call, and how its list matched it.
+
+    A run approval covers the call only while the person who approved it
+    may approve the call at its level in force now, under the policy stored
+    now (:func:`_approver_may_approve`). The other rows are still looked at.
+    """
+    from meho_backplane.operations.call_level import call_level
+
+    op_id = descriptor.op_id
     target_id, target_product = _target_fields(target)
+    level: str | None = None
     now = datetime.now(UTC)
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
@@ -136,7 +171,11 @@ async def _find_covering(
             )
             if matched_by == "kind" and not await target_kinds_enabled(session, operator.tenant_id):
                 matched_by = None
-            if matched_by is not None:
+            if matched_by is None:
+                continue
+            if level is None:
+                level = (await call_level(operator.tenant_id, descriptor, target)).level
+            if await _approver_may_approve(row, level, op_id):
                 return row, matched_by
     return None
 
@@ -174,7 +213,7 @@ async def consult_and_record_run_approval(
         operator,
         work_ref=work_ref,
         connector_id=connector_id,
-        op_id=descriptor.op_id,
+        descriptor=descriptor,
         target=target,
     )
     if found is None:

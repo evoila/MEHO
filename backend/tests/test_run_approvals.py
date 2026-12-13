@@ -26,7 +26,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from meho_backplane import op_classes
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
@@ -41,6 +41,7 @@ from meho_backplane.db.models import (
     RunApproval,
     Target,
     Tenant,
+    TenantPolicy,
 )
 from meho_backplane.operations import (
     approval_queue,
@@ -65,6 +66,7 @@ from meho_backplane.operations.run_approvals import (
     RunApprovalService,
     RunApprovalValidationError,
 )
+from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
@@ -219,7 +221,11 @@ async def _tenant(tenant_id: uuid.UUID, *, target_kinds: bool) -> None:
         await s.commit()
 
 
-async def _approved(*entries: RunApprovalEntry, tenant_id: uuid.UUID = _TENANT_A) -> uuid.UUID:
+async def _approved(
+    *entries: RunApprovalEntry,
+    tenant_id: uuid.UUID = _TENANT_A,
+    approver: Operator | None = None,
+) -> uuid.UUID:
     service = RunApprovalService()
     with bound_target_view(WHOLE_TENANT):
         read = await service.request(
@@ -228,7 +234,7 @@ async def _approved(*entries: RunApprovalEntry, tenant_id: uuid.UUID = _TENANT_A
         )
     assert read.status == "pending"
     with bound_target_view(WHOLE_TENANT):
-        approved = await service.approve(_person(tenant_id), read.id)
+        approved = await service.approve(approver or _person(tenant_id), read.id)
     assert approved.status == "approved"
     return read.id
 
@@ -1204,3 +1210,137 @@ async def test_dispatch_after_revoke_waits_for_approval(run_ref: str) -> None:
     )
 
     assert result.status == "awaiting_approval", result
+
+
+# ---------------------------------------------------------------------------
+# The person who approved must still be allowed to approve the call
+# ---------------------------------------------------------------------------
+
+#: A tenant policy in which only an Admin approves a ``dangerous`` call.
+_DANGEROUS_ADMIN = "policy: v1\napprovals:\n  levels:\n    dangerous: Admin\n"
+
+
+async def _store_policy(text: str) -> None:
+    parsed = parse_policy_file(text.encode())
+    async with get_sessionmaker()() as s:
+        s.add(TenantPolicy(tenant_id=_TENANT_A, document=document_of(parsed.model), set_by_sub="a"))
+        await s.commit()
+
+
+async def _raise_stored_level(op_id: str, level: str) -> None:
+    async with get_sessionmaker()() as s:
+        await s.execute(
+            update(EndpointDescriptor)
+            .where(EndpointDescriptor.op_id == op_id)
+            .values(safety_level=level)
+        )
+        await s.commit()
+
+
+def _admin() -> Operator:
+    return _operator(sub="admin-approver", kind=PrincipalKind.USER, role=TenantRole.TENANT_ADMIN)
+
+
+@pytest.mark.asyncio
+async def test_the_approve_stores_the_role_and_relation_the_rule_read(run_ref: str) -> None:
+    approval_id = await _approved(RunApprovalEntry(connector_id=_CONNECTOR, op_id=_WRITE_OP))
+
+    async with get_sessionmaker()() as s:
+        row = await s.get(RunApproval, approval_id)
+    assert row is not None
+    assert (row.approver_role, row.approver_relation) == ("Operator", "any_agent")
+
+
+@pytest.mark.asyncio
+async def test_a_level_raised_after_an_operators_approve_ends_the_cover(run_ref: str) -> None:
+    """Only an Admin approves ``dangerous``: the Operator's list no longer covers the call."""
+    await _store_policy(_DANGEROUS_ADMIN)
+    target = await _target("vc-a")
+    approval_id = await _approved(
+        RunApprovalEntry(connector_id=_CONNECTOR, op_id=_WRITE_OP, target_id=target.id)
+    )
+    assert (await _verdict(target))[0] is PermissionVerdict.AUTO_EXECUTE
+
+    await _raise_stored_level(_WRITE_OP, "dangerous")
+    verdict, _ = await _verdict(target, descriptor=_descriptor(safety_level="dangerous"))
+
+    assert verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert len(await _use_rows(approval_id)) == 1
+    async with get_sessionmaker()() as s:
+        row = await s.get(RunApproval, approval_id)
+    assert row is not None
+    assert row.revoked_at is None
+
+
+@pytest.mark.asyncio
+async def test_a_stricter_policy_after_an_operators_approve_ends_the_cover(run_ref: str) -> None:
+    target = await _target("vc-a")
+    dangerous = _descriptor(_DANGEROUS_OP, safety_level="dangerous")
+    approval_id = await _approved(
+        RunApprovalEntry(connector_id=_CONNECTOR, op_id=_DANGEROUS_OP, target_id=target.id),
+        RunApprovalEntry(connector_id=_CONNECTOR, op_id=_WRITE_OP, target_id=target.id),
+    )
+    assert (await _verdict(target, descriptor=dangerous))[0] is PermissionVerdict.AUTO_EXECUTE
+
+    await _store_policy(_DANGEROUS_ADMIN)
+
+    assert (await _verdict(target, descriptor=dangerous))[0] is PermissionVerdict.NEEDS_APPROVAL
+    # The other entry is still covered.
+    assert (await _verdict(target))[0] is PermissionVerdict.AUTO_EXECUTE
+    assert len(await _use_rows(approval_id)) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_admins_run_approval_covers_a_call_raised_to_dangerous(run_ref: str) -> None:
+    await _store_policy(_DANGEROUS_ADMIN)
+    target = await _target("vc-a")
+    approval_id = await _approved(
+        RunApprovalEntry(connector_id=_CONNECTOR, op_id=_WRITE_OP, target_id=target.id),
+        approver=_admin(),
+    )
+
+    await _raise_stored_level(_WRITE_OP, "dangerous")
+    verdict, reason = await _verdict(target, descriptor=_descriptor(safety_level="dangerous"))
+
+    assert verdict is PermissionVerdict.AUTO_EXECUTE
+    assert reason == f"auto-approved by run approval {approval_id}"
+
+
+@pytest.mark.asyncio
+async def test_a_run_approval_with_no_recorded_approver_covers_no_call(run_ref: str) -> None:
+    approval_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    async with get_sessionmaker()() as s:
+        s.add(
+            RunApproval(
+                id=approval_id,
+                tenant_id=_TENANT_A,
+                principal_sub=_PRINCIPAL,
+                work_ref=_RUN,
+                entries=[{"connector_id": _CONNECTOR, "op_id": _WRITE_OP}],
+                reason="build",
+                requested_at=now,
+                expires_at=now + timedelta(hours=1),
+                approved_at=now,
+                approved_by_sub="person-approver",
+            )
+        )
+        await s.commit()
+
+    assert (await _verdict(None))[0] is PermissionVerdict.NEEDS_APPROVAL
+    assert await _use_rows(approval_id) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("stub_op")
+async def test_dispatch_of_a_call_raised_after_an_operators_approve_waits(run_ref: str) -> None:
+    await _store_policy(_DANGEROUS_ADMIN)
+    approval_id = await _approved(RunApprovalEntry(connector_id=_STUB_CONNECTOR, op_id=_STUB_OP))
+    await _raise_stored_level(_STUB_OP, "dangerous")
+
+    result = await dispatch(
+        operator=_operator(), connector_id=_STUB_CONNECTOR, op_id=_STUB_OP, target=None, params={}
+    )
+
+    assert result.status == "awaiting_approval", result
+    assert await _use_rows(approval_id) == []

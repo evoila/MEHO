@@ -426,6 +426,8 @@ async def test_a_run_approval_does_not_clear_the_wait(monkeypatch: pytest.Monkey
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-admin",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await session.commit()

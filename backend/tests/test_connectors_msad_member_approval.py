@@ -255,6 +255,8 @@ async def test_run_approval_does_not_clear_a_member_write(op_id: str) -> None:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="op-person",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await session.commit()

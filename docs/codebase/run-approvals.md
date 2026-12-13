@@ -41,9 +41,13 @@ It is not built yet.
 
 - `RunApproval` (`db/models.py`, table `run_approval`, migration `0143`):
   `principal_sub`, `work_ref`, `entries` (JSON), `reason`, `requested_at`,
-  `expires_at`, `approved_at` / `approved_by_sub`, `revoked_at` /
+  `expires_at`, `approved_at` / `approved_by_sub`, `approver_role` /
+  `approver_relation` (migration `0209`), `revoked_at` /
   `revoked_by_sub` / `revoked_reason`, `ended_at`, `expired_at`. Rows are
-  never deleted. The partial unique index `run_approval_open_run_idx`
+  never deleted. The approve stores in `approver_role` and
+  `approver_relation` the role and the relation that the approve rule read
+  for the person who approved the list. A row with no value in them covers
+  no call. The partial unique index `run_approval_open_run_idx`
   lets one run hold at most one open row (see below).
 - `Tenant.run_approval_target_kinds_enabled` (migration `0143`, default
   `false`): the tenant setting for target kinds
@@ -131,6 +135,16 @@ covers the call, it calls `consult_and_record_run_approval`:
   The key is the `sub`, never a client name.
 - An entry must match the connector id and op id exactly, and the target
   as in the table above. An exact target wins over a target kind.
+- A matching row covers the call only while the person who approved it
+  may approve this call. The gate asks the one approve rule again
+  (`approved_run_rights.approve_rule_now`, the same rule as for one
+  approved call): with the row's `approver_role` and `approver_relation`,
+  the call's level in force (`call_level`) and the stricter entries of the
+  policy stored at the time of the call. So a level raised after the
+  approve, or a stricter `approvals` entry stored after it, can end the
+  cover of that call. The call then waits for a person. The row and its
+  other entries stay as they are, and the gate looks at the other live
+  rows. It logs `run_approval_approver_may_not_approve`.
 - On a match it writes one `approval.decision` audit row (the same shape
   as a standing-grant use: `decision=auto-approved`,
   `reviewed_by=run_approval:<id>`, plus `run_approval_id`,
