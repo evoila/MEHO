@@ -3261,8 +3261,14 @@ for the person who asked, not a run. The code is in
     refused with `is_a_reveal`; nothing is used up. Its text names only the
     one place that gives the answer: the value page of the web console,
     `/ui/secret-values/{id}`. The refusal comes before the check of the
-    approval, so the text promises no run: it says that the page shows
-    whether the value can still be seen.
+    status and of the approval, so the text promises no value and fits a
+    request in any state. It says the rule sentence (`REVEAL_RULE_TEXT`),
+    and that the page shows the state of the request. It says that the
+    person who asked presses "Show value" in the web console if the page
+    shows it, and that the page then says whether the value can still be
+    seen. The page of a request that is not approved has no "Show value".
+    The page shows the button of an approved request also after the time
+    limit; only a press gives the answer.
   - **Size limit.** The answer of the run goes through the response size
     limit of every `call_operation` answer
     (`RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES`), on REST and on MCP. Over

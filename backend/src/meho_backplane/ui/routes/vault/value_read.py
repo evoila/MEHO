@@ -84,7 +84,18 @@ def build_vault_value_read_router() -> APIRouter:
     """Construct the ``/ui/vault/read`` :class:`APIRouter`."""
     router = APIRouter(tags=["ui-vault"])
 
-    @router.get("/ui/vault/read", response_class=HTMLResponse)
+    @router.get(
+        "/ui/vault/read",
+        response_class=HTMLResponse,
+        responses={
+            303: {
+                "description": (
+                    "The address was opened as a whole page. Nothing ran. "
+                    "The answer sends the browser to the Vault page."
+                )
+            }
+        },
+    )
     async def vault_read(
         request: Request,
         session: UISessionContext = _require_operator,

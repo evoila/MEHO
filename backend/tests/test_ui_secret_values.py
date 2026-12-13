@@ -390,12 +390,18 @@ def test_the_approval_texts_name_the_button_that_runs_the_operation() -> None:
     next_step = approved_reveal_texts.result_waiting_for_requester(opened).extras["next_step"]
     assert f"{button} (`/ui/secret-values/{request_id}`)" in next_step
     assert "opens" not in next_step
-    # The refusal of run_approved_request names the page, and promises no run.
+    # The refusal of run_approved_request names the button too, and promises no value:
+    # the page says after the press whether the value can still be seen. The refusal
+    # fits a request in any state, so it names the press only for a page with the button.
     refusal = approved_reveal_texts._is_a_reveal_text(opened)
-    assert f"(`/ui/secret-values/{request_id}`) shows whether the value can still be seen" in (
-        refusal
-    )
-    assert button not in refusal
+    assert (
+        "The value page of the request in the web console "
+        f"(`/ui/secret-values/{request_id}`) shows the state of the request. "
+        'If it shows "Show value", the person who asked presses "Show value" '
+        "in the web console, and the page then says whether the value can "
+        "still be seen."
+    ) in refusal
+    assert "runs once" not in refusal
 
     shown = console.show(request_id)
     assert SECRET_VALUE in shown.text
@@ -495,6 +501,11 @@ def test_second_fetch_and_a_fetch_after_the_time_get_no_value() -> None:
             )
 
     asyncio.run(_approved_long_ago())
+    # Opening the page after the time shows the button, as before the time.
+    # Only the press says that the time has passed.
+    opened_late = console.page(late)
+    assert "data-secret-show-value" in opened_late.text
+    assert "data-secret-value-refused" not in opened_late.text
     too_late = console.show(late)
     assert "data-secret-value-refused" in too_late.text
     assert SECRET_VALUE not in too_late.text
