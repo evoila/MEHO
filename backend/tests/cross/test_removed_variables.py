@@ -77,6 +77,16 @@ _REMOVED_FIELDS = (
     "mcp_reveal_fetch",
     "fresh_sign_in_max_age_seconds",
     "approval_sign_in_level",
+    "agent_grant_required",
+)
+
+#: The upgrade row that names every removed variable.
+_ROW = (
+    Path(__file__).resolve().parents[3]
+    / "docs"
+    / "upgrade-rows"
+    / "v0.50.0"
+    / "removed-variables-start-warning.md"
 )
 
 
@@ -396,3 +406,24 @@ async def test_the_five_policy_ops_register_on_every_install() -> None:
             select(EndpointDescriptor.op_id).where(EndpointDescriptor.op_id.in_(_POLICY_OPS))
         )
     assert set(rows.scalars()) == _POLICY_OPS
+
+
+# ---------------------------------------------------------------------------
+# The list and its upgrade row
+# ---------------------------------------------------------------------------
+
+
+def test_the_agent_grant_variable_gets_its_warning() -> None:
+    assert removed_variable_sentence("AGENT_GRANT_REQUIRED") == (
+        "AGENT_GRANT_REQUIRED is no longer read: an agent needs a matching grant on every "
+        "install; nothing replaces this variable."
+    )
+    with capture_logs() as logs:
+        found = check_removed_variables({"AGENT_GRANT_REQUIRED": "on"})
+    assert found == ["AGENT_GRANT_REQUIRED"]
+    assert [log["variable"] for log in logs] == ["AGENT_GRANT_REQUIRED"]
+
+
+def test_the_upgrade_row_names_every_variable_of_the_list() -> None:
+    row = _ROW.read_text(encoding="utf-8")
+    assert [name for name in REMOVED_VARIABLES if f"`{name}`" not in row] == []

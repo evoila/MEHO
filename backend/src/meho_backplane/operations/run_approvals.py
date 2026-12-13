@@ -43,14 +43,30 @@ Rules that never change:
 * An operation that a connector marks for per-call approval
   (:func:`~meho_backplane.op_classes.needs_per_call_approval`) is never
   covered either.
-* An operation that reads, writes, makes or uses a credential (the classes
+* When the request is made, an entry that its check refuses is refused
+  (``_entry_refusal``). For an operation that declares all nine facts, that
+  is one that its connector marked "a person approves each call" or
+  credential capable, one whose level in force is ``destructive``, or one
+  whose every call waits for a person, the check of grant create
+  (:func:`~meho_backplane.operations.service_grants.cover_refusal_by_level`).
+  For an operation that leaves out one of the nine facts, that is also one
+  that reads, writes, makes or uses a credential (the classes
   ``credential_read``, ``credential_write``, ``credential_mint`` and
   ``credential_use``,
-  :func:`~meho_backplane.operations.service_grants.credential_grant_reason`)
-  is never covered either: each call waits for a person. A request that
-  lists one is refused. A request made before this rule can still list
-  one: show and approve name such an entry in ``entries_that_wait``
+  :func:`~meho_backplane.operations.service_grants.credential_grant_reason`).
+  A ``dangerous`` operation that declares its facts and reads a credential
+  can be listed. A request made before this rule can still list an entry
+  that waits: show and approve name such an entry in ``entries_that_wait``
   (:func:`~meho_backplane.operations.run_approval_notes.with_wait_notes`).
+* An accepted entry is not a promise that its calls run without a person.
+  When the operation is called, the policy gate asks for a cover only for
+  a call that may be covered
+  (:func:`~meho_backplane.operations.decide_call._coverable`, and the input
+  check
+  :func:`~meho_backplane.operations.grant_cover_check.grant_cover_refusal`),
+  so a call still waits, for example, when the policy file names the
+  operation under ``approvals.operations`` or when it is a Keycloak write
+  in a protected realm.
 * A target kind entry (``target_product``) works only when the tenant
   setting ``run_approval_target_kinds_enabled`` is on.
 * One run (tenant, token subject, run reference) has at most one open
