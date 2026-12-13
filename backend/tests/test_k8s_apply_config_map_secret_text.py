@@ -202,22 +202,24 @@ def test_a_refused_dry_run_that_echoes_a_password_shows_no_part_of_it(
         assert "x1madeup" not in text
 
 
+@pytest.mark.parametrize("refused", [False, True], ids=["dry-run-works", "dry-run-refused"])
 def test_other_work_goes_on_while_the_card_reads_the_manifest(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, refused: bool
 ) -> None:
     """The park check and the card of ``k8s.apply`` read the manifest in a worker thread.
 
-    Each read of the manifest text waits for the event loop to answer. On
-    the loop thread itself no answer can come, and the wait ends with
-    ``False``.
+    Each read of the manifest text, or of the error of a refused dry run,
+    waits for the event loop to answer. On the loop thread itself no answer
+    can come, and the wait ends with ``False``.
     """
-    _setup(monkeypatch, _StandInServer())
+    _setup(monkeypatch, _EchoingServer() if refused else _StandInServer())
+    manifest, value = (_XML_MANIFEST, _ECHOED_VALUE) if refused else (_MANIFEST, _YAML_VALUE)
     waiting: list[threading.Event] = []
     answered: list[bool] = []
 
     def _waits_for_other_work(real: Any) -> Any:
         def read(node: Any, **kwargs: Any) -> Any:
-            if _YAML_VALUE in json.dumps(node, default=str):
+            if value in json.dumps(node, default=str):
                 event = threading.Event()
                 waiting.append(event)
                 answered.append(event.wait(5))
@@ -225,12 +227,12 @@ def test_other_work_goes_on_while_the_card_reads_the_manifest(
 
         return read
 
-    for module in (approval_queue, _preview):
-        monkeypatch.setattr(
-            module,
-            "hide_secret_text_leaves",
-            _waits_for_other_work(module.hide_secret_text_leaves),
-        )
+    for module, name in (
+        (approval_queue, "hide_secret_text_leaves"),
+        (_preview, "hide_secret_text_leaves"),
+        (_preview, "hide_secret_text"),
+    ):
+        monkeypatch.setattr(module, name, _waits_for_other_work(getattr(module, name)))
 
     async def _park_beside_other_work() -> ApprovalRequest:
         async def _other_work() -> None:
@@ -246,7 +248,7 @@ def test_other_work_goes_on_while_the_card_reads_the_manifest(
                 connector_id=_CONNECTOR_ID,
                 op_id="k8s.apply",
                 target=_Target(),
-                params={"manifest": _MANIFEST},
+                params={"manifest": manifest},
             )
         finally:
             other.cancel()
@@ -261,5 +263,68 @@ def test_other_work_goes_on_while_the_card_reads_the_manifest(
     row = asyncio.run(_park_beside_other_work())
 
     assert row.params is None
-    assert len(answered) >= 2
+    assert len(answered) >= (3 if refused else 2)
     assert all(answered), answered
+
+
+#: A private key with no END line, as in ``test_secret_text_in_params.py``.
+# Joined at run time, as in ``test_capture_secret_scan.py``: the secret scan
+# of the repository reads no key marker in this file.
+_KEY_LINE = "private_key: -----BEGIN " + "PRIVATE KEY-----"
+_KEY_BODY = "x1madeup" * 8
+
+
+def test_the_card_hides_a_key_body_in_a_config_map_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup(monkeypatch, _StandInServer())
+    manifest = (
+        "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: keys, namespace: prod}\n"
+        f"data:\n  key.txt: |\n    {_KEY_LINE}\n    {_KEY_BODY}\n"
+    )
+
+    row = _park(_login("person-token"), manifest)
+
+    assert row.proposed_effect is not None
+    # main's card: "private_key: [REDACTED:pem_private_key]"
+    data = row.proposed_effect["preview"]["manifest"][0]["data"]
+    assert data == {"key.txt": 'private_key: "[REDACTED:param_name]"'}
+    shown = [json.dumps(row.proposed_effect), _console_card(row)]
+    shown += [json.dumps(view) for view in _views(row).values()]
+    for text in shown:
+        assert _KEY_BODY not in text
+
+
+def test_the_card_of_a_key_in_two_container_args_is_the_card_of_main(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The text step adds nothing here: the card is the one main builds."""
+    _setup(monkeypatch, _StandInServer())
+    manifest = (
+        "apiVersion: v1\nkind: Pod\nmetadata: {name: app, namespace: prod}\nspec:\n"
+        "  containers:\n  - name: app\n    image: app:1\n    args:\n"
+        f"    - '{_KEY_LINE}'\n    - {_KEY_BODY}\n"
+    )
+
+    row = _park(_login("person-token"), manifest)
+
+    assert row.proposed_effect is not None
+    preview = row.proposed_effect["preview"]
+    assert preview["manifest"] == [
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "app", "namespace": "prod"},
+            "spec": {
+                "containers": [
+                    {"args": {"bytes": 104, "hidden": True}, "image": "app:1", "name": "app"}
+                ]
+            },
+        }
+    ]
+    assert preview["run_commands"] == [
+        {
+            "args": ["[REDACTED:api_key]", _KEY_BODY],
+            "container": "app",
+            "image": "app:1",
+            "object": "Pod/prod/app",
+        }
+    ]

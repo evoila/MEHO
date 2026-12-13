@@ -563,14 +563,14 @@ Two kinds of rows carry a keyed hash of a call's params:
       of an Ingress and the `secretName` of a cert-manager Certificate. A
       text with a character the YAML reader cannot encode (a lone
       surrogate) is hidden whole, so it is kept in the store too. The
-      card of the waiting call runs the same text step before the
+      card of the waiting call runs the same text step after the
       value-shape engine (`_redact_echoed_params` in
       `operations/_preview.py`), over the card a connector's preview
       builder makes, and over the error text of a preview that failed, so
-      the card and the warning log show the text with the whole value
-      hidden. The check and the card read a text in a worker thread, as
-      the answer path does, so a large text does not hold up other
-      requests.
+      the card and the warning log show the text with the value of a
+      secret-named field hidden. The check and the card read a text in a
+      worker thread, as the answer path does, so a large text does not
+      hold up other requests.
 
     The row keeps no params (`params` is NULL), and the parent of a step
     keeps only `op_id` and `request_sent`, also when the request is
@@ -4285,11 +4285,11 @@ Three invariants make the hook safe to wire on the park path:
    dispatcher merges that marker onto the identifier fields, so the
    parked row reads "blast-radius unknown: <reason>" instead of a bare
    identifier default a reviewer can't tell from a small action. The
-   reason string is the exception's type + message. The message first
-   goes through the text step of the answers (a connector can echo a
-   manifest or a config file in its error), and is then
+   reason string is the exception's type + message. The message is
    redacted with the packaged default credential policy (the same one
-   the `connector_error` envelope uses) and then truncated at 500 chars,
+   the `connector_error` envelope uses), then goes through the text step
+   of the answers (a connector can echo a manifest or a config file in
+   its error), and is then truncated at 500 chars,
    because a builder fault can echo an upstream error body — for example
    a Kubernetes admission webhook denial that quotes a password (#3876).
    Redaction runs before the cut so a secret cannot survive as a

@@ -256,18 +256,20 @@ def preview_failure_reason(exc: Exception) -> str:
 def _redact_preview_message(message: str) -> str:
     """Hide the secrets of one builder fault message; withhold it on any failure.
 
-    The text step of the answers runs first, then the packaged engine.
+    The packaged engine runs first, then the text step of the answers.
     """
     try:
-        # The text step first: a connector can echo a manifest or a config
-        # file in its error, and the engine can erase a field name that the
-        # text step needs to hide the whole value.
-        redacted = redact(hide_secret_text(message), get_default_policy()).redacted
+        redacted = redact(message, get_default_policy()).redacted
     except Exception:  # fail-closed: this path must never leak and never raise
         return _PREVIEW_ERROR_WITHHELD
     if not isinstance(redacted, str):  # pragma: no cover -- str in, str out
         return _PREVIEW_ERROR_WITHHELD
-    return redacted
+    # The text step last: a connector can echo a manifest or a config file in
+    # its error, and the step hides a secret-named field in it.
+    try:
+        return hide_secret_text(redacted)
+    except Exception:  # fail-closed: this path must never leak and never raise
+        return _PREVIEW_ERROR_WITHHELD
 
 
 def _scrub_secret_param_keys(value: Any, *, in_snmp: bool = False) -> Any:
@@ -341,7 +343,7 @@ def _redact_echoed_params(
 ) -> dict[str, Any]:
     """Scrub a params dict for the generic params-echo default.
 
-    Three passes, each reusing the existing redaction discipline:
+    Two passes, both reusing the existing redaction discipline:
 
     1. **Key-name scrub** (:func:`_scrub_secret_param_keys`) -- masks
        values keyed by a secret-shaped name, using the same name check as
@@ -349,24 +351,23 @@ def _redact_echoed_params(
        engine walks Mappings key-by-key but matches secret *value* shapes
        only, so a structured ``{"password": "hunter2"}`` would otherwise
        echo verbatim.
-    2. **Text step** of the default view
-       (:func:`~meho_backplane.redaction.secret_text.hide_secret_text_leaves`)
-       -- hides a secret-named field inside a text param (a config file, a
-       manifest). It runs before the engine: the engine can replace the
-       field name and the first word of a value, and the text step then
-       finds no name to hide the rest under.
-    3. **Value-shape scrub** (:func:`apply_connector_boundary_redaction`)
+    2. **Value-shape scrub** (:func:`apply_connector_boundary_redaction`)
        -- the same connector-boundary pipeline the response path and the
        dispatch-request preview (:mod:`._request_preview`) run, catching
        JWTs / bearer tokens / kubeconfig blobs / labelled ``key=value``
-       secrets embedded in a string leaf. Run *after* the other passes so
+       secrets embedded in a string leaf. Run *after* the key-name pass so
        a masked sentinel is what the engine sees, never the raw secret.
+
+    The text step of the default view
+    (:func:`~meho_backplane.redaction.secret_text.hide_secret_text_leaves`)
+    runs over the card that uses this echo, after these two passes, so it
+    can only hide more.
 
     Returns a JSON-shaped dict (the engine normalises models / tuples).
     """
-    hidden = hide_secret_text_leaves(_scrub_secret_param_keys(params))
+    key_scrubbed = _scrub_secret_param_keys(params)
     redaction = apply_connector_boundary_redaction(
-        hidden,
+        key_scrubbed,
         connector_id=connector_id,
         tenant=tenant,
         op=op_id,
@@ -393,11 +394,15 @@ def _generic_params_echo(ctx: PreviewContext, *, op_class: str) -> dict[str, Any
     tenant = str(ctx.operator.tenant_id) if ctx.operator.tenant_id is not None else None
     return {
         "op_class": op_class,
-        "params_echo": _redact_echoed_params(
-            ctx.params,
-            connector_id=ctx.connector_id,
-            tenant=tenant,
-            op_id=ctx.descriptor.op_id,
+        # The text step last: it hides a secret-named field inside a text
+        # param, on top of what the two passes hid.
+        "params_echo": hide_secret_text_leaves(
+            _redact_echoed_params(
+                ctx.params,
+                connector_id=ctx.connector_id,
+                tenant=tenant,
+                op_id=ctx.descriptor.op_id,
+            )
         ),
     }
 
@@ -871,8 +876,10 @@ def proposed_effect_for_agent(
         shown = {key: value for key, value in effect.items() if key not in _BUILDER_RESULT_KEYS}
         shown.pop("preview_reason", None)
         if params:
-            shown["params_echo"] = _redact_echoed_params(
-                dict(params), connector_id=connector_id, tenant=tenant, op_id=op_id
+            shown["params_echo"] = hide_secret_text_leaves(
+                _redact_echoed_params(
+                    dict(params), connector_id=connector_id, tenant=tenant, op_id=op_id
+                )
             )
         populated, reason = describe_preview_provenance(
             shown if params else None, op_id=op_id, stored_op_class=shown.get("op_class")
@@ -1053,7 +1060,11 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
     except Exception as exc:
         # Fail-soft: a preview is a convenience, the park is the
         # safety-relevant action. Never let a dry-run fault block it.
-        marker = _preview_unavailable_marker(ctx, exc, op_id=op_id, op_class=op_class)
+        # In a worker thread: the hiding of a long error text must not hold
+        # up other requests.
+        marker = await asyncio.to_thread(
+            _preview_unavailable_marker, ctx, exc, op_id=op_id, op_class=op_class
+        )
         if not ctx.agent_preview:
             failure_keys = await asyncio.to_thread(
                 _preview_failure_keys, ctx, exc, op_id=op_id, marker=marker

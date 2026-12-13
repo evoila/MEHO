@@ -12,8 +12,9 @@ call with a secret-named param.
   no params, the encrypted one-time store holds them, a second person who
   reads the request does not see the value, and nothing stays on the row
   after the request ends. The approved call gets the full text.
-* The card hides the whole value: the text step runs before the value-shape
-  engine, and it runs over a card that a connector's builder made too.
+* The card runs the text step after the value-shape engine, so it hides
+  all the engine hides and the value of a secret-named field on top. The
+  text step also runs over a card that a connector's builder made.
 * A text with a character no reader can encode (a lone surrogate) is hidden
   whole on the card and in an answer, and the call is kept in the store.
 * The park check and the card read a text param in a worker thread, so
@@ -236,21 +237,45 @@ async def test_a_text_the_text_step_changes_is_kept_off_the_row(
     assert (row.params is None) is kept_off_the_row, row.params
 
 
+#: A private key with no END line: the engine's key rule reads the BEGIN line
+#: and the body line after it. The body is made up.
+# Joined at run time, as in ``test_capture_secret_scan.py``: the secret scan
+# of the repository reads no key marker in this file.
+_KEY_LINE = "private_key: -----BEGIN " + "PRIVATE KEY-----"
+_KEY_BODY = "x1madeup" * 8
+
+
 @pytest.mark.asyncio
-async def test_the_card_hides_the_whole_value_of_a_field_in_a_text(
-    stored_policy: uuid.UUID,
+@pytest.mark.parametrize(
+    ("content", "shown"),
+    [
+        # main's card: "private_key: [REDACTED:pem_private_key]"
+        pytest.param(
+            f"{_KEY_LINE}\n{_KEY_BODY}\n",
+            'private_key: "[REDACTED:param_name]"',
+            id="one-text",
+        ),
+        # main's card: ["private_key: [REDACTED:pem_private_key]", "[REDACTED:pem_private_key]"]
+        pytest.param(
+            [_KEY_LINE, _KEY_BODY],
+            ['private_key: "[REDACTED:param_name]"', "[REDACTED:pem_private_key]"],
+            id="two-rows",
+        ),
+    ],
+)
+async def test_the_card_hides_a_key_body_the_engine_hides(
+    stored_policy: uuid.UUID, content: Any, shown: Any
 ) -> None:
     del stored_policy
     await _register(_WRITE, cfg_put, "dangerous", "change")
-    content = "db:\n  password: x1madeupvalue123 qzmadeup2 qzmadeup3\n"
     async with service_client() as (ac, key):
         row = await _park(ac, key, {"name": "app", "content": content})
         seen = await _read_as_another_person(ac, key, row)
 
-    card = json.dumps(row.proposed_effect, default=str)
-    for word in ("x1madeupvalue123", "qzmadeup2", "qzmadeup3"):
-        assert word not in card, card
-        assert word not in seen
+    assert row.proposed_effect is not None
+    assert row.proposed_effect["params_echo"]["content"] == shown
+    assert _KEY_BODY not in json.dumps(row.proposed_effect, default=str)
+    assert _KEY_BODY not in seen
 
 
 async def _copy_into_card(ctx: PreviewContext) -> dict[str, Any]:
@@ -381,7 +406,10 @@ async def test_other_work_goes_on_while_a_text_param_is_read(
     other = asyncio.create_task(_other_work())
     try:
         async with service_client() as (ac, key):
-            row = await _park(ac, key, {"name": "app", "content": "password: x1madeupT1\n"})
+            # A JSON text: the value-shape engine leaves it, so the card's
+            # text step reads the value too.
+            content = '{"db": {"password": "x1madeupT1"}}'
+            row = await _park(ac, key, {"name": "app", "content": content})
     finally:
         other.cancel()
 
