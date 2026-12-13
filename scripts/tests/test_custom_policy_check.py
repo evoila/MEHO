@@ -25,6 +25,7 @@ from custom_policy_check_fixture import (
     EDIT_REQUEST,
     FAR_FUTURE,
     FRESH_AUTH_TIME,
+    GRANT_REFUSAL,
     OPS,
     OTHER_ADMIN_SUB,
     PARAMS,
@@ -53,6 +54,7 @@ from custom_policy_check_fixture import (
     result_lines,
     row,
     rows,
+    step_row,
     waiting,
     write_answers,
 )
@@ -211,8 +213,8 @@ class FullRunTest(DryRunTestCase):
 class StartTest(DryRunTestCase):
     """The script runs only on a test install, and says plainly why it stops."""
 
-    def assert_refused(self, *parts: str) -> None:
-        result = self.run_script()
+    def assert_refused(self, *parts: str, **extra: str) -> None:
+        result = self.run_script(**extra)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         for part in parts:
             self.assertIn(part, result.stderr)
@@ -294,6 +296,45 @@ class StartTest(DryRunTestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("CPC_FRESH_SIGN_IN_SECONDS must be a whole number", result.stderr)
 
+    def test_a_run_call_that_is_the_destructive_call_stops_before_any_call(self) -> None:
+        self.assert_refused(
+            "refused: CPC_OP_DESTRUCTIVE_RUN is the same call as CPC_OP_DESTRUCTIVE.",
+            "Check 14 runs CPC_OP_DESTRUCTIVE_RUN, so it needs a disposable object of its own.",
+            CPC_OP_DESTRUCTIVE_RUN=OPS["CPC_OP_DESTRUCTIVE"],
+        )
+
+    def test_the_same_destructive_operation_with_other_params_is_another_call(self) -> None:
+        same_op = {"CPC_OP_DESTRUCTIVE_RUN": OPS["CPC_OP_DESTRUCTIVE"]}
+        self.assert_refused(
+            "refused: CPC_OP_DESTRUCTIVE_RUN is the same call as CPC_OP_DESTRUCTIVE.",
+            CPC_PARAMS_DESTRUCTIVE='{"namespace": "cpc-a", "force": true}',
+            CPC_PARAMS_DESTRUCTIVE_RUN='{"force":true,"namespace":"cpc-a"}',
+            **same_op,
+        )
+        result = self.run_script(
+            CPC_PARAMS_DESTRUCTIVE='{"namespace": "cpc-a"}',
+            CPC_PARAMS_DESTRUCTIVE_RUN='{"namespace": "cpc-b"}',
+            **same_op,
+        )
+        self.assertEqual(result.returncode, NOT_COMPLETE, result.stdout + result.stderr)
+        self.assertNotIn("refused", result.stderr)
+
+    def test_an_operation_of_check_9_that_another_setting_names_stops_before_any_call(
+        self,
+    ) -> None:
+        for value, other in (
+            (OPS["CPC_OP_CAUTION"], "CPC_OP_CAUTION"),
+            ("k8s k8s.cordon web-b", "CPC_OP_CAUTION"),
+            (OPS["CPC_OP_MULTI_STEP"], "CPC_OP_MULTI_STEP"),
+        ):
+            with self.subTest(value=value):
+                self.assert_refused(
+                    f"refused: CPC_OP_WRITE and {other} name the same operation.",
+                    "Check 9 raises the level of CPC_OP_WRITE, so it needs an operation that no "
+                    "other setting names.",
+                    CPC_OP_WRITE=value,
+                )
+
     def test_the_removed_baseline_option_is_refused(self) -> None:
         result = self.run_script("--record-baseline", "baseline.tsv")
         self.assertEqual(result.returncode, 2)
@@ -311,14 +352,39 @@ class Check6Test(DryRunTestCase):
             call("c6-nopreview", "awaiting_approval", request="req-c6-nopreview"),
             call("c6-nopreview", "ok"),
             call("c6-nopreview", "error", code="connector_error"),
+            call(
+                "c6-nopreview",
+                "awaiting_approval",
+                request="req-c6-nopreview",
+                code="preview_binding_required",
+            ),
+            call("c6-nopreview", "error", code="preview_binding_required"),
         ):
-            with self.subTest(status=answer["body"]["status"]):
+            with self.subTest(answer=answer["body"]):
                 self.answers = good_answers()
                 self.answers["c6-nopreview"] = answer
                 self.answers["withdraw-req-c6-nopreview-status"] = request("pending")
                 self.answers["withdraw-req-c6-nopreview"] = {"code": 200, "body": {}}
                 self.assert_one_fail(
                     self.run_script(), self.NO_PREVIEW, "expected preview_binding_required"
+                )
+
+    def test_a_destructive_call_without_a_preview_makes_no_request(self) -> None:
+        for status in ("awaiting_approval", "denied"):
+            with self.subTest(status=status):
+                self.answers = good_answers()
+                self.answers["c6-nopreview"] = call(
+                    "c6-nopreview",
+                    status,
+                    request="req-c6-nopreview",
+                    code="preview_binding_required",
+                )
+                self.answers["withdraw-req-c6-nopreview-status"] = request("pending")
+                self.answers["withdraw-req-c6-nopreview"] = {"code": 200, "body": {}}
+                self.assert_one_fail(
+                    self.run_script(),
+                    self.NO_PREVIEW,
+                    "expected no request; MEHO made request req-c6-nopreview",
                 )
 
     def test_the_refusal_without_a_preview_needs_its_audit_row(self) -> None:
@@ -358,6 +424,22 @@ class Check6Test(DryRunTestCase):
                 self.answers["c6-agent-approve-rows"] = rows({**attempt, "payload": payload})
                 self.assert_one_fail(
                     self.run_script(), self.AGENT, "expected rule floor:agent_never_approves"
+                )
+
+    def test_the_row_of_the_attempt_needs_the_caller_kind_of_a_service_login(self) -> None:
+        for kind in ("personal_agent", None):
+            with self.subTest(kind=kind):
+                self.answers = good_answers()
+                attempt = self.answers["c6-agent-approve-rows"]["body"]["rows"][0]
+                if kind is None:
+                    del attempt["caller_kind"]
+                else:
+                    attempt["caller_kind"] = kind
+                self.assert_one_fail(
+                    self.run_script(),
+                    self.AGENT,
+                    f"caller kind {kind or 'none'}",
+                    "expected caller kind service_agent",
                 )
 
     def test_a_row_of_an_attempt_on_another_request_does_not_count(self) -> None:
@@ -551,6 +633,15 @@ class Check9Test(DryRunTestCase):
             self.run_script(), self.WHO, "expected the approval of the Admin who asked"
         )
 
+    def test_an_approval_with_a_token_is_not_an_approval_in_the_web_console(self) -> None:
+        self.answers["c9-rows"]["body"]["rows"][0]["caller_kind"] = "personal_agent"
+        self.assert_one_fail(
+            self.run_script(),
+            self.WHO,
+            "caller kind personal_agent",
+            "expected caller kind person (an approval in the web console)",
+        )
+
     def test_the_raise_needs_its_audit_row(self) -> None:
         self.answers["c9-edit-rows"] = rows(request_row("c8-edit"))
         self.assert_one_fail(self.run_script(), self.ASK, "no audit row")
@@ -738,18 +829,34 @@ class Check12ConsoleTest(DryRunTestCase):
             ],
         )
 
-    def test_takes_back_only_a_console_request_of_its_operation_made_in_the_step(self) -> None:
+    def test_takes_back_only_a_console_request_with_the_work_reference_of_its_step(self) -> None:
+        ref = f"{WORK_REF}-p12"
         self.answers["c12-person-requests"] = queue(
-            waiting("req-old", PERSON_SUB, "k8s.restart", "2025-12-31T23:59:00Z"),
-            waiting("req-other-op", PERSON_SUB, "k8s.scale"),
-            waiting("req-other-person", "operator-2", "k8s.restart"),
-            waiting("req-c12-personal-dangerous", PERSON_SUB, "k8s.restart"),
-            waiting("req-console-dangerous", PERSON_SUB, "k8s.restart"),
+            waiting("req-console-dangerous", PERSON_SUB, "k8s.restart", work_ref=ref),
+            waiting("req-other-session", PERSON_SUB, "k8s.restart", FAR_FUTURE),
+            waiting("req-other-person", "operator-2", "k8s.restart", work_ref=ref),
         )
-        for req in ("req-old", "req-other-op", "req-other-person"):
+        for req in ("req-other-session", "req-other-person"):
             self.answers[f"withdraw-{req}-status"] = {"code": 500, "body": None}
         result = self.run_script()
         self.assertEqual(self.left_lines(result), [])
+
+    def test_a_console_row_without_the_work_reference_of_the_step_does_not_count(self) -> None:
+        for ref in ("someone-elses-ticket", None):
+            with self.subTest(ref=ref):
+                self.answers = good_answers()
+                found = console_row(
+                    "c12-person-caution", "model:person_runs_caution", "ok", work_ref=ref or ""
+                )
+                if ref is None:
+                    del found["work_ref"]
+                self.answers["c12-person-caution"] = rows(found)
+                self.assert_one_fail(
+                    self.run_script(),
+                    f"{self.WHO}: k8s.cordon no answer",
+                    "no audit row of the Operator's call in the web console with the work "
+                    f"reference {WORK_REF}-p12",
+                )
 
     def test_needs_a_person(self) -> None:
         del self.answers["p12"]
@@ -826,9 +933,66 @@ class Check13Test(DryRunTestCase):
                     f"{self.CALL}: not run: waits for the person step 13", self.skips(result)
                 )
 
+    def test_after_a_grant_that_is_not_revoked_no_later_destructive_call_is_sent(self) -> None:
+        self.answers["c13-grant"] = {"code": 201, "body": {"id": "grant-1"}}
+        self.answers["c13-grant-revoke"] = {"code": 500, "body": None}
+        result = self.run_script()
+        skips = self.skips(result)
+        for line in (
+            "check 14 destructive (a service login, a service agent, REST)",
+            "check 19 destructive (an Admin's token, a personal agent, REST)",
+            "check 19 destructive (a service login, a service agent, MCP)",
+        ):
+            self.assertIn(f"{line}: not run: the standing grant of check 13 is not revoked", skips)
+        after = [
+            line
+            for line in result_lines(result.stdout)
+            if "check 14 destructive" in line or "check 19 destructive" in line
+        ]
+        self.assertEqual([line for line in after if not line.startswith("[skip]")], [], after)
+
+    def test_a_lost_answer_to_the_grant_is_an_unknown_grant(self) -> None:
+        del self.answers["c13-grant"]
+        result = self.run_script()
+        self.assert_one_fail(result, self.GRANT, "expected HTTP 422")
+        self.assertEqual(
+            self.left_lines(result),
+            [
+                "[left] the standing grant of check 13 for k8s.namespace.delete: unknown whether "
+                "MEHO made it (no answer); look at the standing grants of the service login and "
+                "revoke it if it is there"
+            ],
+        )
+        self.assertIn(f"{self.CALL}: not run: waits for the person step 13", self.skips(result))
+
+    def test_each_refusal_text_of_a_destructive_grant_passes(self) -> None:
+        for detail in (
+            GRANT_REFUSAL,
+            "op 'k8s.namespace.delete' is destructive on this target (code_level); a destructive "
+            "call always waits for a person, so no standing grant covers it",
+            "op 'k8s.namespace.delete' is delete-shaped (matches configured pattern '*.delete'); "
+            "delete-shaped operations are never grantable",
+        ):
+            with self.subTest(detail=detail):
+                self.answers = good_answers()
+                self.answers["c13-grant"] = {"code": 422, "body": {"detail": detail}}
+                self.assert_passes(self.run_script(), self.GRANT)
+
     def test_a_refusal_for_another_reason_is_not_the_refusal_of_the_grant(self) -> None:
         shape = [{"loc": ["body", "reason"], "msg": "Field required"}]
-        for code, detail in ((403, "x"), (400, "x"), (0, "x"), (422, shape), (422, None)):
+        exists = (
+            "an active selector grant for principal 'service-1' on op 'k8s.namespace.delete' / "
+            "connector 'k8s' / target_product=None / target_name_pattern='web-a' already exists; "
+            "revoke it first"
+        )
+        for code, detail in (
+            (403, "x"),
+            (400, "x"),
+            (0, "x"),
+            (422, shape),
+            (422, None),
+            (422, exists),
+        ):
             with self.subTest(code=code, detail=detail):
                 self.answers = good_answers()
                 self.answers["c13-grant"] = {"code": code, "body": {"detail": detail}}
@@ -884,6 +1048,22 @@ class Check14Test(DryRunTestCase):
         self.answers = good_answers()
         self.set_decision("c14-admin", "req-c14-destructive", OPERATOR_RULE, OTHER_ADMIN_SUB)
         self.assert_one_fail(self.run_script(), self.ADMIN, "expected rule approve:admin_all")
+
+    def test_an_approval_with_a_token_is_not_an_approval_in_the_web_console(self) -> None:
+        for kind in ("personal_agent", None):
+            with self.subTest(kind=kind):
+                self.answers = good_answers()
+                decided = self.answers["c14-own-rows"]["body"]["rows"][0]
+                if kind is None:
+                    del decided["caller_kind"]
+                else:
+                    decided["caller_kind"] = kind
+                self.assert_one_fail(
+                    self.run_script(),
+                    self.OWN,
+                    f"caller kind {kind or 'none'}",
+                    "expected caller kind person (an approval in the web console)",
+                )
 
     def test_an_approval_needs_its_own_decision_row(self) -> None:
         for answer in (
@@ -1065,7 +1245,7 @@ class Check15Test(DryRunTestCase):
 
     def test_the_person_in_the_console_must_wait_too(self) -> None:
         self.answers["c15-person"] = rows(
-            console_row("c15-person", "model:person_runs_caution", "ok")
+            console_row("c15-person", "model:person_runs_caution", "ok", work_ref=f"{WORK_REF}-p15")
         )
         self.assert_one_fail(
             self.run_script(),
@@ -1090,17 +1270,21 @@ class Check16Test(DryRunTestCase):
     RUN = "check 16 (the run after the approval, REST)"
 
     def test_the_preview_must_name_the_level_and_the_highest_step(self) -> None:
-        for reason, problem in (
+        no_step = (
+            "expected the reason to name the highest step",
+            "needs its own level below dangerous",
+        )
+        for reason, problems in (
             ("a person approves this call (level in force: caution; code_level; rule x)",
-             "expected the level in force dangerous"),
+             ("expected the level in force dangerous",)),
             ("a person approves this call (level in force: dangerous; code_level; rule x)",
-             "expected the reason to name the highest step"),
-            (None, "expected the level in force dangerous"),
+             no_step),
+            (None, ("expected the level in force dangerous",)),
         ):  # fmt: skip
             with self.subTest(reason=reason):
                 self.answers = good_answers()
                 self.answers["c16-preview"] = preview("caution", "h", policy_reason=reason)
-                self.assert_one_fail(self.run_script(), self.PREVIEW, problem)
+                self.assert_one_fail(self.run_script(), self.PREVIEW, *problems)
 
     def test_a_preview_that_fails_is_not_an_answer(self) -> None:
         self.answers["c16-preview"] = {"code": 500, "body": None}
@@ -1127,6 +1311,41 @@ class Check16Test(DryRunTestCase):
         self.answers["c16-card"] = {"code": 500, "body": None}
         self.assert_one_fail(self.run_script(), self.CARD, "could not read the request: HTTP 500")
 
+    def test_the_card_must_name_the_highest_step_as_connector_and_operation(self) -> None:
+        for steps in (
+            [["k8s.restart", "k8s"]],
+            [["", "k8s.restart"]],
+            [["k8s", "k8s.cordon"]],
+        ):
+            with self.subTest(steps=steps):
+                self.answers = good_answers()
+                effect = {"safety_level": "dangerous", "card_steps": steps}
+                self.answers["c16-card"] = request("pending", SERVICE_SUB, proposed_effect=effect)
+                self.assert_one_fail(
+                    self.run_script(),
+                    self.CARD,
+                    "expected the card to name the highest step k8s.restart as "
+                    "[connector, operation]",
+                )
+
+    def test_the_run_needs_an_audit_row_of_the_highest_step_in_this_run(self) -> None:
+        for answer in (
+            rows(),
+            rows(step_row(work_ref="someone-elses-ticket")),
+            rows(step_row(result_status="error")),
+            rows(step_row(op_id="k8s.cordon")),
+            {"code": 500, "body": None},
+        ):
+            with self.subTest(answer=answer):
+                self.answers = good_answers()
+                self.answers["c16-step-rows"] = answer
+                self.assert_one_fail(
+                    self.run_script(),
+                    self.RUN,
+                    "step row none",
+                    "no audit row of the step k8s.restart in this run",
+                )
+
     def test_the_run_must_end_with_every_step_done(self) -> None:
         for state in ("failed", "uncertain", "started", None):
             with self.subTest(state=state):
@@ -1140,22 +1359,21 @@ class Check16Test(DryRunTestCase):
                 )
 
     def test_a_step_that_asks_for_its_own_approval_fails_and_is_taken_back(self) -> None:
+        ref = f"{WORK_REF}-c16-call"
         self.answers["c16-step-requests"] = queue(
-            waiting("req-step", SERVICE_SUB, "k8s.restart"),
+            waiting("req-step", SERVICE_SUB, "k8s.restart", work_ref=ref),
             waiting("req-c18-call", SERVICE_SUB, "k8s.restart"),
-            waiting("req-c12-service-dangerous", SERVICE_SUB, "k8s.restart"),
-            waiting("req-someone", "service-2", "k8s.restart"),
-            waiting("req-before-the-approval", SERVICE_SUB, "k8s.restart", "2025-12-31T00:00:00Z"),
+            waiting(
+                "req-other-session", SERVICE_SUB, "vmw.vm.reset", work_ref="someone-elses-ticket"
+            ),
+            waiting("req-someone", "service-2", "k8s.restart", work_ref=ref),
         )
         self.answers["withdraw-req-step-status"] = request("pending", SERVICE_SUB)
         self.answers["withdraw-req-step"] = {"code": 500, "body": None}
-        self.answers["withdraw-req-c18-call-status"] = request("pending", SERVICE_SUB)
         result = self.run_script()
-        # req-c18-call is not made yet when check 16 reads the queue, so it counts as a step's.
-        self.assert_one_fail(
-            result,
-            self.RUN,
-            "a step asked for an approval of its own: request req-step req-c18-call",
+        line = self.assert_one_fail(result, self.RUN)
+        self.assertTrue(
+            line.endswith("; a step asked for an approval of its own: request req-step"), line
         )
         self.assertEqual(
             self.left_lines(result),
@@ -1213,6 +1431,15 @@ class Check17Test(DryRunTestCase):
             "expected approved",
             "no audit row of the approval",
             "expected rule test_mode:robot_approval",
+        )
+
+    def test_an_approval_with_a_token_is_not_an_approval_in_the_web_console(self) -> None:
+        self.answers["c17-rows"]["body"]["rows"][0]["caller_kind"] = "personal_agent"
+        self.assert_one_fail(
+            self.run_script(),
+            self.WHO,
+            "caller kind personal_agent",
+            "expected caller kind person (an approval in the web console)",
         )
 
     def test_the_rule_and_the_mark_are_both_needed(self) -> None:

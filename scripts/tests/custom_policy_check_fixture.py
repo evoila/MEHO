@@ -8,7 +8,9 @@ The same answer files serve the script's dry mode (``--dry-run``) and a
 live run against the stand-in ``curl`` and ``meho`` programs, which read
 the step name from ``CPC_STEP`` and answer from the same folder. The
 stand-ins write one JSON line per start to a log: their command line, the
-address, the body, and a short hash of the token they got.
+address, the body, and a short hash of the token they got. The stand-in
+``curl`` sends a stop signal to the run at each step that ``CPC_STUB_STOP_AT``
+names (step names with a space between them).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ OPS = {
     "CPC_OP_CAUTION": "k8s k8s.cordon web-a",
     "CPC_OP_DANGEROUS": "k8s k8s.restart",
     "CPC_OP_DESTRUCTIVE": "k8s k8s.namespace.delete web-a",
+    "CPC_OP_DESTRUCTIVE_RUN": "k8s k8s.namespace.delete web-b",
     "CPC_OP_WRITE": "k8s k8s.annotate web-a",
     "CPC_OP_GRANTED": "vmw vmw.vm.reset vc-a",
     "CPC_OP_GRANTED_CREDENTIAL": "vault vault.kv.read vault-a",
@@ -98,6 +101,12 @@ MULTI_STEP_REASON = (
 AGENT_REFUSAL = (
     "human_principal_required: this is a human-only governance decision. "
     "Rule: floor:agent_never_approves."
+)
+#: MEHO's refusal of a standing grant for a destructive operation.
+GRANT_REFUSAL = (
+    "op 'k8s.namespace.delete' is safety_level=destructive; delete-shaped operations are "
+    "never grantable — a standing grant is the floor of what runs unattended, not a bypass "
+    "of a destructive gate"
 )
 LEVEL_REFUSAL = (
     "risk_level_below_classification: safety_level 'safe' is lower than the "
@@ -197,33 +206,57 @@ def request_row(step: str) -> dict[str, Any]:
 
 
 def console_row(
-    step: str, rule: str, status: str = "pending", *, sub: str = PERSON_SUB, ts: str = CONSOLE_AT
+    step: str,
+    rule: str,
+    status: str = "pending",
+    *,
+    sub: str = PERSON_SUB,
+    ts: str = CONSOLE_AT,
+    work_ref: str = f"{WORK_REF}-p12",
 ) -> dict[str, Any]:
-    """The audit row of a call a person made in the web console."""
+    """The audit row of a call a person made in the web console, with a work reference."""
     body: dict[str, Any] = row(step, rule, "person", status)["body"]
-    body.update(ts=ts, principal_sub=sub)
+    body.update(ts=ts, principal_sub=sub, work_ref=work_ref)
     return body
 
 
-def waiting(request: str, sub: str, op: str, created: str = FAR_FUTURE) -> dict[str, Any]:
+def waiting(
+    request: str, sub: str, op: str, created: str = FAR_FUTURE, *, work_ref: str | None = None
+) -> dict[str, Any]:
     """One request of the list of waiting requests."""
-    return {"id": request, "principal_sub": sub, "op_id": op, "created_at": created}
+    entry = {"id": request, "principal_sub": sub, "op_id": op, "created_at": created}
+    if work_ref is not None:
+        entry["work_ref"] = work_ref
+    return entry
 
 
 def queue(*entries: dict[str, Any]) -> dict[str, Any]:
     return {"code": 200, "body": list(entries)}
 
 
+def step_row(**changes: Any) -> dict[str, Any]:
+    """The audit row of the highest step of the multi-step call of check 16."""
+    body = {
+        "id": audit_id("c16-step"),
+        "op_id": "k8s.restart",
+        "result_status": "ok",
+        "work_ref": f"{WORK_REF}-c16-call",
+    }
+    body.update(changes)
+    return body
+
+
 def decision(
     step: str, request: str, approve_rule: str, by: str, *, ts: str = DECIDED_AT, **payload: Any
 ) -> dict[str, Any]:
-    """The audit row of the approval of one request."""
+    """The audit row of the approval of one request, made in the web console."""
     return {
         "id": audit_id(step),
         "ts": ts,
         "method": "APPROVAL",
         "path": "approval.decision",
         "principal_sub": by,
+        "caller_kind": "person",
         "payload": {
             "approval_request_id": request,
             "decision": "approved",
@@ -305,8 +338,8 @@ def _approved(
 
 def _first_checks(a: dict[str, dict[str, Any]]) -> None:
     """Checks 6, 8, 9 and 11."""
-    a["c6-nopreview"] = call("c6-nopreview", "error", code="preview_binding_required")
-    a["c6-nopreview-row"] = row("c6-nopreview", "", "service_agent", "error")
+    a["c6-nopreview"] = call("c6-nopreview", "denied", code="preview_binding_required")
+    a["c6-nopreview-row"] = row("c6-nopreview", "", "service_agent", "denied")
     a["c6-request"] = call("c6-request", "awaiting_approval", request="req-c6-request")
     a["c6-agent-approve"] = {"code": 403, "body": {"detail": AGENT_REFUSAL}}
     a["c6-agent-approve-request"] = request("pending")
@@ -314,6 +347,7 @@ def _first_checks(a: dict[str, dict[str, Any]]) -> None:
         "c6-agent-approve", "/api/v1/approvals/req-c6-request/approve", SERVICE_SUB, 403
     )
     attempt["payload"] = {"approval_rule": "floor:agent_never_approves"}
+    attempt["caller_kind"] = "service_agent"
     a["c6-agent-approve-rows"] = rows(attempt)
     a["c8-edit"] = {"code": 400, "body": {"detail": LEVEL_REFUSAL}}
     a["c8-edit-rows"] = rows(request_row("c8-edit"))
@@ -381,19 +415,21 @@ def _default_policy(a: dict[str, dict[str, Any]]) -> None:
         console_row("c12-person-caution", "model:person_runs_caution", "ok")
     )
     a["c12-person-dangerous"] = rows(console_row("c12-person-dangerous", "model:waits_for_person"))
-    a["c12-person-requests"] = queue(waiting("req-console-dangerous", PERSON_SUB, "k8s.restart"))
+    a["c12-person-requests"] = queue(
+        waiting("req-console-dangerous", PERSON_SUB, "k8s.restart", work_ref=f"{WORK_REF}-p12")
+    )
+    destructive_ref = f"{WORK_REF}-p12-destructive"
     a["c12-person-destructive"] = rows(
-        console_row("c12-person-destructive", "model:destructive_waits")
+        console_row("c12-person-destructive", "model:destructive_waits", work_ref=destructive_ref)
     )
     a["c12-person-destructive-requests"] = queue(
-        waiting("req-console-destructive", PERSON_SUB, "k8s.namespace.delete")
+        waiting(
+            "req-console-destructive", PERSON_SUB, "k8s.namespace.delete", work_ref=destructive_ref
+        )
     )
     _runs(a, "c13-dangerous", "model:standing_grant_runs", "service_agent")
     _runs(a, "c13-credential", "model:standing_grant_runs", "service_agent")
-    a["c13-grant"] = {
-        "code": 422,
-        "body": {"detail": "op 'k8s.namespace.delete' is safety_level=destructive"},
-    }
+    a["c13-grant"] = {"code": 422, "body": {"detail": GRANT_REFUSAL}}
     a["c13-grant-rows"] = rows(request_row("c13-grant"))
     _destructive(a, "c13-destructive", "service_agent")
 
@@ -417,8 +453,11 @@ def _approvals(a: dict[str, dict[str, Any]]) -> None:
     )
     _waits(a, "c15-personal", "model:always_waits", "personal_agent")
     _waits(a, "c15-service", "model:always_waits", "service_agent")
-    a["c15-person"] = rows(console_row("c15-person", "model:always_waits"))
-    a["c15-person-requests"] = queue(waiting("req-console-imported", PERSON_SUB, "pets.rename"))
+    imported_ref = f"{WORK_REF}-p15"
+    a["c15-person"] = rows(console_row("c15-person", "model:always_waits", work_ref=imported_ref))
+    a["c15-person-requests"] = queue(
+        waiting("req-console-imported", PERSON_SUB, "pets.rename", work_ref=imported_ref)
+    )
     a["c16-preview"] = preview("caution", "h-c16", policy_reason=MULTI_STEP_REASON)
     _waits(a, "c16-call", "model:waits_for_person", "service_agent")
     a["c16-card"] = request(
@@ -427,7 +466,7 @@ def _approvals(a: dict[str, dict[str, Any]]) -> None:
         proposed_effect={
             "safety_level": "dangerous",
             "registered_level": "caution",
-            "card_steps": [["k8s.cordon", "k8s"], ["k8s.restart", "k8s"]],
+            "card_steps": [["k8s", "k8s.cordon"], ["k8s", "k8s.restart"]],
         },
     )
     _approved(a, "c16", "req-c16-call", SERVICE_SUB, operator_rule, PERSON_SUB)
@@ -438,6 +477,7 @@ def _approvals(a: dict[str, dict[str, Any]]) -> None:
         result_state="executed",
         resume_outcome={"result_status": "ok", "audit_id": audit_id("c16-run")},
     )
+    a["c16-step-rows"] = rows(step_row())
     a["c16-step-requests"] = queue()
     _waits(a, "c17-call", "model:waits_for_person", "service_agent")
     _approved(
@@ -568,7 +608,7 @@ entry = {"prog": "curl", "argv": sys.argv[1:], "step": step, "method": values["-
          "url": url, "auth": auth, "body": data}
 with open(os.environ["CPC_STUB_LOG"], "a") as log:
     log.write(json.dumps(entry) + "\n")
-if os.environ.get("CPC_STUB_STOP_AT") == step:
+if step in os.environ.get("CPC_STUB_STOP_AT", "").split():
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     os.killpg(os.getpgid(0), signal.SIGTERM)
 if values["-D"] and not values["-w"]:

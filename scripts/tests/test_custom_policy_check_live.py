@@ -13,6 +13,7 @@ question; the other runs have no terminal.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -25,9 +26,11 @@ from custom_policy_check_fixture import (
     MAKERS,
     OPS,
     PERSON_SUB,
+    POLICY_BEFORE,
     SERVICE_SUB,
     WORK_REF,
     LiveRun,
+    audit_id,
     good_answers,
     health,
     ready,
@@ -163,6 +166,16 @@ class FullLiveRunTest(LiveTestCase):
         self.assertEqual(without["op_id"], "k8s.namespace.delete")
         self.assertNotIn("preview_hash", without)
 
+    def test_check_14_runs_the_destructive_call_of_its_own_setting(self) -> None:
+        self.assertEqual(self.body("c14-destructive")["target"], "web-b")
+        self.assertEqual(self.body("c14-destructive-preview")["target"], "web-b")
+        for step in ("c12-personal-destructive", "c13-destructive", "c19-admin-destructive"):
+            self.assertEqual(self.body(step)["target"], "web-a", step)
+        for step in sorted(MCP_STEPS):
+            self.assertEqual(self.body(step)["params"]["arguments"]["target"], "web-a", step)
+        self.assertEqual(self.body("c6-nopreview")["target"], "web-a")
+        self.assertEqual(self.body("c13-grant")["target_name_pattern"], "web-a")
+
     def test_the_one_approve_call_is_the_service_logins_attempt(self) -> None:
         approves = [c for c in self.full_calls if (c.get("url") or "").endswith("/approve")]
         self.assertEqual(len(approves), 1, approves)
@@ -258,6 +271,24 @@ class FullLiveRunTest(LiveTestCase):
         self.assertLess(
             self.full_calls.index(entry), self.full_calls.index(self.by_step("c13-destructive")[-1])
         )
+
+    def test_the_row_of_the_highest_step_is_read_by_the_work_reference_of_the_call(self) -> None:
+        body = self.body("c16-step-rows")
+        self.assertEqual(sorted(body), ["limit", "op_id", "since", "work_ref"])
+        self.assertEqual(body["op_id"], "k8s.restart")
+        sent = self.by_step("c16-call")[-1]["argv"]
+        self.assertIn(f"Meho-Work-Ref: {body['work_ref']}", sent)
+        self.assertIn(f"audit row {audit_id('c16-run')}", self.full_run.stdout)
+        self.assertIn(f"step row {audit_id('c16-step')}", self.full_run.stdout)
+
+    def test_the_console_steps_name_the_work_reference_to_type(self) -> None:
+        run = re.search(r"this run's work reference: (\S+)", self.full_run.stdout)
+        assert run is not None
+        for step in ("p12", "p12-destructive", "p15"):
+            self.assertIn(
+                f'type this work reference in the field "Work ref": {run.group(1)}-{step}\n',
+                self.full_run.stdout,
+            )
 
     def test_the_decisions_are_read_by_their_class(self) -> None:
         for step in ("c9-rows", "c14-own-rows", "c16-rows", "c17-rows"):
@@ -365,10 +396,8 @@ class NoTerminalTest(LiveTestCase):
         self.assertEqual(
             self.left_lines(result),
             [
-                "[left] request req-cut (sent with PERSON_TOKEN): not withdrawn, the run was "
-                "stopped",
-                "[left] request req-cut-2 (sent with SERVICE_TOKEN): not withdrawn, the run was "
-                "stopped",
+                f"[left] request {request} (sent with {token}): not withdrawn, the run was stopped"
+                for request, token in (("req-cut", "PERSON_TOKEN"), ("req-cut-2", "SERVICE_TOKEN"))
             ],
         )
         self.assertFalse([u for u in self.urls() if u.endswith("/req-cut/withdraw")])
@@ -433,6 +462,127 @@ class NoTerminalTest(LiveTestCase):
             self.left_lines(result)[-1],
             "[left] the robot login of test mode: still switched on; switch it off",
         )
+
+    RAISED: ClassVar[dict[str, Any]] = {
+        "connector_id": "k8s", "op_id": "k8s.annotate", "scope": "tenant",
+        "safety_level": "dangerous", "requires_approval": None,
+    }  # fmt: skip
+    POLICY_LEFT = (
+        "[left] the changes of the tenant's policy file (checks 18 and 19): "
+        "the tenant's policy file is not as before the run; the run was stopped; to take it "
+        "back: store the tenant's policy file as it was before the run (remove the entry "
+        '"approvals: levels: dangerous" and the two "agents" rules), and approve the import'
+    )
+    HOW_TO_LOWER = (
+        "in the review drawer of the connector, set the risk level of k8s.annotate back to its "
+        "level in the code, so no override is left"
+    )
+
+    def test_a_stop_after_the_raise_was_asked_reads_back_the_override(self) -> None:
+        answers = good_answers()
+        answers["takeback-overrides"] = {"code": 200, "body": {"overrides": [self.RAISED]}}
+        result = self.live.run(answers, CPC_STUB_STOP_AT="c9-edit-rows")
+        self.assertEqual(result.returncode, STOPPED, result.stdout + result.stderr)
+        left = self.left_lines(result)
+        self.assertEqual(len(left), 1, left)
+        self.assertTrue(
+            left[0].startswith(
+                "[left] the raise of k8s.annotate (check 9): not as before the run: "
+                "tenant override: added"
+            ),
+            left[0],
+        )
+        self.assertIn(
+            "; the run was stopped; to take it back: in the review drawer of the connector", left[0]
+        )
+        self.assertNotIn("Take back.", result.stdout)
+
+    def test_a_stop_after_the_policy_file_changed_reads_it_back(self) -> None:
+        answers = good_answers()
+        answers["takeback-policy"] = {"code": 200, "body": POLICY_BEFORE + "agents: []\n"}
+        result = self.live.run(answers, terminal=True, CPC_STUB_STOP_AT="c18-call")
+        self.assertEqual(result.returncode, STOPPED, result.stdout + result.stderr)
+        self.assertEqual(self.left_lines(result), [self.POLICY_LEFT])
+        self.assertNotIn("Take back.", result.stdout)
+
+    def test_a_stop_between_the_grant_and_its_revoke_names_the_grant(self) -> None:
+        answers = good_answers()
+        answers["c13-grant"] = {"code": 201, "body": {"id": "grant-1"}}
+        result = self.live.run(answers, terminal=True, CPC_STUB_STOP_AT="c13-grant-revoke")
+        self.assertEqual(result.returncode, STOPPED, result.stdout + result.stderr)
+        self.assertEqual(
+            self.left_lines(result),
+            [
+                "[left] the standing grant grant-1 of check 13 for k8s.namespace.delete: MEHO "
+                "made it, and the run was stopped before it was revoked; revoke it"
+            ],
+        )
+        self.assertNotIn("c13-destructive", self.steps(self.live.calls()))
+
+    def test_a_stop_before_the_answer_to_the_grant_is_read_names_the_grant(self) -> None:
+        result = self.live.run(good_answers(), terminal=True, CPC_STUB_STOP_AT="c13-grant")
+        self.assertEqual(result.returncode, STOPPED, result.stdout + result.stderr)
+        self.assertEqual(
+            self.left_lines(result),
+            [
+                "[left] the standing grant of check 13 for k8s.namespace.delete: unknown whether "
+                "MEHO made it (the run was stopped before its answer was read); look at the "
+                "standing grants of the service login and revoke it if it is there"
+            ],
+        )
+        made = self.steps(self.live.calls())
+        self.assertNotIn("c13-grant-revoke", made)
+        self.assertNotIn("c13-destructive", made)
+
+    def test_a_stop_during_the_clean_up_still_reads_back_what_the_run_changed(self) -> None:
+        answers = good_answers()
+        answers["takeback-policy"] = {"code": 200, "body": POLICY_BEFORE + "agents: []\n"}
+        result = self.live.run(
+            answers, terminal=True, CPC_STUB_STOP_AT="withdraw-req-c19-admin-destructive-status"
+        )
+        self.assertEqual(result.returncode, STOPPED, result.stdout + result.stderr)
+        self.assertEqual(
+            self.left_lines(result),
+            [
+                "[left] request req-c19-admin-destructive (sent with ADMIN_TOKEN): "
+                "not withdrawn, the run was stopped",
+                "[left] request req-c19-service-destructive (sent with SERVICE_TOKEN): "
+                "not withdrawn, the run was stopped",
+                self.POLICY_LEFT,
+            ],
+        )
+        self.assertNotIn("Take back.", result.stdout)
+        steps = self.steps(self.live.calls())
+        self.assertEqual(steps[-2:], ["takeback-overrides", "takeback-policy"])
+
+    def test_a_second_stop_during_the_read_back_names_what_was_not_read_back(self) -> None:
+        result = self.live.run(
+            good_answers(), terminal=True, CPC_STUB_STOP_AT="c18-call takeback-overrides"
+        )
+        self.assertEqual(result.returncode, STOPPED, result.stdout + result.stderr)
+        self.assertEqual(
+            self.left_lines(result),
+            [
+                "[left] the raise of k8s.annotate (check 9): not read back, the run was stopped; "
+                f"to take it back: {self.HOW_TO_LOWER}",
+                "[left] the changes of the tenant's policy file (checks 18 and 19): not read "
+                "back, the run was stopped; to take it back: store the tenant's policy file as "
+                'it was before the run (remove the entry "approvals: levels: dangerous" and the '
+                'two "agents" rules), and approve the import',
+            ],
+        )
+        self.assertEqual(self.steps(self.live.calls())[-1], "takeback-overrides")
+
+    def test_the_edit_of_an_operation_id_with_reserved_characters_is_encoded(self) -> None:
+        self.live.run(good_answers(), CPC_OP_WRITE="k8s PATCH:/widgets/{id}?action=x web-a")
+        address = (
+            f"{BACKPLANE}/api/v1/connectors/k8s/operations/"
+            "PATCH%3A%2Fwidgets%2F%7Bid%7D%3Faction%3Dx"
+        )
+        for step in ("c8-edit", "c9-edit"):
+            edits = [c for c in self.live.calls() if c["step"] == step]
+            self.assertEqual([c["url"] for c in edits], [address], step)
+            self.assertEqual(edits[0]["method"], "PATCH")
 
     def test_bash_x_stops_before_any_token_is_printed(self) -> None:
         result = self.live.run(good_answers(), bash_args=("-x",))
