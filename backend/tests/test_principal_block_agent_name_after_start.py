@@ -8,7 +8,13 @@ the start compare that name as well as the login id:
 
 * the approved run of the agent's request runs nothing;
 * the next step of the agent's running multi-step operation is not sent;
-* the check while a call runs (``raise_if_send_refused``) refuses.
+* the check while a call runs (``raise_if_send_refused``) refuses;
+* the agent's own wait for the approval stops before the next step;
+* the refusal is final: a re-run after the unblock runs nothing;
+* the approve of a request that waits for the one who asked (a call
+  whose answer has a field only the caller gets) is refused, on the
+  service path and in the console, and a run after the unblock runs nothing;
+* the agent's open announcement stream ends.
 
 The controls: an agent that is not blocked, and a block of another agent's
 name, change nothing; a block of the login id refuses as before.
@@ -27,23 +33,34 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from sqlalchemy import select
 
+from meho_backplane.agent.approval_wait import resume_or_surface_awaiting_approval
+from meho_backplane.api.v1.feed import token_liveness
+from meho_backplane.auth.jwt import verify_jwt
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.auth.principal_block import (
     PrincipalBlockedStepError,
     raise_if_send_refused,
     reset_block_cache,
+    unblock_principal,
 )
 from meho_backplane.auth.principal_block_run import tracking_run
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest
-from meho_backplane.operations import DispatchChild, register_composite_operation
+from meho_backplane.db.models import ApprovalRequest, AuditLog
+from meho_backplane.operations import (
+    DispatchChild,
+    register_composite_operation,
+    register_typed_operation,
+)
+from meho_backplane.operations._secret_values import register_caller_only_fields
 from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
 )
 from meho_backplane.operations.composite import run_governed_subop
 from meho_backplane.operations.governed_subops import register_governed_subops
+from meho_backplane.ui.routes.approvals.run_watch import start_approved_run
 
 from . import _agent_block_paths as p
 from .test_principal_block_agent_paths import _env, world
@@ -229,6 +246,7 @@ async def test_the_next_step_after_a_block_by_name_is_not_sent(
     if stops:
         assert _STEPS == ["first"]
         assert result.status == "denied", result
+        assert (result.extras or {}).get("error_code") == "principal_blocked", result
     else:
         assert _STEPS == ["first", "second"]
         assert result.status == "ok", result
@@ -248,3 +266,216 @@ async def test_the_check_while_a_call_runs_reads_the_agent_name(
                 await raise_if_send_refused()
         else:
             await raise_if_send_refused()
+
+
+#: A call whose answer has a field only the caller gets: an approve runs
+#: nothing, and the one who asked runs it once (as ``secret.handoff.export``).
+_HANDOFF_OP = "vault.sample.handoff"
+
+#: The two blocks that stop the agent.
+_STOPPING = [
+    pytest.param(p.AGENT, id="the-agent-name"),
+    pytest.param(p.AGENT_SUB, id="the-login-id"),
+]
+
+
+async def _unblock(sub: str) -> None:
+    admin = _reviewer().model_copy(update={"sub": _ADMIN})
+    await unblock_principal(admin, sub, reason="the agent may work")
+    reset_block_cache()
+
+
+async def _rows(request_id: uuid.UUID, path: str) -> list[dict[str, Any]]:
+    """The payloads of the audit rows of *request_id* with *path*."""
+    async with get_sessionmaker()() as session:
+        rows = (await session.scalars(select(AuditLog).where(AuditLog.path == path))).all()
+    return [
+        dict(row.payload or {})
+        for row in rows
+        if (row.payload or {}).get("approval_request_id") == str(request_id)
+    ]
+
+
+@pytest.mark.parametrize("blocked", _STOPPING)
+async def test_a_refusal_for_a_block_is_final_after_the_unblock(
+    world: tuple[httpx.AsyncClient, Any], blocked: str
+) -> None:
+    ac, key = world
+    asked = await p.call(ac, p.agent_token(key), p.UPDATE_OP)
+    request_id = uuid.UUID(asked.json()["extras"]["approval_request_id"])
+    await _block(ac, key, blocked)
+    refused = await _approve_and_run(request_id)
+    assert (refused.extras or {}).get("error_code") == "principal_blocked", refused
+    await _unblock(blocked)
+
+    rerun = await ac.post(
+        f"/api/v1/approvals/{request_id}/rerun", json={}, headers=p.auth(p.agent_token(key))
+    )
+
+    assert rerun.status_code == 409, rerun.text
+    assert "asker_blocked" in rerun.text
+    assert p.ran == []
+    stored = await _stored(request_id)
+    assert (stored.resume_result or {})["extras"]["error_code"] == "principal_blocked"
+    assert stored.rerun_count == 0
+    assert [row.get("refusal") for row in await _rows(request_id, "approval.rerun")] == [
+        "asker_blocked"
+    ]
+
+
+async def _handoff(operator: Operator, target: Any, params: dict[str, Any]) -> dict[str, Any]:
+    p.ran.append((_HANDOFF_OP, dict(params)))
+    return {"handoff": "h-madeup", "status": "made"}
+
+
+async def _ask_handoff(ac: httpx.AsyncClient, key: Any) -> uuid.UUID:
+    await register_typed_operation(
+        product="vault",
+        version="1.x",
+        impl_id="vault",
+        op_id=_HANDOFF_OP,
+        handler=_handoff,
+        summary="Sample handoff.",
+        description="Sample handoff.",
+        parameter_schema={"type": "object", "properties": {"name": {"type": "string"}}},
+        when_to_use=None,
+        safety_level="caution",
+        embedding_service=p._embedding(),
+    )
+    register_caller_only_fields(_HANDOFF_OP, ("handoff",))
+    asked = await p.call(ac, p.agent_token(key), _HANDOFF_OP)
+    assert asked.json()["status"] == "awaiting_approval", asked.text
+    return uuid.UUID(asked.json()["extras"]["approval_request_id"])
+
+
+async def _approve(request_id: uuid.UUID) -> ApprovalRequest:
+    async with get_sessionmaker()() as session:
+        request = await approve_request(session, request_id, operator=_reviewer(), params=None)
+        await session.commit()
+    return request
+
+
+async def _run_handoff(ac: httpx.AsyncClient, key: Any, request_id: uuid.UUID) -> httpx.Response:
+    body = {
+        "connector_id": p.CONNECTOR_ID,
+        "op_id": _HANDOFF_OP,
+        "params": {"name": "one"},
+        "run_approved_request": str(request_id),
+    }
+    return await ac.post(p.CALL_ROUTE, json=body, headers=p.auth(p.agent_token(key)))
+
+
+async def _assert_refused_for_good(
+    ac: httpx.AsyncClient, key: Any, request_id: uuid.UUID, blocked: str
+) -> None:
+    """The stored refusal and its audit row; after the unblock the agent's run runs nothing."""
+    stored = await _stored(request_id)
+    assert stored.resumed_at is not None
+    assert (stored.resume_result or {})["extras"]["error_code"] == "principal_blocked"
+    assert [row.get("result_status") for row in await _rows(request_id, "approval.resume")] == [
+        "principal_blocked"
+    ]
+    await _unblock(blocked)
+    ran = await _run_handoff(ac, key, request_id)
+    assert ran.json()["status"] == "denied", ran.text
+    assert p.ran == []
+
+
+@pytest.mark.parametrize(("blocked", "stops"), _BLOCKS)
+async def test_the_approve_of_a_waiting_request_of_a_blocked_agent_is_refused(
+    world: tuple[httpx.AsyncClient, Any], blocked: str | None, stops: bool
+) -> None:
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    await _block(ac, key, blocked)
+
+    result = await resume_dispatch_after_approval(
+        operator=_reviewer(), request=await _approve(request_id), params=None
+    )
+
+    if stops:
+        assert blocked is not None
+        assert (result.status, (result.extras or {}).get("error_code")) == (
+            "denied",
+            "principal_blocked",
+        ), result
+        await _assert_refused_for_good(ac, key, request_id, blocked)
+    else:
+        assert result.status == "waiting_for_requester", result
+        assert (await _stored(request_id)).resumed_at is None
+        ran = await _run_handoff(ac, key, request_id)
+        assert ran.json()["status"] == "ok", ran.text
+        assert p.ran == [(_HANDOFF_OP, {"name": "one"})]
+
+
+@pytest.mark.parametrize(("blocked", "stops"), _BLOCKS)
+async def test_the_console_approve_of_a_waiting_request_of_a_blocked_agent_is_refused(
+    world: tuple[httpx.AsyncClient, Any], blocked: str | None, stops: bool
+) -> None:
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    await _block(ac, key, blocked)
+
+    live = await start_approved_run(_reviewer(), await _approve(request_id))
+
+    if stops:
+        assert blocked is not None
+        assert live["result_state"] != "waiting_for_requester", live
+        await _assert_refused_for_good(ac, key, request_id, blocked)
+    else:
+        assert live["result_state"] == "waiting_for_requester", live
+        assert (await _stored(request_id)).resumed_at is None
+
+
+@pytest.mark.parametrize(("blocked", "stops"), _BLOCKS)
+async def test_the_agents_own_wait_stops_before_the_next_step(
+    world: tuple[httpx.AsyncClient, Any], blocked: str | None, stops: bool
+) -> None:
+    ac, key = world
+    await _register_two_reads()
+    if blocked == _OTHER:
+        async with get_sessionmaker()() as session:
+            session.add(p.agent_row(p.TENANT_A, _OTHER_SHORT))
+            await session.commit()
+    _STEPS.clear()
+    _BLOCK_BETWEEN.clear()
+    if blocked is not None:
+        _BLOCK_BETWEEN.append(blocked)
+    asked = await p.call(ac, p.agent_token(key), _TWO_READS)
+    assert asked.json()["status"] == "awaiting_approval", asked.text
+    await _approve(uuid.UUID(asked.json()["extras"]["approval_request_id"]))
+    agent = await verify_jwt(authorization=f"Bearer {p.agent_token(key)}")
+
+    answer = await resume_or_surface_awaiting_approval(
+        operator=agent,
+        call_arguments={
+            "connector_id": p.CONNECTOR_ID,
+            "op_id": _TWO_READS,
+            "params": {"name": "one"},
+            "target": None,
+        },
+        awaiting_envelope=asked.json(),
+        timeout_seconds=2.0,
+    )
+
+    if stops:
+        assert _STEPS == ["first"]
+        assert answer["status"] == "denied", answer
+        assert answer["extras"]["error_code"] == "principal_blocked", answer
+    else:
+        assert _STEPS == ["first", "second"]
+        assert answer["status"] == "ok", answer
+
+
+@pytest.mark.parametrize(("blocked", "stops"), _BLOCKS)
+async def test_the_agents_announcement_stream_ends_on_a_block(
+    world: tuple[httpx.AsyncClient, Any], blocked: str | None, stops: bool
+) -> None:
+    ac, key = world
+    agent = await verify_jwt(authorization=f"Bearer {p.agent_token(key)}")
+    liveness = token_liveness(agent)
+    assert await liveness.alive()
+
+    await _block(ac, key, blocked)
+
+    assert await liveness.alive() is not stops

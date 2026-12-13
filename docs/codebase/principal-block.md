@@ -194,7 +194,7 @@ Where the list is checked:
 | `raise_if_send_refused` (`auth/principal_block.py`) | A check that MEHO runs at fixed points while a call runs. A call that reaches it while its login is blocked ends with the block refusal; `dispatch()` returns it. |
 | `PrincipalBlockGate` (`agent/principal_block_gate.py`) | Every tool call and every model request of a hosted agent run and of its child runs (`invoke_agent`). It checks the `sub` and the agent name of the run's token. The tool does not run, the model gets no further request, and the run ends failed with the refusal text. The audit row of the refused tool call has status 403 (503 when the list cannot be read). |
 | `invoke_agent` (`agent/invoke.py`) | A child run that is refused because its person is blocked ends failed with the refusal text, and its heartbeat stops. The refusal goes on to the parent run: the parent stops with no retry and ends failed with the same text. |
-| `refuse_resume_if_asker_blocked` (`operations/approval_queue.py`) | An approved call does not run while the login that asked is blocked: its `sub`, or for an agent its agent name, read from the request's own record of who asked (`asker_agent_name`). The request is refused like a release change: the claim is taken, one audit row is written, and the refusal is the stored result. The in-process agent waiter calls it too. A request with no readable record of who asked does not run after an approval (`requester_record_missing`). |
+| `refuse_resume_if_asker_blocked` (`operations/approval_queue.py`) | An approved call does not run while the login that asked is blocked: its `sub`, or for an agent its agent name, read from the request's own record of who asked (`asker_agent_name`). The request is refused like a release change: the claim is taken, one audit row is written, and the refusal is the stored result. This refusal is final: a re-run (`POST /api/v1/approvals/{id}/rerun`) of the request is refused with `asker_blocked`, also after the block is lifted. The in-process agent waiter calls it too. So does the approve of a request that waits for the one who asked (for example `secret.handoff.export`), on REST, MCP and in the console (`start_approved_run` in `ui/routes/approvals/run_watch.py`): the approve of a blocked asker's request is refused, and no run by the asker follows. A request with no readable record of who asked does not run after an approval (`requester_record_missing`). |
 | `_asker_block_refusal` (`operations/gateway_commands.py`) | The mint of a remote write checks the login that asked, by its `sub` and its agent name. A blocked login gets `asker_blocked`, and the approval stays unused. |
 
 MEHO checks the block again at fixed points while a call runs
@@ -288,7 +288,9 @@ A new request of a blocked person is refused within 5 seconds. An open
 live stream of the person ends within a few seconds too. The console's
 live stream (`/ui/broadcast/stream`) and `GET /api/v1/feed` each read the
 block list in their liveness check (`StreamLiveness.still_valid`), at every
-check and not only at the session check. A list that cannot be read ends the
+check and not only at the session check. The stream of an agent's token
+on `GET /api/v1/feed` ends on a block of its login id and on a block of
+its agent name (`login_not_blocked` uses `is_operator_blocked`). A list that cannot be read ends the
 stream as well. A stream that waits for an announcement checks again after
 2 seconds at the latest, and its check accepts a copy of the list that is
 at most 2 seconds old. So a block ends the stream within 4 seconds.

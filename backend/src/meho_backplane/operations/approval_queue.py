@@ -3558,7 +3558,10 @@ async def resume_dispatch_after_approval(
     has a field only the caller gets, do not run here on an approve
     (:func:`~meho_backplane.operations.approved_reveal.waits_for_requester`):
     the answer is :func:`result_waiting_for_requester`, and nothing is
-    claimed. Only the fetch of the person who asked runs it
+    claimed. When the login that asked is blocked, by its id or its agent
+    name, the approve is refused instead (:func:`refuse_resume_if_asker_blocked`):
+    the claim is taken, so the request never runs. Only the fetch of the
+    person who asked runs it
     (*requester_fetch*,
     :func:`~meho_backplane.operations.approved_reveal.fetch_approved_reveal`).
     *on_claim* runs in the transaction of a won claim (:func:`claim_resume`),
@@ -3574,6 +3577,11 @@ async def resume_dispatch_after_approval(
     if is_draining():
         return shutting_down_result(request.op_id)
     if waits_for_requester(request) and not requester_fetch:
+        # A blocked asker's request is refused here, so the approval never
+        # waits for a run by that asker.
+        blocked_refusal = await refuse_resume_if_asker_blocked(operator, request)
+        if blocked_refusal is not None:
+            return blocked_refusal
         return result_waiting_for_requester(request)
     # The requester's reveal choice is on the request row, outside the
     # params and the hash (``create_pending_request``). It goes on the
@@ -3845,8 +3853,8 @@ def asker_agent_name(request: ApprovalRequest) -> str | None:
     so a block of the agent's name stops the approved run and its steps.
     ``None`` for a person, and when the request has no readable record: such
     a request does not run after an approval (``requester_record_missing``).
-    A card that is not an object holds no record either; the checks of the
-    run refuse it.
+    A card that is not an object holds no record either: the run of such a
+    request ends with an error, and nothing runs.
     """
     from meho_backplane.auth.principal_block_agents import agent_name_of_token
     from meho_backplane.operations.secondary_target_policy import request_asker

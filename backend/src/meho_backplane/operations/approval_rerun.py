@@ -29,7 +29,9 @@ The rules, checked in this order:
 4. One run at a time. The claim is one conditional ``UPDATE`` that clears
    ``resume_result`` and adds one to ``rerun_count``, only while the stored
    result is a failure that is not ``uncertain`` and ``rerun_count`` is
-   still the value the caller read. Two re-runs sent at the same time: one
+   still the value the caller read. A stored refusal of a blocked asker
+   (``principal_blocked``) is final: no claim matches it, and the check
+   refuses it with ``asker_blocked``. Two re-runs sent at the same time: one
    wins, the other is refused, also when the first one already ran and
    failed again before the second claims. ``resumed_at`` stays the one-way
    latch of the first run. The
@@ -74,6 +76,7 @@ from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus, AuditEventClass
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._errors import result_audit_commit_failed, result_denied
+from meho_backplane.operations._principal_block_gate import BLOCKED_ERROR_CODE
 from meho_backplane.operations._secret_values import asks_reveal
 from meho_backplane.operations._validate import params_hash_matches
 from meho_backplane.operations.approval_object_check import object_changed_since_request
@@ -161,6 +164,7 @@ class RerunRefusal(StrEnum):
     NOT_THE_APPROVED_CALL = "not_the_approved_call"
     APPROVED_CALL_USED = "approved_call_used"
     REQUESTER_RECORD_MISSING = "requester_record_missing"
+    ASKER_BLOCKED = "asker_blocked"
     OPERATION_NOT_FOUND = "operation_not_found"
     TARGET_NOT_RECORDED = "target_not_recorded"
 
@@ -201,6 +205,10 @@ _REFUSAL_MESSAGES: Final[dict[RerunRefusal, str]] = {
     RerunRefusal.APPROVED_CALL_USED: "the approval of this call was used in this run",
     RerunRefusal.REQUESTER_RECORD_MISSING: (
         "the approval request has no readable record of who asked"
+    ),
+    RerunRefusal.ASKER_BLOCKED: (
+        "the run of this approval was refused because the login that asked was blocked, "
+        "so the approval covers no later run"
     ),
     RerunRefusal.OPERATION_NOT_FOUND: "MEHO does not find the operation of the request",
     RerunRefusal.TARGET_NOT_RECORDED: (
@@ -312,6 +320,17 @@ def _not_failed_state(request: ApprovalRequest) -> str | None:
     if state is ApprovalResultState.FAILED:
         return None
     return state.value if state is not None else request.status
+
+
+def _refused_for_block(request: ApprovalRequest) -> bool:
+    """True when the stored result of *request* is the refusal of a blocked asker.
+
+    Such a refusal is final: the approval covers no later run, also after
+    the block is lifted.
+    """
+    stored = request.resume_result if isinstance(request.resume_result, dict) else {}
+    extras = stored.get("extras")
+    return isinstance(extras, dict) and extras.get("error_code") == BLOCKED_ERROR_CODE
 
 
 def _static_refusal(request: ApprovalRequest, params: dict[str, Any]) -> RerunRefusal | None:
@@ -498,6 +517,7 @@ async def _claim_rerun(operator: Operator, request: ApprovalRequest) -> int | No
 
     result_status = ApprovalRequest.resume_result["status"].as_string()
     execution_outcome = ApprovalRequest.resume_result[("extras", "execution_outcome")].as_string()
+    error_code = ApprovalRequest.resume_result[("extras", "error_code")].as_string()
     async with get_sessionmaker()() as session:
         claimed = await session.execute(
             update(ApprovalRequest)
@@ -508,6 +528,8 @@ async def _claim_rerun(operator: Operator, request: ApprovalRequest) -> int | No
                 ApprovalRequest.resume_result.is_not(None),
                 func.coalesce(result_status, "") != "ok",
                 func.coalesce(execution_outcome, "") != UNCERTAIN_OUTCOME,
+                # The refusal of a blocked asker is final.
+                func.coalesce(error_code, "") != BLOCKED_ERROR_CODE,
             )
             .values(
                 resume_result=null(),
@@ -643,6 +665,14 @@ async def _check_rerun(
             request,
             RerunNotAllowedError(request.id, state),
             code=f"state_{state}",
+            status=_CONFLICT_STATUS_CODE,
+        )
+    if _refused_for_block(request):
+        raise await _refuse(
+            operator,
+            request,
+            RerunNeedsNewApprovalError(request.id, RerunRefusal.ASKER_BLOCKED),
+            code=RerunRefusal.ASKER_BLOCKED.value,
             status=_CONFLICT_STATUS_CODE,
         )
     if request.resume_parent is not None:
