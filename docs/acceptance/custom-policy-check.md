@@ -73,7 +73,7 @@ The operations of a run. Each setting is `<connector_id> <op_id> [<target>]`:
 | `CPC_OP_GRANTED` | A `dangerous` operation that the service login has a standing grant for (check 13). |
 | `CPC_OP_GRANTED_CREDENTIAL` | An operation that reads a credential, that the service login has a standing grant for (check 13). |
 | `CPC_OP_IMPORTED` | An imported operation that nobody confirmed (check 15). |
-| `CPC_OP_MULTI_STEP` | A multi-step operation whose own level is below `dangerous` and whose highest step is `dangerous`, harmless when it runs (check 16). |
+| `CPC_OP_MULTI_STEP` | A multi-step operation whose own level is below `dangerous` and whose highest step is `dangerous`, harmless when it runs (check 16). It runs that step on each call. |
 
 `CPC_SENSOR_ID` names a sensor whose check the runner runs (check 11).
 
@@ -181,14 +181,17 @@ audit row of the refused request is missing.
   run stops early" of this list).
 - Check 11 starts a run of the sensor `CPC_SENSOR_ID`.
 - Check 13 asks MEHO for a standing grant that MEHO must refuse: HTTP 422
-  whose text says that the operation is destructive or never grantable; a
-  422 for a wrong request shape, or for a grant that already exists, does
-  not count. When MEHO makes the grant, the script revokes it at once
-  (`DELETE /api/v1/service-principals/grants/{id}`), and sends the
-  destructive call of check 13 only when the grant is gone. A revoke that
-  fails, or a lost answer to the grant request (then nobody knows whether
-  MEHO made the grant), prints a `[left]` line. After that the script
-  sends no later destructive call, because a standing grant may cover it.
+  whose text says that delete-shaped operations are never grantable, or
+  that a destructive call always waits for a person. Only this refusal
+  shows that MEHO made no grant. When MEHO makes the grant, the script
+  revokes it at once (`DELETE /api/v1/service-principals/grants/{id}`),
+  and sends the destructive call of check 13 only when the grant is gone.
+  A revoke that fails prints a `[left]` line. Any other answer to the
+  grant request (no answer, a gateway error such as HTTP 504, or a 422 for
+  another reason) prints a `[left]` line too, because nobody knows whether
+  MEHO made the grant. After such a line the script sends no destructive
+  call of check 13 and no later destructive call, because a standing grant
+  may cover it.
   Each such step prints
   `[skip] ... not run: the standing grant of check 13 is not revoked`.
 - At the start it reads the login of each token (one GET with its own
@@ -218,7 +221,10 @@ audit row of the refused request is missing.
   reference starts with this run's reference, so a request of a call that
   a stop cut off is taken back too. Any other waiting request of one of
   its logins is never withdrawn: it was made in another session, and the
-  script prints one `[note]` line for it.
+  script prints one `[note]` line for it. An import of the tenant's policy
+  file (checks 18 and 19) carries the work reference that its person step
+  names, so an import of this run that still waits is withdrawn in the
+  same way.
 - Each waiting request whose work reference starts with this run's
   reference and whose sender is none of the logins it knows prints
   `[left] request <id> (work reference of this run): not withdrawn, its sender is not known`.
@@ -303,8 +309,10 @@ passes ends with exit code 3.
 3. When the script prints `[person]`, do that step and answer `y`.
 
 Checks 18 and 19 ask an Admin to change the tenant's policy file. Export
-the file (`meho policy export`), add the text below, import it
-(`meho policy import`), and approve the import in the web console.
+the file (`meho policy export`), add the text below, import it with the
+work reference that the person step names
+(`meho policy import --work-ref <reference> <file>`), and approve the
+import in the web console.
 MEHO asks the Admin who approves their own import to sign in again.
 
 Check 18 adds one entry:
@@ -357,9 +365,9 @@ tenant's policy file, so they run last.
 | 11 | The check runner writes the caller kind `system`: the audit row of a sensor run, with the rule `model:safe_runs`. |
 | 12 | The default policy. `safe` runs for every caller (`model:safe_runs`). `caution` runs for a person in the web console (`model:person_runs_caution`) and waits for a personal agent and a service agent (`model:waits_for_person`). `dangerous` waits for every caller (`model:waits_for_person`). `destructive` waits for every caller (`model:destructive_waits`). |
 | 13 | A standing grant covers a `dangerous` call, also one that reads a credential: both run (`model:standing_grant_runs`). It never covers `destructive`: MEHO refuses to make such a grant (HTTP 422), and the call waits (`model:destructive_waits`). |
-| 14 | Who approves. An Operator approves their own `dangerous` request and an agent's (`approve:operator_up_to_dangerous`). The Operator may not approve a `destructive` request (same rule); an Admin approves it (`approve:admin_all`). This request is the call of `CPC_OP_DESTRUCTIVE_RUN`, which runs after the approval. |
+| 14 | Who approves. An Operator approves their own `dangerous` request and an agent's (`approve:operator_up_to_dangerous`). The Operator may not approve a `destructive` request (same rule); an Admin approves it (`approve:admin_all`). This request is the call of `CPC_OP_DESTRUCTIVE_RUN`, which runs after the approval: the run must end with `result_state` `executed`. |
 | 15 | An imported operation that nobody confirmed, with no preview, waits for a person, a personal agent and a service agent (`model:always_waits`). |
-| 16 | A multi-step operation has the level of its highest step: the preview's reason names the level in force `dangerous` and the step (`highest_step`), and the call waits (`model:waits_for_person`). The approval card names that step as `[connector, operation]`. One approval by an Operator (`approve:operator_up_to_dangerous`) covers the steps on the card: the run ends with every step done, the step has an audit row of this run, and no step asks for an approval of its own. |
+| 16 | A multi-step operation has the level of its highest step: the preview's reason names the level in force `dangerous` and the step (`highest_step`), and the call waits (`model:waits_for_person`). The approval card names that step as `[connector, operation]`. One approval by an Operator (`approve:operator_up_to_dangerous`) covers the steps on the card: the run ends with every step done, and no step asks for an approval of its own. |
 | 17 | Test mode. The robot login approves an agent's request in the web console. The audit row of the approval names the rule `test_mode:robot_approval`, and its proof has the mark `test_mode_robot`. |
 | 18 | A stricter entry of the policy file (`approvals.levels.dangerous: Admin`): the Operator may no longer approve a `dangerous` request (`approve:stricter_level`); an Admin may. |
 | 19 | An admin's rule in the policy file lets agents run `caution` (`model:agent_cell_runs`); `dangerous` still waits (`model:waits_for_person`). With `up_to: dangerous`, an Admin's personal agent runs `dangerous` (`model:agent_cell_runs`), and an Operator's waits at the limit of the role (`model:above_limit_waits`). Nothing lets an agent run `destructive` (`model:destructive_waits`). |
@@ -423,16 +431,18 @@ What makes a check pass:
   from the request (`proposed_effect.safety_level` and
   `proposed_effect.card_steps`). MEHO names a highest step only when a
   step raises the level of the operation, so `CPC_OP_MULTI_STEP` needs its
-  own level below `dangerous`. The card must name the highest step as
-  `[connector, operation]`: a pair whose first item is a connector id and
-  whose second item is the step. After the approval the script reads the
-  request until its `result_state` is `executed`. The run needs an audit
-  row of the highest step with the work reference of the call and the
-  result `ok`: a step of a run keeps the work reference of its call. Then
-  the script reads the waiting requests: a waiting request of the service
-  login with the work reference of the call of check 16 is a step that
-  asked for an approval of its own. The script puts it on its list and
-  withdraws it at the end.
+  own level below `dangerous`. When steps raise the level more than once,
+  the reason names each one, and the last one gives the level in force.
+  The card must name that step as `[connector, operation]` with the
+  connector of `CPC_OP_MULTI_STEP`: MEHO puts each step on the card under
+  the connector of the call. After the approval the script reads the
+  request until its `result_state` is `executed`. It needs no audit row of
+  the step: MEHO writes one only for a step that runs as an operation call
+  of its own. Then the script reads the waiting requests: a step of a run
+  keeps the work reference of its call, so a waiting request of the
+  service login with the work reference of the call of check 16 is a step
+  that asked for an approval of its own. The script puts it on its list
+  and withdraws it at the end.
 - Check 17 passes only on the rule and the mark that MEHO writes for the
   robot login while test mode is on. With test mode off, the robot login
   approves as every other login does: on its normal session, with no test

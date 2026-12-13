@@ -54,7 +54,6 @@ from custom_policy_check_fixture import (
     result_lines,
     row,
     rows,
-    step_row,
     waiting,
     write_answers,
 )
@@ -137,7 +136,7 @@ class FullRunTest(DryRunTestCase):
         for line in result_lines(result.stdout):
             if line.startswith("[ok]") and not any(part in line for part in no_row):
                 self.assertRegex(line, r"rows? [0-9a-f-]{36}", line)
-        self.assertIn("53 passed, 0 failed, 5 not run, 0 not taken back", result.stdout)
+        self.assertIn("54 passed, 0 failed, 5 not run, 0 not taken back", result.stdout)
 
     def test_runs_the_checks_in_order(self) -> None:
         result = self.run_script()
@@ -875,6 +874,8 @@ class Check13Test(DryRunTestCase):
 
     GRANT = "check 13 destructive (an Admin's token, REST, a standing grant for the service login)"
     CALL = "check 13 destructive (a service login, a service agent, REST)"
+    #: MEHO's refusal of a grant for an operation that needs a person on every call.
+    PER_CALL = "A standing grant cannot cover demo.destructive: a person approves each call."
 
     def test_a_granted_call_that_waits_fails(self) -> None:
         self.answers["c13-credential"] = call(
@@ -992,12 +993,36 @@ class Check13Test(DryRunTestCase):
             (422, shape),
             (422, None),
             (422, exists),
+            (422, self.PER_CALL),
         ):
             with self.subTest(code=code, detail=detail):
                 self.answers = good_answers()
                 self.answers["c13-grant"] = {"code": code, "body": {"detail": detail}}
                 self.assert_one_fail(
                     self.run_script(), self.GRANT, "expected HTTP 422 with MEHO's refusal"
+                )
+
+    def test_an_answer_that_is_not_meho_s_refusal_leaves_the_grant_unknown(self) -> None:
+        for code, body in ((504, None), (422, {"detail": self.PER_CALL})):
+            with self.subTest(code=code):
+                self.answers = good_answers()
+                self.answers["c13-grant"] = {"code": code, "body": body}
+                result = self.run_script()
+                self.assert_one_fail(result, self.GRANT, f"HTTP {code}", "expected HTTP 422")
+                self.assertEqual(
+                    self.left_lines(result),
+                    [
+                        "[left] the standing grant of check 13 for k8s.namespace.delete: unknown "
+                        f"whether MEHO made it (HTTP {code}); look at the standing grants of the "
+                        "service login and revoke it if it is there"
+                    ],
+                )
+                skips = self.skips(result)
+                self.assertIn(f"{self.CALL}: not run: waits for the person step 13", skips)
+                self.assertIn(
+                    "check 14 destructive (a service login, a service agent, REST): not run: "
+                    "the standing grant of check 13 is not revoked",
+                    skips,
                 )
 
     def test_the_refused_grant_needs_its_audit_row(self) -> None:
@@ -1048,6 +1073,23 @@ class Check14Test(DryRunTestCase):
         self.answers = good_answers()
         self.set_decision("c14-admin", "req-c14-destructive", OPERATOR_RULE, OTHER_ADMIN_SUB)
         self.assert_one_fail(self.run_script(), self.ADMIN, "expected rule approve:admin_all")
+
+    def test_the_run_after_the_admins_approval_must_end_executed(self) -> None:
+        for state in ("failed", "uncertain", "started", None):
+            with self.subTest(state=state):
+                self.answers = good_answers()
+                self.answers["c14-admin-run"] = request(
+                    "approved",
+                    SERVICE_SUB,
+                    OTHER_ADMIN_SUB,
+                    result_state=state,
+                    resume_outcome={"audit_id": audit_id("c14-admin-run")},
+                )
+                self.assert_one_fail(
+                    self.run_script(),
+                    "check 14 destructive (the run after the Admin's approval, REST)",
+                    "expected the run to end with result_state executed",
+                )
 
     def test_an_approval_with_a_token_is_not_an_approval_in_the_web_console(self) -> None:
         for kind in ("personal_agent", None):
@@ -1316,6 +1358,7 @@ class Check16Test(DryRunTestCase):
             [["k8s.restart", "k8s"]],
             [["", "k8s.restart"]],
             [["k8s", "k8s.cordon"]],
+            [["other-connector", "k8s.restart"]],
         ):
             with self.subTest(steps=steps):
                 self.answers = good_answers()
@@ -1328,23 +1371,29 @@ class Check16Test(DryRunTestCase):
                     "[connector, operation]",
                 )
 
-    def test_the_run_needs_an_audit_row_of_the_highest_step_in_this_run(self) -> None:
-        for answer in (
-            rows(),
-            rows(step_row(work_ref="someone-elses-ticket")),
-            rows(step_row(result_status="error")),
-            rows(step_row(op_id="k8s.cordon")),
-            {"code": 500, "body": None},
-        ):
-            with self.subTest(answer=answer):
-                self.answers = good_answers()
-                self.answers["c16-step-rows"] = answer
-                self.assert_one_fail(
-                    self.run_script(),
-                    self.RUN,
-                    "step row none",
-                    "no audit row of the step k8s.restart in this run",
-                )
+    def test_the_last_raise_names_the_highest_step(self) -> None:
+        reason = (
+            "a person approves this call (level in force: dangerous; code_level, "
+            "highest_step:k8s.cordon, highest_step:k8s.restart, declared_write_step; "
+            "rule model:waits_for_person)"
+        )
+        self.answers["c16-preview"] = preview("safe", "h-c16", policy_reason=reason)
+        effect = {"safety_level": "dangerous", "card_steps": [["k8s", "k8s.cordon"]]}
+        self.answers["c16-card"] = request("pending", SERVICE_SUB, proposed_effect=effect)
+        result = self.run_script()
+        self.assert_one_fail(
+            result,
+            self.CARD,
+            "expected the card to name the highest step k8s.restart as [connector, operation]",
+        )
+        self.assertIn(
+            f"[ok]   {self.PREVIEW}: level in force dangerous, highest step k8s.restart",
+            result.stdout,
+        )
+
+    def test_the_run_passes_without_an_audit_row_of_the_step(self) -> None:
+        line = self.assert_passes(self.run_script(), self.RUN)
+        self.assertNotIn("step row", line)
 
     def test_the_run_must_end_with_every_step_done(self) -> None:
         for state in ("failed", "uncertain", "started", None):

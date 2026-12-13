@@ -50,6 +50,11 @@ DESTRUCTIVE_STEPS = [
 MCP_STEPS = {"c12-service-destructive", "c19-service-destructive"}
 
 
+def not_withdrawn(request: str, token: str) -> str:
+    """The [left] line of a request that a stopped run did not withdraw."""
+    return f"[left] request {request} (sent with {token}): not withdrawn, the run was stopped"
+
+
 @unittest.skipUnless(
     shutil.which("jq") and shutil.which("bash") and shutil.which("python3"),
     "needs bash, jq and python3",
@@ -105,7 +110,7 @@ class FullLiveRunTest(LiveTestCase):
         self.assertEqual(result.returncode, NOT_COMPLETE, result.stdout + result.stderr)
         self.assertNotIn("[FAIL]", result.stdout)
         self.assertEqual(self.left_lines(result), [])
-        self.assertIn("53 passed, 0 failed, 5 not run, 0 not taken back", result.stdout)
+        self.assertIn("54 passed, 0 failed, 5 not run, 0 not taken back", result.stdout)
 
     def test_every_call_goes_to_the_checked_install(self) -> None:
         self.assertTrue(self.full_calls)
@@ -272,14 +277,10 @@ class FullLiveRunTest(LiveTestCase):
             self.full_calls.index(entry), self.full_calls.index(self.by_step("c13-destructive")[-1])
         )
 
-    def test_the_row_of_the_highest_step_is_read_by_the_work_reference_of_the_call(self) -> None:
-        body = self.body("c16-step-rows")
-        self.assertEqual(sorted(body), ["limit", "op_id", "since", "work_ref"])
-        self.assertEqual(body["op_id"], "k8s.restart")
-        sent = self.by_step("c16-call")[-1]["argv"]
-        self.assertIn(f"Meho-Work-Ref: {body['work_ref']}", sent)
+    def test_the_run_of_check_16_needs_no_audit_row_of_the_step(self) -> None:
+        self.assertEqual(self.by_step("c16-step-rows"), [])
         self.assertIn(f"audit row {audit_id('c16-run')}", self.full_run.stdout)
-        self.assertIn(f"step row {audit_id('c16-step')}", self.full_run.stdout)
+        self.assertNotIn("step row", self.full_run.stdout)
 
     def test_the_console_steps_name_the_work_reference_to_type(self) -> None:
         run = re.search(r"this run's work reference: (\S+)", self.full_run.stdout)
@@ -287,6 +288,15 @@ class FullLiveRunTest(LiveTestCase):
         for step in ("p12", "p12-destructive", "p15"):
             self.assertIn(
                 f'type this work reference in the field "Work ref": {run.group(1)}-{step}\n',
+                self.full_run.stdout,
+            )
+
+    def test_the_policy_steps_name_the_work_reference_of_the_import(self) -> None:
+        run = re.search(r"this run's work reference: (\S+)", self.full_run.stdout)
+        assert run is not None
+        for step in ("p18", "p19-caution", "p19-dangerous"):
+            self.assertIn(
+                f'"meho policy import --work-ref {run.group(1)}-{step} <file>"',
                 self.full_run.stdout,
             )
 
@@ -370,9 +380,8 @@ class NoTerminalTest(LiveTestCase):
         ]  # fmt: skip
         self.assertEqual(
             self.left_lines(result),
-            [f"[left] request {req} (sent with {MAKERS[req].removeprefix('CPC_')}): not "
-             "withdrawn, the run was stopped" for req in not_handled],
-        )  # fmt: skip
+            [not_withdrawn(req, MAKERS[req].removeprefix("CPC_")) for req in not_handled],
+        )
 
     def queue_with(self, *entries: dict[str, Any]) -> dict[str, dict[str, Any]]:
         answers = good_answers()
@@ -396,7 +405,7 @@ class NoTerminalTest(LiveTestCase):
         self.assertEqual(
             self.left_lines(result),
             [
-                f"[left] request {request} (sent with {token}): not withdrawn, the run was stopped"
+                not_withdrawn(request, token)
                 for request, token in (("req-cut", "PERSON_TOKEN"), ("req-cut-2", "SERVICE_TOKEN"))
             ],
         )
@@ -534,6 +543,21 @@ class NoTerminalTest(LiveTestCase):
         self.assertNotIn("c13-grant-revoke", made)
         self.assertNotIn("c13-destructive", made)
 
+    def test_a_stop_after_an_unknown_answer_to_the_grant_names_the_grant(self) -> None:
+        answers = good_answers()
+        answers["c13-grant"] = {"code": 504, "body": None}
+        result = self.live.run(answers, terminal=True, CPC_STUB_STOP_AT="c13-grant-rows")
+        self.assertEqual(result.returncode, STOPPED, result.stdout + result.stderr)
+        self.assertEqual(
+            self.left_lines(result),
+            [
+                "[left] the standing grant of check 13 for k8s.namespace.delete: unknown whether "
+                "MEHO made it (HTTP 504); look at the standing grants of the service login and "
+                "revoke it if it is there"
+            ],
+        )
+        self.assertNotIn("c13-destructive", self.steps(self.live.calls()))
+
     def test_a_stop_during_the_clean_up_still_reads_back_what_the_run_changed(self) -> None:
         answers = good_answers()
         answers["takeback-policy"] = {"code": 200, "body": POLICY_BEFORE + "agents: []\n"}
@@ -544,10 +568,8 @@ class NoTerminalTest(LiveTestCase):
         self.assertEqual(
             self.left_lines(result),
             [
-                "[left] request req-c19-admin-destructive (sent with ADMIN_TOKEN): "
-                "not withdrawn, the run was stopped",
-                "[left] request req-c19-service-destructive (sent with SERVICE_TOKEN): "
-                "not withdrawn, the run was stopped",
+                not_withdrawn("req-c19-admin-destructive", "ADMIN_TOKEN"),
+                not_withdrawn("req-c19-service-destructive", "SERVICE_TOKEN"),
                 self.POLICY_LEFT,
             ],
         )

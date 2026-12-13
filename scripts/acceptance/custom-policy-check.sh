@@ -93,15 +93,17 @@ What it does:
   starts with the run's reference, and each person step that was done. A
   person step that makes calls in the web console names the work reference
   to type for them, so a request the person made there has this run's
-  reference too. A waiting request of its logins without that reference
-  stays, with a [note] line. A queue that cannot be read prints a [left]
-  line, and so does a waiting request of this run whose sender is none of
-  the logins it knows. A request whose state cannot be read, or that cannot
-  be withdrawn, prints a [left] line with its id and its login. So does
-  each request of the list that a stop during the clean-up leaves. So does
-  an override or a policy file that is not as before the run. When the
-  overrides or the tenant's policy file cannot be read at the start, the
-  person steps that change them do not run.
+  reference too. A person step that imports the tenant's policy file names
+  the work reference for meho policy import --work-ref, so an import of this
+  run that still waits is withdrawn too. A waiting request of its logins
+  without that reference stays, with a [note] line. A queue that cannot be
+  read prints a [left] line, and so does a waiting request of this run whose
+  sender is none of the logins it knows. A request whose state cannot be
+  read, or that cannot be withdrawn, prints a [left] line with its id and
+  its login. So does each request of the list that a stop during the
+  clean-up leaves. So does an override or a policy file that is not as
+  before the run. When the overrides or the tenant's policy file cannot be
+  read at the start, the person steps that change them do not run.
 
   When the run stops early (an error, Ctrl-C or a stop signal), it asks
   nothing. It reads back each change of a person step that was done or
@@ -205,7 +207,8 @@ default is {}.
                              without the mark "high risk".
   CPC_OP_MULTI_STEP          check 16: a multi-step operation whose own level is
                              below dangerous and whose highest step is dangerous,
-                             and that is harmless when it runs.
+                             and that is harmless when it runs. It runs that step
+                             on each call.
   CPC_SENSOR_ID              check 11: a sensor whose check the runner runs.
   CPC_FRESH_SIGN_IN_SECONDS  check 9, optional: the install's
                              PER_ACTION_SIGN_IN_MAX_AGE_SECONDS. Default: 300.
@@ -875,6 +878,23 @@ approve_step() {
     expect_decision "$check" "$who" "$request" "$4" "$5" "c${step#p}" "$since"
 }
 
+# run_state STEP REQUEST: read an approved request until its run ended
+# (result_state executed, failed or uncertain), at most 24 reads 5 seconds
+# apart. Sets RUN_STATE and RUN_AUDIT (the audit row of the run). It only
+# reads: the script never sends an approved call again.
+RUN_STATE=""; RUN_AUDIT=""
+run_state() {
+    local tries=0
+    while :; do
+        rest "$1" GET "/api/v1/approvals/$2" CPC_ADMIN_TOKEN
+        RUN_STATE="$(jq -r '.result_state // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
+        RUN_AUDIT="$(jq -r '.resume_outcome.audit_id // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
+        [[ "$RUN_STATE" =~ ^(executed|failed|uncertain)$ || -n "$DRY_DIR" || $tries -ge 24 ]] && break
+        tries=$((tries + 1))
+        sleep 5
+    done
+}
+
 # expect_may CHECK WHO TOKEN_NAME REQUEST WANT STEP: what the request says to
 # the login of TOKEN_NAME about its own right to approve it (may_approve).
 # A read that fails is "unknown", which is never the expected answer.
@@ -1347,7 +1367,7 @@ check_12() {
 
 # Check 13: a standing grant (decision 4, "What a grant covers").
 check_13() {
-    local sub body code grant refusal since row line problems=()
+    local sub body code grant refusal since row line answer problems=()
     call_op c13-dangerous rest CPC_SERVICE_TOKEN CPC_OP_GRANTED
     expect c13-dangerous-row 13 "a service login with a standing grant, a service agent" REST runs "model:standing_grant_runs" service_agent
     call_op c13-credential mcp CPC_SERVICE_TOKEN CPC_OP_GRANTED_CREDENTIAL
@@ -1367,24 +1387,36 @@ check_13() {
              + (if $t == "" then {} else {target_name_pattern:$t} end)')"
         since="$(now_iso)"
         with_request_id c13-grant
-        # A stop from here on names the grant: GRANT_ASKED while the answer
-        # is not read, GRANT_MADE once MEHO made the grant, until its revoke
-        # was sent.
+        # A stop from here on names the grant: GRANT_ASKED while its state is
+        # not known, GRANT_MADE once MEHO made the grant, until its revoke was
+        # sent. After an answer that is neither MEHO's refusal nor 2xx,
+        # GRANT_LEFT is set and the [left] line is printed at once.
         GRANT_ASKED=yes
         rest c13-grant POST /api/v1/service-principals/grants CPC_ADMIN_TOKEN "$body"
         REST_HEADER=""
         code="$REPLY_CODE"
         grant="$(jq -r 'if type == "object" then (.id // "") else "" end' <<<"$REPLY_BODY" 2>/dev/null || true)"
-        if [[ "$code" =~ ^2 ]]; then GRANT_MADE="${grant:-with no id}"; fi
-        GRANT_ASKED=""
-        # MEHO's refusal of a destructive grant is a text that says
-        # "destructive" or "never grantable". A request with a wrong shape
-        # also answers 422, with a list as its detail, and so does a grant
-        # that already exists, with another text. Neither one counts.
+        # MEHO's refusal of a destructive grant says that delete-shaped
+        # operations are "never grantable", or that "a destructive call
+        # always waits for a person". An operation id never holds these
+        # words. Any other text (a wrong request shape, a grant that already
+        # exists, a refusal for another reason) does not count.
         refusal="$(jq -r 'if type == "object" and (.detail | type) == "string"
-              and (.detail | test("destructive|never grantable"))
-              and (.detail | contains("already exists") | not) then "yes" else "" end' \
+              and (.detail | test("never grantable|a destructive call always waits for a person"))
+              then "yes" else "" end' \
             <<<"$REPLY_BODY" 2>/dev/null || true)"
+        if [[ "$code" =~ ^2 ]]; then
+            GRANT_MADE="${grant:-with no id}"
+        elif [[ "$code" != 422 || -z "$refusal" ]]; then
+            # Only MEHO's refusal shows that it made no grant. After any
+            # other answer the grant may be there, so no later call of the
+            # destructive operation is sent.
+            GRANT_LEFT=yes
+            answer="HTTP $code"
+            if [[ "$code" == 000 || "$code" == 0 ]]; then answer="no answer"; fi
+            left "the standing grant of check 13 for $(op_label CPC_OP_DESTRUCTIVE): unknown whether MEHO made it ($answer); look at the standing grants of the service login and revoke it if it is there"
+        fi
+        GRANT_ASKED=""
         audit_rows c13-grant-rows "$(since_filter "$since")"
         row="$(row_of_request "$ROWS" "$LAST_REQUEST_ID" | jq -r '.id // ""')"
         [[ "$code" == 422 && -n "$refusal" ]] \
@@ -1401,10 +1433,7 @@ check_13() {
                 waits_for "check 13 destructive (a service login, a service agent, REST)" 13
                 return 0
             fi
-        elif [[ "$code" == 000 || "$code" == 0 ]]; then
-            # No answer: MEHO may have made the grant all the same.
-            GRANT_LEFT=yes
-            left "the standing grant of check 13 for $(op_label CPC_OP_DESTRUCTIVE): unknown whether MEHO made it (no answer); look at the standing grants of the service login and revoke it if it is there"
+        elif [[ -n "$GRANT_LEFT" ]]; then
             report "$line: HTTP $code, audit row ${row:-none}" ${problems[@]+"${problems[@]}"}
             waits_for "check 13 destructive (a service login, a service agent, REST)" 13
             return 0
@@ -1418,7 +1447,7 @@ check_13() {
 # Check 14: who approves. Each line names its row of the table "Who
 # approves" of docs/codebase/policy.md.
 check_14() {
-    local request
+    local request problems=()
     call_op c14-own mcp CPC_PERSON_TOKEN CPC_OP_DANGEROUS
     request="$CALL_REQUEST"
     expect c14-own-row 14 "an Operator's AI tool, a personal agent" MCP waits "model:waits_for_person" personal_agent
@@ -1444,7 +1473,15 @@ check_14() {
     refused_click_step "14 destructive" "the Operator of CPC_PERSON_TOKEN, a person" "$request" p14-refused \
         "approve:operator_up_to_dangerous"
     approve_step "14 destructive" "an Admin, a person" "$request" other "approve:admin_all" p14-admin \
-        "Check 14. As an Admin, in the web console, approve request ${request:-<none>}. It runs $(op_label CPC_OP_DESTRUCTIVE_RUN) on target $(op_part CPC_OP_DESTRUCTIVE_RUN 3)." || true
+        "Check 14. As an Admin, in the web console, approve request ${request:-<none>}. It runs $(op_label CPC_OP_DESTRUCTIVE_RUN) on target $(op_part CPC_OP_DESTRUCTIVE_RUN 3)." || return 0
+    # The approval runs CPC_OP_DESTRUCTIVE_RUN once. The script reads how
+    # that run ended, and never sends the call again.
+    [[ "$REQUEST_STATUS" == approved ]] || return 0
+    run_state c14-admin-run "$request"
+    [[ "$RUN_STATE" == executed ]] || problems+=("expected the run to end with result_state executed")
+    [[ -n "$RUN_AUDIT" ]] || problems+=("no audit row of the run")
+    report "check 14 destructive (the run after the Admin's approval, REST): request $request: ${RUN_STATE:-no state}, audit row ${RUN_AUDIT:-none}" \
+        ${problems[@]+"${problems[@]}"}
 }
 
 # Check 15: an imported operation that nobody confirmed, with no preview.
@@ -1467,18 +1504,21 @@ check_15() {
 }
 
 # Check 16: a multi-step operation (decision 5). The reason of the preview
-# names the level in force and the step that gives it (highest_step). MEHO
-# names a step only when it raises the level, so the operation's own level
-# must be below dangerous. The card names that step as [connector id,
-# operation id]. One approval then runs the whole operation: the step has an
-# audit row with the work reference of the call, and no step asks again.
+# names the level in force and each step that raised it (highest_step); the
+# last one gives the level in force. MEHO names a step only when it raises
+# the level, so the operation's own level must be below dangerous. The card
+# names that step under the connector of the call, as [connector id,
+# operation id]. One approval then runs the whole operation: the run ends
+# executed, and no step asks again. MEHO writes an audit row of its own for a
+# step only when the step runs as an operation call of its own, so the script
+# does not need one.
 check_16() {
-    local reason level="" step="" request card_level card_steps since state="" run="" tries=0 problems=()
-    local ref step_row=""
+    local reason level="" step="" request card_level card_steps state="" run="" problems=()
+    local ref
     preview c16-preview rest CPC_SERVICE_TOKEN CPC_OP_MULTI_STEP
     reason="$(jq -r '.policy_reason // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
     if [[ "$reason" =~ level\ in\ force:\ ([a-z]+) ]]; then level="${BASH_REMATCH[1]}"; fi
-    if [[ "$reason" =~ highest_step:([^,\;\)\ ]+) ]]; then step="${BASH_REMATCH[1]}"; fi
+    if [[ "$reason" =~ .*highest_step:([^,\;\)\ ]+) ]]; then step="${BASH_REMATCH[1]}"; fi
     [[ "$REPLY_CODE" == 200 ]] || problems+=("the preview failed: HTTP $REPLY_CODE")
     [[ "$level" == dangerous ]] || problems+=("expected the level in force dangerous, the level of its highest step")
     [[ -n "$step" ]] \
@@ -1501,45 +1541,30 @@ check_16() {
     [[ "$REPLY_CODE" == 200 ]] || problems+=("could not read the request: HTTP $REPLY_CODE")
     [[ "$card_level" == dangerous ]] || problems+=("expected the level dangerous on the card")
     [[ "$card_steps" -ge 1 ]] || problems+=("expected the steps on the card")
-    if [[ -n "$step" ]] && ! jq -e --arg s "$step" '.proposed_effect.card_steps
-        | type == "array" and any(.[]; type == "array" and (.[0] | type) == "string"
-            and .[0] != "" and .[1] == $s)' <<<"$REPLY_BODY" >/dev/null 2>&1; then
+    if [[ -n "$step" ]] && ! jq -e --arg c "$(op_part CPC_OP_MULTI_STEP 1)" --arg s "$step" \
+        '.proposed_effect.card_steps | type == "array"
+         and any(.[]; type == "array" and .[0] == $c and .[1] == $s)' <<<"$REPLY_BODY" >/dev/null 2>&1; then
         problems+=("expected the card to name the highest step $step as [connector, operation]")
     fi
     report "check 16 (the approval card, REST): request $request: level ${card_level:-none}, $card_steps steps on the card" \
         ${problems[@]+"${problems[@]}"}
 
-    since="$(now_iso)"
     approve_step 16 "the Operator, a person" "$request" other "approve:operator_up_to_dangerous" p16 \
         "Check 16. As the Operator of CPC_PERSON_TOKEN, in the web console, approve request $request once." || return 0
     # The run after the approval: it ends with every step done, and no step
     # of it waits for an approval of its own.
-    while :; do
-        rest c16-run GET "/api/v1/approvals/$request" CPC_ADMIN_TOKEN
-        state="$(jq -r '.result_state // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
-        run="$(jq -r '.resume_outcome.audit_id // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
-        [[ "$state" =~ ^(executed|failed|uncertain)$ || -n "$DRY_DIR" || $tries -ge 24 ]] && break
-        tries=$((tries + 1))
-        sleep 5
-    done
-    # A step of the run keeps the work reference of the call: its audit row
-    # has it, and so has a request that a step made for itself.
+    run_state c16-run "$request"
+    state="$RUN_STATE"; run="$RUN_AUDIT"
+    # A step of the run keeps the work reference of the call, so a request
+    # that a step made for itself has it.
     ref="$(step_ref c16-call)"
     problems=()
-    if [[ -n "$step" ]]; then
-        audit_rows c16-step-rows "$(jq -nc --arg o "$step" --arg w "$ref" --arg s "$since" \
-            '{op_id:$o, work_ref:$w, since:$s, limit:1000}')"
-        step_row="$(jq -r --arg o "$step" --arg w "$ref" '[.[] | select(.op_id == $o
-            and (.work_ref // "") == $w and .result_status == "ok") | .id // empty][0] // ""' \
-            <<<"$ROWS" 2>/dev/null || true)"
-        [[ -n "$step_row" ]] || problems+=("no audit row of the step $step in this run")
-    fi
     new_requests c16-step-requests CPC_SERVICE_TOKEN "$ref"
     [[ "$state" == executed ]] || problems+=("expected the run to end with every step done")
     [[ -n "$run" ]] || problems+=("no audit row of the run")
     [[ -n "$NEW_REQUESTS_READ" ]] || problems+=("could not read the waiting requests")
     [[ -z "$NEW_REQUESTS" ]] || problems+=("a step asked for an approval of its own: request $NEW_REQUESTS")
-    report "check 16 (the run after the approval, REST): request $request: ${state:-no state}, step row ${step_row:-none}, new requests of the service login: ${NEW_REQUESTS:-none}, audit row ${run:-none}" \
+    report "check 16 (the run after the approval, REST): request $request: ${state:-no state}, new requests of the service login: ${NEW_REQUESTS:-none}, audit row ${run:-none}" \
         ${problems[@]+"${problems[@]}"}
 }
 
@@ -1606,8 +1631,13 @@ robot_off() {
 POLICY_LABEL="the changes of the tenant's policy file (checks 18 and 19)"
 POLICY_ENTRY="policy|$POLICY_LABEL|"
 
-# The text of the two person steps that change the tenant's policy file.
-POLICY_HOW="Import the file and approve the import in the web console (docs/acceptance/custom-policy-check.md shows the text of the file)."
+# policy_how STEP: the end of the text of a person step that changes the
+# tenant's policy file. The import carries the work reference of STEP, so
+# the clean-up finds an import of this run that still waits and withdraws it.
+policy_how() {
+    printf 'Import the file with "meho policy import --work-ref %s <file>", and approve the import in the web console (docs/acceptance/custom-policy-check.md shows the text of the file).' \
+        "$(step_ref "$1")"
+}
 
 # Check 18: a stricter entry of the policy file raises the role that approves.
 check_18() {
@@ -1615,7 +1645,7 @@ check_18() {
     policy_known "$who" || return 0
     # The person may change the file while the question waits.
     IN_PROGRESS="$POLICY_ENTRY"
-    if ! person p18 "Check 18. As an Admin, add the entry \"dangerous: Admin\" under \"approvals: levels:\" of the tenant's policy file. $POLICY_HOW"; then
+    if ! person p18 "Check 18. As an Admin, add the entry \"dangerous: Admin\" under \"approvals: levels:\" of the tenant's policy file. $(policy_how p18)"; then
         IN_PROGRESS=""
         needs_person "$who"
         waits_for "check 18 (a service login, a service agent, REST)" 18
@@ -1641,7 +1671,7 @@ check_19() {
     local who="check 19 (an Admin, a person, web console)"
     policy_known "$who" || return 0
     IN_PROGRESS="$POLICY_ENTRY"
-    if ! person p19-caution "Check 19. As an Admin, add two rules to the \"agents\" part of the tenant's policy file: one with caller personal_agent and one with caller service_agent, each with roles [Operator, Admin] and up_to caution. $POLICY_HOW"; then
+    if ! person p19-caution "Check 19. As an Admin, add two rules to the \"agents\" part of the tenant's policy file: one with caller personal_agent and one with caller service_agent, each with roles [Operator, Admin] and up_to caution. $(policy_how p19-caution)"; then
         IN_PROGRESS=""
         needs_person "$who"
         waits_for "check 19 (the agents with a rule up to caution, REST and MCP)" 19
@@ -1657,7 +1687,7 @@ check_19() {
     call_op c19-personal-dangerous rest CPC_PERSON_TOKEN CPC_OP_DANGEROUS
     expect c19-personal-dangerous-row "19 caution" "an Operator's token, a personal agent, a dangerous call" REST waits "model:waits_for_person" personal_agent
 
-    if ! person p19-dangerous "Check 19. As an Admin, change up_to of both rules to dangerous. $POLICY_HOW"; then
+    if ! person p19-dangerous "Check 19. As an Admin, change up_to of both rules to dangerous. $(policy_how p19-dangerous)"; then
         needs_person "$who"
         waits_for "check 19 (the agents with a rule up to dangerous, REST and MCP)" 19
         return

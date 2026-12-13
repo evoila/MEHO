@@ -234,18 +234,6 @@ def queue(*entries: dict[str, Any]) -> dict[str, Any]:
     return {"code": 200, "body": list(entries)}
 
 
-def step_row(**changes: Any) -> dict[str, Any]:
-    """The audit row of the highest step of the multi-step call of check 16."""
-    body = {
-        "id": audit_id("c16-step"),
-        "op_id": "k8s.restart",
-        "result_status": "ok",
-        "work_ref": f"{WORK_REF}-c16-call",
-    }
-    body.update(changes)
-    return body
-
-
 def decision(
     step: str, request: str, approve_rule: str, by: str, *, ts: str = DECIDED_AT, **payload: Any
 ) -> dict[str, Any]:
@@ -451,6 +439,13 @@ def _approvals(a: dict[str, dict[str, Any]]) -> None:
     _approved(
         a, "c14-admin", "req-c14-destructive", SERVICE_SUB, "approve:admin_all", OTHER_ADMIN_SUB
     )
+    a["c14-admin-run"] = request(
+        "approved",
+        SERVICE_SUB,
+        OTHER_ADMIN_SUB,
+        result_state="executed",
+        resume_outcome={"result_status": "ok", "audit_id": audit_id("c14-admin-run")},
+    )
     _waits(a, "c15-personal", "model:always_waits", "personal_agent")
     _waits(a, "c15-service", "model:always_waits", "service_agent")
     imported_ref = f"{WORK_REF}-p15"
@@ -477,7 +472,6 @@ def _approvals(a: dict[str, dict[str, Any]]) -> None:
         result_state="executed",
         resume_outcome={"result_status": "ok", "audit_id": audit_id("c16-run")},
     )
-    a["c16-step-rows"] = rows(step_row())
     a["c16-step-requests"] = queue()
     _waits(a, "c17-call", "model:waits_for_person", "service_agent")
     _approved(
