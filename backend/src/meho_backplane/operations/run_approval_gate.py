@@ -158,8 +158,8 @@ async def consult_and_record_run_approval(
     the mark "a person approves each call" keeps a run approval from it. An
     operation that leaves out a fact is never covered when it has a delete
     sign, connects to an address the caller gives, runs a command as root on
-    the host, has a connector's per-call mark, or reads, writes or makes a
-    credential (:func:`_never_covered`).
+    the host, has a connector's per-call mark, or reads, writes, makes or
+    uses a credential (:func:`_never_covered`).
 
     On a hit with ``record=True`` it writes one ``approval.decision`` audit
     row (same shape as a standing grant use) in its own committed

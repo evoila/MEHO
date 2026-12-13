@@ -66,8 +66,7 @@ Rules that never change:
   :func:`~meho_backplane.operations.grant_cover_check.grant_cover_refusal`),
   so a call still waits, for example, when the policy file names the
   operation under ``approvals.operations`` or when it is a Keycloak write
-  in a protected realm. Show and approve do not name such an entry in
-  ``entries_that_wait``.
+  in a protected realm.
 * A target kind entry (``target_product``) works only when the tenant
   setting ``run_approval_target_kinds_enabled`` is on.
 * One run (tenant, token subject, run reference) has at most one open
