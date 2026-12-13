@@ -956,7 +956,14 @@ async def _build_ingested_preview(
     unsubstituted path var or a descriptor missing its method/path -- the
     two faults :func:`resolve_ingested_request` raises).
     Never sends the request; never raises for those faults.
+
+    The saved login setups of the target's product are loaded first, as
+    the call loads them, so the preview picks the class the call runs.
     """
+    # Imported lazily: the dispatcher imports this module at load time.
+    from meho_backplane.operations.dispatcher import _restore_saved_ingest_profiles
+
+    await _restore_saved_ingest_profiles(target)
     cls, label, exc_message = resolve_connector_or_label(target)
     if label is not None:
         return {

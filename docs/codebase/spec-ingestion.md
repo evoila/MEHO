@@ -1030,8 +1030,10 @@ class says whether ingested operations may run on it:
   (`connectors_for_tenant`, the view the resolver picks the class from;
   `import_name_refusal` in `operations/_ingested_owner.py`). MEHO does not
   compare rule sets: another product or connector name, also one with the
-  same rules, is refused. The version label is not compared here; whether
-  the rules in code know a label is a check of its own. Otherwise the call
+  same rules, is refused. The name check passes for every version label
+  of the own name; which rules then hold is decided by the import's label.
+  The version label is checked by the class's version range, as before.
+  Otherwise the call
   answers `imported_under_another_name`, at the same places as
   `ingested_ops_not_accepted` and with the same audit row. The message
   names the import name and the names the class registers, and says to

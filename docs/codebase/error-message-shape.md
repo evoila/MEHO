@@ -90,7 +90,9 @@ Examples in current use:
 - `imported_under_another_name` (`call_operation` and `preview_operation`:
   an ingested op whose product and connector name are not one of the
   names the connector class of its target registers, in the view of the
-  target's tenant. The version label is not compared.
+  target's tenant. The name check passes for every version label of the
+  own name; the version label is checked by the class's version range, as
+  before.
   Refused at the same places as `ingested_ops_not_accepted`, with the same
   audit row; nothing reaches the vendor. Message:
   `imported_under_another_name: this operation was imported under the name

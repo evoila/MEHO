@@ -14,8 +14,8 @@ target's tenant.
 * the call under another name is refused, nothing is sent, and the refusal
   has its audit row;
 * the call under the connector's own name waits for approval;
-* another version label of the own name is not judged here: the call
-  waits for approval under the connector's floor;
+* another version label of the own name passes the name check (the
+  Robot floor of this file does not read the version, so the call waits);
 * a name with the same floor is refused;
 * ``preview_dispatch`` gives the same refusal as the call;
 * a class registered for one tenant: its own name runs, another name is
@@ -34,6 +34,7 @@ import pytest
 import respx
 from sqlalchemy import func, select, update
 
+from meho_backplane import op_classes
 from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors.adapters.http import HttpConnector
 from meho_backplane.connectors.hetzner_robot import (
@@ -202,8 +203,11 @@ async def test_the_connectors_own_name_waits_for_approval() -> None:
 
 
 @pytest.mark.asyncio
-async def test_another_version_label_of_the_own_name_waits_under_the_floor() -> None:
-    """This rule judges the product and connector name only, not the version label."""
+async def test_another_version_label_of_the_own_name_passes_the_name_check() -> None:
+    """The name check passes for every version label of the own name.
+
+    The Robot floor does not read the version, so the call waits for approval.
+    """
     other_version = (ROBOT_PRODUCT, "2099.01", ROBOT_IMPL_ID)
     target = await _setup(other_version)
 
@@ -259,9 +263,13 @@ class _SampleConnector(HttpConnector):
     accepts_ingested_operations = True
 
 
-def test_a_tenants_own_class_runs_only_under_its_own_name() -> None:
+def test_a_tenants_own_class_runs_only_under_its_own_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A class registered for one tenant, with a per-call mark on its own name."""
     tenant = uuid.uuid4()
+    # The mark lives only for this test: the set of marks is put back after it.
+    monkeypatch.setattr(op_classes, "_CONNECTOR_PER_CALL", set())
     declare_per_call_approval(("POST:/items",), product="sample", impl_id="sample-rest")
     set_tenant_connector(
         tenant_id=tenant,
@@ -351,3 +359,27 @@ def test_a_class_with_catalog_rules_runs_only_its_own_name(
     assert own is None
     assert twin is not None
     assert "twin/twin-rest" in twin
+
+
+def test_a_class_owns_only_the_names_it_registers() -> None:
+    """A declared name counts only through a product wildcard row of the same product."""
+    register_connector_v2(
+        product="sample", version="1.0", impl_id="sample-alt", cls=_SampleConnector
+    )
+
+    declared = import_name_refusal(
+        _SampleConnector, product="sample", impl_id="sample-rest", tenant_id=None
+    )
+    registered = import_name_refusal(
+        _SampleConnector, product="sample", impl_id="sample-alt", tenant_id=None
+    )
+    register_connector_v2(product="sample", version="", impl_id="", cls=_SampleConnector)
+    through_the_wildcard = import_name_refusal(
+        _SampleConnector, product="sample", impl_id="sample-rest", tenant_id=None
+    )
+
+    assert declared is not None
+    assert "sample/sample-rest" in declared
+    assert "sample/sample-alt" in declared
+    assert registered is None
+    assert through_the_wildcard is None

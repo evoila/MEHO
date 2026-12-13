@@ -30,7 +30,9 @@ import. So at run time a class that accepts ingested operations runs an
 imported operation only when it was imported under one of the class's own
 names: a product and connector name the class is registered under, in the
 view of the target's tenant (:func:`import_name_refusal`). MEHO does not
-compare rule sets, and it does not compare the version label here.
+compare rule sets. The name check passes for every version label of the
+own name; which rules then hold is decided by the import's label. The
+version label is checked by the class's version range, as before.
 Otherwise the call is refused with ``imported_under_another_name``, at the
 same places and in the same way.
 """
@@ -110,10 +112,10 @@ def _own_names(cls: type[Connector], tenant_id: UUID | None) -> list[tuple[str, 
 
     The view is the one the resolver picks the class from
     (:func:`~meho_backplane.connectors.registry.connectors_for_tenant`). A
-    class in the view also has the name it declares itself (its ``product``
-    and ``impl_id``), also when it is registered under the product wildcard
-    row only. The version label is not part of the name: the known labels
-    of a name are a check of their own.
+    product wildcard row (a product with no version and no impl id) gives
+    the class the name it declares itself, only for that same product. A
+    class registered under another explicit name does not own its declared
+    name. The version label is not part of the name.
     """
     from meho_backplane.connectors.registry import connectors_for_tenant
 
@@ -121,7 +123,10 @@ def _own_names(cls: type[Connector], tenant_id: UUID | None) -> list[tuple[str, 
         key for key, registered in connectors_for_tenant(tenant_id).items() if registered is cls
     ]
     names = {(product, impl_id) for product, _version, impl_id in keys if impl_id}
-    if keys and cls.product and cls.impl_id:
+    wildcard_products = {
+        product for product, version, impl_id in keys if not version and not impl_id
+    }
+    if cls.impl_id and cls.product in wildcard_products:
         names.add((cls.product, cls.impl_id))
     return sorted(names)
 
@@ -133,7 +138,8 @@ def import_name_refusal(
 
     The product and the connector name (``impl_id``) of the import must be
     one of the names of *cls* in the view of *tenant_id*, the tenant of the
-    target. Any other name is refused. The version label is not compared.
+    target. Any other name is refused. The name check passes for every
+    version label of the own name.
     """
     own = _own_names(cls, tenant_id)
     if (product, impl_id) in own:
