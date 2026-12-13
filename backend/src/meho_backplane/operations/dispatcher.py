@@ -1128,6 +1128,7 @@ async def _execute_and_audit(
                 is_step=composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL,
                 login=(operator.sub, operator.tenant_id),
                 op_id=op_id,
+                agent_name=agent_name_of_token(operator),
             ),
         ):
             result = await _execute_and_audit_inner(
@@ -4237,6 +4238,7 @@ async def _handle_needs_approval(
         is_step=composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL,
         login=(operator.sub, operator.tenant_id),
         op_id=op_id,
+        agent_name=agent_name_of_token(operator),
     ):
         # An op can turn on a check that runs before its call waits for
         # approval (``_park_check.register_park_check``). It refuses a param

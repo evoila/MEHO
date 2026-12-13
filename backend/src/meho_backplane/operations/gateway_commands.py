@@ -71,6 +71,7 @@ from meho_backplane.auth.principal_block import (
     PrincipalBlockUnavailableError,
     is_principal_blocked,
 )
+from meho_backplane.auth.principal_block_agents import agent_name_of_token
 from meho_backplane.auth.runner_write_allowlist import load_runner_allowlist
 from meho_backplane.db.models import (
     ApprovalRequest,
@@ -708,7 +709,7 @@ async def _asker_block_refusal(
     operator: Operator,
     refuse: Callable[[MintRefusalCode, str], Awaitable[MintResult]],
 ) -> MintResult | None:
-    """Refuse the mint when the login that asked is blocked.
+    """Refuse the mint when the login that asked is blocked, by its ``sub`` or its agent name.
 
     The mint stays refused and the approval stays unused: no claim is taken.
     *refuse* is :func:`_refuse_remote_write` with the call's values filled in,
@@ -717,7 +718,9 @@ async def _asker_block_refusal(
     ``ASKER_BLOCK_UNREADABLE``.
     """
     try:
-        blocked = await is_principal_blocked(operator.sub, operator.tenant_id)
+        blocked = await is_principal_blocked(
+            operator.sub, operator.tenant_id, agent_name=agent_name_of_token(operator)
+        )
     except PrincipalBlockUnavailableError:
         return await refuse(
             MintRefusalCode.ASKER_BLOCK_UNREADABLE,

@@ -177,6 +177,7 @@ from meho_backplane.operations.approval_outcome_check import list_outcome_unknow
 from meho_backplane.operations.approval_presence import touch_applies
 from meho_backplane.operations.approval_queue import (
     MAX_REASON_LENGTH,
+    ApprovalAskerBlockedError,
     ApprovalGroupForbiddenError,
     ApprovalListOrder,
     ApprovalNotFoundError,
@@ -1450,6 +1451,14 @@ async def _commit_decision(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"This request was already {exc.status}.",
+        ) from exc
+    except ApprovalAskerBlockedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "The login that asked is blocked, so this request is not approved. "
+                "It waits: approve it when the block is lifted, or reject it."
+            ),
         ) from exc
     except ApprovalSignInTooOldError as exc:
         # The approve of the person's own change of rights, or of a policy edit

@@ -50,6 +50,7 @@ __all__ = [
     "note_not_removed",
     "raise_if_step_was_refused",
     "request_was_sent",
+    "run_agent_name",
     "run_login",
     "sent_steps",
     "step_refused_in_run",
@@ -61,6 +62,7 @@ __all__ = [
 class _Run:
     parent: _Run | None
     login: tuple[str, uuid.UUID | None] | None = None
+    agent_name: str | None = None
     op_id: str | None = None
     sent: bool = False
     steps_sent: list[str] = field(default_factory=list)
@@ -80,7 +82,11 @@ _cleanup_var: ContextVar[bool] = ContextVar("principal_block_cleanup", default=F
 
 @contextmanager
 def tracking_run(
-    *, is_step: bool, login: tuple[str, uuid.UUID | None], op_id: str | None = None
+    *,
+    is_step: bool,
+    login: tuple[str, uuid.UUID | None],
+    op_id: str | None = None,
+    agent_name: str | None = None,
 ) -> Iterator[None]:
     """Keep a record while one operation runs.
 
@@ -89,9 +95,11 @@ def tracking_run(
     tenant_id)`` of the operation's operator, the login every send of the
     operation checks (:func:`run_login`). *op_id* is the operation id; for a
     step, the records above note it when the step sends (:func:`sent_steps`).
+    *agent_name* is the agent name (``agent:<name>``) of that operator, or
+    ``None``; every send checks it too (:func:`run_agent_name`).
     """
     parent = _run_var.get() if is_step else None
-    token = _run_var.set(_Run(parent=parent, login=login, op_id=op_id))
+    token = _run_var.set(_Run(parent=parent, login=login, op_id=op_id, agent_name=agent_name))
     try:
         yield
     finally:
@@ -102,6 +110,12 @@ def run_login() -> tuple[str, uuid.UUID | None] | None:
     """The login of the running operation, or ``None`` outside one."""
     run = _run_var.get()
     return None if run is None else run.login
+
+
+def run_agent_name() -> str | None:
+    """The agent name of the running operation's operator, or ``None``."""
+    run = _run_var.get()
+    return None if run is None else run.agent_name
 
 
 def mark_request_sent() -> None:

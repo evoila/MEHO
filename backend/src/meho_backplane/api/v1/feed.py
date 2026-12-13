@@ -112,7 +112,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.principal_block import (
     PrincipalBlockUnavailableError,
-    is_principal_blocked,
+    is_operator_blocked,
 )
 from meho_backplane.auth.rbac import require_role
 from meho_backplane.broadcast.archive_cursor import (
@@ -270,13 +270,16 @@ def token_liveness(operator: Operator) -> StreamLiveness:
 async def login_not_blocked(operator: Operator) -> bool:
     """``False`` when an admin blocked the login, or when the block list cannot be read.
 
-    The list is the one of :mod:`meho_backplane.auth.principal_block`, with a
+    The login is blocked by its ``sub``, or for an agent's token by its agent
+    name (``agent:<name>``), the rule of the token check
+    (:func:`~meho_backplane.auth.principal_block.is_operator_blocked`). The
+    list is the one of :mod:`meho_backplane.auth.principal_block`, with a
     copy at most 2 seconds old, so a stream that checks every 2 seconds ends
     within 4 seconds of a block.
     """
     try:
-        blocked = await is_principal_blocked(
-            operator.sub, operator.tenant_id, max_age=_BLOCK_COPY_MAX_AGE_SECONDS
+        blocked = await is_operator_blocked(
+            operator, operator.tenant_id, max_age=_BLOCK_COPY_MAX_AGE_SECONDS
         )
     except PrincipalBlockUnavailableError:
         return False

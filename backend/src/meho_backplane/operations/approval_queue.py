@@ -113,7 +113,11 @@ from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.display_name import principal_display_name
 from meho_backplane.auth.fresh_sign_in import CLOCK_SKEW_SECONDS
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole, is_human_principal
-from meho_backplane.auth.principal_block import checking_logins_for_steps
+from meho_backplane.auth.principal_block import (
+    PrincipalBlockUnavailableError,
+    checking_logins_for_steps,
+    is_principal_blocked,
+)
 from meho_backplane.auth.secret_read_as import current_secret_read_as
 from meho_backplane.auth.sign_in_use import SIGN_IN_LOCK_SCOPE
 from meho_backplane.auth.tenant_admins import only_admin_note
@@ -264,6 +268,7 @@ __all__ = [
     "MAX_REASON_LENGTH",
     "POLICY_NOT_READABLE_RULE",
     "ROLE_FLOOR_RULE",
+    "ApprovalAskerBlockedError",
     "ApprovalError",
     "ApprovalExpiredReason",
     "ApprovalGroupForbiddenError",
@@ -300,6 +305,7 @@ __all__ = [
     "approve_request",
     "approve_rule_refusal",
     "approver_role",
+    "asker_agent_name",
     "check_may_decide",
     "checks_as_the_asker",
     "claim_resume",
@@ -560,6 +566,27 @@ class PreviewBindingMissingError(ApprovalError):
             f"approval_request {request_id} is destructive-tier but carries no "
             "preview_hash binding; approval refused (the preview-result-hash "
             "binding is mandatory for the destructive tier, #3197)"
+        )
+
+
+class ApprovalAskerBlockedError(ApprovalError):
+    """The login that asked is blocked, so its request is not approved.
+
+    :func:`approve_request` refuses before anything is stored, also when the
+    block list cannot be read (*unavailable*). The request waits: a person
+    approves it after the block is lifted, or rejects it. The REST doors
+    answer ``409`` with ``principal_blocked``, the console shows a banner.
+    """
+
+    def __init__(self, request_id: uuid.UUID, *, unavailable: bool) -> None:
+        self.request_id = request_id
+        self.unavailable = unavailable
+        why = (
+            "MEHO cannot read the block list" if unavailable else "the login that asked is blocked"
+        )
+        super().__init__(
+            f"approval_request {request_id}: {why}, so it is not approved. The request "
+            "waits: approve it when the block is lifted, or reject it"
         )
 
 
@@ -2905,10 +2932,14 @@ async def approve_request(
             change of rights, or a policy edit whose card says
             ``needs_fresh_sign_in``, and the sign-in is older than
             ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` (:func:`fresh_sign_in_missing`).
+        ApprovalAskerBlockedError: The login that asked is blocked, by its
+            id or its agent name, or the block list cannot be read. Nothing
+            is stored, so no approval of a blocked asker's request exists.
     """
     request, rule = await _load_pending_for_approval(
         session, request_id, operator=operator, params=params
     )
+    await _refuse_if_asker_blocked(request)
     # Validate before any state change so a bad or forbidden delegated
     # reason leaves the row pending (#3692, #3693).
     delegation = parse_delegation(reason)
@@ -3584,7 +3615,10 @@ async def resume_dispatch_after_approval(
     has a field only the caller gets, do not run here on an approve
     (:func:`~meho_backplane.operations.approved_reveal.waits_for_requester`):
     the answer is :func:`result_waiting_for_requester`, and nothing is
-    claimed. Only the fetch of the person who asked runs it
+    claimed. When the login that asked is blocked, by its id or its agent
+    name, the approve is refused instead (:func:`refuse_resume_if_asker_blocked`):
+    the claim is taken, so the request never runs. Only the fetch of the
+    person who asked runs it
     (*requester_fetch*,
     :func:`~meho_backplane.operations.approved_reveal.fetch_approved_reveal`).
     *on_claim* runs in the transaction of a won claim (:func:`claim_resume`),
@@ -3598,8 +3632,13 @@ async def resume_dispatch_after_approval(
     # #5024: a stopping pod starts no new run. The claim stays free, so
     # nothing is used up and nothing was sent.
     if is_draining():
-        return shutting_down_result(request.op_id)
+        return await _shutting_down_result_of(operator, request, on_claim)
     if waits_for_requester(request) and not requester_fetch:
+        # A block of the asker that came after the approve refuses the
+        # request here, so the approval never waits for a run by that asker.
+        blocked_refusal = await refuse_resume_if_asker_blocked(operator, request)
+        if blocked_refusal is not None:
+            return blocked_refusal
         return result_waiting_for_requester(request)
     # The requester's reveal choice is on the request row, outside the
     # params and the hash (``create_pending_request``). It goes on the
@@ -3639,7 +3678,7 @@ async def resume_dispatch_after_approval(
     # above. The claim is the last step before the run, so this is the
     # last point at which nothing is used up yet.
     if is_draining():
-        return shutting_down_result(request.op_id)
+        return await _shutting_down_result_of(operator, request, on_claim)
     if not await _claim(request.id, _with_outcome(on_claim, "run")):
         _log().info(
             "approval_resume_already_claimed",
@@ -3863,14 +3902,70 @@ async def refuse_resume_if_release_changed(
     )
 
 
+async def _refuse_if_asker_blocked(request: ApprovalRequest) -> None:
+    """Raise :class:`ApprovalAskerBlockedError` when the login that asked is blocked.
+
+    The same logins as the run checks (:func:`refuse_resume_if_asker_blocked`):
+    the ``sub`` of the request, and for an agent its agent name.
+    """
+    try:
+        blocked = await is_principal_blocked(
+            request.principal_sub, request.tenant_id, agent_name=asker_agent_name(request)
+        )
+    except PrincipalBlockUnavailableError:
+        raise ApprovalAskerBlockedError(request.id, unavailable=True) from None
+    if blocked:
+        raise ApprovalAskerBlockedError(request.id, unavailable=False)
+
+
+def asker_agent_name(request: ApprovalRequest) -> str | None:
+    """The agent name (``agent:<name>``) of the one who asked for *request*, or ``None``.
+
+    Read from the request's own record of who asked
+    (:func:`~meho_backplane.operations.secondary_target_policy.request_asker`),
+    so a block of the agent's name stops the approved run and its steps.
+    ``None`` for a person, and when the request has no readable record: such
+    a request does not run after an approval (``requester_record_missing``).
+    A card that is not an object holds no record either: the run of such a
+    request ends with an error, and nothing runs.
+    """
+    from meho_backplane.auth.principal_block_agents import agent_name_of_token
+    from meho_backplane.operations.secondary_target_policy import request_asker
+
+    if not isinstance(request.proposed_effect, dict):
+        return None
+    asker = request_asker(request)
+    return None if asker is None else agent_name_of_token(asker)
+
+
+async def _shutting_down_result_of(
+    operator: Operator,
+    request: ApprovalRequest,
+    on_claim: Callable[[AsyncSession, str], Awaitable[None]] | None,
+) -> OperationResult:
+    """The answer of a resume at the stop signal: a block that came after the approve ends it.
+
+    Otherwise ``meho_shutting_down``, with the claim free.
+    """
+    row_token = _REFUSAL_CLAIM_ROW.set(on_claim)
+    try:
+        blocked_refusal = await refuse_resume_if_asker_blocked(operator, request)
+    finally:
+        _REFUSAL_CLAIM_ROW.reset(row_token)
+    if blocked_refusal is not None:
+        return blocked_refusal
+    return shutting_down_result(request.op_id)
+
+
 async def refuse_resume_if_asker_blocked(
     operator: Operator,
     request: ApprovalRequest,
 ) -> OperationResult | None:
     """Refuse an approved run when the login that asked is blocked.
 
-    Returns ``None`` when the asker (``request.principal_sub``) is not
-    blocked, so the caller runs the request. Otherwise the operation never
+    Returns ``None`` when the asker (``request.principal_sub``, and for an
+    agent its name from the request's record, :func:`asker_agent_name`) is
+    not blocked, so the caller runs the request. Otherwise the operation never
     runs and the vendor gets no call. The refusal is recorded like the
     release refusal (:func:`refuse_resume_if_release_changed`): the claim
     is taken, so the request never runs later, the stored run input is
@@ -3887,6 +3982,7 @@ async def refuse_resume_if_asker_blocked(
         request.tenant_id,
         # The multi-step operation sent a step before it waited.
         earlier_sent=(request.resume_parent or {}).get("request_sent") is True,
+        agent_name=asker_agent_name(request),
     )
     if refusal is None:
         return None
@@ -4651,7 +4747,9 @@ async def _dispatch_resume_with_bound_context(
             # The run reads targets with the view the request saved.
             asker_view(request),
             # Each step of the run also checks the person who asked.
-            checking_logins_for_steps(request.principal_sub, request.tenant_id),
+            checking_logins_for_steps(
+                request.principal_sub, request.tenant_id, asker_agent_name(request)
+            ),
             composite_resume_binding(
                 subop_op_id=request.op_id,
                 subop_params_hash=request.params_hash,

@@ -823,7 +823,9 @@ async def _refusal_case_setup(
         reset_block_cache()
     elif case == "block_list_unreadable":
 
-        async def _unreadable(sub: str, tenant_id: uuid.UUID) -> bool:
+        async def _unreadable(
+            sub: str, tenant_id: uuid.UUID, agent_name: str | None = None
+        ) -> bool:
             raise PrincipalBlockUnavailableError(sub)
 
         monkeypatch.setattr(gc, "is_principal_blocked", _unreadable)
@@ -1097,7 +1099,7 @@ async def test_mint_remote_write_refuses_when_the_block_list_cannot_be_read(
     approval_id = await _seed_committed_approval()
     await _seed_write_allowlist()
 
-    async def _unreadable(sub: str, tenant_id: uuid.UUID) -> bool:
+    async def _unreadable(sub: str, tenant_id: uuid.UUID, agent_name: str | None = None) -> bool:
         raise PrincipalBlockUnavailableError(sub)
 
     monkeypatch.setattr(gc, "is_principal_blocked", _unreadable)

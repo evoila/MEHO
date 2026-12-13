@@ -51,6 +51,7 @@ from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
     approval_result_state,
     get_request,
+    refuse_resume_if_asker_blocked,
 )
 from meho_backplane.operations.approved_reveal import (
     WAITING_FOR_REQUESTER,
@@ -271,7 +272,12 @@ async def start_approved_run(operator: Operator, approval: ApprovalRequest) -> d
     # gets, runs only for the person who asked (``approved_reveal``), so the
     # approve starts no run.
     if waits_for_requester(approval):
-        return _waiting_for_requester(approval)
+        # A block of the asker that came after the approve refuses the
+        # request, and the refusal is its result.
+        if await refuse_resume_if_asker_blocked(operator, approval) is None:
+            return _waiting_for_requester(approval)
+        refused = live_run(await _load(operator.tenant_id, approval.id), None)
+        return refused or _state(ApprovalResultState.FAILED.value, None, polling=False)
     service = get_operation_run_service()
     run_id = await service.submit_approval_resume(operator, approval, params=None)
     run_row = await service.poll(operator, run_id)
