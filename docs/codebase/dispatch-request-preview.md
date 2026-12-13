@@ -347,8 +347,10 @@ governance fields: it never runs (see `spec-ingestion.md`, "Ingested licence rea
 
 An ingested operation whose target resolves to a connector class that
 does not accept ingested operations answers `error` with
-`extras.error_code=ingested_ops_not_accepted`, like the call (see
-`spec-ingestion.md`, "Which connector class ingested operations run on").
+`extras.error_code=ingested_ops_not_accepted`, like the call. One whose
+import name is not a name that class registers answers
+`imported_under_another_name`, like the call (see `spec-ingestion.md`,
+"Which connector class ingested operations run on").
 
 **A preview with `reveal_secret`.** A call with `reveal_secret: true`
 returns secret values only from a value page of the web console, and every

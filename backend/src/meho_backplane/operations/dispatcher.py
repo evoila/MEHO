@@ -427,10 +427,9 @@ from meho_backplane.operations._handler_resolve import (
     reset_handler_cache,
 )
 from meho_backplane.operations._ingested_owner import (
-    INGESTED_OPS_NOT_ACCEPTED,
-    accepts_ingested_operations,
-    ingested_ops_refusal_message,
-    result_ingested_ops_not_accepted,
+    INGESTED_REFUSALS,
+    ingested_class_refusal,
+    result_ingested_refusal,
 )
 from meho_backplane.operations._license_refusal import (
     LICENSE_READ_OFF,
@@ -826,9 +825,11 @@ async def _resolve_connector_instance(
         # cls is guaranteed non-None here (label is None ⇔ cls is set).
         assert cls is not None
         # An ingested op runs none of the checks of a hand-written class,
-        # so it runs only on a class that accepts ingested operations.
-        if not accepts_ingested_operations(cls):
-            return None, INGESTED_OPS_NOT_ACCEPTED, ingested_ops_refusal_message(cls)
+        # so it runs only on a class that accepts ingested operations, and
+        # only under one of that class's own names.
+        refusal = _ingested_refusal_of(cls, descriptor, target)
+        if refusal is not None:
+            return None, *refusal
         return get_or_create_connector_instance(cls), None, None
     if descriptor.source_kind in ("typed", "composite") and target is not None:
         cls, label, exc_message = resolve_connector_or_label(target)
@@ -851,25 +852,43 @@ async def _resolve_connector_instance(
     return None, None, None
 
 
+def _ingested_refusal_of(
+    cls: type[Connector], descriptor: EndpointDescriptor, target: Any
+) -> tuple[str, str] | None:
+    """The refusal code and reason of an ingested *descriptor* on *cls*, or ``None``.
+
+    The class's own names are read in the view of the target's tenant, the
+    view the resolver picks the class from.
+    """
+    tenant_id = getattr(target, "tenant_id", None)
+    return ingested_class_refusal(
+        cls,
+        product=descriptor.product,
+        impl_id=descriptor.impl_id,
+        tenant_id=tenant_id if isinstance(tenant_id, uuid.UUID) else None,
+    )
+
+
 async def _ingested_ops_refusal(
     descriptor: EndpointDescriptor,
     target: Any,
     op_id: str,
     duration_ms: float,
 ) -> OperationResult | None:
-    """The ``ingested_ops_not_accepted`` result, or ``None``.
+    """The result of a refusal in ``INGESTED_REFUSALS``, or ``None``.
 
     Refuses an ingested op whose target resolves to a class that does not
-    accept ingested operations (:mod:`~meho_backplane.operations._ingested_owner`).
+    accept ingested operations, or that does not run an operation imported
+    under this name (:mod:`~meho_backplane.operations._ingested_owner`).
     Runs before a call waits for approval, so no approval is spent on a call
     that cannot run. Any other resolution outcome is left to Step 5.
     """
     if descriptor.source_kind != "ingested" or target is None:
         return None
     _instance, label, message = await _resolve_connector_instance(descriptor, target)
-    if label != INGESTED_OPS_NOT_ACCEPTED:
+    if label not in INGESTED_REFUSALS:
         return None
-    return result_ingested_ops_not_accepted(op_id, message or "", duration_ms)
+    return result_ingested_refusal(label, op_id, message or "", duration_ms)
 
 
 def _maybe_bind_method(
@@ -5303,14 +5322,11 @@ async def _dispatch_now(
                 resolution_error,
                 exception_message,
             ) = await _resolve_connector_instance(descriptor, target)
-        elif descriptor.source_kind == "ingested" and not accepts_ingested_operations(
-            pre_resolved_connector_class
+        elif descriptor.source_kind == "ingested" and (
+            refusal := _ingested_refusal_of(pre_resolved_connector_class, descriptor, target)
         ):
-            connector_instance, resolution_error, exception_message = (
-                None,
-                INGESTED_OPS_NOT_ACCEPTED,
-                ingested_ops_refusal_message(pre_resolved_connector_class),
-            )
+            connector_instance = None
+            resolution_error, exception_message = refusal
         else:
             connector_instance, resolution_error, exception_message = (
                 get_or_create_connector_instance(pre_resolved_connector_class),
@@ -5324,11 +5340,13 @@ async def _dispatch_now(
             # self-guard RuntimeError (preserved for genuine instance-cache
             # faults, which only arise when a target *was* supplied).
             return result_target_required(op_id, _elapsed_ms(started))
-        if resolution_error == INGESTED_OPS_NOT_ACCEPTED:
+        if resolution_error in INGESTED_REFUSALS:
             # Also an approved call: nothing reaches the vendor.
             duration_ms = _elapsed_ms(started)
             return await _audit_denied_and_return(
-                result_ingested_ops_not_accepted(op_id, exception_message or "", duration_ms),
+                result_ingested_refusal(
+                    resolution_error, op_id, exception_message or "", duration_ms
+                ),
                 operator=operator,
                 descriptor=descriptor,
                 target=target,

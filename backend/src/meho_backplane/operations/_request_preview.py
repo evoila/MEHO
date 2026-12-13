@@ -64,6 +64,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
@@ -90,11 +91,7 @@ from meho_backplane.operations._handler_resolve import (
     forget_target_if_changed,
     get_or_create_connector_instance,
 )
-from meho_backplane.operations._ingested_owner import (
-    INGESTED_OPS_NOT_ACCEPTED,
-    accepts_ingested_operations,
-    ingested_ops_refusal_message,
-)
+from meho_backplane.operations._ingested_owner import ingested_class_refusal
 from meho_backplane.operations._lookup import (
     lookup_descriptor,
     parse_connector_id,
@@ -959,7 +956,14 @@ async def _build_ingested_preview(
     unsubstituted path var or a descriptor missing its method/path -- the
     two faults :func:`resolve_ingested_request` raises).
     Never sends the request; never raises for those faults.
+
+    The saved login setups of the target's product are loaded first, as
+    the call loads them, so the preview picks the class the call runs.
     """
+    # Imported lazily: the dispatcher imports this module at load time.
+    from meho_backplane.operations.dispatcher import _restore_saved_ingest_profiles
+
+    await _restore_saved_ingest_profiles(target)
     cls, label, exc_message = resolve_connector_or_label(target)
     if label is not None:
         return {
@@ -972,14 +976,22 @@ async def _build_ingested_preview(
         }
     # ``label is None`` ⇔ ``cls`` is set (resolver contract).
     assert cls is not None
-    if not accepts_ingested_operations(cls):
+    target_tenant = getattr(target, "tenant_id", None)
+    refusal = ingested_class_refusal(
+        cls,
+        product=descriptor.product,
+        impl_id=descriptor.impl_id,
+        tenant_id=target_tenant if isinstance(target_tenant, uuid.UUID) else None,
+    )
+    if refusal is not None:
+        code, reason = refusal
         return {
             "status": "error",
             "op_id": op_id,
             "connector_id": connector_id,
             "source_kind": descriptor.source_kind,
-            "error": f"{INGESTED_OPS_NOT_ACCEPTED}: {ingested_ops_refusal_message(cls)}",
-            "extras": {"error_code": INGESTED_OPS_NOT_ACCEPTED},
+            "error": f"{code}: {reason}",
+            "extras": {"error_code": code},
         }
     connector_instance = get_or_create_connector_instance(cls)
     if target is not None:

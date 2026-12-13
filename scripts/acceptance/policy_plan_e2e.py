@@ -267,6 +267,7 @@ _ERROR_CODES = (
     "connector_package_not_installed",
     "operation_left_out",
     "ingested_ops_not_accepted",
+    "imported_under_another_name",
     "handler_unreachable",
     "license_read_off",
     "refused_before_approval",
