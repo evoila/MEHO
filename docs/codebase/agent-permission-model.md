@@ -406,9 +406,8 @@ with the platform admin claim keeps its own role.
   operation decides (its level, its approval marks and its facts; the row
   a direct call of that operation finds for the tenant, with the tenant's
   copy of the connector, its on/off setting and an installed package; a
-  step whose operation has a row the tenant may not use is never sent; a
-  row imported from a spec whose own switch is off still decides, the same
-  way as before this change), and the
+  step whose operation has a row the tenant may not use is never sent,
+  also when that operation is imported and not switched on), and the
   level its handler gives counts only when it is stricter. A step whose
   operation has no stored row is a change, also when the handler names it a
   read (`step_as_stored` in `operations/call_level.py`);

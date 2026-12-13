@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""A step whose row was imported and is off is judged on that row, not refused.
+"""A step whose imported operation is off refuses the whole multi-step call.
 
 An imported row (``source_kind='ingested'``) is off after the import until a
 person switches it on, and a person can switch it off again. The row does not
-tell the two apart, so neither refuses a step: the step is judged on its
-stored row, with that row's level and facts, and waits for its own approval.
-A built-in row that the tenant turned off with its own setting is still
-refused.
+tell the two apart, so both refuse with the one reason that is true of both:
+"this operation is imported and not switched on". Nothing is sent and no
+approval request is made. A switched-on imported step runs as before. A
+built-in row that the tenant turned off with its own setting keeps its own
+reason, and ``meho policy explain`` names the step.
 
 The tests import a small spec through the real import entry point, drive
 ``dispatch`` and the real resume after an approval, and switch a row off
@@ -27,7 +28,7 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
 from meho_backplane.operations import DispatchChild, dispatch, register_composite_operation
-from meho_backplane.operations._lookup import TURNED_OFF
+from meho_backplane.operations._lookup import IMPORTED_NOT_SWITCHED_ON, TURNED_OFF
 from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
@@ -35,10 +36,12 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.governed_subops import register_governed_subops
 from meho_backplane.operations.ingest import parse_openapi, register_ingested_operations
 from meho_backplane.operations.ingest.service import ReviewService
+from meho_backplane.policy.explain import CallQuestion, explain_call
 
 from .test_step_operation_not_available_is_not_sent import (
     _CONNECTOR,
     _SENT,
+    _approval_requests,
     _caller,
     _embedding,
     _env,
@@ -206,54 +209,71 @@ async def _answers(multi: str, step: str) -> tuple[str, str, Any, Any, list[str]
     )
 
 
-#: What main gave for these steps: the step waits at ``dangerous`` with the
-#: level its imported row was stored with, and is not sent before that approval.
-_MAIN = {
-    _LOOK: ("awaiting_approval", "awaiting_approval", "dangerous", "safe", []),
-    _REMOVE: ("awaiting_approval", "awaiting_approval", "dangerous", "dangerous", []),
-}
 _STEP = {_LOOK: _LIST, _REMOVE: _DELETE}
 
 
+async def _assert_refused(multi: str, why: str) -> None:
+    result = await _call(multi)
+
+    assert result.status == "denied", result
+    assert _refusal(multi, _STEP[multi], why) in str(result.error), result
+    assert _SENT == []
+    assert await _approval_requests() == 0, "no approval request is made"
+
+
 @pytest.mark.parametrize("multi", [_LOOK, _REMOVE])
 @pytest.mark.usefixtures("imported")
-async def test_an_imported_step_never_switched_on_waits_for_its_own_approval(
-    multi: str,
-) -> None:
+async def test_an_imported_step_never_switched_on_refuses_the_whole_call(multi: str) -> None:
     assert not await _is_on(_STEP[multi])
 
-    assert await _answers(multi, _STEP[multi]) == _MAIN[multi]
+    await _assert_refused(multi, IMPORTED_NOT_SWITCHED_ON)
 
 
 @pytest.mark.parametrize("multi", [_LOOK, _REMOVE])
 @pytest.mark.usefixtures("imported")
-async def test_switched_off_by_a_person_same_answers_as_never_on_meho_cannot_tell_apart(
+async def test_switched_off_by_a_person_same_refusal_as_never_on_meho_cannot_tell_apart(
     multi: str,
 ) -> None:
     await _switch_on(_STEP[multi])
     await _person_switches_off(_STEP[multi])
     assert not await _is_on(_STEP[multi])
 
-    assert await _answers(multi, _STEP[multi]) == _MAIN[multi]
+    await _assert_refused(multi, IMPORTED_NOT_SWITCHED_ON)
 
 
 @pytest.mark.usefixtures("imported")
-async def test_an_imported_step_switched_on_gets_the_same_answers() -> None:
+async def test_an_imported_step_switched_on_waits_for_its_own_approval_as_before() -> None:
+    """The call waits; after its approval the step waits for its own approval."""
     await _switch_on(_LIST)
 
-    assert await _answers(_LOOK, _LIST) == _MAIN[_LOOK]
+    assert await _answers(_LOOK, _LIST) == (
+        "awaiting_approval",
+        "awaiting_approval",
+        "dangerous",
+        "safe",
+        [],
+    )
 
 
 @pytest.mark.parametrize("switched_on", [True, False])
 @pytest.mark.usefixtures("imported")
-async def test_a_built_in_step_the_tenant_turned_off_is_still_refused(switched_on: bool) -> None:
-    """The tenant's own setting turns the install-wide imported row off: that refuses."""
+async def test_a_built_in_step_the_tenant_turned_off_keeps_its_own_reason(
+    switched_on: bool,
+) -> None:
+    """The tenant's own setting turns the install-wide imported row off."""
     if switched_on:
         await _switch_on(_LIST)
     _turn(_LIST, enabled=False)
 
-    result = await _call(_LOOK)
+    await _assert_refused(_LOOK, TURNED_OFF)
 
-    assert result.status == "denied", result
-    assert _refusal(_LOOK, _LIST, TURNED_OFF) in str(result.error), result
-    assert _SENT == []
+
+@pytest.mark.usefixtures("imported")
+async def test_policy_explain_names_the_step_that_is_not_switched_on() -> None:
+    answer = await explain_call(
+        CallQuestion(asker=_caller("operator"), me=True, connector_id=_CONNECTOR, op_id=_LOOK)
+    )
+
+    assert answer.answer == "deny", answer
+    assert answer.today is not None, answer
+    assert _refusal(_LOOK, _LIST, IMPORTED_NOT_SWITCHED_ON) in str(answer.today.reason), answer

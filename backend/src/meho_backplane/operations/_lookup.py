@@ -331,11 +331,10 @@ def imported_and_off_clause(*, tenant_id: UUID | None) -> ColumnElement[bool]:
 
     Such a row (``source_kind='ingested'``, ``is_enabled`` false) is off
     because nobody switched it on after the import, or because a person
-    switched it off; the row does not tell which. A step whose operation has
-    such a row is not refused: it is judged on that row, as a step of a
-    multi-step operation always was (:func:`why_not_usable`). A built-in row
+    switched it off; the row does not tell which, so its reason says only
+    what is true of both (:data:`IMPORTED_NOT_SWITCHED_ON`). A built-in row
     that the tenant turned off with its own setting is not such a row: that
-    "off" is the tenant's own choice.
+    "off" is the tenant's own choice (:data:`TURNED_OFF`).
     """
     off = and_(
         EndpointDescriptor.source_kind == "ingested", EndpointDescriptor.is_enabled.is_(False)
@@ -501,6 +500,7 @@ async def usable_row(
 
 #: Why a stored row of an operation is not one the tenant may use.
 TURNED_OFF: Final[str] = "the tenant turned this operation off"
+IMPORTED_NOT_SWITCHED_ON: Final[str] = "this operation is imported and not switched on"
 PACKAGE_NOT_INSTALLED: Final[str] = "the package of this operation is not installed"
 CODE_MISSING: Final[str] = "the code of this operation is not in this MEHO"
 LEFT_OUT_AT_START: Final[str] = "MEHO left this operation out when it started"
@@ -523,12 +523,11 @@ async def why_not_usable(
     """Why the tenant may not use a stored row of *op_id*, or ``None``.
 
     ``None`` when the tenant may use the row (:func:`usable_row` finds it),
-    when neither a built-in row nor a row of the tenant itself is stored
-    for the operation, in any state or any package (a row of another tenant
-    never counts), and when the row was imported and its own switch is off
-    (:func:`imported_and_off_clause`): MEHO cannot tell whether nobody
-    switched it on or a person switched it off, so the step is judged on
-    that row. Otherwise one of :data:`TURNED_OFF`,
+    and when neither a built-in row nor a row of the tenant itself is stored
+    for the operation, in any state or any package: a row of another tenant
+    never counts. Otherwise one of :data:`TURNED_OFF`,
+    :data:`IMPORTED_NOT_SWITCHED_ON` (a row imported from a spec whose own
+    switch is off, :func:`imported_and_off_clause`),
     :data:`PACKAGE_NOT_INSTALLED`, :data:`LEFT_OUT_AT_START`,
     :data:`CODE_MISSING`, :data:`NOT_IN_TENANT_COPY` and, for a row no
     named reason covers, :data:`NOT_USABLE_HERE`: a check that cannot tell
@@ -571,22 +570,19 @@ async def why_not_usable(
     turned_on = select(EndpointDescriptor.id).where(
         one_row, enabled_for_tenant_clause(tenant_id=tenant_id)
     )
-    imported_off = False
     if (await session.execute(turned_on)).first() is None:
-        off = select(EndpointDescriptor.id).where(
+        imported = select(EndpointDescriptor.id).where(
             one_row, imported_and_off_clause(tenant_id=tenant_id)
         )
-        imported_off = (await session.execute(off)).first() is not None
-        if not imported_off:
-            return TURNED_OFF
+        if (await session.execute(imported)).first() is not None:
+            return IMPORTED_NOT_SWITCHED_ON
+        return TURNED_OFF
     installed = select(EndpointDescriptor.id).where(one_row, _package_installed_clause())
     if (await session.execute(installed)).first() is None:
         return PACKAGE_NOT_INSTALLED
     kept = select(EndpointDescriptor.id).where(one_row, left_out_row_clause())
     if (await session.execute(kept)).first() is None:
         return LEFT_OUT_AT_START
-    if imported_off:
-        return None
     # Imported here: the module imports this one.
     from meho_backplane.operations._code_presence import row_code_missing
 
