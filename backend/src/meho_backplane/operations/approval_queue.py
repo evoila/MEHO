@@ -313,6 +313,7 @@ __all__ = [
     "consume_remote_write_approval",
     "count_pending",
     "create_pending_request",
+    "end_approved_requests_of_blocked_login",
     "expire_older_release_requests",
     "expire_stale_requests",
     "expiry_operator",
@@ -3992,6 +3993,61 @@ async def refuse_resume_if_asker_blocked(
         refusal,
         audit_payload={"asker_sub": request.principal_sub},
     )
+
+
+async def end_approved_requests_of_blocked_login(
+    operator: Operator, sub: str, tenant_id: uuid.UUID | None
+) -> None:
+    """End every approved request of the blocked login *sub* that has not run.
+
+    *sub* is a login id, or an agent name (``agent:<name>``) that matches
+    the request's own record of who asked (:func:`asker_agent_name`).
+    *tenant_id* is the tenant of the block; ``None`` for a block in every
+    tenant. Called by the block (:func:`~meho_backplane.auth.principal_block.block_principal`)
+    after the block is written.
+
+    A request is approved and has not run while its claim is free
+    (``resumed_at`` is ``NULL``); that also holds for a request that waits
+    for the one who asked. Each one is ended with the refusal of a run whose
+    asker is blocked (:func:`refuse_resume_if_asker_blocked`): the claim is
+    taken, the stored run input is deleted, one audit row records it, and
+    ``principal_blocked`` is the stored run result. So the request never
+    runs, also after the block is lifted. A request whose claim is taken
+    runs or ran, and is left alone; a pending request is not touched.
+
+    The block holds when one of them cannot be ended: the error is logged
+    with the request id, and the next request is ended.
+    """
+    from meho_backplane.auth.principal_block_agents import is_agent_name
+    from meho_backplane.db.engine import get_sessionmaker
+
+    by_name = is_agent_name(sub)
+    query = select(ApprovalRequest).where(
+        ApprovalRequest.status == ApprovalRequestStatus.APPROVED.value,
+        ApprovalRequest.resumed_at.is_(None),
+    )
+    if tenant_id is not None:
+        query = query.where(ApprovalRequest.tenant_id == tenant_id)
+    if not by_name:
+        query = query.where(ApprovalRequest.principal_sub == sub)
+    try:
+        async with get_sessionmaker()() as session:
+            rows = list((await session.scalars(query)).all())
+    except Exception as exc:
+        _log().error("principal_block_requests_not_ended", blocked_sub=sub, reason=repr(exc))
+        return
+    for request in rows:
+        if by_name and asker_agent_name(request) != sub:
+            continue
+        try:
+            await refuse_resume_if_asker_blocked(operator, request)
+        except Exception as exc:
+            _log().error(
+                "principal_block_request_not_ended",
+                approval_request_id=str(request.id),
+                blocked_sub=sub,
+                reason=repr(exc),
+            )
 
 
 async def refuse_resume_if_target_changed(

@@ -44,6 +44,35 @@ How fast a block holds:
 - Test on PostgreSQL with two real processes:
   `tests/integration/test_principal_block_two_processes_pg.py`.
 
+What a block does to approved requests:
+
+- The block ends every approved request of the login that has not run, in
+  the block's scope: the admin's tenant, or every tenant for a platform
+  admin's block. This includes a request that waits for the one who asked
+  (for example `secret.handoff.export`). A block of an agent name matches
+  the request's own record of who asked (`asker_agent_name`).
+- Each request is ended as a run whose asker is blocked
+  (`refuse_resume_if_asker_blocked`): the claim is taken, the stored run
+  input is deleted, one audit row is written, and `principal_blocked` is
+  the stored run result
+  (`end_approved_requests_of_blocked_login` in `operations/approval_queue.py`).
+- A request whose claim is taken (it runs, or it ran) is left alone. A
+  pending request is not touched: its approve is refused while the block
+  holds.
+- An approve that read the block list just before the block was written
+  can commit after the block ended the other requests. The step after
+  every approve's commit reads the block again: the run of the approve
+  (`resume_dispatch_after_approval`, `start_approved_run`) ends such a
+  request with the same refusal, also one that waits for the one who
+  asked.
+- The unblock does nothing to requests: an ended request stays ended. The
+  fetch by the one who asked runs nothing, and a re-run answers 409
+  `asker_blocked`.
+- When one request cannot be ended, the block holds and answers as usual.
+  MEHO logs `principal_block_request_not_ended` with the request id and
+  the reason, and ends the other requests.
+- Tests: `tests/test_principal_block_ends_approved_requests.py`.
+
 Who may block:
 
 - A platform admin blocks a person in every tenant (scope `*`).

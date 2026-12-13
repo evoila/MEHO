@@ -68,6 +68,7 @@ from meho_backplane.operations.governed_subops import register_governed_subops
 from meho_backplane.ui.routes.approvals.routes import _commit_decision
 
 from . import _agent_block_paths as p
+from ._block_order import _block_written_after_the_end_step
 from .test_principal_block_agent_paths import _env, world
 
 __all__ = ["_env", "world"]
@@ -279,8 +280,12 @@ _STOPPING = [
 ]
 
 
+def _admin() -> Operator:
+    return _reviewer().model_copy(update={"sub": _ADMIN})
+
+
 async def _unblock(sub: str) -> None:
-    admin = _reviewer().model_copy(update={"sub": _ADMIN})
+    admin = _admin()
     await unblock_principal(admin, sub, reason="the agent may work")
     reset_block_cache()
 
@@ -305,7 +310,7 @@ async def test_a_refusal_for_a_block_is_final_after_the_unblock(
     request_id = uuid.UUID(asked.json()["extras"]["approval_request_id"])
     approved = await _approve(request_id)
     # The block comes after the approve is stored.
-    await _block(ac, key, blocked)
+    await _block_written_after_the_end_step(_admin(), blocked)
     refused = await resume_dispatch_after_approval(
         operator=_reviewer(), request=approved, params=None
     )
@@ -562,7 +567,7 @@ async def test_a_block_after_the_approve_of_a_waiting_request_ends_it_for_good(
     ac, key = world
     request_id = await _ask_handoff(ac, key)
     approved = await _approve(request_id)
-    await _block(ac, key, blocked)
+    await _block_written_after_the_end_step(_admin(), blocked)
 
     result = await resume_dispatch_after_approval(
         operator=_reviewer(), request=approved, params=None
@@ -583,7 +588,7 @@ async def test_at_the_stop_signal_a_block_after_the_approve_ends_it_for_good(
     ac, key = world
     request_id = await _ask_handoff(ac, key)
     approved = await _approve(request_id)
-    await _block(ac, key, blocked)
+    await _block_written_after_the_end_step(_admin(), blocked)
     shutdown_drain.begin_drain()
     try:
         result = await resume_dispatch_after_approval(
@@ -609,7 +614,7 @@ async def test_a_stop_signal_and_a_block_during_the_run_checks_store_the_refusal
 
     async def _block_and_stop_after_the_target_check(operator: Any, request: Any) -> Any:
         targets = await check_targets(operator, request)
-        await _block(ac, key, blocked)
+        await _block_written_after_the_end_step(_admin(), blocked)
         reset_block_cache()
         shutdown_drain.begin_drain()
         return targets

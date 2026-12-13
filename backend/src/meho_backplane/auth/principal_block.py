@@ -500,6 +500,10 @@ async def block_principal(
 ) -> BlockedPerson:
     """Block *sub*: a login id or an agent name. The block row and its audit row commit together.
 
+    After the write, every approved request of *sub* that has not run is
+    ended in the block's scope
+    (:func:`~meho_backplane.operations.approval_queue.end_approved_requests_of_blocked_login`).
+
     A text that starts with ``agent:`` must name an agent in the admin's
     reach, else :class:`UnknownLoginError` and nothing is written. Every
     other text is a login id and is stored with no check.
@@ -539,6 +543,12 @@ async def block_principal(
         keep=(UnknownLoginError,),
     )
     reset_block_cache()
+    # The block ends every approved request of the login that has not run.
+    from meho_backplane.operations.approval_queue import end_approved_requests_of_blocked_login
+
+    await end_approved_requests_of_blocked_login(
+        operator, sub, None if scope == BLOCK_SCOPE_ALL else operator.tenant_id
+    )
     return BlockedPerson(sub, scope, reason, operator.sub, now)
 
 
