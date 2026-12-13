@@ -600,9 +600,11 @@ approvals:
 `policy_gate` in `operations/_validate.py` decides every call. It runs
 four refusals first: an agent login that MEHO revoked, a step whose
 operation the tenant may not use (the tenant turned it off, its package is
-not installed, MEHO left it out when it started, its code is not here, or
-the tenant's own copy of the connector does not have it; a row of another
-tenant never counts), a caller who may not ask for this call at all (for
+not installed, MEHO left it out when it started, its code is not here,
+the tenant's own copy of the connector does not have it, or MEHO cannot
+use it here for a reason it has no name for; a row of another
+tenant never counts; a row imported from a spec whose own switch is off
+does not refuse), a caller who may not ask for this call at all (for
 example a Reader who asks for a change), and an MCP profile with a
 connector list. Each of them keeps its own rule for the audit row
 (`gate:agent_revoked`, `gate:step_not_available`, `gate:reader_change`,
@@ -621,7 +623,15 @@ refuses the whole call before the start when it finds such a step on the
 step lists: nothing runs and no approval request is made. A step found
 only later is refused when it is reached.
 
-**One place gives the answer.** `gate_decision` (the three refusals, then
+For an imported operation that is off, the step is not refused. It is
+checked on its stored row, with the row's level and facts, the same way as
+before this change. Its row was imported from a spec and its own switch is
+off (`imported_and_off_clause` in `operations/_lookup.py`, `_stored_row` in
+`operations/call_level.py`). MEHO cannot tell whether nobody switched it on
+or a person switched it off. A built-in operation that the tenant turned
+off with its own setting is still refused.
+
+**One place gives the answer.** `gate_decision` (the four refusals, then
 `decide_call`) returns the verdict, the reason, the rule and the level in
 force (`CallDecision`). A call, a preview, `meho policy explain`, the
 import card of a policy file (`policy/agent_rules_plan.py`) and the

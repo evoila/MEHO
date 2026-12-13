@@ -660,7 +660,8 @@ async def approved_run_refusal(
     if unavailable is not None:
         # The denial's audit row names the rule, as the gate's own refusal does.
         policy_rule_var.set(refused_before_model_rule(STEP_NOT_AVAILABLE))
-        return _refusal(run, unavailable, new_approval=False, code=STEP_NOT_AVAILABLE)
+        # The answer is the sentence of the refusal of a first call.
+        return RightsRefusal(unavailable, unavailable, False, STEP_NOT_AVAILABLE)
     rights = await _asker_rights_refusal(
         run,
         operator=operator,

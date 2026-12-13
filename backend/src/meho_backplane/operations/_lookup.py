@@ -326,6 +326,37 @@ def enabled_for_tenant_clause(*, tenant_id: UUID | None) -> ColumnElement[bool]:
     )
 
 
+def imported_and_off_clause(*, tenant_id: UUID | None) -> ColumnElement[bool]:
+    """Return the predicate "this row was imported from a spec and its own switch is off".
+
+    Such a row (``source_kind='ingested'``, ``is_enabled`` false) is off
+    because nobody switched it on after the import, or because a person
+    switched it off; the row does not tell which. A step whose operation has
+    such a row is not refused: it is judged on that row, as a step of a
+    multi-step operation always was (:func:`why_not_usable`). A built-in row
+    that the tenant turned off with its own setting is not such a row: that
+    "off" is the tenant's own choice.
+    """
+    off = and_(
+        EndpointDescriptor.source_kind == "ingested", EndpointDescriptor.is_enabled.is_(False)
+    )
+    if tenant_id is None:
+        return off
+    tenant_off = (
+        select(TenantOperationSetting.id)
+        .where(
+            TenantOperationSetting.tenant_id == tenant_id,
+            TenantOperationSetting.product == EndpointDescriptor.product,
+            TenantOperationSetting.version == EndpointDescriptor.version,
+            TenantOperationSetting.impl_id == EndpointDescriptor.impl_id,
+            TenantOperationSetting.op_id == EndpointDescriptor.op_id,
+            TenantOperationSetting.enabled.is_(False),
+        )
+        .exists()
+    )
+    return and_(off, or_(EndpointDescriptor.tenant_id.is_not(None), ~tenant_off))
+
+
 def group_visible_for_tenant_clause(*, tenant_id: UUID | None) -> ColumnElement[bool]:
     """Return the predicate "this ``operation_group`` row is shown to *tenant_id*".
 
@@ -476,6 +507,8 @@ LEFT_OUT_AT_START: Final[str] = "MEHO left this operation out when it started"
 NOT_IN_TENANT_COPY: Final[str] = (
     "the tenant's own copy of the connector does not have this operation"
 )
+#: A stored row the tenant may not use, for no reason MEHO knows by name.
+NOT_USABLE_HERE: Final[str] = "this operation cannot be used here"
 
 
 async def why_not_usable(
@@ -490,11 +523,16 @@ async def why_not_usable(
     """Why the tenant may not use a stored row of *op_id*, or ``None``.
 
     ``None`` when the tenant may use the row (:func:`usable_row` finds it),
-    and when neither a built-in row nor a row of the tenant itself is stored
-    for the operation, in any state or any package: a row of another tenant
-    never counts. Otherwise one of :data:`TURNED_OFF`,
+    when neither a built-in row nor a row of the tenant itself is stored
+    for the operation, in any state or any package (a row of another tenant
+    never counts), and when the row was imported and its own switch is off
+    (:func:`imported_and_off_clause`): MEHO cannot tell whether nobody
+    switched it on or a person switched it off, so the step is judged on
+    that row. Otherwise one of :data:`TURNED_OFF`,
     :data:`PACKAGE_NOT_INSTALLED`, :data:`LEFT_OUT_AT_START`,
-    :data:`CODE_MISSING` and :data:`NOT_IN_TENANT_COPY`.
+    :data:`CODE_MISSING`, :data:`NOT_IN_TENANT_COPY` and, for a row no
+    named reason covers, :data:`NOT_USABLE_HERE`: a check that cannot tell
+    why refuses.
     """
     key = (
         EndpointDescriptor.product == product,
@@ -533,15 +571,28 @@ async def why_not_usable(
     turned_on = select(EndpointDescriptor.id).where(
         one_row, enabled_for_tenant_clause(tenant_id=tenant_id)
     )
+    imported_off = False
     if (await session.execute(turned_on)).first() is None:
-        return TURNED_OFF
+        off = select(EndpointDescriptor.id).where(
+            one_row, imported_and_off_clause(tenant_id=tenant_id)
+        )
+        imported_off = (await session.execute(off)).first() is not None
+        if not imported_off:
+            return TURNED_OFF
     installed = select(EndpointDescriptor.id).where(one_row, _package_installed_clause())
     if (await session.execute(installed)).first() is None:
         return PACKAGE_NOT_INSTALLED
     kept = select(EndpointDescriptor.id).where(one_row, left_out_row_clause())
     if (await session.execute(kept)).first() is None:
         return LEFT_OUT_AT_START
-    return CODE_MISSING
+    if imported_off:
+        return None
+    # Imported here: the module imports this one.
+    from meho_backplane.operations._code_presence import row_code_missing
+
+    if await row_code_missing(session, tenant_id=tenant_id, row=seen):
+        return CODE_MISSING
+    return NOT_USABLE_HERE
 
 
 async def descriptor_exists_any_state(

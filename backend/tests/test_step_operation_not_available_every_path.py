@@ -27,18 +27,24 @@ from sqlalchemy import select
 
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog, EndpointDescriptor, Tenant
+from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor, Tenant
 from meho_backplane.operations import (
     DispatchChild,
+    _lookup,
     dispatch,
     register_composite_operation,
     register_typed_operation,
 )
 from meho_backplane.operations._left_out import LeftOutOp, publish_left_out_ops
-from meho_backplane.operations._lookup import LEFT_OUT_AT_START, TURNED_OFF
+from meho_backplane.operations._lookup import LEFT_OUT_AT_START, NOT_USABLE_HERE, TURNED_OFF
 from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
+)
+from meho_backplane.operations.approval_rerun import (
+    RERUN_AUDIT_PATH,
+    RerunRightsRefusedError,
+    rerun_failed_request,
 )
 from meho_backplane.operations.governed_subops import register_governed_subops
 
@@ -422,4 +428,78 @@ async def test_a_step_left_out_at_start_names_that_reason() -> None:
 
     assert result.status == "denied", result
     assert _refusal(_READ_MULTI, _READ_STEP, LEFT_OUT_AT_START) in str(result.error)
+    assert _SENT == []
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_refused_approved_run_gives_the_sentence_and_the_code_of_a_first_call() -> None:
+    waiting = await _call(_WRITE_MULTI)
+    _turn(_WRITE_STEP, enabled=False)
+    first_call = await _call(_WRITE_MULTI)
+
+    resumed = await _approve_and_resume(waiting, "second-admin")
+
+    sentence = f"denied: policy_denied: {_refusal(_WRITE_MULTI, _WRITE_STEP, TURNED_OFF)}"
+    assert (first_call.error, resumed.error) == (sentence, sentence), (first_call, resumed)
+    assert resumed.extras["reason_code"] == "step_not_available", resumed
+    assert _SENT == []
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_rerun_with_a_step_turned_off_is_refused_with_the_first_call_sentence() -> None:
+    waiting = await _call(_WRITE_MULTI)
+    request_id = uuid.UUID(waiting.extras["approval_request_id"])
+    approver = _caller("admin").model_copy(update={"sub": "second-admin"})
+    async with get_sessionmaker()() as session:
+        await approve_request(session, request_id, operator=approver, params=None)
+        request = await session.get(ApprovalRequest, request_id)
+        assert request is not None
+        request.resumed_at = datetime.now(UTC)
+        request.resume_result = {"status": "error", "op_id": _WRITE_MULTI, "error": "made-up"}
+        await session.commit()
+    _turn(_WRITE_STEP, enabled=False)
+
+    with pytest.raises(RerunRightsRefusedError) as refused:
+        await rerun_failed_request(operator=_caller("operator"), request_id=request_id)
+
+    assert refused.value.reason == (
+        f"policy_denied: {_refusal(_WRITE_MULTI, _WRITE_STEP, TURNED_OFF)}"
+    )
+    async with get_sessionmaker()() as session:
+        rows = (
+            (await session.execute(select(AuditLog).where(AuditLog.path == RERUN_AUDIT_PATH)))
+            .scalars()
+            .all()
+        )
+    assert [(row.status_code, row.payload.get("refusal")) for row in rows] == [
+        (403, "rights_refused")
+    ], [row.payload for row in rows]
+    assert _SENT == []
+
+
+# A row no named reason covers ---------------------------------------------
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_row_no_named_reason_covers_is_refused_made_by_hiding_it_from_the_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No real door makes such a row: every named check passes for a row the lookup finds.
+
+    So the test makes the lookup miss the stored, switched-on read step. A
+    check that cannot tell why refuses with its own reason.
+    """
+    found_by_lookup = _lookup.usable_row
+
+    async def lookup_misses_the_step(session: Any, **key: Any) -> Any:
+        if key["op_id"] == _READ_STEP:
+            return None
+        return await found_by_lookup(session, **key)
+
+    monkeypatch.setattr(_lookup, "usable_row", lookup_misses_the_step)
+
+    result = await _call(_READ_MULTI)
+
+    assert result.status == "denied", result
+    assert _refusal(_READ_MULTI, _READ_STEP, NOT_USABLE_HERE) in str(result.error), result
     assert _SENT == []

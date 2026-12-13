@@ -254,5 +254,5 @@ async def test_a_read_sent_again_with_no_record_of_the_asker_is_not_sent() -> No
         operator=h.operator(sub="op-approver"), request=forgotten, params=None
     )
 
-    assert resumed.status != "ok", resumed
+    assert resumed.status == "denied", resumed
     assert _SENT == [_READ], "the read is sent once"
