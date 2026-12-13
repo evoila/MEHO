@@ -3768,7 +3768,7 @@ It is encrypted on its way to your device, so the push service of the
 browser maker cannot read the text. The push service does see the
 request id (see <a href="#what-leaves-your-network">What leaves your network</a>).</p>
 <p>A tap opens the approvals page of your MEHO. You approve there as always:
-with a fresh sign-in or a passkey, and a click. A notification does not
+signed in, with one click. A notification does not
 let you approve, and it does not change who may approve.</p>
 <h3 id="the-vpn">The VPN<a class="headerlink" href="#the-vpn" title="Permanent link">&para;</a></h3>
 <ul>
@@ -3868,10 +3868,10 @@ no name of a person.</p>
 with Face ID, Touch ID, a fingerprint or Windows Hello. With a passkey:</p>
 <ul>
 <li>you sign in to MEHO with one tap, with no password and no one-time code;</li>
-<li>the sign-in for an approval is one tap too. A passkey counts as the
-  fresh sign-in that an approval needs. The time limits stay the same:
-  the sign-in may be at most 15 minutes old, and 5 minutes for a
-  <code>destructive</code> operation;</li>
+<li>a fresh sign-in is one tap too. A passkey counts where MEHO asks for
+  a fresh sign-in, for example when you approve your own change of
+  rights. The time limit stays the same: the sign-in may be at most 5
+  minutes old;</li>
 <li>a fake login page cannot use it. The passkey works only on your MEHO's
   login page.</li>
 </ul>
@@ -3946,11 +3946,12 @@ name field: the browser offers your passkey. Confirm with your face,
 your fingerprint or your PIN. You are signed in.</p>
 <h3 id="approve">Approve<a class="headerlink" href="#approve" title="Permanent link">&para;</a></h3>
 <ol>
-<li>Open the request on the approvals page.</li>
-<li>When your sign-in is too old, the request shows <strong>Sign in to approve</strong>
-   instead of <strong>Approve</strong>. Click it, then click <strong>Sign in with Passkey</strong>
-   and confirm on the device.</li>
-<li>Open the request again and click <strong>Approve</strong>.</li>
+<li>Open the request on the approvals page and click <strong>Approve</strong>. Your
+   session is enough.</li>
+<li>Only for your own change of rights: when your sign-in is older than 5
+   minutes, the request shows <strong>Sign in to approve</strong> instead of
+   <strong>Approve</strong>. Click it, then click <strong>Sign in with Passkey</strong> and confirm
+   on the device. Then open the request again and click <strong>Approve</strong>.</li>
 </ol>
 <p>On the command line, <code>meho approvals approve</code> opens the browser, and its
 login page offers the passkey too. If you have a one-time code, that
