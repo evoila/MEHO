@@ -79,6 +79,11 @@ async def _assert_the_block_holds(ac: httpx.AsyncClient, key: Any) -> None:
     assert "principal_blocked" in refused.text
 
 
+def _assert_no_error_text(logs: list[dict[str, Any]]) -> None:
+    """No log line of the block holds the error's text or its traceback."""
+    assert [e["event"] for e in logs if e.get("exc_info") or _HOST in str(e)] == []
+
+
 async def _end_rows(request_id: Any) -> list[AuditLog]:
     async with get_sessionmaker()() as session:
         rows = (
@@ -241,7 +246,7 @@ async def test_the_block_holds_when_the_requests_cannot_be_read(
     await _assert_the_block_holds(ac, key)
 
 
-async def test_a_failed_audit_write_of_the_end_is_logged_and_the_block_holds(
+async def test_a_failed_audit_write_of_the_end_is_logged_and_the_result_is_stored(
     world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ac, key = world
@@ -249,7 +254,7 @@ async def test_a_failed_audit_write_of_the_end_is_logged_and_the_block_holds(
     await _approve(request_id)
 
     async def _write_fails(*_args: Any, **_kwargs: Any) -> None:
-        raise OperationalError("INSERT INTO audit_log", {}, Exception("disk full"))
+        raise OperationalError("INSERT INTO audit_log", {}, Exception(_REFUSED_CONNECTION))
 
     monkeypatch.setattr(approval_queue, "_write_audit_row", _write_fails)
 
@@ -261,9 +266,90 @@ async def test_a_failed_audit_write_of_the_end_is_logged_and_the_block_holds(
     assert [(e["approval_request_id"], e["error_type"]) for e in not_ended] == [
         (str(request_id), "OperationalError")
     ]
-    # The claim is taken: the request never runs.
-    assert (await _stored(request_id)).resumed_at is not None
+    _assert_no_error_text(logs)
+    monkeypatch.undo()
     await _assert_the_block_holds(ac, key)
+    stored = await _stored(request_id)
+    assert stored.resumed_at is not None
+    assert (stored.resume_result or {})["extras"]["error_code"] == "principal_blocked"
+    await _unblock(p.AGENT)
+    rerun = await ac.post(
+        f"/api/v1/approvals/{request_id}/rerun", json={}, headers=p.auth(p.agent_token(key))
+    )
+    assert rerun.status_code == 409, rerun.text
+    assert "asker_blocked" in rerun.text
+    assert p.ran == []
+
+
+async def test_a_failed_write_of_the_stored_result_is_logged_and_the_block_holds(
+    world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    await _approve(request_id)
+
+    async def _write_fails(*_args: Any, **_kwargs: Any) -> None:
+        raise OperationalError("UPDATE approval_request", {}, Exception(_REFUSED_CONNECTION))
+
+    monkeypatch.setattr(approval_queue, "_write_resume_result", _write_fails)
+
+    with capture_logs() as logs:
+        created = await p.block(ac, p.person_token(key, _ADMIN), p.AGENT)
+
+    assert created.status_code == 201, created.text
+    not_ended = [e for e in logs if e["event"] == "principal_block_request_not_ended"]
+    assert [(e["approval_request_id"], e["error_type"]) for e in not_ended] == [
+        (str(request_id), "OperationalError")
+    ]
+    _assert_no_error_text(logs)
+    # The claim is taken and the audit row is written: the request never runs.
+    assert (await _stored(request_id)).resumed_at is not None
+    assert [r.payload["result_status"] for r in await _end_rows(request_id)] == [
+        "principal_blocked"
+    ]
+    await _assert_the_block_holds(ac, key)
+
+
+@pytest.mark.parametrize("asker_first", [True, False], ids=["asker-fetch", "stop-signal"])
+async def test_a_late_approve_on_a_process_with_an_older_copy_runs_nothing(
+    world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch, asker_first: bool
+) -> None:
+    """The approve reads "not blocked", another process blocks, the approve commits.
+
+    This process's copy still says "not blocked". Then either the asker's
+    fetch comes before the approver's step, or the stop signal comes and the
+    approver's step runs. Both read the list fresh before the claim.
+    """
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    assert not await is_principal_blocked(p.AGENT_SUB, p.TENANT_A)
+    read_of_the_approve = approval_queue._refuse_if_asker_blocked
+
+    async def blocked_elsewhere_after_the_read(*args: Any, **kwargs: Any) -> None:
+        await read_of_the_approve(*args, **kwargs)
+        await _blocked_by_another_process(p.AGENT_SUB)
+
+    monkeypatch.setattr(
+        approval_queue, "_refuse_if_asker_blocked", blocked_elsewhere_after_the_read
+    )
+    approved = await _approve(request_id)
+    monkeypatch.undo()
+    assert not await is_principal_blocked(p.AGENT_SUB, p.TENANT_A)
+
+    if asker_first:
+        fetched = await _run_handoff(ac, key, request_id)
+        assert fetched.json()["status"] == "denied", fetched.text
+    else:
+        shutdown_drain.begin_drain()
+        try:
+            result = await resume_dispatch_after_approval(
+                operator=_reviewer(), request=approved, params=None
+            )
+        finally:
+            shutdown_drain.reset_drain_state()
+        assert (result.extras or {}).get("error_code") == "principal_blocked", result
+
+    await _assert_refused_for_good(ac, key, request_id, p.AGENT_SUB)
 
 
 async def test_a_block_in_every_tenant_writes_the_end_in_the_tenant_of_the_request(

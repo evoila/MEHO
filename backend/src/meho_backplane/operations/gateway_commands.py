@@ -718,8 +718,12 @@ async def _asker_block_refusal(
     ``ASKER_BLOCK_UNREADABLE``.
     """
     try:
+        # Fresh, not this process's copy: the mint uses up the approval.
         blocked = await is_principal_blocked(
-            operator.sub, operator.tenant_id, agent_name=agent_name_of_token(operator)
+            operator.sub,
+            operator.tenant_id,
+            agent_name=agent_name_of_token(operator),
+            max_age=0.0,
         )
     except PrincipalBlockUnavailableError:
         return await refuse(

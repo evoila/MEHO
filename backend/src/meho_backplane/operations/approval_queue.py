@@ -3635,7 +3635,7 @@ async def resume_dispatch_after_approval(
     # #5024: a stopping pod starts no new run. The claim stays free, so
     # nothing is used up and nothing was sent.
     if is_draining():
-        return await _shutting_down_result_of(operator, request, on_claim)
+        return await _shutting_down_result_of(operator, request, on_claim, fresh=True)
     if waits_for_requester(request) and not requester_fetch:
         # A block of the asker that came after the approve refuses the
         # request here, so the approval never waits for a run by that asker.
@@ -3658,11 +3658,9 @@ async def resume_dispatch_after_approval(
         if release_refusal is not None:
             return release_refusal
 
-        # The run right after an approve reads the block list fresh; the
-        # fetch of the one who asked uses the copy of this process.
-        blocked_refusal = await refuse_resume_if_asker_blocked(
-            operator, request, fresh=not requester_fetch
-        )
+        # Every run of an approved request, the fetch of the one who asked
+        # too, reads the block list fresh right before it takes the claim.
+        blocked_refusal = await refuse_resume_if_asker_blocked(operator, request, fresh=True)
         if blocked_refusal is not None:
             return blocked_refusal
 
@@ -3685,7 +3683,7 @@ async def resume_dispatch_after_approval(
     # above. The claim is the last step before the run, so this is the
     # last point at which nothing is used up yet.
     if is_draining():
-        return await _shutting_down_result_of(operator, request, on_claim)
+        return await _shutting_down_result_of(operator, request, on_claim, fresh=True)
     if not await _claim(request.id, _with_outcome(on_claim, "run")):
         _log().info(
             "approval_resume_already_claimed",
@@ -3953,14 +3951,17 @@ async def _shutting_down_result_of(
     operator: Operator,
     request: ApprovalRequest,
     on_claim: Callable[[AsyncSession, str], Awaitable[None]] | None,
+    *,
+    fresh: bool = False,
 ) -> OperationResult:
     """The answer of a resume at the stop signal: a block that came after the approve ends it.
 
-    Otherwise ``meho_shutting_down``, with the claim free.
+    Otherwise ``meho_shutting_down``, with the claim free. *fresh* reads the
+    block list from the database (:func:`refuse_resume_if_asker_blocked`).
     """
     row_token = _REFUSAL_CLAIM_ROW.set(on_claim)
     try:
-        blocked_refusal = await refuse_resume_if_asker_blocked(operator, request)
+        blocked_refusal = await refuse_resume_if_asker_blocked(operator, request, fresh=fresh)
     finally:
         _REFUSAL_CLAIM_ROW.reset(row_token)
     if blocked_refusal is not None:
@@ -4057,13 +4058,14 @@ async def end_approved_requests_of_blocked_login(
         try:
             await _end_for_block(operator, request)
         except Exception as exc:
-            _log().error(
-                "principal_block_request_not_ended",
-                approval_request_id=str(request.id),
-                blocked_sub=sub,
-                error_type=type(exc).__name__,
-                error_code=_error_code(exc),
-            )
+            for one in exc.exceptions if isinstance(exc, ExceptionGroup) else (exc,):
+                _log().error(
+                    "principal_block_request_not_ended",
+                    approval_request_id=str(request.id),
+                    blocked_sub=sub,
+                    error_type=type(one).__name__,
+                    error_code=_error_code(one),
+                )
 
 
 async def _approved_not_run(
@@ -4196,8 +4198,9 @@ async def _refuse_resume(
     """Record that an approved run was refused before it ran, and return the refusal.
 
     With *raise_errors* a failed write of the audit row or of the stored
-    result raises after it is logged; without it the refusal is returned
-    either way.
+    result raises, with no log line of its own; the result is written also
+    when the audit row fails. Without it, each failure is logged and the
+    refusal is returned either way.
 
     The same four steps for every refusal that happens before the
     one-resumer claim:
@@ -4222,21 +4225,34 @@ async def _refuse_resume(
     if not await _claim(request.id, _with_outcome(_REFUSAL_CLAIM_ROW.get(), error_code)):
         return result_already_resumed(request.op_id, request.id, 0.0)
     await _discard_refused_handoff(request)
-    audit_id = await _audit_resume_refusal(
-        operator,
-        request,
-        extra_payload={"result_status": error_code, **audit_payload},
-        raise_errors=raise_errors,
-    )
+    errors: list[Exception] = []
+    audit_id: uuid.UUID | None = None
+    try:
+        audit_id = await _audit_resume_refusal(
+            operator,
+            request,
+            extra_payload={"result_status": error_code, **audit_payload},
+            raise_errors=raise_errors,
+        )
+    except Exception as exc:
+        # Only with *raise_errors*: the result is stored all the same.
+        errors.append(exc)
     if audit_id is not None:
         refusal = refusal.model_copy(update={"audit_id": audit_id})
-    await persist_resume_result(
-        request.id,
-        refusal,
-        parked_op_id=request.op_id,
-        parked_op_class=request_op_class(request.op_id, request.proposed_effect),
-        raise_errors=raise_errors,
-    )
+    try:
+        await persist_resume_result(
+            request.id,
+            refusal,
+            parked_op_id=request.op_id,
+            parked_op_class=request_op_class(request.op_id, request.proposed_effect),
+            raise_errors=raise_errors,
+        )
+    except Exception as exc:
+        errors.append(exc)
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise ExceptionGroup("the end of a refused run was not stored", errors)
     return refusal
 
 
@@ -4341,7 +4357,7 @@ async def _audit_resume_refusal(
 ) -> uuid.UUID | None:
     """Write the audit row for a refused run; ``None`` if the write failed.
 
-    With *raise_errors* a failed write raises after it is logged.
+    With *raise_errors* a failed write raises, with no log line of its own.
     """
     from meho_backplane.db.engine import get_sessionmaker
 
@@ -4361,13 +4377,13 @@ async def _audit_resume_refusal(
             )
             await session.commit()
     except Exception:
+        if raise_errors:
+            raise
         _log().exception(
             "approval_resume_refusal_audit_failed",
             approval_request_id=str(request.id),
             result_status=extra_payload.get("result_status"),
         )
-        if raise_errors:
-            raise
         return None
     return audit_id
 
@@ -4421,7 +4437,7 @@ async def persist_resume_result(
 ) -> None:
     """Store the approved re-dispatch's reduced result envelope on the row (#3209).
 
-    With *raise_errors* a failed write raises after it is logged.
+    With *raise_errors* a failed write raises, with no log line of its own.
 
     Called on the exactly-one-resumer winning path only, so it runs at most
     once per approved request: by :func:`_dispatch_resume_with_bound_context`
@@ -4459,19 +4475,11 @@ async def persist_resume_result(
     dumped = with_approval_guidance(
         dumped, parked_op_id=parked_op_id, parked_op_class=parked_op_class
     )
-    from meho_backplane.db.engine import get_sessionmaker
-
     try:
-        sessionmaker = get_sessionmaker()
-        async with sessionmaker() as session:
-            await session.execute(
-                update(ApprovalRequest)
-                .where(ApprovalRequest.id == request_id)
-                .values(resume_result=dumped)
-                .execution_options(synchronize_session=False)
-            )
-            await session.commit()
+        await _write_resume_result(request_id, dumped)
     except Exception:
+        if raise_errors:
+            raise
         # Fail-soft convenience write (see docstring): the dispatch's own
         # synchronous audit row already committed, so a capture failure must
         # not break the approve path.
@@ -4480,8 +4488,20 @@ async def persist_resume_result(
             approval_request_id=str(request_id),
             exc_info=True,
         )
-        if raise_errors:
-            raise
+
+
+async def _write_resume_result(request_id: uuid.UUID, dumped: dict[str, Any]) -> None:
+    """Write *dumped* as the stored run result of *request_id*, in its own transaction."""
+    from meho_backplane.db.engine import get_sessionmaker
+
+    async with get_sessionmaker()() as session:
+        await session.execute(
+            update(ApprovalRequest)
+            .where(ApprovalRequest.id == request_id)
+            .values(resume_result=dumped)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
 
 
 async def _refuse_resume_params_unavailable(

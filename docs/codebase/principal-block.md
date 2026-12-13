@@ -61,25 +61,28 @@ What a block does to approved requests:
 - A request whose claim is taken (it runs, or it ran) is left alone. A
   pending request is not touched: its approve is refused while the block
   holds.
-- The approve, and the step right after every approve's commit, read the
-  block list from the database, not from the copy of their MEHO process
-  (`fresh=True`): `approve_request`, the run of the approve
-  (`resume_dispatch_after_approval`) and the console's start
-  (`start_approved_run`). So a block written by another process is seen at
-  once. An approve that read the list just before the block was written
-  and commits after the block ended the other requests is ended by that
-  step, with the same refusal, also when it waits for the one who asked.
-  Every other check keeps the copy of up to 5 seconds.
-- The unblock does nothing to requests: an ended request stays ended. The
-  fetch by the one who asked runs nothing, and a re-run answers 409
-  `asker_blocked`.
+- The approve, the step right after every approve's commit, and every run
+  of an approved request right before it takes the claim read the block
+  list from the database, not from the copy of their MEHO process
+  (`fresh=True`): `approve_request`, the run of the approve and the fetch
+  of the one who asked (`resume_dispatch_after_approval`, also at a stop
+  signal), the console's start (`start_approved_run`), the agent's own
+  wait (`agent/approval_wait.py`) and the mint of a remote write
+  (`gateway_commands.py`). So a block written by another process is seen
+  at once. An approve that read the list just before the block was written
+  and commits after the block ended the other requests is ended at its
+  next step, with the same refusal, also when it waits for the one who
+  asked. Every other check keeps the copy of up to 5 seconds.
 - When one request cannot be ended (also when its audit row or its stored
   result cannot be written), the block holds and answers as usual. MEHO
   logs `principal_block_request_not_ended` with the request id, the error
-  type and its fixed code, and ends the other requests. When MEHO cannot
+  type and its fixed code, one line for each failed write, and ends the
+  other requests. The stored result is written also when the audit row
+  cannot be. When MEHO cannot
   read the login's approved requests, it logs
   `principal_block_requests_not_ended` with the error type and its fixed
-  code; the block holds. Neither line holds the text of the error.
+  code; the block holds. No log line of the block's end holds the text of
+  the error or a traceback.
 - Tests: `tests/test_principal_block_ends_approved_requests.py`.
 
 Who may block:
