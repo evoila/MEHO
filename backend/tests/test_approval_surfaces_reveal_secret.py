@@ -364,16 +364,48 @@ def test_the_approved_card_of_a_call_again_request_names_both_ways_it_can_run(
     card = _one_line(html.unescape(body))
 
     assert "Approved. The operation did not run." in card
-    assert (
-        "did not run. When a hosted agent run asked and still waits, it runs in that wait. "
-        "Else the person who asked sends the same call once more with this approval, "
-        "within a short time. It runs once, and only the one who asked gets the answer. "
-        "You do not see it."
-    ) in card
+    assert approved_step(rid) in card
+    assert "You do not see" not in card
     # The same words as the approve answer.
     shared = "When a hosted agent run asked and still waits, it runs in that wait."
     assert shared in approved_step(rid)
     assert "The person who asked can now send the call once more." not in card
+
+
+def test_the_approved_card_is_true_when_the_one_who_asked_approved_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An Admin may approve their own request, and the one who asked gets the answer.
+
+    So the card prints the approve answer. It does not say "You do not see it".
+    """
+    monkeypatch.setitem(_CALLER_ONLY_FIELDS, "secret.handoff.export", frozenset({"handoff_token"}))
+    rid = _seed_request(
+        tenant_id=_TENANT_A,
+        op_id="secret.handoff.export",
+        connector_id="secret-broker-1.x",
+        principal_sub=_REVIEWER_SUB,
+        status_value=ApprovalRequestStatus.APPROVED.value,
+        reviewed_by=_REVIEWER_SUB,
+        decided_at=datetime.now(UTC),
+    )
+    row = _load(rid)
+    assert row.principal_sub == row.reviewed_by
+    state = run_watch.live_run(row, None)
+    assert state is not None
+    assert state["result_state"] == WAITING_FOR_REQUESTER
+    assert state["calls_again"] is True
+
+    body = (
+        get_templates()
+        .get_template("approvals/_run_state.html")
+        .render(request=project_request_to_view(row), run=state, poll_seconds=5)
+    )
+    card = _one_line(html.unescape(body))
+
+    assert "Approved. The operation did not run." in card
+    assert approved_step(rid) in card
+    assert "You do not see" not in card
 
 
 def test_the_decided_card_of_an_approved_reveal_names_the_button_and_the_value_page() -> None:

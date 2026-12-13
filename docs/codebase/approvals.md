@@ -5875,7 +5875,8 @@ the orthogonal `approver` flag, `Operator.approver`; MEHO does not read an
 `approve_request` / `reject_request`; their `_check_reviewer_role` admits
 a principal that is `operator`-or-higher **or** carries `approver`, and
 refuses only a `read_only` principal *without* the flag (403, re-rendered
-in the modal banner naming both levers). A `read_only` principal
+in the modal banner, which says only that the role is too low to decide
+approval requests). A `read_only` principal
 with `approver=true` passes this first check only: the approve rule then
 refuses it, for an approve and for a reject, because a Reader decides
 nothing. MEHO keeps the flag in the code; no role gives

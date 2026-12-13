@@ -48,7 +48,14 @@ More rules:
 - A change of rights is approved only with a click in the web console,
   by an admin, who may be the person who asked. An admin's own change of
   rights in the web console waits like every other call; the admin then
-  approves it there.
+  approves it there. Stricter rules hold in two cases:
+    - In MEHO's own login realm only a Platform Admin approves a change
+      of rights. The Platform Admin who asked may approve it only when
+      they asked in the web console. When the change can change the
+      sign-in that MEHO asks for before an approval, another Platform
+      Admin must approve it.
+    - Nobody approves a change that sets the password of their own
+      login. Another person must approve it.
   See [Approvals and break-glass](../guides/approvals-and-break-glass.md#changes-of-rights).
 - The approver does not see the stored parameters of a request. The
   approver sees the preview, and the preview hides secret values.

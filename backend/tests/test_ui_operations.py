@@ -2313,6 +2313,7 @@ def test_operations_ui_run_modal_requires_approval_renders_safety_banner() -> No
     # The confirm gate is rendered for a requires_approval op.
     assert 'data-run-gate="confirm"' in body
     assert "data-run-requires-approval" in body
+    assert "can run at once" not in " ".join(body.split())
     # The confirm POST targets the call route and carries its own CSRF echo.
     assert 'hx-post="/ui/operations/call"' in body
     assert "X-CSRF-Token" in body

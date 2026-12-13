@@ -75,6 +75,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.main import app
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp.tools._call_operation_run_approved import _PROPERTY
 from meho_backplane.mcp.tools.operations import _call_operation_handler
 from meho_backplane.operations import approval_queue, dispatch, reset_dispatcher_caches
 from meho_backplane.operations._preview import PreviewContext
@@ -1227,6 +1228,14 @@ async def test_on_mcp_the_run_needs_its_switch_and_the_wait_says_so(
     answer = await _call_operation_handler(asker, {**_CALL, "run_approved_request": request_id})
     assert answer["status"] == "ok", answer
     assert answer["result"]["handoff_token"] in instances.store_a.handoffs
+
+
+def test_the_mcp_text_of_run_approved_request_has_the_words_of_the_rest_field() -> None:
+    words = "after the approval, send the same `connector_id` and `op_id`"
+
+    assert words in (CallOperationBody.model_fields["run_approved_request"].description or "")
+    assert words in _PROPERTY["description"]
+    assert "second person" not in _PROPERTY["description"]
 
 
 @pytest.mark.parametrize("status_on", [False, True])

@@ -11,7 +11,8 @@ for approval. It does not say who approves.
 
 The check reads every template of the console, the console's own
 JavaScript, and every Python file of the console package (texts,
-docstrings and comments).
+docstrings and comments). It also finds "a tenant admin must approve" and
+"an admin approves", also with HTML marks inside the words.
 
 The approve card may still explain the words ("A second person means a
 second login"): that sentence names no approver.
@@ -34,9 +35,15 @@ _WHO = (
     r"(?:second (?:person|(?:tenant |platform )?admin)|another (?:tenant |platform )?admin)"
 )
 
-#: A second person or another admin who approves: "a second person must approve".
+#: An admin named with "a", "an", "the" or "only a": "a tenant admin must approve".
+#: A Platform Admin alone is left out: "only a Platform Admin approves it" is
+#: true where it stands.
+_AN_ADMIN = r"(?:only )?(?:a|an|the) (?:tenant )?admin"
+
+#: A second person, another admin or an admin who approves: "a second person
+#: must approve", "a tenant admin approves".
 _APPROVES = re.compile(
-    rf"{_WHO}(?:'s)? (?:who )?(?:must |has to |needs to |to )?approv\w+",
+    rf"(?:{_WHO}|{_AN_ADMIN})(?:'s)? (?:who )?(?:must |has to |needs to |to )?approv\w+",
     re.IGNORECASE,
 )
 #: A second person or another admin that something waits for or needs:
@@ -51,6 +58,9 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _TEXT_GOES_ON = re.compile(r"""["']\s*\n\s*[rfbRFB]{0,2}["']""")
 #: The mark at the start of a comment line.
 _COMMENT_MARK = re.compile(r"\n[ \t]*(?:#|//)")
+#: An HTML mark such as <strong> or </em>. The check reads each text also
+#: without its marks, as the page shows it.
+_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
 
 
 def _one_line(text: str) -> str:
@@ -72,13 +82,17 @@ def _console_files() -> list[Path]:
 
 
 def claims_in(text: str) -> list[str]:
-    """Every part of *text* that names a second person or another admin as the approver."""
-    found = []
-    for sentence in _SENTENCE_END.split(_one_line(text)):
-        found += [m.group(0) for m in _APPROVES.finditer(sentence)]
-        if _ABOUT_AN_APPROVAL.search(sentence):
-            found += [m.group(0) for m in _NAMED.finditer(sentence)]
-    return found
+    """Every part of *text* that names a second person or an admin as the approver.
+
+    It reads *text* as it is and as the page shows it, without HTML marks.
+    """
+    found: list[str] = []
+    for shown in (text, _TAG.sub("", text)):
+        for sentence in _SENTENCE_END.split(_one_line(shown)):
+            found += [m.group(0) for m in _APPROVES.finditer(sentence)]
+            if _ABOUT_AN_APPROVAL.search(sentence):
+                found += [m.group(0) for m in _NAMED.finditer(sentence)]
+    return list(dict.fromkeys(found))
 
 
 def test_no_console_text_says_that_a_second_person_or_another_admin_approves() -> None:
@@ -115,22 +129,38 @@ def test_no_console_text_says_that_a_second_person_or_another_admin_approves() -
         "A change waits for a second\n        tenant admin, so it goes through the classify page.",
         "Another admin must approve the change.",
         "A second admin approves it.",
+        "Come back to this page after a <strong>second person</strong> approved it.",
+        "Confirming makes a request that a tenant <strong>admin</strong> must approve.",
+        "The put is dangerous, so only a tenant admin approves another\n        person's put.",
+        "The change for 3 operation(s) waits until\n      a tenant admin approves it.",
+        "change of rights, so it waits until an admin approves it in the console.",
+        "It is a change of rights, so it waits for an admin's approval.",
+        "confirming parks a request that a\n          tenant admin must approve.",
+        "The change waits until a <em>tenant admin</em> approves it.",
     ],
 )
 def test_the_check_finds_the_texts_it_was_written_to_stop(old: str) -> None:
     assert claims_in(old), old
 
 
+#: A true text of the approve card: it explains the words and names no approver.
+_SECOND_LOGIN_TEXT = (
+    "A second person means a second login. MEHO cannot tell when two logins belong to one person."
+)
+
+
 @pytest.mark.parametrize(
     "fine",
     [
         "The request waits for approval. Come back to this page after it is approved.",
-        "A second person means a second login. MEHO cannot tell when two logins "
-        "belong to one person.",
+        _SECOND_LOGIN_TEXT,
         "Another tenant admin of that tenant removes a block of that tenant.",
         "A block in every tenant stays until another platform admin removes it.",
         "Another person made the passkey touch.",
         "The person who asked sends the same call once more with this approval.",
+        "Only a Platform Admin may ask for this, and only a Platform Admin approves it.",
+        "Set up by: not known. Only an Admin may approve.",
+        "A refused edit (400, or the 403 for a tenant admin turning approval off).",
     ],
 )
 def test_the_check_lets_a_true_text_pass(fine: str) -> None:

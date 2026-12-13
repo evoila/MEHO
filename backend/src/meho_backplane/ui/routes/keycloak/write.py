@@ -14,8 +14,8 @@ browser:
 Both ops are registered ``requires_approval=True``
 (:mod:`meho_backplane.connectors.keycloak.ops_write`). Both ops are
 ``safety_level="dangerous"``. The protocol-mapper op wires the ``tenant_id`` /
-``tenant_role`` claims the backplane row-scopes on, so a tenant admin
-must approve it.
+``tenant_role`` claims the backplane row-scopes on, so it waits for
+approval.
 
 Why a session BFF, not a REST surface
 -------------------------------------

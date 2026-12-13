@@ -20,14 +20,13 @@ one login. At the end:
 
     Putting a person in a group, or taking them out, runs at the
     **dangerous** risk level when you do it through MEHO, so each change
-    waits for approval. The self-approval switch does not cover the
-    dangerous risk level (decision record:
+    waits for approval (decision record:
     [tenant groups stay at the dangerous risk level](https://github.com/evoila/meho/blob/main/docs/decisions/2026-10-28-tenant-groups-stay-dangerous.md)).
 
     - **Putting a person in a group** is a change of rights. The role
-      groups are in MEHO's own login realm, so only a platform admin does
-      it in the web console, where it runs at once after a fresh sign-in,
-      or approves a waiting request there. A tenant admin who is not a
+      groups are in MEHO's own login realm, so the change waits for
+      approval, and only a platform admin approves it, with a click in
+      the web console. A tenant admin who is not a
       platform admin and an Operator cannot approve it. See
       [Changes of rights](approvals-and-break-glass.md#changes-of-rights).
     - **Taking a person out of a group** only takes rights away. When

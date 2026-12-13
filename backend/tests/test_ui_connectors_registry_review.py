@@ -1354,6 +1354,8 @@ def test_classify_page_dry_run_then_request() -> None:
     assert count_after_preview == 0
     assert requested.status_code == 200, requested.text
     assert "data-classify-requested" in requested.text
+    assert "operation(s) waits for approval." in " ".join(requested.text.split())
+    assert "tenant admin approves" not in requested.text
     assert "data-classify-done" not in requested.text
     assert _approval_request_count() == 1
     assert "data-classify-error" in bad.text
