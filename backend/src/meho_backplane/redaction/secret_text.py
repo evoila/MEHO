@@ -9,7 +9,7 @@ the Helm values of a custom resource. A secret-named field inside such a
 text has no key of its own in the answer, so the key-name walk of the
 default view does not see it. This module hides it in the text.
 
-:func:`hide_secret_text` runs five steps over one string:
+:func:`hide_secret_text` runs four steps over one string:
 
 1. :func:`~meho_backplane.redaction.secret_fields.scrub_secret_fields_in_text`:
    quoted pairs, as in JSON (``"password": "..."``), Python text and escaped
@@ -38,14 +38,7 @@ default view does not see it. This module hides it in the text.
    in a text that reads as YAML, a comment line such as
    ``# dbPassword: ...``; in a text that does not, every ``key: value``
    line.
-4. An assignment step
-   (:func:`~meho_backplane.redaction.secret_markup.hide_secret_assignments`):
-   every ``key=value`` or ``key = value`` line whose key starts the line, as
-   in a ``.env``, INI or ``.properties`` file or a shell script
-   (``export DB_PASSWORD=...``). A ``?password=`` inside a URL or a log line
-   is not such a line. A ``KEY=value`` value ends at white space or a shell
-   operator, so the words of a command line after it stay.
-5. An XML step (:func:`~meho_backplane.redaction.secret_markup.hide_secret_xml`):
+4. An XML step (:func:`~meho_backplane.redaction.secret_markup.hide_secret_xml`):
    the text of a secret-named element, a secret-named attribute, and the
    ``value`` attribute of an element whose ``name`` or ``key`` is a secret
    name, and the text of such an element; the ``<value>`` child of an
@@ -81,13 +74,9 @@ from meho_backplane.redaction.secret_fields import (
     _is_placeholder,
     scrub_secret_fields_in_text,
 )
-from meho_backplane.redaction.secret_markup import (
-    hide_secret_assignments,
-    hide_secret_lines,
-    hide_secret_xml,
-)
+from meho_backplane.redaction.secret_markup import hide_secret_lines, hide_secret_xml
 
-__all__ = ["hide_secret_text", "hide_secret_text_leaves", "holds_secret_value_in_text"]
+__all__ = ["hide_secret_text", "hide_secret_text_leaves"]
 
 #: The YAML loader. The C loader when PyYAML was built with libyaml; both
 #: give the same positions (characters of the text).
@@ -395,7 +384,7 @@ def _hide_yaml_body(text: str, depth: int) -> str:
 
 def _hide_text(text: str, depth: int) -> str:
     try:
-        hidden = hide_secret_assignments(_hide_yaml(scrub_secret_fields_in_text(text), depth))
+        hidden = _hide_yaml(scrub_secret_fields_in_text(text), depth)
         if _MAY_HOLD_SECRET_NAME.search(hidden) or "&#" in hidden:
             return hide_secret_xml(hidden)
     except RecursionError:
@@ -427,90 +416,3 @@ def hide_secret_text_leaves(node: Any, *, plain_names: frozenset[str] = frozense
     if isinstance(node, Sequence) and not isinstance(node, (bytes, bytearray)):
         return [hide_secret_text_leaves(item, plain_names=plain_names) for item in node]
     return node
-
-
-def _is_secret_scalar(value: Any) -> bool:
-    """A text or a number that a secret name holds: no list or map, no empty or masked text."""
-    if isinstance(value, bool) or value is None:
-        return False
-    if isinstance(value, (int, float)):
-        return True
-    return isinstance(value, str) and value.strip() != "" and not _is_placeholder(value)
-
-
-def _has_value_leaf(node: Any) -> bool:
-    """True when *node* holds a text or a number at any depth."""
-    if isinstance(node, Mapping):
-        return any(_has_value_leaf(value) for value in node.values())
-    if isinstance(node, list):
-        return any(_has_value_leaf(item) for item in node)
-    return _is_secret_scalar(node)
-
-
-def _is_reference(node: Any) -> bool:
-    """A map that names a secret: it holds ``name`` and no ``value``."""
-    return isinstance(node, Mapping) and "name" in node and "value" not in node
-
-
-def _holds_value_under_secret_name(value: Any) -> bool:
-    """True when *value*, under a secret name, holds a value and is not only references.
-
-    What cannot be told from a name counts as a value: a text, a number, and
-    a list or a map with a text or a number in it. Only a reference
-    (:func:`_is_reference`) or a list of references names a secret.
-    """
-    if _is_secret_scalar(value):
-        return True
-    if _is_reference(value):
-        return False
-    if isinstance(value, list) and all(_is_reference(item) for item in value):
-        return False
-    return _has_value_leaf(value)
-
-
-def _holds_secret_scalar(node: Any, *, in_snmp: bool = False) -> bool:
-    """The keys the YAML step hides (:class:`_Finder`), asked whether they hold a value."""
-    if isinstance(node, Mapping):
-        if _is_secret_pair(node) and _has_value_leaf(node.get("value")):
-            return True
-        for key, value in node.items():
-            name = str(key)
-            hidden = _is_secret_name(name) or (
-                name.lower() == "community" and _is_snmp_community(node, name, in_snmp=in_snmp)
-            )
-            if hidden and _holds_value_under_secret_name(value):
-                return True
-            if _holds_secret_scalar(value, in_snmp=in_snmp or _has_snmp_word(name)):
-                return True
-        return False
-    if isinstance(node, str):
-        return holds_secret_value_in_text(node)
-    if isinstance(node, Sequence) and not isinstance(node, (bytes, bytearray)):
-        return any(_holds_secret_scalar(item, in_snmp=in_snmp) for item in node)
-    return False
-
-
-def holds_secret_value_in_text(text: str) -> bool:
-    """True when :func:`hide_secret_text` hides a value in *text*.
-
-    What cannot be told from a name counts as a value: a text, a number, or
-    a list or a map with a text or a number in it, under a secret name. Only
-    a reference or a list of references (maps that hold ``name`` and no
-    ``value``, as in ``secrets: [{name: builder-token}]``) does not count. A
-    text that does not read as a YAML or JSON list or map (a ``key=value``
-    file, an INI file, a script) counts when the text step changes it. A
-    text inside the YAML or JSON is read the same way.
-    """
-    if hide_secret_text(text) == text:
-        return False
-    if hide_secret_lines(text, comments_only=True) != text:
-        # A secret-named value in a comment line: a YAML or JSON read does not see it.
-        return True
-    try:
-        documents = list(yaml.load_all(text, Loader=_LOADER))
-    except (yaml.YAMLError, RecursionError):
-        return True
-    structured = [doc for doc in documents if isinstance(doc, (Mapping, list))]
-    if not structured:
-        return True
-    return any(_holds_secret_scalar(doc) for doc in structured)

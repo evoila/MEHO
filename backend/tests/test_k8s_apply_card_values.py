@@ -14,23 +14,30 @@ stand-in Kubernetes API server of ``test_k8s_apply_card_through_dispatch``.
   name in the subject line, in the "stopped at" sentence and in the error of
   the dry run, for a person and for agents.
 * The ``binaryData`` of a Secret inside another object is hidden on the card.
-* A ServiceAccount that only names a Secret waits for approval without the
-  key of the encrypted handoff.
+* A ServiceAccount that names a Secret is kept like a call with a secret:
+  with the key of the encrypted handoff it waits and the row holds no
+  manifest; without the key it is refused with the reason of the store.
 * A manifest that is not valid YAML is refused before the wait, with the
   place the YAML reader stopped at and no text of the manifest.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 import pytest
+from sqlalchemy import func, select
 
-from meho_backplane.operations import _preview
+from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.models import ApprovalRequest
+from meho_backplane.operations import _preview, dispatch
+from meho_backplane.operations.dispatcher import HANDOFF_KEY_MISSING_REASON
 from meho_backplane.redaction.path_glob import path_matches
 from meho_backplane.settings import get_settings
 from tests.test_k8s_apply_card_through_dispatch import (
+    _CONNECTOR_ID,
     _bff_env,
     _console_card,
     _kubernetes_registry,
@@ -40,6 +47,7 @@ from tests.test_k8s_apply_card_through_dispatch import (
     _refuse,
     _setup,
     _StandInServer,
+    _Target,
     _views,
 )
 
@@ -170,24 +178,55 @@ def test_the_binary_data_of_a_secret_template_is_hidden(
     assert value not in _everything_shown(row)
 
 
-def test_a_service_account_that_names_a_secret_waits_without_the_handoff_key(
+_SERVICE_ACCOUNT = (
+    "apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: builder, namespace: ci}\n"
+    "secrets: [{apiVersion: v1, kind: Secret, name: builder-token}]\n"
+)
+
+
+def test_a_service_account_that_names_a_secret_waits_with_no_manifest_on_the_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _setup(monkeypatch, _StandInServer())
+
+    row = _park(_login("person-token"), _SERVICE_ACCOUNT)
+
+    # The text step hides the list under the secret name ``secrets``, so the
+    # params go to the encrypted handoff and the row holds none.
+    assert (row.params, row.execution_handle is not None) == (None, True)
+
+
+def test_a_service_account_that_names_a_secret_is_refused_without_the_handoff_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     server = _StandInServer()
     _setup(monkeypatch, server)
     monkeypatch.delenv("APPROVAL_HANDOFF_ENCRYPTION_KEY", raising=False)
     get_settings.cache_clear()
-    manifest = (
-        "apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: builder, namespace: ci}\n"
-        "secrets: [{apiVersion: v1, kind: Secret, name: builder-token}]\n"
-    )
 
-    row = _park(_login("person-token"), manifest)
+    async def _do() -> tuple[Any, int]:
+        result = await dispatch(
+            operator=_login("person-token"),
+            connector_id=_CONNECTOR_ID,
+            op_id="k8s.apply",
+            target=_Target(),
+            params={"manifest": _SERVICE_ACCOUNT},
+        )
+        async with get_sessionmaker()() as session:
+            stored = (await session.execute(select(func.count(ApprovalRequest.id)))).scalar_one()
+        return result, stored
 
-    # A reference holds no Secret value: the params stay on the row, and no
-    # encrypted handoff is needed.
-    assert row.params == {"manifest": manifest}
-    assert row.execution_handle is None
+    result, stored = asyncio.run(_do())
+
+    assert result.status == "denied", result
+    assert result.extras["reason"] == HANDOFF_KEY_MISSING_REASON
+    assert stored == 0
+    # Only the card's read and dry run reached the cluster: the stand-in
+    # server refuses an apply that is not a dry run.
+    assert {(verb, kind) for verb, kind, _ in server.requests} <= {
+        ("get", "ServiceAccount"),
+        ("apply", "ServiceAccount"),
+    }
 
 
 def test_an_unreadable_manifest_is_refused_with_the_place_the_reader_stopped(

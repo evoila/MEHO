@@ -550,17 +550,15 @@ Two kinds of rows carry a keyed hash of a call's params:
       name of a name/value pair. `true`, `false` and `null` never count.
       The card of the waiting call uses the same rule, so a number that
       keeps the params in the store is hidden on the card too. A text
-      param counts too when it holds a secret-named field that the text
-      step of the answers hides (`hide_secret_text_leaves` in
-      `redaction/secret_text.py`): a JSON or YAML text, a `key=value` file,
-      a ConfigMap entry of a `k8s.apply` manifest. What cannot be told
-      from a name counts as a value (`holds_secret_value_in_text`): a text,
-      a number, or a list or a map with a text or a number in it, under a
-      secret name. Only a list of references under a secret name (maps that
-      hold `name` and no `value`, such as the `secrets` list of a
-      ServiceAccount) keeps the params on the row. The card echo runs the
-      same text step (`_redact_echoed_params` in `operations/_preview.py`),
-      so the card shows the text with the value hidden.
+      param counts too when the text step of the answers changes it
+      (`hide_secret_text_leaves` in `redaction/secret_text.py`): a JSON,
+      YAML or XML text with a secret-named field, such as a ConfigMap
+      entry of a `k8s.apply` manifest. So a ServiceAccount whose `secrets`
+      list names a Secret is kept in the store too. The card of the
+      waiting call runs the same text step before the value-shape engine
+      (`_redact_echoed_params` in `operations/_preview.py`), and over the
+      card a connector's preview builder makes, so the card shows the text
+      with the whole value hidden.
 
     The row keeps no params (`params` is NULL), and the parent of a step
     keeps only `op_id` and `request_sent`, also when the request is

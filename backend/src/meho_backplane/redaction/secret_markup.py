@@ -65,7 +65,7 @@ from defusedxml.ElementTree import DefusedXMLParser, ParseError
 
 from meho_backplane.redaction.secret_fields import SECRET_FIELD_MARKER, _is_placeholder
 
-__all__ = ["hide_secret_assignments", "hide_secret_lines", "hide_secret_xml"]
+__all__ = ["hide_secret_lines", "hide_secret_xml"]
 
 #: One ``key: value`` line: a byte order mark at the start of the text, an
 #: indent, then an optional ``#`` (a comment), an optional ``- `` (a list
@@ -76,19 +76,6 @@ _FIELD_LINE: Final[re.Pattern[str]] = re.compile(
     r"(?P<key_token>\"(?P<double_key>[^\"\r\n]{1,128}+)\"|'(?P<single_key>[^'\r\n]{1,128}+)'"
     r"|(?P<key>[A-Za-z0-9_.\-]{1,128}+))"
     r"[ \t]*+:(?=[ \t\r]|$)[ \t]*+(?P<value>[^\r\n]*)",
-    re.MULTILINE,
-)
-
-#: One ``key=value`` or ``key = value`` line, as in a ``.env``, INI or
-#: ``.properties`` file and a shell script: an indent, an optional comment
-#: mark (``#`` or ``;``), an optional ``- `` (a list item, as in an ``env``
-#: list), an optional ``export`` or ``set``, the bare key, and
-#: one ``=`` (not ``==``). The key starts the line, so a ``?password=`` inside
-#: a URL or a log line is not such a line.
-_ASSIGN_LINE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:\A\ufeff)?[ \t]*+(?:[#;][ \t#;]*+)?(?:-[ \t]++)?(?:(?:export|set)[ \t]++)?"
-    r"(?P<key>[A-Za-z_][A-Za-z0-9_.\-]{0,127}+)(?P<before>[ \t]*+)=(?!=)(?P<after>[ \t]*+)"
-    r"(?P<value>[^\r\n]*)",
     re.MULTILINE,
 )
 
@@ -385,61 +372,6 @@ def hide_secret_lines(text: str, *, comments_only: bool) -> str:
         parts.append(text[cursor:start])
         parts.append(new)
         cursor = end
-    if not parts:
-        return text
-    parts.append(text[cursor:])
-    return "".join(parts)
-
-
-#: Where an unquoted value of ``KEY=value`` ends: white space or a shell
-#: operator, as on a command line (``PGPASSWORD=... pg_dump app; id``).
-_SHELL_VALUE_END: Final[re.Pattern[str]] = re.compile(r"[ \t;&|<>`()]")
-
-
-def _assigned_value(match: re.Match[str]) -> str:
-    """The value of an assignment line *match*.
-
-    A quoted value ends at its closing quote (an escaped ``\"`` inside double
-    quotes does not close it), or at the end of the line when it does not
-    close. ``key = value``, with white space before ``=`` as in an INI or
-    ``.properties`` file, runs to the end of the line. ``KEY=value`` with no
-    white space before ``=``, as in a ``.env`` file or on a command line,
-    ends at the first white space or shell operator, so the words after it
-    stay; ``KEY= word`` sets an empty value, as on a command line.
-    """
-    rest = match["value"].rstrip(" \t")
-    if rest[:1] in ("'", '"') and not match["after"]:
-        closing = _QUOTE_CLOSE[rest[0]].match(rest, 1)
-        return rest if closing is None else rest[: closing.end()]
-    if match["before"]:
-        return rest
-    if match["after"]:
-        return ""
-    end = _SHELL_VALUE_END.search(rest)
-    return rest if end is None else rest[: end.start()]
-
-
-def hide_secret_assignments(text: str) -> str:
-    """Return *text* with the value of each secret-named ``key=value`` line hidden.
-
-    The name rule is the one of :func:`hide_secret_lines`, with no length
-    floor. A value that is no secret stays (empty, ``true``, a masked
-    value). Where the value ends: :func:`_assigned_value`.
-    """
-    if "=" not in text:
-        return text
-    parts: list[str] = []
-    cursor = 0
-    for match in _ASSIGN_LINE.finditer(text):
-        if not _is_secret_name(match["key"]):
-            continue
-        value = _assigned_value(match)
-        if _keeps(value):
-            continue
-        start = match.start("value")
-        parts.append(text[cursor:start])
-        parts.append(SECRET_FIELD_MARKER)
-        cursor = start + len(value)
     if not parts:
         return text
     parts.append(text[cursor:])

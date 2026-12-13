@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""A secret-named field inside a text is hidden in an answer and on an approval request.
+"""A secret-named field inside a text param is not readable on an approval request.
 
 Through the real doors, with signed test logins, on the stored policy of
-``test_policy_switch_cells_routes.py``:
+``test_policy_switch_cells_routes.py``. One rule decides: when the text
+step of the default view changes a text param, the call is kept like a
+call with a secret-named param.
 
-* An answer: a read returns texts. A ``key=value`` line, a YAML line and a
-  JSON text with a secret-named field reach the caller hidden over REST and
-  over MCP, and the raw copy of the audit row holds no value.
-* A waiting call: a param that is a text with a secret-named field (JSON,
-  YAML or ``key=value``) is kept like a secret-named param. The row holds no
-  params, the encrypted one-time store holds them, a second person who reads
-  the request does not see the value, and nothing stays on the row after
-  the request ends. The approved call gets the full text.
+* A waiting call with such a text param (JSON, YAML or XML): the row holds
+  no params, the encrypted one-time store holds them, a second person who
+  reads the request does not see the value, and nothing stays on the row
+  after the request ends. The approved call gets the full text.
+* The card hides the whole value: the text step runs before the value-shape
+  engine, and it runs over a card that a connector's builder made too.
 * Controls: a text with no secret-named field is stored and shown as it is;
   a param named ``password`` is kept as it was.
 """
@@ -26,11 +26,11 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
 
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, AuditLog
+from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.operations import register_typed_operation
+from meho_backplane.operations._preview import PreviewContext, register_preview_builder
 from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
@@ -43,43 +43,26 @@ from tests.test_policy_switch_cells_routes import (
     _TARGET,
     TENANT,
     _env,
-    _mcp,
     _token,
     stored_policy,
 )
 
 __all__ = ["_env", "stored_policy"]
 
-_READ = "cellbox.cfg.read"
 _WRITE = "cellbox.cfg.put"
+_COPY = "cellbox.cfg.copy"
 
-#: Each text of the answer, with the made-up value that must not reach the caller.
-_ANSWER_TEXTS: dict[str, str] = {
-    "dbPassword=x1madeupA1\n": "x1madeupA1",
-    "password=ab12cd\n": "ab12cd",
-    "aws_secret_access_key = x1madeupB2\n": "x1madeupB2",
-    "jwtSecret=x1madeupC3\n": "x1madeupC3",
-    "encryptionKey=x1madeupD4\n": "x1madeupD4",
-    "db:\n  password: x1madeupE5\n": "x1madeupE5",
-    '{"password": "x1madeupF6"}': "x1madeupF6",
-}
 _PLAIN_TEXT = "host=db.example.test\nport=5432\n"
 
 #: Each text param of a waiting call, with its made-up value.
 _PARAM_TEXTS: dict[str, tuple[str, str]] = {
     "json": ('{"db": {"host": "db", "password": "x1madeupG7"}}', "x1madeupG7"),
     "yaml": ("db:\n  dbPassword: x1madeupH8\n", "x1madeupH8"),
-    "key-value": ("dbPassword=x1madeupJ9\n", "x1madeupJ9"),
+    "xml": ("<db><password>x1madeupJ9</password></db>", "x1madeupJ9"),
 }
 
 #: What the write handler got, in order.
 _WRITTEN: list[dict[str, Any]] = []
-
-
-async def cfg_read(target: Any, params: dict[str, Any]) -> dict[str, Any]:
-    del target, params
-    files = [{"name": f"f{i}", "content": text} for i, text in enumerate(_ANSWER_TEXTS)]
-    return {"files": [*files, {"name": "plain", "content": _PLAIN_TEXT}]}
 
 
 async def cfg_put(target: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -114,41 +97,6 @@ async def _register(op_id: str, handler: Any, level: str, effect: str) -> None:
 
 def _body(op_id: str, params: dict[str, Any]) -> dict[str, Any]:
     return {"connector_id": _CONNECTOR, "op_id": op_id, "target": _TARGET, "params": params}
-
-
-async def _audit_raw(op_id: str) -> str:
-    async with get_sessionmaker()() as session:
-        rows = (await session.scalars(select(AuditLog))).all()
-    return " ".join(
-        json.dumps([row.payload, row.raw_payload], default=str)
-        for row in rows
-        if row.path == op_id or (row.payload or {}).get("op_id") == op_id
-    )
-
-
-@pytest.mark.asyncio
-async def test_an_answer_hides_each_text_form_over_rest_and_mcp(stored_policy: uuid.UUID) -> None:
-    del stored_policy
-    await _register(_READ, cfg_read, "safe", "read")
-    body = _body(_READ, {})
-    async with service_client() as client:
-        ac, key = client
-        rest = await ac.post(
-            "/api/v1/operations/call",
-            json=body,
-            headers={"Authorization": f"Bearer {_token(key, 'service_agent', 'Admin')}"},
-        )
-        mcp = await _mcp(
-            client, _token(key, "service_agent", "Admin", mcp=True), "call_operation", body
-        )
-
-    assert (rest.status_code, rest.json()["status"], mcp["status"]) == (200, "ok", "ok")
-    raw = await _audit_raw(_READ)
-    for value in _ANSWER_TEXTS.values():
-        assert value not in rest.text, value
-        assert value not in json.dumps(mcp), value
-        assert value not in raw, value
-    assert _PLAIN_TEXT in rest.json()["result"]["files"][-1]["content"]
 
 
 async def _park(ac: Any, key: Any, params: dict[str, Any]) -> ApprovalRequest:
@@ -209,7 +157,7 @@ async def test_the_approved_call_gets_the_full_text(stored_policy: uuid.UUID) ->
     del stored_policy
     await _register(_WRITE, cfg_put, "dangerous", "change")
     _WRITTEN.clear()
-    text, _ = _PARAM_TEXTS["key-value"]
+    text, _ = _PARAM_TEXTS["yaml"]
     async with service_client() as (ac, key):
         row = await _park(ac, key, {"name": "app", "content": text})
     approver = _caller("person", "Admin")
@@ -252,23 +200,23 @@ async def test_the_controls_keep_their_answer(
 @pytest.mark.parametrize(
     ("content", "kept_off_the_row"),
     [
-        pytest.param("secrets:\n  - name: builder-token\n", False, id="a-list-of-references"),
-        pytest.param("secrets:\n  builder: token-ref\n", True, id="a-map-of-texts"),
-        pytest.param("secrets: {}\n", False, id="an-empty-map"),
-        pytest.param("secrets: x1madeupR5\n", True, id="a-text"),
+        pytest.param("secrets:\n  - name: builder-token\n", True, id="a-list-of-references"),
         pytest.param(
-            "secrets:\n  - name: builder-token\n  - name: db\n    value: x1madeupS6\n",
-            True,
-            id="a-list-with-one-value",
+            "secrets:\n  name: app\n  primary: x1madeupQ4\n", True, id="a-map-with-a-name"
         ),
+        pytest.param("secrets: x1madeupR5\n", True, id="a-text"),
         pytest.param("db:\n  host: db\n# password: x1madeupT7\n", True, id="a-comment-line"),
         pytest.param("snmp:\n  community: x1madeupU8\n", True, id="an-snmp-community"),
+        pytest.param(
+            "db: {host: db}\n# <password>x1madeupV9</password>\n", True, id="xml-in-a-comment"
+        ),
+        pytest.param("secrets: {}\n", False, id="an-empty-map"),
+        pytest.param("password: true\n", False, id="a-flag"),
     ],
 )
-async def test_what_cannot_be_told_from_a_name_keeps_a_text_off_the_row(
+async def test_a_text_the_text_step_changes_is_kept_off_the_row(
     stored_policy: uuid.UUID, content: str, kept_off_the_row: bool
 ) -> None:
-    """Under a secret name only a list of references names a secret; the rest counts as a value."""
     del stored_policy
     await _register(_WRITE, cfg_put, "dangerous", "change")
     async with service_client() as (ac, key):
@@ -278,14 +226,51 @@ async def test_what_cannot_be_told_from_a_name_keeps_a_text_off_the_row(
 
 
 @pytest.mark.asyncio
-async def test_a_map_of_texts_under_a_secret_name_is_kept_off_the_row(
+async def test_the_card_hides_the_whole_value_of_a_field_in_a_text(
     stored_policy: uuid.UUID,
 ) -> None:
     del stored_policy
     await _register(_WRITE, cfg_put, "dangerous", "change")
+    content = "db:\n  password: x1madeupvalue123 qzmadeup2 qzmadeup3\n"
     async with service_client() as (ac, key):
-        row = await _park(ac, key, {"name": "app", "content": "secrets:\n  db: x1madeupR5\n"})
+        row = await _park(ac, key, {"name": "app", "content": content})
         seen = await _read_as_another_person(ac, key, row)
 
-    assert (row.params, row.execution_handle is not None) == (None, True)
-    assert "x1madeupR5" not in seen
+    card = json.dumps(row.proposed_effect, default=str)
+    for word in ("x1madeupvalue123", "qzmadeup2", "qzmadeup3"):
+        assert word not in card, card
+        assert word not in seen
+
+
+async def _copy_into_card(ctx: PreviewContext) -> dict[str, Any]:
+    return {"description": ctx.params["content"], "steps": [ctx.params["content"]]}
+
+
+@pytest.mark.asyncio
+async def test_a_card_a_connector_builds_hides_a_field_in_a_text(
+    stored_policy: uuid.UUID,
+) -> None:
+    del stored_policy
+    register_preview_builder(_COPY, _copy_into_card)
+    await _register(_COPY, cfg_put, "dangerous", "change")
+    content = '{"db": {"host": "db", "password": "x1madeupW1"}}'
+    async with service_client() as (ac, key):
+        called = await ac.post(
+            "/api/v1/operations/call",
+            json=_body(_COPY, {"name": "app", "content": content}),
+            headers={"Authorization": f"Bearer {_token(key, 'service_agent', 'Admin')}"},
+        )
+        assert called.json()["status"] == "awaiting_approval", called.text
+        request_id = uuid.UUID(called.json()["extras"]["approval_request_id"])
+        async with get_sessionmaker()() as session:
+            row = await session.get(ApprovalRequest, request_id)
+        assert row is not None
+        seen = await _read_as_another_person(ac, key, row)
+
+    assert row.params is None
+    assert row.proposed_effect is not None
+    assert row.proposed_effect["preview"]["description"] == (
+        '{"db": {"host": "db", "password": "[REDACTED:param_name]"}}'
+    )
+    assert "x1madeupW1" not in json.dumps(row.proposed_effect, default=str)
+    assert "x1madeupW1" not in seen

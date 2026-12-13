@@ -342,30 +342,31 @@ def _redact_echoed_params(
        engine walks Mappings key-by-key but matches secret *value* shapes
        only, so a structured ``{"password": "hunter2"}`` would otherwise
        echo verbatim.
-    2. **Value-shape scrub** (:func:`apply_connector_boundary_redaction`)
+    2. **Text step** of the default view
+       (:func:`~meho_backplane.redaction.secret_text.hide_secret_text_leaves`)
+       -- hides a secret-named field inside a text param (a config file, a
+       manifest). It runs before the engine: the engine can replace the
+       field name and the first word of a value, and the text step then
+       finds no name to hide the rest under.
+    3. **Value-shape scrub** (:func:`apply_connector_boundary_redaction`)
        -- the same connector-boundary pipeline the response path and the
        dispatch-request preview (:mod:`._request_preview`) run, catching
        JWTs / bearer tokens / kubeconfig blobs / labelled ``key=value``
-       secrets embedded in a string leaf. Run *after* the key-name pass so
+       secrets embedded in a string leaf. Run *after* the other passes so
        a masked sentinel is what the engine sees, never the raw secret.
-    3. **Text step** of the default view
-       (:func:`~meho_backplane.redaction.secret_text.hide_secret_text_leaves`)
-       -- hides a secret-named field inside a text param (a config file, a
-       manifest, a ``key=value`` file) that the engine left. A value the
-       engine already masked stays as the engine wrote it.
 
     Returns a JSON-shaped dict (the engine normalises models / tuples).
     """
-    key_scrubbed = _scrub_secret_param_keys(params)
+    hidden = hide_secret_text_leaves(_scrub_secret_param_keys(params))
     redaction = apply_connector_boundary_redaction(
-        key_scrubbed,
+        hidden,
         connector_id=connector_id,
         tenant=tenant,
         op=op_id,
     )
     # The engine normalises a dict input to a dict (``.redacted`` is typed
     # ``Any``); narrow it so the echo envelope value stays well-typed.
-    redacted = hide_secret_text_leaves(redaction.redacted)
+    redacted = redaction.redacted
     return redacted if isinstance(redacted, dict) else {}
 
 
@@ -1051,9 +1052,11 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
     if preview is None:
         return None
 
+    # A builder copies params into its card as it likes: the text step
+    # hides a secret-named field inside a text it copied.
     return {
         "op_class": op_class,
-        "preview": preview,
+        "preview": hide_secret_text_leaves(preview),
     }
 
 
