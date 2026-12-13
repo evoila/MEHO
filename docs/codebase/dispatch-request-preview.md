@@ -353,7 +353,9 @@ does not accept ingested operations answers `error` with
 An ingested operation stored under a version label that matches none of
 the known labels of its connector name answers `error` with
 `extras.error_code=unknown_version_label` and no governance fields, like
-the call (see `spec-ingestion.md`, "The version label of a connector's
+the call. A stored ingested operation that its connector's allow list
+leaves out answers `not_on_allow_list`, and one stored with a weaker rule
+than its connector gives answers `stored_weaker_than_rule`, the same way (see `spec-ingestion.md`, "The version label of a connector's
 rules in code").
 
 **A preview with `reveal_secret`.** A call with `reveal_secret: true`

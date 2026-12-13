@@ -42,12 +42,12 @@ if TYPE_CHECKING:
     from meho_backplane.db.models import EndpointDescriptor
     from meho_backplane.operations.ingest._internals import ConnectorScope
 
-__all__ = ["build_delete_review"]
+__all__ = ["build_delete_review", "expected_posture"]
 
 _SAFETY_RANK: dict[str, int] = {"safe": 0, "caution": 1, "dangerous": 2, "destructive": 3}
 
 
-def _expected_posture(
+def expected_posture(
     row: EndpointDescriptor, scope: ConnectorScope, method: str, path: str
 ) -> tuple[SafetyLevel, bool, tuple[str, str] | None]:
     """What a fresh ingest of ``(method, path)`` would store today.
@@ -115,7 +115,7 @@ def build_delete_review(
         path = row.path or ""
         if not method or not path:
             continue
-        expected_level, expected_approval, two_classes = _expected_posture(row, scope, method, path)
+        expected_level, expected_approval, two_classes = expected_posture(row, scope, method, path)
         if (
             method != "DELETE"
             and expected_level != "destructive"

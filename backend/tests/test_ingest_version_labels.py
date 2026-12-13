@@ -52,17 +52,28 @@ from meho_backplane.mcp.server import McpInvalidParamsError
 from meho_backplane.mcp.tools.connector_ingest import _ingest_handler
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations._request_preview import preview_dispatch
+from meho_backplane.operations._version_label_refusal import STORED_WEAKER_THAN_RULE
 from meho_backplane.operations.ingest import (
     IngestionPipelineService,
     SpecSource,
+    delete_review,
     parse_openapi,
     register_ingested_operations,
 )
+from meho_backplane.operations.ingest import catalog as catalog_module
 from meho_backplane.operations.ingest.api_schemas import IngestRequest
-from meho_backplane.operations.ingest.catalog import load_catalog
+from meho_backplane.operations.ingest.catalog import (
+    attributes_overlay_for,
+    load_catalog,
+    parse_catalog,
+)
 from meho_backplane.operations.ingest.connector_registration import is_ingest_stand_in
 from meho_backplane.operations.ingest.jobs import get_job_registry
-from meho_backplane.operations.ingest.safety_floors import register_ingest_safety_floor
+from meho_backplane.operations.ingest.op_allowlist import NOT_ON_ALLOW_LIST, apply_op_allowlist
+from meho_backplane.operations.ingest.safety_floors import (
+    apply_safety_floor,
+    register_ingest_safety_floor,
+)
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 from meho_backplane.operations.ingest.version_labels import (
     UNKNOWN_VERSION_LABEL,
@@ -262,6 +273,7 @@ async def _register_vlab(version: str, service: AsyncMock) -> EndpointDescriptor
         impl_id=_IMPL_ID,
         spec_source="vlab-fixture.yaml",
         operations=parse_openapi("file:///vlab-fixture.yaml", content=_SPEC),
+        tenant_id=_TENANT,
         embedding_service=service,
     )
     async with get_sessionmaker()() as session:
@@ -421,7 +433,15 @@ async def _seed_target(product: str, version: str) -> TargetORM:
         return target
 
 
-async def _seed_stored_row(product: str, version: str, impl_id: str) -> None:
+async def _seed_stored_row(
+    product: str,
+    version: str,
+    impl_id: str,
+    *,
+    method: str = "PATCH",
+    path: str = _HW_PATH,
+    params: tuple[str, ...] = ("vm",),
+) -> None:
     """A row stored earlier under *version*, as the import stored it: no approval."""
     async with get_sessionmaker()() as session:
         session.add(
@@ -431,18 +451,20 @@ async def _seed_stored_row(product: str, version: str, impl_id: str) -> None:
                 product=product,
                 version=version,
                 impl_id=impl_id,
-                op_id=_HW_OP,
+                op_id=f"{method}:{path}",
                 source_kind="ingested",
-                method="PATCH",
-                path=_HW_PATH,
+                method=method,
+                path=path,
                 handler_ref=None,
                 summary="Change the CPU count of a VM",
                 description="Imported change.",
                 tags=[],
                 parameter_schema={
                     "type": "object",
-                    "properties": {"vm": {"type": "string", "x-meho-param-loc": "path"}},
-                    "required": ["vm"],
+                    "properties": {
+                        name: {"type": "string", "x-meho-param-loc": "path"} for name in params
+                    },
+                    "required": list(params),
                 },
                 response_schema=None,
                 llm_instructions=None,
@@ -454,7 +476,7 @@ async def _seed_stored_row(product: str, version: str, impl_id: str) -> None:
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
-                **confirmed_facts("PATCH"),
+                **confirmed_facts(method),
             )
         )
         await session.commit()
@@ -483,13 +505,13 @@ async def _approval_requests() -> int:
         )
 
 
-async def _refusal_rows() -> list[AuditLog]:
+async def _refusal_rows(code: str = UNKNOWN_VERSION_LABEL, op_id: str = _HW_OP) -> list[AuditLog]:
     async with get_sessionmaker()() as session:
-        rows = (await session.execute(select(AuditLog).where(AuditLog.path == _HW_OP))).scalars()
+        rows = (await session.execute(select(AuditLog).where(AuditLog.path == op_id))).scalars()
         return [
             row
             for row in rows.all()
-            if (row.payload or {}).get("error", {}).get("error_code") == UNKNOWN_VERSION_LABEL
+            if (row.payload or {}).get("error", {}).get("error_code") == code
         ]
 
 
@@ -574,3 +596,269 @@ async def test_a_stored_row_under_a_known_label_is_not_refused(vlab: None) -> No
     )
 
     assert envelope.get("extras", {}).get("error_code") != UNKNOWN_VERSION_LABEL, envelope
+
+
+# ---------------------------------------------------------------------------
+# A row stored under a line label with a weaker rule
+# ---------------------------------------------------------------------------
+
+
+async def _preview(version: str, target: TargetORM) -> dict[str, Any]:
+    return await preview_dispatch(
+        operator=_console_operator(),
+        connector_id=f"{_IMPL_ID}-{version}",
+        op_id=_HW_OP,
+        target=target,
+        params={"vm": "vm-1"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_weaker_row_under_a_line_label_is_refused_and_sends_nothing(vlab: None) -> None:
+    """Stored before the fix under 9.0.2 at caution with no approval; the 9.0 rule asks more."""
+    target = await _seed_target(_PRODUCT, "9.0.2")
+    await _seed_stored_row(_PRODUCT, "9.0.2", _IMPL_ID)
+
+    with respx.mock(assert_all_called=False) as router:
+        sent = router.route(host=_HOST).mock(return_value=httpx.Response(200, json={}))
+        envelope = await _preview("9.0.2", target)
+        result = await call_operation(
+            _console_operator(),
+            {
+                "connector_id": f"{_IMPL_ID}-9.0.2",
+                "op_id": _HW_OP,
+                "target": f"{_PRODUCT}-target",
+                "params": {"vm": "vm-1"},
+            },
+        )
+
+    assert envelope["extras"]["error_code"] == STORED_WEAKER_THAN_RULE, envelope
+    assert result["extras"]["error_code"] == STORED_WEAKER_THAN_RULE, result
+    assert "stored caution, the rule gives dangerous" in result["error"]
+    assert "Import this description again" in result["error"]
+    assert sent.calls.call_count == 0
+    assert await _approval_requests() == 0
+    (row,) = await _refusal_rows(STORED_WEAKER_THAN_RULE)
+    assert row.payload["result_status"] == "denied"
+    assert await _rows(_PRODUCT, "9.0.2") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_import_corrects_the_weaker_row(
+    vlab: None, stub_embedding_service: AsyncMock
+) -> None:
+    target = await _seed_target(_PRODUCT, "9.0.2")
+    await _seed_stored_row(_PRODUCT, "9.0.2", _IMPL_ID)
+
+    row = await _register_vlab("9.0.2", stub_embedding_service)
+    envelope = await _preview("9.0.2", target)
+
+    assert (row.safety_level, row.requires_approval) == ("dangerous", True)
+    assert envelope.get("extras", {}).get("error_code") != STORED_WEAKER_THAN_RULE, envelope
+    assert (envelope["safety_level"], envelope["requires_approval"]) == ("dangerous", True)
+
+
+@pytest.mark.asyncio
+async def test_a_row_written_by_a_fresh_import_under_a_line_label_passes(
+    vlab: None, stub_embedding_service: AsyncMock
+) -> None:
+    target = await _seed_target(_PRODUCT, "9.0.2")
+    await _register_vlab("9.0.2", stub_embedding_service)
+
+    envelope = await _preview("9.0.2", target)
+
+    assert envelope.get("extras", {}).get("error_code") != STORED_WEAKER_THAN_RULE, envelope
+
+
+@pytest.mark.asyncio
+async def test_a_row_under_a_known_label_is_not_recomputed(
+    vlab: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    real = delete_review.expected_posture
+
+    def _counting(*args: Any, **kwargs: Any) -> Any:
+        calls.append(args[0].version)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(delete_review, "expected_posture", _counting)
+    target = await _seed_target(_PRODUCT, "9.0")
+    await _seed_stored_row(_PRODUCT, "9.0", _IMPL_ID)
+    await _seed_stored_row(_PRODUCT, "9.0.2", _IMPL_ID)
+
+    await _preview("9.0", target)
+    assert calls == []
+    await _preview("9.0.2", target)
+    assert calls == ["9.0.2"]
+
+
+# ---------------------------------------------------------------------------
+# The allow list holds for stored rows
+# ---------------------------------------------------------------------------
+
+_SKIP_PATH = "/api/v1/runs/{run_id}/nodes/{node_id}/skip"
+_SKIP_OP = f"POST:{_SKIP_PATH}"
+_AUTO_SPEC = f"""
+openapi: 3.0.3
+info: {{title: automation fixture, version: '0.1.0.1'}}
+paths:
+  /api/v1/runs:
+    post:
+      operationId: launchRun
+      summary: Launch a run
+      responses: {{"200": {{description: ok}}}}
+  {_SKIP_PATH}:
+    post:
+      operationId: skipNode
+      summary: Skip a run node
+      parameters:
+        - {{name: run_id, in: path, required: true, schema: {{type: string}}}}
+        - {{name: node_id, in: path, required: true, schema: {{type: string}}}}
+      responses: {{"200": {{description: ok}}}}
+"""
+
+
+@pytest.mark.asyncio
+async def test_a_reimport_cannot_leave_an_op_outside_the_allow_list_callable(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """The run-node skip is a human-only op: a stored copy does not run after the import."""
+    await _seed_target("mehoauto", "0.1.0.1")
+    await _seed_stored_row(
+        "mehoauto",
+        "0.1.0.1",
+        "mehoauto-rest",
+        method="POST",
+        path=_SKIP_PATH,
+        params=("run_id", "node_id"),
+    )
+
+    result = await register_ingested_operations(
+        product="mehoauto",
+        version="0.1.0.1",
+        impl_id="mehoauto-rest",
+        spec_source="automation-fixture.yaml",
+        operations=parse_openapi("file:///automation-fixture.yaml", content=_AUTO_SPEC),
+        tenant_id=_TENANT,
+        embedding_service=stub_embedding_service,
+    )
+    with respx.mock(assert_all_called=False) as router:
+        sent = router.route(host=_HOST).mock(return_value=httpx.Response(200, json={}))
+        called = await call_operation(
+            _console_operator(),
+            {
+                "connector_id": "mehoauto-rest-0.1.0.1",
+                "op_id": _SKIP_OP,
+                "target": "mehoauto-target",
+                "params": {"run_id": "r1", "node_id": "n1"},
+            },
+        )
+
+    assert ("POST", _SKIP_PATH) in {(d.method, d.path) for d in result.dropped_ops}
+    assert called["extras"]["error_code"] == NOT_ON_ALLOW_LIST, called
+    assert sent.calls.call_count == 0
+    assert await _approval_requests() == 0
+    (row,) = await _refusal_rows(NOT_ON_ALLOW_LIST, _SKIP_OP)
+    assert row.payload["result_status"] == "denied"
+
+
+@pytest.mark.asyncio
+async def test_the_shared_registration_path_refuses_an_unknown_label(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    with pytest.raises(UnknownVersionLabelError):
+        await register_ingested_operations(
+            product="mehoauto",
+            version="0.2.0",
+            impl_id="mehoauto-rest",
+            spec_source="automation-fixture.yaml",
+            operations=parse_openapi("file:///automation-fixture.yaml", content=_AUTO_SPEC),
+            tenant_id=_TENANT,
+            embedding_service=stub_embedding_service,
+        )
+    assert await _rows("mehoauto", "0.2.0") == 0
+
+
+# ---------------------------------------------------------------------------
+# Two implementations of one product
+# ---------------------------------------------------------------------------
+
+_FACTS = (
+    "        effect: change\n        credential: null\n        changes_rights: false\n"
+    "        caller_address: false\n        cannot_be_undone: false\n"
+    "        runs_caller_code: true\n        turns_off_safeguard: false\n"
+    "        interrupts_service: false\n        deletes: false\n"
+)
+_TWO_IMPL_CATALOG = (
+    "entries:\n"
+    "  - product: twoimpl\n"
+    '    version: "1.0"\n'
+    "    impl_id: twoimpl-rest\n"
+    "    requires_connector_class: _TwoImpl\n"
+    "    op_allowlist:\n"
+    "      - {method: GET, path: /secret}\n"
+    "      - {method: POST, path: /items}\n"
+    "    safety_overlay:\n"
+    "      - {method: GET, path: /secret, safety_level: caution, requires_approval: true}\n"
+    "    attributes_overlay:\n"
+    "      - method: POST\n"
+    "        path: /items\n" + _FACTS
+)
+
+
+class _TwoImpl(_VlabBase):
+    product = "twoimpl"
+    version = "1.0"
+    impl_id = "twoimpl-rest"
+    supported_version_range = ">=1.0,<2.0"
+
+
+def _proto(method: str, path: str) -> EndpointDescriptorProto:
+    return EndpointDescriptorProto(
+        op_id=f"{method}:{path}",
+        method=method,
+        path=path,
+        summary="x",
+        description=None,
+        tags=[],
+        parameter_schema={},
+        response_schema=None,
+        safety_level="safe",
+        requires_approval=False,
+    )
+
+
+@pytest.fixture
+def two_impl_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = parse_catalog(_TWO_IMPL_CATALOG)
+    monkeypatch.setattr(catalog_module, "load_catalog", lambda: catalog)
+    register_connector_v2(product="twoimpl", version="1.0", impl_id="twoimpl-rest", cls=_TwoImpl)
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.0.3"])
+def test_the_allow_list_and_attributes_of_one_implementation_do_not_reach_another(
+    two_impl_catalog: None, version: str
+) -> None:
+    ops = [_proto("GET", "/status"), _proto("POST", "/items")]
+
+    own = apply_op_allowlist(
+        product="twoimpl", version=version, impl_id="twoimpl-rest", operations=ops
+    )
+    other = apply_op_allowlist(
+        product="twoimpl", version=version, impl_id="twoimpl-other", operations=ops
+    )
+
+    assert [(d.method, d.path) for d in own.dropped] == [("GET", "/status")]
+    assert other.dropped == () and len(other.kept) == 2
+    known = rules_label(product="twoimpl", version=version, impl_id="twoimpl-rest")
+    assert ("POST", "/items") in attributes_overlay_for("twoimpl", known, impl_id="twoimpl-rest")
+    assert attributes_overlay_for("twoimpl", known, impl_id="twoimpl-other") == {}
+
+
+def test_an_import_under_another_name_keeps_the_safety_overlay(two_impl_catalog: None) -> None:
+    """The safety overlay only raises a level, so every name of the product keeps it."""
+    for impl_id in ("twoimpl-rest", "twoimpl-other"):
+        floored = apply_safety_floor(
+            product="twoimpl", version="1.0", impl_id=impl_id, proto=_proto("GET", "/secret")
+        )
+        assert (floored.safety_level, floored.requires_approval) == ("caution", True)

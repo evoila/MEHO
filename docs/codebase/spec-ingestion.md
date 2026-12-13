@@ -2506,6 +2506,12 @@ label matches.
 * **The rules run with the known label** (`rules_label`): an import under
   `9.0.2` gets the `9.0` floor, overlay, corrections and allow list. When
   more than one known label matches, the one with the most numbers wins.
+* **Which catalog row gives which rule.** The allow list and the attributes
+  overlay describe the API of one implementation, so only the catalog row of
+  the import's own connector name gives them (`op_allowlist_for`,
+  `attributes_overlay_for`). The safety overlay is found by product and
+  label for every connector name (`safety_overlay_for`): it only raises a
+  level, so an import under another name of the same product keeps it.
 * **An unknown label is refused.** A label that matches no known label of a
   name that has known labels: MEHO cannot tell which rules hold, so the
   import is refused with `kind=unknown_version_label`, the known labels and
@@ -2513,7 +2519,10 @@ label matches.
   answers 422 before it makes a job (so the command line and the web
   console's import form get it at once), MCP answers `-32602` before it
   makes a job, and `IngestionPipelineService.ingest` checks it again before
-  it reads a file, also on a dry run. Nothing is stored.
+  it reads a file, also on a dry run. The shared registration path
+  (`register_ingested_specs`, under `register_ingested_operations`) checks
+  it a last time before any row is written or any class is registered.
+  Nothing is stored.
 * **A stored row under an unknown label** (an install that stored it
   earlier) stays stored, and the console lists it. `dispatch` refuses each
   call of it with `unknown_version_label` before the target check, the
@@ -2521,7 +2530,20 @@ label matches.
   request is made and nothing is sent; the refusal writes one
   `policy_decision` audit row with `result_status` `denied`
   (`operations/_version_label_refusal.py`). `preview_operation` gives the
-  same answer and writes no audit row.
+  same answer and writes no audit row. The same check refuses two more kinds
+  of stored rows, with the same audit row and preview answer:
+  `not_on_allow_list` for an operation that the connector's allow list
+  leaves out (an import drops it, so a copy an earlier import stored does
+  not run either), and `stored_weaker_than_rule` for a row whose label is
+  not itself a known label (it matches one by its line, for example `9.0.2`)
+  and whose stored risk level is lower, or whose approval mark is off where
+  the rule turns it on, than a fresh import under the matched label gives.
+  The check recomputes that the way `meho connector review` does
+  (`delete_review.expected_posture`). A row under a known label itself is
+  not recomputed. A fresh import corrects such a row; a person's change of
+  its risk level or approval is kept apart from the row (an override), so it
+  stays. A disabled row is not found by a call: like every disabled row, it
+  answers `unknown_op`, and no audit row is written.
 * **A name with no known labels** is not checked, and its rules run with
   the label as it is. A rule that does not read the version (the
   Networker, NSX, SDDC Manager and Hetzner floors, the per-call marks)

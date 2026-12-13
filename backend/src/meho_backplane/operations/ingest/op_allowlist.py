@@ -33,12 +33,22 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from meho_backplane.operations.ingest.catalog import op_allowlist_for
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 from meho_backplane.operations.ingest.version_labels import rules_label
 
-__all__ = ["DroppedOp", "OpAllowlistResult", "apply_op_allowlist"]
+__all__ = [
+    "NOT_ON_ALLOW_LIST",
+    "DroppedOp",
+    "OpAllowlistResult",
+    "apply_op_allowlist",
+    "outside_allow_list",
+]
+
+#: The ``error_code`` of a call of a stored row that the allow list leaves out.
+NOT_ON_ALLOW_LIST: Final = "not_on_allow_list"
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +96,7 @@ def apply_op_allowlist(
     (:func:`~meho_backplane.operations.ingest.version_labels.rules_label`).
     """
     known = rules_label(product=product, version=version, impl_id=impl_id)
-    allow = op_allowlist_for(product, known)
+    allow = op_allowlist_for(product, known, impl_id=impl_id)
     if allow is None:
         return OpAllowlistResult(kept=tuple(operations), dropped=())
     kept: list[EndpointDescriptorProto] = []
@@ -98,3 +108,17 @@ def apply_op_allowlist(
         else:
             dropped.append(DroppedOp(method=method, path=path))
     return OpAllowlistResult(kept=tuple(kept), dropped=tuple(dropped))
+
+
+def outside_allow_list(*, product: str, version: str, impl_id: str, method: str, path: str) -> bool:
+    """True when the connector's allow list leaves ``(method, path)`` out.
+
+    The check of a stored row: an import drops such an operation, so a row
+    an earlier import stored under the same name is not run either. False
+    when the connector declares no allow list.
+    """
+    known = rules_label(product=product, version=version, impl_id=impl_id)
+    allow = op_allowlist_for(product, known, impl_id=impl_id)
+    if allow is None:
+        return False
+    return (method.upper(), path.split("?", 1)[0]) not in allow

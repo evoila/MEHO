@@ -1327,7 +1327,9 @@ class IngestionPipelineService:
                 impl_id=impl_id,
                 tenant_id=tenant_id,
                 overlay_keys=attributes_overlay_for(
-                    product, rules_label(product=product, version=version, impl_id=impl_id)
+                    product,
+                    rules_label(product=product, version=version, impl_id=impl_id),
+                    impl_id=impl_id,
                 ),
                 joined_op_ids=joined_op_ids,
                 connector_id=build_connector_id(product, version, impl_id),

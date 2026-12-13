@@ -838,10 +838,14 @@ def load_catalog() -> ConnectorSpecCatalog:
     return ConnectorSpecCatalog(entries=tuple(entries))
 
 
-def op_allowlist_for(product: str, version: str) -> frozenset[tuple[str, str]] | None:
+def op_allowlist_for(
+    product: str, version: str, *, impl_id: str
+) -> frozenset[tuple[str, str]] | None:
     """Return the declared ``(METHOD, path)`` ingest allowlist for a product.
 
-    Looks up the catalog row for ``(product, version)`` and projects its
+    Looks up the catalog row for ``(product, version)`` of the connector
+    name *impl_id*: an allow list describes one implementation, so another
+    name of the same product does not get it. Projects the row's
     :attr:`ConnectorSpecEntry.op_allowlist` to a frozen set of normalised
     ``(method, path)`` keys the ingest filter matches parsed operations
     against. Returns ``None`` when the product is not in the catalog or the
@@ -849,7 +853,7 @@ def op_allowlist_for(product: str, version: str) -> frozenset[tuple[str, str]] |
     persist every op" (the historical behaviour, security review T3-F01).
     """
     entry = load_catalog().get(product, version)
-    if entry is None or entry.op_allowlist is None:
+    if entry is None or entry.impl_id != impl_id or entry.op_allowlist is None:
         return None
     return frozenset(op.key for op in entry.op_allowlist)
 
@@ -857,8 +861,11 @@ def op_allowlist_for(product: str, version: str) -> frozenset[tuple[str, str]] |
 def safety_overlay_for(product: str, version: str) -> tuple[SafetyOverlayEntry, ...]:
     """Return the catalog safety overlay for ``(product, version)``.
 
-    Returns an empty tuple when the product is not in the catalog or its
-    row declares no overlay.
+    Found by product and label for every connector name: an overlay only
+    raises a level, so an import under another name of the same product
+    keeps it (the allow list and the attributes overlay describe one
+    implementation and are found by its name too). Returns an empty tuple
+    when the product is not in the catalog or its row declares no overlay.
     """
     entry = load_catalog().get(product, version)
     if entry is None or entry.safety_overlay is None:
@@ -867,15 +874,17 @@ def safety_overlay_for(product: str, version: str) -> tuple[SafetyOverlayEntry, 
 
 
 def attributes_overlay_for(
-    product: str, version: str
+    product: str, version: str, *, impl_id: str
 ) -> dict[tuple[str, str], AttributesOverlayEntry]:
     """Return the catalog attributes overlay for ``(product, version)``, by ``(METHOD, path)``.
 
-    Returns an empty mapping when the product is not in the catalog or its
-    row declares no overlay.
+    The overlay describes the API of one implementation, so only the
+    catalog row of the connector name *impl_id* gives it. Returns an empty
+    mapping when the product is not in the catalog, the row is of another
+    connector name, or the row declares no overlay.
     """
     entry = load_catalog().get(product, version)
-    if entry is None or entry.attributes_overlay is None:
+    if entry is None or entry.impl_id != impl_id or entry.attributes_overlay is None:
         return {}
     return {item.key: item for item in entry.attributes_overlay}
 

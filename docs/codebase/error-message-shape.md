@@ -89,6 +89,18 @@ Examples in current use:
   matches none of them. ... Import the API file under one of the known
   labels` — see `docs/codebase/spec-ingestion.md`, "The version label of a
   connector's rules in code")
+- `not_on_allow_list` (`call_operation` and `preview_operation`: a stored
+  ingested op that its connector's allow list leaves out. Refused like
+  `unknown_version_label`. Message: `not_on_allow_list: the allow list of
+  connector <product>/<impl_id> leaves out <METHOD> <path>, so MEHO does not
+  run it. An import drops it too`)
+- `stored_weaker_than_rule` (`call_operation` and `preview_operation`: a
+  stored ingested op whose label matches a known label only by its line and
+  whose stored risk level or approval mark is weaker than a fresh import
+  under that label gives. Refused like `unknown_version_label`. Message:
+  `stored_weaker_than_rule: this operation of connector <product>/<impl_id>
+  was stored under the label '<label>' with a weaker rule than its connector
+  gives under '<known label>' (...). Import this description again; ...`)
 - `ingested_ops_not_accepted` (`call_operation` and `preview_operation`:
   an ingested op whose target resolves to a connector class that runs
   only its own hand-written operations. Refused before the call waits for

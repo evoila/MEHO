@@ -168,6 +168,7 @@ from meho_backplane.operations.ingest.source_replacement import (
     sources_replaced_by,
 )
 from meho_backplane.operations.ingest.spec_corrections import apply_spec_corrections
+from meho_backplane.operations.ingest.version_labels import assert_version_label_known
 from meho_backplane.retrieval.embedding import EmbeddingService
 
 _log = structlog.get_logger(__name__)
@@ -600,6 +601,9 @@ async def register_ingested_specs(
         # The registry refuses such a shim at registration; refuse it here,
         # before the first write, so the refusal stores nothing.
         check_product_round_trips(product=product, version=version, impl_id=impl_id)
+    # Every caller of this shared path: a label that the connector's rules in
+    # code do not know is refused before any write or class registration.
+    assert_version_label_known(product=product, version=version, impl_id=impl_id)
     dropped: list[DroppedOp] = []
     batches: list[tuple[str, Sequence[EndpointDescriptorProto]]] = []
     for spec_source, operations in specs:

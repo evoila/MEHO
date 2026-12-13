@@ -172,7 +172,9 @@ def build_upsert_context(
         incoming_hash=compute_embedding_text_hash(incoming_text),
         now=now,
         overlay=attributes_overlay_for(
-            product, rules_label(product=product, version=version, impl_id=impl_id)
+            product,
+            rules_label(product=product, version=version, impl_id=impl_id),
+            impl_id=impl_id,
         ),
         replaces=replaces,
     )
