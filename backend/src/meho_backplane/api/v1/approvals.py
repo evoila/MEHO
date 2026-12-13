@@ -139,6 +139,7 @@ from meho_backplane.operations.approval_outcome_check import (
 from meho_backplane.operations.approval_queue import (
     EXPIRED_REASON_MESSAGES,
     MAX_REASON_LENGTH,
+    ApprovalAskerBlockedError,
     ApprovalExpiredReason,
     ApprovalGroupForbiddenError,
     ApprovalListOrder,
@@ -929,6 +930,18 @@ def _delegated_reason_http_error(exc: DelegatedReasonInvalidError) -> HTTPExcept
     )
 
 
+def _asker_blocked_http_error(exc: ApprovalAskerBlockedError) -> HTTPException:
+    """Map the approve of a blocked asker's request to 409 ``principal_blocked``.
+
+    Nothing was stored: the request waits for a person's approve after the
+    block is lifted, or a reject.
+    """
+    return HTTPException(
+        status_code=http_status.HTTP_409_CONFLICT,
+        detail=f"principal_blocked: {exc}",
+    )
+
+
 def _approval_group_http_error(exc: ApprovalGroupForbiddenError) -> HTTPException:
     """Map another person's high-risk change, wrong group, to 403 (#3328).
 
@@ -1071,6 +1084,8 @@ async def _capture_operator_decision(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="preview_binding_missing",
         ) from exc
+    except ApprovalAskerBlockedError as exc:
+        raise _asker_blocked_http_error(exc) from exc
     except ApprovalSignInTooOldError as exc:
         # The service asks a fresh sign-in only for the approve of the caller's
         # own change of rights. Such a change is approved in the web console
@@ -1453,6 +1468,8 @@ async def _record_approval_decision(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="preview_binding_missing",
         ) from exc
+    except ApprovalAskerBlockedError as exc:
+        raise _asker_blocked_http_error(exc) from exc
     except ApprovalSignInTooOldError as exc:
         # The service asks a fresh sign-in only for the approve of the caller's
         # own change of rights. Such a change is approved in the web console

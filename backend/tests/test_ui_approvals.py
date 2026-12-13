@@ -66,6 +66,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.principal_block import BLOCK_SCOPE_ALL, reset_block_cache
 from meho_backplane.db.engine import get_sessionmaker, reset_engine_for_testing
 from meho_backplane.db.models import (
     ApprovalRequest,
@@ -74,6 +75,7 @@ from meho_backplane.db.models import (
     EndpointDescriptor,
     GraphEdge,
     GraphNode,
+    PrincipalBlock,
     Target,
     Tenant,
 )
@@ -1186,6 +1188,58 @@ def test_approve_already_decided_surfaces_conflict_in_modal() -> None:
     assert "already" in body.lower()
     # Still on the modal, not the success fragment.
     assert "Request approved" not in body
+
+
+def _block_everywhere(sub: str) -> None:
+    """Block the login *sub* in every tenant."""
+
+    async def _do() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            session.add(
+                PrincipalBlock(
+                    sub=sub,
+                    scope=BLOCK_SCOPE_ALL,
+                    reason="blocked for the test",
+                    blocked_by_sub="other-admin",
+                    blocked_at=datetime.now(UTC),
+                )
+            )
+
+    asyncio.run(_do())
+    reset_block_cache()
+
+
+def test_approve_of_a_blocked_askers_request_shows_the_banner_and_the_request_waits() -> None:
+    """The console refuses the approve with a 409 banner; nothing runs, the request is pending."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    rid = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
+    _block_everywhere(_REQUESTER_SUB)
+    session_id = _seed_session_sync(tenant_id=_TENANT_A, operator_sub=_REVIEWER_SUB)
+    csrf = _csrf_token(session_id)
+    operator = _operator(tenant_id=_TENANT_A, sub=_REVIEWER_SUB)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        client.cookies.set(CSRF_COOKIE_NAME, csrf)
+        with (
+            patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator),
+            patch(
+                _RESUME_DISPATCH, new_callable=AsyncMock, return_value=_dispatch_result()
+            ) as resume_mock,
+        ):
+            response = client.post(
+                f"/ui/approvals/{rid}/approve",
+                headers={CSRF_HEADER_NAME: csrf},
+            )
+
+    assert response.status_code == 200, response.text
+    body = html.unescape(response.text)
+    assert "409" in body
+    assert "The login that asked is blocked, so this request is not approved." in body
+    assert "It waits: approve it when the block is lifted, or reject it." in body
+    assert "Request approved" not in body
+    resume_mock.assert_not_awaited()
+    assert _request_status(rid) == ApprovalRequestStatus.PENDING.value
 
 
 # ---------------------------------------------------------------------------

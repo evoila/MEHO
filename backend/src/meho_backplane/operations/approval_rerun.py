@@ -658,6 +658,16 @@ async def _check_rerun(
     person who asked (:mod:`meho_backplane.operations.approved_reveal`).
     After a failed run, that person sends a new request.
     """
+    if _refused_for_block(request):
+        # Also for a secret reveal or a call whose answer only the caller
+        # gets: the stored refusal names the block.
+        raise await _refuse(
+            operator,
+            request,
+            RerunNeedsNewApprovalError(request.id, RerunRefusal.ASKER_BLOCKED),
+            code=RerunRefusal.ASKER_BLOCKED.value,
+            status=_CONFLICT_STATUS_CODE,
+        )
     state = "secret_reveal" if waits_for_requester(request) else _not_failed_state(request)
     if state is not None:
         raise await _refuse(
@@ -665,14 +675,6 @@ async def _check_rerun(
             request,
             RerunNotAllowedError(request.id, state),
             code=f"state_{state}",
-            status=_CONFLICT_STATUS_CODE,
-        )
-    if _refused_for_block(request):
-        raise await _refuse(
-            operator,
-            request,
-            RerunNeedsNewApprovalError(request.id, RerunRefusal.ASKER_BLOCKED),
-            code=RerunRefusal.ASKER_BLOCKED.value,
             status=_CONFLICT_STATUS_CODE,
         )
     if request.resume_parent is not None:

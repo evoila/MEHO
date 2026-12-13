@@ -6,14 +6,15 @@
 An admin blocks an agent by its name (``agent:<name>``). The checks after
 the start compare that name as well as the login id:
 
-* the approved run of the agent's request runs nothing;
+* the approve of the agent's request is refused and stores nothing, on the
+  service path, on both REST doors and in the console; the request waits,
+  and a run by the agent after the unblock runs nothing;
+* a block that comes after the approve refuses the run, also at the stop
+  signal of the pod, and that refusal is final: a run or a re-run after
+  the unblock runs nothing;
 * the next step of the agent's running multi-step operation is not sent;
 * the check while a call runs (``raise_if_send_refused``) refuses;
 * the agent's own wait for the approval stops before the next step;
-* the refusal is final: a re-run after the unblock runs nothing;
-* the approve of a request that waits for the one who asked (a call
-  whose answer has a field only the caller gets) is refused, on the
-  service path and in the console, and a run after the unblock runs nothing;
 * the agent's open announcement stream ends.
 
 The controls: an agent that is not blocked, and a block of another agent's
@@ -33,6 +34,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from meho_backplane.agent.approval_wait import resume_or_surface_awaiting_approval
@@ -50,17 +52,20 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog
 from meho_backplane.operations import (
     DispatchChild,
+    approval_queue,
     register_composite_operation,
     register_typed_operation,
+    shutdown_drain,
 )
 from meho_backplane.operations._secret_values import register_caller_only_fields
 from meho_backplane.operations.approval_queue import (
+    ApprovalAskerBlockedError,
     approve_request,
     resume_dispatch_after_approval,
 )
 from meho_backplane.operations.composite import run_governed_subop
 from meho_backplane.operations.governed_subops import register_governed_subops
-from meho_backplane.ui.routes.approvals.run_watch import start_approved_run
+from meho_backplane.ui.routes.approvals.routes import _commit_decision
 
 from . import _agent_block_paths as p
 from .test_principal_block_agent_paths import _env, world
@@ -135,19 +140,14 @@ async def test_the_approved_run_of_an_agent_blocked_by_name_runs_nothing(
     request_id = uuid.UUID(asked.json()["extras"]["approval_request_id"])
     await _block(ac, key, blocked)
 
-    result = await _approve_and_run(request_id)
-
-    stored = await _stored(request_id)
     if stops:
-        assert (result.status, (result.extras or {}).get("error_code")) == (
-            "denied",
-            "principal_blocked",
-        ), result
+        with pytest.raises(ApprovalAskerBlockedError):
+            await _approve_and_run(request_id)
         assert p.ran == []
-        # The request is used: its run is refused, and the refusal is its stored result.
-        assert stored.resumed_at is not None
-        assert (stored.resume_result or {})["extras"]["error_code"] == "principal_blocked"
+        # Nothing is stored: the request waits for a person's decision.
+        await _assert_waits_unapproved(request_id)
     else:
+        result = await _approve_and_run(request_id)
         assert result.status == "ok", result
         assert p.ran == [(p.UPDATE_OP, {"name": "one"})]
 
@@ -303,8 +303,12 @@ async def test_a_refusal_for_a_block_is_final_after_the_unblock(
     ac, key = world
     asked = await p.call(ac, p.agent_token(key), p.UPDATE_OP)
     request_id = uuid.UUID(asked.json()["extras"]["approval_request_id"])
+    approved = await _approve(request_id)
+    # The block comes after the approve is stored.
     await _block(ac, key, blocked)
-    refused = await _approve_and_run(request_id)
+    refused = await resume_dispatch_after_approval(
+        operator=_reviewer(), request=approved, params=None
+    )
     assert (refused.extras or {}).get("error_code") == "principal_blocked", refused
     await _unblock(blocked)
 
@@ -365,6 +369,32 @@ async def _run_handoff(ac: httpx.AsyncClient, key: Any, request_id: uuid.UUID) -
     return await ac.post(p.CALL_ROUTE, json=body, headers=p.auth(p.agent_token(key)))
 
 
+async def _assert_waits_unapproved(request_id: uuid.UUID) -> None:
+    """The request is pending and holds no decision and no run result."""
+    stored = await _stored(request_id)
+    assert stored.status == "pending"
+    assert stored.decided_at is None
+    assert stored.resumed_at is None
+
+
+async def _assert_not_run_after_the_unblock(
+    ac: httpx.AsyncClient, key: Any, request_id: uuid.UUID, blocked: str
+) -> None:
+    """After the unblock, the agent's run of the request that waits runs nothing."""
+    await _unblock(blocked)
+    ran = await _run_handoff(ac, key, request_id)
+    assert ran.json()["status"] != "ok", ran.text
+    assert p.ran == []
+    await _assert_waits_unapproved(request_id)
+
+
+async def _console_approve(request_id: uuid.UUID) -> ApprovalRequest:
+    """The approve of the web console, with the session's own sign-in."""
+    return await _commit_decision(
+        operator=_reviewer(), request_id=request_id, decision="approved", reason="checked"
+    )
+
+
 async def _assert_refused_for_good(
     ac: httpx.AsyncClient, key: Any, request_id: uuid.UUID, blocked: str
 ) -> None:
@@ -378,6 +408,14 @@ async def _assert_refused_for_good(
     await _unblock(blocked)
     ran = await _run_handoff(ac, key, request_id)
     assert ran.json()["status"] == "denied", ran.text
+    rerun = await ac.post(
+        f"/api/v1/approvals/{request_id}/rerun", json={}, headers=p.auth(p.agent_token(key))
+    )
+    assert rerun.status_code == 409, rerun.text
+    assert "asker_blocked" in rerun.text
+    assert [row.get("refusal") for row in await _rows(request_id, "approval.rerun")] == [
+        "asker_blocked"
+    ]
     assert p.ran == []
 
 
@@ -389,18 +427,15 @@ async def test_the_approve_of_a_waiting_request_of_a_blocked_agent_is_refused(
     request_id = await _ask_handoff(ac, key)
     await _block(ac, key, blocked)
 
-    result = await resume_dispatch_after_approval(
-        operator=_reviewer(), request=await _approve(request_id), params=None
-    )
-
     if stops:
         assert blocked is not None
-        assert (result.status, (result.extras or {}).get("error_code")) == (
-            "denied",
-            "principal_blocked",
-        ), result
-        await _assert_refused_for_good(ac, key, request_id, blocked)
+        with pytest.raises(ApprovalAskerBlockedError):
+            await _approve(request_id)
+        await _assert_not_run_after_the_unblock(ac, key, request_id, blocked)
     else:
+        result = await resume_dispatch_after_approval(
+            operator=_reviewer(), request=await _approve(request_id), params=None
+        )
         assert result.status == "waiting_for_requester", result
         assert (await _stored(request_id)).resumed_at is None
         ran = await _run_handoff(ac, key, request_id)
@@ -416,14 +451,20 @@ async def test_the_console_approve_of_a_waiting_request_of_a_blocked_agent_is_re
     request_id = await _ask_handoff(ac, key)
     await _block(ac, key, blocked)
 
-    live = await start_approved_run(_reviewer(), await _approve(request_id))
-
     if stops:
         assert blocked is not None
-        assert live["result_state"] != "waiting_for_requester", live
-        await _assert_refused_for_good(ac, key, request_id, blocked)
+        with pytest.raises(HTTPException) as caught:
+            await _console_approve(request_id)
+        # The console shows this text as the banner of the request window.
+        assert caught.value.status_code == 409
+        assert caught.value.detail == (
+            "The login that asked is blocked, so this request is not approved. "
+            "It waits: approve it when the block is lifted, or reject it."
+        )
+        await _assert_not_run_after_the_unblock(ac, key, request_id, blocked)
     else:
-        assert live["result_state"] == "waiting_for_requester", live
+        approval = await _console_approve(request_id)
+        assert approval.status == "approved"
         assert (await _stored(request_id)).resumed_at is None
 
 
@@ -479,3 +520,111 @@ async def test_the_agents_announcement_stream_ends_on_a_block(
     await _block(ac, key, blocked)
 
     assert await liveness.alive() is not stops
+
+
+@pytest.mark.parametrize("blocked", _STOPPING)
+@pytest.mark.parametrize("door", ["approve", "decide"])
+async def test_a_rest_approve_of_a_blocked_agents_request_is_refused_and_stores_nothing(
+    world: tuple[httpx.AsyncClient, Any], blocked: str, door: str
+) -> None:
+    """409 ``principal_blocked`` on both REST doors; with no run at all, the request waits."""
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    await _block(ac, key, blocked)
+    body: dict[str, Any] = (
+        {"params": {"name": "one"}} if door == "approve" else {"decision": "approved"}
+    )
+
+    refused = await ac.post(
+        f"/api/v1/approvals/{request_id}/{door}",
+        json=body,
+        headers=p.auth(p.person_token(key, "reviewer-person")),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"].startswith("principal_blocked: "), refused.text
+    assert [row.status_code for row in await _door_rows(request_id, door)] == [409]
+    # The work stops here: no resume call. After the unblock nothing runs.
+    await _assert_not_run_after_the_unblock(ac, key, request_id, blocked)
+
+
+async def _door_rows(request_id: uuid.UUID, door: str) -> list[AuditLog]:
+    """The audit rows of the REST approve door of *request_id*."""
+    path = f"/api/v1/approvals/{request_id}/{door}"
+    async with get_sessionmaker()() as session:
+        return list((await session.scalars(select(AuditLog).where(AuditLog.path == path))).all())
+
+
+@pytest.mark.parametrize("blocked", _STOPPING)
+async def test_a_block_after_the_approve_of_a_waiting_request_ends_it_for_good(
+    world: tuple[httpx.AsyncClient, Any], blocked: str
+) -> None:
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    approved = await _approve(request_id)
+    await _block(ac, key, blocked)
+
+    result = await resume_dispatch_after_approval(
+        operator=_reviewer(), request=approved, params=None
+    )
+
+    assert (result.status, (result.extras or {}).get("error_code")) == (
+        "denied",
+        "principal_blocked",
+    ), result
+    await _assert_refused_for_good(ac, key, request_id, blocked)
+
+
+@pytest.mark.parametrize("blocked", _STOPPING)
+async def test_at_the_stop_signal_a_block_after_the_approve_ends_it_for_good(
+    world: tuple[httpx.AsyncClient, Any], blocked: str
+) -> None:
+    """The stop signal comes after the approve and the block: the refusal is stored."""
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    approved = await _approve(request_id)
+    await _block(ac, key, blocked)
+    shutdown_drain.begin_drain()
+    try:
+        result = await resume_dispatch_after_approval(
+            operator=_reviewer(), request=approved, params=None
+        )
+    finally:
+        shutdown_drain.reset_drain_state()
+
+    assert (result.extras or {}).get("error_code") == "principal_blocked", result
+    await _assert_refused_for_good(ac, key, request_id, blocked)
+
+
+@pytest.mark.parametrize("blocked", _STOPPING)
+async def test_a_stop_signal_and_a_block_during_the_run_checks_store_the_refusal(
+    world: tuple[httpx.AsyncClient, Any], blocked: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stop and the block come during the checks of the run, ahead of its claim."""
+    ac, key = world
+    asked = await p.call(ac, p.agent_token(key), p.UPDATE_OP)
+    request_id = uuid.UUID(asked.json()["extras"]["approval_request_id"])
+    approved = await _approve(request_id)
+    check_targets = approval_queue.refuse_resume_if_target_changed
+
+    async def _block_and_stop_after_the_target_check(operator: Any, request: Any) -> Any:
+        targets = await check_targets(operator, request)
+        await _block(ac, key, blocked)
+        reset_block_cache()
+        shutdown_drain.begin_drain()
+        return targets
+
+    monkeypatch.setattr(
+        approval_queue, "refuse_resume_if_target_changed", _block_and_stop_after_the_target_check
+    )
+    try:
+        result = await resume_dispatch_after_approval(
+            operator=_reviewer(), request=approved, params=None
+        )
+    finally:
+        shutdown_drain.reset_drain_state()
+
+    assert (result.extras or {}).get("error_code") == "principal_blocked", result
+    assert p.ran == []
+    stored = await _stored(request_id)
+    assert (stored.resume_result or {})["extras"]["error_code"] == "principal_blocked"

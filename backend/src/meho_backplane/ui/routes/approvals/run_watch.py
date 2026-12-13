@@ -272,7 +272,8 @@ async def start_approved_run(operator: Operator, approval: ApprovalRequest) -> d
     # gets, runs only for the person who asked (``approved_reveal``), so the
     # approve starts no run.
     if waits_for_requester(approval):
-        # A blocked asker's request is refused, and the refusal is its result.
+        # A block of the asker that came after the approve refuses the
+        # request, and the refusal is its result.
         if await refuse_resume_if_asker_blocked(operator, approval) is None:
             return _waiting_for_requester(approval)
         refused = live_run(await _load(operator.tenant_id, approval.id), None)
