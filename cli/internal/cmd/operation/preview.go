@@ -128,16 +128,21 @@ func newPreviewCmd() *cobra.Command {
 			"op with no single literal HTTP request to preview comes back " +
 			"`status=\"unavailable\"` (a destructive or approval-gated " +
 			"typed/composite op is the exception — it previews a param-bound " +
-			"request tuple). An approval-gated typed/composite op that writes a " +
-			"credential and is not destructive (for example `vault.kv.put`) " +
-			"is not previewable and stays " +
+			"request tuple). An approval-gated typed/composite op that writes, " +
+			"makes, reads or uses a credential and is not destructive (for " +
+			"example `vault.kv.put`) is not previewable and stays " +
 			"`status=\"unavailable\"`, so its secret params never surface. " +
+			"`targets.register` at its built-in risk level stays " +
+			"`status=\"unavailable\"` too. " +
 			"With the backplane switch `PREVIEW_TYPED_WRITES` on (off by " +
 			"default), every typed/composite write previews, also one that " +
-			"waits for approval only for some callers. The exception is a " +
-			"typed/composite credential write that is not destructive and has " +
-			"no safe preview of its own: it stays `status=\"unavailable\"` and " +
-			"gives no hash. A typed/composite credential write with its own safe " +
+			"waits for approval only for some callers. Two kinds stay " +
+			"`status=\"unavailable\"` and give no hash. One is a " +
+			"typed/composite op that writes, makes, reads or uses a credential, " +
+			"is not destructive and has no safe preview of its own. The other " +
+			"is a typed op marked `safe` that needs no approval, also when it " +
+			"writes. A typed/composite op that writes, makes, reads or uses a " +
+			"credential and has its own safe " +
 			"preview gives a hash and never the params; it shows its plan only " +
 			"when that preview builds one.\n\n" +
 			"When the real call would be refused because the target's version " +

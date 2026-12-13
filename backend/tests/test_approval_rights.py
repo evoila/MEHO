@@ -206,6 +206,21 @@ def test_the_answer_follows_the_group_rules(
     assert right.message
 
 
+def test_a_reader_reads_only_that_the_role_is_too_low() -> None:
+    """The text names no flag: the approver flag lets no Reader decide."""
+    row = _row("safe", requester=_REQUESTER)
+
+    reader = approve_right(_person(_OTHER, role=TenantRole.READ_ONLY), row, policy=ApprovePolicy())
+    flagged = approve_right(
+        _person(_OTHER, role=TenantRole.READ_ONLY, approver=True), row, policy=ApprovePolicy()
+    )
+
+    assert reader.may_approve is False
+    assert reader.message == "Your role is too low to decide approval requests."
+    assert flagged.may_approve is False
+    assert "approver" not in flagged.message
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("approver", "level", "requester", "may"),

@@ -6,7 +6,7 @@
 The HTMX read partial of the KV browser
 (:mod:`~meho_backplane.ui.routes.vault.routes`). It dispatches
 ``vault.kv.read`` with ``reveal_secret`` and renders the secret. A read
-that shows secret values waits for a second person's approval, so the
+that shows secret values waits for approval, so the
 partial first shows "waiting for approval" with a link to the request.
 That link opens the console's value page
 (``/ui/secret-values/{request_id}``,

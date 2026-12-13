@@ -715,8 +715,8 @@ The complete human approver workflow needs **both** the claim provisioned
   bell and the full-page queue. This parity is pinned by
   [#3282](https://github.com/evoila/meho/issues/3282) /
   PR [#3285](https://github.com/evoila/meho/pull/3285) (merged
-  `b03ad98e`); the 403 banner names **both** levers ("operator role OR
-  the approver capability"). No separate console flag is needed.
+  `b03ad98e`). The 403 banner says only that the role is too low to
+  decide approval requests. No separate console flag is needed.
 
 Ordering: the console admission (#3282) already merged, so the only
 remaining gap this recipe closes is realm-side provisioning. Once a member

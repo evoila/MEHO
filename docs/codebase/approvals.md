@@ -4863,8 +4863,11 @@ Templates: `approvals/_touch.html` (the card),
    operation does not run now. For a secret reveal it runs when the
    requester fetches the value. For a call whose answer has a field only
    the caller gets (`runs_when_called_again`, for example
-   `secret.handoff.export`), it runs when the requester sends the call
-   again with the approval id.
+   `secret.handoff.export`), the card uses the words of the approve
+   answer: a hosted agent run that asked and still waits runs it in that
+   wait; else it runs once, when the requester sends the call again with
+   the approval id. The card after the approve (`_run_state.html`) says
+   the same two ways.
 3. The button sends the browser to Keycloak. The person touches the
    passkey and comes back to the result page.
 4. A person with no passkey reads one sentence on the card that says

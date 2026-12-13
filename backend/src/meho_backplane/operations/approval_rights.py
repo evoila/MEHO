@@ -266,8 +266,7 @@ def decide_refusal(operator: Operator) -> ApproveRight | None:
     except UnauthorizedApprovalError:
         return _refused(
             ApproveRightReason.NO_APPROVAL_ACCESS,
-            "Your role cannot decide approval requests "
-            "(operator role or the approver capability required).",
+            "Your role is too low to decide approval requests.",
         )
     return None
 

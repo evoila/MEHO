@@ -1435,6 +1435,7 @@
   "tests/test_ui_tenant_chip.py": 15.92,
   "tests/test_ui_tenant_switch.py": 38.74,
   "tests/test_ui_text_contrast.py": 0.53,
+  "tests/test_ui_texts_name_no_second_approver.py": 0.6,
   "tests/test_ui_token_refresh.py": 5.32,
   "tests/test_ui_topology_annotate.py": 26.35,
   "tests/test_ui_topology_batch_parse.py": 0.69,

@@ -63,7 +63,7 @@ A new MEHO realm has three role groups. Each group gives a role:
 | MEHO group | Role in MEHO (`tenant_role`) | What the person can do |
 |---|---|---|
 | `MEHO-Readers` | `read_only` | Read only. |
-| `MEHO-Operators` | `operator` | Run actions. Risky changes wait until a second person approves. |
+| `MEHO-Operators` | `operator` | Run actions. Risky changes wait for approval. |
 | `MEHO-Admins` | `tenant_admin` | Manage the tenant. |
 
 The rule: **put each person in exactly one of these groups.**

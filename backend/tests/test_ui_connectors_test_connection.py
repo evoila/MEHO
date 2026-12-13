@@ -996,7 +996,7 @@ def test_no_connector_for_the_product_stops_at_step_two(monkeypatch: pytest.Monk
     [
         ("connector_auth_failed", "refused the login"),
         ("connector_timeout", "did not answer in time"),
-        ("awaiting_approval", "waits for a second person"),
+        ("awaiting_approval", "This read waits for approval, so it did not run."),
         ("something_new", "error code something_new"),
     ],
 )

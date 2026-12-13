@@ -30,9 +30,10 @@ one login. At the end:
       or approves a waiting request there. A tenant admin who is not a
       platform admin and an Operator cannot approve it. See
       [Changes of rights](approvals-and-break-glass.md#changes-of-rights).
-    - **Taking a person out of a group** only takes rights away. A
-      MEHO-Admin may approve their own; anyone else
-      needs a second person (an admin).
+    - **Taking a person out of a group** only takes rights away. When
+      it waits, the approve rule decides who may approve it, as for any
+      other change of its risk level. See
+      [Who may approve](approvals-and-break-glass.md#who-may-approve).
 
 ## How it works
 
@@ -276,7 +277,7 @@ this tenant must be in the tenant's folder:
       --params '{"name": "meho-tenant-<first-tenant-uuid>-read_only", "policies": ["meho-tenant-read-only"], "member_entity_ids": ["<entity-id of each other member>"]}'
     ```
 
-    Each write waits for the second person. The `tenant_id` metadata
+    Each write waits for approval. The `tenant_id` metadata
     on the identity may stay: without the groups, no policy uses it.
 
 5. **Check that each role stops at its own tenant.** Get the person's

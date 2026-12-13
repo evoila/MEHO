@@ -623,9 +623,10 @@ const (
 		"and so does one that can change the approval sign-in, " +
 		"which never runs alone, also not for a platform admin); " +
 		"MEHO refuses a change that resets or sets the password of your own login"
-	approvalsOperatorOff = "a second person approves your changes; you may approve " +
-		"your own `caution` change that waited because you sent it with a token, " +
-		"with a click in the web console; a change of rights is not covered"
+	approvalsOperatorOff = "you may approve changes up to `dangerous`, also your own; " +
+		"a `destructive` change, a change of rights and the request of an agent or " +
+		"service login with no known person behind it need an Admin or a Platform Admin; " +
+		"a stricter policy file can ask for a higher role"
 	approvalsOperator = approvalsOperatorOff + "; " +
 		"a few operations, for example registering a target, need the Admin role: " +
 		"you cannot run them or approve them"

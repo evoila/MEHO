@@ -1550,6 +1550,27 @@ and no `method="post"`.
   cookie of a touch flow has the path `/ui` (a login keeps `/ui/auth`),
   so the browser sends it on this route too.
 
+## Texts about a call that waits name no approver
+
+One approve rule decides who may approve (`policy/approve_rule.py`): an
+Operator approves up to `dangerous` and an Admin every level, also their
+own request. So a text of the console that every caller reads says only
+that the call waits for approval. It does not say "a second person" or
+"another admin".
+
+`backend/tests/test_ui_texts_name_no_second_approver.py` reads every
+template, the console's own JavaScript and every Python file under `ui/`
+(texts, docstrings and comments). It fails on a sentence that names a
+second person or another admin as the approver. The approve card may
+still explain the words ("A second person means a second login"), and
+the texts about removing a block may name another admin: they are not
+about an approval. The command line has the same check for its help
+texts (`cli/internal/cmd/approval_help_text_test.go`).
+
+A Reader who tries to decide a request, or to mark one as checked, reads
+only that the role is too low. The text names no approver flag: the
+approve rule lets no Reader decide, also with the flag.
+
 ## Approval notifications
 
 A person can switch on "Notify me about approvals in this browser" on the

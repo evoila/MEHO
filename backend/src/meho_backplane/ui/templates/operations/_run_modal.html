@@ -104,8 +104,8 @@ htmx.trigger(this.form.querySelector('[data-action=run-preview]'), 'htmx:abort')
               at once.
             {% endif %}
             {% if safety == "destructive" %}
-              Preview the exact call first. A second person must approve it
-              before it runs.
+              Preview the exact call first. It waits for approval before
+              it runs.
             {% endif %}
           </p>
           <div class="mt-2 flex flex-wrap items-center gap-2">
