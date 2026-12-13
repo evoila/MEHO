@@ -204,6 +204,7 @@ from meho_backplane.operations.approval_resume_checks import (
     recorded_parent_target,
     recorded_request_target,
     target_changed_since_record,
+    target_hash_of,
 )
 from meho_backplane.operations.approval_sign_in_writes import approval_sign_in_check
 from meho_backplane.operations.approval_state_pin import state_changed_since_request
@@ -1560,6 +1561,7 @@ async def _find_same_call_pending_request(
     asker: _Asker,
     principal_act: str | None,
     call_host: str | None,
+    target_hash: str | None,
 ) -> ApprovalRequest | None:
     """Return the waiting request of this login for the same call, or ``None``.
 
@@ -1580,7 +1582,12 @@ async def _find_same_call_pending_request(
     stored on the request. The acting agent (*principal_act*, ``None`` for a
     direct call) must be the same too, and so must the per-call host the
     call named for its target, read from a record of an allowed shape
-    (:func:`_asked_for_target`).
+    (:func:`_asked_for_target`). The request must also hold *target_hash*: the
+    hash of the connection settings of this call's target, the same hash the
+    run after the approval compares (:func:`target_hash_of`). A request asked
+    before a change of the port, the host or another connection setting is
+    not given out: its run would be refused with
+    ``target_changed_since_approval``.
     """
     stmt = (
         select(ApprovalRequest)
@@ -1612,6 +1619,7 @@ async def _find_same_call_pending_request(
             and existing.preview_hash == preview_hash
             and existing.work_ref == work_ref_var.get()
             and _asked_for_target(existing, target_id, call_host)
+            and existing.target_hash == target_hash
             and asker.asked(existing)
             and not _is_overdue_pending(existing)
             # A request whose card cannot run now is not given out again.
@@ -2417,6 +2425,7 @@ async def create_pending_request(
             asker=asker,
             principal_act=resolve_actor_sub(),
             call_host=call_host,
+            target_hash=target_hash_of(target) if target_id is not None else None,
         )
         if same_call is not None:
             reused = _reuse(same_call)

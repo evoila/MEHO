@@ -27,6 +27,7 @@ from meho_backplane.connectors.kubernetes import KUBERNETES_OPS, KubernetesConne
 from meho_backplane.connectors.kubernetes._apply_hint import with_apply_hint
 from meho_backplane.operations import typed_register
 from meho_backplane.settings import Settings, get_settings
+from tests.cross.test_op_texts_match_declared_attributes import RUNS_AT_ONCE
 
 #: Text that is not the end of a sentence. A dot inside a name such as
 #: ``k8s.apply`` does not end the sentence.
@@ -166,8 +167,8 @@ async def test_the_switch_on_hint_says_what_the_preview_shows(
     stored = (await _stored_ops(monkeypatch))["k8s.apply"]
     when_to_use = stored["llm_instructions"]["when_to_use"]
     assert (
-        "preview_operation needs no approval and does not contact the cluster: it shows the "
-        "manifest text that was sent, after the check of the parameter shape."
+        "preview_operation asks nobody for approval and does not contact the cluster: it "
+        "shows the manifest text that was sent, after the check of the parameter shape."
     ) in when_to_use
     assert "the change" not in when_to_use
     assert (
@@ -185,12 +186,13 @@ async def test_the_switch_on_hint_says_what_the_preview_shows(
 
 
 _PREVIEW_OFF = (
-    "preview_operation needs no approval and does not contact the cluster: it shows the "
-    "manifest text that was sent, after the check of the parameter shape."
+    "preview_operation asks nobody for approval and does not contact the cluster: it "
+    "shows the manifest text that was sent, after the check of the parameter shape."
 )
 _PREVIEW_ON = (
-    "preview_operation needs no approval. It sends a dry run to the cluster and shows for "
-    "each document whether the apply creates it, changes it or is refused."
+    "preview_operation asks nobody for approval and changes nothing on the cluster. It "
+    "sends a dry run to the cluster and shows for each document whether the apply "
+    "creates it, changes it or is refused."
 )
 _NOT_CHECKED = (
     "When the cluster gives no decision for a document, the preview marks it not_checked, "
@@ -208,6 +210,7 @@ async def test_the_preview_sentence_follows_the_preview_dry_run_switch(
         monkeypatch.setenv("K8S_APPLY_PREVIEW_DRY_RUN", "true")
     stored = (await _stored_ops(monkeypatch))["k8s.apply"]
     when_to_use = stored["llm_instructions"]["when_to_use"]
+    assert not RUNS_AT_ONCE.search(when_to_use), when_to_use
     if preview_dry_run:
         assert f"{_PREVIEW_ON} {_NOT_CHECKED}" in when_to_use
         assert _PREVIEW_OFF not in when_to_use

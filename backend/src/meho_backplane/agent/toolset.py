@@ -178,6 +178,7 @@ from meho_backplane.agent.toolset_discovery import (
     build_docs_meta_tools,
     build_query_topology_meta_tool,
     build_retrieval_meta_tools,
+    build_search_knowledge_meta_tool,
     build_write_meta_tools,
     keep_allowed_connectors,
 )
@@ -442,6 +443,8 @@ def _active_catalog() -> tuple[MetaToolSpec, ...]:
     text that names the dry run of ``k8s.apply``
     (:func:`_preview_with_k8s_apply_dry_run`). With ``TOPOLOGY_ESTATE_GRAPH``
     on, ``query_topology`` is built again with the facets the switch adds.
+    With ``KB_WIKI_INTERLEAVE`` or ``KB_SEARCH_WORD_HINT`` on,
+    ``search_knowledge`` is built again with the texts these switches set.
 
     Off (the default): :data:`_META_TOOL_CATALOG` as it is. On: the same
     catalog, with the three operation tools built from the MCP tools in the
@@ -465,6 +468,9 @@ def _active_catalog() -> tuple[MetaToolSpec, ...]:
     if settings.topology_estate_graph:
         query_topology = build_query_topology_meta_tool()
         swap[query_topology.name] = query_topology
+    if settings.kb_wiki_interleave or settings.kb_search_word_hint:
+        search_knowledge = build_search_knowledge_meta_tool()
+        swap[search_knowledge.name] = search_knowledge
     if not swap:
         return _META_TOOL_CATALOG
     return tuple(swap.get(m.name, m) for m in _META_TOOL_CATALOG)

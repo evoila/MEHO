@@ -1066,7 +1066,7 @@ by default), `register_operations()` stores the op with the texts of
 
 It tells the agent:
 
-- `preview_operation` needs no approval. What the text says about the
+- `preview_operation` asks nobody for approval. What the text says about the
   preview follows the switch `K8S_APPLY_PREVIEW_DRY_RUN` (on by default):
   - Off: the preview does not contact the cluster. It shows the manifest
     text that was sent, after the check of the parameter shape

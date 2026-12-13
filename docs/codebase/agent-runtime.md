@@ -415,6 +415,10 @@ tenant text, so they are **opt-in**: they register only when the spec's
   response size limits are the same code as on MCP. For the two search
   tools the hosted description is the MCP description plus one sentence:
   there is no `resources/read` here, use `read_context_resource`.
+  With `KB_WIKI_INTERLEAVE` or `KB_SEARCH_WORD_HINT` on, `search_knowledge`
+  is built for each run (`build_search_knowledge_meta_tool`), so its text
+  names the order of the hits and the `query` hint, as the full MCP text
+  does.
 - `read_context_resource(uri)` — hosted only (there is no MCP tool of this
   name; MCP clients use `resources/read`). Lives in `agent/hosted_context.py`.
   It accepts only these MCP resource templates (`READABLE_URI_TEMPLATES`):

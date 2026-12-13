@@ -118,6 +118,8 @@ from meho_backplane.mcp.tools import memory as _memory_tools  # noqa: F401
 from meho_backplane.mcp.tools import operations as _operations_tools  # noqa: F401
 from meho_backplane.mcp.tools import result_query as _result_query_tools  # noqa: F401
 from meho_backplane.mcp.tools import topology as _topology_tools  # noqa: F401
+from meho_backplane.mcp.tools._kb_wiki_order_text import with_wiki_order_text
+from meho_backplane.mcp.tools._kb_word_hint import with_word_hint
 from meho_backplane.mcp.tools.connector_admin import keep_connector_rows, list_connector_rows
 from meho_backplane.mcp.tools.topology import estate_graph_for_settings
 
@@ -131,6 +133,7 @@ __all__ = [
     "build_docs_meta_tools",
     "build_query_topology_meta_tool",
     "build_retrieval_meta_tools",
+    "build_search_knowledge_meta_tool",
     "build_write_meta_tools",
     "keep_allowed_connectors",
 ]
@@ -415,6 +418,33 @@ def build_query_topology_meta_tool() -> MetaToolSpec:
     is on.
     """
     return _bridge(_QUERY_TOPOLOGY, for_settings=estate_graph_for_settings)
+
+
+def _full_text(definition: ToolDefinition, _operator: Any) -> ToolDefinition:
+    """The registered full text: a hosted run gets no short tool text."""
+    return definition
+
+
+def _search_knowledge_for_settings(definition: ToolDefinition) -> ToolDefinition:
+    """``search_knowledge`` with the texts of the knowledge search switches, as on MCP.
+
+    The same steps as the MCP tool for ``KB_WIKI_INTERLEAVE`` (the order of
+    the hits) and ``KB_SEARCH_WORD_HINT`` (the ``query`` hint), at full
+    length, then :data:`_HOSTED_READ_NOTE`.
+    """
+    shown = with_wiki_order_text(with_word_hint(_full_text))(definition, None)
+    return shown.model_copy(update={"description": shown.description + _HOSTED_READ_NOTE})
+
+
+def build_search_knowledge_meta_tool() -> MetaToolSpec:
+    """The hosted ``search_knowledge`` as the current settings show it.
+
+    :func:`build_retrieval_meta_tools` builds the registered tool; the agent
+    toolset builds this one for each run while ``KB_WIKI_INTERLEAVE`` or
+    ``KB_SEARCH_WORD_HINT`` is on, so the text names the order and the
+    ``word_match`` hint of the answer.
+    """
+    return _bridge(_SEARCH_KNOWLEDGE, for_settings=_search_knowledge_for_settings)
 
 
 def build_write_meta_tools() -> tuple[MetaToolSpec, ...]:

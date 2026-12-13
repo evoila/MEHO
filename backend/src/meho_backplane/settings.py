@@ -2726,7 +2726,7 @@ class Settings(BaseModel):
     #: of an exact-op ``search_operations`` call, while
     #: ``OPERATION_CONTRACT_GUIDANCE`` is on too (off by default). They say to
     #: send all manifests of one deploy in one call, and that
-    #: ``preview_operation`` needs no approval. With
+    #: ``preview_operation`` asks nobody for approval. With
     #: ``K8S_APPLY_PREVIEW_DRY_RUN`` off, they say that the preview does not
     #: contact the cluster and shows the manifest text that was sent. With it
     #: on, they say that the preview sends a dry run to the cluster and shows

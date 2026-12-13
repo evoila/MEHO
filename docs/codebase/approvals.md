@@ -3605,6 +3605,11 @@ of this is the same:
   who asked). A call from a session with no profile and the same call from
   a session with a limited profile get two requests, because each request
   runs with the view of its own session.
+- the connection settings of the target (`target_hash`, the hash the run
+  after the approval compares). A request asked before the port, the host
+  or another connection setting of the target changed would be refused at
+  its run (`target_changed_since_approval`), so the call gets a new
+  request.
 
 The check of a step of a multi-step operation (`enforce_subop_policy`)
 passes `allow_same_call_reuse=False` to `create_pending_request`, so a step

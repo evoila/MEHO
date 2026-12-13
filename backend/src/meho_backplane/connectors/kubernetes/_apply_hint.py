@@ -19,13 +19,13 @@ texts:
 The first sentence of the ``when_to_use`` text about ``preview_operation``
 follows the switch ``K8S_APPLY_PREVIEW_DRY_RUN`` (on by default):
 
-* off: ``preview_operation`` needs no approval and does not contact the
-  cluster: it shows the manifest text that was sent, after the check of the
-  parameter shape;
-* on: ``preview_operation`` needs no approval. It sends a dry run to the
-  cluster and shows for each document whether the apply creates it, changes
-  it or is refused. A document with no decision of the cluster is marked
-  ``not_checked``.
+* off: ``preview_operation`` asks nobody for approval and does not contact
+  the cluster: it shows the manifest text that was sent, after the check of
+  the parameter shape;
+* on: ``preview_operation`` asks nobody for approval and changes nothing on
+  the cluster. It sends a dry run to the cluster and shows for each document
+  whether the apply creates it, changes it or is refused. A document with no
+  decision of the cluster is marked ``not_checked``.
 
 The text says to send all manifests of one deploy in one ``k8s.apply`` call,
 as one manifest text with the documents split by ``---``. No text tells the
@@ -53,14 +53,15 @@ __all__ = ["APPLY_OP_ID", "apply_hint_on", "with_apply_hint", "with_switched_app
 APPLY_OP_ID = "k8s.apply"
 
 _PREVIEW_SENTENCE_OFF = (
-    "preview_operation needs no approval and does not contact the cluster: it shows the "
-    "manifest text that was sent, after the check of the parameter shape."
+    "preview_operation asks nobody for approval and does not contact the cluster: it "
+    "shows the manifest text that was sent, after the check of the parameter shape."
 )
 _PREVIEW_SENTENCE_ON = (
-    "preview_operation needs no approval. It sends a dry run to the cluster and shows for "
-    "each document whether the apply creates it, changes it or is refused. When the cluster "
-    "gives no decision for a document, the preview marks it not_checked, and that is not a "
-    "decision about the manifest."
+    "preview_operation asks nobody for approval and changes nothing on the cluster. It "
+    "sends a dry run to the cluster and shows for each document whether the apply "
+    "creates it, changes it or is refused. When the cluster gives no decision for a "
+    "document, the preview marks it not_checked, and that is not a decision about the "
+    "manifest."
 )
 _WHEN_TO_USE = (
     "Apply one or more manifests (replaces 'kubectl apply -f'). {preview} Send all manifests "
