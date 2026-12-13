@@ -194,15 +194,16 @@ Where the list is checked:
 | `raise_if_send_refused` (`auth/principal_block.py`) | A check that MEHO runs at fixed points while a call runs. A call that reaches it while its login is blocked ends with the block refusal; `dispatch()` returns it. |
 | `PrincipalBlockGate` (`agent/principal_block_gate.py`) | Every tool call and every model request of a hosted agent run and of its child runs (`invoke_agent`). It checks the `sub` and the agent name of the run's token. The tool does not run, the model gets no further request, and the run ends failed with the refusal text. The audit row of the refused tool call has status 403 (503 when the list cannot be read). |
 | `invoke_agent` (`agent/invoke.py`) | A child run that is refused because its person is blocked ends failed with the refusal text, and its heartbeat stops. The refusal goes on to the parent run: the parent stops with no retry and ends failed with the same text. |
-| `refuse_resume_if_asker_blocked` (`operations/approval_queue.py`) | An approved call does not run while the person who asked is blocked. The request is refused like a release change: the claim is taken, one audit row is written, and the refusal is the stored result. The in-process agent waiter calls it too. |
+| `refuse_resume_if_asker_blocked` (`operations/approval_queue.py`) | An approved call does not run while the login that asked is blocked: its `sub`, or for an agent its agent name, read from the request's own record of who asked (`asker_agent_name`). The request is refused like a release change: the claim is taken, one audit row is written, and the refusal is the stored result. The in-process agent waiter calls it too. A request with no readable record of who asked does not run after an approval (`requester_record_missing`). |
+| `_asker_block_refusal` (`operations/gateway_commands.py`) | The mint of a remote write checks the login that asked, by its `sub` and its agent name. A blocked login gets `asker_blocked`, and the approval stays unused. |
 
 MEHO checks the block again at fixed points while a call runs
 (`raise_if_send_refused`). A call that reaches such a point ends with the
 block refusal, and the answer says whether a part of it may have run. A
 request that is already on its way to a system runs to its end. The check
 reads the login that the dispatcher noted for the running call
-(`tracking_run` in `auth/principal_block_run.py`) and every login bound with
-`checking_logins_for_steps`. It reads a copy of the list that is at most 5
+(`tracking_run` in `auth/principal_block_run.py`, with the agent name of
+its token) and every login bound with `checking_logins_for_steps`. It reads a copy of the list that is at most 5
 seconds old, so it reads the database at most once in 5 seconds per process.
 
 The requests of the Vault and secret operations, the Vault login and the
@@ -275,9 +276,11 @@ the code `principal_blocked`. When the list cannot be read it has the status
 
 Each step checks its own operator and every login bound with
 `checking_logins_for_steps` (`auth/principal_block.py`): the operator of
-the multi-step operation, and on an approved run also the person who asked.
-So when an approver runs an approved multi-step operation and the person
-who asked is blocked between two steps, the next step is refused. This
+the multi-step operation, and on an approved run also the login who asked.
+Each login is checked by its `sub` and, for an agent, by its agent name.
+So when an approver runs an approved multi-step operation and the login
+who asked is blocked between two steps, by its id or by its agent name,
+the next step is refused. This
 holds for a step through `dispatch()`, a governed direct step, and a
 request sent straight to the target.
 

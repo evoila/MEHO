@@ -300,6 +300,7 @@ __all__ = [
     "approve_request",
     "approve_rule_refusal",
     "approver_role",
+    "asker_agent_name",
     "check_may_decide",
     "checks_as_the_asker",
     "claim_resume",
@@ -3836,14 +3837,35 @@ async def refuse_resume_if_release_changed(
     )
 
 
+def asker_agent_name(request: ApprovalRequest) -> str | None:
+    """The agent name (``agent:<name>``) of the one who asked for *request*, or ``None``.
+
+    Read from the request's own record of who asked
+    (:func:`~meho_backplane.operations.secondary_target_policy.request_asker`),
+    so a block of the agent's name stops the approved run and its steps.
+    ``None`` for a person, and when the request has no readable record: such
+    a request does not run after an approval (``requester_record_missing``).
+    A card that is not an object holds no record either; the checks of the
+    run refuse it.
+    """
+    from meho_backplane.auth.principal_block_agents import agent_name_of_token
+    from meho_backplane.operations.secondary_target_policy import request_asker
+
+    if not isinstance(request.proposed_effect, dict):
+        return None
+    asker = request_asker(request)
+    return None if asker is None else agent_name_of_token(asker)
+
+
 async def refuse_resume_if_asker_blocked(
     operator: Operator,
     request: ApprovalRequest,
 ) -> OperationResult | None:
     """Refuse an approved run when the login that asked is blocked.
 
-    Returns ``None`` when the asker (``request.principal_sub``) is not
-    blocked, so the caller runs the request. Otherwise the operation never
+    Returns ``None`` when the asker (``request.principal_sub``, and for an
+    agent its name from the request's record, :func:`asker_agent_name`) is
+    not blocked, so the caller runs the request. Otherwise the operation never
     runs and the vendor gets no call. The refusal is recorded like the
     release refusal (:func:`refuse_resume_if_release_changed`): the claim
     is taken, so the request never runs later, the stored run input is
@@ -3860,6 +3882,7 @@ async def refuse_resume_if_asker_blocked(
         request.tenant_id,
         # The multi-step operation sent a step before it waited.
         earlier_sent=(request.resume_parent or {}).get("request_sent") is True,
+        agent_name=asker_agent_name(request),
     )
     if refusal is None:
         return None
@@ -4624,7 +4647,9 @@ async def _dispatch_resume_with_bound_context(
             # The run reads targets with the view the request saved.
             asker_view(request),
             # Each step of the run also checks the person who asked.
-            checking_logins_for_steps(request.principal_sub, request.tenant_id),
+            checking_logins_for_steps(
+                request.principal_sub, request.tenant_id, asker_agent_name(request)
+            ),
             composite_resume_binding(
                 subop_op_id=request.op_id,
                 subop_params_hash=request.params_hash,
