@@ -860,8 +860,15 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
     values: a JSON or YAML file in a string, such as a ConfigMap entry or
     the last-applied note of kubectl (`redaction/secret_text.py`: the
     quoted-pair text step, then a YAML read that replaces each secret value
-    in place; a YAML file inside a JSON note is read too). Two more steps
+    in place; a YAML file inside a JSON note is read too). More steps
     (`redaction/secret_markup.py`) hide what the YAML read does not see:
+    every `key=value` or `key = value` line whose key starts the line and
+    is a secret name (`hide_secret_assignments`: a `.env`, INI or
+    `.properties` file, `export DB_PASSWORD=...`, a `- DB_PASSWORD=...`
+    list item; a `?password=` inside a URL or a log line does not start
+    the line and stays; a `key = value` value runs to the end of the line,
+    a `KEY=value` value ends at white space or a shell operator, as on a
+    command line, and a quoted value ends at its closing quote),
     a comment line such as `# dbPassword: ...` in a YAML text (with the
     comment lines below it whose text after the `#` is indented deeper:
     a commented-out block value or a value over more lines), every

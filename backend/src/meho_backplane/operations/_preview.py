@@ -96,6 +96,7 @@ from meho_backplane.broadcast.events import (
 from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
 from meho_backplane.operations.op_class_of import descriptor_op_class
 from meho_backplane.redaction import apply_connector_boundary_redaction, get_default_policy, redact
+from meho_backplane.redaction.secret_text import hide_secret_text_leaves
 from meho_backplane.settings import parse_bool_env
 
 if TYPE_CHECKING:
@@ -333,7 +334,7 @@ def _redact_echoed_params(
 ) -> dict[str, Any]:
     """Scrub a params dict for the generic params-echo default.
 
-    Two passes, both reusing the existing redaction discipline:
+    Three passes, each reusing the existing redaction discipline:
 
     1. **Key-name scrub** (:func:`_scrub_secret_param_keys`) -- masks
        values keyed by a secret-shaped name, using the same name check as
@@ -347,6 +348,11 @@ def _redact_echoed_params(
        JWTs / bearer tokens / kubeconfig blobs / labelled ``key=value``
        secrets embedded in a string leaf. Run *after* the key-name pass so
        a masked sentinel is what the engine sees, never the raw secret.
+    3. **Text step** of the default view
+       (:func:`~meho_backplane.redaction.secret_text.hide_secret_text_leaves`)
+       -- hides a secret-named field inside a text param (a config file, a
+       manifest, a ``key=value`` file) that the engine left. A value the
+       engine already masked stays as the engine wrote it.
 
     Returns a JSON-shaped dict (the engine normalises models / tuples).
     """
@@ -359,7 +365,7 @@ def _redact_echoed_params(
     )
     # The engine normalises a dict input to a dict (``.redacted`` is typed
     # ``Any``); narrow it so the echo envelope value stays well-typed.
-    redacted = redaction.redacted
+    redacted = hide_secret_text_leaves(redaction.redacted)
     return redacted if isinstance(redacted, dict) else {}
 
 

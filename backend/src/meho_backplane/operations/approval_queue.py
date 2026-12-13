@@ -253,6 +253,7 @@ from meho_backplane.policy.approve_rule import (
     roles_that_may_approve,
 )
 from meho_backplane.policy.fixed_rules import AGENT_NEVER_APPROVES
+from meho_backplane.redaction.secret_text import holds_secret_value_in_text
 from meho_backplane.targets.caller_view import asker_view
 from meho_backplane.version import running_release_id
 from meho_backplane.work_ref import work_ref_filter_values
@@ -3152,12 +3153,30 @@ def holds_secret_named_value(params: Any) -> bool:
     string (also an empty one), an object or a list under such a name
     counts. A number counts only when the last word of the name names the
     secret (``password``, not ``password_max_age_days``). ``true``,
-    ``false`` and ``null`` never count.
+    ``false`` and ``null`` never count. A text param counts when the text
+    step of the default view hides a value in it
+    (:func:`~meho_backplane.redaction.secret_text.holds_secret_value_in_text`):
+    a JSON or YAML text, a ``key=value`` file, a file in a manifest. What
+    cannot be told from a name counts as a value; only a list of references
+    under a secret name (maps with ``name`` and no ``value``) does not count.
     """
     if not isinstance(params, Mapping):
         return False
     _, found = scrub_secret_named_values(params, hide_numbers=True, numbers_need_secret_word=True)
-    return bool(found)
+    if found:
+        return True
+    return _text_leaf_holds_secret_value(params)
+
+
+def _text_leaf_holds_secret_value(node: Any) -> bool:
+    """True when a text of *node*, at any depth, holds a secret-named text or number."""
+    if isinstance(node, str):
+        return holds_secret_value_in_text(node)
+    if isinstance(node, Mapping):
+        return any(_text_leaf_holds_secret_value(value) for value in node.values())
+    if isinstance(node, list):
+        return any(_text_leaf_holds_secret_value(item) for item in node)
+    return False
 
 
 def params_with_secret_fields_hidden(
