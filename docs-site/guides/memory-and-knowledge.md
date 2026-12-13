@@ -401,7 +401,9 @@ instance:
   When it was not, `wiki.message` says why: no docs add-on, no capability,
   the collection is not ready, the knowledge index did not answer, or the
   search used filters, a time window or scope `shared`, which the wiki
-  cannot apply. The knowledge hits still come back.
+  cannot apply. One exception: a search whose only filters are `product`
+  and/or `version` still searches the wiki, when the wiki's collection
+  applies these filters. The knowledge hits still come back.
 - When MEHO holds an imported copy of a wiki page, the page is shown once,
   as the knowledge hit. This happens only when the copy has the same path
   and MEHO can read the whole wiki page and finds the same text. When the

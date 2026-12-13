@@ -95,6 +95,7 @@ from tests._secret_class_standins import (  # noqa: F401 -- standin_ops is a fix
     made_up_value,
     standin_ops,
 )
+from tests._switches_off import same_call_reuse_off  # noqa: F401 — pytest-discovered fixture
 
 # ---------------------------------------------------------------------------
 # Module-level handlers (closures are rejected by derive_handler_ref)
@@ -364,6 +365,7 @@ async def test_credential_write_terminal_state_discards_handoff(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_credential_handoff_rejects_ciphertext_bound_to_another_request(
     session: AsyncSession,
 ) -> None:
@@ -874,6 +876,7 @@ async def test_platform_admin_decision_row_names_the_role_source(session: AsyncS
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_approve_request_records_reason_in_decision_payload(
     session: AsyncSession,
 ) -> None:

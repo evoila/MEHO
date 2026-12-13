@@ -4,7 +4,7 @@
 """The agent hint of ``k8s.apply`` behind the switch ``K8S_APPLY_ONE_APPROVAL_HINT``.
 
 The switch is
-:attr:`~meho_backplane.settings.Settings.k8s_apply_one_approval_hint`, off by
+:attr:`~meho_backplane.settings.Settings.k8s_apply_one_approval_hint`, on by
 default. With it on, ``register_operations()`` stores ``k8s.apply`` with these
 texts:
 
@@ -17,7 +17,7 @@ texts:
   ``OPERATION_CONTRACT_GUIDANCE`` is on too (off by default).
 
 The first sentence of the ``when_to_use`` text about ``preview_operation``
-follows the switch ``K8S_APPLY_PREVIEW_DRY_RUN`` (off by default):
+follows the switch ``K8S_APPLY_PREVIEW_DRY_RUN`` (on by default):
 
 * off: ``preview_operation`` needs no approval and does not contact the
   cluster: it shows the manifest text that was sent, after the check of the
@@ -30,9 +30,7 @@ follows the switch ``K8S_APPLY_PREVIEW_DRY_RUN`` (off by default):
 The text says to send all manifests of one deploy in one ``k8s.apply`` call,
 as one manifest text with the documents split by ``---``. No text tells the
 agent to call ``k8s.apply`` with a dry run, or to read a dry-run answer,
-before the real call. A measurement turns on three switches:
-``K8S_APPLY_ONE_APPROVAL_HINT``, ``OPERATION_CONTRACT_GUIDANCE`` and
-``K8S_APPLY_PREVIEW_DRY_RUN``.
+before the real call.
 
 With the switch off, ``k8s.apply`` keeps the texts written in
 :mod:`~meho_backplane.connectors.kubernetes.ops_write_meta`. The switch changes
@@ -98,12 +96,12 @@ def apply_hint_on() -> bool:
     :attr:`~meho_backplane.settings.Settings.k8s_apply_one_approval_hint`, so
     operation registration does not need the rest of the settings.
     """
-    return parse_bool_env(os.environ.get("K8S_APPLY_ONE_APPROVAL_HINT"))
+    return parse_bool_env(os.environ.get("K8S_APPLY_ONE_APPROVAL_HINT", "true"))
 
 
 def _preview_dry_run_on() -> bool:
     """Return the state of ``K8S_APPLY_PREVIEW_DRY_RUN``, read like :func:`apply_hint_on`."""
-    return parse_bool_env(os.environ.get("K8S_APPLY_PREVIEW_DRY_RUN"))
+    return parse_bool_env(os.environ.get("K8S_APPLY_PREVIEW_DRY_RUN", "true"))
 
 
 def with_apply_hint(op: KubernetesOp) -> KubernetesOp:

@@ -3490,7 +3490,7 @@ for approval.
   `extras.approval_request_id` and `extras.approval_request_reused: true`.
   No new row, no new `approval.request` audit row, no second
   `approval.pending` event. The first row's audit record stands.
-  With the switch `APPROVAL_RETRY_OWN_AUDIT_ROW` on (off by default), the
+  With the switch `APPROVAL_RETRY_OWN_AUDIT_ROW` on (on by default), the
   retry writes one `approval.reuse` audit row of its own, in the same
   transaction (`_reuse_for_key_retry`, the same row the same-call path
   writes). It names the reused `approval_request_id`, the `params_hash`
@@ -3568,11 +3568,11 @@ for approval.
   to the way the call was asked (see "Asked the same way"). Two requesters,
   two logins with one `principal_sub` but other people behind them, two
   acting agents, two agent runs, or two runs with different `work_ref`
-  values, never share one request. With the switch `APPROVAL_SAME_CALL_REUSE` off (the default),
-  a call with no key makes a new request every time. With it on, see
+  values, never share one request. With the switch `APPROVAL_SAME_CALL_REUSE` off,
+  a call with no key makes a new request every time. With it on (the default), see
   "The same call without the same key" below.
 
-### The same call without the same key (`APPROVAL_SAME_CALL_REUSE`, off by default)
+### The same call without the same key (`APPROVAL_SAME_CALL_REUSE`, on by default)
 
 Two agent sessions can ask for the same change with no key, or with keys
 that differ. Without the switch, each call makes its own request and the
@@ -3659,9 +3659,9 @@ second `approval.request` row:
   first call. `parent_audit_id` is the first call's `approval.request` row.
 - The answer's `audit_id` is the id of this new row.
 
-With `APPROVAL_RETRY_OWN_AUDIT_ROW` off (the default), a retry with the same
+With `APPROVAL_RETRY_OWN_AUDIT_ROW` off, a retry with the same
 key writes no such row, and its `audit_id` is the first call's
-`approval.request` row. With `APPROVAL_RETRY_OWN_AUDIT_ROW` on, a retry with
+`approval.request` row. With `APPROVAL_RETRY_OWN_AUDIT_ROW` on (the default), a retry with
 the same key also writes this row, and its `audit_id` is this row.
 A key that is different from the key of the waiting request does
 not matter. MEHO keeps that other key in the table `approval_request_key`

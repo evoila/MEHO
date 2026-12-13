@@ -392,6 +392,8 @@ def _shown_preview_tool() -> dict[str, Any]:
 
 @pytest.mark.parametrize("short", [False, True], ids=["full-text", "short-text"])
 def test_switch_off_tool_text_is_unchanged(monkeypatch: pytest.MonkeyPatch, short: bool) -> None:
+    # Off: the dry run of ``k8s.apply`` (on by default) changes the same tool text.
+    _switch(monkeypatch, "K8S_APPLY_PREVIEW_DRY_RUN", False)
     _switch(monkeypatch, "MCP_SHORT_TOOL_TEXTS", short)
     _switch(monkeypatch, "PREVIEW_TYPED_WRITES", False)
     registered = mcp_registry._TOOLS["preview_operation"][0]
@@ -410,6 +412,8 @@ def test_switch_off_tool_text_is_unchanged(monkeypatch: pytest.MonkeyPatch, shor
 def test_switch_on_tool_text_says_the_new_rule(
     monkeypatch: pytest.MonkeyPatch, short: bool
 ) -> None:
+    # Off: the dry run of ``k8s.apply`` (on by default) changes the same tool text.
+    _switch(monkeypatch, "K8S_APPLY_PREVIEW_DRY_RUN", False)
     _switch(monkeypatch, "MCP_SHORT_TOOL_TEXTS", short)
     _switch(monkeypatch, "PREVIEW_TYPED_WRITES", True)
     registered = mcp_registry._TOOLS["preview_operation"][0]

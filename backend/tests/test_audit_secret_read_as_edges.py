@@ -110,7 +110,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("VAULT_OIDC_ROLE", "meho-mcp")
     monkeypatch.setenv("VAULT_OIDC_MOUNT_PATH", "jwt")
     monkeypatch.setenv("VAULT_KV_TENANT_SCOPE_PREFIX", "")
-    monkeypatch.delenv("AUDIT_SECRET_READ_AS", raising=False)
+    monkeypatch.setenv("AUDIT_SECRET_READ_AS", "false")
     get_settings.cache_clear()
     reset_dispatcher_caches()
     clear_registry()

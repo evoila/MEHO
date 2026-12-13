@@ -3,7 +3,7 @@
 
 """The tool text of ``search_knowledge`` about the order of the hits.
 
-It follows the ``KB_WIKI_INTERLEAVE`` switch (off by default). While it is
+It follows the ``KB_WIKI_INTERLEAVE`` switch (on by default). While it is
 off, nothing here changes the tool text or the answer. When it is on, the
 hits come in turns (store hit, knowledge repo hit, ...), so the text no
 longer says "best first" for the whole list. It says each list is best

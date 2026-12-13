@@ -2251,7 +2251,7 @@ caller's own approval request. With it off, the tool is the registered
 one and a call that sends the input is refused with `-32602`. See
 "Reading the state of your own approval request" below.
 
-A fifth switch changes an answer: `APPROVAL_SAME_CALL_REUSE` (off by
+A fifth switch changes an answer: `APPROVAL_SAME_CALL_REUSE` (on by
 default). With it on, a call that must wait for approval gets the request
 that already waits, when the same login in the same tenant sent the same
 call. The answer has that request's `approval_request_id` and
@@ -2260,10 +2260,10 @@ acting agent must be the same too, and the check of a step of a
 multi-step operation never uses the reuse. A retry key that was linked to a
 request while the switch was on keeps finding that request after it is
 turned off. No tool and no input changes. See
-[approvals.md](approvals.md#the-same-call-without-the-same-key-approval_same_call_reuse-off-by-default).
+[approvals.md](approvals.md#the-same-call-without-the-same-key-approval_same_call_reuse-on-by-default).
 
 A sixth switch changes the `audit_id` of an answer: `APPROVAL_RETRY_OWN_AUDIT_ROW`
-(off by default). With it on, a retry with the same `idempotency_key` that
+(on by default). With it on, a retry with the same `idempotency_key` that
 gets the waiting request writes its own audit row, and the answer's
 `audit_id` is that row, not the first call's. No tool and no input changes.
 See [approvals.md](approvals.md#1-send-an-idempotency_key-so-a-retry-gets-the-same-request).

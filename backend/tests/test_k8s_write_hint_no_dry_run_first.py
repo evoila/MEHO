@@ -86,8 +86,8 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("K8S_APPLY_ONE_APPROVAL_HINT", raising=False)
-    monkeypatch.delenv("K8S_APPLY_PREVIEW_DRY_RUN", raising=False)
+    monkeypatch.setenv("K8S_APPLY_ONE_APPROVAL_HINT", "false")
+    monkeypatch.setenv("K8S_APPLY_PREVIEW_DRY_RUN", "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -218,18 +218,33 @@ async def test_the_preview_sentence_follows_the_preview_dry_run_switch(
         assert _NOT_CHECKED not in when_to_use
 
 
-@pytest.mark.parametrize("value", [None, "", "false", "0"])
+@pytest.mark.parametrize("value", ["", "false", "0"])
 @pytest.mark.asyncio
 async def test_with_the_switch_off_the_start_stores_the_written_texts(
-    monkeypatch: pytest.MonkeyPatch, value: str | None
+    monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    if value is not None:
-        monkeypatch.setenv("K8S_APPLY_ONE_APPROVAL_HINT", value)
+    monkeypatch.setenv("K8S_APPLY_ONE_APPROVAL_HINT", value)
     stored = await _stored_ops(monkeypatch)
     for op in KUBERNETES_OPS:
         assert stored[op.op_id]["summary"] == op.summary
         assert stored[op.op_id]["llm_instructions"] == op.llm_instructions
-    assert Settings.model_fields["k8s_apply_one_approval_hint"].default is False
+
+
+@pytest.mark.asyncio
+async def test_with_nothing_set_the_start_stores_the_switch_on_texts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both switches are on by default: the summary, and the preview sentence of the dry run."""
+    monkeypatch.delenv("K8S_APPLY_ONE_APPROVAL_HINT")
+    monkeypatch.delenv("K8S_APPLY_PREVIEW_DRY_RUN")
+    get_settings.cache_clear()
+    stored = (await _stored_ops(monkeypatch))["k8s.apply"]
+    written = next(op for op in KUBERNETES_OPS if op.op_id == "k8s.apply")
+    assert stored["summary"] == with_apply_hint(written).summary
+    assert stored["summary"] != written.summary
+    assert f"{_PREVIEW_ON} {_NOT_CHECKED}" in stored["llm_instructions"]["when_to_use"]
+    assert Settings.model_fields["k8s_apply_one_approval_hint"].default is True
+    assert Settings.model_fields["k8s_apply_preview_dry_run"].default is True
 
 
 def test_the_switch_changes_only_the_texts() -> None:

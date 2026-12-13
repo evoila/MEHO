@@ -177,6 +177,8 @@ def test_include_raw_follows_the_typed_first_switch(
 ) -> None:
     monkeypatch.setenv("AGENT_OPERATION_TOOLS_FROM_MCP", "true" if from_mcp else "false")
     monkeypatch.setenv("SEARCH_TYPED_FIRST", "true" if typed_first else "false")
+    # Off, so that only the two switches of this test can change the catalog.
+    monkeypatch.setenv("K8S_APPLY_PREVIEW_DRY_RUN", "false")
     get_settings.cache_clear()
     tools = {t.name: t for t in toolset_mod.resolve_agent_tools({}, _operator())}
     for name in ("list_operation_groups", "search_operations"):

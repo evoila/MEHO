@@ -75,6 +75,10 @@ from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME
 from meho_backplane.ui.auth.session_store import create_session, reset_fernet_cache_for_testing
 from meho_backplane.ui.templating import reset_templating_for_testing
+from tests._switches_off import (
+    retry_own_row_off,  # noqa: F401 — pytest-discovered fixture
+    same_call_reuse_off,  # noqa: F401 — pytest-discovered fixture
+)
 from tests.test_destructive_preview_binding import (
     _CONNECTOR_ID,
     _OP_ID,
@@ -259,8 +263,9 @@ async def test_call_with_a_key_held_by_another_call_is_refused(embedding: list[f
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_without_a_key_each_submit_parks_again() -> None:
-    """No key keeps the old behaviour: same params, two requests."""
+    """With ``APPROVAL_SAME_CALL_REUSE`` off and no key: same params, two requests."""
     a = await _park_direct(key=None)
     b = await _park_direct(key=None)
     assert a.id != b.id
@@ -467,12 +472,15 @@ async def test_pending_request_within_its_deadline_is_still_reused() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_racing_insert_returns_the_winner(monkeypatch: pytest.MonkeyPatch) -> None:
     """The losing insert of a race returns the row the winner committed.
 
     The first lookup is forced to miss, as if the other request committed
     between this request's lookup and its insert. The partial unique index
     then refuses the insert, and the winner's row comes back.
+    ``APPROVAL_SAME_CALL_REUSE`` is off here: with it on, the same-call
+    lookup finds the winner before the insert, so the insert never races.
     """
     winner = await _park_direct()
 
@@ -1128,6 +1136,7 @@ async def test_the_same_login_as_the_same_kind_gets_the_waiting_request(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_same_call_without_a_key_parks_again_with_the_switch_off() -> None:
     a = await _park_same_call()
     b = await _park_same_call()
@@ -1690,6 +1699,7 @@ async def test_a_retry_with_the_same_key_writes_its_own_audit_row(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("retry_own_row_off")
 async def test_a_retry_with_the_same_key_writes_no_row_with_the_switch_off(
     embedding: list[float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1852,7 +1862,7 @@ async def test_the_retry_row_says_the_state_of_an_approved_request(
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("retry_own_row_on")
+@pytest.mark.usefixtures("retry_own_row_on", "same_call_reuse_off")
 async def test_a_retry_that_loses_the_insert_race_writes_one_reuse_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1883,6 +1893,7 @@ async def test_a_retry_that_loses_the_insert_race_writes_one_reuse_row(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off", "retry_own_row_off")
 async def test_with_both_reuse_switches_off_a_retry_writes_no_row_and_keeps_the_first_receipt(
     embedding: list[float],
 ) -> None:

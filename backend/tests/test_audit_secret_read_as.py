@@ -93,7 +93,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", _MARKER_HOST)
     monkeypatch.setenv("VAULT_KV_TENANT_SCOPE_PREFIX", "")
-    monkeypatch.delenv("AUDIT_SECRET_READ_AS", raising=False)
+    monkeypatch.setenv("AUDIT_SECRET_READ_AS", "false")
     get_settings.cache_clear()
     reset_dispatcher_caches()
     clear_registry()

@@ -11,7 +11,7 @@ they do not break MEHO. ``python -m meho_backplane.retrieval.reembed``
 embeds every stored vector again and then calls :func:`write_embedding_state`.
 
 On a mismatch, and only when the switch ``EMBEDDING_MODEL_HEALTH_CHECK`` is
-on (off by default), the start also adds the readiness check
+on (on by default), the start also adds the readiness check
 ``embedding_model`` (:func:`embedding_model_probe`), which names both models
 and never fails the readiness. Otherwise no check is added, so the health
 answer (``/ready`` and the ``meho_status`` tool) stays as it was.

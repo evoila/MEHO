@@ -55,6 +55,7 @@ from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import get_settings
 from meho_backplane.untrusted_text import BLOCK_END, BLOCK_START
 from tests._kb_embedding_stub import StubPassageTokenizer, fake_embedding_service
+from tests._switches_off import kb_plain_sentences_off  # noqa: F401 — pytest-discovered fixture
 
 _WINDOW = 40
 
@@ -480,6 +481,7 @@ def _fake_retrieve(tenant: uuid.UUID, captured: dict[str, Any]) -> Any:
     return fake
 
 
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_search_returns_middle_and_end_evidence_not_the_full_body(
     fake_embed: AsyncMock,
 ) -> None:
@@ -514,6 +516,7 @@ async def test_search_returns_middle_and_end_evidence_not_the_full_body(
     assert zebra.locator.heading_path == ["Runbook", "Restart"]
 
 
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_search_groups_entries_and_keeps_legacy_heads(fake_embed: AsyncMock) -> None:
     service = KbService()
     tenant = uuid.uuid4()
@@ -557,6 +560,7 @@ def test_bounded_search_response_drops_lowest_ranked_hits() -> None:
     assert measure_delivered_wire_bytes(bounded, structured=False) <= limit
 
 
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_search_knowledge_wraps_text_as_untrusted(fake_embed: AsyncMock) -> None:
     from meho_backplane.auth.operator import Operator, TenantRole
     from meho_backplane.mcp.tools.knowledge import _search_knowledge_handler
@@ -593,6 +597,7 @@ def _text_outside_envelopes(value: Any) -> list[str]:
     return outside
 
 
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_search_knowledge_keeps_heading_text_inside_the_envelope(
     fake_embed: AsyncMock,
 ) -> None:

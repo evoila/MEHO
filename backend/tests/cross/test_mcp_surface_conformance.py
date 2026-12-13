@@ -906,6 +906,9 @@ async def test_a_switch_on_lists_its_tools_as_registered(
     switch is checked on its own. With the short texts on, the expected
     tool is the registered one with its short text.
     """
+    # The registered ``preview_operation`` text is the one without the
+    # ``k8s.apply`` dry run, so that switch (on by default) is off here.
+    monkeypatch.setenv("K8S_APPLY_PREVIEW_DRY_RUN", "false")
     _set_switches(
         monkeypatch, similar=switch == "KB_SIMILAR_CHECK", recall=switch == "TEAM_KNOWLEDGE_RECALL"
     )

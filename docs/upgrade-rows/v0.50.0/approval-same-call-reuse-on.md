@@ -1,0 +1,5 @@
+## Note
+The switch `APPROVAL_SAME_CALL_REUSE` is on by default from release 0.50. After the upgrade, a call that must wait for approval gets the request that already waits, when the same login in the same tenant sent the same call before (same operation, connector, target, params and work reference). So a second call with the same content gets the waiting request of the first call: an agent can get back a request id that it did not make. The answer has that request's `approval_request_id` and `approval_request_reused: true`, and the call writes its own `approval.reuse` audit row. The approver sees the change once, not twice. A call inside an agent run and a step of a multi-step operation always get their own request.
+
+## Action
+An agent or a script that counts on a new request for every call must accept `approval_request_reused: true` and the id of the earlier request. To turn it off, set the switch with Helm: `extraEnv: [{name: APPROVAL_SAME_CALL_REUSE, value: "false"}]`. A retry key that was linked to a request while the switch was on keeps finding that request.

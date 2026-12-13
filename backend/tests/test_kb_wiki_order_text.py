@@ -3,8 +3,8 @@
 
 """The order text of ``search_knowledge`` (``KB_WIKI_INTERLEAVE``).
 
-Off (the default): the tool text and the cut text are the same as before.
-On: the text says the hits come in turns, and the cut text says the hits at
+Off: the tool text and the cut text are the same as before.
+On (the default): the text says the hits come in turns, and the cut text says the hits at
 the end of the list were left out.
 """
 
@@ -51,6 +51,8 @@ _OLD_CUT = (
 def _switch(monkeypatch: pytest.MonkeyPatch, *, interleave: bool, short: bool) -> None:
     monkeypatch.setenv("KB_WIKI_INTERLEAVE", "true" if interleave else "false")
     monkeypatch.setenv("MCP_SHORT_TOOL_TEXTS", "true" if short else "false")
+    # The saved entries were made with the key-word hint off; it changes the ``query`` text.
+    monkeypatch.setenv("KB_SEARCH_WORD_HINT", "false")
     get_settings.cache_clear()
 
 

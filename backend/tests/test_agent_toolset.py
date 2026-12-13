@@ -112,6 +112,7 @@ from meho_backplane.settings import get_settings
 from meho_backplane.untrusted_text import BLOCK_START as UNTRUSTED_BLOCK_START
 from tests._kb_embedding_stub import fake_embedding_service
 from tests._request_usage_helpers import read_usage_events
+from tests._switches_off import kb_plain_sentences_off  # noqa: F401 — pytest-discovered fixture
 
 _TENANT_A = UUID("11111111-1111-1111-1111-111111111111")
 
@@ -775,6 +776,7 @@ async def test_retrieval_tools_reject_a_smuggled_tenant_argument() -> None:
         await _tool("query_topology").function(ctx, kind="edges", tenant_id=str(_TENANT_B))
 
 
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_search_knowledge_runs_under_the_run_tenant() -> None:
     """The real MCP handler searches the tenant of the call's operator."""
     captured: dict[str, Any] = {}

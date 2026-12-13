@@ -136,6 +136,9 @@ async def test_switch_off_a_session_that_asked_sees_the_short_texts(
 
     No other tool changes, apart from losing its output schema (#4714).
     """
+    # These three are on by default and change words of a short text, so they are off here.
+    for name in ("K8S_APPLY_PREVIEW_DRY_RUN", "KB_SEARCH_WORD_HINT", "KB_WIKI_INTERLEAVE"):
+        monkeypatch.setenv(name, "false")
     _set_switch(monkeypatch, on=False)
     full = await _listed(_operator())
     short = await _listed(_operator(short=True))
