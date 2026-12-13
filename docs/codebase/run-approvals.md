@@ -92,40 +92,50 @@ The status of that row stays `expired`.
 
 ## Control flow at call time
 
-Since release 0.50 the policy gate decides with `decide_call`: it asks
-for a standing grant, then a run approval, only for a waiting call of a
-service login below `destructive`, and reads no fixed rule. Three kinds
-of call get no cover: a write in MEHO's own login realm
-(`grant_cover_refusal`), a call that always waits by a rule for the call
-itself ("wait when set", a credential call by its input or its
-connector's mark), and an operation marked "a person approves each call".
-The rules below (`never_covered_reason`, the root shell mark) hold only
-for an open row: an operation that leaves out one of the nine facts. The
-text below describes the gate before release 0.50.
+The policy gate decides with `decide_call` (`operations/decide_call.py`).
+It asks for a standing grant, then a run approval, only for a waiting call
+of a service login below `destructive` (`_caller_answer`, `_coverable`,
+`_cover`). Three kinds of call wait for a person on every call, and no
+run approval covers them:
 
-The policy gate (`_validate.py::_service_grant_verdict`) runs for a
-service principal whose call would wait for approval. First it asks
-`policy/fixed_rules.py::fixed_rule_for` which fixed rule holds for the
-call ([policy-evaluator.md](policy-evaluator.md)). When it names a rule (a credential call, a change of rights or of the
-policy, a destructive operation, a delete, a caller-address field), the
-gate looks up no standing grant and no run approval. It logs
-`policy_gate_fixed_rule_no_grant` with the rule id, and the call waits.
-The wait reason the caller reads stays the same. In the other cases, it
-looks for a standing grant
-([service-principal-grants.md](service-principal-grants.md)). When none
-covers the call, it calls `consult_and_record_run_approval`:
+- a Keycloak write in MEHO's own login realm: the operation's check of the
+  call's input says no (`grant_cover_refusal` in
+  `operations/grant_cover_check.py`, registered in
+  `connectors/keycloak/ops_write_login_realm_rule.py`), so `_cover` looks
+  up no grant and no run approval;
+- a call with a rule for the call itself: a parameter marked "wait when
+  set", or a call that handles a credential by its input or by its
+  connector's mark. `call_level` in `operations/call_level.py` makes such
+  a call always wait, so its answer (`model:always_waits`) is not one that
+  `_coverable` lets a cover clear;
+- an operation that its connector marked "a person approves each call"
+  (`declare_per_call_approval`): `call_level` makes every call of it
+  always wait in the same way, and `_never_covered` in
+  `operations/run_approval_gate.py` refuses it too.
+
+For an operation that leaves out one of the nine facts, `_cover` looks up
+nothing when a fixed rule holds for it (`policy/fixed_rules.fixed_rule_for`,
+[policy-evaluator.md](policy-evaluator.md)). Otherwise `_cover` calls
+`_grant_or_run_approval` in `operations/_validate.py`.
+When no standing grant
+([service-principal-grants.md](service-principal-grants.md)) covers the
+call, it calls `consult_and_record_run_approval`:
 
 - It reads the run reference from `work_ref_var` (bound from
   `Meho-Work-Ref`). No run reference: no cover.
-- It never covers an operation that `service_grants.never_covered_reason`
-  names: one that reads, writes or makes a credential (see below), one a connector marks
-  for per-call approval, one that connects to an address the caller
-  gives, one marked to wait on every call (`policy_always_wait`), or one
-  with a delete sign (the `destructive` level, the HTTP verb `DELETE`, the
-  `destructive` tag, or a name of the built-in delete list). The standing grant
-  check uses the same
-  function. On top of it, a run approval never covers an operation that
-  runs a command as root on the host. Those wait for a person on each call.
+- An operation that declares all nine facts is covered by its level: of
+  the marks of the operation, only "a person approves each call" refuses
+  it (`_never_covered` in `operations/run_approval_gate.py`). An operation
+  that leaves out one of the nine facts is never covered when
+  `service_grants.never_covered_reason` names it: one that reads, writes
+  or makes a credential (see below), one a connector marks for per-call
+  approval, one that connects to an address the caller gives, one marked
+  to wait on every call (`policy_always_wait`), or one with a delete sign
+  (the `destructive` level, the HTTP verb `DELETE`, the `destructive` tag,
+  or a name of the built-in delete list). The standing grant check uses
+  the same function. On top of it, a run approval never covers such an
+  operation when it runs a command as root on the host. Those wait for a
+  person on each call.
 - It looks for a live row: same tenant, same token subject (`sub`), same
   run reference, approved, not revoked, not ended, before `expires_at`.
   The key is the `sub`, never a client name.

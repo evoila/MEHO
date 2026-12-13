@@ -89,6 +89,9 @@ REMOVED_VARIABLES: Final[Mapping[str, str]] = {
     "APPROVAL_SIGN_IN_LEVEL": (
         "an approval needs only a normal session; MEHO asks for no sign-in level"
     ),
+    "AGENT_GRANT_REQUIRED": (
+        "an agent needs a matching grant on every install; nothing replaces this variable"
+    ),
 }
 
 #: The names that stop the start when set to a true value, with what
