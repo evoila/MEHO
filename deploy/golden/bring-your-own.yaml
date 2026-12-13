@@ -422,7 +422,7 @@ spec:
         # means any change to what the pod consumes — config.*, memory.*,
         # topology.*, or the derived MCP/backplane values — forces a rollout,
         # while an unchanged render leaves the checksum stable (no churn).
-        checksum/config: 313450ef3d73c3383536f0c32d942e1db718f8766bd06738167fa8aae8d00b22
+        checksum/config: ad824ae050262083ff8a8c42587db306f927a7e2e818c636882709dd1df65e5c
         # Roll the pod when the chart-made metrics token changes, so the
         # token the pod checks is the one the Secret holds. On a cluster
         # `lookup` keeps the value and the checksum stays stable.
@@ -815,12 +815,10 @@ data:
   # backend and falls back to 1800 s with a warning. See
   # `deploy/charts/meho/values.yaml` (`config.ingestJobTimeoutSeconds`)
   # and `docs/codebase/spec-ingestion.md`.
-  # The approval window (#5515): how old a sign-in may be to approve on
-  # the command line or REST. Then the limit for an action that needs a
-  # fresh sign-in each time: turning approval off (#4711) and approving a
-  # destructive operation. Then which `acr` values count as a one-time
-  # code step for an approve. The web interface is not affected.
-  FRESH_SIGN_IN_MAX_AGE_SECONDS: "900"
+  # The limit for an action that needs a fresh sign-in each time (#5515):
+  # turning approval off (#4711), removing a block on your own login, and
+  # approving your own change of rights. Further down: which `acr` values
+  # an approval row records as a one-time code step.
   PER_ACTION_SIGN_IN_MAX_AGE_SECONDS: "300"
   # Per-person request limits on the operation path, and the per-tenant
   # cap on new MCP sessions. On by default; "0" turns a limit off. See
@@ -829,7 +827,6 @@ data:
   DISPATCH_MAX_CONCURRENT_OPS: "16"
   MCP_SESSION_START_LIMIT_PER_MINUTE: "60"
   APPROVAL_ONE_TIME_CODE_ACR_VALUES: ""
-  APPROVAL_SIGN_IN_LEVEL: "auto"
   # Switches for what the agent sees, off by default until model tests
   # show they help: team knowledge before an operation and in the start
   # text, the similar-entry check on a new knowledge entry, and short

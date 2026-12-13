@@ -172,9 +172,7 @@ async def _render_card(
     if not touch_applies(approval):
         return await _routes._render_detail_modal(request, session, request_id)
     right = approve_right(operator, approval, policy=await load_approve_policy(operator.tenant_id))
-    needs_sign_in, _sign_in_url = await approve_sign_in_state(
-        operator, session.session_id, _routes._APPROVALS_PATH
-    )
+    needs_sign_in, _sign_in_url = approve_sign_in_state(operator, approval, _routes._APPROVALS_PATH)
     if not right.may_approve or needs_sign_in:
         return await _routes._render_detail_modal(request, session, request_id)
     challenge = await _make_challenge(operator, request_id)

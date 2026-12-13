@@ -72,6 +72,7 @@ from meho_backplane.policy.store import ClassificationEdit
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.templating import get_templates
 
+from ._fresh_sign_in_proof import fresh_proof
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
 from ._oidc_jwt_helpers import make_rsa_keypair as _make_rsa_keypair
@@ -401,8 +402,11 @@ async def _dispatch(operator: Operator) -> Any:
 
 
 async def _approve(request_id: uuid.UUID, approver: Operator) -> Any:
+    """Approve as *approver*, signed in just now (their own change needs a fresh sign-in)."""
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=approver)
+        request = await approve_request(
+            session, request_id, operator=approver, approval_auth=fresh_proof()
+        )
         await session.commit()
     return await resume_dispatch_after_approval(operator=approver, request=request)
 

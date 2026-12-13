@@ -384,7 +384,7 @@ async def test_rest_an_operator_cannot_approve_another_persons_destructive_chang
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["approve", "decide"])
-async def test_rest_an_admin_approves_their_own_destructive_change_after_a_fresh_sign_in(
+async def test_rest_an_admin_approves_their_own_destructive_change_with_an_approval_sign_in(
     route: str,
     _client: tuple[httpx.AsyncClient, Any],  # noqa: F811
     _fake_resume: list[uuid.UUID],  # noqa: F811
@@ -401,7 +401,7 @@ async def test_rest_an_admin_approves_their_own_destructive_change_after_a_fresh
     payload = await _decision_payload(request_id)
     assert payload["self_approved"] is True
     assert payload["approval_rule"] == "approve:admin_all"
-    assert payload["approval_auth"]["method"] == "fresh_sign_in"
+    assert payload["approval_auth"]["method"] == "approval_sign_in"
 
 
 @pytest.mark.asyncio
@@ -411,7 +411,7 @@ async def test_rest_an_admin_with_a_plain_token_cannot_approve_their_own_change(
     _client: tuple[httpx.AsyncClient, Any],  # noqa: F811
     _fake_resume: list[uuid.UUID],  # noqa: F811
 ) -> None:
-    """A plain API token never approves, also for an admin (the fresh sign-in rules)."""
+    """A plain API token never approves, also for an admin: it is no approval sign-in."""
     ac, key = _client
     request_id = await _park("destructive", requester="op-admin")
     plain = mint_token(
@@ -424,6 +424,6 @@ async def test_rest_an_admin_with_a_plain_token_cannot_approve_their_own_change(
     response = await _post(ac, route, request_id, plain)
 
     assert response.status_code == 401, response.text
-    assert response.json()["detail"].startswith("fresh_sign_in_required:")
+    assert response.json()["detail"].startswith("approval_sign_in_required:")
     assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
     assert _fake_resume == []

@@ -153,7 +153,7 @@ async def test_the_audit_row_of_a_refused_console_click_holds_a_code(
     """Only a known code and a colon give the code; every other text gets the fixed code."""
     request = await _install_request(embedding)
 
-    async def _refuse(*_args: Any, **_kwargs: Any) -> Any:
+    def _refuse(*_args: Any, **_kwargs: Any) -> Any:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
     monkeypatch.setattr(approval_routes, "web_approval_auth", _refuse)

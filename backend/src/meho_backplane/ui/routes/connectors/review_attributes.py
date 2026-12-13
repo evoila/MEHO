@@ -41,11 +41,7 @@ from meho_backplane.operations.attribute_rules import OperationFacts
 from meho_backplane.operations.ingest.attribute_suggestion import suggestion_for
 from meho_backplane.operations.ingest.connector_copies import CopyName
 from meho_backplane.operations.ingest.payload import ConnectorReviewPayload
-from meho_backplane.ui.routes.approvals.sign_in import (
-    console_run_auth,
-    sign_in_url,
-    web_sign_in_level,
-)
+from meho_backplane.ui.routes.approvals.sign_in import console_run_auth, fresh_sign_in_url
 from meho_backplane.ui.routes.connectors.review_copy import (
     names_several_copies,
     render_pick_copy,
@@ -191,7 +187,7 @@ async def submit_confirm(
                 "Confirming the attributes of a group needs a recent sign-in. "
                 "Sign in again, then confirm the group. Nothing was stored."
             ),
-            link=sign_in_url(_RETURN_TO, await web_sign_in_level()),
+            link=fresh_sign_in_url(_RETURN_TO),
         )
     try:
         await confirm_group_attributes(

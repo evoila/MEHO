@@ -86,7 +86,7 @@ To make an operation wait for a person without that raise, name it under
 ## Rules for every kind of caller
 
 - A person approves in the web console, or on the command line after a
-  fresh sign-in in the browser. See
+  sign-in in the browser. See
   [Approve on the command line](approvals-and-break-glass.md#approve-on-the-command-line).
 - The person needs the role Operator or higher. A person with the role
   `read_only` cannot approve, also with the approver flag.

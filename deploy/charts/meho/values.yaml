@@ -508,7 +508,7 @@ config:
   # claim — see `deploy/values-examples/README.md` § meho-cli public
   # client for the realm-side recipe.
   keycloakCliClientId: ""
-  # -- Public OAuth client_id of the fresh browser sign-in of `meho
+  # -- Public OAuth client_id of the browser sign-in of `meho
   # approvals approve` (#5515). Rendered into `KEYCLOAK_CLI_APPROVE_CLIENT_ID`
   # and surfaced to the CLI via `GET /api/v1/auth-config` as
   # `cli_approve_client_id`. Only a token made for this client can approve
@@ -677,9 +677,10 @@ config:
   # -- Test mode for a whole test install (`YOLO_MODE`). Off by default.
   # With `enabled: true`, the one robot login named by `robotSub` (the
   # `sub` of a person-like Keycloak user that a robot uses in the web
-  # console) approves waiting requests in the console without the
-  # approval sign-in, and a delegated decision (an `Instructed-by:` block
-  # in the reason) is allowed. Every other login keeps every sign-in rule.
+  # console) approves every waiting request in the console with its
+  # session, and no fresh sign-in is asked from it. A delegated decision
+  # (an `Instructed-by:` block in the reason) is allowed. Every other
+  # login keeps every sign-in rule.
   # The console shows a red banner, and the CLI and MCP show a warning.
   # Rendered into `YOLO_MODE` and `YOLO_MODE_ROBOT_SUB` only when enabled.
   # `robotSub` is required then. Never turn it on for an install that
@@ -687,22 +688,12 @@ config:
   yoloMode:
     enabled: false
     robotSub: ""
-  # -- The approval window, in seconds (#5515): how old a sign-in may be
-  # to approve on the command line or REST (#3979). One fresh sign-in may
-  # approve several waiting changes inside the window. The window counts
-  # from the sign-in; renewing the token does not make it longer. From 30
-  # to 3600. Rendered into `FRESH_SIGN_IN_MAX_AGE_SECONDS`. An older
-  # sign-in gets 401 and `meho approvals approve` opens a new browser
-  # sign-in. A destructive operation does not use the window (see
-  # `perActionSignInMaxAgeSeconds`). The web interface is not affected:
-  # the click is the proof.
-  freshSignInMaxAgeSeconds: "900"
   # -- How old a sign-in may be, in seconds, for an action that needs a
   # fresh sign-in each time (#5515): turning approval off or lowering a
-  # risk level for an operation (#4711), and approving a destructive
-  # operation. A destructive approval also needs a sign-in that approved
-  # nothing else. From 30 to 3600. Rendered into
-  # `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`.
+  # risk level for an operation (#4711), removing a block on your own
+  # login, and approving your own change of rights. An approval of any
+  # other request needs only a normal session. From 30 to 3600. Rendered
+  # into `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`.
   perActionSignInMaxAgeSeconds: "300"
   # -- Per-person request limits on the operation path. Every chart
   # install has the Valkey store the limits count in (`broadcast.enabled`
@@ -720,18 +711,9 @@ config:
   # -- Comma-separated `acr` values that mean the person entered a one-time
   # code from their authenticator app (#3979). Rendered into
   # `APPROVAL_ONE_TIME_CODE_ACR_VALUES`. Empty (the default) turns the
-  # one-time code step off. The sign-in must still be recent.
+  # one-time code step off. The value only changes what the approval row
+  # records.
   approvalOneTimeCodeAcrValues: ""
-  # -- Does an approve on the command line or REST need the approval level
-  # (`acr` `meho-approve`) that only the approval sign-in flow gives
-  # (#6281)? Rendered into `APPROVAL_SIGN_IN_LEVEL`. `"auto"` (the
-  # default): refuses a sign-in without the level while MEHO's check of
-  # the approval sign-in (`approvals.sign_in` in `/api/v1/health`) is
-  # `ok` or could not read the realm; only logs it while the check shows
-  # the realm does not give the level. `"off"`: no level check. `"observe"`:
-  # approves as before and logs `approval_sign_in_level_missing`.
-  # `"required"`: always refuses a sign-in without the level.
-  approvalSignInLevel: "auto"
   # -- Switches for what the agent sees. Each is off (`"false"`) by default
   # and stays off until model tests show it helps.
   # `teamKnowledgeRecall` is rendered into `TEAM_KNOWLEDGE_RECALL`. When

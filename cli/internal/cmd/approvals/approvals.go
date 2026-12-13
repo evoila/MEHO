@@ -227,9 +227,9 @@ func renderHTTPStatus(
 	bodyStr := trimmedBody(body)
 	switch statusCode {
 	case http.StatusUnauthorized:
-		if strings.Contains(bodyStr, "fresh_sign_in_") {
-			// The approval still found no fresh sign-in (#3979). Show
-			// the server's text: it names the web interface.
+		if strings.Contains(bodyStr, "approval_sign_in_required") || strings.Contains(bodyStr, "fresh_sign_in_") {
+			// MEHO still refused the sign-in of the approval. Show the
+			// server's text: it says what to do.
 			return output.RenderError(cmd.ErrOrStderr(), output.AuthExpired(bodyStr), jsonOut)
 		}
 		return output.RenderError(cmd.ErrOrStderr(),

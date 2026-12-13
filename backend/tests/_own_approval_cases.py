@@ -30,6 +30,7 @@ from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import get_settings
 
 from ._agent_grants import give_read_everything
+from ._fresh_sign_in_proof import fresh_proof
 from ._oidc_jwt_helpers import DEFAULT_TENANT_ID, mint_token
 
 TENANT = uuid.UUID(DEFAULT_TENANT_ID)
@@ -253,7 +254,12 @@ async def approve(
     async with get_sessionmaker()() as session:
         try:
             await approve_request(
-                session, request_id, operator=caller.operator(web=web), params=params or {}
+                session,
+                request_id,
+                operator=caller.operator(web=web),
+                params=params or {},
+                # The cases are about who may approve, not about the age of a sign-in.
+                approval_auth=fresh_proof("web" if web else "rest"),
             )
         except ApprovalError as exc:
             return Approve(False, exc)

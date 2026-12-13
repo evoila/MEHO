@@ -440,13 +440,12 @@ _SIGN_IN_URL = (
 
 
 def test_mixed_group_goes_on_waits_at_risky_steps_and_stops_at_the_failure() -> None:
-    """Caution steps go on, risky steps wait, a destructive step needs its own sign-in.
+    """Caution steps go on, risky steps wait, and no step asks for a new sign-in.
 
-    One sign-in approves steps 1 and 2. Step 3 is destructive, so that
-    sign-in is refused there and the run links to a new sign-in. The new
-    sign-in approves step 3 and is then used up, so step 4 needs a third
-    sign-in. Step 4 runs and fails, and the run stops; step 5 stays
-    pending.
+    One session, two hours old, approves every step: the dangerous step 2
+    and the destructive step 3 each wait for a yes, and the page asks for
+    no sign-in between them. Step 4 runs and fails, and the run stops;
+    step 5 stays pending.
     """
     session_id = _session()
     s1 = _seed(1, "caution")
@@ -455,7 +454,7 @@ def test_mixed_group_goes_on_waits_at_risky_steps_and_stops_at_the_failure() -> 
     s4 = _seed(4, "caution")
     s5 = _seed(5, "caution")
     resume = _fake_resume(failing_ops={"op.step4"})
-    signed_in = int(time.time()) - 20
+    signed_in = int(time.time()) - 2 * 3600
 
     # Start: step 1 (caution) runs, the run waits at step 2 (dangerous).
     first = _post(session_id, resume, auth_time=signed_in)
@@ -479,30 +478,16 @@ def test_mixed_group_goes_on_waits_at_risky_steps_and_stops_at_the_failure() -> 
     assert "ran OK before, skipped" in second.text
     assert [_request_status(r) for r in (s1, s2, s3)] == ["approved", "approved", "pending"]
 
-    # Yes for step 3 with the same sign-in: step 3 is destructive and this
-    # sign-in already approved steps 1 and 2, so the run stops and asks
-    # for a new sign-in. Nothing ran.
+    # Yes for step 3 with the same sign-in: step 3 (destructive) runs with
+    # no new sign-in. Step 4 runs and fails, the run stops; step 5 stays
+    # pending.
     third = _post(session_id, resume, auth_time=signed_in, confirm_id=str(s3))
-    assert 'data-approval-in-order-stopped="3"' in third.text
-    assert "needs a new sign-in" in third.text
-    assert f'href="{_SIGN_IN_URL}"' in third.text
-    assert _request_status(s3) == "pending"
-    assert resume.await_count == 2
-
-    # A new sign-in, yes for step 3: step 3 runs. That sign-in approved a
-    # destructive step, so step 4 needs yet another sign-in.
-    fourth = _post(session_id, resume, sid="kc-sid-2", confirm_id=str(s3))
-    assert 'data-approval-in-order-stopped="4"' in fourth.text
-    assert f'href="{_SIGN_IN_URL}"' in fourth.text
-    assert [_request_status(r) for r in (s3, s4)] == ["approved", "pending"]
-
-    # A third sign-in: steps 1 to 3 are skipped, step 4 runs and fails, the
-    # run stops; step 5 stays pending.
-    fifth = _post(session_id, resume, sid="kc-sid-3")
-    assert 'data-approval-in-order-stopped="4"' in fifth.text
-    assert "connector_error: file not found" in fifth.text
-    assert 'data-action="sign-in-to-approve"' not in fifth.text
-    assert "Not run: step" in fifth.text
+    assert 'data-approval-in-order-stopped="4"' in third.text
+    assert "connector_error: file not found" in third.text
+    assert "Not run: step" in third.text
+    for page in (first, second, third):
+        assert "needs a new sign-in" not in page.text
+        assert 'data-action="sign-in-to-approve"' not in page.text
     assert [_request_status(r) for r in (s3, s4, s5)] == ["approved", "approved", "pending"]
     assert [call.kwargs["request"].op_id for call in resume.await_args_list] == [
         "op.step1",
@@ -754,8 +739,8 @@ def test_a_yes_for_another_request_does_not_approve_the_risky_step() -> None:
     resume.assert_not_awaited()
 
 
-def test_old_sign_in_stops_the_run_at_the_first_step_with_a_sign_in_link() -> None:
-    """A sign-in from ten days ago approves nothing; the run links to a new sign-in."""
+def test_an_old_sign_in_approves_every_step_with_no_new_sign_in() -> None:
+    """A sign-in from ten days ago approves the steps: the session is enough."""
     session_id = _session()
     s1 = _seed(1, "caution")
     s2 = _seed(2, "caution")
@@ -763,11 +748,60 @@ def test_old_sign_in_stops_the_run_at_the_first_step_with_a_sign_in_link() -> No
 
     response = _post(session_id, resume, sign_in_age=10 * 24 * 3600)
 
-    assert 'data-approval-in-order-stopped="1"' in response.text
-    assert "needs a new sign-in" in response.text
-    assert f'href="{_SIGN_IN_URL}"' in response.text
-    assert [_request_status(r) for r in (s1, s2)] == ["pending", "pending"]
-    resume.assert_not_awaited()
+    assert "needs a new sign-in" not in response.text
+    assert 'data-action="sign-in-to-approve"' not in response.text
+    assert [_request_status(r) for r in (s1, s2)] == ["approved", "approved"]
+    assert resume.await_count == 2
+
+
+def _mark_rights_change(rid: uuid.UUID) -> None:
+    async def _do() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            row = await session.get(ApprovalRequest, rid)
+            assert row is not None
+            row.rights_change = True
+
+    asyncio.run(_do())
+
+
+def _console_admin(sign_in_age: int) -> Operator:
+    """The reviewer as an Admin in a console session."""
+    admin = _operator(
+        tenant_id=_TENANT_A,
+        sub=_REVIEWER_SUB,
+        role=TenantRole.TENANT_ADMIN,
+        sign_in_age=sign_in_age,
+    )
+    return admin.model_copy(update={"web_session": True})
+
+
+def test_your_own_change_of_rights_stops_the_run_until_a_fresh_sign_in() -> None:
+    """The one step that needs a fresh sign-in: the operator's own change of rights.
+
+    Step 1 runs on the old sign-in. Step 2 is the operator's own change of
+    rights: the run stops there and links to a new sign-in. After the new
+    sign-in the run goes on: step 1 is skipped, steps 2 and 3 run.
+    """
+    session_id = _session()
+    s1 = _seed(1, "caution")
+    s2 = _seed(2, "caution", principal_sub=_REVIEWER_SUB)
+    _mark_rights_change(s2)
+    s3 = _seed(3, "caution")
+    resume = _fake_resume(failing_ops=set())
+
+    stopped = _post(session_id, resume, operator=_console_admin(2 * 3600))
+
+    assert 'data-approval-in-order-stopped="2"' in stopped.text
+    assert "This step needs a new sign-in: approving your own change of rights" in stopped.text
+    assert f'href="{_SIGN_IN_URL}"' in stopped.text
+    assert [_request_status(r) for r in (s1, s2, s3)] == ["approved", "pending", "pending"]
+    assert resume.await_count == 1
+
+    went_on = _post(session_id, resume, operator=_console_admin(30))
+
+    assert "needs a new sign-in" not in went_on.text
+    assert [_request_status(r) for r in (s1, s2, s3)] == ["approved", "approved", "approved"]
+    assert resume.await_count == 3
 
 
 def test_an_ordinary_run_shows_no_self_approval_line() -> None:

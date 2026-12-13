@@ -91,12 +91,6 @@ _SUPPORTED_BROADCAST_URL_SCHEMES: Final[tuple[str, ...]] = (
 #: backend of :func:`meho_backplane.agent.models.settings_model_resolver`.
 AGENT_MODEL_BACKENDS: Final[tuple[str, ...]] = ("anthropic", "openai", "bedrock", "vcf-paif")
 
-#: The values ``APPROVAL_SIGN_IN_LEVEL`` accepts (#6281). ``off`` keeps the
-#: checks of an approval sign-in as before; ``observe`` also logs a token
-#: without the approval level; ``required`` refuses it; ``auto`` (the
-#: default) refuses it when the realm gives the level, else observes.
-APPROVAL_SIGN_IN_LEVEL_MODES: Final[tuple[str, ...]] = ("off", "observe", "auto", "required")
-
 #: The values of ``APPROVAL_PRESENCE_TOUCH``.
 APPROVAL_PRESENCE_TOUCH_MODES: Final[tuple[str, ...]] = ("off", "observe")
 
@@ -193,7 +187,7 @@ class Settings(BaseModel):
         server identifier, not a public client).
     keycloak_cli_approve_client_id:
         The OAuth ``client_id`` of the **public** client that ``meho
-        approvals approve`` uses for the fresh browser sign-in of an
+        approvals approve`` uses for the browser sign-in of an
         approval (#5515). Default ``meho-cli-approve``. Surfaced through
         ``GET /api/v1/auth-config`` as ``cli_approve_client_id``. An
         approve on the command line or REST counts only when the token's
@@ -992,11 +986,10 @@ class Settings(BaseModel):
         (#6282). Default ``meho-web-approve``. A confidential client with
         the same secret as :attr:`ui_keycloak_client_id`, bound to the
         approval sign-in flow ``meho approval sign-in level``. The console
-        uses it only for the new sign-in before an approve; the normal
-        console login keeps :attr:`ui_keycloak_client_id`. Only its tokens
-        carry the approval level into a console approve. Empty means the
-        console has no approval sign-in: ``auto`` then only records the
-        level, and an explicit ``required`` refuses every approve. Env var
+        uses it only for its second sign-in, the fresh sign-in before it
+        shows a secret value; the normal console login keeps
+        :attr:`ui_keycloak_client_id`. An approve in the console does not
+        use it. Empty means the console has no second sign-in. Env var
         ``UI_KEYCLOAK_APPROVE_CLIENT_ID``.
     ui_keycloak_client_secret:
         Client secret of the confidential ``meho-web`` Keycloak client.
@@ -1295,23 +1288,15 @@ class Settings(BaseModel):
         Off by default. Turns on spaces (who owns which system inside a
         tenant, :mod:`meho_backplane.spaces`). The tables always exist; with
         this off, nothing in an install changes. Env ``SPACES_ENABLED``.
-    fresh_sign_in_max_age_seconds:
-        The approval window (#5515): how old a person's sign-in may be
-        to approve a waiting change on the command line or REST (#3979).
-        One sign-in may approve several requests inside this window. The
-        check reads the token's ``auth_time`` claim, so renewing the token
-        or approving does not make the window longer; see
-        :mod:`meho_backplane.auth.fresh_sign_in`. Default ``900`` (15
-        minutes). Set via ``FRESH_SIGN_IN_MAX_AGE_SECONDS``. A request
-        whose operation is ``destructive`` does not use this window: it
-        uses :attr:`per_action_sign_in_max_age_seconds`.
     per_action_sign_in_max_age_seconds:
         How old a sign-in may be for an action that needs a fresh sign-in
         each time (#5515): turning approval off or lowering a risk level
-        for an operation (#4711), and approving a request whose operation
-        is ``destructive``. Such an approval also needs a sign-in that has
-        approved nothing else. Default ``300`` (five minutes). Set via
-        ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS``.
+        for an operation (#4711), removing a block on the person's own
+        login, and approving the person's own change of rights. The check
+        reads the token's ``auth_time`` claim, so renewing the token does
+        not make the sign-in newer; see
+        :mod:`meho_backplane.auth.fresh_sign_in`. Default ``300`` (five
+        minutes). Set via ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS``.
     approval_presence_touch_valid_seconds:
         How long a started passkey touch for an approval stays valid
         (#6214). When a person clicks Approve, MEHO makes a one-time touch
@@ -1325,42 +1310,25 @@ class Settings(BaseModel):
         MEHO approves as before and asks for no touch. ``observe``: the
         console shows the request with a match code, sends the person to
         Keycloak for the touch, and writes the result of the touch on the
-        approval's audit row. The sign-in check of today still decides: a
-        failed touch never blocks the approval. Any other value stops the
+        approval's audit row. The touch only records: a failed touch never
+        blocks the approval. Any other value stops the
         start. Set via ``APPROVAL_PRESENCE_TOUCH``.
     approval_one_time_code_acr_values:
         The ``acr`` values that mean "the person entered a one-time code
-        from their authenticator app" (#3979). An approve whose token
-        carries one of them, with a recent ``auth_time``, is recorded as a
-        one-time code approval. Empty by default (off): then every approve
-        on the command line or REST counts as a fresh sign-in. An ``acr``
-        alone never replaces a recent ``auth_time``. Comma-separated, via
+        from their authenticator app" (#3979). An approve on the command
+        line or REST whose token carries one of them is recorded as a
+        one-time code approval. Empty by default (off). The value only
+        changes what the approval row records. Comma-separated, via
         ``APPROVAL_ONE_TIME_CODE_ACR_VALUES``.
-    approval_sign_in_level:
-        Whether an approve on the command line or REST needs the approval
-        level in the token's ``acr`` claim (#6281). Only the approval
-        sign-in flow of the realm gives the level ``meho-approve``; the
-        passkey touch level ``meho-touch`` counts too. ``off``: the checks
-        as before. ``observe``: the same, and MEHO logs
-        ``approval_sign_in_level_missing`` for a token without the level.
-        ``required``: such a token gets the same ``401`` as an old
-        sign-in. ``auto`` (the default): ``observe`` only while MEHO's
-        check of the approval sign-in (``approvals.sign_in`` in
-        ``/api/v1/health``) shows for sure that the realm does not give the
-        level, else ``required``, also when the check failed. Any other value
-        stops the start. Set via ``APPROVAL_SIGN_IN_LEVEL``. The console
-        uses the same setting for its own approval sign-in (#6282); ``auto``
-        there reads the binding of :attr:`ui_keycloak_approve_client_id`
-        (``approvals.web_sign_in`` in ``/api/v1/health``), and only records
-        when that setting is empty.
     yolo_mode:
         Test mode for a whole test install (``YOLO_MODE``). Default
         ``False``. When on, the one robot login named by
-        :attr:`yolo_mode_robot_sub` approves waiting requests in the web
-        console without the approval sign-in, and a delegated decision
-        (an ``Instructed-by:`` block in the reason) is allowed. Every other
-        login keeps every sign-in rule. The console shows a red banner,
-        and the CLI and MCP show a warning. Read at boot only; see
+        :attr:`yolo_mode_robot_sub` approves every waiting request in the
+        web console with its session, and no fresh sign-in is asked from
+        it. A delegated decision (an ``Instructed-by:`` block in the
+        reason) is allowed. Every other login keeps every sign-in rule. The
+        console shows a red banner, and the CLI and MCP show a warning. Read
+        at boot only; see
         :mod:`meho_backplane.yolo_mode`.
     yolo_mode_robot_sub:
         The ``sub`` of the robot login of test mode
@@ -2096,15 +2064,12 @@ class Settings(BaseModel):
     grant_expiry_tick_interval_seconds: int = Field(default=300, ge=60, le=86400)
     grant_expiry_enabled: bool = True
     # Test mode for a test install: the named robot login approves in the
-    # console without the approval sign-in. Both read at boot only.
+    # console, and no fresh sign-in is asked from it. Both read at boot only.
     yolo_mode: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     yolo_mode_robot_sub: str = ""
-    # #5515 -- the approval window: how old a sign-in may be for an approve
-    # on the command line or REST (#3979). One sign-in, several approvals.
-    fresh_sign_in_max_age_seconds: int = Field(default=900, ge=30, le=3600)
     # #5515 -- how old a sign-in may be for an action that needs a fresh
-    # sign-in each time: turning approval off (#4711) and a destructive
-    # approve.
+    # sign-in each time: turning approval off (#4711), removing your own
+    # block, and approving your own change of rights.
     per_action_sign_in_max_age_seconds: int = Field(default=300, ge=30, le=3600)
     # #6214 -- how long a started passkey touch for an approval stays valid.
     approval_presence_touch_valid_seconds: int = Field(default=120, ge=30, le=600)
@@ -2113,9 +2078,6 @@ class Settings(BaseModel):
     approval_presence_touch: str = "off"
     # #3979 -- the acr values that mean a one-time code step. Empty = off.
     approval_one_time_code_acr_values: tuple[str, ...] = ()
-    # #6281 -- does an approve on the command line or REST need the
-    # approval level in ``acr``? off | observe | auto | required.
-    approval_sign_in_level: str = "auto"
     # #2322 (G0.31 #2364) -- approval-TTL lifecycle. Every parked approval
     # is stamped ``expires_at = created_at + APPROVAL_DEFAULT_TTL_SECONDS``
     # (default 14 days); an explicit caller override is honoured but capped
@@ -2991,19 +2953,6 @@ class Settings(BaseModel):
             raise ValueError(f"APPROVAL_PRESENCE_TOUCH must be one of: {allowed}. Got: {value!r}")
         return value
 
-    @field_validator("approval_sign_in_level")
-    @classmethod
-    def _approval_sign_in_level_must_be_known(cls, value: str) -> str:
-        """Stop the start when ``APPROVAL_SIGN_IN_LEVEL`` is not off, observe, auto or required.
-
-        A typo must not turn the approval level check off, so an unknown
-        value fails at startup.
-        """
-        if value not in APPROVAL_SIGN_IN_LEVEL_MODES:
-            allowed = ", ".join(APPROVAL_SIGN_IN_LEVEL_MODES)
-            raise ValueError(f"APPROVAL_SIGN_IN_LEVEL must be one of: {allowed}. Got: {value!r}")
-        return value
-
     @field_validator("result_cache_redis_url")
     @classmethod
     def _result_cache_url_must_use_supported_scheme(cls, value: str) -> str:
@@ -3636,11 +3585,7 @@ def get_settings() -> Settings:
         # ``meho_backplane.yolo_mode`` refuses an empty robot login.
         yolo_mode=parse_bool_env(os.environ.get("YOLO_MODE", "false")),
         yolo_mode_robot_sub=os.environ.get("YOLO_MODE_ROBOT_SUB", "").strip(),
-        # #5515 -- the approval window, and the limit for an action that
-        # needs a fresh sign-in each time.
-        fresh_sign_in_max_age_seconds=int(
-            os.environ.get("FRESH_SIGN_IN_MAX_AGE_SECONDS", "900"),
-        ),
+        # #5515 -- the limit for an action that needs a fresh sign-in each time.
         per_action_sign_in_max_age_seconds=int(
             os.environ.get("PER_ACTION_SIGN_IN_MAX_AGE_SECONDS", "300"),
         ),
@@ -3657,9 +3602,6 @@ def get_settings() -> Settings:
             for chunk in os.environ.get("APPROVAL_ONE_TIME_CODE_ACR_VALUES", "").split(",")
             if chunk.strip()
         ),
-        # #6281 -- does an approve need the approval level in acr?
-        approval_sign_in_level=os.environ.get("APPROVAL_SIGN_IN_LEVEL", "").strip().lower()
-        or "auto",
         # #2322 — approval-TTL default + sweeper knobs.
         approval_default_ttl_seconds=int(
             os.environ.get("APPROVAL_DEFAULT_TTL_SECONDS", str(14 * 24 * 3600)),

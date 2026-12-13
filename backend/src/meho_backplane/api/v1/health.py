@@ -91,9 +91,6 @@ from meho_backplane.auth.approval_sign_in_flow import (
     ApprovalSignInStatus,
     read_approval_sign_in,
     read_web_approval_sign_in,
-    sign_in_level_for_status,
-    sign_in_level_warning,
-    web_sign_in_level_warning,
 )
 from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.jwt import verify_jwt_allow_unchosen
@@ -368,18 +365,9 @@ class ApprovalsStatus(BaseModel):
     :func:`meho_backplane.features.build_features_block`; both are
     state words only, never a key value. ``sign_in`` is the state of the
     approval client's own login flow in Keycloak
-    (:mod:`meho_backplane.auth.approval_sign_in_flow`). ``sign_in_level``
-    is the value of ``APPROVAL_SIGN_IN_LEVEL``: ``off``,
-    ``observe``, ``auto`` or ``required``. ``sign_in_level_in_force`` is
-    what MEHO does now with an approval sign-in that lacks the approval
-    level: ``off``, ``observe`` or ``required`` (``auto`` is ``observe``
-    only while ``sign_in`` shows for sure that the realm does not give the
-    level, and ``required`` when it is ``ok`` or its read failed).
-    ``web_sign_in`` and ``web_sign_in_level_in_force`` are the same for the
-    console's approval client: ``auto`` reads each client's
-    binding, so the two can differ. ``sign_in_level_warning`` is a short
-    sentence whenever the level is not required in practice for either
-    client or a read failed, else ``None``.
+    (:mod:`meho_backplane.auth.approval_sign_in_flow`), and ``web_sign_in``
+    the same for the console's approval client. Both are shown only: they
+    decide no approve.
     ``rights_change_admins`` is the number of tenant admins and platform
     admins of the caller's tenant together
     (:mod:`meho_backplane.auth.tenant_admins`), or ``None`` when MEHO cannot
@@ -391,11 +379,7 @@ class ApprovalsStatus(BaseModel):
     custody: str
     delegated_decision_posture: str
     sign_in: ApprovalSignInStatus | None = None
-    sign_in_level: str | None = None
-    sign_in_level_in_force: str | None = None
     web_sign_in: ApprovalSignInStatus | None = None
-    web_sign_in_level_in_force: str | None = None
-    sign_in_level_warning: str | None = None
     rights_change_admins: int | None = None
 
 
@@ -1040,7 +1024,6 @@ def _approvals_and_features() -> tuple[ApprovalsStatus, list[FeatureStatus]]:
             if yolo_mode_active(settings)
             else "production_own_hand_only"
         ),
-        sign_in_level=settings.approval_sign_in_level,
     )
     features = [
         FeatureStatus(
@@ -1056,25 +1039,8 @@ def _approvals_and_features() -> tuple[ApprovalsStatus, list[FeatureStatus]]:
 def _with_sign_in(
     approvals: ApprovalsStatus, sign_in: ApprovalSignInStatus, web_sign_in: ApprovalSignInStatus
 ) -> ApprovalsStatus:
-    """Add the state of both approval clients and what it means for the level (#6281, #6282)."""
-    mode = approvals.sign_in_level or "auto"
-    warnings = [
-        w
-        for w in (
-            sign_in_level_warning(mode, sign_in),
-            web_sign_in_level_warning(mode, web_sign_in),
-        )
-        if w
-    ]
-    return approvals.model_copy(
-        update={
-            "sign_in": sign_in,
-            "sign_in_level_in_force": sign_in_level_for_status(mode, sign_in),
-            "web_sign_in": web_sign_in,
-            "web_sign_in_level_in_force": sign_in_level_for_status(mode, web_sign_in),
-            "sign_in_level_warning": " ".join(warnings) or None,
-        }
-    )
+    """Add the state of both approval clients (#6280, #6282)."""
+    return approvals.model_copy(update={"sign_in": sign_in, "web_sign_in": web_sign_in})
 
 
 async def build_health_response(operator: Operator) -> HealthResponse:

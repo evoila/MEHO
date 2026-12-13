@@ -92,7 +92,7 @@ from sqlalchemy import CursorResult, and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from meho_backplane.auth.approval_sign_in import ApprovalAuth, approval_sign_in_max_age
+from meho_backplane.auth.approval_sign_in import ApprovalAuth
 from meho_backplane.auth.caller_kind import caller_kind
 from meho_backplane.auth.caller_record import (
     CALLER_KIND_KEY,
@@ -111,10 +111,11 @@ from meho_backplane.auth.client_identity import (
 from meho_backplane.auth.current_tenant import tenant_role_source_payload
 from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.display_name import principal_display_name
+from meho_backplane.auth.fresh_sign_in import CLOCK_SKEW_SECONDS
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole, is_human_principal
 from meho_backplane.auth.principal_block import checking_logins_for_steps
 from meho_backplane.auth.secret_read_as import current_secret_read_as
-from meho_backplane.auth.sign_in_use import SIGN_IN_LOCK_SCOPE, earlier_sign_in_uses
+from meho_backplane.auth.sign_in_use import SIGN_IN_LOCK_SCOPE
 from meho_backplane.auth.tenant_admins import only_admin_note
 from meho_backplane.broadcast.events import (
     HIDDEN_PARAM_MARKER,
@@ -272,7 +273,6 @@ __all__ = [
     "ApprovalRequestExpiredError",
     "ApprovalResultState",
     "ApprovalRoleFloorError",
-    "ApprovalSignInReusedError",
     "ApprovalSignInTooOldError",
     "ApproveDecision",
     "ApprovePolicy",
@@ -563,41 +563,14 @@ class PreviewBindingMissingError(ApprovalError):
         )
 
 
-class ApprovalSignInReusedError(ApprovalError):
-    """This sign-in cannot give this approval: it is used up (#3979, #5515).
-
-    Raised by :func:`approve_request` in two cases. Both are read from the
-    person's earlier audit rows with the same ``sign_in_key``: the
-    ``approval.decision`` rows, and the ``principal.unblock`` row of an
-    own-login unblock:
-
-    * the request is ``destructive`` and the sign-in already approved
-      something or removed the person's own block: a destructive approve
-      needs a sign-in of its own;
-    * the sign-in already approved a ``destructive`` request: that sign-in
-      approves nothing more.
-
-    The REST layer answers ``401`` with the same fresh sign-in challenge as
-    a too-old sign-in, so the command line asks for a new sign-in.
-    """
-
-    def __init__(self, request_id: uuid.UUID) -> None:
-        self.request_id = request_id
-        super().__init__(
-            f"approval_request {request_id}: this sign-in was already used; "
-            "a destructive operation needs a sign-in of its own"
-        )
-
-
 class ApprovalSignInTooOldError(ApprovalError):
-    """The sign-in is too old for this request (#5515).
+    """The sign-in is too old to approve the person's own change of rights.
 
-    Each risk level has its own limit
-    (:func:`~meho_backplane.auth.approval_sign_in.approval_sign_in_max_age`):
-    the approval window ``FRESH_SIGN_IN_MAX_AGE_SECONDS``, or for a
-    ``destructive`` request ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS``.
-    ``max_age_seconds`` is the limit that applied. The REST layer answers
-    ``401`` with the fresh sign-in challenge and that ``max_age``.
+    A person who approves their own change of rights needs a sign-in at
+    most ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old
+    (:func:`fresh_sign_in_missing`). ``max_age_seconds`` is that limit. The
+    REST layer answers ``401`` with the fresh sign-in challenge and that
+    ``max_age``. No other approve raises it.
     """
 
     def __init__(self, request_id: uuid.UUID, *, max_age_seconds: int) -> None:
@@ -605,7 +578,7 @@ class ApprovalSignInTooOldError(ApprovalError):
         self.max_age_seconds = max_age_seconds
         super().__init__(
             f"approval_request {request_id}: the sign-in is older than "
-            f"{max_age_seconds} seconds; approving needs a newer one"
+            f"{max_age_seconds} seconds; approving your own change of rights needs a newer one"
         )
 
 
@@ -2255,9 +2228,9 @@ async def create_pending_request(
         target: The dispatch target (or ``None`` for tenant-wide ops).
             ``target.id`` is extracted when present.
         params: The original dispatch params. Stored verbatim on the row
-            (#1503) so any approval surface (REST ``/decide``, MCP by-id
-            approve) can re-dispatch a parked direct operator op with the
-            stored params, and also used to verify hash consistency.
+            (#1503) so an approval surface that holds only the request id
+            (REST ``/decide``) can re-dispatch a parked direct operator op
+            with the stored params, and also used to verify hash consistency.
         params_hash: Pre-computed
             :func:`~meho_backplane.operations._validate.compute_params_hash`
             of *params* (the full approval hash, not the audit hash).
@@ -2700,8 +2673,9 @@ def _approval_lock_key(scope: str, key: str) -> int:
 async def take_approval_lock(session: AsyncSession, scope: str, key: str) -> None:
     """Take the transaction-level advisory lock of an approval step.
 
-    Two approves that use the same proof (one sign-in, or one passkey touch)
-    can run at the same moment, on two replicas. Each takes this lock first,
+    Two steps that use the same proof (one sign-in at an approve and at
+    the removal of the person's own block, or one passkey touch) can run
+    at the same moment, on two replicas. Each takes this lock first,
     so the second waits until the first commits or rolls back. PostgreSQL
     releases the lock with the transaction. On other databases (the
     single-writer SQLite test path) there is no lock.
@@ -2713,78 +2687,31 @@ async def take_approval_lock(session: AsyncSession, scope: str, key: str) -> Non
         )
 
 
-def _is_destructive(request: ApprovalRequest) -> bool:
-    """Whether the parked operation counts as ``destructive`` (:func:`approval_risk_level`)."""
-    return approval_risk_level(request) == "destructive"
-
-
-async def _check_sign_in_use(
-    session: AsyncSession,
-    request: ApprovalRequest,
-    operator: Operator,
-    approval_auth: ApprovalAuth,
+def fresh_sign_in_missing(
+    operator: Operator, request: ApprovalRequest, approval_auth: ApprovalAuth | None
 ) -> bool:
-    """Check the sign-in's age and use for a token approve; return whether it is single-use.
+    """Whether *operator* needs a newer sign-in to approve *request*.
 
-    The sign-in must be young enough for the request's risk level
-    (:func:`~meho_backplane.auth.approval_sign_in.approval_sign_in_max_age`,
-    :class:`ApprovalSignInTooOldError` otherwise): the approval window, or
-    for a ``destructive`` request its own limit. Inside the window one
-    sign-in may approve several requests (#5515). A ``destructive`` request
-    is the exception: its sign-in must not have approved anything else or
-    removed the person's own block, and after it that sign-in approves
-    nothing more (:class:`ApprovalSignInReusedError` in both cases). The
-    check is the same for an approve on REST and in the web interface.
-
-    The earlier uses of the sign-in are the person's audit rows with the
-    same ``sign_in_key``, written since the sign-in: the
-    ``approval.decision`` rows, and the ``principal.unblock`` row of an
-    own-login unblock (:func:`~meho_backplane.auth.sign_in_use.earlier_sign_in_uses`).
-    The scan is short: the window is minutes.
-
-    Two approves with the same sign-in can run at the same moment, on two
-    replicas. So the check first takes a transaction-level PostgreSQL
-    advisory lock on the sign-in key. The second approve waits until the
-    first commits or rolls back, and then its scan sees the first audit
-    row. PostgreSQL releases the lock with the transaction. On other
-    databases (the single-writer SQLite test path) there is no lock.
-
-    The scan starts :data:`~meho_backplane.auth.fresh_sign_in.CLOCK_SKEW_SECONDS`
-    before ``auth_time``: the fresh sign-in check accepts an ``auth_time``
-    that far in the future, so an earlier approve of the same sign-in can
-    have an audit time before ``auth_time``.
+    An approve needs only a normal session. One approve asks more: a
+    person who approves their own change of rights (:func:`is_rights_change`
+    and :func:`is_self_approval`) needs a sign-in at most
+    ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old, the limit of the dangerous
+    settings (:mod:`meho_backplane.auth.fresh_sign_in`). *approval_auth*
+    is the proof of the approve; its ``auth_time`` is the time of the
+    sign-in. No proof counts as too old (fail closed). The robot login of
+    test mode is not asked (:func:`_is_test_mode_robot_proof`).
     """
-    key = approval_auth.sign_in_key(operator.sub)
-    destructive = _is_destructive(request)
+    if not (is_rights_change(request) and is_self_approval(operator.sub, request)):
+        return False
+    if _is_test_mode_robot_proof(approval_auth, operator):
+        return False
+    if approval_auth is None:
+        return True
     from meho_backplane.settings import get_settings
 
-    max_age = approval_sign_in_max_age(get_settings(), destructive=destructive)
-    if _now().timestamp() - approval_auth.auth_time > max_age:
-        _log().warning(
-            "approval_sign_in_too_old",
-            approval_request_id=str(request.id),
-            operator_sub=operator.sub,
-            destructive=destructive,
-            max_age_seconds=max_age,
-        )
-        raise ApprovalSignInTooOldError(request.id, max_age_seconds=max_age)
-    await take_approval_lock(session, SIGN_IN_LOCK_SCOPE, key)
-    uses = await earlier_sign_in_uses(
-        session, sub=operator.sub, sign_in_key=key, auth_time=approval_auth.auth_time
-    )
-    for use in uses:
-        # A destructive approve needs a sign-in no other step used (an approve
-        # or the removal of the person's own block). Any other approve is
-        # refused only after a sign-in that a destructive approve used up.
-        if destructive or use.single_use:
-            _log().warning(
-                "approval_sign_in_reused",
-                approval_request_id=str(request.id),
-                operator_sub=operator.sub,
-                destructive=destructive,
-            )
-            raise ApprovalSignInReusedError(request.id)
-    return destructive
+    age = _now().timestamp() - approval_auth.auth_time
+    max_age = get_settings().per_action_sign_in_max_age_seconds
+    return not -CLOCK_SKEW_SECONDS <= age <= max_age
 
 
 def _is_test_mode_robot_proof(approval_auth: ApprovalAuth | None, operator: Operator) -> bool:
@@ -2792,12 +2719,26 @@ def _is_test_mode_robot_proof(approval_auth: ApprovalAuth | None, operator: Oper
 
     The console marks the proof of the robot login of test mode
     (``YOLO_MODE``). It counts only while test mode is on and *operator*
-    is that login. Then the sign-in age and one-use checks are not asked.
-    Any other proof keeps them.
+    is that login. Then no fresh sign-in is asked for the approve of the
+    login's own change of rights. Any other proof keeps that check.
     """
     if approval_auth is None or not approval_auth.test_mode_robot:
         return False
     return is_test_mode_robot(operator)
+
+
+def _raise_sign_in_too_old(request: ApprovalRequest, operator: Operator) -> None:
+    """Log and raise :class:`ApprovalSignInTooOldError` for *request*."""
+    from meho_backplane.settings import get_settings
+
+    max_age = get_settings().per_action_sign_in_max_age_seconds
+    _log().warning(
+        "approval_sign_in_too_old",
+        approval_request_id=str(request.id),
+        operator_sub=operator.sub,
+        max_age_seconds=max_age,
+    )
+    raise ApprovalSignInTooOldError(request.id, max_age_seconds=max_age)
 
 
 #: The longest ``User-Agent`` value stored on a decision row.
@@ -2903,12 +2844,11 @@ async def approve_request(
             MCP/CLI operator-decision path.
         reason: Optional human-readable approval reason (recorded in the
             audit payload). Mirrors :func:`reject_request`.
-        approval_auth: How the person proved they were present (#3979): a
-            fresh sign-in or a one-time code, on REST or in the web
-            interface. Recorded in the audit payload as ``approval_auth``.
-            Inside the approval window one sign-in may approve several
-            requests; a ``destructive`` request needs a sign-in of its own
-            (#5515). Every production approve path passes it.
+        approval_auth: The proof of the approve: a person's token of the
+            approval client on REST, or the session's own sign-in in the
+            web console. Recorded in the audit payload as
+            ``approval_auth``. One sign-in approves any number of
+            requests. Every production approve path passes it.
         user_agent: The ``User-Agent`` header of a REST approve. With
             ``AUDIT_CLIENT_IDENTITY`` on it is stored on the decision row,
             marked as what the tool says about itself. ``None`` elsewhere.
@@ -2935,12 +2875,9 @@ async def approve_request(
             (``Instructed-by:``) but its trailer block is incomplete (#3692).
         DelegatedDecisionForbiddenError: *reason* is a valid delegated
             decision but test mode is off (#3693).
-        ApprovalSignInReusedError: The request is ``destructive`` and
-            *approval_auth* names a sign-in that already approved something,
-            or the sign-in already approved a ``destructive`` request (#5515).
-        ApprovalSignInTooOldError: The sign-in is older than the limit of
-            the request's risk level: the approval window, or for a
-            ``destructive`` request ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS``.
+        ApprovalSignInTooOldError: The request is the approver's own
+            change of rights, and the sign-in is older than
+            ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` (:func:`fresh_sign_in_missing`).
     """
     request, rule = await _load_pending_for_approval(
         session, request_id, operator=operator, params=params
@@ -2949,10 +2886,17 @@ async def approve_request(
     # reason leaves the row pending (#3692, #3693).
     delegation = parse_delegation(reason)
     _check_delegated_allowed(delegation, request=request, operator=operator, decision="approved")
-    single_use = False
     robot = _is_test_mode_robot_proof(approval_auth, operator)
-    if approval_auth is not None and not robot:
-        single_use = await _check_sign_in_use(session, request, operator, approval_auth)
+    if fresh_sign_in_missing(operator, request, approval_auth):
+        _raise_sign_in_too_old(request, operator)
+    if approval_auth is not None:
+        # The removal of a person's own block refuses a sign-in that already
+        # approved a request, and takes this lock before it reads the audit
+        # rows (auth/sign_in_use.py). So an own unblock at the same moment
+        # waits until this approve commits, and then sees its row.
+        await take_approval_lock(
+            session, SIGN_IN_LOCK_SCOPE, approval_auth.sign_in_key(operator.sub)
+        )
 
     now = _now()
     request.status = ApprovalRequestStatus.APPROVED.value
@@ -2983,7 +2927,7 @@ async def approve_request(
     if reason:
         extra["reason"] = reason
     if approval_auth is not None:
-        extra["approval_auth"] = approval_auth.audit_payload(operator.sub, single_use=single_use)
+        extra["approval_auth"] = approval_auth.audit_payload(operator.sub)
     if robot:
         extra["rule"] = TEST_MODE_ROBOT_RULE
     extra.update(_approver_client_fields(operator, user_agent))
@@ -3093,7 +3037,7 @@ async def reject_request(
         extra["reason"] = reason
     robot = _is_test_mode_robot_proof(approval_auth, operator)
     if robot and approval_auth is not None:
-        extra["approval_auth"] = approval_auth.audit_payload(operator.sub, single_use=False)
+        extra["approval_auth"] = approval_auth.audit_payload(operator.sub)
         extra["rule"] = TEST_MODE_ROBOT_RULE
     _record_delegation(extra, delegation, request=request, operator=operator, decision="rejected")
 
@@ -3347,7 +3291,7 @@ async def claim_resume(
     re-dispatches ``dispatch(..., _approved=True)``: the in-process agent
     waiter (:mod:`meho_backplane.agent.approval_wait`), the shared
     :func:`resume_dispatch_after_approval` operator path (REST ``/approve``
-    + ``/decide``, MCP by-id approve, UI approve), and any future resumer.
+    + ``/decide``, UI approve), and any future resumer.
     Returns ``True`` when this caller set ``resumed_at`` (one row touched)
     and therefore owns the single execution; ``False`` when another
     resumer already claimed it, or the row is not ``approved`` (zero rows
@@ -3545,8 +3489,8 @@ async def resume_dispatch_after_approval(
     """Re-hydrate the stored target and re-dispatch an approved op (#1503, G11.7-T1).
 
     The single execute-after-approve entry point shared by every operator
-    approval surface — REST ``/approve`` and ``/decide``, and the MCP
-    by-id approve tool. It re-runs the original dispatch under the
+    approval surface: REST ``/approve`` and ``/decide``, and the web
+    console. MCP has no approve tool. It re-runs the original dispatch under the
     committed approval decision (``dispatch(..., _approved=True)``), so a
     parked **direct** operator op is executed exactly once regardless of
     which surface granted it. The in-process agent-run resume path does
@@ -3559,8 +3503,8 @@ async def resume_dispatch_after_approval(
 
     * REST ``/approve`` passes the caller-supplied params (already
       hash-verified against ``params_hash`` by :func:`approve_request`).
-    * ``/decide`` and the MCP by-id approve hold only the request id, so
-      they pass ``params=None`` and this helper falls back to the params
+    * ``/decide`` holds only the request id, so it passes
+      ``params=None`` and this helper falls back to the params
       stored on the row at park time (``request.params``, #1503). When
       the row holds no params MEHO can run with (``_stored_call``), there
       is nothing to re-dispatch: the run is refused like the release and

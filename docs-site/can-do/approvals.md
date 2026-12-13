@@ -31,9 +31,11 @@ Which kind of caller you are, and its name, is on
 More rules:
 
 - An agent never approves. Approve and reject have no MCP tool.
-- An approval needs a recent sign-in with a password. On the command
-  line, one sign-in covers 15 minutes. A `destructive` operation needs a
-  sign-in of its own, at most 5 minutes old.
+- An approval needs only a normal session. In the web console a
+  signed-in person with the right role approves with one click, also a
+  `destructive` operation. On the command line, one browser sign-in
+  covers every request of one run. Only approving your own change of
+  rights needs a fresh sign-in, at most 5 minutes old.
 - An approved request runs only on the target and the preview that the
   person approved. If either changed, MEHO sends nothing and the
   requester asks again.
@@ -74,8 +76,8 @@ no exception per system.
 - **Shipped.** Approvals are a GA feature in the
   [maturity index](../reference/maturity.md).
 - Tokens and agents run only `safe` operations at once from v0.45.0.
-- A fresh sign-in for every approval, also in the web interface, comes
-  from v0.42.0.
+- From v0.50.0 an approval needs only a normal session. From v0.42.0 to
+  v0.49.0 every approval needed a fresh sign-in.
 - An approved request that runs only as approved comes from v0.40.0.
 - From v0.47.0, approving a request that asks for a secret value
   (`reveal_secret: true`) does not run it. The person who asked fetches

@@ -439,8 +439,8 @@ class Operator(BaseModel):
     #: How the person signed in, from the ``acr`` claim. ``None`` when absent.
     acr: str | None = None
     #: The Keycloak sign-in session id, from the ``sid`` claim. ``None`` when
-    #: absent. With ``auth_time`` it names one sign-in; the ``destructive``
-    #: approval rule uses it (#3979, #5515).
+    #: absent. With ``auth_time`` it names one sign-in; the removal of a
+    #: person's own block uses it (#3979, #5515).
     sid: str | None = None
     #: The ``azp`` claim (authorized party): the OAuth client the token was
     #: made for, for every principal kind. ``None`` when absent. An approve

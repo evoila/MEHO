@@ -122,6 +122,24 @@ def _admin(*, sign_in_age: int = 0) -> Operator:
     )
 
 
+def _console_admin(*, sign_in_age: int = 0) -> Operator:
+    """The reviewer as an Admin in a console session."""
+    return _admin(sign_in_age=sign_in_age).model_copy(update={"web_session": True})
+
+
+def _make_it_the_reviewers_own_change_of_rights(rid: uuid.UUID) -> None:
+    """The one request whose approve needs a fresh sign-in: the reviewer's own change of rights."""
+
+    async def _do() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            row = await session.get(ApprovalRequest, rid)
+            assert row is not None
+            row.principal_sub = _REVIEWER_SUB
+            row.rights_change = True
+
+    asyncio.run(_do())
+
+
 def _client(session_id: uuid.UUID) -> TestClient:
     """A console client over HTTPS (the cookies are ``Secure``), signed in as *session_id*."""
     client = TestClient(console_app(), base_url="https://testserver", follow_redirects=False)
@@ -465,8 +483,20 @@ def test_the_card_of_a_person_who_may_not_approve_is_the_normal_window() -> None
     assert _challenges() == []
 
 
-def test_the_card_of_an_old_sign_in_is_the_normal_window_with_the_sign_in_link() -> None:
+def test_the_card_of_an_old_sign_in_is_the_touch_card() -> None:
+    """An approve needs only the session, so an old sign-in gets the touch card too."""
     touch = _Touch(sign_in_age=3600)
+    card = touch.card()
+    assert 'data-testid="approval-touch-card"' in card.text
+    assert "Sign in to approve" not in card.text
+    assert len(_challenges()) == 1
+
+
+def test_the_card_of_your_own_change_of_rights_with_an_old_sign_in_is_the_sign_in_link() -> None:
+    """The one approve that needs a fresh sign-in gets the normal window with the link."""
+    touch = _Touch()
+    _make_it_the_reviewers_own_change_of_rights(touch.rid)
+    touch.operator = _console_admin(sign_in_age=3600)
     card = touch.card()
     assert 'data-testid="approval-touch-card"' not in card.text
     assert "Sign in to approve" in card.text
@@ -836,7 +866,7 @@ def test_a_touch_that_could_not_start_is_on_the_audit_row_of_the_approve() -> No
     # The sign-in check of today made the proof, as for every console approve.
     auth = _decision_approval_auth(touch.rid)
     assert isinstance(auth, dict)
-    assert auth["method"] == "fresh_sign_in"
+    assert auth["method"] == "session"
 
 
 def test_a_start_with_a_discovery_answer_that_cannot_be_read_is_on_the_audit_row() -> None:
@@ -945,7 +975,7 @@ def test_a_good_touch_approves_and_is_recorded_ok(
     auth = _decision_approval_auth(touch.rid)
     assert isinstance(auth, dict)
     assert auth["channel"] == "web"
-    assert auth["method"] == "fresh_sign_in"
+    assert auth["method"] == "session"
     assert "presence" not in auth
     assert "binding" not in auth
     # The callback made no session, replaced none, and stored no token.
@@ -1268,7 +1298,7 @@ def test_a_token_answer_that_cannot_be_read_is_recorded_and_does_not_block(
     # The sign-in check of today made the proof.
     auth = _decision_approval_auth(touch.rid)
     assert isinstance(auth, dict)
-    assert auth["method"] == "fresh_sign_in"
+    assert auth["method"] == "session"
     (row,) = _challenges()
     assert row.used_at is None
 
@@ -1516,11 +1546,15 @@ def test_the_approval_sign_in_callback_refuses_the_state_of_a_touch(
     assert _request_status(touch.rid) == _PENDING
 
 
-def test_the_sign_in_check_of_today_still_decides(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A good touch does not approve when the console sign-in is too old."""
+def test_the_fresh_sign_in_of_your_own_change_of_rights_still_decides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A good touch does not approve your own change of rights when the sign-in is too old."""
     touch = _Touch()
+    _make_it_the_reviewers_own_change_of_rights(touch.rid)
+    touch.operator = _console_admin()
     challenge = touch.begin()
-    touch.operator = _admin(sign_in_age=3600)
+    touch.operator = _console_admin(sign_in_age=3600)
     response = touch.callback(monkeypatch, touch.answer(touch.id_token(challenge)))
     # The page says at once why nothing was approved; the address carries no result.
     # It has the HTTP status of the refusal.
@@ -1586,7 +1620,10 @@ def _finish_rows(request_id: uuid.UUID) -> list[AuditLog]:
 def test_a_refused_approve_of_a_touch_is_a_refusal_row_in_the_audit(
     monkeypatch: pytest.MonkeyPatch, retired: bool, event_class: str
 ) -> None:
-    """The sign-in is too old: the audit keeps the refusal, also with the wrapper rows retired."""
+    """Your own change of rights with a sign-in that is too old: the audit keeps the refusal.
+
+    Also with the wrapper rows retired.
+    """
     monkeypatch.setenv("REQUEST_USAGE_RETENTION_DAYS", "30")
     monkeypatch.setenv("AUDIT_WRAPPER_ROWS_RETIRED", "true" if retired else "false")
     get_settings.cache_clear()
@@ -1594,8 +1631,10 @@ def test_a_refused_approve_of_a_touch_is_a_refusal_row_in_the_audit(
     touch.client = TestClient(_audited_app(), base_url="https://testserver", follow_redirects=False)
     touch.client.cookies.set(SESSION_COOKIE_NAME, str(touch.session_id))
     touch.client.cookies.set(CSRF_COOKIE_NAME, touch.csrf)
+    _make_it_the_reviewers_own_change_of_rights(touch.rid)
+    touch.operator = _console_admin()
     challenge = touch.begin()
-    touch.operator = _admin(sign_in_age=3600)
+    touch.operator = _console_admin(sign_in_age=3600)
     response = touch.callback(monkeypatch, touch.answer(touch.id_token(challenge)))
     assert response.status_code == 401, response.text
     assert _request_status(touch.rid) == _PENDING

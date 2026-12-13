@@ -24,7 +24,10 @@ MEHO does not read the install variables of the old policy switches:
 `APPROVAL_ALLOW_DELEGATED_DECISION` and
 `SERVICE_GRANT_DELETE_SHAPED_PATTERNS`. The same holds for the variables
 of the old sandbox mode (`MEHO_SANDBOX_MODE`, `MEHO_SANDBOX_MODE_CONFIRM`,
-`MEHO_SANDBOX_DELETE_GRANTS_FROM_API`) and for `MCP_REVEAL_FETCH`.
+`MEHO_SANDBOX_DELETE_GRANTS_FROM_API`), for `MCP_REVEAL_FETCH`, and for
+the two variables of the fresh sign-in at approval (the approval window
+and the approval sign-in level; an approval needs only a normal session,
+see [approvals.md](approvals.md)).
 
 The start step `check_removed_variables` in
 `backend/src/meho_backplane/removed_variables.py` reads the environment:

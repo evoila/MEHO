@@ -363,7 +363,7 @@ built-in OpenBao. It is not for Google Secret Manager (see below).
       path. So use a tenant admin (`MEHO-Admins`) for both steps: an
       admin sends the request, and an admin approves it. If you are the
       only admin, you may approve your own request with a click in the
-      web console, or on the command line after a fresh sign-in. See
+      web console, or on the command line. See
       [Approve on the command line](approvals-and-break-glass.md#approve-on-the-command-line).
     - **On your own Vault:** the Vault policies of both people must allow
       a write on the exact path. MEHO's own rules on who may approve

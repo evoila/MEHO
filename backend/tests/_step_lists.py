@@ -31,7 +31,6 @@ from meho_backplane.operations import governed_subops, typed_register
 from meho_backplane.operations.governed_subops import (
     GovernedSubopSurface,
     register_governed_subops,
-    registered_governed_subop_surfaces,
     reset_governed_subop_registry,
 )
 
@@ -43,20 +42,18 @@ def own_step_lists() -> Iterator[None]:
     The copy of the stored rows goes back to the one of before too (see
     the module text).
     """
-    before = registered_governed_subop_surfaces()
+    # The lists go back into the register of the start. A test can swap in
+    # its own register (declare_steps); that swap is put back after this
+    # block ends, and then the register of the start is the one in use.
+    register = governed_subops._REGISTRY
+    before = {op_id: dict(lists) for op_id, lists in register.items()}
     rows_copy = typed_register._TYPED_OP_SNAPSHOT
     reset_governed_subop_registry()
     try:
         yield
     finally:
-        reset_governed_subop_registry()
-        for composite_op_id, surfaces in before.items():
-            for surface in surfaces:
-                register_governed_subops(
-                    composite_op_id=composite_op_id,
-                    connector_id=surface.connector_id,
-                    sub_op_ids=surface.sub_op_ids,
-                )
+        register.clear()
+        register.update(before)
         typed_register._TYPED_OP_SNAPSHOT = rows_copy
 
 

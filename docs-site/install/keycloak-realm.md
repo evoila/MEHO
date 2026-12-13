@@ -26,14 +26,14 @@ the end, then return to the trail.
 |---|---|---|
 | `meho-backplane` | Confidential client | The backplane itself — the audience it validates tokens for. If your realm does not have it yet, create it first: a confidential client with ID `meho-backplane` and no login flows enabled — it exists as the resource-server identity whose client ID is the token audience (`config.keycloakAudience` in the chart values). |
 | `meho-cli` | **Public** client, device-code grant | `meho login` |
-| `meho-cli-approve` | **Public** client, authorization-code + PKCE on a loopback address only, with its own login flow | The fresh sign-in of `meho approvals approve`. Only its tokens can approve on the command line. |
+| `meho-cli-approve` | **Public** client, authorization-code + PKCE on a loopback address only, with its own login flow | The browser sign-in of `meho approvals approve`. Only its tokens can approve on the command line. |
 | `meho approval sign-in level` | Login flow, bound to `meho-cli-approve` and `meho-web-approve` | Asks for the password (and the one-time code, when the person has one). Gives the approval level `meho-approve`. |
 | `acr.loa.map` | Realm attribute (**Realm settings → General → ACR to LoA mapping**) | Names the sign-in levels: `meho-approve` is level 2, `meho-touch` is level 3. |
 | `meho-mcp` | **Public** client, authorization-code + PKCE | Browser-capable MCP clients (Claude Desktop, MCP Inspector, …) |
 | `meho-mcp-code`, `meho-mcp-desktop` | **Public** clients, copies of `meho-mcp` | The Claude Code plugin and the Claude Desktop extension, each with a login of its own, when `MCP_CLIENT_PER_TOOL_KIND` is on. See [The MCP clients of the AI tools](#the-mcp-clients-of-the-ai-tools). |
 | `meho-mcp-profile-<name>` | **Public** client, copy of `meho-mcp` plus a fixed claim (optional) | A session tied to one MCP tool profile. See [A login client for one tool profile](#a-login-client-for-one-tool-profile). |
 | `meho-web` | Confidential client, authorization-code + PKCE | The MEHO web UI. Redirect URI `https://<host>/ui/auth/callback`. |
-| `meho-web-approve` | Confidential client with the secret of `meho-web`, authorization-code + PKCE, with the login flow `meho approval sign-in level` | The sign-in before an approve in the web UI. Redirect URI `https://<host>/ui/auth/approval-callback`. See [The console approval client](#the-console-approval-client-meho-web-approve). |
+| `meho-web-approve` | Confidential client with the secret of `meho-web`, authorization-code + PKCE, with the login flow `meho approval sign-in level` | The console's second sign-in, before it shows a secret value. Redirect URI `https://<host>/ui/auth/approval-callback`. See [The console approval client](#the-console-approval-client-meho-web-approve). |
 | `meho approval touch` | Login flow, bound to `meho-web`, with two levels | Level 1 is the normal console login. Level 3 (`meho-touch`) asks for a passkey touch every time. See [The passkey touch level](#the-passkey-touch-level). |
 | `meho-admin`, `meho-check-runner` | Confidential service clients | MEHO manages clients and users in the realm (`meho-admin`), and runs scheduled checks (`meho-check-runner`) |
 | 8 protocol mappers | On the login clients (`meho-cli-approve` and `meho-web-approve` without `meho-mcp-audience`) | Make issued tokens carry the claims the backplane validates |
@@ -117,44 +117,30 @@ In the realm that hosts `meho-backplane`, create a client with:
 
 ### The approval client `meho-cli-approve`
 
-An approval is a person's decision. On the command line and REST, MEHO
-accepts an approve only with a token from the person's own approval
-sign-in:
+An approval is a person's decision, and a normal session is enough for
+it. On the command line and REST, MEHO accepts an approve only with a
+token from the person's own approval sign-in:
 
 - the token was made for the approval client (its `azp` claim is
-  `meho-cli-approve`). A `meho login` token or an MCP token never
-  approves, even right after a login;
-- the sign-in is at most 15 minutes old (the `auth_time` claim). Inside
-  these 15 minutes one sign-in may approve several waiting changes. Each
-  approval is still a separate decision about one request;
-- the sign-in asked for the password or a passkey (the `acr` claim is
-  set and is not `0`). Keycloak gives `acr` `1` to a sign-in that asked
-  for the password or a passkey, and `0` to one that came only from the
-  browser's remembered login;
-- when MEHO requires the approval level (by default, as soon as MEHO's
-  check of the approval sign-in is `ok`), the sign-in came through the
-  approval flow: `acr` is `meho-approve` (or the higher `meho-touch`).
-  See [The approval level](#the-approval-level);
-- an operation marked `destructive` needs a sign-in of its own, at most
-  5 minutes old. After it, that sign-in approves nothing more.
+  `meho-cli-approve`). A `meho login` token, an MCP token or an API
+  token never approves, even right after a login;
+- MEHO asks nothing more about the sign-in: not how old it is, and not
+  its `acr`. One sign-in approves every request of one run, also several
+  `destructive` ones. Each approval is still a separate decision about
+  one request.
 
-`meho approvals approve` opens the browser and asks for the password
-again (it sends `prompt=login`, `max_age=0` and
+`meho approvals approve` opens the browser and asks the person to sign
+in (it sends `prompt=login`, `max_age=0` and
 `acr_values=meho-approve`). It keeps the token in
 memory for this one run and never stores it. The approval client gives
-no refresh token, and its access token lasts as long as the approval
-window. When the token runs out, the CLI says so and asks for a new
-sign-in. Reject needs no new sign-in.
+no refresh token. When the token runs out, the CLI says so and asks for
+a new sign-in. Reject needs no new sign-in.
 
-The web interface applies the same age rules to the sign-in behind the
-console session, and it checks that this sign-in asked for the password
-or a passkey.
-When the sign-in is too old, the console shows **Sign in to approve**
-and asks for the password again (see
-[The web console session](#the-web-console-session)). When MEHO requires
-the approval level, the console asks for the same level as the command
-line, with its own approval client (see
-[The console approval client](#the-console-approval-client-meho-web-approve)).
+In the web interface a signed-in person with the right role approves
+with one click, also a `destructive` operation. The console asks for no
+new sign-in. Only for the approve of the person's own change of rights
+it shows **Sign in to approve** when the sign-in is older than 5 minutes
+(see [The web console session](#the-web-console-session)).
 
 Create a second public client with these settings:
 
@@ -170,19 +156,20 @@ Create a second public client with these settings:
 | Web origins | (none) | The CLI is not a web page. |
 | `offline_access` | Not assigned | The approval sign-in never gives a long login. |
 | Use refresh tokens (**Advanced → OpenID Connect Compatibility Modes**) | **Off** | The sign-in gives one access token and no refresh token. |
-| Access Token Lifespan (**Advanced → Advanced settings**) | 15 minutes | As long as the approval window. If you change `config.freshSignInMaxAgeSeconds`, set the same time here. |
+| Access Token Lifespan (**Advanced → Advanced settings**) | 15 minutes | The approval sign-in never gives a long login. One run of `meho approvals approve` that takes longer asks for a new sign-in. |
 
 Give it the default scopes of Step 4 and the mappers of Step 3, except
 `meho-mcp-audience`: its token is only for the approve call. The `basic`
 scope puts `auth_time` into the access token, and the `acr` scope puts
-`acr` into it. Without both, every approve on the command line is
-refused.
+`acr` into it. MEHO records both on the approval row, and it needs
+`auth_time` for the step that asks for a fresh sign-in with this
+client: removing a block on your own login.
 
-**Its own login flow (required).** The approval client signs in with its
+**Its own login flow.** The approval client signs in with its
 own flow, which asks for the password. The flow also gives the
-sign-in its own level, the approval level, so MEHO can tell an approval
-sign-in from any other sign-in (see [The approval level](#the-approval-level)).
-Every install needs it.
+sign-in its own level, the approval level (see [The approval level](#the-approval-level)).
+MEHO shows whether the flow is in place and `meho doctor` warns when it
+is not. MEHO asks for no level at an approve.
 Create it by hand as below, or with the operation
 `keycloak.authflow.ensure_approval_flow`
 ([Add the approval flow to a running realm through MEHO](#add-the-approval-flow-to-a-running-realm-through-meho)).
@@ -271,8 +258,7 @@ tool) shows the state in `approvals.sign_in.state`:
 | `not_checked` | MEHO could not read it. `detail` says why, for example `no_right_to_read_login_flows` or `no_right_to_read_realm`. |
 
 `meho doctor` shows the same state in its line `approval sign-in`, with
-the fix, and in its line `approval level` whether MEHO requires the
-approval level now. MEHO keeps the answer for one minute, so a fix shows
+the fix. The state is shown only: it decides no approve. MEHO keeps the answer for one minute, so a fix shows
 up within a minute. A failed read (a timeout, Keycloak not reachable, an
 odd answer) is kept for 5 seconds only. MEHO reads the realm with its Keycloak admin client
 (`keycloakAdmin` in the chart). Reading login flows and the realm's
@@ -281,29 +267,21 @@ sign-in levels needs the realm-management role `view-realm` (or
 On your own Keycloak, give it `view-realm`. Without it the state is
 `not_checked`.
 
-Two backplane settings control the check:
+These backplane settings belong to the approval sign-in:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `FRESH_SIGN_IN_MAX_AGE_SECONDS` (chart `config.freshSignInMaxAgeSeconds`) | `900` | The approval window: how old the sign-in may be, in seconds (30 to 3600). One sign-in may approve several requests inside it. |
-| `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` (chart `config.perActionSignInMaxAgeSeconds`) | `300` | How old the sign-in may be for an action that needs a fresh sign-in each time: approving a `destructive` operation, and turning approval off or lowering a risk level for an operation. |
+| `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` (chart `config.perActionSignInMaxAgeSeconds`) | `300` | How old the sign-in may be, in seconds (30 to 3600), for an action that needs a fresh sign-in each time: turning approval off or lowering a risk level for an operation, removing a block on your own login, and approving your own change of rights. |
 | `KEYCLOAK_CLI_APPROVE_CLIENT_ID` (chart `config.keycloakCliApproveClientId`) | `meho-cli-approve` | The only client whose tokens can approve on the command line or REST. Empty: only the web interface can approve. |
 | `APPROVAL_ONE_TIME_CODE_ACR_VALUES` (chart `config.approvalOneTimeCodeAcrValues`) | empty (off) | Comma-separated `acr` values that mean "the person entered a one-time code". |
-| `APPROVAL_SIGN_IN_LEVEL` (chart `config.approvalSignInLevel`) | `auto` | Does an approve on the command line or REST need the approval level? `auto`, `off`, `observe` or `required`. See [The approval level](#the-approval-level). |
 
-**Optional one-time code record.** `APPROVAL_ONE_TIME_CODE_ACR_VALUES`
-works as before: an approve whose `acr` is one of its values is recorded
-as a one-time code approval. It fits with the approval level like this:
-
-- The approval flow gives `meho-approve` whether or not the person typed
-  a code. So do not put `meho-approve` into this setting: MEHO would
-  record a sign-in without a code as a one-time code approval.
-- When MEHO requires the approval level, only `meho-approve` and
-  `meho-touch` approve. A flow of your own that gives another `acr` for
-  the code (for example `otp`) is then refused. Use such a flow only
-  with `off` or `observe`.
-
-The sign-in must still be recent: an `acr` value alone never approves.
+**Optional one-time code record.** An approve on the command line or
+REST whose `acr` is one of the values of
+`APPROVAL_ONE_TIME_CODE_ACR_VALUES` is recorded as a one-time code
+approval. The setting only changes what the approval row records. The
+approval flow gives `meho-approve` whether or not the person typed a
+code. So do not put `meho-approve` into this setting: MEHO would record
+a sign-in without a code as a one-time code approval.
 
 #### The approval level
 
@@ -317,54 +295,21 @@ whatever flow ran. The realm therefore names its levels:
 | 2 | `meho-approve` | Only the approval sign-in flow `meho approval sign-in level` |
 | 3 | `meho-touch` | Only the passkey touch flow of the console |
 
-A higher level counts where a lower one is asked for. `meho approvals
-approve` asks Keycloak for the level (`acr_values=meho-approve`).
+`meho approvals approve` asks Keycloak for the level
+(`acr_values=meho-approve`). MEHO asks for no level at an approve: it
+records the `acr` of the sign-in on the audit row of the approval and
+checks nothing about it. So a person who signs in only through a company
+login (no MEHO password) approves like every other person, in the web
+interface and on the command line.
 
-The setting `APPROVAL_SIGN_IN_LEVEL` says what MEHO does with an approve
-on the command line or REST whose token lacks the level:
-
-| Value | What MEHO does |
-|---|---|
-| `auto` (default) | Acts as `required` while MEHO's check of the approval sign-in (`approvals.sign_in.state`) is `ok`, and also when the check fails (a timeout, Keycloak not reachable, an odd answer): then the message is "MEHO could not check the approval sign-in of the realm. Try again in a moment." Acts as `observe` only while the check shows that the realm does not give the level (`flow_missing`, `flow_differs`, `not_bound`), or while MEHO has no admin client or no right to read the realm. |
-| `off` | Approves as before. |
-| `observe` | Approves as before, logs `approval_sign_in_level_missing`, and the audit row of the approval has `level_missing: true` next to the `acr` it saw. |
-| `required` | Refuses with the same `401` and message as an old sign-in, plus: "Your sign-in did not reach the approval level. An admin must check approvals.sign_in in /api/v1/health." `meho approvals approve` then opens a new sign-in. |
-
-`/api/v1/health` shows the value in `approvals.sign_in_level`, what MEHO
-does now in `approvals.sign_in_level_in_force` (`off`, `observe` or
-`required`), and a warning in `approvals.sign_in_level_warning` whenever
-MEHO does not require the level (the value is `off` or `observe`, or it
-is `auto` and MEHO acts as `observe`), and also when MEHO could not read
-the realm. The warning covers the console's approval client too (see
-[The console approval client](#the-console-approval-client-meho-web-approve)).
-The audit row of an approval records the mode in force in
-`level_in_force`.
-
-- With the default `auto`, MEHO requires the level as soon as the realm
-  gives it. Fix what `approvals.sign_in` names until it is `ok`.
-- Under `required`, a missing flow or binding refuses every approve on
-  the command line and REST: the client then signs in through the
-  realm's normal flow and gets `acr` `1`. `approvals.sign_in` names the
-  cause.
-- Known limit: when MEHO requires the level, a person who signs in only
-  through a company login (no MEHO password) cannot approve in the web
-  interface and not on the command line, until they have a MEHO password
-  and a one-time code. On the built-in Keycloak with the default `auto`,
-  this starts with the upgrade to v0.49.0: it adds the client
-  `meho-web-approve` and binds it, and from then on the console needs the
-  approval sign-in level. What you can do: give these approvers a MEHO
-  password and a one-time code, or set `APPROVAL_SIGN_IN_LEVEL=observe`
-  for now.
-- The web interface uses the same setting for its own approval client
-  `meho-web-approve`. See
-  [The console approval client](#the-console-approval-client-meho-web-approve).
+`/api/v1/health` shows the state of the flow in `approvals.sign_in` and
+shows no sign-in level.
 
 #### The console approval client `meho-web-approve`
 
-The console's normal login (`meho-web`) never gives the approval level,
-also right after a new login. So the console has a second client, used
-only for the sign-in before an approve. The console's normal login does
-not change.
+The console has a second client. It uses it for one thing: the fresh
+sign-in before it shows a secret value. An approve in the console does
+not use it. The console's normal login does not change.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -372,41 +317,21 @@ not change.
 | Client authentication | **On**, with the **same secret as `meho-web`** | The backplane uses one secret (`UI_KEYCLOAK_CLIENT_SECRET`) for both console clients. |
 | Standard flow | **On**, PKCE method `S256` | The browser sign-in. |
 | Direct access grants, device grant, service accounts | **Off** | Each of them would skip the approval flow. |
-| Valid redirect URIs | `https://<host>/ui/auth/approval-callback` | The approval sign-in comes back here. |
-| Use refresh tokens | **Off** | The console keeps the token only until the next approve. |
-| Access token lifespan | `900` seconds | As long as the approval window. |
+| Valid redirect URIs | `https://<host>/ui/auth/approval-callback` | The second sign-in comes back here. |
+| Use refresh tokens | **Off** | The console keeps the token with the session, for a short time. |
+| Access token lifespan | `900` seconds | The second sign-in never gives a long login. |
 | Default client scopes | `basic`, `roles`, `web-origins`, `acr`, `profile`, `email` | The same as `meho-cli-approve`. |
 | Protocol mappers | The same as `meho-cli-approve` | The token must carry the claims MEHO checks. |
 | Authentication flow overrides → Browser Flow | `meho approval sign-in level` | The flow gives the approval level. |
 
-What happens:
-
-- Under `required` (and under `auto` when MEHO's check of this client's
-  binding is `ok`), the Approve button needs the console approval
-  sign-in. The console sends the person to Keycloak with this client,
-  `prompt=login`, `max_age=0` and `acr_values=meho-approve`. The person
-  types the password (and the code). The console keeps the token with
-  the session and approves with it while it is recent. A normal console
-  session never approves, also a fresh one.
-- Under `observe` the console approves as before and records the level
-  it saw. Under `off` it approves as before.
-- The audit row of every approval records the channel (`web` or
-  `rest`), the `acr` and `level_in_force`.
-
-A sign-in through a company login from the approval page does not run the
-approval flow's steps, so it gets no level, and MEHO refuses it under
-`required`. Keycloak still shows the company login's button on that page.
-Keycloak can set a login theme for one client, and such a theme could
-hide the button; MEHO does not ship one yet.
+What happens: before the console shows a secret value, it sends the
+person to Keycloak with this client, `prompt=login`, `max_age=0` and
+`acr_values=meho-approve`. The person signs in. The console keeps the
+token with the session and shows values while that sign-in is at most 5
+minutes old.
 
 `/api/v1/health` shows this client's state in `approvals.web_sign_in`
-(the same states as `approvals.sign_in`) and what MEHO does for the
-console in `approvals.web_sign_in_level_in_force`. Under `auto` the two
-clients can differ: `approvals.sign_in_level_warning` also warns when the
-console does not require the level, or when MEHO could not read this
-client. When the console refuses an approve for a missing level, its
-message says: "An admin must check approvals.web_sign_in in
-/api/v1/health."
+(the same states as `approvals.sign_in`).
 
 The Keycloak that ships with the MEHO chart creates this client on the
 next upgrade. On your own Keycloak, create it by hand as above, then run
@@ -423,9 +348,8 @@ managed realm), adds the name `meho-approve` (level 2) to the realm's
 sign-in levels, and makes the flow the browser flow of `meho-cli-approve`. It waits
 for approval
 ([who may approve](../guides/approvals-and-break-glass.md#who-may-approve)).
-It is a change of rights. In MEHO's own login realm a platform admin
-makes it alone in the web console, after a fresh sign-in, or approves it
-there; outside it an admin (a tenant admin or a platform admin) approves
+It is a change of rights. In MEHO's own login realm only a platform admin
+approves it; outside it an admin (a tenant admin or a platform admin) approves
 it with a click in the web console, and may be the person who asked
 (see [Changes of rights](../guides/approvals-and-break-glass.md#changes-of-rights)).
 With the built-in Keycloak, `helm upgrade` adds the flow without this call.
@@ -605,9 +529,8 @@ Keycloak reads the chart's realm file only when it makes the realm.
 The chart's setup step does not add this flow to a realm that runs
 already: it is the console's own login flow. Use the operation
 `keycloak.authflow.ensure_approval_touch` instead. It waits for
-approval. It is a change of rights. In MEHO's own login realm a platform admin
-makes it alone in the web console, after a fresh sign-in, or approves it
-there; outside it an admin (a tenant admin or a platform admin) approves
+approval. It is a change of rights. In MEHO's own login realm only a platform admin
+approves it; outside it an admin (a tenant admin or a platform admin) approves
 it with a click in the web console, and may be the person who asked
 (see [Changes of rights](../guides/approvals-and-break-glass.md#changes-of-rights)).
 
@@ -787,8 +710,8 @@ without it, the command writes the all-zero UUID to the three groups.
 ### Who may approve their own changes
 
 A person in **`MEHO-Admins`** may approve their own changes, on
-purpose: with a click in the web interface, or on the command line after
-a fresh sign-in. They may also approve other people's `dangerous` and
+purpose: with a click in the web interface, or on the command line.
+Approving their own change of rights needs a fresh sign-in. They may also approve other people's `dangerous` and
 `destructive` changes. Agents and other machine logins never approve. The
 rules for every group are in
 [Approvals and break-glass](../guides/approvals-and-break-glass.md#who-may-approve).
@@ -1295,17 +1218,18 @@ The two MEHO settings are `UI_SESSION_SLIDING_EXTENSION_SECONDS`
 (default `3600`) and `UI_SESSION_ABSOLUTE_LIFETIME_SECONDS` (default
 `36000`). If you change them, change the realm values to match.
 
-**Approving in the console needs a recent sign-in.** The console session
-may be hours old, but an approval needs the sign-in behind it to be at
-most 15 minutes old (`FRESH_SIGN_IN_MAX_AGE_SECONDS`) and to have asked
-for the password or a passkey (the `acr` claim). A `destructive` operation needs a
-sign-in of its own, at most 5 minutes old. When the sign-in is too old,
+**Approving in the console needs only the session.** The console session
+may be hours old: a signed-in person with the right role approves with
+one click, also a `destructive` operation. One approval needs a fresh
+sign-in: approving your own change of rights needs the sign-in behind
+the session to be at most 5 minutes old
+(`PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`). When it is older,
 the request shows **Sign in to approve** in place of **Approve**. That
 link starts a console login with `prompt=login` and `max_age=0`, so
 Keycloak asks for the password (and the code, or a passkey) also in a
 browser it remembers. The person then opens the request again and
 approves. Deny needs no new sign-in. For this check the `meho-web` client
-needs the `basic` and `acr` default scopes. The realm file of the
+needs the `basic` default scope, which puts `auth_time` into the token. The realm file of the
 built-in Keycloak sets them. `meho admin keycloak bootstrap-clients` does
 not touch `meho-web`: on your own Keycloak, assign them by hand.
 
@@ -1380,33 +1304,38 @@ Keycloak 26.7 replaced the old setting **Require discoverable credential**
 
 ### What stays strict
 
-- **Approvals still ask every time, on every surface.** The fresh
-  sign-in for an approval
-  (see [The approval client](#the-approval-client-meho-cli-approve))
-  sends `prompt=login` and `max_age=0`. Keycloak then asks again, also in
-  a remembered browser: password and code, or a passkey. MEHO also checks
-  the sign-in time in the token. A token from a remembered browser keeps
-  the time of the first sign-in, so a browser cookie alone cannot approve
-  on the command line, through REST, or in the console.
-- **Approvals in the console need the same recent sign-in.** The console
-  checks the sign-in behind the console session: at most 15 minutes old,
-  5 minutes for a `destructive` operation, and it must have asked for the
-  password or a passkey. When it is older, the request shows **Sign in to
-  approve**, and that login asks for the password or a passkey also in a
-  remembered browser (see
+- **The steps that need a fresh sign-in check the sign-in time every
+  time.** These are: removing a block on your own login, approving your
+  own change of rights, and confirming a group of imported operations in
+  the console. On each of them MEHO checks the sign-in time in the token:
+  at most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (5 minutes by
+  default). When the sign-in is older, MEHO asks for a new one. That
+  sign-in sends `prompt=login` and `max_age=0`, so Keycloak asks again,
+  also in a remembered browser: password and code, or a passkey. A token
+  from a remembered browser keeps the time of the first sign-in, so a
+  browser cookie alone does not pass. An approval of any other request
+  needs only a normal session.
+- **Approving your own change of rights in the console needs the same
+  fresh sign-in.** The console checks the sign-in behind the console
+  session: at most 5 minutes old. When it is older, the request shows
+  **Sign in to approve**, and that login asks for the password or a
+  passkey also in a remembered browser (see
   [The web console session](#the-web-console-session)). Deny needs no new
   sign-in.
 - **The console keeps its own limit.** MEHO ends a console session after
   `UI_SESSION_ABSOLUTE_LIFETIME_SECONDS` (10 hours by default). The longer
   Keycloak login does not make it longer. After that limit the console
   sends the person to the login page. In a remembered browser, that login
-  asks nothing, and the new session can read and deny, but not approve
-  until the person signs in again with the password.
+  asks nothing. The new session can read, deny and approve, because an
+  approval needs only a normal session. It cannot do a step that needs a
+  fresh sign-in until the person signs in again with the password or a
+  passkey.
 
 ### The risk, and how to end a login
 
 Whoever uses the unlocked computer has the person's login for up to 30
-days. So lock the computer when you leave it. To end a remembered login:
+days, and can approve waiting requests with it in the web console. So
+lock the computer when you leave it. To end a remembered login:
 
 - **The person** logs out in that browser: **Log out** in the MEHO
   console, or **Sign out** on the Keycloak account page.
@@ -1426,12 +1355,12 @@ clicks **Sign in with Passkey**, or picks the passkey that the browser
 offers in the user name field. When a passkey was used, Keycloak skips the
 one-time code.
 
-A passkey also counts as the fresh sign-in of an approval. MEHO checks
-the same things as after a password: the sign-in time in the token, and
-that Keycloak asked for the password or a passkey (`acr` is `1`). So one
+A passkey also counts where MEHO asks for a fresh sign-in. MEHO checks
+the same thing as after a password: the sign-in time in the token. So one
 tap with Face ID, Touch ID, a fingerprint or Windows Hello is enough:
 
-- **In the console**, **Sign in to approve** opens the normal login page.
+- **In the console**, **Sign in to approve** (shown only for your own
+  change of rights) opens the normal login page.
   A passkey there skips the one-time code.
 - **On the command line**, `meho approvals approve` uses its own login
   flow, `meho approval sign-in level`. Its password page shows **Sign in with
@@ -1440,7 +1369,7 @@ tap with Face ID, Touch ID, a fingerprint or Windows Hello is enough:
   code after the passkey.
 
 If you set `APPROVAL_ONE_TIME_CODE_ACR_VALUES`, MEHO records a passkey
-approval as a normal fresh sign-in, not as a one-time code.
+approval as a normal approval sign-in, not as a one-time code.
 
 The steps to add a passkey on each kind of device are on the page
 [MEHO on your phone and laptop](../guides/phone-and-laptop.md#sign-in-with-a-passkey).
@@ -1623,8 +1552,8 @@ usually appear:
 | Token issued, every call 401s with `invalid_audience` / `missing_tenant_claim` / `missing_tenant_role_claim` | Missing protocol mappers, or the person is in none of the role groups | Step 3 — add all the mappers; Step 5 — put the person in one group. Then log out and back in. |
 | Everyone gets the same role, whatever their group | A fixed-value (Hardcoded claim) `tenant_role` mapper is still on the client | Delete it, and add the User Attribute mapper of Step 3 in the admin console. On an existing realm, do not run `meho admin keycloak bootstrap-clients` for this: it rewrites all the mappers and clients. |
 | Token issued, every call 401s with `invalid_token` or `missing_sub`; the decoded token has no `sub` | The `basic` scope is not a default scope on the client | Step 4 — assign it, re-login (existing tokens stay broken). |
-| `meho approvals approve` fails with `fresh_sign_in_required` right after you signed in again | The access token has no `auth_time` or no `acr` (the `basic` or `acr` scope is missing), or it was not made for the approval client (the chart's `config.keycloakCliApproveClientId` does not name the client), or the client does not use its own login flow | Step 4 — assign `basic` and `acr` to `meho-cli-approve`; check the client ID and its login flow in Step 2. Or approve in the web interface. |
-| The console shows **Sign in to approve** right after you signed in with your password | The access token of `meho-web` has no `auth_time` or no `acr` (the `basic` or `acr` scope is missing on `meho-web`), or `FRESH_SIGN_IN_MAX_AGE_SECONDS` is very short | Step 4 — assign `basic` and `acr` to `meho-web` as default scopes, then sign in again. |
+| `meho approvals approve` fails with `approval_sign_in_required` right after you signed in | The access token was not made for the approval client: the chart's `config.keycloakCliApproveClientId` does not name the client | Check the client ID in Step 2. Or approve in the web interface. |
+| For your own change of rights, the console shows **Sign in to approve** right after you signed in with your password | The access token of `meho-web` has no `auth_time` (the `basic` scope is missing on `meho-web`), or `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` is very short | Step 4 — assign `basic` to `meho-web` as a default scope, then sign in again. |
 | The browser shows "Client not found" or "Invalid parameter: redirect_uri" during `meho approvals approve` | `meho-cli-approve` is missing, or `http://127.0.0.1:*` is not one of its redirect URIs | Step 2 — create it, or add the redirect URI with `keycloak.client.update`. Use `meho admin keycloak bootstrap-clients` only on a new realm. |
 | `meho login` times out before you can approve | An ambient wrapper timeout (CI step, IDE task) shorter than the approval wait | Run `meho login` in a real terminal, or raise the wrapper timeout. |
 | MCP login fails with `invalid_scope` ("Invalid scopes: …") and the Keycloak login page never appears | The client asked for a scope that `meho-mcp` does not offer: `offline_access`, `mcp:read`, `mcp:execute` or `mcp:admin` | Create the scope if it is missing (for example with `keycloak.client_scope.create`), then assign it as an **optional** scope on `meho-mcp` (see the MCP client table above). On a new realm, `meho admin keycloak bootstrap-clients` does both. |

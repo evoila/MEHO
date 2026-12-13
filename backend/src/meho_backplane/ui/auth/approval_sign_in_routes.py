@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The console's approval sign-in: ``/ui/auth/approval-sign-in`` (#6282).
+"""The console's second sign-in: ``/ui/auth/approval-sign-in`` (#6282).
 
-An approval in the console needs the same sign-in level as one on the
-command line. The console's normal login (``meho-web``) never gives that
-level. So before an approve, the console sends the person to one more
+Before the console shows a secret value, the person must have signed in
+again a short time before. So the console sends the person to one more
 sign-in with its own approval client
 (:attr:`~meho_backplane.settings.Settings.ui_keycloak_approve_client_id`,
 default ``meho-web-approve``). Keycloak binds that client to the approval
@@ -25,9 +24,10 @@ the one-time code. The console's normal login does not change.
   when it belongs to the session's person and comes from the approval
   client. Then it sends the person back to ``return_to``.
 
-The approve itself checks the kept token
-(:func:`~meho_backplane.auth.web_approval_sign_in.check_web_approval_sign_in`).
-No token is ever logged.
+The value page checks the kept token
+(:func:`~meho_backplane.ui.routes.secret_values.sign_in.is_fresh_secret_sign_in`).
+An approve in the console does not use this sign-in: the session's own
+sign-in is enough. No token is ever logged.
 """
 
 from __future__ import annotations

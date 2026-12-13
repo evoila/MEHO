@@ -662,10 +662,10 @@ print(json.loads(base64.urlsafe_b64decode(p)).get("approver"))
 Requires a deployed backplane and a parked `requires_approval` request.
 With a `read_only` **+** `approver=true` token, the approvals decide route
 clears the gate while dispatch stays refused. An approval on the command
-line or REST needs a token from a fresh approval sign-in (the
+line or REST needs a person's token of the approval client (the
 `meho-cli-approve` client, as `meho approvals approve` gets it). With a
 normal login token, the decide route answers 401
-`insufficient_user_authentication` and the request stays pending:
+`approval_sign_in_required` and the request stays pending:
 
 ```bash
 # Clears require_approvals_access (200, decision applied):

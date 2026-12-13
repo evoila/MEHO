@@ -117,7 +117,7 @@ What the command prints depends on your MEHO version:
     meho approvals approve <approval id>
     ```
 
-    The command opens your browser for a fresh sign-in. A tenant admin
+    The command opens your browser for a sign-in. A tenant admin
     may approve their own request. See
     [Approve on the command line](approvals-and-break-glass.md#approve-on-the-command-line).
     `meho approvals list` shows the requests that still wait.

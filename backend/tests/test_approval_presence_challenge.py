@@ -569,15 +569,14 @@ async def test_touch_binding_names_the_row() -> None:
 
 
 def test_audit_payload_without_a_touch_is_as_before() -> None:
-    auth = ApprovalAuth(channel="rest", method="fresh_sign_in", auth_time=1700, sid="s", acr="1")
-    payload = auth.audit_payload("person", single_use=True)
+    auth = ApprovalAuth(channel="rest", method="approval_sign_in", auth_time=1700, sid="s", acr="1")
+    payload = auth.audit_payload("person")
     assert payload == {
         "channel": "rest",
-        "method": "fresh_sign_in",
+        "method": "approval_sign_in",
         "auth_time": 1700,
         "acr": "1",
         "sign_in_key": auth.sign_in_key("person"),
-        "single_use": True,
     }
     assert list(payload) == [
         "channel",
@@ -585,7 +584,6 @@ def test_audit_payload_without_a_touch_is_as_before() -> None:
         "auth_time",
         "acr",
         "sign_in_key",
-        "single_use",
     ]
 
 

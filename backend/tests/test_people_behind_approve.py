@@ -58,6 +58,7 @@ from meho_backplane.policy.approve import may_approve
 from meho_backplane.policy.shadow import approval_ask_of, asker_of
 from meho_backplane.settings import get_settings
 from meho_backplane.web_push.send import _snapshot as push_snapshot
+from tests._fresh_sign_in_proof import fresh_proof
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-0000000b0101")
 _AGENT_SUB = "agent-sa-sub"
@@ -145,8 +146,15 @@ async def _load(request_id: uuid.UUID) -> ApprovalRequest:
 
 
 async def _approve(request_id: uuid.UUID, approver: Operator) -> ApprovalRequest:
+    """Approve as *approver*, signed in just now.
+
+    A person behind the agent that asked for a change of rights needs a
+    fresh sign-in, like for their own change.
+    """
     async with get_sessionmaker()() as session:
-        decided = await approve_request(session, request_id, operator=approver, params=_PARAMS)
+        decided = await approve_request(
+            session, request_id, operator=approver, params=_PARAMS, approval_auth=fresh_proof()
+        )
         await session.commit()
         return decided
 

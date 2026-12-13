@@ -41,6 +41,7 @@ from meho_backplane.operations.grant_approval import (
     is_rights_change,
 )
 from meho_backplane.ui.routes.approvals.render import project_request_to_view
+from tests._fresh_sign_in_proof import fresh_proof
 from tests.test_api_v1_approvals_fresh_sign_in import (
     _TENANT_A,
     _client,  # noqa: F401 -- fixture: the REST test client and its signing key
@@ -122,8 +123,15 @@ async def _park(
 
 
 async def _approve(request_id: uuid.UUID, operator: Operator) -> ApprovalRequest:
+    """Approve in a console session that signed in just now.
+
+    A person who approves their own change of rights needs a fresh
+    sign-in, so the helper brings the proof of one.
+    """
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=operator, params=_PARAMS)
+        request = await approve_request(
+            session, request_id, operator=operator, params=_PARAMS, approval_auth=fresh_proof()
+        )
         await session.commit()
         return request
 

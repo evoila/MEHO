@@ -25,32 +25,6 @@ const approvalFlowFix = "a platform admin runs the operation keycloak.authflow.e
 	"on the Keycloak target in the web console; asked with a token, a second platform admin " +
 	"approves it; with the built-in Keycloak, `helm upgrade` does it too; see " + approvalFlowDocs
 
-// approvalLevelCheckName names the doctor line for the approval level.
-const approvalLevelCheckName = "approval level"
-
-// addApprovalLevelCheck adds one line that says whether MEHO requires the
-// approval level of an approval sign-in now (approvals.sign_in_level_in_force
-// in /api/v1/health, #6281). Only "required" passes. A backplane that
-// does not report it gets no line.
-func addApprovalLevelCheck(r *doctorReport, h *api.HealthResponse) {
-	if h.Approvals == nil || h.Approvals.SignInLevelInForce == nil {
-		return
-	}
-	a := h.Approvals
-	if *a.SignInLevelInForce == "required" && a.SignInLevelWarning == nil {
-		r.add(authed(approvalLevelCheckName, doctorOK, "",
-			"an approve on the command line needs the approval level", ""))
-		return
-	}
-	warning := "MEHO does not require the approval level"
-	if a.SignInLevelWarning != nil {
-		warning = *a.SignInLevelWarning
-	}
-	r.add(authed(approvalLevelCheckName, doctorWarn, "", warning,
-		"fix the approval sign-in line above, or set APPROVAL_SIGN_IN_LEVEL (chart config.approvalSignInLevel) "+
-			"to auto or required; see "+approvalFlowDocs))
-}
-
 // addApprovalSignInCheck adds one line with the state of the approval
 // sign-in that the backplane reports in /api/v1/health (approvals.sign_in).
 // Only "ok" passes. Every other state is a warning: the doctor checks

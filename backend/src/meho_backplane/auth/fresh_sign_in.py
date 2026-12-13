@@ -3,22 +3,20 @@
 
 """The fresh sign-in check: proof that a person just entered their credentials.
 
-Some actions must come from a person, not from a token that an agent or a
-script could hold: turning approval off for an operation (#4711) and, with
-#3979, approving a waiting change on the CLI or REST. The proof is the
-token's ``auth_time`` claim (OIDC Core section 2): the time of the last
-sign-in. A token refresh keeps that time (RFC 9470 section 6.1), so an old
-sign-in stays old however often the token is renewed.
+Some actions must come from a person who just signed in, not from a token
+that an agent or a script could hold. These are the dangerous settings:
+turning approval off or lowering a risk level for an operation (#4711),
+removing a block on the person's own login, and approving the person's own
+change of rights. An approve of any other request needs no fresh sign-in.
+The proof is the token's ``auth_time`` claim (OIDC Core section 2): the
+time of the last sign-in. A token refresh keeps that time (RFC 9470
+section 6.1), so an old sign-in stays old however often the token is
+renewed.
 
 :func:`has_fresh_sign_in` passes only for a person (not an agent, a service
 account or a runner) whose ``auth_time`` is at most *max_age_seconds* old.
-There are two limits (#5515):
-
-* ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` (default 300) for an action that
-  needs a fresh sign-in each time: turning approval off, and approving a
-  ``destructive`` operation. It is the default here.
-* ``FRESH_SIGN_IN_MAX_AGE_SECONDS`` (default 900), the approval window: one
-  sign-in may approve several other requests while it is this young.
+The limit is ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` (default 300); it is
+the default here.
 
 A token without ``auth_time`` fails (fail closed).
 :func:`fresh_sign_in_challenge` builds the ``401`` answer from RFC 9470
@@ -26,8 +24,10 @@ section 3, so a client knows to sign in again.
 
 The web console uses this check before it shows a secret value, with a
 limit of 300 seconds, on the ``auth_time`` of its own second sign-in
-(:mod:`meho_backplane.ui.routes.secret_values.sign_in`). For its other
-actions, a click in the web session is the person's proof.
+(:mod:`meho_backplane.ui.routes.secret_values.sign_in`). It uses it on the
+session's own sign-in for a dangerous setting
+(:mod:`meho_backplane.ui.routes.approvals.sign_in`). For its other actions,
+a click in the web session is the person's proof.
 """
 
 from __future__ import annotations

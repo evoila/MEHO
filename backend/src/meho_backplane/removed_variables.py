@@ -82,6 +82,13 @@ REMOVED_VARIABLES: Final[Mapping[str, str]] = {
     "MCP_REVEAL_FETCH": (
         "the person who asked reads an approved secret value on the value page of the web console"
     ),
+    "FRESH_SIGN_IN_MAX_AGE_SECONDS": (
+        "an approval needs only a normal session; PER_ACTION_SIGN_IN_MAX_AGE_SECONDS is the "
+        "limit of each step that still needs a fresh sign-in"
+    ),
+    "APPROVAL_SIGN_IN_LEVEL": (
+        "an approval needs only a normal session; MEHO asks for no sign-in level"
+    ),
 }
 
 #: The names that stop the start when set to a true value, with what

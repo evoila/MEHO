@@ -75,6 +75,8 @@ _REMOVED_FIELDS = (
     "sandbox_mode_confirm",
     "sandbox_delete_grants_from_api",
     "mcp_reveal_fetch",
+    "fresh_sign_in_max_age_seconds",
+    "approval_sign_in_level",
 )
 
 
@@ -154,7 +156,7 @@ def test_the_search_tells_a_longer_name_from_a_shorter_one() -> None:
     files = {
         "a.py": "MEHO_SANDBOX_MODE_CONFIRM\n",
         "b.py": "MY_CUSTOM_POLICY_NOTE and CUSTOM_POLICYX\n",
-        "c.py": "YOLO_MODE and APPROVAL_SIGN_IN_LEVEL\n",
+        "c.py": "YOLO_MODE and PER_ACTION_SIGN_IN_MAX_AGE_SECONDS\n",
     }
     assert _files_that_name_one(files) == ["a.py:1: MEHO_SANDBOX_MODE_CONFIRM"]
 

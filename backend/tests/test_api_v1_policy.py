@@ -76,6 +76,7 @@ from meho_backplane.policy.service import NO_CHANGE, POLICY_CHANGED, build_plan
 from meho_backplane.policy.stamp import take_rule
 from meho_backplane.settings import get_settings
 
+from ._fresh_sign_in_proof import fresh_proof
 from ._oidc_jwt_helpers import (
     DEFAULT_TENANT_ID,
     make_rsa_keypair,
@@ -200,8 +201,11 @@ async def _requests() -> list[ApprovalRequest]:
 
 
 async def _approve(request_id: uuid.UUID, approver: Operator) -> Any:
+    """Approve as *approver*, signed in just now (their own import needs a fresh sign-in)."""
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=approver)
+        request = await approve_request(
+            session, request_id, operator=approver, approval_auth=fresh_proof()
+        )
         await session.commit()
     return await resume_dispatch_after_approval(operator=approver, request=request)
 

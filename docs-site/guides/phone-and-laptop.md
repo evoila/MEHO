@@ -82,7 +82,7 @@ browser maker cannot read the text. The push service does see the
 request id (see [What leaves your network](#what-leaves-your-network)).
 
 A tap opens the approvals page of your MEHO. You approve there as always:
-with a fresh sign-in or a passkey, and a click. A notification does not
+signed in, with one click. A notification does not
 let you approve, and it does not change who may approve.
 
 ### The VPN
@@ -170,10 +170,10 @@ A passkey is a login key that your device keeps for you. You unlock it
 with Face ID, Touch ID, a fingerprint or Windows Hello. With a passkey:
 
 - you sign in to MEHO with one tap, with no password and no one-time code;
-- the sign-in for an approval is one tap too. A passkey counts as the
-  fresh sign-in that an approval needs. The time limits stay the same:
-  the sign-in may be at most 15 minutes old, and 5 minutes for a
-  `destructive` operation;
+- a fresh sign-in is one tap too. A passkey counts where MEHO asks for
+  a fresh sign-in, for example when you approve your own change of
+  rights. The time limit stays the same: the sign-in may be at most 5
+  minutes old;
 - a fake login page cannot use it. The passkey works only on your MEHO's
   login page.
 
@@ -223,11 +223,12 @@ your fingerprint or your PIN. You are signed in.
 
 ### Approve
 
-1. Open the request on the approvals page.
-2. When your sign-in is too old, the request shows **Sign in to approve**
-   instead of **Approve**. Click it, then click **Sign in with Passkey**
-   and confirm on the device.
-3. Open the request again and click **Approve**.
+1. Open the request on the approvals page and click **Approve**. Your
+   session is enough.
+2. Only for your own change of rights: when your sign-in is older than 5
+   minutes, the request shows **Sign in to approve** instead of
+   **Approve**. Click it, then click **Sign in with Passkey** and confirm
+   on the device. Then open the request again and click **Approve**.
 
 On the command line, `meho approvals approve` opens the browser, and its
 login page offers the passkey too. If you have a one-time code, that

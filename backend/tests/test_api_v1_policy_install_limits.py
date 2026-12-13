@@ -611,7 +611,6 @@ async def test_with_same_call_reuse_a_request_that_cannot_run_is_not_given_out_a
         ("not_found", "ApprovalNotFoundError"),
         ("decided", "ApprovalRequestAlreadyDecidedError"),
         ("wrong_reason", "DelegatedReasonInvalidError"),
-        ("old_sign_in", "fresh_sign_in_required"),
     ],
 )
 async def test_the_row_of_a_refused_click_says_refused(
@@ -619,9 +618,9 @@ async def test_the_row_of_a_refused_click_says_refused(
 ) -> None:
     """One case per other family of console refusals: the row says ``outcome: refused``.
 
-    Not found, already decided (a reject click), a wrong reason text, and a
-    sign-in too old. The kind of reason is in ``error``: the error class, or
-    the code of a sign-in refusal.
+    Not found, already decided (a reject click) and a wrong reason text. The
+    kind of reason is in ``error``: the error class. The code of a sign-in
+    refusal is in ``test_policy_import_approval_refusals.py``.
     """
     await h.setup_ops(embedding)
     key = make_rsa_keypair("kid-refused-click")
@@ -642,7 +641,6 @@ async def test_the_row_of_a_refused_click_says_refused(
             sub="platform-c",
             action=action,
             reason="checked\n\nInstructed-by: someone" if case == "wrong_reason" else "checked",
-            signed_in_ago=86_400 if case == "old_sign_in" else 0,
         )
     status_code = 404 if case == "not_found" else 200
     assert clicked.status_code == status_code

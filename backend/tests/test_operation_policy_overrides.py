@@ -41,6 +41,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from meho_backplane.api.v1.connectors_ingest import _policy_edit_http_error
 from meho_backplane.api.v1.connectors_ingest import router as connectors_ingest_router
 from meho_backplane.api.v1.operation_overrides import router as overrides_router
 from meho_backplane.auth.fresh_sign_in import fresh_sign_in_challenge, has_fresh_sign_in
@@ -884,6 +885,42 @@ async def _install_override() -> OperationPolicyOverride:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.asyncio
+async def test_turning_approval_off_still_needs_a_sign_in_inside_the_per_action_limit(
+    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dangerous setting keeps its fresh sign-in: at most 300 seconds old.
+
+    An install that still sets the removed approval variable to an hour
+    gets the same answer: MEHO does not read it.
+    """
+    monkeypatch.setenv("FRESH_SIGN_IN_MAX_AGE_SECONDS", "3600")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    await _register_typed(embedding, requires_approval=True)
+    now = int(time.time())
+    old = _operator(tenant_id, platform_admin=True, auth_time=now - 400)
+    newer = _operator(tenant_id, platform_admin=True, auth_time=now - 200)
+
+    with pytest.raises(OpPolicyEditError) as caught:
+        await _turn_off(old, reason="read-only in practice", person_present=has_fresh_sign_in(old))
+
+    assert caught.value.code == "approval_off_needs_fresh_sign_in"
+    refused = _policy_edit_http_error(caught.value)
+    assert refused.status_code == 401
+    assert refused.headers == {
+        "WWW-Authenticate": 'Bearer error="insufficient_user_authentication", max_age=300'
+    }
+    assert await _effective(tenant_id) == ("caution", True)
+    async with get_sessionmaker()() as session:
+        edits = (await session.execute(select(AuditLog).where(AuditLog.path == _EDIT_OP))).all()
+    assert edits == []
+
+    await _turn_off(newer, reason="read-only in practice", person_present=has_fresh_sign_in(newer))
+    payload = await _last_edit_audit()
+    assert payload["reason"] == "read-only in practice"
+
+
 def test_has_fresh_sign_in() -> None:
     now = time.time()
     tenant_id = uuid.uuid4()
@@ -900,7 +937,8 @@ def test_fresh_sign_in_max_age_comes_from_the_environment(
     """``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` sets the check and the 401 challenge.
 
     Turning approval off needs a fresh sign-in each time (#5515), so it
-    reads the per-action limit, not the approval window.
+    reads the per-action limit. The removed approval variable, still set
+    on an older install, changes nothing.
     """
     monkeypatch.setenv("PER_ACTION_SIGN_IN_MAX_AGE_SECONDS", "60")
     monkeypatch.setenv("FRESH_SIGN_IN_MAX_AGE_SECONDS", "900")

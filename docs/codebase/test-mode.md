@@ -17,8 +17,11 @@ Never turn test mode on for an install that reaches real systems.
   and `YOLO_MODE_ROBOT_SUB` empty, MEHO refuses to start with a plain
   message.
 - With test mode on, the robot login approves every waiting request in
-  the web console without the approval sign-in, also its own change of
-  rights or of the policy. Every other login keeps every sign-in rule.
+  the web console with its session, also its own change of rights or of
+  the policy: no fresh sign-in is asked from it at an approve. Its
+  decisions are marked on the approval row. Every other login keeps every
+  sign-in rule: a person who approves their own change of rights needs a
+  fresh sign-in.
 - The robot login keeps its role. A robot login with the Reader role is
   refused like any Reader. The approve rules (who may approve which risk
   level, the self-approval rule) hold as for a person.
@@ -85,21 +88,23 @@ A console approve (`POST /ui/approvals/{id}/approve`):
 
 1. The route calls `web_approval_auth`
    (`ui/routes/approvals/sign_in.py`). When `is_test_mode_robot` is true,
-   it returns `test_mode_robot_auth(operator)` and asks no approval
-   sign-in, for every request. For every other login it runs the approval
-   sign-in check as before.
+   it returns `test_mode_robot_auth(operator)`, for every request. For
+   every other login it returns the proof of the session's own sign-in
+   (`session_auth`).
 2. `approve_request` (`operations/approval_queue.py`) checks the role,
    the approve rules and the request as for every approve.
 3. For a robot proof (`_is_test_mode_robot_proof`: the proof is marked,
-   and the login is still the robot with test mode on), the sign-in age
-   and one-use checks are not asked. Any other proof keeps them.
+   and the login is still the robot with test mode on), no fresh sign-in
+   is asked for the approve of the login's own change of rights
+   (`fresh_sign_in_missing`). Any other proof keeps that check.
 4. The `approval.decision` audit row carries `approval_auth` with
    `test_mode_robot: true` and `method: test_mode_robot_session`, and
    `rule: "test_mode:robot_approval"`. The `approval.approved` step event
    carries `test_mode_robot: true`.
 
 The Approve button: `approve_sign_in_state` tells the console that the
-robot login needs no sign-in, so the button is active on every request.
+robot login needs no fresh sign-in, so the button is active on every
+request, also on its own change of rights.
 
 A console reject (`POST /ui/approvals/{id}/reject`) needs no new sign-in
 for anyone. A reject by the robot login passes `test_mode_robot_auth` to
@@ -111,7 +116,7 @@ A reject row never counts as a use of a sign-in, also when it holds
 up a sign-in that a later approve needs.
 
 A REST or CLI approve builds its proof with
-`check_fresh_approval_sign_in`, which never marks a proof as a robot
+`approval_sign_in_auth`, which never marks a proof as a robot
 proof. So test mode changes nothing on those paths. The guard test
 `test_no_approve_path_outside_the_console_reads_test_mode` in
 `backend/tests/cross/test_yolo_mode.py` fails when a REST route, an MCP tool or
@@ -142,8 +147,8 @@ install variables and never in the settings file (see
 
 ## Dependencies
 
-- The console approval sign-in: [approvals.md](approvals.md) and
-  `auth/web_approval_sign_in.py`.
+- The proof of a console approve: [approvals.md](approvals.md) and
+  `ui/routes/approvals/sign_in.py`.
 - The MCP server instructions: `mcp/server.py` (`_test_mode_band`).
 - The CLI: `cli/internal/cmd/status.go` (`printTestModeWarning` for
   `meho status`, `printLoginChecks` for `meho login`, which reads

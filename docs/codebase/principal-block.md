@@ -72,20 +72,26 @@ A platform admin's way back:
 - This call needs a reason of 1 to 500 characters, with at least one
   character that is not a blank (`reason_is_valid` in
   `auth/principal_block.py`), and a fresh approval
-  sign-in: the same check as an approve (`check_fresh_approval_sign_in` in
-  `auth/approval_sign_in.py`). Without a valid reason MEHO answers 422
-  `unblock_reason_required`; without a fresh sign-in, 401
-  `fresh_sign_in_required`. The block stays in both cases.
+  sign-in (`check_fresh_approval_sign_in` in
+  `auth/approval_sign_in.py`): a person's token of the approval client,
+  from a sign-in that asked for the credentials and is at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (default 5 minutes), the limit
+  of the dangerous settings. No sign-in level is asked. Without a valid
+  reason MEHO answers 422 `unblock_reason_required`; without a fresh
+  sign-in, 401 `fresh_sign_in_required`. The block stays in both cases.
 - The audit row `principal.unblock` holds the reason and the sign-in
   (`sign_in`).
-- One sign-in removes the own block or approves a `destructive` request,
-  not both. A sign-in that already approved
-  a request (an `approval.decision` row with the same `sign_in_key`) cannot
+- The sign-in of an own unblock must not have approved anything. A
+  sign-in that already approved
+  a request (an `approval.decision` row with the same `sign_in_key`) or
+  the operation list of a run (the audit row of a `run_approval.approve`
+  request that MEHO answered with 2xx, with the same `sign_in_key`) cannot
   remove the own block: 401 `fresh_sign_in_already_used`, and the block
-  stays. A sign-in that removed the own block cannot approve a
-  `destructive` request, with the same 401. Both read the person's earlier
+  stays. A refused approve uses up no sign-in. The unblock reads the person's earlier
   audit rows through `earlier_sign_in_uses` in `auth/sign_in_use.py`, under
-  the advisory lock of the sign-in. When the lock or the audit rows cannot
+  the advisory lock of the sign-in. Both approves take the same lock and
+  commit their audit row together with the approve. An approve asks nothing about its
+  sign-in, so a sign-in that removed the own block still approves. When the lock or the audit rows cannot
   be read, the own-login unblock answers 503
   `principal_block_check_unavailable`, and the block stays. Removing the
   block of another person uses no sign-in.

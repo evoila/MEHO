@@ -43,6 +43,7 @@ from meho_backplane.operations.approval_queue import (
 )
 from meho_backplane.operations.approval_rights import approve_right
 from meho_backplane.operations.grant_approval import ASKED_IN_WEB_CONSOLE
+from tests._fresh_sign_in_proof import fresh_proof
 from tests.test_keycloak_login_realm_every_write import _effect, _FakeKeycloak, _Write
 from tests.test_rights_change_console_run import (
     _CONNECTOR_ID,
@@ -167,7 +168,13 @@ async def _row(request_id: uuid.UUID) -> ApprovalRequest:
 async def _approve(request_id: uuid.UUID, approver: Operator) -> None:
     row = await _row(request_id)
     async with get_sessionmaker()() as session:
-        await approve_request(session, request_id, operator=approver, params=row.params)
+        await approve_request(
+            session,
+            request_id,
+            operator=approver,
+            params=row.params,
+            approval_auth=fresh_proof(),
+        )
         await session.commit()
 
 

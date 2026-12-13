@@ -753,7 +753,7 @@ realm needs:
    what browser-capable MCP clients use;
 4. a **confidential `meho-web`** client for the web UI;
 5. a **public `meho-cli-approve`** client with authorization-code +
-   PKCE — what `meho approvals approve` uses for its fresh sign-in;
+   PKCE — what `meho approvals approve` uses for its browser sign-in;
 6. eight **protocol mappers** and four **default client scopes** on the
    login clients, so issued tokens carry the claims MEHO validates;
 7. three **groups** (`MEHO-Readers`, `MEHO-Operators`,

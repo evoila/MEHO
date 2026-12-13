@@ -41,8 +41,8 @@ Which kind of caller you are, and its name, is on
 
 Who may approve depends on the person's role and the level of the change (see
 [Who may approve](#who-may-approve)). The web interface is the normal
-place to approve. On the command line you can approve too, after a fresh
-sign-in (see [Approve on the command line](#approve-on-the-command-line)).
+place to approve. On the command line you can approve too, after a
+sign-in in the browser (see [Approve on the command line](#approve-on-the-command-line)).
 AI tools and agents never approve. Approve and reject have no MCP tool.
 
 !!! note "One approve rule, no break-glass switch"
@@ -139,11 +139,12 @@ step it shows what the step does and asks you to type `yes` first. On the
 command line, a step that runs a script gets no question: the run stops
 at it and says to approve that request on its own, with
 `meho approvals approve <id>`. In the console, filter the Pending tab to
-the change ticket and use **Approve group in order**. The sign-in rules
-hold for every step: when a step needs a new sign-in (your sign-in is too
-old, or the step is `destructive` and your sign-in already approved
-something), the run stops there and shows **Sign in again**. Sign in, then
-start the run again; the steps that ran OK are skipped.
+the change ticket and use **Approve group in order**. The page asks for
+no new sign-in between steps, also not for a `destructive` step. Only one
+kind of step needs a fresh sign-in: your own change of rights. When your
+sign-in is too old for it, the run stops there and shows **Sign in
+again**. Sign in, then start the run again; the steps that ran OK are
+skipped.
 
 You can also approve several requests by id in one run:
 `meho approvals approve <id> <id> ...`. The command shows each request
@@ -159,36 +160,32 @@ decision for that request or for the requests after it.
 
 ## Approve on the command line
 
-**Approving asks you to sign in again.** An approval must come from a
-person who is present, so MEHO checks the sign-in behind every approval.
-The web interface is the normal place to approve. There, your sign-in
-must be at most 15 minutes old and must have asked for your password
-or a passkey. When it is older, the request shows **Sign in to approve**
-instead of **Approve**: click it, sign in with your password (and your
-authenticator code) or with a passkey, then open the request again and
-approve. A passkey is one tap with Face ID, Touch ID, a fingerprint or
-Windows Hello ([how to add one](phone-and-laptop.md#sign-in-with-a-passkey)).
+**An approval needs only a normal session.** The web interface is the
+normal place to approve. There, a signed-in person with the right role
+clicks **Approve**: one click, also for a `destructive` operation. The
+console asks for no new sign-in.
 
-On the command line and REST, MEHO needs a fresh sign-in made only for
-approvals. So `meho approvals approve` opens your browser and asks for
-your password, and for the one-time code from your authenticator app
-when your realm asks for one.
+On the command line and REST, MEHO needs a sign-in made only for
+approvals: this is how the command line gets your session. So
+`meho approvals approve` opens your browser and asks you to sign in, with
+your password (and the one-time code from your authenticator app when
+your realm asks for one) or with a passkey
+([how to add one](phone-and-laptop.md#sign-in-with-a-passkey)).
 
-- The browser always asks for your password, even when you are signed in
-  to the console in the same browser.
-- One sign-in covers approvals for 15 minutes. In that time one run of
-  the command can approve several requests.
-- An operation marked `destructive` needs a sign-in of its own, at most
-  5 minutes old. The command opens the browser again for it.
+- One sign-in per run. It approves every request of the run, also
+  several `destructive` ones.
 - The command keeps the sign-in in memory for this one run. It never
   stores it.
 - Your normal `meho login` stays as it is, but it never approves. An MCP
   token, an API token or an agent token never approves either.
 - Reject needs no new sign-in, in the console or on the command line.
-- The same limits hold in the console: 15 minutes for one sign-in, and a
-  sign-in of its own for a `destructive` operation.
-- An admin can change both limits (`FRESH_SIGN_IN_MAX_AGE_SECONDS` and
-  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`).
+
+**One approval needs a fresh sign-in:** approving your own change of
+rights. Your sign-in must then be at most 5 minutes old (an admin can
+change the limit with `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`). When it is
+older, the request shows **Sign in to approve** instead of **Approve**:
+click it, sign in, then open the request again and approve. When another
+Admin approves your change, a normal session is enough.
 
 Without a browser (for example over SSH), the command prints the sign-in
 link and stops. Approve in the console instead.
@@ -245,8 +242,7 @@ raise it). The roles come from the
   send a new request.
 
 Your own change still waits like any other. You then approve it, on
-purpose: with a click in the web interface, or on the command line after
-a fresh sign-in. The wait keeps three things: the approver sees exactly
+purpose: with a click in the web interface, or on the command line. The wait keeps three things: the approver sees exactly
 what will run, sees what else is affected, and the audit log records who
 approved, how and when.
 
@@ -330,7 +326,7 @@ manages, not only in MEHO's own login realm:
   behind it.** An admin who stands behind the agent, add-on or runner
   that asked (who set it up, owns it, or gave it a grant) may approve its
   change of rights in the web console, after a fresh sign-in, the same
-  as their own change. An Operator behind it never approves a change of
+  as their own change (a sign-in at most 5 minutes old). An Operator behind it never approves a change of
   rights. In MEHO's own login realm only a platform admin behind it may.
 - An Operator cannot approve it.
 - A standing grant or a run approval of a service account covers it
@@ -413,15 +409,13 @@ and for the approval of a waiting request:
   and no run approval clears such a write: each call waits for a person.
   A person never approves a `secret.move` that sets the password of their
   own login.
-- In MEHO's own login realm, a platform admin makes every change of
-  rights alone in the web console, after a fresh sign-in (the approval
-  sign-in level, inside the approval window). This holds for every
+- In MEHO's own login realm, every change of rights waits, also one
+  that a platform admin asks for in the web console. This holds for every
   Keycloak write that is a change of rights there, also one that does not
   change one login or group, such as a protocol mapper, a client or realm
-  change, turning a login on, or setting up the approval sign-in. Without
-  a fresh sign-in the change waits. A tenant admin who is not a platform
-  admin never makes such a change alone and never approves it: the change
-  waits, and only a platform admin approves it.
+  change, turning a login on, or setting up the approval sign-in. Only a
+  platform admin approves it. A tenant admin who is not a platform admin
+  never approves it.
 - In MEHO's own login realm, MEHO first refuses some writes that would
   break its own sign-in, before any wait. No approval lets them run, also
   not the approval of a second platform admin. Make them by hand in the
@@ -437,8 +431,7 @@ and for the approval of a waiting request:
     mail, events, languages, turning the realm on and setting the browser
     login flow back to `browser`.
 - In MEHO's own login realm, a write that MEHO lets through and that can
-  change the sign-in MEHO asks for before an approval never runs alone,
-  also not for a platform admin with a fresh sign-in. It waits, and a
+  change the sign-in MEHO asks for before an approval waits, and a
   second platform admin approves it: the login that asked never does, and
   for a request of an agent no person behind the agent does. MEHO counts a
   client as one of these clients unless it read that client from Keycloak.
@@ -488,8 +481,8 @@ The approve rule lets you approve your own change: as an Operator up to
 3. Click **Approve**, then **Confirm**. The console then says that you
    approved your own change.
 
-On the command line, `meho approvals approve <id>` does the same after a
-fresh sign-in, and prints a line that says it was a self-approval. The
+On the command line, `meho approvals approve <id>` does the same after
+its browser sign-in, and prints a line that says it was a self-approval. The
 decision record shows `self_approved: true` and the rule that allowed it,
 for example `approve:operator_up_to_dangerous`. A `destructive` change
 needs an Admin. A change of rights needs an Admin and the click in the
@@ -623,8 +616,8 @@ refuses to start when test mode is on and no robot login is named.
 What changes, and what does not:
 
 - The robot login approves and rejects every waiting request in the web
-  console without the approval sign-in, also its own change of rights or
-  of the policy. The audit row of the approve or reject says so:
+  console with its session, also its own change of rights or of the
+  policy: no fresh sign-in is asked from it at an approve. The audit row of the approve or reject says so:
   `approval_auth.test_mode_robot: true`,
   `approval_auth.method: test_mode_robot_session` and
   `rule: test_mode:robot_approval`.
@@ -753,13 +746,18 @@ in the web console). The request stays pending. Ask a person who may
 approve it, or take back your own request with
 `meho approvals withdraw <id>`.
 
-**`approve` fails with `fresh_sign_in_required` or
-`fresh_sign_in_already_used`.** The command line or REST call did not show
-a fresh, unused sign-in. Run `meho approvals approve <id>` in a terminal
-where a browser can open, and sign in when asked. If it still fails right
-after you signed in, the realm is not set up for it yet: see
+**`approve` fails with `approval_sign_in_required`.** The command line
+or REST call did not come with a person's sign-in made for approvals: a
+stored `meho login` token, an MCP token or an API token never approves.
+Run `meho approvals approve <id>` in a terminal where a browser can
+open, and sign in when asked. If it still fails right after you signed
+in, the realm is not set up for it yet: see
 [Keycloak realm setup, Step 2](../install/keycloak-realm.md#step-2-create-the-public-meho-cli-client).
 Or approve in the console.
+
+**`approve` fails with `fresh_sign_in_required`.** You approve your own
+change of rights, and your sign-in is older than 5 minutes. Sign in
+again, then approve.
 
 !!! tip "When a guide and your deploy disagree"
 

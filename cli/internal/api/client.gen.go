@@ -2301,18 +2301,9 @@ type ApprovalSignInStatusState string
 // :func:`meho_backplane.features.build_features_block`; both are
 // state words only, never a key value. “sign_in“ is the state of the
 // approval client's own login flow in Keycloak
-// (:mod:`meho_backplane.auth.approval_sign_in_flow`). “sign_in_level“
-// is the value of “APPROVAL_SIGN_IN_LEVEL“: “off“,
-// “observe“, “auto“ or “required“. “sign_in_level_in_force“ is
-// what MEHO does now with an approval sign-in that lacks the approval
-// level: “off“, “observe“ or “required“ (“auto“ is “observe“
-// only while “sign_in“ shows for sure that the realm does not give the
-// level, and “required“ when it is “ok“ or its read failed).
-// “web_sign_in“ and “web_sign_in_level_in_force“ are the same for the
-// console's approval client: “auto“ reads each client's
-// binding, so the two can differ. “sign_in_level_warning“ is a short
-// sentence whenever the level is not required in practice for either
-// client or a read failed, else “None“.
+// (:mod:`meho_backplane.auth.approval_sign_in_flow`), and “web_sign_in“
+// the same for the console's approval client. Both are shown only: they
+// decide no approve.
 // “rights_change_admins“ is the number of tenant admins and platform
 // admins of the caller's tenant together
 // (:mod:`meho_backplane.auth.tenant_admins`), or “None“ when MEHO cannot
@@ -2323,14 +2314,10 @@ type ApprovalsStatus struct {
 	RightsChangeAdmins       *int   `json:"rights_change_admins"`
 
 	// SignIn The state of the approval sign-in flow and its binding (#6280).
-	SignIn             *ApprovalSignInStatus `json:"sign_in,omitempty"`
-	SignInLevel        *string               `json:"sign_in_level"`
-	SignInLevelInForce *string               `json:"sign_in_level_in_force"`
-	SignInLevelWarning *string               `json:"sign_in_level_warning"`
+	SignIn *ApprovalSignInStatus `json:"sign_in,omitempty"`
 
 	// WebSignIn The state of the approval sign-in flow and its binding (#6280).
-	WebSignIn             *ApprovalSignInStatus `json:"web_sign_in,omitempty"`
-	WebSignInLevelInForce *string               `json:"web_sign_in_level_in_force"`
+	WebSignIn *ApprovalSignInStatus `json:"web_sign_in,omitempty"`
 }
 
 // ApproveRequestBody POST body for “…/approve“.
@@ -7536,18 +7523,9 @@ type HealthResponse struct {
 	// :func:`meho_backplane.features.build_features_block`; both are
 	// state words only, never a key value. ``sign_in`` is the state of the
 	// approval client's own login flow in Keycloak
-	// (:mod:`meho_backplane.auth.approval_sign_in_flow`). ``sign_in_level``
-	// is the value of ``APPROVAL_SIGN_IN_LEVEL``: ``off``,
-	// ``observe``, ``auto`` or ``required``. ``sign_in_level_in_force`` is
-	// what MEHO does now with an approval sign-in that lacks the approval
-	// level: ``off``, ``observe`` or ``required`` (``auto`` is ``observe``
-	// only while ``sign_in`` shows for sure that the realm does not give the
-	// level, and ``required`` when it is ``ok`` or its read failed).
-	// ``web_sign_in`` and ``web_sign_in_level_in_force`` are the same for the
-	// console's approval client: ``auto`` reads each client's
-	// binding, so the two can differ. ``sign_in_level_warning`` is a short
-	// sentence whenever the level is not required in practice for either
-	// client or a read failed, else ``None``.
+	// (:mod:`meho_backplane.auth.approval_sign_in_flow`), and ``web_sign_in``
+	// the same for the console's approval client. Both are shown only: they
+	// decide no approve.
 	// ``rights_change_admins`` is the number of tenant admins and platform
 	// admins of the caller's tenant together
 	// (:mod:`meho_backplane.auth.tenant_admins`), or ``None`` when MEHO cannot

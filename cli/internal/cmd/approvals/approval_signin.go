@@ -23,41 +23,32 @@ import (
 // approvalSignIn is the approval sign-in of one CLI run (#5515).
 //
 // MEHO accepts an approve on the command line only with a token from the
-// person's own fresh sign-in in the browser, made for the approval
-// client. One such sign-in may approve several requests for a short time
-// (the approval window, 15 minutes by default). A destructive request
-// needs a sign-in of its own, and after it that sign-in approves nothing
-// more.
+// person's own sign-in in the browser, made for the approval client. One
+// such sign-in approves every request of the run, also several
+// destructive ones.
 //
 // The token lives in this struct only, for this one run. It is never
 // written to the token store, a file, an environment variable or the
 // output. The approval client of MEHO's realm gives no refresh token, so
 // when the token runs out, the person signs in again in the browser.
 // Where the identity provider gives a refresh token, the token source
-// renews the token in memory; the renewal keeps the time of the
-// sign-in, so the window does not grow.
+// renews the token in memory; the renewal keeps the time of the sign-in.
 type approvalSignIn struct {
 	client *api.AuthedClient
 	src    oauth2.TokenSource
 	// notice gets one line when the sign-in has run out and a new one
 	// starts. nil writes nothing.
 	notice io.Writer
-	// used: the current sign-in approved at least one request.
-	used bool
-	// spent: the current sign-in approved a destructive request, so it
-	// approves nothing more.
-	spent bool
 }
 
 func newApprovalSignIn(client *api.AuthedClient, notice io.Writer) *approvalSignIn {
 	return &approvalSignIn{client: client, notice: notice}
 }
 
-// bearer returns the token for one approve. It opens a new browser
-// sign-in when there is none yet, when the current one is spent, and
-// for a destructive request when the current one was already used.
-func (s *approvalSignIn) bearer(ctx context.Context, destructive bool) (string, error) {
-	if s.src == nil || s.spent || (destructive && s.used) {
+// bearer returns the token for one approve. It opens a browser sign-in
+// only when the run has none yet.
+func (s *approvalSignIn) bearer(ctx context.Context) (string, error) {
+	if s.src == nil {
 		if err := s.signIn(ctx); err != nil {
 			return "", err
 		}
@@ -82,19 +73,10 @@ func (s *approvalSignIn) bearer(ctx context.Context, destructive bool) (string, 
 	return tok.AccessToken, nil
 }
 
-// approved records one approve with the current sign-in.
-func (s *approvalSignIn) approved(destructive bool) {
-	s.used = true
-	if destructive {
-		s.spent = true
-	}
-}
-
 // forget drops the current sign-in after MEHO refused it, so the next
 // approve opens a new one.
 func (s *approvalSignIn) forget() {
 	s.src = nil
-	s.used, s.spent = false, false
 }
 
 func (s *approvalSignIn) signIn(ctx context.Context) error {
@@ -103,7 +85,6 @@ func (s *approvalSignIn) signIn(ctx context.Context) error {
 		return err
 	}
 	s.src = src
-	s.used, s.spent = false, false
 	return nil
 }
 
@@ -159,12 +140,6 @@ func approvalClientID(ctx context.Context, client *api.AuthedClient, loginClient
 			"run `meho login` again, or approve in the web interface")
 	}
 	return loginClientID, nil
-}
-
-// isDestructive reports whether the request's operation is destructive.
-func isDestructive(item *api.ApprovalRequestView) bool {
-	level, _ := item.ProposedEffect["safety_level"].(string)
-	return level == "destructive"
 }
 
 // showRequest writes what one approval would run, so the person can

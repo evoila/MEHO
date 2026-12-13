@@ -560,7 +560,7 @@ VMware and VCF connectors come with
 Each change below waits for a person's approval, and the admin may
 approve their own. Approve it in the web console on the page
 **Approvals**, or with `meho approvals approve <approval id>`. The
-command opens your browser for a fresh sign-in.
+command opens your browser for a sign-in.
 
 1. Add the target, with your own name, product and address:
 

@@ -32,7 +32,8 @@ Routes (REST and CLI only; there is no MCP tool):
   way back, also on an install with one tenant. On their own login the
   call needs a reason (JSON body ``{"reason": "..."}``, 1 to 500
   characters, else 422 ``unblock_reason_required``) and a fresh approval
-  sign-in, the same check as an approve (else 401
+  sign-in: a token of the approval client, at most
+  ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old (else 401
   ``fresh_sign_in_required``). Both are checked before any block is read.
   The route then removes only the block of this tenant, and it reads the
   table first. A block that a platform admin made (every tenant) stays
@@ -63,7 +64,6 @@ from meho_backplane.auth.approval_sign_in import (
     check_fresh_approval_sign_in,
     fresh_sign_in_required,
 )
-from meho_backplane.auth.fresh_sign_in import has_fresh_sign_in
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.principal_block import (
     PRINCIPAL_BLOCKED_MESSAGE,
@@ -136,33 +136,16 @@ async def _require_unblock_caller(
     return operator
 
 
-async def _own_login_sign_in(operator: Operator) -> dict[str, Any]:
+def _own_login_sign_in(operator: Operator) -> dict[str, Any]:
     """The proof of a fresh approval sign-in, or the ``401`` challenge.
 
-    The same check as an approve (:func:`check_fresh_approval_sign_in`):
-    the approval client, credentials asked, the approval level, and a
-    sign-in no older than the approval window.
+    :func:`check_fresh_approval_sign_in`: a person's token of the approval
+    client, credentials asked, and a sign-in at most
+    ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old.
     """
-    # Imported here: the check reads Keycloak through the Keycloak connector
-    # package, and loading that package registers the connector.
-    from meho_backplane.auth.approval_sign_in_flow import sign_in_level_in_force
-
-    settings = get_settings()
-    level = await sign_in_level_in_force(settings)
-    window = settings.fresh_sign_in_max_age_seconds
     proof = check_fresh_approval_sign_in(
-        operator,
-        settings,
-        level_in_force=level.in_force,
-        level_check_failed=level.check_failed,
-        remediation=_UNBLOCK_FRESH_SIGN_IN,
+        operator, get_settings(), remediation=_UNBLOCK_FRESH_SIGN_IN
     )
-    if not has_fresh_sign_in(operator, max_age_seconds=window):
-        raise fresh_sign_in_required(
-            reason="fresh_sign_in_required",
-            max_age_seconds=window,
-            remediation=_UNBLOCK_FRESH_SIGN_IN,
-        )
     return proof.audit_payload(operator.sub)
 
 
@@ -300,7 +283,7 @@ async def unblock_principal_route(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=_REASON_REQUIRED_OWN if own_login else _REASON_REQUIRED_OTHER,
         )
-    sign_in = await _own_login_sign_in(operator) if own_login else None
+    sign_in = _own_login_sign_in(operator) if own_login else None
     # A caller who is blocked in this tenant may remove only their own
     # block, and only as a platform admin: a blocked tenant admin never
     # reaches this point.
@@ -317,9 +300,7 @@ async def unblock_principal_route(
         raise _blocked() from exc
     except SignInAlreadyUsedError as exc:
         raise fresh_sign_in_required(
-            reason="fresh_sign_in_already_used",
-            max_age_seconds=get_settings().fresh_sign_in_max_age_seconds,
-            remediation=_UNBLOCK_FRESH_SIGN_IN,
+            reason="fresh_sign_in_already_used", remediation=_UNBLOCK_FRESH_SIGN_IN
         ) from exc
     except PrincipalNotBlockedError as exc:
         raise HTTPException(

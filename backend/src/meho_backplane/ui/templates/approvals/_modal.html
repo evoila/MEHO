@@ -128,12 +128,14 @@
     self_approval_error   -- bool: the failed decision was a 403 for the
                              person's own request (an approve or a reject) —
                              render the own-change banner, not the bare error
-    fresh_sign_in_error   -- bool: the approve was refused because the session's
-                             sign-in is too old, did not ask for the password, or
-                             already approved a destructive operation — render the
-                             "sign in again" guidance with the sign-in link
-    approve_needs_sign_in -- bool: the session's sign-in is already too old for any
-                             approval — offer the sign-in link instead of Approve
+    fresh_sign_in_error   -- bool: the approve of the person's own change of
+                             rights was refused because the session's sign-in is
+                             too old — render the "sign in again" guidance with
+                             the sign-in link
+    approve_needs_sign_in -- bool: the request is the person's own change of
+                             rights and the session's sign-in is too old for it —
+                             offer the sign-in link instead of Approve. Every
+                             other approve needs no new sign-in
     sign_in_url           -- str: the console login that asks for the password
                              again and comes back to the approvals page
     approve_with_touch    -- bool (#6215): the approve of this request goes
@@ -220,15 +222,13 @@
           </div>
         </div>
       {% elif fresh_sign_in_error %}
-        {# An approval needs a recent sign-in with the password or a passkey; a
-           destructive operation needs a sign-in of its own. The banner names
-           the way forward: a new sign-in, then approve again. #}
+        {# Approving your own change of rights needs a fresh sign-in. The
+           banner names the way forward: a new sign-in, then approve again. #}
         <div class="alert alert-warning mt-4 items-start" role="alert" aria-live="assertive" data-testid="approval-fresh-sign-in">
           <div class="text-sm">
             <h4 class="font-semibold">Sign in again to approve</h4>
             <p class="mt-1 text-muted">
-              An approval needs a recent sign-in with your password or a passkey.
-              A destructive operation needs a sign-in of its own.
+              Approving your own change of rights needs a fresh sign-in.
               Sign in again, then open this request and approve it.
             </p>
             <a class="btn btn-sm btn-primary mt-2" href="{{ sign_in_url }}" data-action="sign-in-to-approve">Sign in again</a>
@@ -1116,13 +1116,13 @@
     {% endif %}
 
     {% if request.status == "pending" and approve_needs_sign_in and not fresh_sign_in_error and not approve_blocked and not approve_cannot_run %}
-      {#- The session's sign-in is too old for an approval, or it did not ask
-          for the password. The Approve button below is a sign-in link. -#}
+      {#- The request is the person's own change of rights, and the session's
+          sign-in is too old for it. The Approve button below is a sign-in link. -#}
       <div class="mt-3 rounded-box border border-base-300 bg-base-200/40 p-3 text-sm" role="note" data-testid="approval-sign-in-note">
         <h4 class="font-semibold">Sign in again to approve</h4>
         <p class="mt-1 text-muted">
-          Your sign-in is too old for an approval, or it did not ask for your
-          password. Denying needs no new sign-in.
+          Approving your own change of rights needs a fresh sign-in, and yours
+          is too old. Denying needs no new sign-in.
         </p>
       </div>
     {% endif %}
@@ -1256,8 +1256,9 @@
         </button>
         {% endif %}
         {% if approve_needs_sign_in and not approve_blocked and not approve_cannot_run %}
-        {# The sign-in is too old for an approval: the Approve button is the
-           link to a new sign-in. The POST checks the sign-in again anyway. #}
+        {# The sign-in is too old to approve the person's own change of
+           rights: the Approve button is the link to a new sign-in. The POST
+           checks the sign-in again anyway. #}
         <a
           class="btn btn-md btn-primary flex-1 gap-1 sm:btn-sm sm:flex-none"
           href="{{ sign_in_url }}"

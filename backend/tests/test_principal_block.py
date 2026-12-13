@@ -1086,7 +1086,7 @@ async def test_own_unblock_with_a_login_token_asks_for_a_fresh_sign_in(
     assert "approvals approve" not in detail
     challenge = refused.headers["WWW-Authenticate"]
     assert 'error="insufficient_user_authentication"' in challenge
-    assert "max_age=900" in challenge
+    assert "max_age=300" in challenge
     assert len(await _rows(_PA)) == 1
     (row,) = await _unblock_rows()
     assert row.status_code == 401
@@ -1178,18 +1178,54 @@ async def test_a_reason_with_blanks_around_a_word_is_stored_as_sent(
 
 
 @pytest.mark.asyncio
-async def test_own_unblock_with_an_approval_sign_in_older_than_the_window_is_refused(
+@pytest.mark.parametrize("removed_variable", [None, "3600"], ids=["unset", "set-to-an-hour"])
+async def test_own_unblock_needs_a_sign_in_inside_the_per_action_limit(
+    removed_variable: str | None,
+    monkeypatch: pytest.MonkeyPatch,
     _client: tuple[httpx.AsyncClient, Any],
 ) -> None:
+    """The limit is ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS``: 300 seconds by default.
+
+    An install that still sets the removed approval variable to an hour
+    gets the same answer: MEHO does not read it.
+    """
+    if removed_variable is not None:
+        monkeypatch.setenv("FRESH_SIGN_IN_MAX_AGE_SECONDS", removed_variable)
+        get_settings.cache_clear()
     ac, key = _client
     await _seed_one_tenant()
     assert (await _block(ac, _admin(key), sub=_PA)).status_code == 201
-    old = _pa_token(key, extra_claims={"auth_time": int(time.time()) - 900 - 60})
+    old = _pa_token(key, extra_claims={"auth_time": int(time.time()) - 300 - 60})
 
     refused = await _unblock(ac, old, _PA)
 
     assert refused.status_code == 401, refused.text
     assert refused.json()["detail"].startswith("fresh_sign_in_required: ")
+    assert "max_age=300" in refused.headers["WWW-Authenticate"]
+    assert len(await _rows(_PA)) == 1
+
+    newer = _pa_token(key, extra_claims={"auth_time": int(time.time()) - 200})
+    removed = await _unblock(ac, newer, _PA)
+    assert removed.status_code == 200, removed.text
+    assert await _rows(_PA) == []
+
+
+@pytest.mark.asyncio
+async def test_own_unblock_limit_follows_the_per_action_setting(
+    monkeypatch: pytest.MonkeyPatch,
+    _client: tuple[httpx.AsyncClient, Any],
+) -> None:
+    monkeypatch.setenv("PER_ACTION_SIGN_IN_MAX_AGE_SECONDS", "60")
+    get_settings.cache_clear()
+    ac, key = _client
+    await _seed_one_tenant()
+    assert (await _block(ac, _admin(key), sub=_PA)).status_code == 201
+    old = _pa_token(key, extra_claims={"auth_time": int(time.time()) - 120})
+
+    refused = await _unblock(ac, old, _PA)
+
+    assert refused.status_code == 401, refused.text
+    assert "max_age=60" in refused.headers["WWW-Authenticate"]
     assert len(await _rows(_PA)) == 1
 
 

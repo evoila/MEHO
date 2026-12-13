@@ -42,7 +42,12 @@ from meho_backplane.db.models import (
     Target,
     Tenant,
 )
-from meho_backplane.operations import dispatch, register_typed_operation, reset_dispatcher_caches
+from meho_backplane.operations import (
+    approval_queue,
+    dispatch,
+    register_typed_operation,
+    reset_dispatcher_caches,
+)
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.grant_approval import _GRANT_OPS, _GrantOp
@@ -461,6 +466,72 @@ async def test_after_the_time_limit_the_next_listed_call_waits(run_ref: str) -> 
 
     assert (await _verdict(None))[0] is PermissionVerdict.NEEDS_APPROVAL
     assert (await RunApprovalService().get(_TENANT_A, approval_id)).status == "expired"
+
+
+async def _pending(seconds_left: float) -> uuid.UUID:
+    """A pending run approval whose deadline is *seconds_left* away."""
+    with bound_target_view(WHOLE_TENANT):
+        read = await RunApprovalService().request(
+            _operator(),
+            RunApprovalCreate(
+                work_ref=_RUN,
+                entries=[RunApprovalEntry(connector_id=_CONNECTOR, op_id=_WRITE_OP)],
+                reason="build one VM",
+                expires_at=datetime.now(UTC) + timedelta(seconds=seconds_left),
+            ),
+        )
+    assert read.status == "pending"
+    return read.id
+
+
+async def test_an_approve_that_waits_past_the_deadline_stores_nothing(
+    monkeypatch: pytest.MonkeyPatch, run_ref: str
+) -> None:
+    """The approve waits for the lock of its sign-in until the run has expired: 409."""
+    approval_id = await _pending(2)
+    real_lock = approval_queue.take_approval_lock
+
+    async def _lock_then_wait(*args: Any, **kwargs: Any) -> None:
+        await real_lock(*args, **kwargs)
+        await asyncio.sleep(3)
+
+    monkeypatch.setattr(approval_queue, "take_approval_lock", _lock_then_wait)
+    commits: list[str] = []
+
+    async def _commit(session: Any) -> None:
+        commits.append("stored")
+        await session.commit()
+
+    with (
+        pytest.raises(RunApprovalConflictError, match="expired"),
+        bound_target_view(WHOLE_TENANT),
+    ):
+        await RunApprovalService().approve(
+            _person(), approval_id, sign_in_key="sign-in-1", commit=_commit
+        )
+
+    # The route stores the approve's audit row, the use of the sign-in, in this commit.
+    assert commits == []
+    async with get_sessionmaker()() as s:
+        row = await s.get(RunApproval, approval_id)
+        assert row is not None
+        assert (row.approved_at, row.approved_by_sub) == (None, None)
+    assert (await RunApprovalService().get(_TENANT_A, approval_id)).status == "expired"
+    assert (await _verdict(None))[0] is PermissionVerdict.NEEDS_APPROVAL
+
+
+async def test_an_approve_just_before_the_deadline_is_stored(run_ref: str) -> None:
+    approval_id = await _pending(5)
+
+    with bound_target_view(WHOLE_TENANT):
+        approved = await RunApprovalService().approve(_person(), approval_id)
+
+    assert approved.status == "approved"
+    async with get_sessionmaker()() as s:
+        row = await s.get(RunApproval, approval_id)
+        assert row is not None
+        assert row.approved_by_sub == _person().sub
+    assert (await _verdict(None))[0] is PermissionVerdict.AUTO_EXECUTE
 
 
 # ---------------------------------------------------------------------------

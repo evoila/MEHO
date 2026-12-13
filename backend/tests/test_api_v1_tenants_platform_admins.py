@@ -75,11 +75,7 @@ _APPROVALS_FIELDS = {
     "delegated_decision_posture",
     "rights_change_admins",
     "sign_in",
-    "sign_in_level",
-    "sign_in_level_in_force",
-    "sign_in_level_warning",
     "web_sign_in",
-    "web_sign_in_level_in_force",
 }
 
 

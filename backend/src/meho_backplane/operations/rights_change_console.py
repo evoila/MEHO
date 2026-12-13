@@ -21,8 +21,8 @@ What this module still holds:
   password.
 * :func:`register_no_login_realm_op`: an operation that is a change of
   rights but never writes a login realm.
-* :func:`console_check`: whether the console session has the sign-in a
-  console approve needs, whether the approval card builds against the
+* :func:`console_check`: whether the console session has a fresh
+  sign-in, whether the approval card builds against the
   live system and names who the change gives rights to, and whether the
   admin may make the change alone
   (:func:`~meho_backplane.operations.grant_approval.may_make_alone`). Only
@@ -152,10 +152,8 @@ async def console_check(
     * the op's own check before a wait for approval
       (:func:`~meho_backplane.operations._park_check.park_check_refusal`)
       refuses the call, as it would refuse a call that waits;
-    * the call waits when the console session lacks the sign-in a console
-      approve of a change of rights needs (a sign-in no older than the
-      approval window ``FRESH_SIGN_IN_MAX_AGE_SECONDS``, and the approval
-      sign-in level where ``APPROVAL_SIGN_IN_LEVEL`` asks for it);
+    * the call waits when the console session has no fresh sign-in (a
+      sign-in at most ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old);
     * the call waits when its approval card does not build against the
       live system. Outside MEHO's own login realm it also waits when the
       card does not name the one login or group the change gives rights

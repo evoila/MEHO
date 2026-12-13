@@ -183,7 +183,6 @@ from meho_backplane.operations.approval_queue import (
     ApprovalRequestAlreadyDecidedError,
     ApprovalRequestExpiredError,
     ApprovalRoleFloorError,
-    ApprovalSignInReusedError,
     ApprovalSignInTooOldError,
     ChainPosition,
     DelegatedDecisionForbiddenError,
@@ -326,14 +325,12 @@ _MAX_REASON_LENGTH: Final[int] = MAX_REASON_LENGTH
 
 #: The known codes a refusal text can start with (``code: text``). Only
 #: these go to the ``error_code`` on the audit row of a refused click.
-REFUSAL_CODES: Final[frozenset[str]] = frozenset(
-    {"fresh_sign_in_required", "fresh_sign_in_already_used"}
-)
+REFUSAL_CODES: Final[frozenset[str]] = frozenset({"fresh_sign_in_required"})
 #: The ``error_code`` on the audit row of a refused click whose text does
 #: not start with a known code and a colon.
 REFUSED_CLICK_CODE: Final[str] = "approval_refused"
 
-#: Where a new sign-in for an approval brings the person back to.
+#: Where a fresh sign-in for an approval brings the person back to.
 _APPROVALS_PATH: Final[str] = "/ui/approvals"
 
 #: Module-level ``Depends`` closure for the operator-session gate. Built
@@ -1137,13 +1134,12 @@ async def _render_detail_modal(
     the refusal text (#3329: an approve refusal says the web interface is
     the normal place to approve).
 
-    An approve needs the sign-in that ``APPROVAL_SIGN_IN_LEVEL`` asks for
-    (:mod:`meho_backplane.ui.routes.approvals.sign_in`, #6282): under
-    ``required`` the console's approval sign-in with the approval level,
-    else a recent sign-in that asked for the credentials. When the session
-    cannot approve, the modal offers the sign-in link in place of the
-    Approve button (``approve_needs_sign_in``); the POST checks again
-    either way.
+    An approve takes the session's own sign-in
+    (:mod:`meho_backplane.ui.routes.approvals.sign_in`). Only the approve
+    of the person's own change of rights needs a fresh sign-in: when the
+    session's sign-in is too old for it, the modal offers the sign-in link
+    in place of the Approve button (``approve_needs_sign_in``); the POST
+    checks again either way.
     """
     operator = await _resolve_operator(session)
     approval, reviewer_context, delegation, chain, blocked = await _get_request_with_context_or_404(
@@ -1157,9 +1153,7 @@ async def _render_detail_modal(
         # The row is not in a database session: nothing is written.
         set_committed_value(approval, "proposed_effect", {})
     self_approval_blocked = not right.may_approve and right.reason == ApproveRightReason.OWN_CHANGE
-    approve_needs_sign_in, sign_in_url = await approve_sign_in_state(
-        operator, session.session_id, _APPROVALS_PATH
-    )
+    approve_needs_sign_in, sign_in_url = approve_sign_in_state(operator, approval, _APPROVALS_PATH)
     csrf_token = mint_csrf_token(str(session.session_id))
     operations = await operations_for(
         get_sessionmaker(), tenant_id=session.tenant_id, rows=[approval]
@@ -1264,8 +1258,9 @@ async def _decide(
 
     A recoverable decision failure (a refused own request 403,
     already-decided 409, role 403, not-found 404, a sign-in too old to
-    approve 401) re-renders the detail modal with a typed banner rather
-    than tearing the operator out of the flow.
+    approve the person's own change of rights 401) re-renders the detail
+    modal with a typed banner rather than tearing the operator out of the
+    flow.
     """
     operator = await _resolve_operator(session)
     try:
@@ -1274,7 +1269,6 @@ async def _decide(
             request_id=request_id,
             decision=decision,
             reason=reason,
-            session_id=session.session_id,
             # A passkey touch that could not start goes on the audit row of
             # the approve. ``None`` with the switch off, and for most clicks.
             amend_auth=failed_start_note(
@@ -1309,12 +1303,10 @@ async def _decide(
         # ask. Keyed on the service error, because the detail is the plain
         # refusal text (#3328).
         self_approval_error = isinstance(exc.__cause__, SelfApprovalForbiddenError)
-        # The session's sign-in is too old to approve, or it already
-        # approved a destructive operation: the banner carries the link to
-        # a new sign-in. Keyed on the machine-readable prefix of the 401.
-        fresh_sign_in_error = detail.startswith(
-            ("fresh_sign_in_required", "fresh_sign_in_already_used")
-        )
+        # The session's sign-in is too old to approve the person's own
+        # change of rights: the banner carries the link to a new sign-in.
+        # Keyed on the machine-readable prefix of the 401.
+        fresh_sign_in_error = detail.startswith("fresh_sign_in_required")
         # A refused approve (403) keeps the refusal text as it is and adds
         # the hint that the web interface is the normal place to approve
         # (#3329), as the command line does. Not on a reject.
@@ -1371,25 +1363,21 @@ async def _commit_decision(
     request_id: uuid.UUID,
     decision: str,
     reason: str,
-    session_id: uuid.UUID,
     amend_auth: AmendApprovalAuth | None = None,
 ) -> ApprovalRequest:
     """Run approve/reject in one transaction + publish; map errors to HTTP.
 
-    *amend_auth* runs inside the transaction of an approve, after the
-    sign-in check passed and before the approve. It gets the proof of the
-    sign-in and gives back the proof to record. The passkey touch uses it
-    to mark its challenge used and to add the result of the touch (#6215).
+    *amend_auth* runs inside the transaction of an approve, before the
+    approve. It gets the proof of the sign-in and gives back the proof to
+    record. The passkey touch uses it to mark its challenge used and to
+    add the result of the touch (#6215).
 
-    An approve first needs the sign-in ``APPROVAL_SIGN_IN_LEVEL`` asks for
-    (:func:`~meho_backplane.ui.routes.approvals.sign_in.web_approval_auth`,
-    #6282): under ``required`` the console approval sign-in of the session
-    *session_id* with the approval level, else a recent sign-in that asked
-    for the credentials. A reject needs no new sign-in; a reject by the
-    robot login of test mode carries its proof, so the row records it. The
-    self-approval guard, role gate, tenant-isolation 404, already-decided
-    409 and the sign-in age and one-use rules of the request's risk level
-    all live in the service
+    An approve takes the session's own sign-in as its proof
+    (:func:`~meho_backplane.ui.routes.approvals.sign_in.web_approval_auth`).
+    A reject by the robot login of test mode carries its proof, so the row
+    records it. The self-approval guard, role gate, tenant-isolation 404,
+    already-decided 409 and the fresh sign-in for the approve of the
+    person's own change of rights all live in the service
     (:func:`~meho_backplane.operations.approval_queue.approve_request` /
     :func:`reject_request`); this projects each onto the same HTTP status
     the REST surface uses so the modal can render a consistent banner. The
@@ -1400,7 +1388,7 @@ async def _commit_decision(
     try:
         async with sessionmaker() as db_session:
             if decision == "approved":
-                approval_auth = await web_approval_auth(operator, session_id)
+                approval_auth = web_approval_auth(operator)
                 if amend_auth is not None:
                     approval_auth = await amend_auth(db_session, approval_auth)
                 request = await approve_request(
@@ -1464,15 +1452,11 @@ async def _commit_decision(
             detail=f"This request was already {exc.status}.",
         ) from exc
     except ApprovalSignInTooOldError as exc:
-        # The same 401 challenge as REST; the modal shows the sign-in link.
+        # The approve of the person's own change of rights: the same 401
+        # challenge as REST; the modal shows the sign-in link.
         raise fresh_sign_in_challenge(
             f"fresh_sign_in_required: {WEB_FRESH_SIGN_IN_REMEDIATION}",
             max_age_seconds=exc.max_age_seconds,
-        ) from exc
-    except ApprovalSignInReusedError as exc:
-        raise fresh_sign_in_challenge(
-            f"fresh_sign_in_already_used: {WEB_FRESH_SIGN_IN_REMEDIATION}",
-            max_age_seconds=get_settings().per_action_sign_in_max_age_seconds,
         ) from exc
     except ApprovalRequestExpiredError as exc:
         # F12 / #274: the request's deadline lapsed — refuse the approval at

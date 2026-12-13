@@ -50,6 +50,7 @@ from meho_backplane.ui.auth.session_store import create_session
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, mint_csrf_token
 from meho_backplane.ui.routes.approvals import run_watch
 
+from ._fresh_sign_in_proof import fresh_proof
 from ._oidc_jwt_helpers import DEFAULT_TENANT_ID, mint_token
 from ._vault_fakes import install_fake_vault
 
@@ -271,8 +272,11 @@ async def assert_refused_click(path: str, sub: str, kind: str, status_code: int 
 
 
 async def approve(request_id: uuid.UUID, approver: Operator) -> Any:
+    """Approve as *approver*, signed in just now (their own import needs a fresh sign-in)."""
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=approver)
+        request = await approve_request(
+            session, request_id, operator=approver, approval_auth=fresh_proof()
+        )
         await session.commit()
     return await resume_dispatch_after_approval(operator=approver, request=request)
 

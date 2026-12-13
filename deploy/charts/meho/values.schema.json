@@ -474,7 +474,7 @@
         "yoloMode": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Test mode for a whole test install, rendered into `YOLO_MODE` and `YOLO_MODE_ROBOT_SUB` only when `enabled` is true. Off by default. With it on, the one robot login named by `robotSub` approves waiting requests in the web console without the approval sign-in, and a delegated decision is allowed. Every other login keeps every sign-in rule. `robotSub` is required when `enabled` is true. See `docs/codebase/test-mode.md`.",
+          "description": "Test mode for a whole test install, rendered into `YOLO_MODE` and `YOLO_MODE_ROBOT_SUB` only when `enabled` is true. Off by default. With it on, the one robot login named by `robotSub` approves every waiting request in the web console with its session, and no fresh sign-in is asked from it. A delegated decision is allowed. Every other login keeps every sign-in rule. `robotSub` is required when `enabled` is true. See `docs/codebase/test-mode.md`.",
           "properties": {
             "enabled": { "type": "boolean" },
             "robotSub": { "type": "string", "description": "The `sub` of the robot login: a person-like Keycloak user that a robot uses in the web console." }
@@ -503,24 +503,14 @@
           "pattern": "^[0-9]+$",
           "description": "How many new MCP sessions one tenant may start per minute. Rendered into `MCP_SESSION_START_LIMIT_PER_MINUTE`. Default `\"60\"`. `\"0\"` turns the cap off."
         },
-        "freshSignInMaxAgeSeconds": {
-          "type": "string",
-          "pattern": "^([3-9][0-9]|[1-9][0-9]{2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)$",
-          "description": "The approval window, in seconds (#5515): how old a sign-in may be to approve on the command line or REST (#3979). One sign-in may approve several waiting changes inside it. A destructive operation does not use it. From 30 to 3600. Rendered into `FRESH_SIGN_IN_MAX_AGE_SECONDS`. Default `\"900\"`. The web interface is not affected."
-        },
         "perActionSignInMaxAgeSeconds": {
           "type": "string",
           "pattern": "^([3-9][0-9]|[1-9][0-9]{2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)$",
-          "description": "How old a sign-in may be, in seconds, for an action that needs a fresh sign-in each time (#5515): turning approval off for an operation (#4711) and approving a destructive operation. From 30 to 3600. Rendered into `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`. Default `\"300\"`."
+          "description": "How old a sign-in may be, in seconds, for an action that needs a fresh sign-in each time (#5515): turning approval off or lowering a risk level for an operation (#4711), removing a block on your own login, and approving your own change of rights. From 30 to 3600. Rendered into `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`. Default `\"300\"`."
         },
         "approvalOneTimeCodeAcrValues": {
           "type": "string",
           "description": "Comma-separated `acr` values that mean a one-time code step (#3979). Rendered into `APPROVAL_ONE_TIME_CODE_ACR_VALUES`. Empty (default) = off."
-        },
-        "approvalSignInLevel": {
-          "type": "string",
-          "enum": ["off", "observe", "auto", "required"],
-          "description": "Does an approve on the command line or REST need the approval level `meho-approve` (#6281)? Rendered into `APPROVAL_SIGN_IN_LEVEL`. `auto` (default: required unless the approval sign-in check shows the realm does not give the level), `off`, `observe` or `required`."
         },
         "teamKnowledgeRecall": {
           "type": "string",

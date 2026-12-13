@@ -75,11 +75,7 @@ from meho_backplane.operations.ingest.service import ReviewService
 from meho_backplane.operations.ingest.ungrouped_confirm import BulkConfirmed
 from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.csrf import mint_csrf_token
-from meho_backplane.ui.routes.approvals.sign_in import (
-    console_run_auth,
-    sign_in_url,
-    web_sign_in_level,
-)
+from meho_backplane.ui.routes.approvals.sign_in import console_run_auth, fresh_sign_in_url
 from meho_backplane.ui.routes.connectors.review_attributes import confirm_panel
 from meho_backplane.ui.routes.connectors.review_copy import (
     copy_query,
@@ -360,7 +356,7 @@ async def submit_bulk_confirm(
             request,
             title="Sign in again",
             message=_sign_in_message(ticked, ungrouped),
-            link=sign_in_url(_RETURN_TO, await web_sign_in_level()),
+            link=fresh_sign_in_url(_RETURN_TO),
             target=_RESULT_SLOT,
         )
     checks = _parse_ticked(ticked)

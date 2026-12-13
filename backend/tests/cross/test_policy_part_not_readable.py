@@ -77,6 +77,7 @@ from tests._approve_rule_helpers import (
     status_of,
     store_tenant_policy,
 )
+from tests._fresh_sign_in_proof import fresh_proof
 
 _READ_OP = "approvebox.read"
 _NOT_READABLE_WAITS = "model:policy_not_readable_waits"
@@ -208,7 +209,9 @@ def _run_as_platform_admin(request_id: uuid.UUID) -> Any:
 
     async def _do() -> Any:
         async with get_sessionmaker()() as session:
-            request = await approve_request(session, request_id, operator=approver)
+            request = await approve_request(
+                session, request_id, operator=approver, approval_auth=fresh_proof()
+            )
             await session.commit()
         return await resume_dispatch_after_approval(operator=approver, request=request)
 

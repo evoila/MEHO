@@ -104,6 +104,7 @@ from meho_backplane.operations.service_grants import cover_refusal_by_level
 from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.high_risk import is_high_risk
+from tests._fresh_sign_in_proof import fresh_proof
 from tests._grant_rows import seed_grant_row
 from tests._people_behind_helpers import give_known_person
 from tests._secret_reason import assert_no_trace, made_up_key
@@ -208,8 +209,11 @@ async def _park(caller: Operator, op_id: str, target_id: uuid.UUID, **params: An
 
 
 async def _approve(request_id: uuid.UUID, approver: Operator) -> Any:
+    """Approve as *approver*, signed in just now (their own change of rights needs that)."""
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=approver)
+        request = await approve_request(
+            session, request_id, operator=approver, approval_auth=fresh_proof()
+        )
         await session.commit()
     return await resume_dispatch_after_approval(operator=approver, request=request)
 

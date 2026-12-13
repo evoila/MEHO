@@ -55,6 +55,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from urllib.parse import quote
 
+import httpx
 import pytest
 import respx
 from cryptography.fernet import Fernet
@@ -335,9 +336,10 @@ def _operator(
     ``approver=True`` — the parity fixture #3282 pins for the console BFF.
 
     By default the session's sign-in is from just now and asked for the
-    password (``acr`` ``"1"``), so an approve passes the sign-in check.
-    ``sign_in_age`` is how many seconds ago the person signed in; ``None``
-    means the token has no ``auth_time``.
+    password (``acr`` ``"1"``). ``sign_in_age`` is how many seconds ago the
+    person signed in; ``None`` means the token has no ``auth_time``. An
+    approve asks nothing about it, except for the person's own change of
+    rights.
     """
     auth_time = None if sign_in_age is None else int(time.time()) - sign_in_age
     return Operator(
@@ -876,7 +878,7 @@ def _post_decision(
     *,
     action: str = "approve",
     resume_mock: AsyncMock | None = None,
-) -> object:
+) -> httpx.Response:
     """POST an approve or reject through the console as *operator*."""
     session_id = _seed_session_sync(tenant_id=operator.tenant_id, operator_sub=operator.sub)
     csrf = _csrf_token(session_id)
@@ -894,10 +896,10 @@ def _post_decision(
             )
 
 
-def _assert_sign_in_asked(response: object, rid: uuid.UUID, resume_mock: AsyncMock) -> None:
+def _assert_sign_in_asked(response: httpx.Response, rid: uuid.UUID, resume_mock: AsyncMock) -> None:
     """The approve was refused: the modal asks for a new sign-in, the row waits."""
-    assert response.status_code == 200, response.text  # type: ignore[attr-defined]
-    text = response.text  # type: ignore[attr-defined]
+    assert response.status_code == 200, response.text
+    text = response.text
     assert 'data-testid="approval-fresh-sign-in"' in text
     assert "Sign in again to approve" in text
     assert f'href="{_SIGN_IN_URL}"' in text
@@ -905,61 +907,92 @@ def _assert_sign_in_asked(response: object, rid: uuid.UUID, resume_mock: AsyncMo
     resume_mock.assert_not_awaited()
 
 
-def test_approve_through_bff_records_the_web_sign_in() -> None:
-    """A console approve with a recent sign-in passes; the audit row names the web sign-in.
+#: Two hours: far older than every sign-in limit MEHO has.
+_TWO_HOURS = 2 * 3600
 
-    The proof is the console session's own sign-in: ``auth_time`` from just
-    now and an ``acr`` that says the password was asked. The audit block
-    carries the same fields as a REST approve, with ``channel`` ``web``.
+
+def _get_modal(operator: Operator, rid: uuid.UUID) -> httpx.Response:
+    """GET the approval window of *rid* as *operator*."""
+    session_id = _seed_session_sync(tenant_id=operator.tenant_id, operator_sub=operator.sub)
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        with patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator):
+            return client.get(f"/ui/approvals/{rid}")
+
+
+def _assert_no_sign_in_asked(text: str) -> None:
+    """The page has the Approve button and no sign-in link, note or banner."""
+    assert 'data-action="sign-in-to-approve"' not in text
+    assert 'data-testid="approval-sign-in-note"' not in text
+    assert 'data-testid="approval-fresh-sign-in"' not in text
+    assert "Sign in to approve" not in text
+    assert "Sign in again to approve" not in text
+
+
+def _seed_dangerous_request() -> uuid.UUID:
+    """A pending ``dangerous`` request of another person."""
+    return _seed_request(
+        tenant_id=_TENANT_A,
+        principal_sub=_REQUESTER_SUB,
+        op_id="vsphere.vm.reconfigure",
+        proposed_effect={
+            "op_id": "vsphere.vm.reconfigure",
+            "connector_id": "vsphere-1.x",
+            "safety_level": "dangerous",
+            "registered_level": "dangerous",
+        },
+    )
+
+
+def test_a_session_two_hours_old_approves_a_dangerous_request_with_one_click() -> None:
+    """The approval window shows Approve and no sign-in link, and the click approves.
+
+    The proof on the approval row is the session's own sign-in:
+    ``channel: web`` and the method ``session``.
     """
     _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
-    operator = _operator(tenant_id=_TENANT_A, sub=_REVIEWER_SUB, sign_in_age=30)
+    rid = _seed_dangerous_request()
+    operator = _operator(tenant_id=_TENANT_A, sub=_REVIEWER_SUB, sign_in_age=_TWO_HOURS)
 
-    response = _post_decision(operator, rid)
+    modal = _get_modal(operator, rid)
 
-    assert response.status_code == 200, response.text  # type: ignore[attr-defined]
-    assert _request_status(rid) == ApprovalRequestStatus.APPROVED.value
-    recorded = _decision_approval_auth(rid)
-    assert isinstance(recorded, dict)
-    assert recorded["channel"] == "web"
-    assert recorded["method"] == "fresh_sign_in"
-    assert recorded["auth_time"] == operator.auth_time
-    assert recorded["acr"] == "1"
-    assert len(recorded["sign_in_key"]) == 32
-    assert "single_use" not in recorded
+    assert modal.status_code == 200, modal.text
+    assert 'data-action="approve"' in modal.text
+    _assert_no_sign_in_asked(modal.text)
 
-
-def test_approve_through_bff_refuses_an_old_sign_in_and_offers_a_new_one() -> None:
-    """A sign-in from ten days ago cannot approve; the modal links to a new sign-in.
-
-    The request stays pending and nothing runs. The link is the console
-    login with ``fresh_sign_in=1``, which asks for the password again and
-    comes back to the approvals page.
-    """
-    _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
-    operator = _operator(tenant_id=_TENANT_A, sub=_REVIEWER_SUB, sign_in_age=10 * 24 * 3600)
     resume_mock = AsyncMock(return_value=_dispatch_result())
-
     response = _post_decision(operator, rid, resume_mock=resume_mock)
 
-    _assert_sign_in_asked(response, rid, resume_mock)
+    assert response.status_code == 200, response.text
+    assert "Request approved" in response.text
+    _assert_no_sign_in_asked(response.text)
+    assert _request_status(rid) == ApprovalRequestStatus.APPROVED.value
+    resume_mock.assert_awaited_once()
+    recorded = _decision_approval_auth(rid)
+    assert isinstance(recorded, dict)
+    assert recorded == {
+        "channel": "web",
+        "method": "session",
+        "auth_time": operator.auth_time,
+        "acr": "1",
+        "sign_in_key": recorded["sign_in_key"],
+    }
+    assert len(recorded["sign_in_key"]) == 32
 
 
 @pytest.mark.parametrize(
     ("sign_in_age", "acr"),
     [
-        pytest.param(901, "1", id="just-outside-the-window"),
+        pytest.param(10 * 24 * 3600, "1", id="ten-days-old"),
         pytest.param(None, "1", id="no-auth-time"),
         pytest.param(5, None, id="no-acr"),
         pytest.param(5, "0", id="acr-0-no-password-asked"),
     ],
 )
-def test_approve_through_bff_needs_a_recent_sign_in_that_asked_for_the_password(
+def test_approve_through_bff_asks_nothing_about_the_session_sign_in(
     sign_in_age: int | None, acr: str | None
 ) -> None:
-    """The console applies the same sign-in checks as REST: age, ``auth_time`` and ``acr``."""
+    """Not the age, not ``auth_time`` and not ``acr``: the session's sign-in is enough."""
     _seed_tenant(_TENANT_A, "tenant-a")
     rid = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
     operator = _operator(tenant_id=_TENANT_A, sub=_REVIEWER_SUB, sign_in_age=sign_in_age, acr=acr)
@@ -967,7 +1000,14 @@ def test_approve_through_bff_needs_a_recent_sign_in_that_asked_for_the_password(
 
     response = _post_decision(operator, rid, resume_mock=resume_mock)
 
-    _assert_sign_in_asked(response, rid, resume_mock)
+    assert response.status_code == 200, response.text
+    assert _request_status(rid) == ApprovalRequestStatus.APPROVED.value
+    resume_mock.assert_awaited_once()
+    recorded = _decision_approval_auth(rid)
+    assert isinstance(recorded, dict)
+    assert recorded["method"] == "session"
+    assert recorded["auth_time"] == (operator.auth_time or 0)
+    assert recorded["acr"] == acr
 
 
 def _seed_destructive_request() -> uuid.UUID:
@@ -986,100 +1026,52 @@ def _seed_destructive_request() -> uuid.UUID:
     )
 
 
-def test_approve_through_bff_destructive_needs_a_sign_in_of_its_own() -> None:
-    """In the console too, a destructive request needs a sign-in that approved nothing else.
-
-    One sign-in approves a plain request. The same sign-in then cannot
-    approve a destructive request; a new sign-in can, and its audit row
-    says ``single_use``.
-    """
+def test_an_admin_approves_two_destructive_requests_one_after_the_other() -> None:
+    """One session, two ``destructive`` requests, one click each: both are approved."""
     _seed_tenant(_TENANT_A, "tenant-a")
-    plain = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
-    destructive = _seed_destructive_request()
+    first, second = _seed_destructive_request(), _seed_destructive_request()
     # An admin may approve another person's destructive change (#3328).
-    operator = _operator(
+    admin = _operator(
         tenant_id=_TENANT_A,
         sub=_REVIEWER_SUB,
         role=TenantRole.TENANT_ADMIN,
-        sign_in_age=20,
+        sign_in_age=_TWO_HOURS,
         sid="kc-sid-a",
     )
 
-    assert _post_decision(operator, plain).status_code == 200  # type: ignore[attr-defined]
-    assert _request_status(plain) == ApprovalRequestStatus.APPROVED.value
+    for rid in (first, second):
+        modal = _get_modal(admin, rid)
+        assert 'data-action="approve"' in modal.text
+        _assert_no_sign_in_asked(modal.text)
+        response = _post_decision(admin, rid)
+        assert response.status_code == 200, response.text
+        _assert_no_sign_in_asked(response.text)
+        assert _request_status(rid) == ApprovalRequestStatus.APPROVED.value
 
-    resume_mock = AsyncMock(return_value=_dispatch_result())
-    response = _post_decision(operator, destructive, resume_mock=resume_mock)
-    _assert_sign_in_asked(response, destructive, resume_mock)
-
-    new_sign_in = _operator(
-        tenant_id=_TENANT_A,
-        sub=_REVIEWER_SUB,
-        role=TenantRole.TENANT_ADMIN,
-        sign_in_age=5,
-        sid="kc-sid-b",
-    )
-    assert _post_decision(new_sign_in, destructive).status_code == 200  # type: ignore[attr-defined]
-    assert _request_status(destructive) == ApprovalRequestStatus.APPROVED.value
-    recorded = _decision_approval_auth(destructive)
-    assert isinstance(recorded, dict)
-    assert recorded["single_use"] is True
+    keys = set()
+    for rid in (first, second):
+        recorded = _decision_approval_auth(rid)
+        assert isinstance(recorded, dict)
+        assert "single_use" not in recorded
+        keys.add(recorded["sign_in_key"])
+    # Both rows name the same sign-in.
+    assert len(keys) == 1
 
 
-def test_approve_through_bff_destructive_keeps_its_own_age_limit() -> None:
-    """A 400-second-old sign-in is inside the window but too old for a destructive request."""
+def test_a_plain_request_then_a_destructive_one_need_one_session() -> None:
+    """A session that approved a plain request approves a ``destructive`` one next."""
     _seed_tenant(_TENANT_A, "tenant-a")
+    plain = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
     destructive = _seed_destructive_request()
-    operator = _operator(
+    admin = _operator(
         tenant_id=_TENANT_A, sub=_REVIEWER_SUB, role=TenantRole.TENANT_ADMIN, sign_in_age=400
     )
-    resume_mock = AsyncMock(return_value=_dispatch_result())
 
-    response = _post_decision(operator, destructive, resume_mock=resume_mock)
+    assert _post_decision(admin, plain).status_code == 200
+    assert _post_decision(admin, destructive).status_code == 200
 
-    _assert_sign_in_asked(response, destructive, resume_mock)
-
-
-def test_detail_modal_offers_a_sign_in_when_the_sign_in_is_too_old() -> None:
-    """With an old sign-in the modal shows "Sign in to approve" in place of Approve.
-
-    Deny stays: a reject needs no new sign-in.
-    """
-    _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
-    session_id = _seed_session_sync(tenant_id=_TENANT_A)
-    operator = _operator(tenant_id=_TENANT_A, sub=_REVIEWER_SUB, sign_in_age=2 * 3600)
-
-    with respx.mock(assert_all_called=False):
-        client = _authenticated_client(session_id)
-        with patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator):
-            response = client.get(f"/ui/approvals/{rid}")
-
-    assert response.status_code == 200, response.text
-    assert 'data-action="sign-in-to-approve"' in response.text
-    assert f'href="{_SIGN_IN_URL}"' in response.text
-    assert 'data-testid="approval-sign-in-note"' in response.text
-    assert 'data-action="approve"' not in response.text
-    assert 'data-confirm="approve"' not in response.text
-    assert 'data-action="reject"' in response.text
-
-
-def test_detail_modal_with_a_recent_sign_in_has_no_sign_in_link() -> None:
-    """A recent sign-in sees the normal Approve button and no sign-in note."""
-    _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
-    session_id = _seed_session_sync(tenant_id=_TENANT_A)
-    operator = _operator(tenant_id=_TENANT_A, sub=_REVIEWER_SUB, sign_in_age=60)
-
-    with respx.mock(assert_all_called=False):
-        client = _authenticated_client(session_id)
-        with patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator):
-            response = client.get(f"/ui/approvals/{rid}")
-
-    assert response.status_code == 200, response.text
-    assert 'data-action="approve"' in response.text
-    assert 'data-action="sign-in-to-approve"' not in response.text
-    assert 'data-testid="approval-sign-in-note"' not in response.text
+    assert _request_status(plain) == ApprovalRequestStatus.APPROVED.value
+    assert _request_status(destructive) == ApprovalRequestStatus.APPROVED.value
 
 
 def test_reject_through_bff_decides_without_redispatch() -> None:

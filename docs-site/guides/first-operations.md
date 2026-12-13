@@ -344,7 +344,7 @@ do not approve their own requests. The rules are in the
 [decision record on approval groups](https://github.com/evoila/meho/blob/main/docs/decisions/approval-groups-and-self-approval.md).
 Parked requests expire on a TTL. Approve
 in the web interface (the normal place), or on the command line after a
-fresh sign-in. The full story — who may approve, and how a single
+sign-in in the browser. The full story — who may approve, and how a single
 operator approves their own change — is the
 [approvals & break-glass guide](approvals-and-break-glass.md).
 

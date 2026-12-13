@@ -20,8 +20,9 @@ Route inventory
   add-on reads the status here while it waits. 404 across tenants.
 * ``POST /api/v1/service-principals/run-approvals/{id}/approve`` — a person
   approves the whole list. Human only (403 ``human_principal_required``
-  for a machine token) and a fresh approval sign-in (401 with the RFC 9470
-  challenge otherwise), the same rules as approving one request. 409 when
+  for a machine token) and a person's token of the approval client (401
+  ``approval_sign_in_required`` with the RFC 9470 challenge otherwise),
+  the same rules as approving one request. 409 when
   it is not pending; 403 ``role_floor_required`` when an entry needs a
   higher role.
 * ``POST /api/v1/service-principals/run-approvals/{id}/revoke`` — a person
@@ -38,18 +39,20 @@ so it lands on the audit log.
 from __future__ import annotations
 
 from typing import Annotated, Final, NoReturn
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi import status as http_status
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from meho_backplane.audit import commit_with_request_audit_row
 from meho_backplane.auth.addon_routes import is_paired_addon
 from meho_backplane.auth.approval_sign_in import ApprovalAuth
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.auth.rbac import (
+    require_approval_sign_in,
     require_approvals_access,
-    require_fresh_approval_sign_in,
     require_human_principal,
     require_role,
 )
@@ -79,7 +82,7 @@ router = APIRouter(
 _require_operator = Depends(require_role(TenantRole.OPERATOR))
 _require_approvals_access = Depends(require_approvals_access)
 _require_human = Depends(require_human_principal)
-_require_fresh_sign_in = Depends(require_fresh_approval_sign_in)
+_require_approval_sign_in = Depends(require_approval_sign_in)
 
 _OP_IDS: Final[dict[str, str]] = {
     "request": "run_approval.request",
@@ -185,17 +188,30 @@ async def show_run_approval(
     dependencies=[_require_human],
 )
 async def approve_run_approval(
+    request: Request,
     run_approval_id: _RunApprovalId,
     operator: Operator = _require_approvals_access,
-    approval_auth: ApprovalAuth = _require_fresh_sign_in,
+    approval_auth: ApprovalAuth = _require_approval_sign_in,
 ) -> RunApprovalRead:
     """A person approves the whole operation list of one run, once."""
     _bind("approve", "write", run_approval_id)
     structlog.contextvars.bind_contextvars(
         audit_approval_auth=approval_auth.audit_payload(operator.sub)
     )
+
+    # The audit row of the request names the sign-in. It commits together
+    # with the approve, so the removal of the person's own block sees it
+    # (auth/sign_in_use.py).
+    async def _commit_with_audit_row(session: AsyncSession) -> None:
+        await commit_with_request_audit_row(session, request.scope, uuid4())
+
     try:
-        return await RunApprovalService().approve(operator, run_approval_id)
+        return await RunApprovalService().approve(
+            operator,
+            run_approval_id,
+            sign_in_key=approval_auth.sign_in_key(operator.sub),
+            commit=_commit_with_audit_row,
+        )
     except RunApprovalError as exc:
         _raise(exc)
 

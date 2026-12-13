@@ -52,14 +52,13 @@ For each request, oldest first:
   on only when that result is ``ok``. A failed result, no result within
   ``_RESULT_WAIT_SECONDS``, any other status, or a refusal
   (self-approval, role, already decided, expired) stops it;
-* a step whose approval needs a new sign-in -- the run stops there and
-  the modal links to the console login that asks for the password again
-  and comes back to this change ticket. Every step is an approval, so the
-  sign-in behind the console session must be recent and must have asked
-  for the password, and a ``destructive`` step needs a sign-in that
-  approved nothing else (the same rules as a single approve). After the
-  new sign-in the operator starts the run again; the steps that ran OK
-  are skipped.
+* a step whose approval needs a fresh sign-in -- only the approve of the
+  operator's own change of rights does (the same rule as a single
+  approve). The run stops there and the modal links to the console login
+  that asks for the password again and comes back to this change ticket.
+  After the new sign-in the operator starts the run again; the steps that
+  ran OK are skipped. Every other step is approved on the session's own
+  sign-in, with no new sign-in between steps.
 
 "May I approve this?" sign and self-approval confirmation (#3329)
 -----------------------------------------------------------------
@@ -145,7 +144,7 @@ from meho_backplane.ui.routes.approvals.render import (
     project_request_to_view,
     set_csrf_cookie,
 )
-from meho_backplane.ui.routes.approvals.sign_in import sign_in_url, web_sign_in_level
+from meho_backplane.ui.routes.approvals.sign_in import fresh_sign_in_url
 from meho_backplane.ui.routes.approvals.touch_attempts import failed_start_note
 from meho_backplane.ui.routes.work_ref_form import (
     filter_work_ref,
@@ -182,13 +181,13 @@ _NOT_ENDED: Final[str] = (
 )
 
 _SIGN_IN_AGAIN: Final[str] = (
-    "This step needs a new sign-in: an approval needs a recent sign-in with your "
-    "password or a passkey, and a destructive step needs a sign-in of its own. "
+    "This step needs a new sign-in: approving your own change of rights needs a "
+    "fresh sign-in. "
     "Sign in again, then start this run again. The steps that ran OK are skipped."
 )
 
-#: The machine-readable prefixes of a refusal that a new sign-in fixes.
-_SIGN_IN_PREFIXES: Final[tuple[str, ...]] = ("fresh_sign_in_required", "fresh_sign_in_already_used")
+#: The machine-readable prefix of a refusal that a new sign-in fixes.
+_SIGN_IN_PREFIX: Final[str] = "fresh_sign_in_required"
 
 _require_session = Depends(require_ui_session)
 
@@ -567,14 +566,13 @@ async def _approve_step(
             request_id=step.row.id,
             decision="approved",
             reason=reason,
-            session_id=session_id,
             # A passkey touch of this step that could not start in the
             # approval window goes on the audit row of this approve too.
             amend_auth=failed_start_note(session_id, step.row.id, tenant_id=operator.tenant_id),
         )
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
-        if detail.startswith(_SIGN_IN_PREFIXES):
+        if detail.startswith(_SIGN_IN_PREFIX):
             step.outcome, step.detail, step.sign_in_needed = "stopped", _SIGN_IN_AGAIN, True
         else:
             step.outcome = "stopped"
@@ -685,11 +683,7 @@ async def _render(
         "waiting_context": waiting_context,
         "stopped": _project_step(run.stopped, operations) if run.stopped else None,
         "unseen": [_project_step(s, operations) for s in run.unseen],
-        "sign_in_url": (
-            sign_in_url(_ticket_page(work_ref), await web_sign_in_level())
-            if run.sign_in_needed
-            else None
-        ),
+        "sign_in_url": (fresh_sign_in_url(_ticket_page(work_ref)) if run.sign_in_needed else None),
         "approved_now": run.approved_now,
         "self_approved_now": run.self_approved_now,
         "next_refused": _project_step(refused, operations)

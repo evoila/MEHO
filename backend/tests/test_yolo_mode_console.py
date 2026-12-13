@@ -3,17 +3,17 @@
 
 """Test mode (``YOLO_MODE``) in the web console.
 
-* With test mode off, the robot login gets the approval sign-in challenge,
-  as every other login does.
-* With test mode on, the robot login approves without the approval
-  sign-in. The decision audit row carries ``test_mode_robot: true`` in
+* With test mode off, the robot login approves on its normal session, as
+  every other login does, and the row carries no robot mark.
+* With test mode on, the robot login approves with its session. The
+  decision audit row carries ``test_mode_robot: true`` in
   ``approval_auth`` and the rule ``test_mode:robot_approval``. Every other
-  login still gets the challenge.
+  login approves on its normal session, with no robot mark.
 * With test mode on, a robot login with the Reader role is refused, as a
   Reader is.
 * The robot login approves every waiting change of rights or of the
-  policy with no sign-in, also its own, and its Approve button asks for
-  none.
+  policy with no fresh sign-in, also its own, and its Approve button asks
+  for none.
 * A robot reject carries the same mark and rule. Another person's reject
   carries neither. The step events of robot decisions carry the mark.
 * The red banner is on the console pages, also the standalone ones, only
@@ -53,7 +53,6 @@ from tests.test_ui_approvals import (
     _RESOLVE_OPERATOR,
     _REVIEWER_SUB,
     _TENANT_A,
-    _assert_sign_in_asked,
     _authenticated_client,
     _bff_env,
     _dispatch_result,
@@ -152,21 +151,33 @@ def _pending() -> uuid.UUID:
     return _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
 
 
-def test_test_mode_off_robot_gets_the_sign_in_challenge() -> None:
+def _assert_approved_on_a_normal_session(response: Any, rid: uuid.UUID, person: Operator) -> None:
+    """The approve passed on the session's own sign-in, and the row has no robot mark."""
+    assert response.status_code == 200, response.text
+    assert "Request approved" in response.text
+    assert _request_status(rid) == ApprovalRequestStatus.APPROVED.value
+    payload = _decision_payload(rid)
+    assert payload["approval_auth"]["channel"] == "web"
+    assert payload["approval_auth"]["method"] == "session"
+    assert payload["approval_auth"]["auth_time"] == person.auth_time
+    assert "test_mode_robot" not in payload["approval_auth"]
+    assert "rule" not in payload
+
+
+def test_test_mode_off_robot_approves_on_its_normal_session() -> None:
     rid = _pending()
     robot = _operator(tenant_id=_TENANT_A, sub=_ROBOT_SUB, sign_in_age=_OLD_SIGN_IN)
     resume_mock = AsyncMock(return_value=_dispatch_result())
 
     response = _post_decision(robot, rid, resume_mock=resume_mock)
 
-    _assert_sign_in_asked(response, rid, resume_mock)
+    _assert_approved_on_a_normal_session(response, rid, robot)
+    resume_mock.assert_awaited_once()
 
 
-@pytest.mark.parametrize("level", ["observe", "required"])
-def test_test_mode_on_robot_approves_without_the_approval_sign_in(
-    monkeypatch: pytest.MonkeyPatch, level: str
+def test_test_mode_on_robot_approves_with_its_session_and_the_row_marks_it(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", level)
     _turn_on(monkeypatch)
     rid = _pending()
     robot = _operator(tenant_id=_TENANT_A, sub=_ROBOT_SUB, sign_in_age=_OLD_SIGN_IN)
@@ -189,7 +200,7 @@ def test_test_mode_on_robot_approves_without_the_approval_sign_in(
 def test_test_mode_on_robot_approves_destructive_requests_one_after_another(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The one-use rule of a ``destructive`` approve is a sign-in rule: the robot skips it."""
+    """Two ``destructive`` requests, one session: both are approved."""
     _turn_on(monkeypatch)
     _seed_tenant(_TENANT_A, "tenant-a")
     robot = _operator(tenant_id=_TENANT_A, sub=_ROBOT_SUB, sign_in_age=_OLD_SIGN_IN)
@@ -201,7 +212,7 @@ def test_test_mode_on_robot_approves_destructive_requests_one_after_another(
         assert _request_status(rid) == ApprovalRequestStatus.APPROVED.value
 
 
-def test_test_mode_on_another_person_still_gets_the_challenge(
+def test_test_mode_on_another_person_approves_on_their_normal_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _turn_on(monkeypatch)
@@ -211,7 +222,8 @@ def test_test_mode_on_another_person_still_gets_the_challenge(
 
     response = _post_decision(person, rid, resume_mock=resume_mock)
 
-    _assert_sign_in_asked(response, rid, resume_mock)
+    _assert_approved_on_a_normal_session(response, rid, person)
+    resume_mock.assert_awaited_once()
 
 
 def test_test_mode_on_another_person_records_no_robot_mark(
