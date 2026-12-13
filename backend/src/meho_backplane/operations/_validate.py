@@ -31,6 +31,7 @@ import hashlib
 import hmac
 import json
 import os
+import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Final, Literal
 
@@ -57,6 +58,7 @@ from meho_backplane.policy.stamp import RuleStamp, forget_rule, keep_rule
 from meho_backplane.settings import get_settings
 
 if TYPE_CHECKING:
+    from meho_backplane.operations.approval_queue import ApprovePolicy
     from meho_backplane.operations.call_level import LevelInForce
     from meho_backplane.operations.decide_call import CallDecision, CallFacts, PolicyDocuments
 
@@ -592,8 +594,17 @@ async def _grant_or_run_approval(
     preview_hash: str | None,
     params: dict[str, Any] | None,
     decide_only: bool,
+    level: str,
+    policy: ApprovePolicy,
+    refused: list[uuid.UUID] | None = None,
 ) -> tuple[Literal["standing_grant", "run_approval"], str] | None:
-    """A live standing grant or run approval that covers the call: its kind and a reason."""
+    """A live standing grant or run approval that covers the call: its kind and a reason.
+
+    *level* is the level in force the policy gate decided with, and *policy*
+    the policy files it decided with; the run approval's cover asks the
+    approve rule with both. *refused* gets the id of each run approval that
+    lists the call but whose approver may not approve it.
+    """
     from meho_backplane.operations.run_approval_gate import consult_and_record_run_approval
     from meho_backplane.operations.service_grants import consult_and_record_grant
 
@@ -624,6 +635,9 @@ async def _grant_or_run_approval(
         descriptor=descriptor,
         target=target,
         connector_id=connector_id,
+        level=level,
+        policy=policy,
+        refused=refused,
         record=not decide_only,
     )
     if run_approval_id is not None:

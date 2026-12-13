@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from sqlalchemy import select
@@ -30,7 +30,10 @@ from meho_backplane.operations.run_approvals import as_utc, target_kinds_enabled
 from meho_backplane.operations.service_grants import never_covered_reason
 from meho_backplane.policy.fixed_rules import root_shell_rule
 
-__all__ = ["consult_and_record_run_approval"]
+if TYPE_CHECKING:
+    from meho_backplane.operations.approval_queue import ApprovePolicy
+
+__all__ = ["approver_wait_note", "consult_and_record_run_approval"]
 
 _log = structlog.get_logger(__name__)
 
@@ -98,18 +101,38 @@ def _never_covered(descriptor: EndpointDescriptor) -> bool:
     return rule is not None
 
 
-async def _find_covering(
+def _approver_may_approve(row: RunApproval, level: str, op_id: str, policy: ApprovePolicy) -> bool:
+    """True when the person who approved *row* may approve a call of *op_id* at *level*.
+
+    The one approve rule
+    (:func:`~meho_backplane.operations.approved_run_rights.approve_rule_answer`),
+    with the role and the relation the approve stored on the row. *level* is
+    the level in force the policy gate decided with, and *policy* the policy
+    files it decided with. A row with no stored role covers no call.
+    """
+    from meho_backplane.operations.approved_run_rights import approve_rule_answer
+
+    answer = approve_rule_answer(row.approver_role, row.approver_relation, level, op_id, policy)
+    return answer is not None and answer[0]
+
+
+async def _matching_rows(
     operator: Operator,
     *,
     work_ref: str,
     connector_id: str,
     op_id: str,
     target: Any,
-) -> tuple[RunApproval, str] | None:
+) -> list[tuple[RunApproval, str]]:
+    """The live run approvals of this run whose list names the call, and how each list matched.
+
+    The newest approve first. One database session reads the rows and the
+    tenant setting for target kinds.
+    """
     target_id, target_product = _target_fields(target)
     now = datetime.now(UTC)
-    sessionmaker = get_sessionmaker()
-    async with sessionmaker() as session:
+    found: list[tuple[RunApproval, str]] = []
+    async with get_sessionmaker()() as session:
         rows = (
             await session.scalars(
                 select(RunApproval)
@@ -137,8 +160,57 @@ async def _find_covering(
             if matched_by == "kind" and not await target_kinds_enabled(session, operator.tenant_id):
                 matched_by = None
             if matched_by is not None:
-                return row, matched_by
+                found.append((row, matched_by))
+    return found
+
+
+async def _find_covering(
+    operator: Operator,
+    *,
+    work_ref: str,
+    connector_id: str,
+    op_id: str,
+    target: Any,
+    level: str,
+    policy: ApprovePolicy,
+    refused: list[uuid.UUID],
+) -> tuple[RunApproval, str] | None:
+    """The live run approval that covers this call, and how its list matched it.
+
+    A run approval covers the call only while the person who approved it
+    may approve the call: at *level*, the level in force the policy gate
+    decided with, under *policy*, the policy files it decided with
+    (:func:`_approver_may_approve`). The other rows are still looked at.
+    The id of each run approval that lists the call but whose approver may
+    not approve it goes into *refused*, for the wait reason
+    (:func:`approver_wait_note`).
+    """
+    for row, matched_by in await _matching_rows(
+        operator, work_ref=work_ref, connector_id=connector_id, op_id=op_id, target=target
+    ):
+        if _approver_may_approve(row, level, op_id, policy):
+            return row, matched_by
+        refused.append(row.id)
+        _log.info(
+            "run_approval_approver_may_not_approve",
+            run_approval_id=str(row.id),
+            op_id=op_id,
+            level_in_force=level,
+        )
     return None
+
+
+def approver_wait_note(run_approval_id: uuid.UUID, level: str) -> str:
+    """The wait reason's words for a run approval that lists the call but does not cover it.
+
+    *run_approval_id* is the run approval that the cover lookup refused
+    (:func:`_find_covering`): the person who approved it may not approve
+    the call at *level*.
+    """
+    return (
+        f"run approval {run_approval_id} lists this call, but the person who approved it "
+        f"may not approve it at the level {level}"
+    )
 
 
 async def consult_and_record_run_approval(
@@ -147,6 +219,9 @@ async def consult_and_record_run_approval(
     descriptor: EndpointDescriptor,
     target: Any,
     connector_id: str,
+    level: str,
+    policy: ApprovePolicy,
+    refused: list[uuid.UUID] | None = None,
     record: bool = True,
 ) -> uuid.UUID | None:
     """Return the id of the live run approval that covers this call, or ``None``.
@@ -178,6 +253,9 @@ async def consult_and_record_run_approval(
         connector_id=connector_id,
         op_id=descriptor.op_id,
         target=target,
+        level=level,
+        policy=policy,
+        refused=refused if refused is not None else [],
     )
     if found is None:
         return None

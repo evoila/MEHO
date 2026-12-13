@@ -295,6 +295,8 @@ async def _seed_run_approval(connector_id: str, op_id: str, target_id: uuid.UUID
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await session.commit()

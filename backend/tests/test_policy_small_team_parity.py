@@ -227,6 +227,8 @@ async def _seed_grants(rows: list[EndpointDescriptor]) -> None:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="test-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
 

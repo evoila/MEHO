@@ -399,7 +399,7 @@ async def _entry_target(
 
 async def _check_may_decide(
     session: AsyncSession, operator: Operator, row: RunApproval, *, decision: str
-) -> None:
+) -> tuple[str, Relation]:
     """Refuse unless *operator* may decide every entry of the pending list *row*.
 
     The one function for the approve of a pending list and for its
@@ -421,10 +421,13 @@ async def _check_may_decide(
     operation or target MEHO cannot find either. That entry counts as
     ``destructive`` in a turn-down, so only a person with the role for the
     strictest level ends such a list.
+
+    Returns the role and the relation the approve rule read; the approve
+    stores them on the row, so a call asks the rule again with them.
     """
     _check_role_floors(operator, row)
     _check_rights_changes(row, decision=decision)
-    await _check_approve_rule(session, operator, row, decision=decision)
+    return await _check_approve_rule(session, operator, row, decision=decision)
 
 
 def _check_rights_changes(row: RunApproval, *, decision: str) -> None:
@@ -447,7 +450,7 @@ def _check_rights_changes(row: RunApproval, *, decision: str) -> None:
 
 async def _check_approve_rule(
     session: AsyncSession, operator: Operator, row: RunApproval, *, decision: str
-) -> None:
+) -> tuple[str, Relation]:
     """Refuse unless the one approve rule lets *operator* decide every entry of *row*.
 
     The last part of :func:`_check_may_decide`. *decision* is ``approve``,
@@ -483,6 +486,7 @@ async def _check_approve_rule(
             raise RunApprovalGroupError(
                 f"approval_group_required: entries[{index}] ({entry.op_id!r}): {text}"
             )
+    return role, relation
 
 
 def _check_role_floors(operator: Operator, row: RunApproval) -> None:
@@ -510,9 +514,17 @@ async def _load(
 
 
 async def _approve_if_still_pending(
-    session: AsyncSession, row: RunApproval, approver_sub: str
+    session: AsyncSession,
+    row: RunApproval,
+    approver_sub: str,
+    *,
+    approver_role: str,
+    approver_relation: Relation,
 ) -> None:
     """Store the approve of *row* only while it is still pending.
+
+    It stores the person's role and relation that the approve rule read
+    (*approver_role*, *approver_relation*), so a call asks the rule again.
 
     Two people can read the same pending row at the same moment. The update
     asks for the pending state again, so the database stores the approve of
@@ -541,7 +553,12 @@ async def _approve_if_still_pending(
             RunApproval.expired_at.is_(None),
             RunApproval.expires_at > written_at,
         )
-        .values(approved_at=written_at, approved_by_sub=approver_sub)
+        .values(
+            approved_at=written_at,
+            approved_by_sub=approver_sub,
+            approver_role=approver_role,
+            approver_relation=approver_relation,
+        )
         .returning(RunApproval.id)
         # The database decides the match; the row is read again below.
         .execution_options(synchronize_session=False)
@@ -745,11 +762,13 @@ class RunApprovalService:
                 raise RunApprovalConflictError(
                     f"run approval {row.id} is {status}; only a pending one can be approved"
                 )
-            await _check_may_decide(session, operator, row, decision="approve")
+            role, relation = await _check_may_decide(session, operator, row, decision="approve")
             notes = (await with_wait_notes(_read(row, now))).entries_that_wait
             if sign_in_key is not None:
                 await take_approval_lock(session, SIGN_IN_LOCK_SCOPE, sign_in_key)
-            await _approve_if_still_pending(session, row, operator.sub)
+            await _approve_if_still_pending(
+                session, row, operator.sub, approver_role=role, approver_relation=relation
+            )
             read = _read(row, now).model_copy(update={"entries_that_wait": notes})
             if commit is None:
                 await session.commit()

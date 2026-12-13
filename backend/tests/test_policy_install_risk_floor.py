@@ -447,6 +447,8 @@ async def _seed_grant_and_run_approval() -> None:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await session.commit()

@@ -28,13 +28,14 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
 from httpx import ASGITransport
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from meho_backplane import op_classes
 from meho_backplane.api.v1 import run_approvals as run_approvals_api
@@ -42,11 +43,19 @@ from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.auth.principal_block import reset_block_cache
 from meho_backplane.auth.sign_in_use import SIGN_IN_LOCK_SCOPE
+from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditLog, EndpointDescriptor, PrincipalBlock, TenantPolicy
 from meho_backplane.main import app
 from meho_backplane.mcp import registry as mcp_registry
-from meho_backplane.operations import approval_queue, run_approval_notes
+from meho_backplane.operations import (
+    approval_queue,
+    register_typed_operation,
+    reset_dispatcher_caches,
+    run_approval_notes,
+)
+from meho_backplane.policy.document import document_of, parse_policy_file
+from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION
 from meho_backplane.settings import get_settings
 
 from ._confirmed_facts import confirmed_facts
@@ -129,11 +138,17 @@ def client(key: Any) -> Iterator[TestClient]:
         yield TestClient(app)
 
 
-def _service(key: Any, *, tenant: uuid.UUID = _TENANT_A, sub: str = _SERVICE_SUB) -> dict[str, str]:
+def _service(
+    key: Any,
+    *,
+    tenant: uuid.UUID = _TENANT_A,
+    sub: str = _SERVICE_SUB,
+    role: TenantRole = TenantRole.OPERATOR,
+) -> dict[str, str]:
     token = mint_token(
         key,
         sub=sub,
-        tenant_role=TenantRole.OPERATOR.value,
+        tenant_role=role.value,
         tenant_id=str(tenant),
         principal_kind="service",
     )
@@ -677,3 +692,157 @@ def test_only_a_platform_admin_turns_down_a_run_while_the_stored_policy_cannot_b
     )
     assert turned_down.status_code == 200, turned_down.text
     assert turned_down.json()["status"] == "revoked"
+
+
+# ---------------------------------------------------------------------------
+# Through the REST door: the cover asks the approve rule again at the call
+# ---------------------------------------------------------------------------
+
+#: A tenant policy in which only an Admin approves a ``dangerous`` call.
+_DANGEROUS_ADMIN = "policy: v1\napprovals:\n  levels:\n    dangerous: Admin\n"
+
+
+@pytest.fixture
+async def stub_call() -> AsyncIterator[str]:
+    """A typed ``caution`` operation the service login calls; yields its connector id."""
+    from . import test_run_approvals as runs
+
+    clear_registry()
+    reset_dispatcher_caches()
+    embedding = AsyncMock()
+    embedding.encode_one.return_value = [0.0] * EMBEDDING_DIMENSION
+    embedding.encode.return_value = [[0.0] * EMBEDDING_DIMENSION]
+    embedding.dimension = EMBEDDING_DIMENSION
+    register_connector_v2(product="stub", version="", impl_id="", cls=runs._StubConnector)
+    await register_typed_operation(
+        product="stub",
+        version="1.x",
+        impl_id="stub",
+        op_id=runs._STUB_OP,
+        handler=runs._stub_deploy,
+        summary="Stub deploy for run approval tests.",
+        description="A caution-level write a service principal needs an approval for.",
+        parameter_schema={"type": "object"},
+        when_to_use=None,
+        safety_level="caution",
+        embedding_service=embedding,
+    )
+    yield runs._STUB_CONNECTOR
+    clear_registry()
+    reset_dispatcher_caches()
+
+
+def _store_dangerous_admin() -> None:
+    parsed = parse_policy_file(_DANGEROUS_ADMIN.encode())
+
+    async def _do() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            session.add(
+                TenantPolicy(
+                    tenant_id=_TENANT_A, document=document_of(parsed.model), set_by_sub="fixture"
+                )
+            )
+
+    asyncio.run(_do())
+
+
+def _raise_the_stub_to_dangerous() -> None:
+    from .test_run_approvals import _STUB_OP
+
+    async def _do() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            await session.execute(
+                update(EndpointDescriptor)
+                .where(EndpointDescriptor.op_id == _STUB_OP)
+                .values(safety_level="dangerous")
+            )
+
+    asyncio.run(_do())
+
+
+def _call_stub(client: TestClient, key: Any, connector_id: str) -> dict[str, Any]:
+    from .test_run_approvals import _STUB_OP
+
+    response = client.post(
+        "/api/v1/operations/call",
+        headers={**_service(key), "Meho-Work-Ref": "run-0001"},
+        json={"connector_id": connector_id, "op_id": _STUB_OP, "params": {}},
+    )
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+@pytest.mark.parametrize(
+    ("approver_role", "covered"),
+    [(TenantRole.OPERATOR, False), (TenantRole.TENANT_ADMIN, True)],
+    ids=["operator", "admin"],
+)
+def test_a_call_raised_after_the_approve_runs_only_when_the_approver_may_approve_it(
+    client: TestClient, key: Any, stub_call: str, approver_role: TenantRole, covered: bool
+) -> None:
+    """Only an Admin approves ``dangerous``: an Operator's list does not cover the raised call."""
+    from .test_run_approvals import _STUB_OP
+
+    _store_dangerous_admin()
+    asked = client.post(
+        _BASE,
+        headers=_service(key),
+        json={
+            "work_ref": "run-0001",
+            "entries": [{"connector_id": stub_call, "op_id": _STUB_OP}],
+            "reason": "deploy",
+        },
+    )
+    assert asked.status_code == 201, asked.text
+    approved = client.post(
+        f"{_BASE}/{asked.json()['id']}/approve", headers=_person(key, role=approver_role)
+    )
+    assert approved.status_code == 200, approved.text
+    assert _call_stub(client, key, stub_call)["status"] == "ok"
+
+    _raise_the_stub_to_dangerous()
+    answer = _call_stub(client, key, stub_call)
+
+    if covered:
+        assert answer["status"] == "ok", answer
+        assert answer["result"] == {"deployed": True}
+    else:
+        assert answer["status"] == "awaiting_approval", answer
+        assert answer["result"] is None, answer
+
+
+def test_policy_explain_with_a_file_asks_the_approve_rule_under_that_file(
+    client: TestClient, key: Any, stub_call: str
+) -> None:
+    """The file of the question decides who may approve, also for the cover of a run approval."""
+    from .test_run_approvals import _STUB_OP
+
+    _raise_the_stub_to_dangerous()
+    service = _service(key, role=TenantRole.TENANT_ADMIN)
+    asked = client.post(
+        _BASE,
+        headers=service,
+        json={
+            "work_ref": "run-0001",
+            "entries": [{"connector_id": stub_call, "op_id": _STUB_OP}],
+            "reason": "deploy",
+        },
+    )
+    assert asked.status_code == 201, asked.text
+    approved = client.post(
+        f"{_BASE}/{asked.json()['id']}/approve", headers=_person(key, role=TenantRole.OPERATOR)
+    )
+    assert approved.status_code == 200, approved.text
+    question = {"connector_id": stub_call, "op_id": _STUB_OP, "me": True}
+    headers = {**service, "Meho-Work-Ref": "run-0001"}
+
+    stored = client.post("/api/v1/policy/explain", headers=headers, json=question)
+    with_file = client.post(
+        "/api/v1/policy/explain", headers=headers, json={**question, "file": _DANGEROUS_ADMIN}
+    )
+
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["answer"] == "run", stored.json()
+    assert with_file.status_code == 200, with_file.text
+    assert with_file.json()["answer"] == "wait", with_file.json()

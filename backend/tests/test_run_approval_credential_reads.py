@@ -130,6 +130,8 @@ async def _approved_before_upgrade(
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
     return approval_id

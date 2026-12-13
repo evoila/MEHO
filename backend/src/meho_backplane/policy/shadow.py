@@ -224,6 +224,8 @@ async def _service_lookups(
     (:func:`~meho_backplane.operations.grant_cover_check.grant_cover_refusal`),
     neither is looked up, the same as in the policy gate.
     """
+    from meho_backplane.operations.approval_queue import load_approve_policy
+    from meho_backplane.operations.call_level import call_level
     from meho_backplane.operations.grant_cover_check import grant_cover_refusal
     from meho_backplane.operations.run_approval_gate import consult_and_record_run_approval
     from meho_backplane.operations.service_grants import consult_and_record_grant
@@ -245,11 +247,16 @@ async def _service_lookups(
             record=False,
         )
         found["standing_grant"] = str(grant_id) if grant_id is not None else None
+    # This evaluator has no decision of its own to take the level and the
+    # policy from, so it reads both as the policy gate does.
+    level = await call_level(operator.tenant_id, descriptor, target, params)
     run_id = await consult_and_record_run_approval(
         operator=operator,
         descriptor=descriptor,
         target=target,
         connector_id=connector_id,
+        level=level.level,
+        policy=await load_approve_policy(operator.tenant_id),
         record=False,
     )
     found["run_approval"] = str(run_id) if run_id is not None else None

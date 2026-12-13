@@ -6826,6 +6826,12 @@ class RunApproval(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by_sub: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The role and the relation that the one approve rule read for the
+    # person who approved it (operations/run_approvals.py). A call asks the
+    # rule again with them (operations/run_approval_gate.py). NULL on a row
+    # approved before migration 0209: such a row covers no call.
+    approver_role: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approver_relation: Mapped[str | None] = mapped_column(Text, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by_sub: Mapped[str | None] = mapped_column(Text, nullable=True)
     revoked_reason: Mapped[str | None] = mapped_column(Text, nullable=True)

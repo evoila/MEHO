@@ -96,6 +96,7 @@ from meho_backplane.operations.secondary_target_policy import act_binding, appro
 
 if TYPE_CHECKING:
     from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
+    from meho_backplane.operations.approval_queue import ApprovePolicy
     from meho_backplane.policy.level import LevelInForce
 
 __all__ = [
@@ -313,15 +314,32 @@ async def _approve_rule_now(run: ApprovedRun, level: str, op_id: str) -> tuple[b
     no and the rule; ``None`` when the row records no role.
     """
     from meho_backplane.operations.approval_queue import load_approve_policy
-    from meho_backplane.policy.approvals_part import ROLES
-    from meho_backplane.policy.approve_rule import RELATIONS, may_approve
 
     payload = await _approved_decision(run)
     role = payload.get("approver_role") if payload is not None else None
     relation = payload.get("approver_relation") if payload is not None else None
+    policy = await load_approve_policy(run.tenant_id)
+    return approve_rule_answer(role, relation, level, op_id, policy)
+
+
+def approve_rule_answer(
+    role: object, relation: object, level: str, op_id: str, policy: ApprovePolicy
+) -> tuple[bool, str] | None:
+    """The one approve rule for a recorded *role* and *relation*, at *level*, under *policy*.
+
+    The check of an approval at the time of a call: of one approved call
+    (:func:`_approve_rule_now`) and of a run approval's cover
+    (:mod:`meho_backplane.operations.run_approval_gate`). The caller gives
+    the level in force of the call and the policy files it decides with; the
+    rule reads their stricter entries for *op_id* and reads nothing else.
+    Gives yes or no and the rule; ``None`` when no known role or relation is
+    recorded.
+    """
+    from meho_backplane.policy.approvals_part import ROLES
+    from meho_backplane.policy.approve_rule import RELATIONS, may_approve
+
     if role not in ROLES or relation not in RELATIONS:
         return None
-    policy = await load_approve_policy(run.tenant_id)
     answer = may_approve(role, level, relation=relation, stricter=policy.stricter(op_id))
     return answer.yes, answer.rule
 
