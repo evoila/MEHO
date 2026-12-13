@@ -3582,19 +3582,19 @@ the tenant list. See <a href="../../install/upgrades/#version-specific-notes">Up
 <p class="admonition-title">Each change waits for approval</p>
 <p>Putting a person in a group, or taking them out, runs at the
 <strong>dangerous</strong> risk level when you do it through MEHO, so each change
-waits for approval. The self-approval switch does not cover the
-dangerous risk level (decision record:
+waits for approval (decision record:
 <a href="https://github.com/evoila/meho/blob/main/docs/decisions/2026-10-28-tenant-groups-stay-dangerous.md">tenant groups stay at the dangerous risk level</a>).</p>
 <ul>
 <li><strong>Putting a person in a group</strong> is a change of rights. The role
-  groups are in MEHO's own login realm, so only a platform admin does
-  it in the web console, where it runs at once after a fresh sign-in,
-  or approves a waiting request there. A tenant admin who is not a
+  groups are in MEHO's own login realm, so the change waits for
+  approval, and only a platform admin approves it, with a click in
+  the web console. A tenant admin who is not a
   platform admin and an Operator cannot approve it. See
   <a href="../approvals-and-break-glass/#changes-of-rights">Changes of rights</a>.</li>
-<li><strong>Taking a person out of a group</strong> only takes rights away. A
-  MEHO-Admin may approve their own; anyone else
-  needs a second person (an admin).</li>
+<li><strong>Taking a person out of a group</strong> only takes rights away. When
+  it waits, the approve rule decides who may approve it, as for any
+  other change of its risk level. See
+  <a href="../approvals-and-break-glass/#who-may-approve">Who may approve</a>.</li>
 </ul>
 </div>
 <h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
@@ -3826,7 +3826,7 @@ Leave it empty on the built-in Vault.</p>
 meho<span class="w"> </span>operation<span class="w"> </span>call<span class="w"> </span>vault-1.x<span class="w"> </span>vault.identity.group.write<span class="w"> </span>--target<span class="w"> </span>vault-main<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--params<span class="w"> </span><span class="s1">'{"name": "meho-tenant-&lt;first-tenant-uuid&gt;-read_only", "policies": ["meho-tenant-read-only"], "member_entity_ids": ["&lt;entity-id of each other member&gt;"]}'</span>
 </code></pre></div>
-<p>Each write waits for the second person. The <code>tenant_id</code> metadata
+<p>Each write waits for approval. The <code>tenant_id</code> metadata
 on the identity may stay: without the groups, no policy uses it.</p>
 </li>
 <li>

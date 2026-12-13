@@ -3387,22 +3387,24 @@ arrives. With the default policy:</p>
 <li>An approved request runs only on the target and the preview that the
   person approved. If either changed, MEHO sends nothing and the
   requester asks again.</li>
-<li>As a rule, a second person must approve. For another person's
-  <code>dangerous</code> or <code>destructive</code> change, the approver must be an admin. A person may approve their
-  own change in three cases only:<ul>
-<li>A member of the <code>MEHO-Admins</code> group may approve their own change at every risk level. A
-  change of rights is approved only with a click in the web console, by an admin, who may
-  be the person who asked. An admin's own change of rights in the web console waits like
-  every other call; the admin then approves it there.
+<li>One approve rule decides who may approve, by role. An Operator
+  approves up to <code>dangerous</code>. An Admin and a Platform Admin approve
+  every level. A Reader approves nothing. It is the same for your own
+  change and for another person's change. A policy file can ask for a
+  higher role, never a lower one.
+  See <a href="../../guides/approvals-and-break-glass/#who-may-approve">Who may approve</a>.</li>
+<li>A change of rights is approved only with a click in the web console,
+  by an admin, who may be the person who asked. An admin's own change of
+  rights in the web console waits like every other call; the admin then
+  approves it there. Stricter rules hold in two cases:<ul>
+<li>In MEHO's own login realm only a Platform Admin approves a change
+  of rights. The Platform Admin who asked may approve it only when
+  they asked in the web console. When the change can change the
+  sign-in that MEHO asks for before an approval, another Platform
+  Admin must approve it.</li>
+<li>Nobody approves a change that sets the password of their own
+  login. Another person must approve it.
   See <a href="../../guides/approvals-and-break-glass/#changes-of-rights">Approvals and break-glass</a>.</li>
-<li>An operator or an admin may approve their own <code>caution</code> change
-  when it waited only because they sent it with a token. This works
-  only with a click in the web interface. It never covers a change of
-  rights.</li>
-<li>When an admin turns on the audited emergency switch for the whole
-  deploy, a person may approve their own <code>safe</code> or <code>caution</code> change.
-  The switch never covers a <code>dangerous</code> or <code>destructive</code> change, and
-  never a change of rights.</li>
 </ul>
 </li>
 <li>The approver does not see the stored parameters of a request. The
