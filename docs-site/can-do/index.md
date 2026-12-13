@@ -16,7 +16,7 @@ Each page has the same four parts:
 |---|---|
 | [Ways to install MEHO](installation-options.md) | The ways to run MEHO, and which of them you can use today. |
 | [Connectors overview](connectors-overview.md) | Which systems MEHO works with, and which versions. |
-| [Approvals](approvals.md) | When MEHO waits until a second person approves a change. |
+| [Approvals](approvals.md) | When MEHO waits until a person approves a change. |
 | [Secret values stay hidden](hidden-secrets.md) | How MEHO keeps passwords and keys out of answers, previews and traces. |
 
 ## What the states mean

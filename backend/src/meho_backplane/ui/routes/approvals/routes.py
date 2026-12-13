@@ -1433,14 +1433,12 @@ async def _commit_decision(
         # The console decide path admits the same principals the REST plane
         # does (#3243 / #3270): operator-or-higher, OR a principal carrying
         # the orthogonal ``approver`` capability. Only a ``read_only``
-        # principal *without* ``approver`` lands here, so the banner names
-        # both levers rather than implying operator role is the sole one.
+        # principal *without* ``approver`` lands here. The banner says only
+        # that the role is too low: the one approve rule lets no Reader
+        # decide, also with the ``approver`` flag.
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Your role cannot decide approval requests "
-                "(operator role or the approver capability required)."
-            ),
+            detail="Your role is too low to decide approval requests.",
         ) from exc
     except SelfApprovalForbiddenError as exc:
         # The disabled Approve button is UX only; a forged self-approve

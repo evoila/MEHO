@@ -57,8 +57,8 @@
     {{ icon("clock", class="size-5 shrink-0") }}
     <p class="text-xs [overflow-wrap:anywhere]">
       {% if request.status == "pending" %}
-        The request waits for approval. Come back to this page after a
-        second person approved it.
+        The request waits for approval. Come back to this page after it
+        is approved.
       {% else %}
         The request is {{ request.status }}, so MEHO shows no value. Send the
         request again.

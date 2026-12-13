@@ -53,6 +53,7 @@ from meho_backplane.db.models import (
 )
 from meho_backplane.features import build_features_block
 from meho_backplane.operations._secret_values import _CALLER_ONLY_FIELDS
+from meho_backplane.operations.requester_run_text import approved_step
 from meho_backplane.settings import Settings, get_settings
 from meho_backplane.ui.auth import flow as oauth_flow
 from meho_backplane.ui.auth.routes import SESSION_COOKIE_NAME
@@ -552,7 +553,11 @@ def test_the_card_of_a_secret_reveal_says_that_the_run_waits_for_the_requester()
 def test_the_card_of_a_handoff_export_says_that_the_requester_sends_the_call_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A secret handoff with reveal off runs when the requester sends the call again."""
+    """A secret handoff with reveal off: the card names both ways it can run.
+
+    In the wait of a hosted agent run that asked and still waits, or when the
+    requester sends the call again. The words are those of the approve answer.
+    """
     monkeypatch.setitem(_CALLER_ONLY_FIELDS, "secret.handoff.export", frozenset({"handoff_token"}))
     touch = _Touch()
     touch.rid = _seed_request(
@@ -569,8 +574,21 @@ def test_the_card_of_a_handoff_export_says_that_the_requester_sends_the_call_aga
     )
     card = touch.card()
     assert 'data-testid="approval-touch-waits-for-requester"' in card.text
-    assert "Approving lets the requester send the call again with the approval id." in card.text
-    assert "The operation runs when the requester sends it again, not now." in card.text
+    words = " ".join(
+        card.text.split('data-testid="approval-touch-waits-for-requester">')[1]
+        .split("</span>")[0]
+        .split()
+    )
+    assert words == (
+        "The approve itself runs nothing. When a hosted agent run asked and still waits, "
+        "the operation runs in that wait. Else it runs once, when the requester sends "
+        "the call again with the approval id."
+    )
+    # The same words as the approve answer.
+    shared = "When a hosted agent run asked and still waits"
+    assert shared in approved_step(touch.rid)
+    assert shared in words
+    assert "The operation runs when the requester sends it again, not now." not in card.text
     assert "fetch" not in card.text
     assert "at once" not in card.text
 

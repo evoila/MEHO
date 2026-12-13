@@ -219,7 +219,7 @@ appears in the SSE stream, and the audit row's raw copy has the `secret`
 value replaced. It registers `safety_level="dangerous"`, tagged
 `write`/`credential-mint`, with `requires_approval=True`: minting a robot
 credential gives out new access, so a human `tenant_admin` dispatch waits at
-`awaiting_approval` until a second person approves it. `op_classes.py` also
+`awaiting_approval` until a person approves it. `op_classes.py` also
 marks it with `declare_per_call_approval`; since release 0.50 that mark no
 longer decides. Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
 
@@ -543,8 +543,9 @@ waits for approval. `operation call` takes `--params`
 - `tests/test_connectors_harbor_robot_delete.py` — the `destructive` +
   approval rules of `harbor.robot.delete` and its park-time blast radius.
 - `tests/integration/test_connectors_harbor_container.py` — env-gated real
-  Harbor `v2.11.0` stack E2E: `harbor.about` + `harbor.robot.list` reads and
-  the robot create/delete four-eyes flow, all `source_kind="typed"`.
+  Harbor `v2.11.0` stack E2E: `harbor.about` + `harbor.robot.list` reads, and
+  a robot create and a robot delete that each wait for approval and run
+  after it, all `source_kind="typed"`.
 
 ## Known issues
 

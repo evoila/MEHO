@@ -12,8 +12,7 @@ page works in two steps, like every other surface
 * ``POST /ui/policy/classify/preview`` -- the dry run: every operation the
   match finds, with its values before and after. Nothing is written.
 * ``POST /ui/policy/classify/request`` -- ask for the change. It is a
-  change of rights, so it waits until an admin approves it in the console;
-  the admin may be the person who asked.
+  change of rights, so it waits for approval.
 
 The review drawer links here with the match filled in (``?connector=``,
 ``&group=`` or ``&op=``). Gated to ``tenant_admin``; the POSTs pass the
@@ -168,7 +167,7 @@ async def _request(
     always_wait: str | None = Form(default=None, max_length=5),
     operator: Operator = _require_admin_dep,
 ) -> HTMLResponse:
-    """Ask for the change. It is a change of rights, so it waits for an admin's approval."""
+    """Ask for the change. It is a change of rights, so it waits for approval."""
     try:
         result = await request_classification_edit(
             operator, _edit(connector, group, op, category, labels, always_wait)

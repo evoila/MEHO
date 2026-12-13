@@ -12,7 +12,7 @@
     * ``requested`` -- dict: {status, approval_request_id, error,
                        matched_operations, approval_note}: the answer to
                        the request: ``awaiting_approval`` when it waits
-                       for an admin's approval, ``ok`` when it ran.
+                       for approval, ``ok`` when it ran.
                        ``approval_note`` (#6641) is a sentence
                        about the wait, or ``None``.
 
@@ -42,8 +42,8 @@
     </p>
   {% elif requested.status == "awaiting_approval" %}
     <p class="alert alert-info text-sm" data-classify-requested data-approval-request-id="{{ requested.approval_request_id }}">
-      The change for {{ requested.matched_operations }} operation(s) waits until
-      a tenant admin approves it.
+      The change for {{ requested.matched_operations }} operation(s) waits for
+      approval.
       <a class="link" href="/ui/approvals">Open the approvals page</a>
     </p>
     {% if requested.approval_note %}

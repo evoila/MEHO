@@ -1550,6 +1550,27 @@ and no `method="post"`.
   cookie of a touch flow has the path `/ui` (a login keeps `/ui/auth`),
   so the browser sends it on this route too.
 
+## Texts about a call that waits name no approver
+
+One approve rule decides who may approve (`policy/approve_rule.py`): an
+Operator approves up to `dangerous` and an Admin every level, also their
+own request. So a text of the console that every caller reads says only
+that the call waits for approval. It does not say "a second person" or
+"another admin".
+
+`backend/tests/test_ui_texts_name_no_second_approver.py` reads every
+template, the console's own JavaScript and every Python file under `ui/`
+(texts, docstrings and comments). It fails on a sentence that names a
+second person or another admin as the approver. The approve card may
+still explain the words ("A second person means a second login"), and
+the texts about removing a block may name another admin: they are not
+about an approval. The command line has the same check for its help
+texts (`cli/internal/cmd/approval_help_text_test.go`).
+
+A Reader who tries to decide a request, or to mark one as checked, reads
+only that the role is too low. The text names no approver flag: the
+approve rule lets no Reader decide, also with the flag.
+
 ## Approval notifications
 
 A person can switch on "Notify me about approvals in this browser" on the
@@ -3592,7 +3613,7 @@ A new target opens on its own page. The page has a "Credential" card, loaded fro
 * **Status.** `vault.kv.versions` (a `safe` read, no values) gives the version and the time. A path with no secret, or a current version that is destroyed or whose deletion time has passed, reads as "No credential is stored yet". A deletion that Vault has only scheduled for later still counts as stored. Any other failure reads as "MEHO cannot tell", never as "not stored". A path outside the tenant's folder shows the existing "Outside your tenant scope" text.
 * **Form.** Built from the `credential_ways` the connector declares (`connectors/target_form.py`, read in process through `_classes_for`). When the target names a preferred implementation (`<impl_id>` or `<impl_id>-<version>`), only that class counts, also when it declares nothing. A way with no fields shows "This connector needs no credential" and no submit button. Hidden fields are password inputs, "several lines" fields are a hidden text area with a file pick button. Field names are `field__<way>__<field>`. Only the fields of the chosen way are read.
 * **States without a form.** The card works out the store and the path first. The connector declares nothing: the Vault path and status, or the Google Secret Manager text, then "set up with the command line for now" and a guide link. The link goes to the Google Secret Manager section of the guide when the store is Google Secret Manager, else to the section that stores the credential through MEHO. It declares "no credential needed": a plain line. The install keeps credentials in Google Secret Manager (`gsm:` ref, or `CREDENTIAL_BACKEND=gsm` with a plain ref): the card reads the reference with the loader's parser (`_parse_gsm_ref`) and names the project and the secret to create by hand. When the parser refuses the reference (for example `tenants/<tenant>/<name>`), the card says it is not a Google Secret Manager path and asks to set it as `gsm:<project>/<secret>`, a form that works with either default store.
-* **Submit.** The form has `method="post"` and the card address as its `action`, so a value never goes into the address, also without htmx. Each field is written under the name the target's `secret_field_map` points to, where the loader reads it. When two fields of the chosen way go to one stored name, also when one of them is left blank, the card answers 422 with an error that names the fields and that name, and sends no write. The write check of the Vault page (`_outside_tenant_scope`) runs next: a path outside the tenant folder shows the scope message, makes no approval request, and writes one `denied` audit row and one log line through `record_scope_refusal`, as the Vault page does. Then `_dispatch_write` of the Vault page runs `vault.kv.put`, so the write waits for approval as before. An Admin sees "Approve now", which opens the existing approval window. An Operator sees "An Admin of this tenant must approve this" and a link. "Check again" reads the card again.
+* **Submit.** The form has `method="post"` and the card address as its `action`, so a value never goes into the address, also without htmx. Each field is written under the name the target's `secret_field_map` points to, where the loader reads it. When two fields of the chosen way go to one stored name, also when one of them is left blank, the card answers 422 with an error that names the fields and that name, and sends no write. The write check of the Vault page (`_outside_tenant_scope`) runs next: a path outside the tenant folder shows the scope message, makes no approval request, and writes one `denied` audit row and one log line through `record_scope_refusal`, as the Vault page does. Then `_dispatch_write` of the Vault page runs `vault.kv.put`, so the write waits for approval as before. An Admin sees "Approve now", which opens the existing approval window. An Operator sees "This waits for approval." and a link to the request. "Check again" reads the card again.
 * **Replaces the whole secret.** Above the submit button the card says that the write replaces the whole secret at the path: a field stored there now that is not in the write is gone in the new version. The approval window shows the same sentence for every `vault.kv.put` request. Both use the macro in `templates/vault/_kv_put_replaces.html`.
 * **Refresh while the write waits.** After a submit that waits for approval, the card asks `GET /ui/connectors/{name}/credential?approval=<id>&seen=<state>` every 5 seconds, and at once on the `meho:approval-decided` browser event. `credential_follow.py` reads the approval request in the session's tenant and its run, the same way the approvals page does (`live_runs_for`). It never reads the params. The card follows only a request that writes the card's own mount and path. It takes them from the preview of the request (`proposed_effect["preview"]`), which holds no secret. While the state is the one the card shows (`waiting`; `approved` when the request is approved and its write has not started; `running` while the write runs), the answer is 204 and htmx keeps the card. When the state changed, the answer is the whole card: the new stored version and "Credential stored" after the write ran, or one sentence when the write failed, MEHO does not know if it ran, or the request was rejected, ran out of time or was taken back. These states have no poll, so the asking stops. An id that is not a `vault.kv.put` request of the tenant for the card's own mount and path gives the plain card: no outcome, no poll and no approve button. "Check again" sends the same address without `seen`, so it always gets the whole card.
 * **No value leaves.** The form always comes back blank, also after a 422. Error texts name the field, never the value. No log line holds `params`. The audit row keeps only the hash, as for every `vault.kv.put`.

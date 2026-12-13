@@ -710,7 +710,7 @@ removed by G0.6-T11 (#412) and bind9 has never shipped behind it.
   `config reload`
 
 `record remove` sends a preview first and then the call with the
-`preview_hash`, so the result waits for a second person to approve it.
+`preview_hash`, so the call then waits for approval.
 If the preview fails, the command stops and sends nothing
 (`record.go`, `PreviewAndCall`). The operator guide is
 [`docs/cross-repo/bind9-onboarding.md`](../cross-repo/bind9-onboarding.md).

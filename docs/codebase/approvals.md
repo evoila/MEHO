@@ -4863,8 +4863,11 @@ Templates: `approvals/_touch.html` (the card),
    operation does not run now. For a secret reveal it runs when the
    requester fetches the value. For a call whose answer has a field only
    the caller gets (`runs_when_called_again`, for example
-   `secret.handoff.export`), it runs when the requester sends the call
-   again with the approval id.
+   `secret.handoff.export`), the card uses the words of the approve
+   answer: a hosted agent run that asked and still waits runs it in that
+   wait; else it runs once, when the requester sends the call again with
+   the approval id. The card after the approve (`_run_state.html`) says
+   the same two ways.
 3. The button sends the browser to Keycloak. The person touches the
    passkey and comes back to the result page.
 4. A person with no passkey reads one sentence on the card that says
@@ -5872,7 +5875,8 @@ the orthogonal `approver` flag, `Operator.approver`; MEHO does not read an
 `approve_request` / `reject_request`; their `_check_reviewer_role` admits
 a principal that is `operator`-or-higher **or** carries `approver`, and
 refuses only a `read_only` principal *without* the flag (403, re-rendered
-in the modal banner naming both levers). A `read_only` principal
+in the modal banner, which says only that the role is too low to decide
+approval requests). A `read_only` principal
 with `approver=true` passes this first check only: the approve rule then
 refuses it, for an approve and for a reject, because a Reader decides
 nothing. MEHO keeps the flag in the code; no role gives

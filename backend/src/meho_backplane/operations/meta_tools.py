@@ -632,7 +632,7 @@ class CallOperationBody(BaseModel):
         description=(
             "Runs your own approved request once. Use it only when the "
             "answer of your call had `extras.requester_runs_once: true`: "
-            "after a second person approved, send the same `connector_id` "
+            "after the approval, send the same `connector_id` "
             "and `op_id` with this set to its `extras.approval_request_id`. "
             "MEHO runs the request as it was stored, once, and only you get "
             "the answer. A second send is refused."

@@ -646,9 +646,10 @@ def test_admin_gets_approve_now_and_operator_gets_the_text(
     assert "data-credential-approve-now" in as_admin.text
     assert f"/ui/approvals/{request_id}" in as_admin.text
     assert request_id in as_admin.text
-    assert "An Admin of this tenant must approve this" not in as_admin.text
+    assert "This waits for approval." not in as_admin.text
     assert "data-credential-approve-now" not in as_operator.text
-    assert "An Admin of this tenant must approve this" in as_operator.text
+    assert "This waits for approval." in " ".join(as_operator.text.split())
+    assert "An Admin of this tenant must approve" not in as_operator.text
     assert f"/ui/approvals/{request_id}" in as_operator.text
 
 

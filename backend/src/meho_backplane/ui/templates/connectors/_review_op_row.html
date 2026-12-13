@@ -94,8 +94,8 @@
       <span class="text-xs text-muted truncate">{{ op.summary }}</span>
     {% endif %}
     {#- #6038: the category that applies to the viewer's tenant; ``none``
-        while the classification switch is off. A change waits for a second
-        tenant admin, so it goes through the classify page (dry run first). -#}
+        while the classification switch is off. A change waits for approval,
+        so it goes through the classify page (dry run first). -#}
     {% if op.category is not none %}
       <span class="badge badge-ghost badge-sm shrink-0" data-op-category>{{ op.category }}</span>
       {% if is_tenant_admin %}

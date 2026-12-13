@@ -20,19 +20,19 @@ one login. At the end:
 
     Putting a person in a group, or taking them out, runs at the
     **dangerous** risk level when you do it through MEHO, so each change
-    waits for approval. The self-approval switch does not cover the
-    dangerous risk level (decision record:
+    waits for approval (decision record:
     [tenant groups stay at the dangerous risk level](https://github.com/evoila/meho/blob/main/docs/decisions/2026-10-28-tenant-groups-stay-dangerous.md)).
 
     - **Putting a person in a group** is a change of rights. The role
-      groups are in MEHO's own login realm, so only a platform admin does
-      it in the web console, where it runs at once after a fresh sign-in,
-      or approves a waiting request there. A tenant admin who is not a
+      groups are in MEHO's own login realm, so the change waits for
+      approval, and only a platform admin approves it, with a click in
+      the web console. A tenant admin who is not a
       platform admin and an Operator cannot approve it. See
       [Changes of rights](approvals-and-break-glass.md#changes-of-rights).
-    - **Taking a person out of a group** only takes rights away. A
-      MEHO-Admin may approve their own; anyone else
-      needs a second person (an admin).
+    - **Taking a person out of a group** only takes rights away. When
+      it waits, the approve rule decides who may approve it, as for any
+      other change of its risk level. See
+      [Who may approve](approvals-and-break-glass.md#who-may-approve).
 
 ## How it works
 
@@ -276,7 +276,7 @@ this tenant must be in the tenant's folder:
       --params '{"name": "meho-tenant-<first-tenant-uuid>-read_only", "policies": ["meho-tenant-read-only"], "member_entity_ids": ["<entity-id of each other member>"]}'
     ```
 
-    Each write waits for the second person. The `tenant_id` metadata
+    Each write waits for approval. The `tenant_id` metadata
     on the identity may stay: without the groups, no policy uses it.
 
 5. **Check that each role stops at its own tenant.** Get the person's

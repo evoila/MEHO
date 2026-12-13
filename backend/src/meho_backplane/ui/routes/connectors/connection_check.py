@@ -541,7 +541,7 @@ _ERROR_TEXTS: Final[dict[str, str]] = {
     ),
     "no_connector": "No connector matches this target's product and version.",
     "unknown_op": "The connector does not know this read. Check that its operations are on.",
-    "awaiting_approval": "This read waits for a second person's approval, so it did not run.",
+    "awaiting_approval": "This read waits for approval, so it did not run.",
     "denied": "MEHO's policy refused this read.",
 }
 

@@ -1377,8 +1377,9 @@ def test_console_decide_refuses_read_only_without_approver(action: str) -> None:
     """A ``read_only`` principal WITHOUT ``approver`` cannot decide on the console.
 
     The service ``_check_reviewer_role`` raises ``UnauthorizedApprovalError``,
-    which the BFF maps to a 403 re-rendered in the modal banner naming *both*
-    levers (operator role OR the approver capability). The row stays pending
+    which the BFF maps to a 403 re-rendered in the modal banner. The banner
+    says only that the role is too low: the approver flag lets no Reader
+    decide, so the text does not name it. The row stays pending
     and nothing re-dispatches — fail-closed, unchanged by #3243. Covers both
     decision verbs since each runs the gate on its own service call.
     """
@@ -1406,7 +1407,8 @@ def test_console_decide_refuses_read_only_without_approver(action: str) -> None:
     assert response.status_code == 200, response.text
     body = response.text
     assert "403" in body
-    assert "approver capability" in body
+    assert "Your role is too low to decide approval requests." in body
+    assert "approver capability" not in body
     assert "Request approved" not in body
     assert "Request denied" not in body
     assert _request_status(rid) == ApprovalRequestStatus.PENDING.value

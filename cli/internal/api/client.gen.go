@@ -4661,7 +4661,7 @@ type CallOperationBody struct {
 	// PreviewHash Preview-result-hash binding for the destructive tier (#3197). The hash a prior preview_operation of the identical (connector_id, op_id, target, params) returned. REQUIRED for a safety_level='destructive' op — the dispatcher refuses to park the approval fail-closed unless it matches the server-recomputed preview hash. Ignored for every non-destructive op. None default keeps a bare call_operation byte-identical to pre-#3197.
 	PreviewHash *string `json:"preview_hash"`
 
-	// RunApprovedRequest Runs your own approved request once. Use it only when the answer of your call had `extras.requester_runs_once: true`: after a second person approved, send the same `connector_id` and `op_id` with this set to its `extras.approval_request_id`. MEHO runs the request as it was stored, once, and only you get the answer. A second send is refused.
+	// RunApprovedRequest Runs your own approved request once. Use it only when the answer of your call had `extras.requester_runs_once: true`: after the approval, send the same `connector_id` and `op_id` with this set to its `extras.approval_request_id`. MEHO runs the request as it was stored, once, and only you get the answer. A second send is refused.
 	RunApprovedRequest *openapi_types.UUID       `json:"run_approved_request,omitempty"`
 	Target             *CallOperationBody_Target `json:"target"`
 

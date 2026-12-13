@@ -43,8 +43,7 @@ _require_session = Depends(require_ui_session)
 _REFUSALS: Final[dict[type[Exception], tuple[int, str]]] = {
     UnauthorizedApprovalError: (
         403,
-        "Your role cannot mark approval requests as checked "
-        "(operator role or the approver capability required).",
+        "Your role is too low to mark approval requests as checked.",
     ),
     OutcomeAlreadyCheckedError: (409, "Someone already marked this request as checked."),
     OutcomeNotUnknownError: (

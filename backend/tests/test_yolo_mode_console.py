@@ -256,7 +256,8 @@ def test_test_mode_on_reader_robot_is_refused_as_a_reader(
     assert response.status_code == 200, response.text  # type: ignore[attr-defined]
     body = response.text  # type: ignore[attr-defined]
     assert "403" in body
-    assert "approver capability" in body
+    assert "Your role is too low to decide approval requests." in body
+    assert "approver capability" not in body
     assert _request_status(rid) == ApprovalRequestStatus.PENDING.value
     resume_mock.assert_not_awaited()
 

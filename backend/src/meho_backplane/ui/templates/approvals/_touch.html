@@ -18,7 +18,8 @@
   that waits for the one who asked runs nothing on the approve. A secret
   reveal runs when the requester fetches the value. A call whose answer
   has a field only the caller gets (a secret handoff export, for example)
-  runs when the requester sends the call again with the approval id.
+  runs in the wait of a hosted agent run that asked and still waits. Else
+  it runs when the requester sends the call again with the approval id.
 
   Context:
     approval      -- ApprovalRequest: the stored request
@@ -84,8 +85,9 @@
       {% if waits_for_requester %}
         <span data-testid="approval-touch-waits-for-requester">
           {% if calls_again %}
-          Approving lets the requester send the call again with the approval id.
-          The operation runs when the requester sends it again, not now.
+          The approve itself runs nothing. When a hosted agent run asked
+          and still waits, the operation runs in that wait. Else it runs once,
+          when the requester sends the call again with the approval id.
           {% else %}
           Approving lets the requester fetch the value.
           The operation runs when the requester fetches the value, not now.
