@@ -662,11 +662,18 @@ print(json.loads(base64.urlsafe_b64decode(p)).get("approver"))
 Requires a deployed backplane and a parked `requires_approval` request.
 MEHO does not read the `approver` claim, so a `read_only` **+**
 `approver=true` token is a Reader's token. A Reader decides no request,
-and dispatch stays refused. An approval on the command
-line or REST needs a person's token of the approval client (the
-`meho-cli-approve` client, as `meho approvals approve` gets it). With a
-normal login token, the decide route answers 401
-`approval_sign_in_required` and the request stays pending:
+and dispatch stays refused.
+The decide route checks the role first. So a Reader gets 403
+`insufficient_role` with a normal login token and with a token of
+the approval client, and the request stays pending. Signing in
+again does not help a Reader. The answer 401
+`approval_sign_in_required` is for a caller who passes the role
+check (an Operator or higher) and sends a normal login token: an
+approval on the command line or REST needs a person's token of the
+approval client (the `meho-cli-approve` client, as
+`meho approvals approve` gets it).
+
+For a Reader's token:
 
 ```bash
 # Refused (HTTP 403 insufficient_role); the request stays pending:

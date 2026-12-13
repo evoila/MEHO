@@ -18780,7 +18780,7 @@
           "ui-policy"
         ],
         "summary": "Ui Policy Classify Request",
-        "description": "Ask for the change. It is a change of rights, so it waits for an admin's approval.",
+        "description": "Ask for the change. It is a change of rights, so it waits for approval.",
         "operationId": "ui_policy_classify_request_ui_policy_classify_request_post",
         "requestBody": {
           "content": {
@@ -28215,7 +28215,7 @@
           "ui-vault-writes"
         ],
         "summary": "Vault Put Confirm",
-        "description": "Render the ``vault.kv.put`` confirm modal (requires approval).\n\nMints + re-sets the ``meho_csrf`` cookie so the confirm button's OWN\n``hx-headers`` echo lines up after the HTMX swap rotated it. An\nOPERATOR may ask for a put -- no tenant_admin step; on dispatch the\npolicy gate sets the ``requires_approval`` op to ``awaiting_approval``.\nThe put is ``dangerous``, so only a tenant admin approves another\nperson's put.",
+        "description": "Render the ``vault.kv.put`` confirm modal (requires approval).\n\nMints + re-sets the ``meho_csrf`` cookie so the confirm button's OWN\n``hx-headers`` echo lines up after the HTMX swap rotated it. An\nOPERATOR may ask for a put -- no tenant_admin step; on dispatch the\npolicy gate sets the ``requires_approval`` op to ``awaiting_approval``.\nThe put is ``dangerous``, so it waits for approval.",
         "operationId": "vault_put_confirm_ui_vault_put_confirm_get",
         "parameters": [
           {
