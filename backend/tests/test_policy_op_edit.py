@@ -598,7 +598,8 @@ async def test_a_card_without_the_sign_in_answer_waits_for_a_recent_sign_in(
         assert request is not None
         effect = dict(request.proposed_effect)
         preview = dict(effect["preview"])
-        assert preview.pop("needs_fresh_sign_in") is False
+        answer = preview.pop("needs_fresh_sign_in")
+        assert answer is False
         request.proposed_effect = {**effect, "preview": preview}
     approver = h.person("admin-b", platform_admin=False)
 

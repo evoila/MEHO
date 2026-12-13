@@ -106,8 +106,10 @@ A console approve (`POST /ui/approvals/{id}/approve`):
    carries `test_mode_robot: true`.
 
 The Approve button: `approve_sign_in_state` tells the console that the
-robot login needs no fresh sign-in, so the button is active on every
-request, also on its own change of rights.
+robot login needs no fresh sign-in for its own change of rights, so the
+button is active there. For an edit that turns approval off or lowers a risk level, the robot
+login is asked like every person: with a session sign-in older than
+`PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`, the button is the sign-in link.
 
 A console reject (`POST /ui/approvals/{id}/reject`) needs no new sign-in
 for anyone. A reject by the robot login passes `test_mode_robot_auth` to

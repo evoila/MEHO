@@ -1281,6 +1281,7 @@ async def test_mcp_edit_tool_refuses_an_edit_that_lowers_a_tenant_copy(
         await ca_mod._edit_op_handler(admin, arguments)
 
     assert "pull request" in str(caught.value)
+    assert caught.value.data == {"error_code": "edit_tool_cannot_loosen"}
     assert await _waiting() == []
     assert await _effective(tenant_id) == ("dangerous", False)
     assert len(await _everything_stored_overrides()) == 1

@@ -129,13 +129,15 @@
                              person's own request (an approve or a reject) —
                              render the own-change banner, not the bare error
     fresh_sign_in_error   -- bool: the approve of the person's own change of
-                             rights was refused because the session's sign-in is
-                             too old — render the "sign in again" guidance with
-                             the sign-in link
+                             rights, or of a policy edit that turns approval off
+                             or lowers a risk level, was refused because the
+                             session's sign-in is too old — render the "sign in
+                             again" guidance with the sign-in link
     approve_needs_sign_in -- bool: the request is the person's own change of
-                             rights and the session's sign-in is too old for it —
-                             offer the sign-in link instead of Approve. Every
-                             other approve needs no new sign-in
+                             rights, or a policy edit that turns approval off or
+                             lowers a risk level, and the session's sign-in is
+                             too old for it — offer the sign-in link instead of
+                             Approve. Every other approve needs no new sign-in
     sign_in_url           -- str: the console login that asks for the password
                              again and comes back to the approvals page
     approve_with_touch    -- bool (#6215): the approve of this request goes

@@ -52,10 +52,11 @@ For each request, oldest first:
   on only when that result is ``ok``. A failed result, no result within
   ``_RESULT_WAIT_SECONDS``, any other status, or a refusal
   (self-approval, role, already decided, expired) stops it;
-* a step whose approval needs a fresh sign-in -- only the approve of the
-  operator's own change of rights does (the same rule as a single
-  approve). The run stops there and the modal links to the console login
-  that asks for the password again and comes back to this change ticket.
+* a step whose approval needs a fresh sign-in -- the approve of the
+  operator's own change of rights, and of a policy edit that turns approval
+  off or lowers a risk level (the same rule as a single approve). The run
+  stops there and the modal links to the console login that asks for the
+  password again and comes back to this change ticket.
   After the new sign-in the operator starts the run again; the steps that
   ran OK are skipped. Every other step is approved on the session's own
   sign-in, with no new sign-in between steps.
@@ -181,8 +182,8 @@ _NOT_ENDED: Final[str] = (
 )
 
 _SIGN_IN_AGAIN: Final[str] = (
-    "This step needs a new sign-in: approving your own change of rights needs a "
-    "fresh sign-in. "
+    "This step needs a new sign-in: approving your own change of rights, or an "
+    "edit that turns approval off or lowers a risk level, needs a fresh sign-in. "
     "Sign in again, then start this run again. The steps that ran OK are skipped."
 )
 
