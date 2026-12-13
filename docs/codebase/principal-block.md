@@ -51,26 +51,35 @@ What a block does to approved requests:
   admin's block. This includes a request that waits for the one who asked
   (for example `secret.handoff.export`). A block of an agent name matches
   the request's own record of who asked (`asker_agent_name`).
-- Each request is ended as a run whose asker is blocked
-  (`refuse_resume_if_asker_blocked`): the claim is taken, the stored run
-  input is deleted, one audit row is written, and `principal_blocked` is
-  the stored run result
+- Each request is ended because of this block, and the block is not asked
+  again: the claim is taken, the stored run input is deleted, one audit row
+  is written in the tenant of the request, with the admin who blocked as
+  the one who acted, and `principal_blocked` is the stored run result
   (`end_approved_requests_of_blocked_login` in `operations/approval_queue.py`).
+  An unblock that comes while the block ends its requests does not stop
+  that.
 - A request whose claim is taken (it runs, or it ran) is left alone. A
   pending request is not touched: its approve is refused while the block
   holds.
-- An approve that read the block list just before the block was written
-  can commit after the block ended the other requests. The step after
-  every approve's commit reads the block again: the run of the approve
-  (`resume_dispatch_after_approval`, `start_approved_run`) ends such a
-  request with the same refusal, also one that waits for the one who
-  asked.
+- The approve, and the step right after every approve's commit, read the
+  block list from the database, not from the copy of their MEHO process
+  (`fresh=True`): `approve_request`, the run of the approve
+  (`resume_dispatch_after_approval`) and the console's start
+  (`start_approved_run`). So a block written by another process is seen at
+  once. An approve that read the list just before the block was written
+  and commits after the block ended the other requests is ended by that
+  step, with the same refusal, also when it waits for the one who asked.
+  Every other check keeps the copy of up to 5 seconds.
 - The unblock does nothing to requests: an ended request stays ended. The
   fetch by the one who asked runs nothing, and a re-run answers 409
   `asker_blocked`.
-- When one request cannot be ended, the block holds and answers as usual.
-  MEHO logs `principal_block_request_not_ended` with the request id and
-  the reason, and ends the other requests.
+- When one request cannot be ended (also when its audit row or its stored
+  result cannot be written), the block holds and answers as usual. MEHO
+  logs `principal_block_request_not_ended` with the request id, the error
+  type and its fixed code, and ends the other requests. When MEHO cannot
+  read the login's approved requests, it logs
+  `principal_block_requests_not_ended` with the error type and its fixed
+  code; the block holds. Neither line holds the text of the error.
 - Tests: `tests/test_principal_block_ends_approved_requests.py`.
 
 Who may block:

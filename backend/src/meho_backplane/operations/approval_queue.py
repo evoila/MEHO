@@ -114,6 +114,7 @@ from meho_backplane.auth.display_name import principal_display_name
 from meho_backplane.auth.fresh_sign_in import CLOCK_SKEW_SECONDS
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole, is_human_principal
 from meho_backplane.auth.principal_block import (
+    BLOCK_CACHE_SECONDS,
     PrincipalBlockUnavailableError,
     checking_logins_for_steps,
     is_principal_blocked,
@@ -2940,7 +2941,8 @@ async def approve_request(
     request, rule = await _load_pending_for_approval(
         session, request_id, operator=operator, params=params
     )
-    await _refuse_if_asker_blocked(request)
+    # The approve reads the block list fresh: another process may have blocked the asker.
+    await _refuse_if_asker_blocked(request, fresh=True)
     # Validate before any state change so a bad or forbidden delegated
     # reason leaves the row pending (#3692, #3693).
     delegation = parse_delegation(reason)
@@ -3637,7 +3639,7 @@ async def resume_dispatch_after_approval(
     if waits_for_requester(request) and not requester_fetch:
         # A block of the asker that came after the approve refuses the
         # request here, so the approval never waits for a run by that asker.
-        blocked_refusal = await refuse_resume_if_asker_blocked(operator, request)
+        blocked_refusal = await refuse_resume_if_asker_blocked(operator, request, fresh=True)
         if blocked_refusal is not None:
             return blocked_refusal
         return result_waiting_for_requester(request)
@@ -3656,7 +3658,11 @@ async def resume_dispatch_after_approval(
         if release_refusal is not None:
             return release_refusal
 
-        blocked_refusal = await refuse_resume_if_asker_blocked(operator, request)
+        # The run right after an approve reads the block list fresh; the
+        # fetch of the one who asked uses the copy of this process.
+        blocked_refusal = await refuse_resume_if_asker_blocked(
+            operator, request, fresh=not requester_fetch
+        )
         if blocked_refusal is not None:
             return blocked_refusal
 
@@ -3903,15 +3909,19 @@ async def refuse_resume_if_release_changed(
     )
 
 
-async def _refuse_if_asker_blocked(request: ApprovalRequest) -> None:
+async def _refuse_if_asker_blocked(request: ApprovalRequest, *, fresh: bool = False) -> None:
     """Raise :class:`ApprovalAskerBlockedError` when the login that asked is blocked.
 
     The same logins as the run checks (:func:`refuse_resume_if_asker_blocked`):
-    the ``sub`` of the request, and for an agent its agent name.
+    the ``sub`` of the request, and for an agent its agent name. With *fresh*
+    the block list is read from the database, not from this process's copy.
     """
     try:
         blocked = await is_principal_blocked(
-            request.principal_sub, request.tenant_id, agent_name=asker_agent_name(request)
+            request.principal_sub,
+            request.tenant_id,
+            agent_name=asker_agent_name(request),
+            max_age=0.0 if fresh else BLOCK_CACHE_SECONDS,
         )
     except PrincipalBlockUnavailableError:
         raise ApprovalAskerBlockedError(request.id, unavailable=True) from None
@@ -3961,6 +3971,8 @@ async def _shutting_down_result_of(
 async def refuse_resume_if_asker_blocked(
     operator: Operator,
     request: ApprovalRequest,
+    *,
+    fresh: bool = False,
 ) -> OperationResult | None:
     """Refuse an approved run when the login that asked is blocked.
 
@@ -3975,7 +3987,9 @@ async def refuse_resume_if_asker_blocked(
 
     Shared by both resume paths: the operator surfaces
     (:func:`resume_dispatch_after_approval`) and the in-process agent
-    waiter (:mod:`meho_backplane.agent.approval_wait`).
+    waiter (:mod:`meho_backplane.agent.approval_wait`). *fresh* reads the
+    block list from the database, not from this process's copy: the step
+    right after an approve passes it.
     """
     refusal = await refuse_if_principal_blocked(
         request.op_id,
@@ -3984,6 +3998,7 @@ async def refuse_resume_if_asker_blocked(
         # The multi-step operation sent a step before it waited.
         earlier_sent=(request.resume_parent or {}).get("request_sent") is True,
         agent_name=asker_agent_name(request),
+        fresh=fresh,
     )
     if refusal is None:
         return None
@@ -4008,20 +4023,59 @@ async def end_approved_requests_of_blocked_login(
 
     A request is approved and has not run while its claim is free
     (``resumed_at`` is ``NULL``); that also holds for a request that waits
-    for the one who asked. Each one is ended with the refusal of a run whose
-    asker is blocked (:func:`refuse_resume_if_asker_blocked`): the claim is
-    taken, the stored run input is deleted, one audit row records it, and
-    ``principal_blocked`` is the stored run result. So the request never
-    runs, also after the block is lifted. A request whose claim is taken
-    runs or ran, and is left alone; a pending request is not touched.
+    for the one who asked. Each one is ended because of this block, with
+    the refusal of a run whose asker is blocked, and the block is not asked
+    again: the claim is taken, the stored run input is deleted, one audit
+    row is written in the tenant of the request with the admin as the one
+    who acted, and ``principal_blocked`` is the stored run result. So the
+    request never runs, also after the block is lifted. A request whose
+    claim is taken runs or ran, and is left alone; a pending request is
+    not touched.
 
-    The block holds when one of them cannot be ended: the error is logged
-    with the request id, and the next request is ended.
+    The block holds when a request cannot be ended or the requests cannot
+    be read: MEHO logs the error type and its fixed code
+    (``principal_block_request_not_ended`` with the request id, or
+    ``principal_block_requests_not_ended``), and ends the next request.
     """
+    from meho_backplane.auth.principal_block import _error_code
     from meho_backplane.auth.principal_block_agents import is_agent_name
-    from meho_backplane.db.engine import get_sessionmaker
 
     by_name = is_agent_name(sub)
+    try:
+        rows = await _approved_not_run(sub, tenant_id, by_name=by_name)
+    except Exception as exc:
+        _log().error(
+            "principal_block_requests_not_ended",
+            blocked_sub=sub,
+            error_type=type(exc).__name__,
+            error_code=_error_code(exc),
+        )
+        return
+    for request in rows:
+        if by_name and asker_agent_name(request) != sub:
+            continue
+        try:
+            await _end_for_block(operator, request)
+        except Exception as exc:
+            _log().error(
+                "principal_block_request_not_ended",
+                approval_request_id=str(request.id),
+                blocked_sub=sub,
+                error_type=type(exc).__name__,
+                error_code=_error_code(exc),
+            )
+
+
+async def _approved_not_run(
+    sub: str, tenant_id: uuid.UUID | None, *, by_name: bool
+) -> list[ApprovalRequest]:
+    """The approved requests with a free claim, in *tenant_id* (every tenant for ``None``).
+
+    For a login id only the requests of *sub*; for an agent name every such
+    request of the scope, which the caller compares with the record of who asked.
+    """
+    from meho_backplane.db.engine import get_sessionmaker
+
     query = select(ApprovalRequest).where(
         ApprovalRequest.status == ApprovalRequestStatus.APPROVED.value,
         ApprovalRequest.resumed_at.is_(None),
@@ -4030,24 +4084,26 @@ async def end_approved_requests_of_blocked_login(
         query = query.where(ApprovalRequest.tenant_id == tenant_id)
     if not by_name:
         query = query.where(ApprovalRequest.principal_sub == sub)
-    try:
-        async with get_sessionmaker()() as session:
-            rows = list((await session.scalars(query)).all())
-    except Exception as exc:
-        _log().error("principal_block_requests_not_ended", blocked_sub=sub, reason=repr(exc))
-        return
-    for request in rows:
-        if by_name and asker_agent_name(request) != sub:
-            continue
-        try:
-            await refuse_resume_if_asker_blocked(operator, request)
-        except Exception as exc:
-            _log().error(
-                "principal_block_request_not_ended",
-                approval_request_id=str(request.id),
-                blocked_sub=sub,
-                reason=repr(exc),
-            )
+    async with get_sessionmaker()() as session:
+        return list((await session.scalars(query)).all())
+
+
+async def _end_for_block(operator: Operator, request: ApprovalRequest) -> None:
+    """End *request* because its asker was just blocked; a write that fails raises."""
+    from meho_backplane.operations._principal_block_gate import blocked_refusal
+
+    refusal = blocked_refusal(
+        request.op_id,
+        earlier_sent=(request.resume_parent or {}).get("request_sent") is True,
+    )
+    await _refuse_resume(
+        # The row goes into the request's tenant; the admin who blocked is the one who acted.
+        operator.model_copy(update={"tenant_id": request.tenant_id}),
+        request,
+        refusal,
+        audit_payload={"asker_sub": request.principal_sub},
+        raise_errors=True,
+    )
 
 
 async def refuse_resume_if_target_changed(
@@ -4135,8 +4191,13 @@ async def _refuse_resume(
     refusal: OperationResult,
     *,
     audit_payload: dict[str, Any],
+    raise_errors: bool = False,
 ) -> OperationResult:
     """Record that an approved run was refused before it ran, and return the refusal.
+
+    With *raise_errors* a failed write of the audit row or of the stored
+    result raises after it is logged; without it the refusal is returned
+    either way.
 
     The same four steps for every refusal that happens before the
     one-resumer claim:
@@ -4162,7 +4223,10 @@ async def _refuse_resume(
         return result_already_resumed(request.op_id, request.id, 0.0)
     await _discard_refused_handoff(request)
     audit_id = await _audit_resume_refusal(
-        operator, request, extra_payload={"result_status": error_code, **audit_payload}
+        operator,
+        request,
+        extra_payload={"result_status": error_code, **audit_payload},
+        raise_errors=raise_errors,
     )
     if audit_id is not None:
         refusal = refusal.model_copy(update={"audit_id": audit_id})
@@ -4171,6 +4235,7 @@ async def _refuse_resume(
         refusal,
         parked_op_id=request.op_id,
         parked_op_class=request_op_class(request.op_id, request.proposed_effect),
+        raise_errors=raise_errors,
     )
     return refusal
 
@@ -4272,8 +4337,12 @@ async def _audit_resume_refusal(
     request: ApprovalRequest,
     *,
     extra_payload: dict[str, Any],
+    raise_errors: bool = False,
 ) -> uuid.UUID | None:
-    """Write the audit row for a refused run; ``None`` if the write failed."""
+    """Write the audit row for a refused run; ``None`` if the write failed.
+
+    With *raise_errors* a failed write raises after it is logged.
+    """
     from meho_backplane.db.engine import get_sessionmaker
 
     audit_id = uuid.uuid4()
@@ -4297,6 +4366,8 @@ async def _audit_resume_refusal(
             approval_request_id=str(request.id),
             result_status=extra_payload.get("result_status"),
         )
+        if raise_errors:
+            raise
         return None
     return audit_id
 
@@ -4341,9 +4412,16 @@ def _without_new_credential(dumped: dict[str, Any]) -> dict[str, Any]:
 
 
 async def persist_resume_result(
-    request_id: uuid.UUID, result: Any, *, parked_op_id: str, parked_op_class: str | None = None
+    request_id: uuid.UUID,
+    result: Any,
+    *,
+    parked_op_id: str,
+    parked_op_class: str | None = None,
+    raise_errors: bool = False,
 ) -> None:
     """Store the approved re-dispatch's reduced result envelope on the row (#3209).
+
+    With *raise_errors* a failed write raises after it is logged.
 
     Called on the exactly-one-resumer winning path only, so it runs at most
     once per approved request: by :func:`_dispatch_resume_with_bound_context`
@@ -4402,6 +4480,8 @@ async def persist_resume_result(
             approval_request_id=str(request_id),
             exc_info=True,
         )
+        if raise_errors:
+            raise
 
 
 async def _refuse_resume_params_unavailable(
