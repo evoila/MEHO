@@ -1017,8 +1017,28 @@ class says whether ingested operations may run on it:
   `preview_operation`. Nothing reaches the vendor. A refused call writes
   one `policy_decision` audit row with `result_status` `denied` and the
   code under `payload["error"]`; a refused preview writes none.
+- **The import name holds the class's safety rules.** MEHO's code keeps
+  the safety rules for imported operations under a connector name: the
+  connector's safety floor and its per-operation and batch corrections
+  (by product and impl id), the op classes and per-call marks a connector
+  declares (by product and impl id), and the catalog's safety overlay and
+  operation allow list (by product and version). MEHO applies them at
+  import, by the name of the import. So a class that accepts ingested
+  operations runs an imported operation only when its import name holds
+  the same rules as one of the class's own names, the names it is
+  registered under (`import_name_refusal` in
+  `operations/_ingested_owner.py`). Two names with the same rules (the
+  same functions, the same marks) are both fine. A class with no rule
+  under any of its names runs an import under any name. Otherwise the
+  call answers `imported_under_another_name`, at the same places as
+  `ingested_ops_not_accepted` and with the same audit row. The message
+  names the import name and the class's own name, and says to import the
+  description under the connector's own name. For example, the Hetzner
+  Robot file imported as `hzx-rest` is refused on a Hetzner target,
+  because the vSwitch floor is kept under `hetzner-rest`.
 
-Tests: `tests/test_operations_ingested_ops_owner.py`.
+Tests: `tests/test_operations_ingested_ops_owner.py`,
+`tests/test_ingested_import_name_rules.py`.
 
 #### Applying corrected floors to existing rows
 

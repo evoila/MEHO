@@ -90,11 +90,7 @@ from meho_backplane.operations._handler_resolve import (
     forget_target_if_changed,
     get_or_create_connector_instance,
 )
-from meho_backplane.operations._ingested_owner import (
-    INGESTED_OPS_NOT_ACCEPTED,
-    accepts_ingested_operations,
-    ingested_ops_refusal_message,
-)
+from meho_backplane.operations._ingested_owner import ingested_class_refusal
 from meho_backplane.operations._lookup import (
     lookup_descriptor,
     parse_connector_id,
@@ -972,14 +968,18 @@ async def _build_ingested_preview(
         }
     # ``label is None`` ⇔ ``cls`` is set (resolver contract).
     assert cls is not None
-    if not accepts_ingested_operations(cls):
+    refusal = ingested_class_refusal(
+        cls, product=descriptor.product, version=descriptor.version, impl_id=descriptor.impl_id
+    )
+    if refusal is not None:
+        code, reason = refusal
         return {
             "status": "error",
             "op_id": op_id,
             "connector_id": connector_id,
             "source_kind": descriptor.source_kind,
-            "error": f"{INGESTED_OPS_NOT_ACCEPTED}: {ingested_ops_refusal_message(cls)}",
-            "extras": {"error_code": INGESTED_OPS_NOT_ACCEPTED},
+            "error": f"{code}: {reason}",
+            "extras": {"error_code": code},
         }
     connector_instance = get_or_create_connector_instance(cls)
     if target is not None:

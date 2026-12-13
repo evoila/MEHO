@@ -42,7 +42,8 @@ that joined the group has `value_before: null`).
 
 A call of an ingested op on a connector class that does not accept
 ingested operations also writes a `policy_decision` row (`denied`, code
-`ingested_ops_not_accepted`).
+`ingested_ops_not_accepted`), and so does one whose import name does not
+hold the safety rules of that class (code `imported_under_another_name`).
 
 A typed or multi-step op called on a target whose connector does not
 have its handler writes a `policy_decision` row with result status

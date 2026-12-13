@@ -55,6 +55,7 @@ __all__ = [
     "GENERIC_OP_METHODS",
     "SECRET_REQUEST_OP_CLASSES",
     "call_always_waits",
+    "connector_marks_of",
     "connector_op_class_marks",
     "declare_credential_capable",
     "declare_credential_capable_match",
@@ -379,6 +380,27 @@ def declare_per_call_approval(
     op_ids = tuple(op_ids)
     _PER_CALL_APPROVAL.update(op_ids)
     _note_unscoped(op_ids)
+
+
+def connector_marks_of(
+    product: str, impl_id: str
+) -> tuple[frozenset[tuple[str, str]], frozenset[str]]:
+    """The marks declared for one connector: its op classes and its per-call marks.
+
+    Each is keyed by the generic op key: ``(op key, class)`` pairs, and the
+    op keys a person approves call by call.
+    """
+    classes = frozenset(
+        (key, op_class)
+        for (marked_product, marked_impl, key), op_class in _CONNECTOR_DECLARED.items()
+        if (marked_product, marked_impl) == (product, impl_id)
+    )
+    per_call = frozenset(
+        key
+        for marked_product, marked_impl, key in _CONNECTOR_PER_CALL
+        if (marked_product, marked_impl) == (product, impl_id)
+    )
+    return classes, per_call
 
 
 def needs_per_call_approval(

@@ -26,6 +26,7 @@ from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 __all__ = [
     "apply_spec_correction",
     "apply_spec_corrections",
+    "corrections_registered_for",
     "register_ingest_batch_correction",
     "register_ingest_spec_correction",
 ]
@@ -50,6 +51,13 @@ def register_ingest_batch_correction(
 ) -> None:
     """Register a connector-owned correction that sees every op of one spec."""
     _BATCH_CORRECTIONS[(product, impl_id)] = correction
+
+
+def corrections_registered_for(
+    product: str, impl_id: str
+) -> tuple[IngestSpecCorrection | None, IngestBatchCorrection | None]:
+    """The per-operation and the batch correction registered under *product* and *impl_id*."""
+    return _CORRECTIONS.get((product, impl_id)), _BATCH_CORRECTIONS.get((product, impl_id))
 
 
 def apply_spec_correction(
