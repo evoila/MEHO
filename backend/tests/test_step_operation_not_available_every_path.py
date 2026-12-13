@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
+from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor, Tenant
@@ -47,6 +48,7 @@ from meho_backplane.operations.approval_rerun import (
     rerun_failed_request,
 )
 from meho_backplane.operations.governed_subops import register_governed_subops
+from meho_backplane.operations.ingest.service import ReviewService
 
 from .test_step_operation_not_available_is_not_sent import (
     _CONNECTOR,
@@ -502,4 +504,44 @@ async def test_a_row_no_named_reason_covers_is_refused_made_by_hiding_it_from_th
 
     assert result.status == "denied", result
     assert _refusal(_READ_MULTI, _READ_STEP, NOT_USABLE_HERE) in str(result.error), result
+    assert _SENT == []
+
+
+# A built-in step that is off for the whole install --------------------------
+
+
+async def _off_for_the_whole_install(op_id: str) -> None:
+    """A Platform Admin switches the built-in operation off for every tenant."""
+    person = Operator(
+        sub="platform-person",
+        raw_jwt="<test-raw-jwt>",
+        tenant_id=_caller("admin").tenant_id,
+        tenant_role=TenantRole.TENANT_ADMIN,
+        principal_kind=PrincipalKind.USER,
+        platform_admin=True,
+    )
+    await ReviewService(person).edit_op(_CONNECTOR, op_id, tenant_id=None, is_enabled=False)
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_step_off_for_the_whole_install_does_not_name_the_tenant() -> None:
+    await _off_for_the_whole_install(_READ_STEP)
+
+    result = await _call(_READ_MULTI)
+
+    assert result.status == "denied", result
+    assert _refusal(_READ_MULTI, _READ_STEP, NOT_USABLE_HERE) in str(result.error), result
+    assert TURNED_OFF not in str(result.error), result
+    assert _SENT == []
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_step_off_for_the_install_and_by_the_tenant_names_the_tenant() -> None:
+    await _off_for_the_whole_install(_READ_STEP)
+    _turn(_READ_STEP, enabled=False)
+
+    result = await _call(_READ_MULTI)
+
+    assert result.status == "denied", result
+    assert _refusal(_READ_MULTI, _READ_STEP, TURNED_OFF) in str(result.error), result
     assert _SENT == []

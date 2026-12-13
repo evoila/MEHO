@@ -178,10 +178,11 @@ async def step_not_available(tenant_id: Any, row: EndpointDescriptor) -> str | N
     A stored row of the operation exists, but a direct call of the
     operation does not find it
     (:func:`~meho_backplane.operations._lookup.why_not_usable`), for one of
-    seven reasons: the tenant turned it off, it is imported and not switched
-    on, its package is not installed, MEHO left it out when it started, its
-    code is not in this MEHO, the tenant's own copy of the connector does
-    not have it, or MEHO cannot use it here for a reason it has no name for.
+    seven reasons: the tenant turned it off with its own setting, it is
+    imported and not switched on, its package is not installed, MEHO left
+    it out when it started, its code is not in this MEHO, the tenant's own
+    copy of the connector does not have it, or MEHO cannot use it here for
+    a reason it has no name for.
     A step whose operation has no row at all is not such a step: it keeps
     the rule of a step with no stored row.
     """

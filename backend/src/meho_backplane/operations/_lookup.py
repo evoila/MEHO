@@ -525,10 +525,10 @@ async def why_not_usable(
     ``None`` when the tenant may use the row (:func:`usable_row` finds it),
     and when neither a built-in row nor a row of the tenant itself is stored
     for the operation, in any state or any package: a row of another tenant
-    never counts. Otherwise one of :data:`TURNED_OFF`,
-    :data:`IMPORTED_NOT_SWITCHED_ON` (a row imported from a spec whose own
-    switch is off, :func:`imported_and_off_clause`),
-    :data:`PACKAGE_NOT_INSTALLED`, :data:`LEFT_OUT_AT_START`,
+    never counts. Otherwise one of :data:`TURNED_OFF` (only for the tenant's
+    own "off" setting of a built-in row), :data:`IMPORTED_NOT_SWITCHED_ON`
+    (a row imported from a spec whose own switch is off,
+    :func:`imported_and_off_clause`), :data:`PACKAGE_NOT_INSTALLED`, :data:`LEFT_OUT_AT_START`,
     :data:`CODE_MISSING`, :data:`NOT_IN_TENANT_COPY` and, for a row no
     named reason covers, :data:`NOT_USABLE_HERE`: a check that cannot tell
     why refuses.
@@ -576,7 +576,19 @@ async def why_not_usable(
         )
         if (await session.execute(imported)).first() is not None:
             return IMPORTED_NOT_SWITCHED_ON
-        return TURNED_OFF
+        # The tenant's sentence only for the tenant's own "off" setting: a
+        # built-in row that is off for the whole install gets the general one.
+        own_off = select(TenantOperationSetting.id).where(
+            TenantOperationSetting.tenant_id == tenant_id,
+            TenantOperationSetting.product == product,
+            TenantOperationSetting.version == version,
+            TenantOperationSetting.impl_id == impl_id,
+            TenantOperationSetting.op_id == op_id,
+            TenantOperationSetting.enabled.is_(False),
+        )
+        if seen.tenant_id is None and (await session.execute(own_off)).first() is not None:
+            return TURNED_OFF
+        return NOT_USABLE_HERE
     installed = select(EndpointDescriptor.id).where(one_row, _package_installed_clause())
     if (await session.execute(installed)).first() is None:
         return PACKAGE_NOT_INSTALLED

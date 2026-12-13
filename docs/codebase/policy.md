@@ -599,8 +599,8 @@ approvals:
 
 `policy_gate` in `operations/_validate.py` decides every call. It runs
 four refusals first: an agent login that MEHO revoked, a step whose
-operation the tenant may not use (the tenant turned it off, it is imported
-and not switched on, its package is not installed, MEHO left it out when it
+operation the tenant may not use (the tenant turned it off with its own
+setting, it is imported and not switched on, its package is not installed, MEHO left it out when it
 started, its code is not here, the tenant's own copy of the connector does
 not have it, or MEHO cannot use it here for a reason it has no name for; a
 row of another tenant never counts), a caller who may not ask for this call at all (for
