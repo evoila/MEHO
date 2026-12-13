@@ -157,6 +157,10 @@ from meho_backplane.operations.ingest.source_replacement import (
     ensure_person_may_replace,
     stored_specs,
 )
+from meho_backplane.operations.ingest.version_labels import (
+    assert_version_label_known,
+    rules_label,
+)
 from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION, EmbeddingService
 
 __all__ = [
@@ -777,7 +781,10 @@ class IngestionPipelineService:
         write or spec fetch — see :meth:`_assert_product_round_trips`),
         and :class:`~meho_backplane.operations._ingested_owner.IngestedOperationsNotAccepted`
         when the name belongs to a connector class that does not accept
-        ingested operations (checked right after, also before any write).
+        ingested operations (checked right after, also before any write),
+        and :class:`~meho_backplane.operations.ingest.version_labels.UnknownVersionLabelError`
+        when the label matches none of the known labels of the name (checked
+        next, also before any write).
         The parser, registrar, and grouping pass propagate their own
         domain exceptions verbatim — the router catches them at the HTTP
         boundary.
@@ -818,6 +825,9 @@ class IngestionPipelineService:
         # The rows would run on the class that serves this name; refuse when
         # that class runs only its own hand-written operations.
         assert_ingest_target_accepts(product=product, version=version, impl_id=impl_id)
+        # The rules in code of this name must know the label, or MEHO cannot
+        # tell which of them hold (``version_labels``).
+        assert_version_label_known(product=product, version=version, impl_id=impl_id)
         connector_id = build_connector_id(product, version, impl_id)
         log = _log.bind(
             connector_id=connector_id,
@@ -1316,7 +1326,9 @@ class IngestionPipelineService:
                 version=version,
                 impl_id=impl_id,
                 tenant_id=tenant_id,
-                overlay_keys=attributes_overlay_for(product, version),
+                overlay_keys=attributes_overlay_for(
+                    product, rules_label(product=product, version=version, impl_id=impl_id)
+                ),
                 joined_op_ids=joined_op_ids,
                 connector_id=build_connector_id(product, version, impl_id),
                 operator_sub=self._operator.sub,

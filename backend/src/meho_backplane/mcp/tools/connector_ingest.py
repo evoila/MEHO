@@ -137,6 +137,11 @@ from meho_backplane.operations.ingest import (
     run_ingest_job,
 )
 from meho_backplane.operations.ingest.source_replacement import stored_specs
+from meho_backplane.operations.ingest.version_labels import (
+    UnknownVersionLabelError,
+    assert_version_label_known,
+    build_unknown_version_label_detail,
+)
 
 __all__: list[str] = []
 
@@ -249,6 +254,18 @@ async def _ingest_handler(
     except SPEC_ERROR_TYPES as exc:
         raise_invalid_params_for_spec_error(exc)
     request = request.model_copy(update={"specs": specs})
+    # A label that the connector's rules in code do not know is refused
+    # here, before the async branch makes a job; the service checks it again.
+    try:
+        assert_version_label_known(
+            product=str(request.product),
+            version=str(request.version),
+            impl_id=str(request.impl_id),
+        )
+    except UnknownVersionLabelError as exc:
+        raise McpInvalidParamsError(str(exc), data=build_unknown_version_label_detail(exc)) from exc
+    except SPEC_ERROR_TYPES as exc:
+        raise_invalid_params_for_spec_error(exc)
     # Async offload only when the operator opted in *and* this is a real
     # write — ``dry_run`` runs the register step and rolls it back, with
     # no embedding and no grouping, so it stays inline and ``async`` is

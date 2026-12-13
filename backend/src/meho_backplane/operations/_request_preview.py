@@ -123,6 +123,7 @@ from meho_backplane.operations._validate import (
     policy_gate,
     validate_params,
 )
+from meho_backplane.operations._version_label_refusal import result_unknown_version_label
 from meho_backplane.operations.credential_read import raise_descriptor_for_reveal
 from meho_backplane.operations.grant_approval import nobody_approves_reason
 from meho_backplane.operations.license_reads import is_license_read
@@ -450,6 +451,15 @@ async def _resolve_descriptor(
         held = result_license_read_off(op_id, 0.0)
         return _refused_envelope(
             held, op_id=op_id, connector_id=connector_id, source_kind=descriptor.source_kind
+        )
+    unknown_label = result_unknown_version_label(descriptor, op_id, 0.0)
+    if unknown_label is not None:
+        # Same answer and order as ``dispatch``.
+        return _refused_envelope(
+            unknown_label,
+            op_id=op_id,
+            connector_id=connector_id,
+            source_kind=descriptor.source_kind,
         )
 
     if target is None and descriptor_requires_target(descriptor):

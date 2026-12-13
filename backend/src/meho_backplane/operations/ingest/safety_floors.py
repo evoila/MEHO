@@ -56,6 +56,7 @@ from meho_backplane.operations.credential_read import (
 from meho_backplane.operations.ingest.catalog import safety_overlay_for
 from meho_backplane.operations.ingest.exceptions import InvalidOpClassError
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto, SafetyLevel
+from meho_backplane.operations.ingest.version_labels import rules_label
 from meho_backplane.operations.switch_registration import check_switch_names
 
 if TYPE_CHECKING:
@@ -191,6 +192,7 @@ def secret_classes_that_differ(
     An ingest of such an operation stops (:func:`apply_safety_floor`).
     ``None`` when the two agree or at most one of them is a secret class.
     """
+    version = rules_label(product=product, version=version, impl_id=impl_id)
     floor = _FLOORS.get((product, impl_id))
     floor_class = (floor(version, proto) if floor is not None else proto).op_class
     declared = declared_connector_op_class(product, impl_id, proto.op_id)
@@ -251,7 +253,11 @@ def apply_safety_floor(
     secret classes from the floor and the package stop it. A read of a
     stored row passes the row and never stops: the row's stored class
     counts, and the switch check of the schema is left to the caller.
+
+    The floor and the overlay run with the known label that *version*
+    matches (:func:`~meho_backplane.operations.ingest.version_labels.rules_label`).
     """
+    version = rules_label(product=product, version=version, impl_id=impl_id)
     if stored_row is None:
         check_switch_names(proto.parameter_schema, op_id=proto.op_id)
     floor = _FLOORS.get((product, impl_id))

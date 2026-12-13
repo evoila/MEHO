@@ -2484,6 +2484,57 @@ The per-scheme **auth** detail of the `ExecutionProfile` is deliberately
 **not** surfaced on the review payload yet — deferred until #1969 freezes
 that schema (secret-handling sensitivity).
 
+### The version label of a connector's rules in code (`ingest/version_labels.py`)
+
+A connector keeps rules in code for the operations of an API file it
+imports: a safety floor, spec corrections, and catalog rows with a safety
+overlay, an attributes overlay and an allow list. Some of them act for some
+version labels only (the vCenter floor for `8.0` and `9.0`, the automation
+add-on's floor and allow list for `0.1.0`). MEHO finds them by product and
+connector name (`impl_id`) and by the **known label** that the import's
+label matches.
+
+* **Known labels.** The versions of the name's hand-written classes and of
+  its catalog rows. Wildcard entries and the stand-in classes that an
+  import makes are not counted (`is_ingest_stand_in`).
+* **The match.** A label matches a known label when it starts with the same
+  numbers; x stands for any number. The compare goes part by part, between
+  the dots: `9.0.2` and `9.0.0.0` match `9.0`, `9.01` does not, `9` does
+  not, and `2`, `2.11` and `2.11.3` match `2.x`. Only a label of numbers
+  and dots can match by its numbers; a label with other signs (`8.0U3`,
+  `9.0.2-beta`, `3x`) matches only a known label written the same way.
+* **The rules run with the known label** (`rules_label`): an import under
+  `9.0.2` gets the `9.0` floor, overlay, corrections and allow list. When
+  more than one known label matches, the one with the most numbers wins.
+* **An unknown label is refused.** A label that matches no known label of a
+  name that has known labels: MEHO cannot tell which rules hold, so the
+  import is refused with `kind=unknown_version_label`, the known labels and
+  the fix ("import the API file under one of the known labels"). REST
+  answers 422 before it makes a job (so the command line and the web
+  console's import form get it at once), MCP answers `-32602` before it
+  makes a job, and `IngestionPipelineService.ingest` checks it again before
+  it reads a file, also on a dry run. Nothing is stored.
+* **A stored row under an unknown label** (an install that stored it
+  earlier) stays stored, and the console lists it. `dispatch` refuses each
+  call of it with `unknown_version_label` before the target check, the
+  catalog guard, the policy gate and any vendor call, so no approval
+  request is made and nothing is sent; the refusal writes one
+  `policy_decision` audit row with `result_status` `denied`
+  (`operations/_version_label_refusal.py`). `preview_operation` gives the
+  same answer and writes no audit row.
+* **A name with no known labels** is not checked, and its rules run with
+  the label as it is. A rule that does not read the version (the
+  Networker, NSX, SDDC Manager and Hetzner floors, the per-call marks)
+  acts on every label; a refusal comes only from the known labels.
+
+**Two checks, two questions.** `check_version_covered_by_registered_class`
+(below) asks whether a class can serve the label: its version range, for
+example `>=8.5,<10.0` for vCenter, which takes `9.1`. `version_labels` asks
+whether the rules in code know the label: vCenter knows `8.0` and `9.0`, so
+`9.1` is refused. They answer different questions, so they stay two
+functions. When an import fails both, the range answer
+(`uncovered_version_label`) comes first: no class serves the label.
+
 ### `check_version_covered_by_registered_class()` (`ingest/connector_registration.py`)
 
 G0.9-T9 (#741) pre-flight that the operator's `version` label is

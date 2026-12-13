@@ -86,6 +86,7 @@ __all__ = [
     "derive_supported_version_range",
     "ensure_connector_class_registered",
     "handrolled_class_for_impl_id",
+    "is_ingest_stand_in",
     "resolve_authoring_kind",
     "resolved_auto_shim_class",
     "resolved_profiled_connector_class",
@@ -644,7 +645,7 @@ def sibling_handrolled_impl_id(
     return None
 
 
-def _is_ingest_stand_in(cls: type[Connector]) -> bool:
+def is_ingest_stand_in(cls: type[Connector]) -> bool:
     """True when *cls* was made by an ingest, not written by hand.
 
     :func:`_synthesise_shim_class` and :func:`synthesise_profiled_class` both
@@ -681,7 +682,7 @@ def _find_class_covering_version(
     for (entry_product, entry_version, entry_impl_id), cls in all_connectors_v2().items():
         if entry_product != product or entry_impl_id != impl_id:
             continue
-        if _is_ingest_stand_in(cls):
+        if is_ingest_stand_in(cls):
             # A stand-in class from an earlier ingest covers only the label
             # it was made for. It is not a reason to refuse another label
             # under the same name (#4728).

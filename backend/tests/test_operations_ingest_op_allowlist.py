@@ -18,6 +18,7 @@ from meho_backplane.operations.ingest.op_allowlist import apply_op_allowlist
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 
 _MEHOAUTO = ("mehoauto", "0.1.0")
+_MEHOAUTO_IMPL_ID = "mehoauto-rest"
 
 
 def _proto(method: str, path: str) -> EndpointDescriptorProto:
@@ -32,7 +33,9 @@ def test_product_without_an_allowlist_keeps_every_op() -> None:
         _proto("DELETE", "/api/vcenter/vm/{vm}"),
         _proto("POST", "/api/vcenter/vm"),
     ]
-    result = apply_op_allowlist(product="vmware", version="9.0", operations=ops)
+    result = apply_op_allowlist(
+        product="vmware", version="9.0", impl_id="vmware-rest", operations=ops
+    )
     assert result.kept == tuple(ops)
     assert result.dropped == ()
 
@@ -40,7 +43,9 @@ def test_product_without_an_allowlist_keeps_every_op() -> None:
 def test_unknown_product_keeps_every_op() -> None:
     """A product absent from the catalog behaves as 'no allowlist'."""
     ops = [_proto("DELETE", "/whatever")]
-    result = apply_op_allowlist(product="not-a-real-product", version="0.0", operations=ops)
+    result = apply_op_allowlist(
+        product="not-a-real-product", version="0.0", impl_id="not-a-real-rest", operations=ops
+    )
     assert result.kept == tuple(ops)
     assert result.dropped == ()
 
@@ -57,7 +62,9 @@ def test_allowlisted_product_drops_ops_outside_the_allowlist() -> None:
         _proto("POST", "/api/v1/fleet/import"),  # dropped
         _proto("POST", "/api/v1/blueprints/{blueprint_id}/validate"),  # kept (validate)
     ]
-    result = apply_op_allowlist(product=_MEHOAUTO[0], version=_MEHOAUTO[1], operations=ops)
+    result = apply_op_allowlist(
+        product=_MEHOAUTO[0], version=_MEHOAUTO[1], impl_id=_MEHOAUTO_IMPL_ID, operations=ops
+    )
     assert {op.op_id for op in result.kept} == {
         "POST:/api/v1/runs",
         "GET:/api/v1/runs",
@@ -82,12 +89,16 @@ def test_key_normalisation_lowercase_verb_and_query_string() -> None:
         _proto("post", "/api/v1/runs?dry_run=true"),  # matches after normalise
         _proto("delete", "/api/v1/runs/{run_id}"),  # different verb -> dropped
     ]
-    result = apply_op_allowlist(product=_MEHOAUTO[0], version=_MEHOAUTO[1], operations=ops)
+    result = apply_op_allowlist(
+        product=_MEHOAUTO[0], version=_MEHOAUTO[1], impl_id=_MEHOAUTO_IMPL_ID, operations=ops
+    )
     assert [op.op_id for op in result.kept] == ["post:/api/v1/runs?dry_run=true"]
     assert [(d.method, d.path) for d in result.dropped] == [("DELETE", "/api/v1/runs/{run_id}")]
 
 
 def test_empty_operations_is_a_noop() -> None:
-    result = apply_op_allowlist(product=_MEHOAUTO[0], version=_MEHOAUTO[1], operations=[])
+    result = apply_op_allowlist(
+        product=_MEHOAUTO[0], version=_MEHOAUTO[1], impl_id=_MEHOAUTO_IMPL_ID, operations=[]
+    )
     assert result.kept == ()
     assert result.dropped == ()

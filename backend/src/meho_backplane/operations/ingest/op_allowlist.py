@@ -36,6 +36,7 @@ from dataclasses import dataclass
 
 from meho_backplane.operations.ingest.catalog import op_allowlist_for
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
+from meho_backplane.operations.ingest.version_labels import rules_label
 
 __all__ = ["DroppedOp", "OpAllowlistResult", "apply_op_allowlist"]
 
@@ -71,6 +72,7 @@ def apply_op_allowlist(
     *,
     product: str,
     version: str,
+    impl_id: str,
     operations: Sequence[EndpointDescriptorProto],
 ) -> OpAllowlistResult:
     """Filter parsed operations to a product's declared ingest allowlist.
@@ -79,9 +81,12 @@ def apply_op_allowlist(
     every operation is kept and ``dropped`` is empty — the historical
     behaviour. When an allowlist is declared, only operations whose
     ``(method, path)`` matches an allowlist entry are kept; the rest are
-    dropped (never persisted, never staged).
+    dropped (never persisted, never staged). The catalog row is the one of
+    the known label that *version* matches
+    (:func:`~meho_backplane.operations.ingest.version_labels.rules_label`).
     """
-    allow = op_allowlist_for(product, version)
+    known = rules_label(product=product, version=version, impl_id=impl_id)
+    allow = op_allowlist_for(product, known)
     if allow is None:
         return OpAllowlistResult(kept=tuple(operations), dropped=())
     kept: list[EndpointDescriptorProto] = []

@@ -607,7 +607,7 @@ async def register_ingested_specs(
         # declared ingest allowlist BEFORE persistence, so it is never staged
         # and a later ``enable_connector`` cascade cannot reach it.
         allowlist_result = apply_op_allowlist(
-            product=product, version=version, operations=operations
+            product=product, version=version, impl_id=impl_id, operations=operations
         )
         if allowlist_result.dropped:
             _log.info(

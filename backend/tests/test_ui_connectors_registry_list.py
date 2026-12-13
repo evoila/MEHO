@@ -307,6 +307,31 @@ def _bare_request() -> Request:
     )
 
 
+def test_registry_lists_rows_stored_under_an_unknown_version_label() -> None:
+    """Rows stored under a label the rules in code do not know stay listed.
+
+    ``harbor-rest`` knows the label ``2.x``; ``3.0`` matches none of its known
+    labels, so each call of these rows is refused (``unknown_version_label``).
+    The rows are kept, and the console lists them.
+    """
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_connector(tenant_id=_TENANT_A, version="3.0", enabled=True)
+
+    client, mock, _csrf = _client_with_role(
+        tenant_id=_TENANT_A,
+        operator_sub=_OP_OPERATOR,
+        role=TenantRole.OPERATOR,
+    )
+    try:
+        response = client.get("/ui/connectors/registry")
+    finally:
+        mock.stop()
+
+    assert response.status_code == 200, response.text
+    assert f'data-connector-id="{_IMPL_ID}-3.0"' in response.text
+    assert "ops: 2 / 2" in response.text
+
+
 # ---------------------------------------------------------------------------
 # Authentication boundary
 # ---------------------------------------------------------------------------

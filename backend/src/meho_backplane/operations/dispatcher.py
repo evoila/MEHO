@@ -506,6 +506,10 @@ from meho_backplane.operations._vendor_text import (
     sends_secret,
     withhold_vendor_text,
 )
+from meho_backplane.operations._version_label_refusal import (
+    audit_unknown_version_label,
+    result_unknown_version_label,
+)
 from meho_backplane.operations.approved_run_rights import (
     REQUESTER_RECORD_MISSING,
     approved_run_refusal,
@@ -4854,6 +4858,19 @@ async def _dispatch_now(
     if descriptor.source_kind == "ingested" and is_license_read(descriptor.method, descriptor.path):
         return await audit_license_read_off(
             result_license_read_off(op_id, _elapsed_ms(started)),
+            operator=operator,
+            descriptor=descriptor,
+            target=target,
+            params_hash=params_hash,
+        )
+    # An imported row under a version label that the connector's rules in
+    # code do not know never runs: MEHO cannot tell which rules hold for it.
+    # Refused here too, before any approval request and any vendor call,
+    # also on the resume of an approved call. It gets its own audit row.
+    unknown_label = result_unknown_version_label(descriptor, op_id, _elapsed_ms(started))
+    if unknown_label is not None:
+        return await audit_unknown_version_label(
+            unknown_label,
             operator=operator,
             descriptor=descriptor,
             target=target,

@@ -77,6 +77,18 @@ Examples in current use:
   connector's hand-written licence read, which shows each key masked` —
   see `docs/codebase/spec-ingestion.md`, "Ingested licence reads stay
   off")
+- `unknown_version_label` (`call_operation` and `preview_operation`: an
+  ingested op stored under a version label that matches none of the known
+  labels of its connector name. Refused before the target check, the
+  policy gate and any wait for approval, also when an approved call runs;
+  nothing reaches the vendor. A refused call writes one `policy_decision`
+  audit row; a refused preview writes none. The import under such a label
+  answers the same code (REST 422, MCP `-32602`). Message:
+  `unknown_version_label: MEHO has rules in code for connector
+  <product>/<impl_id> under the version labels <labels>, and '<label>'
+  matches none of them. ... Import the API file under one of the known
+  labels` — see `docs/codebase/spec-ingestion.md`, "The version label of a
+  connector's rules in code")
 - `ingested_ops_not_accepted` (`call_operation` and `preview_operation`:
   an ingested op whose target resolves to a connector class that runs
   only its own hand-written operations. Refused before the call waits for

@@ -309,6 +309,11 @@ from meho_backplane.operations.ingest.source_replacement import (
     ensure_person_may_replace,
     stored_specs,
 )
+from meho_backplane.operations.ingest.version_labels import (
+    UnknownVersionLabelError,
+    assert_version_label_known,
+    build_unknown_version_label_detail,
+)
 from meho_backplane.operations.meta_tools import ConnectorNotIngestedError
 from meho_backplane.operations.op_policy import OpPolicyEditError, OverrideNotFoundError
 
@@ -552,6 +557,7 @@ async def ingest_endpoint(
     _authorize_write_scope_or_403(service, resolved.tenant_id)
     resolved = resolved.model_copy(update={"specs": await _stored_specs_or_400(resolved.specs)})
     _authorize_source_replacement_or_403(operator, resolved.specs)
+    _refuse_unknown_label_or_422(resolved)
     if body.dry_run or not body.async_:
         return await _run_sync_ingest(
             service=service,
@@ -627,6 +633,28 @@ def _authorize_source_replacement_or_403(operator: Operator, specs: list[SpecSou
         raise HTTPException(http_status.HTTP_403_FORBIDDEN, str(exc)) from exc
     except ConflictingReplacesError as exc:
         raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+
+
+def _refuse_unknown_label_or_422(resolved: IngestRequest) -> None:
+    """Refuse a label that the connector's rules in code do not know, before either branch.
+
+    Like :func:`_authorize_write_scope_or_403`: the async branch would
+    otherwise answer 202 and fail the job. The service checks it again.
+    """
+    assert resolved.product is not None, "post-resolution invariant: product must be set"
+    assert resolved.version is not None, "post-resolution invariant: version must be set"
+    assert resolved.impl_id is not None, "post-resolution invariant: impl_id must be set"
+    try:
+        assert_version_label_known(
+            product=resolved.product, version=resolved.version, impl_id=resolved.impl_id
+        )
+    except UnknownVersionLabelError as exc:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+            build_unknown_version_label_detail(exc),
+        ) from exc
+    except UncoveredVersionLabel as exc:
+        _raise_ingest_http_error(exc, catalog_entry=None)
 
 
 async def _stored_specs_or_400(specs: list[SpecSource]) -> list[SpecSource]:

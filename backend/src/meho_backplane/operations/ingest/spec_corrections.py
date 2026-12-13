@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
+from meho_backplane.operations.ingest.version_labels import rules_label
 
 __all__ = [
     "apply_spec_correction",
@@ -55,9 +56,15 @@ def register_ingest_batch_correction(
 def apply_spec_correction(
     *, product: str, version: str, impl_id: str, proto: EndpointDescriptorProto
 ) -> EndpointDescriptorProto:
-    """Apply the connector's per-operation correction, or return *proto* unchanged."""
+    """Apply the connector's per-operation correction, or return *proto* unchanged.
+
+    The correction runs with the known label that *version* matches
+    (:func:`~meho_backplane.operations.ingest.version_labels.rules_label`).
+    """
     correction = _CORRECTIONS.get((product, impl_id))
-    return correction(version, proto) if correction is not None else proto
+    if correction is None:
+        return proto
+    return correction(rules_label(product=product, version=version, impl_id=impl_id), proto)
 
 
 def apply_spec_corrections(
@@ -73,4 +80,7 @@ def apply_spec_corrections(
         for proto in protos
     )
     batch_correction = _BATCH_CORRECTIONS.get((product, impl_id))
-    return batch_correction(version, corrected) if batch_correction is not None else corrected
+    if batch_correction is None:
+        return corrected
+    known = rules_label(product=product, version=version, impl_id=impl_id)
+    return batch_correction(known, corrected)

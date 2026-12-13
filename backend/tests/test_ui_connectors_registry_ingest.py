@@ -60,6 +60,7 @@ process-local ``IngestJobRegistry``.
 from __future__ import annotations
 
 import asyncio
+import html
 import re
 import uuid
 import warnings
@@ -622,6 +623,43 @@ def test_catalog_entry_not_found_panel() -> None:
     assert "data-available-entries" in body
     assert "harbor/2.x" in body
     assert "github/v3" in body
+
+
+def test_unknown_version_label_renders_panel_and_starts_no_job() -> None:
+    """The import form under a label the add-on's rules do not know: 422 panel, no job.
+
+    The automation add-on's rules know the label ``0.1.0`` only. The real
+    in-process ingest route answers before it makes a job.
+    """
+    client, mock, csrf = _client_with_role(
+        tenant_id=_TENANT_A,
+        operator_sub=_OP_ADMIN,
+        role=TenantRole.TENANT_ADMIN,
+    )
+    jobs_before = _job_count()
+    try:
+        resp = client.post(
+            "/ui/connectors/registry/ingest",
+            data={
+                "mode": "explicit",
+                "product": "mehoauto",
+                "version": "0.2.0",
+                "impl_id": "mehoauto-rest",
+                "spec_uri": ["https://vendor.example/openapi.yaml"],
+                "scope": "tenant",
+            },
+            headers=_form_headers(csrf),
+        )
+    finally:
+        mock.stop()
+
+    assert resp.status_code == 422, resp.text
+    body = html.unescape(resp.text)
+    assert "data-registry-error" in body
+    assert "unknown_version_label" in body
+    assert "under the version labels 0.1.0," in body
+    assert "Import the API file under one of the known labels" in body
+    assert _job_count() == jobs_before
 
 
 # ---------------------------------------------------------------------------

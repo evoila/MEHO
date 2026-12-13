@@ -55,6 +55,7 @@ from meho_backplane.operations.ingest.group_attributes import (
 from meho_backplane.operations.ingest.safety_floors import has_safety_floor
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto, SafetyLevel
 from meho_backplane.operations.ingest.spec_address import existing_stored_form
+from meho_backplane.operations.ingest.version_labels import rules_label
 from meho_backplane.operations.op_class_of import SECRET_CLASSES
 from meho_backplane.retrieval.embedding import EmbeddingService
 
@@ -170,7 +171,9 @@ def build_upsert_context(
         incoming_text=incoming_text,
         incoming_hash=compute_embedding_text_hash(incoming_text),
         now=now,
-        overlay=attributes_overlay_for(product, version),
+        overlay=attributes_overlay_for(
+            product, rules_label(product=product, version=version, impl_id=impl_id)
+        ),
         replaces=replaces,
     )
 

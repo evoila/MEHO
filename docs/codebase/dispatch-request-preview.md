@@ -350,6 +350,12 @@ does not accept ingested operations answers `error` with
 `extras.error_code=ingested_ops_not_accepted`, like the call (see
 `spec-ingestion.md`, "Which connector class ingested operations run on").
 
+An ingested operation stored under a version label that matches none of
+the known labels of its connector name answers `error` with
+`extras.error_code=unknown_version_label` and no governance fields, like
+the call (see `spec-ingestion.md`, "The version label of a connector's
+rules in code").
+
 **A preview with `reveal_secret`.** A call with `reveal_secret: true`
 returns secret values only from a value page of the web console, and every
 other such call is refused (see [redaction.md](redaction.md)). The preview
