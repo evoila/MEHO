@@ -831,7 +831,19 @@ dict carries no label in the leaf, so the engine passes it through
 verbatim. A vendor often returns a secret in exactly this shape, and a
 secret read returns nothing else. The dispatcher adds a second layer,
 `operations/_secret_values.py`, right after the connector-boundary
-redaction (`dispatcher._protect_secret_values`), for **every** operation:
+redaction (`dispatcher._protect_secret_values`), for **every** operation.
+For the caller's view, the secret-name step reads the connector's answer
+first, the engine runs on that result (`dispatcher._answer_engine`, the
+same policy). So a value under a
+secret-named field in a text is hidden whole, also when its first word has
+the shape of a key and the value goes on after a space (`password:
+<key-like word> more words`): in YAML, quoted YAML, JSON and XML. When the
+secret-name step changes nothing, the answer is the default view of the
+engine's first pass. A
+person's `reveal_secret: true` is built from the default view of the
+engine's first pass.
+The result of a satellite runner (`runner/result_clean.py`) is cleaned
+in the same order. Tests: `tests/test_answer_secret_field_order.py`.
 
 - **Default view** (`hide_secret_values`), what the caller gets unless a
   person or a service principal asked for the values:

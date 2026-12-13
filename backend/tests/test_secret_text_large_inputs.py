@@ -108,7 +108,12 @@ async def test_large_text_value_lets_other_work_go_on() -> None:
     await asyncio.sleep(0)
     ticks_before = ticks
     result = await dispatcher_module._protect_secret_values(
-        redaction, op_id="test.text.read", secret_view="hidden"
+        redaction,
+        op_id="test.text.read",
+        secret_view="hidden",
+        engine=dispatcher_module._answer_engine(
+            connector_id="test-1.0", tenant=None, op_id="test.text.read"
+        ),
     )
     done.set()
     await worker

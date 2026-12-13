@@ -516,7 +516,11 @@ async def test_refresh_token_label_redacted_in_caller_view_fingerprint_in_audit(
     assert result.status == "ok", result.error
     serialised = str(result.result)
     assert raw_value not in serialised
-    assert "[REDACTED:api_key]" in serialised
+    # The secret-named field is hidden whole before the value-shape rules run.
+    assert result.result == {
+        "error": 'Authorization failed, refresh_token: "[REDACTED:param_name]"',
+        "hint": "token expired",
+    }
 
     # 2) Audit row stores a fingerprint in place of the token.
     sessionmaker = get_sessionmaker()

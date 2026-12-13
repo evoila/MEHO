@@ -807,9 +807,11 @@ On, a Sensor with `runner_name = <runner>` is a check of that runner:
   logged (`runner_result_not_in_list`) and counted as `not_in_list`.
 - **The rule runs at the centre.** The runner sends `result` only: an
   object, or a list for an op that answers with a list. Both sides clean it
-  like a central answer (`runner/result_clean.py::clean_result`:
-  `apply_connector_boundary_redaction`, then the default view
-  `hide_secret_values`; the error text through `_sanitize_free_text`,
+  like a central answer (`runner/result_clean.py::clean_result`: the
+  default view `hide_secret_values`, then
+  `apply_connector_boundary_redaction`; when the first step hides nothing,
+  the default view runs after the redaction;
+  the error text through `_sanitize_free_text`,
   redacted, then cut to 256 characters). The runner cleans the result of a
   Sensor item before it posts it or writes it to its retry file; MEHO cleans
   it again before it stores the row. MEHO reads the Sensor's assertion on

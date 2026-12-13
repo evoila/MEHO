@@ -1237,6 +1237,8 @@ async def _execute_and_audit_inner(
     # per-item list (``vm.power.bulk`` over hundreds of VMs) comes back as a
     # result handle, not inline (postulate 6). ``status`` / ``summary`` /
     # ``issues`` always stay inline so the caller can see why it failed.
+    # The value-shape rules of this call, for the default view of the answer.
+    engine = _answer_engine(connector_id=connector_id, tenant=_tenant_label(operator), op_id=op_id)
     terminal_error_code = _composite_terminal_error_code(descriptor, redaction.redacted)
     if terminal_error_code is not None:
         return await _reduce_and_audit_composite_error(
@@ -1251,9 +1253,12 @@ async def _execute_and_audit_inner(
             started=started,
             error_code=terminal_error_code,
             secret_view=secret_view,
+            engine=engine,
         )
 
-    redaction = await _protect_secret_values(redaction, op_id=op_id, secret_view=secret_view)
+    redaction = await _protect_secret_values(
+        redaction, op_id=op_id, secret_view=secret_view, engine=engine
+    )
     op_result = await _reduce_and_audit_success(
         op_id=op_id,
         descriptor=descriptor,
@@ -1350,6 +1355,7 @@ async def _protect_secret_values(
     *,
     op_id: str,
     secret_view: SecretView,
+    engine: Callable[[Any], Any],
     error_cleanup: bool = False,
 ) -> RedactionMiddlewareResult:
     """Build what the caller sees and what the audit row stores.
@@ -1365,6 +1371,15 @@ async def _protect_secret_values(
     in any other answer. A revealed answer is
     marked (:func:`~meho_backplane.no_store.mark_answer_holds_secret`), so
     the HTTP answer that carries it says ``Cache-Control: no-store``.
+
+    The default view reads the secret-named fields of the connector's answer
+    first, and *engine* (the value-shape rules of the call,
+    :func:`_answer_engine`) runs on that result. So a value under a
+    secret-named field is hidden whole, also when its first word has the
+    shape of a key. When the secret-name step changes nothing, the default
+    view of the engine's first pass (``redaction.redacted``) is the answer.
+    A reveal is built from the default view of the engine's first pass, in
+    both cases.
 
     The default view runs in a worker thread, like the redaction pass of a
     script: a large text value in the answer takes time to read, and the
@@ -1385,11 +1400,27 @@ async def _protect_secret_values(
     fails; the caller then withholds the envelope.
     """
     redacted = redaction.redacted
-    shown = await asyncio.to_thread(hide_secret_values, op_id, redacted, raw=redaction.raw)
+    named = await asyncio.to_thread(hide_secret_values, op_id, redaction.raw, raw=redaction.raw)
+    # The default view of the engine's first pass: the answer when the
+    # secret-name step hides nothing, and the view a reveal is built from.
+    first_view: Any = None
+    if named == redaction.raw:
+        first_view = await asyncio.to_thread(hide_secret_values, op_id, redacted, raw=redaction.raw)
+        shown = first_view
+    else:
+        shown = await asyncio.to_thread(engine, named)
     if error_cleanup:
         redacted, shown = redact_error_payload(redacted), redact_error_payload(shown)
     if secret_view == "revealed":
-        caller = reveal_hidden_values(redaction.raw, redacted, shown)
+        if first_view is None:
+            first_view = await asyncio.to_thread(
+                hide_secret_values, op_id, redaction.redacted, raw=redaction.raw
+            )
+            if error_cleanup:
+                first_view = redact_error_payload(first_view)
+        elif error_cleanup:
+            first_view = shown
+        caller = reveal_hidden_values(redaction.raw, redacted, first_view)
         # The answer carries the values: no browser or proxy may keep it.
         mark_answer_holds_secret()
     else:
@@ -1668,6 +1699,7 @@ async def _reduce_and_audit_composite_error(
     redaction: RedactionMiddlewareResult,
     started: float,
     error_code: str,
+    engine: Callable[[Any], Any],
     secret_view: SecretView = "hidden",
 ) -> OperationResult:
     """Reduce a composite terminal-error envelope, audit it as ``error``, return it.
@@ -1716,7 +1748,7 @@ async def _reduce_and_audit_composite_error(
     delivery: Literal["complete", "partial", "unavailable"] | None = None
     try:
         redaction = await _protect_secret_values(
-            redaction, op_id=op_id, secret_view=secret_view, error_cleanup=True
+            redaction, op_id=op_id, secret_view=secret_view, engine=engine, error_cleanup=True
         )
     except Exception as exc:
         _log.warning(
@@ -3207,6 +3239,28 @@ async def _retry_after_session_invalidation(
         )
 
 
+def _tenant_label(operator: Operator) -> str | None:
+    """The operator's tenant id as text, the label the redaction policy reads."""
+    return str(operator.tenant_id) if operator.tenant_id is not None else None
+
+
+def _answer_engine(*, connector_id: str, tenant: str | None, op_id: str) -> Callable[[Any], Any]:
+    """The value-shape rules of this call, as one function of a value.
+
+    The same policy as :func:`_apply_redaction_middleware` (*tenant* is the
+    operator's tenant id as text, or ``None``). The default view
+    (:func:`_protect_secret_values`) runs it on the answer after the
+    secret-named fields are hidden.
+    """
+
+    def run(value: Any) -> Any:
+        return apply_connector_boundary_redaction(
+            value, connector_id=connector_id, tenant=tenant, op=op_id
+        ).redacted
+
+    return run
+
+
 def _apply_redaction_middleware(
     *,
     raw: Any,
@@ -3241,7 +3295,7 @@ def _apply_redaction_middleware(
     replaced (:func:`scrub_secret_named_values`). What the caller sees is
     built later, by the default view (:func:`_protect_secret_values`).
     """
-    tenant = str(operator.tenant_id) if operator.tenant_id is not None else None
+    tenant = _tenant_label(operator)
     try:
         redaction = apply_connector_boundary_redaction(
             raw,
