@@ -527,9 +527,7 @@ async def test_edit_that_turns_approval_off_is_refused(embedding: AsyncMock) -> 
                 safety_level=None,
                 requires_approval=False,
                 reason="fixture: try to turn approval off",
-                person_present=True,
                 tighten_only=False,
-                max_age_seconds=300,
             )
         overrides = (await session.execute(select(OperationPolicyOverride))).scalars().all()
 

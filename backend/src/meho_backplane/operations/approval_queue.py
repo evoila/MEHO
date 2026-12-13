@@ -578,7 +578,8 @@ class ApprovalSignInTooOldError(ApprovalError):
         self.max_age_seconds = max_age_seconds
         super().__init__(
             f"approval_request {request_id}: the sign-in is older than "
-            f"{max_age_seconds} seconds; approving your own change of rights needs a newer one"
+            f"{max_age_seconds} seconds; approving your own change of rights, or an edit "
+            "that turns approval off or lowers a risk level, needs a newer one"
         )
 
 
@@ -2692,18 +2693,21 @@ def fresh_sign_in_missing(
 ) -> bool:
     """Whether *operator* needs a newer sign-in to approve *request*.
 
-    An approve needs only a normal session. One approve asks more: a
+    An approve needs only a normal session. Two approves ask more: a
     person who approves their own change of rights (:func:`is_rights_change`
-    and :func:`is_self_approval`) needs a sign-in at most
-    ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old, the limit of the dangerous
-    settings (:mod:`meho_backplane.auth.fresh_sign_in`). *approval_auth*
-    is the proof of the approve; its ``auth_time`` is the time of the
-    sign-in. No proof counts as too old (fail closed). The robot login of
-    test mode is not asked (:func:`_is_test_mode_robot_proof`).
+    and :func:`is_self_approval`), and an approve of a policy edit that
+    turns approval off or lowers a risk level (:func:`_policy_edit_loosens`).
+    They need a sign-in at most ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old,
+    the limit of the dangerous settings
+    (:mod:`meho_backplane.auth.fresh_sign_in`). *approval_auth* is the proof
+    of the approve; its ``auth_time`` is the time of the sign-in. No proof
+    counts as too old (fail closed). The robot login of test mode is not
+    asked for its own change of rights (:func:`_is_test_mode_robot_proof`).
     """
-    if not (is_rights_change(request) and is_self_approval(operator.sub, request)):
+    own_rights_change = is_rights_change(request) and is_self_approval(operator.sub, request)
+    if not (own_rights_change or _policy_edit_loosens(request)):
         return False
-    if _is_test_mode_robot_proof(approval_auth, operator):
+    if own_rights_change and _is_test_mode_robot_proof(approval_auth, operator):
         return False
     if approval_auth is None:
         return True
@@ -2712,6 +2716,32 @@ def fresh_sign_in_missing(
     age = _now().timestamp() - approval_auth.auth_time
     max_age = get_settings().per_action_sign_in_max_age_seconds
     return not -CLOCK_SKEW_SECONDS <= age <= max_age
+
+
+#: The policy edits whose approved run reads the sign-in of the person who clicks.
+_POLICY_EDIT_OPS: Final[frozenset[str]] = frozenset({"policy.op_edit", "policy.op_remove_override"})
+
+
+def _policy_edit_loosens(request: ApprovalRequest) -> bool:
+    """Whether *request* is a policy edit whose card turns approval off or lowers the level.
+
+    The card is the preview its park stored: ``ends_approval``, and the old
+    and new level in ``changes``. The run checks the same with the edit's
+    own rule (:mod:`meho_backplane.operations.op_policy`).
+    """
+    if request.op_id not in _POLICY_EDIT_OPS:
+        return False
+    from meho_backplane.operations.op_policy import SAFETY_RANK
+
+    card = _approved_preview_body(request.proposed_effect)
+    if card.get("ends_approval") is True:
+        return True
+    changes = card.get("changes")
+    level = changes.get("safety_level") if isinstance(changes, dict) else None
+    if not isinstance(level, dict):
+        return False
+    old, new = level.get("old"), level.get("new")
+    return old in SAFETY_RANK and new in SAFETY_RANK and SAFETY_RANK[new] < SAFETY_RANK[old]
 
 
 def _is_test_mode_robot_proof(approval_auth: ApprovalAuth | None, operator: Operator) -> bool:

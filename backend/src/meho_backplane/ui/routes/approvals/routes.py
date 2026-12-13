@@ -1452,8 +1452,8 @@ async def _commit_decision(
             detail=f"This request was already {exc.status}.",
         ) from exc
     except ApprovalSignInTooOldError as exc:
-        # The approve of the person's own change of rights: the same 401
-        # challenge as REST; the modal shows the sign-in link.
+        # The approve of the person's own change of rights, or of a policy edit
+        # that loosens: the same 401 challenge as REST; the modal shows the link.
         raise fresh_sign_in_challenge(
             f"fresh_sign_in_required: {WEB_FRESH_SIGN_IN_REMEDIATION}",
             max_age_seconds=exc.max_age_seconds,

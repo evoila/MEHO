@@ -178,9 +178,7 @@ def _person_in(tenant_id: uuid.UUID, sub: str, *, platform_admin: bool) -> Opera
 
 async def _install_approval_off(op_id: str) -> None:
     """A platform admin turns approval off for the whole install, at once."""
-    await ReviewService(h.person("platform-c")).edit_op(
-        _CONNECTOR, op_id, tenant_id=None, person_present=True, **_OFF
-    )
+    await ReviewService(h.person("platform-c")).edit_op(_CONNECTOR, op_id, tenant_id=None, **_OFF)
 
 
 async def _tenant_copy(op_id: str, **facts: Any) -> None:
@@ -424,6 +422,96 @@ async def test_a_removal_with_a_token_waits_then_the_override_is_gone(
     assert await _overrides(_RESTART) == []
     (run_row,) = await h.audit_rows("DISPATCH", POLICY_OP_REMOVE_OVERRIDE_OP_ID)
     assert run_row.operator_sub == "admin-b"
+
+
+# ---------------------------------------------------------------------------
+# Taking back a raise: the ask waits, the click needs a recent sign-in
+# ---------------------------------------------------------------------------
+
+#: The sign-in of a token: two hours old, no sign-in time, just now.
+_ASK_SIGN_INS = pytest.mark.parametrize(
+    "sign_in",
+    [
+        {"extra_claims": {"auth_time": int(time.time()) - 7200}},
+        {},
+        {"extra_claims": {"auth_time": int(time.time())}},
+    ],
+    ids=["two-hours-old", "no-sign-in-time", "fresh"],
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+@_ASK_SIGN_INS
+async def test_taking_back_a_raise_over_rest_waits_whatever_the_sign_in(
+    client: TestClient, embedding: AsyncMock, sign_in: dict[str, Any]
+) -> None:
+    """The ask checks no sign-in: the change and the removal both wait, and nothing changes."""
+    await _setup(embedding)
+    await _raise_now(h.person("admin-a", platform_admin=False), _RESTART, "dangerous")
+    key = make_rsa_keypair("kid-opedit-take-back")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, **sign_in)
+        _waits(_patch(client, bearer, _RESTART, {"safety_level": "caution"}))
+        _waits(_delete(client, bearer, _RESTART, tenant_id=str(h.TENANT)))
+    (override,) = await _overrides(_RESTART)
+    assert override.safety_level == "dangerous"
+
+
+async def _ask_removal_of_a_raise(client: TestClient, key: Any) -> uuid.UUID:
+    """A tenant admin's raise to dangerous, and a removal of it that waits."""
+    await _raise_now(h.person("admin-a", platform_admin=False), _RESTART, "dangerous")
+    return _waits(_delete(client, _token(key), _RESTART, tenant_id=str(h.TENANT)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_click_from_an_old_console_session_on_a_lowering_runs_nothing(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """The removal lowers the level: the Approve click needs a recent sign-in first."""
+    await _setup(embedding)
+    key = make_rsa_keypair("kid-opedit-old-click")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        request_id = await _ask_removal_of_a_raise(client, key)
+        old = await h.console_approve(
+            client, key, request_id, sub="admin-b", platform_admin=False, signed_in_ago=7200
+        )
+        assert [r.id for r in await h.pending_requests()] == [request_id], old.text
+        assert len(await _overrides(_RESTART)) == 1
+
+        fresh = await h.console_approve(
+            client, key, request_id, sub="admin-b", platform_admin=False
+        )
+        assert fresh.status_code == 200, fresh.text
+    assert await _overrides(_RESTART) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_the_approved_run_reads_the_sign_in_of_the_person_who_clicked(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """A run with an old sign-in of the clicker writes nothing and says why, not "changed"."""
+    await _setup(embedding)
+    key = make_rsa_keypair("kid-opedit-old-run")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        request_id = await _ask_removal_of_a_raise(client, key)
+    two_hours_ago = int(time.time()) - 7200
+    clicker = h.person("admin-b", platform_admin=False).model_copy(
+        update={"auth_time": two_hours_ago}
+    )
+
+    await h.approve(request_id, clicker)
+
+    (request,) = [r for r in await h.requests() if r.id == request_id]
+    said = json.dumps(request.resume_result)
+    assert "needs a person who signed in just now" in said
+    assert POLICY_CHANGED_REFUSAL not in said
+    assert len(await _overrides(_RESTART)) == 1
 
 
 # ---------------------------------------------------------------------------

@@ -17,10 +17,9 @@ The rules:
 * **Approval.** Approval is required when the classification says so or
   an override requires it. The one way to turn it off is an override with
   ``requires_approval=False`` that a platform admin sets with a reason, for
-  the whole install or for one tenant's own copy of the operation. The REST
-  API and the CLI also need a fresh sign-in; the web console accepts the
-  admin's signed-in session. Every edit that ends
-  approval (also removing an override) passes these checks. A destructive operation always waits
+  the whole install or for one tenant's own copy of the operation. Every
+  edit that ends approval (also removing an override) passes these checks.
+  A destructive operation always waits
   for approval. This edit also ends the per-call wait of an operation that a
   connector marked with ``declare_per_call_approval``: a ``caution``
   operation then runs at once for a person in the web console, a
@@ -32,6 +31,15 @@ The rules:
   (``tenant_id IS NULL``) applies to the whole install. Each scope's
   override is stored on its own, against the classification: a tenant's
   choice stays when an install-wide override that said the same goes away.
+* **Fresh sign-in.** An edit or removal that ends approval in any scope it
+  reaches, or lowers the risk level in force in any of them, and an edit
+  that asks to turn approval off, needs a person who signed in at most
+  ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` ago.
+  The time is read from the login of the person who changes it (its
+  ``auth_time``), on every door: the web console, and the run of an edit
+  that an admin approved. A login with no sign-in time, and a login that is
+  not a person, is refused (``needs_fresh_sign_in``). Only the check when an
+  edit is asked skips it: the asker's sign-in does not count, the run does.
 * **Removal.** :func:`remove_override` deletes one scope's override. A
   platform admin can remove any tenant's; a tenant admin only their own.
   Ending approval this way passes the same checks as turning it off.
@@ -80,6 +88,7 @@ from uuid import UUID
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from meho_backplane.auth.fresh_sign_in import has_fresh_sign_in
 from meho_backplane.auth.operator import Operator
 from meho_backplane.broadcast.events import resolve_op_class
 from meho_backplane.db.engine import get_sessionmaker
@@ -157,7 +166,7 @@ PolicyEditErrorCode = Literal[
     "approval_off_needs_platform_admin",
     "approval_off_needs_reason",
     "reason_looks_like_secret",
-    "approval_off_needs_fresh_sign_in",
+    "needs_fresh_sign_in",
     "approval_required_for_install",
     "policy_holds_for_every_copy",
 ]
@@ -627,6 +636,55 @@ def _tenants_losing_approval(
     return tuple(lost)
 
 
+def _lowers_a_tenant_level(
+    scopes: Sequence[_TenantScope],
+    *,
+    before: OperationPolicyOverride | None,
+    after: OperationPolicyOverride | None,
+) -> bool:
+    """Whether *after* in place of *before* lowers the level in force of a tenant in *scopes*."""
+    for scope in scopes:
+        old = effective_policy(scope.code_safety, scope.code_approval, [before, *scope.own])
+        new = effective_policy(scope.code_safety, scope.code_approval, [after, *scope.own])
+        if SAFETY_RANK[new.safety_level] < SAFETY_RANK[old.safety_level]:
+            return True
+    return False
+
+
+def _refuse_without_fresh_sign_in(
+    *,
+    old: EffectivePolicy,
+    new: EffectivePolicy,
+    lost: Sequence[UUID],
+    lowers: bool,
+    who: _Requester,
+    asks_approval_off: bool = False,
+) -> None:
+    """Refuse an edit that loosens, unless a person who signed in just now makes it.
+
+    An edit loosens when it ends approval in any scope it reaches (*old* to
+    *new*, or a tenant in *lost*), or lowers the level in force in any of
+    them (*old* to *new*, or *lowers* for a tenant). An edit that asks to
+    turn approval off (*asks_approval_off*) counts too, also when approval
+    stays because of the code or another scope. The sign-in time is read
+    from the login of the person who changes it. No time, and a login that
+    is not a person, are refused. The check of an ask skips it
+    (``who.check_only``): the sign-in that counts is the one of the run.
+    """
+    ends_approval = (old.requires_approval and not new.requires_approval) or bool(lost)
+    lowers = lowers or SAFETY_RANK[new.safety_level] < SAFETY_RANK[old.safety_level]
+    if not (ends_approval or lowers or asks_approval_off) or who.check_only:
+        return
+    if has_fresh_sign_in(who.operator):
+        return
+    raise OpPolicyEditError(
+        "needs_fresh_sign_in",
+        "turning approval off or lowering a risk level needs a person who signed in "
+        "just now. Sign in again, then make the change. An API token, a service "
+        "principal or an agent cannot do it.",
+    )
+
+
 def _refuse_unless_may_end_approval(
     op_id: str,
     *,
@@ -696,9 +754,9 @@ class _Requester:
 
     operator: Operator
     reason: str | None
-    person_present: bool
     tighten_only: bool
-    max_age_seconds: int
+    #: Only the checks of an ask: the sign-in of the asker does not count.
+    check_only: bool
 
 
 def _check_approval_off(
@@ -760,14 +818,6 @@ def _check_may_turn_approval_off(op_id: str, new_safety: str, who: _Requester) -
             "approval_off_needs_reason",
             f"turning approval off for {op_id!r} needs a reason. Pass a non-empty `reason`.",
         )
-    if not who.person_present:
-        minutes = max(who.max_age_seconds // 60, 1)
-        raise OpPolicyEditError(
-            "approval_off_needs_fresh_sign_in",
-            "turning approval off needs a person with a fresh sign-in. Sign in "
-            f"again (`meho login`) and retry within {minutes} minutes, or use the "
-            "console. An API token, a service principal or an agent cannot do it.",
-        )
 
 
 async def apply_policy_edit(
@@ -779,9 +829,8 @@ async def apply_policy_edit(
     safety_level: str | None,
     requires_approval: bool | None,
     reason: str | None,
-    person_present: bool,
     tighten_only: bool,
-    max_age_seconds: int,
+    check_only: bool = False,
 ) -> PolicyEditResult:
     """Check one risk level / approval edit and store it as an override.
 
@@ -798,7 +847,8 @@ async def apply_policy_edit(
     ``None`` (the whole install). Raises :class:`OpPolicyEditError` when a
     rule refuses the edit; nothing is written then. Edits of the same
     operation run one at a time (:func:`_lock_operation`), so the checks
-    see the edit before them.
+    see the edit before them. *check_only* marks the checks of an ask: they
+    skip the fresh sign-in (:func:`_refuse_without_fresh_sign_in`).
     """
     if (refusal := reason_refusal(reason)) is not None:
         raise OpPolicyEditError("reason_looks_like_secret", refusal)
@@ -807,7 +857,7 @@ async def apply_policy_edit(
     overrides = (await load_overrides(session, tenant_id=scope_tenant_id, keys=[key])).get(key, [])
     mine, others = _split(overrides, scope_tenant_id)
     old = effective_policy(row.safety_level, row.requires_approval, overrides)
-    who = _Requester(operator, reason, person_present, tighten_only, max_age_seconds)
+    who = _Requester(operator, reason, tighten_only, check_only)
     tenants: list[_TenantScope] = []
     if scope_tenant_id is None:
         tenants = await _tenant_scopes(
@@ -839,6 +889,15 @@ async def apply_policy_edit(
     # ends approval for a tenant's own copy of a built-in operation.
     lost = _tenants_losing_approval(tenants, before=mine, after=candidate)
     _refuse_unless_may_end_approval(row.op_id, old=old, new=new, lost=lost, who=who)
+    lowers = _lowers_a_tenant_level(tenants, before=mine, after=candidate)
+    _refuse_without_fresh_sign_in(
+        old=old,
+        new=new,
+        lost=lost,
+        lowers=lowers,
+        who=who,
+        asks_approval_off=requires_approval is False,
+    )
     await _store(
         session,
         key=key,
@@ -885,8 +944,7 @@ async def remove_override(
     scope_tenant_id: UUID | None,
     operator: Operator,
     reason: str | None,
-    person_present: bool,
-    max_age_seconds: int,
+    check_only: bool = False,
 ) -> PolicyEditResult:
     """Delete the override of one scope; return what changed there.
 
@@ -894,7 +952,9 @@ async def remove_override(
     the install-wide one. The caller checks that *operator* may act on
     that scope. When the removal ends approval in that scope, or for a
     tenant that an install-wide override reaches, it passes the same
-    checks as turning approval off. Raises :class:`OverrideNotFoundError`
+    checks as turning approval off. A removal that ends approval or lowers
+    the level in force needs a fresh sign-in, as an edit does; *check_only*
+    marks the checks of an ask. Raises :class:`OverrideNotFoundError`
     when the scope has no override. Removals and edits of the same
     operation run one at a time (:func:`_lock_operation`), also across
     scopes, so two removals cannot both pass on each other's row.
@@ -916,8 +976,10 @@ async def remove_override(
             session, key, code_safety=code_safety, code_approval=code_approval
         )
     lost = _tenants_losing_approval(tenants, before=mine, after=None)
-    who = _Requester(operator, reason, person_present, False, max_age_seconds)
+    who = _Requester(operator, reason, False, check_only)
     _refuse_unless_may_end_approval(key.op_id, old=old, new=new, lost=lost, who=who)
+    lowers = _lowers_a_tenant_level(tenants, before=mine, after=None)
+    _refuse_without_fresh_sign_in(old=old, new=new, lost=lost, lowers=lowers, who=who)
     await session.delete(mine)
     await session.flush()
     return PolicyEditResult(

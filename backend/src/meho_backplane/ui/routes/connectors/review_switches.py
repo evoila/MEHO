@@ -432,7 +432,6 @@ async def submit_ungrouped_switch(
             op_id,
             EditOpBody(is_enabled=is_enabled),
             operator,
-            person_present=True,
             prefer=prefer,
             one_copy_only=True,
             in_no_group_only=True,

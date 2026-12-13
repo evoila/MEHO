@@ -86,7 +86,8 @@ def approve_sign_in_state(
 ) -> tuple[bool, str]:
     """``(needs a fresh sign-in, the sign-in link)`` for the Approve button of *approval*.
 
-    Only the approve of the person's own change of rights can need one
+    The approve of the person's own change of rights, and of a policy edit
+    that turns approval off or lowers a risk level, can need one
     (:func:`~meho_backplane.operations.approval_queue.fresh_sign_in_missing`).
     """
     needs_sign_in = fresh_sign_in_missing(operator, approval, web_approval_auth(operator))

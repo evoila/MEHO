@@ -1306,8 +1306,9 @@ Keycloak 26.7 replaced the old setting **Require discoverable credential**
 
 - **The steps that need a fresh sign-in check the sign-in time every
   time.** These are: removing a block on your own login, approving your
-  own change of rights, and confirming a group of imported operations in
-  the console. On each of them MEHO checks the sign-in time in the token:
+  own change of rights, turning approval off or lowering a risk level
+  (the edit in the console, and the approve of such an edit), and
+  confirming a group of imported operations in the console. On each of them MEHO checks the sign-in time in the token:
   at most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (5 minutes by
   default). When the sign-in is older, MEHO asks for a new one. That
   sign-in sends `prompt=login` and `max_age=0`, so Keycloak asks again,

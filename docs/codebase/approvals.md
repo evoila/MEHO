@@ -4607,10 +4607,17 @@ every edit that ends approval, also removing an override that required
 it (`meho connector remove-override`, `DELETE
 /api/v1/connectors/{id}/operation-overrides/{op_id}`), and also when
 approval ends only for a tenant's own copy of a built-in operation that
-an install-wide override reached: in the console
-the web session is the person; on
-REST it is the **fresh sign-in check**,
-`auth/fresh_sign_in.py:has_fresh_sign_in`:
+an install-wide override reached. Such an edit, and every edit that
+lowers the level in force in any scope it reaches, also needs the
+**fresh sign-in check** of the person who changes it
+(`operations/op_policy.py:_refuse_without_fresh_sign_in`, which calls
+`auth/fresh_sign_in.py:has_fresh_sign_in`). It holds on every door: the
+edit of one operation in the console (the session's login), and the run
+of an approved `policy.op_edit` or `policy.op_remove_override` (the login
+of the person who clicked). A REST or CLI edit waits for approval, and
+the check of that ask skips the sign-in (`check_only`). A refusal has the
+code `needs_fresh_sign_in`; the approved run keeps that sentence and does
+not answer "The policy changed". The check:
 
 * the caller is a human principal (`PrincipalKind.USER`); agents,
   service principals and runners always fail;
@@ -4623,15 +4630,17 @@ REST it is the **fresh sign-in check**,
   long-lived refreshed CLI token does not pass; a token without
   `auth_time` fails.
 
-A failed check answers `401` with `WWW-Authenticate: Bearer
+A failed check over REST answers `401` with `WWW-Authenticate: Bearer
 error="insufficient_user_authentication", max_age=<N>`
 (`fresh_sign_in_challenge`, RFC 9470 section 3). The CLI prints the
-message and says to run `meho login` again. The MCP edit tool never
-loosens, so this check has no MCP path. The same limit is asked in two
-more places: when a person removes a block on their own login
-(`check_fresh_approval_sign_in`, see `principal-block.md`), and when a
-person approves their own change of rights (`fresh_sign_in_missing`). An
-approve of any other request needs no fresh sign-in. Two edits of
+message and says to run `meho login` again. The console shows the "Sign
+in again" panel. The MCP edit tool never loosens, so this check has no
+MCP path. The same limit is asked in more places: when a person removes
+a block on their own login (`check_fresh_approval_sign_in`, see
+`principal-block.md`), and at the approve (`fresh_sign_in_missing`) of a
+person's own change of rights and of a policy edit whose card turns
+approval off or lowers the level. An approve of any other request needs
+no fresh sign-in. Two edits of
 the same operation cannot slip past the check together: edits and
 removals of one operation run one at a time, across all scopes, under
 a per-operation lock (see `spec-ingestion.md`, "Edits of one operation

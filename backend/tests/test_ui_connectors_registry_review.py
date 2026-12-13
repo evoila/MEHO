@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 import uuid
 import warnings
 from collections.abc import Iterator
@@ -316,9 +317,17 @@ def _client_with_role(
     role: TenantRole,
     platform_admin: bool | None = None,
     principal_kind: str | None = None,
+    signed_in_seconds_ago: int | None = 0,
 ) -> tuple[TestClient, respx.MockRouter, str]:
-    """Return a TestClient + respx mock + csrf token for the role-gated routes."""
+    """Return a TestClient + respx mock + csrf token for the role-gated routes.
+
+    *signed_in_seconds_ago* is the age of the session's sign-in: ``0`` is
+    a sign-in of just now, ``None`` a token with no sign-in time.
+    """
     keypair, jwks = _make_keypair_and_jwks()
+    sign_in: dict[str, Any] = {"fresh_sign_in": signed_in_seconds_ago is not None}
+    if signed_in_seconds_ago:
+        sign_in["extra_claims"] = {"auth_time": int(time.time()) - signed_in_seconds_ago}
     access_token = _mint_token(
         keypair,
         sub=operator_sub,
@@ -326,7 +335,7 @@ def _client_with_role(
         tenant_role=role.value,
         platform_admin=platform_admin,
         principal_kind=principal_kind,
-        fresh_sign_in=True,
+        **sign_in,
     )
     session_id = _seed_session_sync(
         tenant_id=tenant_id,
@@ -944,6 +953,94 @@ def test_op_edit_requires_csrf() -> None:
     assert no_csrf.status_code == 403, no_csrf.text
     # The CSRF rejection is the middleware's, not the route's RBAC 403.
     assert no_csrf.headers.get("x-csrf-rejection-reason") is not None
+
+
+# ---------------------------------------------------------------------------
+# Turning approval off or lowering a level needs a recent sign-in
+# ---------------------------------------------------------------------------
+
+#: The sign-in of the session: two hours old, no sign-in time, just now.
+_TWO_HOURS = 7200
+_SIGN_INS = pytest.mark.parametrize(
+    ("signed_in_seconds_ago", "stored"),
+    [(_TWO_HOURS, False), (None, False), (0, True)],
+    ids=["two-hours-old", "no-sign-in-time", "fresh"],
+)
+
+
+def _patch_as(data: dict[str, str], *, signed_in_seconds_ago: int | None, **role: Any) -> Any:
+    """PATCH the seeded op in a console session whose sign-in is that old."""
+    client, mock, csrf = _client_with_role(
+        tenant_id=_TENANT_A,
+        operator_sub=_OP_ADMIN,
+        role=TenantRole.TENANT_ADMIN,
+        signed_in_seconds_ago=signed_in_seconds_ago,
+        **role,
+    )
+    try:
+        return client.patch(
+            f"/ui/connectors/registry/{_CONNECTOR_ID}/review/operation",
+            data={"op_id": _OP_ID, **data},
+            headers=_edit_headers(csrf),
+        )
+    finally:
+        mock.stop()
+
+
+def _assert_sign_in_again(response: Any) -> None:
+    """The "Sign in again" panel, in the row's error slot, with the sign-in link."""
+    assert response.status_code == 403, response.text
+    assert response.headers.get(REVIEW_EDIT_REFUSED_HEADER) == "1"
+    assert "Sign in again" in response.text
+    assert "Nothing was stored." in response.text
+    assert 'data-action="sign-in-to-confirm"' in response.text
+
+
+@_SIGN_INS
+def test_console_turning_approval_off_needs_a_recent_sign_in(
+    signed_in_seconds_ago: int | None, stored: bool
+) -> None:
+    """A platform admin turns approval off with a reason; only a recent sign-in stores it."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_connector(tenant_id=_TENANT_A, safety_level="caution")
+    admin: dict[str, Any] = {"platform_admin": True}
+    raised = _patch_as({"requires_approval": "true"}, signed_in_seconds_ago=0, **admin)
+    assert raised.status_code == 200, raised.text
+    assert _read_op_governance() == ("destructive", True, False)
+
+    response = _patch_as(
+        {"requires_approval": "false", "reason": "read-only in practice"},
+        signed_in_seconds_ago=signed_in_seconds_ago,
+        **admin,
+    )
+
+    if stored:
+        assert response.status_code == 200, response.text
+        assert _read_op_governance() == ("caution", False, False)
+    else:
+        _assert_sign_in_again(response)
+        assert _read_op_governance() == ("destructive", True, False)
+
+
+@_SIGN_INS
+def test_console_taking_back_a_raise_needs_a_recent_sign_in(
+    signed_in_seconds_ago: int | None, stored: bool
+) -> None:
+    """A tenant admin sets a raised level back; only a recent sign-in stores it."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_connector(tenant_id=_TENANT_A, safety_level="caution")
+    raised = _patch_as({"safety_level": "dangerous"}, signed_in_seconds_ago=signed_in_seconds_ago)
+    assert raised.status_code == 200, raised.text
+    assert _read_op_governance()[0] == "dangerous"
+
+    response = _patch_as({"safety_level": "caution"}, signed_in_seconds_ago=signed_in_seconds_ago)
+
+    if stored:
+        assert response.status_code == 200, response.text
+        assert _read_op_governance()[0] == "caution"
+    else:
+        _assert_sign_in_again(response)
+        assert _read_op_governance()[0] == "dangerous"
 
 
 # ---------------------------------------------------------------------------
