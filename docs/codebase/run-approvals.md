@@ -146,7 +146,9 @@ covers the call, it calls `consult_and_record_run_approval`:
   `approvals` entry stored after it, can end the cover of that call. The
   call then waits for a person, and its wait reason names the run approval
   and says that the person who approved it may not approve the call at
-  this level (`approver_wait_note`). The row and its other entries stay as
+  this level (`approver_wait_note`). The id comes from the cover lookup
+  itself, so the reason names the run approval also when it ends right
+  after that lookup. The row and its other entries stay as
   they are, and the gate looks at the other live rows. It logs
   `run_approval_approver_may_not_approve`.
 - On a match it writes one `approval.decision` audit row (the same shape

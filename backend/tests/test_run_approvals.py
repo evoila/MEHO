@@ -50,6 +50,7 @@ from meho_backplane.operations import (
     dispatch,
     register_typed_operation,
     reset_dispatcher_caches,
+    run_approval_gate,
 )
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._validate import policy_gate
@@ -1428,4 +1429,40 @@ async def test_the_cover_asks_the_approve_rule_at_the_level_the_gate_decided_wit
 
     assert verdict is PermissionVerdict.NEEDS_APPROVAL
     assert reason is not None and "level in force: dangerous" in reason
+    assert await _use_rows(approval_id) == []
+
+
+@pytest.mark.asyncio
+async def test_the_wait_reason_names_a_run_approval_that_ends_while_the_call_is_decided(
+    run_ref: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run ends its run approval right after the gate looked it up: the reason names it."""
+    target = await _target("vc-a")
+    approval_id = await _approved(
+        RunApprovalEntry(connector_id=_CONNECTOR, op_id=_DANGEROUS_OP, target_id=target.id)
+    )
+    await _store_policy(_DANGEROUS_ADMIN)
+    look_up = run_approval_gate._matching_rows
+    ended: list[uuid.UUID] = []
+
+    async def ended_right_after_the_look_up(*args: Any, **kwargs: Any) -> Any:
+        rows = await look_up(*args, **kwargs)
+        if not ended:
+            # The real end of the run approval, by the run, at once.
+            await RunApprovalService().end(_operator(), approval_id)
+            ended.append(approval_id)
+        return rows
+
+    monkeypatch.setattr(run_approval_gate, "_matching_rows", ended_right_after_the_look_up)
+    dangerous = _descriptor(_DANGEROUS_OP, safety_level="dangerous")
+
+    verdict, reason = await _verdict(target, descriptor=dangerous)
+
+    assert verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert ended == [approval_id]
+    assert reason is not None
+    assert (
+        f"run approval {approval_id} lists this call, but the person who approved it "
+        "may not approve it at the level dangerous"
+    ) in reason
     assert await _use_rows(approval_id) == []

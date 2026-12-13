@@ -11,7 +11,8 @@ Two columns, both nullable text: ``approver_role`` and
 ``approver_relation``. The approve of a run approval stores the role and the
 relation that the one approve rule read for the person who approved it.
 When a call asks for the cover of the run approval, MEHO asks the rule
-again with them, for the call's level in force and the policy stored then.
+with them, for the call's level in force. The rule reads the policy files
+that the call is decided with.
 
 A run approval approved before this migration gets NULL in both. It covers
 no call: a call it named waits for a person, and the add-on asks for a new
