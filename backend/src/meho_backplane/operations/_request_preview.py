@@ -64,6 +64,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
@@ -968,8 +969,12 @@ async def _build_ingested_preview(
         }
     # ``label is None`` ⇔ ``cls`` is set (resolver contract).
     assert cls is not None
+    target_tenant = getattr(target, "tenant_id", None)
     refusal = ingested_class_refusal(
-        cls, product=descriptor.product, version=descriptor.version, impl_id=descriptor.impl_id
+        cls,
+        product=descriptor.product,
+        impl_id=descriptor.impl_id,
+        tenant_id=target_tenant if isinstance(target_tenant, uuid.UUID) else None,
     )
     if refusal is not None:
         code, reason = refusal

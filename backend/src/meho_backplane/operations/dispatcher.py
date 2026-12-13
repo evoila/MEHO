@@ -826,8 +826,8 @@ async def _resolve_connector_instance(
         assert cls is not None
         # An ingested op runs none of the checks of a hand-written class,
         # so it runs only on a class that accepts ingested operations, and
-        # only when its import name holds the safety rules of that class.
-        refusal = _ingested_refusal_of(cls, descriptor)
+        # only under one of that class's own names.
+        refusal = _ingested_refusal_of(cls, descriptor, target)
         if refusal is not None:
             return None, *refusal
         return get_or_create_connector_instance(cls), None, None
@@ -853,14 +853,19 @@ async def _resolve_connector_instance(
 
 
 def _ingested_refusal_of(
-    cls: type[Connector], descriptor: EndpointDescriptor
+    cls: type[Connector], descriptor: EndpointDescriptor, target: Any
 ) -> tuple[str, str] | None:
-    """The refusal code and reason of an ingested *descriptor* on *cls*, or ``None``."""
+    """The refusal code and reason of an ingested *descriptor* on *cls*, or ``None``.
+
+    The class's own names are read in the view of the target's tenant, the
+    view the resolver picks the class from.
+    """
+    tenant_id = getattr(target, "tenant_id", None)
     return ingested_class_refusal(
         cls,
         product=descriptor.product,
-        version=descriptor.version,
         impl_id=descriptor.impl_id,
+        tenant_id=tenant_id if isinstance(tenant_id, uuid.UUID) else None,
     )
 
 
@@ -5316,7 +5321,7 @@ async def _dispatch_now(
                 exception_message,
             ) = await _resolve_connector_instance(descriptor, target)
         elif descriptor.source_kind == "ingested" and (
-            refusal := _ingested_refusal_of(pre_resolved_connector_class, descriptor)
+            refusal := _ingested_refusal_of(pre_resolved_connector_class, descriptor, target)
         ):
             connector_instance = None
             resolution_error, exception_message = refusal

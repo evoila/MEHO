@@ -88,14 +88,15 @@ Examples in current use:
   own hand-written operations; ...` — see `docs/codebase/spec-ingestion.md`,
   "Which connector class ingested operations run on")
 - `imported_under_another_name` (`call_operation` and `preview_operation`:
-  an ingested op whose import name does not hold the safety rules that
-  MEHO's code keeps under the name of the connector class its target
-  resolves to. Refused at the same places as `ingested_ops_not_accepted`,
-  with the same audit row; nothing reaches the vendor. Message:
+  an ingested op whose product and connector name are not one of the
+  names the connector class of its target registers, in the view of the
+  target's tenant. The version label is not compared.
+  Refused at the same places as `ingested_ops_not_accepted`, with the same
+  audit row; nothing reaches the vendor. Message:
   `imported_under_another_name: this operation was imported under the name
-  <name>; on a target of connector <class> it runs only when it is
-  imported under that connector's own name (<own name>), ... Import the
-  description under the connector's own name` — see
+  <product>/<connector name>; connector <class> runs an imported operation
+  only under a name it registers (<names>). Import the description under a name the connector
+  registers` — see
   `docs/codebase/spec-ingestion.md`, "Which connector class ingested
   operations run on")
 - `target_connector_mismatch` (`call_operation` and `preview_operation`:

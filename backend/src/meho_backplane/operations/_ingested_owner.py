@@ -23,21 +23,22 @@ MEHO checks this in two places:
   an approved call runs, and in ``preview_operation``. No request reaches
   the vendor.
 
-MEHO's code holds safety rules for an imported operation under a connector
-name (product and implementation id, for the catalog also the version): a
-safety floor, a per-operation or batch correction of the API file, the op
-classes and per-call marks a connector declares, and the catalog's safety
-overlay and operation allow list. MEHO applies them at import, by the name
-of the import. So at run time a class that accepts ingested operations
-runs an imported operation only when the import name holds the same rules
-as one of the class's own names (:func:`import_name_refusal`). Otherwise
-the call is refused with ``imported_under_another_name``, at the same
-places and in the same way.
+MEHO's code keeps safety rules for imported operations under a connector
+name (a safety floor, corrections of the API file, marks, and the catalog's
+overlay and allow list) and applies them at import, by the name of the
+import. So at run time a class that accepts ingested operations runs an
+imported operation only when it was imported under one of the class's own
+names: a product and connector name the class is registered under, in the
+view of the target's tenant (:func:`import_name_refusal`). MEHO does not
+compare rule sets, and it does not compare the version label here.
+Otherwise the call is refused with ``imported_under_another_name``, at the
+same places and in the same way.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
+from uuid import UUID
 
 from meho_backplane.connectors import OperationResult
 
@@ -62,8 +63,8 @@ __all__ = [
 #: The ``error_code`` of a refused ingested operation.
 INGESTED_OPS_NOT_ACCEPTED: Final = "ingested_ops_not_accepted"
 
-#: The ``error_code`` of an imported operation whose import name does not hold
-#: the safety rules of the connector class that would run it.
+#: The ``error_code`` of an imported operation whose import name is not a name
+#: of the connector class that would run it.
 IMPORTED_UNDER_ANOTHER_NAME: Final = "imported_under_another_name"
 
 #: Every ``error_code`` with which the class of the target refuses an ingested operation.
@@ -104,77 +105,59 @@ def result_ingested_refusal(
     )
 
 
-_Rules = tuple[object, ...]
+def _own_names(cls: type[Connector], tenant_id: UUID | None) -> list[tuple[str, str]]:
+    """The names *cls* is registered under in the view of *tenant_id*: ``(product, impl_id)``.
 
-
-def _rules_under(product: str, version: str, impl_id: str) -> _Rules:
-    """The safety rules MEHO's code holds for an import under this name.
-
-    The connector floor, the two corrections of the API file, the op
-    classes and per-call marks of the connector, and the catalog's safety
-    overlay and operation allow list. Two names hold the same rules when
-    these are equal: the same functions and the same marks.
+    The view is the one the resolver picks the class from
+    (:func:`~meho_backplane.connectors.registry.connectors_for_tenant`). A
+    class in the view also has the name it declares itself (its ``product``
+    and ``impl_id``), also when it is registered under the product wildcard
+    row only. The version label is not part of the name: the known labels
+    of a name are a check of their own.
     """
-    from meho_backplane.op_classes import connector_marks_of
-    from meho_backplane.operations.ingest.catalog import op_allowlist_for, safety_overlay_for
-    from meho_backplane.operations.ingest.safety_floors import floor_registered_for
-    from meho_backplane.operations.ingest.spec_corrections import corrections_registered_for
+    from meho_backplane.connectors.registry import connectors_for_tenant
 
-    return (
-        floor_registered_for(product, impl_id),
-        *corrections_registered_for(product, impl_id),
-        *connector_marks_of(product, impl_id),
-        safety_overlay_for(product, version),
-        op_allowlist_for(product, version),
-    )
-
-
-_NO_RULES: Final[_Rules] = (None, None, None, frozenset(), frozenset(), (), None)
-
-
-def _own_names(cls: type[Connector]) -> list[tuple[str, str, str]]:
-    """The names *cls* is registered under: ``(product, version, impl_id)``."""
-    from meho_backplane.connectors.registry import all_connectors_v2
-
-    return sorted(key for key, registered in all_connectors_v2().items() if registered is cls)
+    keys = [
+        key for key, registered in connectors_for_tenant(tenant_id).items() if registered is cls
+    ]
+    names = {(product, impl_id) for product, _version, impl_id in keys if impl_id}
+    if keys and cls.product and cls.impl_id:
+        names.add((cls.product, cls.impl_id))
+    return sorted(names)
 
 
 def import_name_refusal(
-    cls: type[Connector], *, product: str, version: str, impl_id: str
+    cls: type[Connector], *, product: str, impl_id: str, tenant_id: UUID | None
 ) -> str | None:
     """Why *cls* does not run an operation imported under this name, or ``None``.
 
-    When MEHO's code holds safety rules under one of the names of *cls*,
-    the import name must hold the same rules as one of them. Two names with
-    the same rules (the same floor, the same corrections, the same marks)
-    are both fine. A class with no rule under any of its names runs every
-    import.
+    The product and the connector name (``impl_id``) of the import must be
+    one of the names of *cls* in the view of *tenant_id*, the tenant of the
+    target. Any other name is refused. The version label is not compared.
     """
-    own = {name: _rules_under(*name) for name in _own_names(cls)}
-    held = {name: rules for name, rules in own.items() if rules != _NO_RULES}
-    if not held or _rules_under(product, version, impl_id) in held.values():
+    own = _own_names(cls, tenant_id)
+    if (product, impl_id) in own:
         return None
-    names = ", ".join("/".join(part for part in name if part) for name in held)
+    names = ", ".join("/".join(name) for name in own) or "none"
     return (
-        f"this operation was imported under the name {product}/{version}/{impl_id}; "
-        f"on a target of connector {cls.__name__} it runs only when it is imported under "
-        f"that connector's own name ({names}), because MEHO's safety rules for that "
-        f"connector are kept under that name. Import the description under the "
-        f"connector's own name"
+        f"this operation was imported under the name {product}/{impl_id}; connector "
+        f"{cls.__name__} runs an imported operation only under a name it registers "
+        f"({names}). Import the description under a name the connector registers"
     )
 
 
 def ingested_class_refusal(
-    cls: type[Connector], *, product: str, version: str, impl_id: str
+    cls: type[Connector], *, product: str, impl_id: str, tenant_id: UUID | None
 ) -> tuple[str, str] | None:
     """The code and the reason with which *cls* refuses an imported operation, or ``None``.
 
     The two checks of the module text, in this order: the class accepts
-    ingested operations, and the import name holds the class's safety rules.
+    ingested operations, and the product and connector name of the import
+    are one of the class's own names in the view of *tenant_id*.
     """
     if not accepts_ingested_operations(cls):
         return INGESTED_OPS_NOT_ACCEPTED, ingested_ops_refusal_message(cls)
-    reason = import_name_refusal(cls, product=product, version=version, impl_id=impl_id)
+    reason = import_name_refusal(cls, product=product, impl_id=impl_id, tenant_id=tenant_id)
     if reason is not None:
         return IMPORTED_UNDER_ANOTHER_NAME, reason
     return None

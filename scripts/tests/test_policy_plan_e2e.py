@@ -3108,6 +3108,7 @@ class CoverTest(unittest.TestCase):
             "connector_code_not_installed",
             "operation_left_out",
             "ingested_ops_not_accepted",
+            "imported_under_another_name",
             "target_required",
             "target_connector_mismatch",
             "connector_not_allowed",

@@ -64,7 +64,6 @@ if TYPE_CHECKING:
 __all__ = [
     "FLOOR_OP_CLASSES",
     "apply_safety_floor",
-    "floor_registered_for",
     "has_safety_floor",
     "register_ingest_safety_floor",
     "secret_classes_that_differ",
@@ -85,11 +84,6 @@ _SAFETY_RANK: dict[SafetyLevel, int] = {"safe": 0, "caution": 1, "dangerous": 2,
 def register_ingest_safety_floor(*, product: str, impl_id: str, floor: IngestSafetyFloor) -> None:
     """Register a connector-owned floor during the connector module import."""
     _FLOORS[(product, impl_id)] = floor
-
-
-def floor_registered_for(product: str, impl_id: str) -> IngestSafetyFloor | None:
-    """The connector-owned floor registered under *product* and *impl_id*, or ``None``."""
-    return _FLOORS.get((product, impl_id))
 
 
 def _apply_catalog_overlay(
