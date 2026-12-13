@@ -75,6 +75,7 @@ where a malicious approver swaps the params between the "request" and the
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import uuid
@@ -257,6 +258,7 @@ from meho_backplane.policy.approve_rule import (
     roles_that_may_approve,
 )
 from meho_backplane.policy.fixed_rules import AGENT_NEVER_APPROVES
+from meho_backplane.redaction.secret_text import hide_secret_text_leaves
 from meho_backplane.targets.caller_view import asker_view
 from meho_backplane.version import running_release_id
 from meho_backplane.work_ref import work_ref_filter_values
@@ -2542,8 +2544,7 @@ async def create_pending_request(
             isinstance(parent_op_id, str) and classify_op(parent_op_id) in SECRET_REQUEST_OP_CLASSES
         )
         or (params is not None and hidden_stored_param(op_id, params) is not None)
-        or holds_secret_named_value(params)
-        or (resume_parent is not None and holds_secret_named_value(resume_parent.get("params")))
+        or await params_hold_secret_named_value(params, resume_parent)
     ):
         handoff_payload = {"params": params, "resume_parent": resume_parent}
         stored_params = None
@@ -3202,6 +3203,22 @@ async def withdraw_request(
     return request
 
 
+async def params_hold_secret_named_value(params: Any, resume_parent: dict[str, Any] | None) -> bool:
+    """True when *params* or the parent's params hold a value under a secret name.
+
+    :func:`holds_secret_named_value` for both, in a worker thread, as the
+    answer path runs the text step: a large text param must not hold up
+    other requests.
+    """
+
+    def _check() -> bool:
+        return holds_secret_named_value(params) or (
+            resume_parent is not None and holds_secret_named_value(resume_parent.get("params"))
+        )
+
+    return await asyncio.to_thread(_check)
+
+
 def holds_secret_named_value(params: Any) -> bool:
     """True when *params* hold a value under a secret name, at any depth.
 
@@ -3210,12 +3227,16 @@ def holds_secret_named_value(params: Any) -> bool:
     string (also an empty one), an object or a list under such a name
     counts. A number counts only when the last word of the name names the
     secret (``password``, not ``password_max_age_days``). ``true``,
-    ``false`` and ``null`` never count.
+    ``false`` and ``null`` never count. A text param counts when the text
+    step of the default view
+    (:func:`~meho_backplane.redaction.secret_text.hide_secret_text_leaves`)
+    changes it: the step that hides a secret-named field inside a JSON,
+    YAML or XML text on the card and in an answer.
     """
     if not isinstance(params, Mapping):
         return False
     _, found = scrub_secret_named_values(params, hide_numbers=True, numbers_need_secret_word=True)
-    return bool(found)
+    return bool(found) or hide_secret_text_leaves(params) != params
 
 
 def params_with_secret_fields_hidden(

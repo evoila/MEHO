@@ -910,13 +910,17 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
     `<<: [*name]`) becomes an empty map `{}` when it names a hidden value
     or a value inside one. A map an alias names in an SNMP place is
     checked with the SNMP rule there. A text nested deeper than the
-    levels the pass reads, or too deep to parse, is hidden whole when it
+    levels the pass reads, too deep to parse, or with a character the
+    reader cannot encode (a lone surrogate), is hidden whole when it
     may hold a secret name. The dispatcher builds this view in a
     worker thread, like the redaction pass of a script, so a large text
     value does not hold up other requests. The audit copy
     then holds a fingerprint of the whole text. The
     reducer runs on this view, so the rows stored behind a result handle
-    and its sample rows are clean too.
+    and its sample rows are clean too. The approval card of a waiting call
+    runs the same text step, and a waiting call whose text param this step
+    changes keeps its params only in the encrypted one-time store
+    (`docs/codebase/approvals.md`).
 - **Plain fields** (`register_plain_fields(op_id, names)`, exported by
   `meho_backplane.operations`). Some names look like a secret but hold
   none: `password_expires_at` is a date, `secret_id_ttl` a number of

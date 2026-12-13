@@ -549,7 +549,28 @@ Two kinds of rows carry a keyed hash of a call's params:
       `password_1`), or it is a bare `community` in an SNMP place or the
       name of a name/value pair. `true`, `false` and `null` never count.
       The card of the waiting call uses the same rule, so a number that
-      keeps the params in the store is hidden on the card too.
+      keeps the params in the store is hidden on the card too. A text
+      param counts too when the text step of the answers changes it
+      (`hide_secret_text_leaves` in `redaction/secret_text.py`): a JSON,
+      YAML or XML text with a secret-named field, such as a ConfigMap
+      entry of a `k8s.apply` manifest. The text step also hides a name of
+      a Secret under a secret-named key, so four everyday shapes are kept
+      in the store too, although they hold no secret value: the `secrets`
+      list of a ServiceAccount, `imagePullSecrets`, a volume with
+      `secret: {secretName: ...}`, and a Helm values text with
+      `existingSecret`. A key that is no secret name stays on the row:
+      `envFrom.secretRef`, `valueFrom.secretKeyRef`, the `tls.secretName`
+      of an Ingress and the `secretName` of a cert-manager Certificate. A
+      text with a character the YAML reader cannot encode (a lone
+      surrogate) is hidden whole, so it is kept in the store too. The
+      card of the waiting call runs the same text step after the
+      value-shape engine (`_redact_echoed_params` in
+      `operations/_preview.py`), over the card a connector's preview
+      builder makes, and over the error text of a preview that failed, so
+      the card and the warning log show the text with the value of a
+      secret-named field hidden. The check and the card read a text in a
+      worker thread, as the answer path does, so a large text does not
+      hold up other requests.
 
     The row keeps no params (`params` is NULL), and the parent of a step
     keeps only `op_id` and `request_sent`, also when the request is
@@ -560,9 +581,9 @@ Two kinds of rows carry a keyed hash of a call's params:
     letting it wait, with the text "MEHO cannot keep this call while it
     waits: the encrypted one-time store has no valid key
     (APPROVAL_HANDOFF_ENCRYPTION_KEY)." (`HANDOFF_KEY_MISSING_REASON` in
-    `operations/dispatcher.py`). A `k8s.apply` gets its own refusal text,
-    which says what to set (`declare_hidden_stored_param(...,
-    refusal=...)`).
+    `operations/dispatcher.py`). A `k8s.apply` kept in the handoff, by any
+    of these rules, gets its own refusal text, which says what to set in
+    the Helm chart (`declare_hidden_stored_param(..., refusal=...)`).
   - For every other call they are stored in `approval_request.params`,
     in plain form only while the request waits. As soon as the run claim
     is won (`claim_resume`), or the request is rejected, withdrawn or
@@ -4267,7 +4288,9 @@ Three invariants make the hook safe to wire on the park path:
    identifier default a reviewer can't tell from a small action. The
    reason string is the exception's type + message. The message is
    redacted with the packaged default credential policy (the same one
-   the `connector_error` envelope uses) and then truncated at 500 chars,
+   the `connector_error` envelope uses), then goes through the text step
+   of the answers (a connector can echo a manifest or a config file in
+   its error), and is then truncated at 500 chars,
    because a builder fault can echo an upstream error body — for example
    a Kubernetes admission webhook denial that quotes a password (#3876).
    Redaction runs before the cut so a secret cannot survive as a

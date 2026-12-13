@@ -101,9 +101,9 @@ The manifest is kept only in the handoff when:
 
 - it holds a Secret object, at the top or at any depth, for example as a
   template: a map with the kind `Secret` and either its own `metadata` or
-  a `data`, `stringData` or `binaryData` field. A reference to a Secret
-  does not count: for example an entry of a ServiceAccount's `secrets`,
-  with an `apiVersion`, a `kind` and a `name`;
+  a `data`, `stringData` or `binaryData` field. For this rule a
+  reference to a Secret does not count: for example an entry of a
+  ServiceAccount's `secrets`, with an `apiVersion`, a `kind` and a `name`;
 - a key of a `data`, `stringData` or `binaryData` field has a secret name
   (the name rule of `scrub_secret_named_values` in `broadcast/events.py`),
   in any kind, for example a ConfigMap;
@@ -160,9 +160,16 @@ MEHO refuses such a `k8s.apply` at once with this text
 manifest only in the encrypted hand-off, because it holds a secret value
 or MEHO cannot read it, and the hand-off needs a key. Set
 APPROVAL_HANDOFF_ENCRYPTION_KEY on the MEHO server (in the Helm chart:
-approvalHandoff), then send the call again." Every other `k8s.apply`
-waits for approval with its params on the row, also without the key.
-Other operations keep their own refusal.
+approvalHandoff), then send the call again." The rule for every
+operation keeps a `k8s.apply` in the handoff too: when the text step of
+the answers changes the manifest (`docs/codebase/approvals.md`). It hides
+a name of a Secret under a secret-named key, so the `secrets` list of a
+ServiceAccount, `imagePullSecrets`, a volume with
+`secret: {secretName: ...}` and a Helm values text with `existingSecret`
+are kept in the handoff, and refused with the same text on an install
+without the key. A `k8s.apply` that no rule keeps in the handoff waits for
+approval with its params on the row, also without the key. Other
+operations keep their own refusal.
 
 The check reads each value of the manifest once, and the names of each
 `data`, `stringData`, `binaryData` and `env` value once, also when YAML aliases name
