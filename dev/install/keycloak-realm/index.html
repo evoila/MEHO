@@ -4383,8 +4383,9 @@ no refresh token. When the token runs out, the CLI says so and asks for
 a new sign-in. Reject needs no new sign-in.</p>
 <p>In the web interface a signed-in person with the right role approves
 with one click, also a <code>destructive</code> operation. The console asks for no
-new sign-in. Only for the approve of the person's own change of rights
-it shows <strong>Sign in to approve</strong> when the sign-in is older than 5 minutes
+new sign-in. Only for the approve of the person's own change of rights,
+and of an edit that turns approval off or lowers a risk level, it shows <strong>Sign in to approve</strong> when the
+sign-in is older than 5 minutes
 (see <a href="#the-web-console-session">The web console session</a>).</p>
 <p>Create a second public client with these settings:</p>
 <table>
@@ -5224,7 +5225,7 @@ without it, the command writes the all-zero UUID to the three groups.
 <h3 id="who-may-approve-their-own-changes">Who may approve their own changes<a class="headerlink" href="#who-may-approve-their-own-changes" title="Permanent link">&para;</a></h3>
 <p>A person in <strong><code>MEHO-Admins</code></strong> may approve their own changes, on
 purpose: with a click in the web interface, or on the command line.
-Approving their own change of rights needs a fresh sign-in. They may also approve other people's <code>dangerous</code> and
+Approving their own change of rights, or an edit that turns approval off or lowers a risk level, needs a fresh sign-in. They may also approve other people's <code>dangerous</code> and
 <code>destructive</code> changes. Agents and other machine logins never approve. The
 rules for every group are in
 <a href="../../guides/approvals-and-break-glass/#who-may-approve">Approvals and break-glass</a>.</p>
@@ -5787,8 +5788,8 @@ back on the same page.</p>
 <code>36000</code>). If you change them, change the realm values to match.</p>
 <p><strong>Approving in the console needs only the session.</strong> The console session
 may be hours old: a signed-in person with the right role approves with
-one click, also a <code>destructive</code> operation. One approval needs a fresh
-sign-in: approving your own change of rights needs the sign-in behind
+one click, also a <code>destructive</code> operation. Two approvals need a fresh
+sign-in: approving your own change of rights, and approving an edit that turns approval off or lowers a risk level. They need the sign-in behind
 the session to be at most 5 minutes old
 (<code>PER_ACTION_SIGN_IN_MAX_AGE_SECONDS</code>). When it is older,
 the request shows <strong>Sign in to approve</strong> in place of <strong>Approve</strong>. That
@@ -5897,8 +5898,9 @@ set them once (see <a href="#a-realm-that-already-runs">A realm that already run
 <ul>
 <li><strong>The steps that need a fresh sign-in check the sign-in time every
   time.</strong> These are: removing a block on your own login, approving your
-  own change of rights, and confirming a group of imported operations in
-  the console. On each of them MEHO checks the sign-in time in the token:
+  own change of rights, turning approval off or lowering a risk level
+  (the edit in the console, and the approve of such an edit), and
+  confirming a group of imported operations in the console. On each of them MEHO checks the sign-in time in the token:
   at most <code>PER_ACTION_SIGN_IN_MAX_AGE_SECONDS</code> old (5 minutes by
   default). When the sign-in is older, MEHO asks for a new one. That
   sign-in sends <code>prompt=login</code> and <code>max_age=0</code>, so Keycloak asks again,
@@ -6145,7 +6147,7 @@ usually appear:</p>
 <td>Check the client ID in Step 2. Or approve in the web interface.</td>
 </tr>
 <tr>
-<td>For your own change of rights, the console shows <strong>Sign in to approve</strong> right after you signed in with your password</td>
+<td>For your own change of rights, or for an edit that turns approval off or lowers a risk level, the console shows <strong>Sign in to approve</strong> right after you signed in with your password</td>
 <td>The access token of <code>meho-web</code> has no <code>auth_time</code> (the <code>basic</code> scope is missing on <code>meho-web</code>), or <code>PER_ACTION_SIGN_IN_MAX_AGE_SECONDS</code> is very short</td>
 <td>Step 4 — assign <code>basic</code> to <code>meho-web</code> as a default scope, then sign in again.</td>
 </tr>
