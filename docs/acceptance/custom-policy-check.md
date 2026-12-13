@@ -3,28 +3,93 @@ SPDX-License-Identifier: Apache-2.0
 Copyright (c) 2026 evoila Group
 -->
 
-# The custom policy check on a sandbox install
+# The policy check on a test install
 
-`scripts/acceptance/custom-policy-check.sh` runs the checks of the custom
-policy sandbox test (the switch `CUSTOM_POLICY`). For each check it prints
-`[ok]`, `[FAIL]` or `[skip]`, the caller, the path (web console, command
-line, MCP or REST) and the audit row ids. The run is quick and the same
-each time.
+`scripts/acceptance/custom-policy-check.sh` checks the policy model of
+release 0.50 on a real install. For each check it prints `[ok]`, `[FAIL]`
+or `[skip]`, the caller, the path (web console, command line, MCP or REST)
+and the audit row ids. Each check names the rule that MEHO wrote on the
+audit row.
+
+The policy model is in
+[2026-11-29-policy-model.md](../decisions/2026-11-29-policy-model.md) and
+[policy.md](../codebase/policy.md). The policy plan test
+([policy-plan-e2e.md](policy-plan-e2e.md)) runs every cell of the plan's
+tables over REST and MCP. This script adds what needs a person: the web
+console, the approvals, and the changes of the policy file.
 
 ## Which installs it runs on
 
-The script runs only on an install of a release earlier than 0.50. At its
-start it reads two fields of `/ready`: `sandbox_mode` and
-`features.policy.custom_policy`. From release 0.50, `/ready` has neither
-field. On such an install the script reads `/ready` once and finds
-`sandbox_mode: unknown`. Then it stops with exit code 2 and runs no policy
-check:
-"refused: the install is not in sandbox mode (sandbox_mode: unknown)."
+The script runs only on a test install: an install that MEHO started with
+test mode on (`YOLO_MODE`,
+[test-mode.md](../codebase/test-mode.md)). At its start it reads
+`yolo_mode` of `GET /api/v1/health` with the login of `CPC_ADMIN_TOKEN`.
+It stops with exit code 2, and runs no check, when:
+
+- the field is not `on`: "refused: test mode is not on (yolo_mode: off)";
+- its login cannot read the field (for example HTTP 403): "refused: the
+  script could not read whether test mode is on".
+
+## Before a run
+
+Set up the test install once:
+
+- Test mode is on, and its robot login exists (`YOLO_MODE_ROBOT_SUB`),
+  with the Operator role or a higher one. Keep the robot login switched
+  off in the login system. Check 17 asks you to switch it on, and to
+  switch it off again.
+- The install's policy file sets the outer limits that check 19 needs. A
+  Platform Admin imports them:
+
+  ```yaml
+  limits:
+    personal_agent: dangerous
+    service_agent: dangerous
+  ```
+
+- The tenant's policy file has no `agents` rule and no `approvals` entry.
+- The service login of `CPC_SERVICE_TOKEN` has the Operator role, and a
+  read scope with every target of the run.
+- The service login has a standing grant for `CPC_OP_GRANTED` and one for
+  `CPC_OP_GRANTED_CREDENTIAL`. It has no other standing grant for an
+  operation of the run.
+- The setting `AUDIT_WRAPPER_ROWS_RETIRED` is off (the default). See
+  "The setting `AUDIT_WRAPPER_ROWS_RETIRED`" below.
+- The `meho` command line is signed in (`meho login`) to the same install,
+  as the Operator of `CPC_PERSON_TOKEN`.
+
+The operations of a run. Each setting is `<connector_id> <op_id> [<target>]`:
+
+| Setting | The operation |
+|---|---|
+| `CPC_OP_SAFE` | A `safe` read. It runs. |
+| `CPC_OP_CAUTION` | A `caution` operation that is harmless when it runs. |
+| `CPC_OP_DANGEROUS` | A `dangerous` operation that is harmless when it runs. |
+| `CPC_OP_DESTRUCTIVE` | A `destructive` operation with a preview, on a disposable system. |
+| `CPC_OP_WRITE` | An operation whose level in the code is `caution`, with no override (checks 8 and 9). |
+| `CPC_OP_GRANTED` | A `dangerous` operation that the service login has a standing grant for (check 13). |
+| `CPC_OP_GRANTED_CREDENTIAL` | An operation that reads a credential, that the service login has a standing grant for (check 13). |
+| `CPC_OP_IMPORTED` | An imported operation that nobody confirmed (check 15). |
+| `CPC_OP_MULTI_STEP` | A multi-step operation whose highest step is `dangerous`, harmless when it runs (check 16). |
+
+`CPC_SENSOR_ID` names a sensor whose check the runner runs (check 11).
+
+Take `CPC_OP_CAUTION` and `CPC_OP_DANGEROUS` from operations that declare
+every fact. For an operation that leaves out a fact, no agent rule counts
+([policy.md](../codebase/policy.md), "An open row"), so check 19 would
+fail.
+
+The logins of a run:
+
+| Login | Used as |
+|---|---|
+| A tenant Admin (`CPC_ADMIN_TOKEN`, and the web console) | Reads audit rows, requests, overrides and the policy file. A personal agent with the Admin role. Approves in the web console. |
+| An Operator (`CPC_PERSON_TOKEN`, the `meho` command line, and the web console) | A personal agent with the Operator role, and a person in the web console. |
+| A service login (`CPC_SERVICE_TOKEN`) | A service agent. |
+| The robot login of test mode (web console only) | Approves one request in check 17. |
 
 ## Rules
 
-- It runs only on an install in sandbox mode
-  ([sandbox-mode.md](../decisions/sandbox-mode.md)).
 - Every step goes to the one install it checked at its start: REST and MCP
   calls go to `--backplane` (or `MEHO_BACKPLANE`), and every `meho` call
   gets `--backplane` with the same address.
@@ -36,26 +101,19 @@ check:
   call's parameters reach `curl`, `jq` and `meho` in a private file or on
   their input, never on a command line.
 - It never approves or decides a request. Its one approve call is the
-  agent's attempt in check 6, which MEHO must refuse. Every approval is a
-  person's click in the web console.
+  service login's attempt in check 6, which MEHO must refuse. Every
+  approval is a person's click in the web console.
 - MEHO gives back a request that already waits
   (`extras.approval_request_reused: true`) only for a call with the same
   work reference while `APPROVAL_SAME_CALL_REUSE` is on, and for a retry
   with the same `idempotency_key`. The script sends no idempotency_key, on
-  REST, MCP or the meho command line. Each request of a
-  run is sent with a work reference of its own, so MEHO never gives the
-  first request of check 10 back for its second call. A request given back
-  that is on this run's list is this run's: the check goes on as usual. Any
-  other request given back waited before the run. Then the check fails,
-  nobody is asked to approve it, and the script never withdraws it.
-- Check 10 makes its second call only when it read the state of its first
-  request (HTTP 200) and that state is not `pending`. While the first
-  request still waits, both parts of the second call print `[skip]`. When
-  the state cannot be read, both print `[skip] ... not run: the state of
-  the first request ... could not be read`. In both cases no second call
-  is sent.
+  REST, MCP or the meho command line. Each request of a run is sent with a
+  work reference of its own. A request given back that is on this run's
+  list is this run's: the check goes on as usual. Any other request given
+  back waited before the run. Then the check fails, nobody is asked to
+  approve it, and the script never withdraws it.
 
-## When it stops before any call
+## When it stops before any check
 
 It stops with exit code 2, and sends no call, when:
 
@@ -64,191 +122,177 @@ It stops with exit code 2, and sends no call, when:
 - the install that the `meho` command line stored at its last `meho login`
   is not the install of `--backplane`.
 
-Then it reads `/ready` and `/version` and prints the install's address and
-version. It stops with exit code 2 when:
+Then it reads the install. It stops with exit code 2 when:
 
-- `/ready` does not answer HTTP 200 with `"status": "ready"` and
-  `"sandbox_mode": "on"`. A 503 answer (`not_ready` or `draining`) stops it
-  too, also with `sandbox_mode: on`;
-- the switch `CUSTOM_POLICY` (`features.policy.custom_policy` of `/ready`)
-  is not on, or cannot be read. `--record-baseline` needs it off. When the
-  install sets `METRICS_AUTH_TOKEN`, `/ready` shows the switch only with
-  that token: set `CPC_METRICS_TOKEN`.
+- `/ready` does not answer HTTP 200 with `"status": "ready"`. A 503 answer
+  (`not_ready` or `draining`) stops it too;
+- test mode is not on, or cannot be read (see above);
+- MEHO wrote no audit row for the script's own GET requests (see the next
+  part).
+
+It prints the install's address and version (`GET /version`).
+
+## The setting `AUDIT_WRAPPER_ROWS_RETIRED`
+
+The script needs this setting off. Some checks prove a refusal by the audit
+row of the refused request: the refused edit of check 8 (HTTP 400) and the
+refused standing grant of check 13 (HTTP 422). With the setting on, MEHO
+writes no audit row for such a request, so the check fails although the
+refusal is right.
+
+No answer of MEHO shows this setting itself. So the script looks at its
+own requests. At the start it sends one GET for each token and reads the
+audit rows of these GETs. With the setting on, MEHO writes no row for a
+GET. When the audit rows can be read and none of these GETs has a row, the
+script stops with exit code 2:
+"refused: MEHO wrote no audit row for the script's own GET requests. MEHO
+writes none while the setting AUDIT_WRAPPER_ROWS_RETIRED is on."
+
+The fail line of check 8 and of check 13 also names the setting when the
+audit row of the refused request is missing.
 
 ## What one run does to the install
 
-- Check 4 runs an operation at once (the personal agent rule), and the
-  approvals of checks 2, 5 and 10 run their operations.
-- Check 6 sends a destructive call (`CPC_OP_DESTRUCTIVE`), a root command
-  (`CPC_OP_ROOT_SHELL`) and a delete: the service login with the delete
-  grant deletes the target of `CPC_OP_DELETE`. A person step first asks to
-  make sure these targets are disposable systems. With no terminal, or a
-  "no", none of these calls is sent.
+- These operations run: `CPC_OP_SAFE` (three times), `CPC_OP_CAUTION`
+  (three times), `CPC_OP_DANGEROUS` (four times), `CPC_OP_GRANTED`,
+  `CPC_OP_GRANTED_CREDENTIAL` and `CPC_OP_MULTI_STEP` (once each), and
+  `CPC_OP_DESTRUCTIVE` (once, after an Admin's approval in check 14).
+  Choose operations that are harmless when they run, and a disposable
+  system as the target of `CPC_OP_DESTRUCTIVE`.
+- The first person step asks you to make sure that the target of
+  `CPC_OP_DESTRUCTIVE` is a disposable system. With no terminal, or a
+  "no", the script sends no call of that operation.
+- Check 9 raises `CPC_OP_WRITE` to `dangerous`. Checks 18 and 19 change
+  the tenant's policy file. The take-back at the end asks you to set both
+  back.
 - Check 11 starts a run of the sensor `CPC_SENSOR_ID`.
+- Check 13 asks MEHO for a standing grant that MEHO must refuse (HTTP 422
+  with MEHO's own refusal text; a 422 for a wrong request shape does not
+  count). When MEHO
+  makes the grant, the script revokes it at once
+  (`DELETE /api/v1/service-principals/grants/{id}`), and sends the
+  destructive call of check 13 only when the grant is gone.
 - At the start it reads the login of each token (one GET with its own
-  request id, then the audit row of that GET) and the overrides
-  (`GET /api/v1/connectors/operation-overrides`).
+  request id, then the audit row of that GET), the overrides
+  (`GET /api/v1/connectors/operation-overrides`) and the tenant's policy
+  file (`GET /api/v1/policy/export?scope=tenant`).
 - Each run makes a new work reference (`custom-policy-check-<random>`),
   and prints it at the start. Each call sends a work reference of its own:
   the run's reference and the step, for example
-  `custom-policy-check-<random>-c6-delete-person` (the `Meho-Work-Ref`
+  `custom-policy-check-<random>-c12-service-dangerous` (the `Meho-Work-Ref`
   header on REST and MCP, and `--work-ref` for `meho`). Each request of a
   run has its own work reference. An approve of all the requests of one
-  work reference, in the web console or on the command line, covers one
-  request of the run at most. A read the script repeats (for example the
-  audit read of check 11) may send the same reference again; it makes no
-  request.
+  work reference covers one request of the run at most. A read the script
+  repeats may send the same reference again; it makes no request.
 - Many calls wait for approval. The script keeps a list of each request it
-  made and the login that made it. At the end, and when it stops early (an
-  error, Ctrl-C or a stop signal), it withdraws each request that still
-  waits, with that login (`POST /api/v1/approvals/{id}/withdraw`). Then it
-  reads the waiting requests (`GET /api/v1/approvals`) and withdraws each
-  one whose work reference starts with this run's reference, so a request
-  of a call that a stop cut off is taken back too. A waiting request of one
-  of its logins without this run's reference is never withdrawn: it was
-  made in another session, and the script prints one `[note]` line for it.
-- It reads the queue also when it could not read the login of a token at
-  the start. Each waiting request whose work reference starts with this
-  run's reference and whose sender is none of the logins it knows prints
+  made and the login that made it. A request that the Operator made in the
+  web console for a check (checks 12 and 15) goes on the list too: the
+  script finds it among the waiting requests by the Operator's login, the
+  operation and the time of the step. At the end, and when it stops early
+  (an error, Ctrl-C or a stop signal), it withdraws each request of the
+  list that still waits, with the login that made it
+  (`POST /api/v1/approvals/{id}/withdraw`). Then it reads the waiting
+  requests (`GET /api/v1/approvals`) and withdraws each one whose work
+  reference starts with this run's reference, so a request of a call that
+  a stop cut off is taken back too. Any other waiting request of one of
+  its logins is never withdrawn: it was made in another session, and the
+  script prints one `[note]` line for it.
+- Each waiting request whose work reference starts with this run's
+  reference and whose sender is none of the logins it knows prints
   `[left] request <id> (work reference of this run): not withdrawn, its sender is not known`.
-- A request leaves the list only when it is handled. A request found in
-  the queue goes on the list before the script reads its state or
-  withdraws it. A stop signal during the clean-up prints one
+- A stop signal during the clean-up prints one
   `[left] request <id> (sent with <login>): not withdrawn, the run was stopped`
-  line for each request of the list that was not handled yet, also for one
-  found only in the queue.
+  line for each request of the list that was not handled yet.
 - The script reads the waiting requests only from an answer HTTP 200 whose
   body is a list. Any other answer prints
   `[left] the waiting requests of this run: could not read the queue (...)`,
   and the run ends with exit code 3, or 1 when a check also failed.
 - A request stays on the list until its state is read. When the state
   cannot be read, or the withdraw does not answer 200, the script prints
-  `[left] request <id> (sent with <login>): ...`, and the run ends with
-  exit code 3, or 1 when a check also failed.
-- The take-back asks only for what the person steps of this run added,
-  each by name: the lowering of check 1, the agent rule of check 4, the
-  custom role of check 5, the lowering of check 6, and an override of
-  `CPC_OP_WRITE` left by check 8 or 9. A step that did not run is not
-  named; with no person step done there is no question. An override that
-  was there before the run is set back to how it was, not removed: the
-  question names its risk level, category, labels and "always wait" mark.
-  Category, labels and the "always wait" mark are the values that apply to
-  the operation, which may come from the policy file. The question never
-  asks to set an approval back.
-  Then the script reads back each one against the state at the start:
-  - each override of the operation, by scope (install or tenant), with the
-    settings the override list shows: risk level, category, labels and the
-    "always wait" mark. Labels are compared as key and value pairs, so
-    `{"a": "b c=d"}` and `{"a": "b", "c": "d"}` are two different label
-    sets. Each difference prints a `[left]` line that names the scope and
-    the setting;
-  - the approval setting of an override that was there before the run: the
-    override list shows only the approval that applies, not what the
-    override row stores (set to yes, set to no, or not set). So the script
-    prints `[left] <name>: approval setting not confirmed`;
-  - the agent rule and the custom role: MEHO has no route yet that reads a
-    personal agent rule or a custom role from where it keeps them. So the
-    script prints `[left] <name>: removal not confirmed`. A tenant policy
-    file that is the same before and after the run is no proof, and nor is
-    an explain answer.
-- When the overrides cannot be read at the start, the person steps that
-  edit an override (checks 1, 6, 8 and 9) print `not run: the overrides
-  could not be read at the start`, and nobody is asked to edit or remove
-  an override.
-- Check 9 removes an override. When `CPC_OP_WRITE` has an override from
-  before the run, check 9 prints `[skip] check 9 (an Admin, a person, web
-  console): not run: an override from before the run`, and nobody is asked
-  to remove it.
-- Last, a person turns the switch off. The install ends with the switch off.
+  `[left] request <id> (sent with <login>): ...`.
+- The take-back asks only for what the person steps of this run changed,
+  each by name: the raise of check 9, and the changes of the tenant's
+  policy file (checks 18 and 19). With no such step done there is no
+  question. Then the script reads back each one:
+  - the overrides of `CPC_OP_WRITE`, by scope, against the overrides at
+    the start. Each difference prints a `[left]` line;
+  - the tenant's policy file, as MEHO exports it, against the file at the
+    start. A file that is not the same prints
+    `[left] ...: the tenant's policy file is not as before the run`.
+- When the overrides cannot be read at the start, check 9 does not run.
+  When the tenant's policy file cannot be read at the start, checks 18 and
+  19 do not run. Each prints a `[skip]` line with that reason, and nobody
+  is asked to change anything.
+- Check 9 does not run when `CPC_OP_WRITE` has an override from before the
+  run: it prints `[skip] ... not run: an override from before the run`.
+- A robot login that was switched on and not switched off again prints
+  `[left] the robot login of test mode: still switched on; switch it off`.
 
 ## Person steps and `[skip]` lines
 
-A step that needs a person in the web console prints what to do and asks
-"Is it done?". A step where a person approves a request, or tries to,
-names the one request id that the person decides (checks 2, 5 and 10).
-Decide only that request. With no terminal, or when the person answers no:
+A step that needs a person prints what to do and asks "Is it done?". A
+step where a person approves a request names the one request id. Decide
+only that request. With no terminal, or when the person answers no:
 
 - it prints `[skip] check N (...): needs a person`;
 - every later step that needs that person step prints
   `[skip] check N (...): not run: waits for the person step N`;
-- it never runs a step that a person step guards. The destructive call,
-  the root command and the deletes of check 6 run only after the person
-  said their targets are disposable.
+- it never runs a step that a person step guards.
 
 These lines are always `[skip]`, also in a run where every check passes:
 
-- `check 7 (the owner's own approval of the request of check 10, web
-  console and command line): not run: MEHO's explain answer says it only
-  while the switch is on`. Check 7 runs with the switch off. With the
-  switch off, MEHO's explain answer does not say whether the owner may
-  approve their own request. This is on purpose: with the switch off, the
-  explain answer stays the same as without the switch. So check 7 cannot
-  compare it. Check 10 tests it while the switch is on. With the switch
-  off, the approve step is MEHO's code without the switch, and MEHO's
-  backend tests cover it.
-- `check 8 (an Admin, a person, web console, the reason of the write rule):
-  not run: waits for #6966`. For a `caution` write, the console refuses
-  the lowering because the level is lower than the classification. The
-  write rule has no reason of its own yet. This line prints only when the
-  person step of check 8 was done.
-- `check 8 (an Admin's token, REST, a policy file preview): not run: waits
-  for #6966`, while MEHO's policy check has no mistake text of its own for
-  "a write stays at least caution". It still fails when the refusal is the
-  one for an operation that shows a secret or calls an address the caller
-  gives.
-- `check ... (..., the caller kind): not run: waits for #6962, audit row
-  <id>`, as long as the audit row holds no `caller_kind` field. The id is
-  the audit row the line read. Each line that expects a
-  caller kind (checks 1 to 6, 10 and 11) still checks the rest: the
-  answer, the rule, the audit row and the fresh result. Such a line never
-  prints `[ok]`: it prints `[FAIL]` when another part failed, and else
-  only this `[skip]` line. The summary line counts these lines as "caller
-  kind not proven: N". A `caller_kind` of null, a wrong caller kind and a
-  row that is not found still fail.
-- Check 11 always prints `[skip]` for the event intake, the findings
-  investigator and the runner executor, because the script cannot start
-  their work on a sandbox install.
+- `check 1 (an Admin lowers a risk level, web console): not run: not in
+  release 0.50`. In release 0.50 an edit can only raise a risk level.
+  Check 8 tests that a lower level is refused.
+- `check 5 (a custom role approves, web console): not run: not in release
+  0.50`. Release 0.50 has the four default roles only.
+- Check 11 prints `[skip]` for the event intake, the findings investigator
+  and the runner executor, because the script cannot start their work on a
+  test install.
 
-A `[skip]` line never counts as passed.
+A `[skip]` line never counts as passed. So today a run where every check
+passes ends with exit code 3.
 
 ## How to run it
 
-Set `CPC_OP_POLICY_CHANGE` to `policy-registry-1.x policy.apply`, and
-`CPC_PARAMS_POLICY_CHANGE` to the params of the policy import: `scope`
-(`tenant`), `file` (the whole policy file, as text), `file_sha256` and
-`based_on`. Take the last two from a preview of the same file
-(`POST /api/v1/policy/import?preview=true`). Record the baseline with the
-same params.
-
-1. With the switch `CUSTOM_POLICY` still off, save the answers that check 7
-   compares with:
-
-   ```bash
-   bash scripts/acceptance/custom-policy-check.sh --record-baseline baseline.tsv
-   ```
-
-   A baseline file recorded with an earlier version of the script must be
-   recorded again, because check 7 has probes that an older file does not
-   hold.
-
-   It saves the file only when every probe got HTTP 200, a valid answer,
-   and its audit row. A preview that answers `status: "error"` is no valid
-   answer. Else it fails and keeps an earlier file as it was.
-   With the switch off the policy import operation is not there, so the
-   three probes of `CPC_OP_POLICY_CHANGE` save the answer
-   `unknown_connector`; any other error fails.
-
-2. Turn the switch on and restart MEHO. Sign in with `meho login` to the
-   same install. Set `CPC_BASELINE=baseline.tsv` and the other settings,
-   then run:
+1. Set the settings (`--help` lists them), and sign in with `meho login`
+   to the same install as the Operator of `CPC_PERSON_TOKEN`.
+2. Run:
 
    ```bash
    bash scripts/acceptance/custom-policy-check.sh
    ```
 
-3. When the script prints `[person]`, do that step in the web console and
-   answer `y`. Last, the script asks you to turn the switch off again, and
-   runs check 7.
+3. When the script prints `[person]`, do that step and answer `y`.
+
+Checks 18 and 19 ask an Admin to change the tenant's policy file. Export
+the file (`meho policy export`), add the text below, import it
+(`meho policy import`), and approve the import in the web console.
+MEHO asks the Admin who approves their own import to sign in again.
+
+Check 18 adds one entry:
+
+```yaml
+approvals:
+  levels:
+    dangerous: Admin
+```
+
+Check 19 adds two rules, first with `up_to: caution`:
+
+```yaml
+agents:
+  - name: cpc-personal
+    caller: personal_agent
+    roles: [Operator, Admin]
+    up_to: caution
+  - name: cpc-service
+    caller: service_agent
+    roles: [Operator, Admin]
+    up_to: caution
+```
+
+Its second step changes `up_to` of both rules to `dangerous`.
 
 Exit codes:
 
@@ -261,112 +305,89 @@ Exit codes:
 When a check failed and something was not taken back, the run ends with
 exit code 1, and the `[left]` lines are printed.
 
-Exit code 0 needs the three open parts of check 11 (the event intake, the
-findings investigator and the runner executor, which wait for #7073 and the
-logins it names), the two parts of check 8 that need the write rule's own
-reason (#6966), and the caller kind on the audit row (#6962). Until
-those are done, a run where every check passes ends with exit code 3. So does a run
-where the person did checks 4 and 5, while MEHO has no route that reads
-the agent rule and the custom role. The `[skip]` line of check 7 for the
-owner's own approval prints in every run, so today every run where all
-checks pass ends with exit code 3.
-
 ## The checks
+
+The script runs the checks in this order. Checks 18 and 19 change the
+tenant's policy file, so they run last.
 
 | Check | What must be true |
 |---|---|
-| 1 | An Admin lowers a `dangerous` operation to `caution` with a reason and a fresh sign-in. A person in the console runs it at once. The audit row names the override made in this run. |
-| 2 | A former `caution` operation with the plain mark is now `dangerous` (read first). An Operator cannot approve another person's request for it; an Admin can. |
-| 3 | A saved "always wait" from before the switch is now `destructive`: without a preview the call is refused; with a preview it waits. |
-| 4 | A personal agent rule lets a person's AI tool run one `caution` operation at once. A service login without a grant still waits for it, by the rule `default:service.caution_write`. |
-| 5 | A custom role approves requests on one connector. A person without the role is refused at the click. |
-| 6 | A credential read, a credential write, a change of rights, a change of the policy (with the Admin's token), a `destructive` operation, a delete (also after a lowering) and a call to an address the caller gives all wait. A service login's root command on a host waits by the rule `default:service.root_shell`. A service login with a delete grant runs the delete (sandbox mode). An agent's policy import (`policy.apply`) is refused before anything waits, and so is an Operator's (it needs the tenant_admin role). An agent's approve attempt is refused. |
-| 8 | A write is never lowered below `caution`: in the console and with a token (a policy file preview). |
-| 9 | Every change of the policy in the console needs a fresh sign-in: a raise and the removal of an override too. |
-| 10 | A person approves their own personal agent's request in the console. The same approve from the command line is refused: the person runs the printed `meho approvals approve` command. |
-| 11 | Each login of MEHO's own code writes its caller kind: `system` for the check runner, `person` for the web console reader. |
-| 7 | With the switch off again, every answer, and who may approve, is the same as before the switch was turned on. |
+| 1 | Always `[skip]`: lowering a level is not in release 0.50. |
+| 5 | Always `[skip]`: custom roles are not in release 0.50. |
+| 6 | The fixed rules. A `destructive` call without a preview is refused (`preview_binding_required`). A service login's approve attempt is refused with HTTP 403 (`human_principal_required`), its audit row names the rule `floor:agent_never_approves`, and the request still waits. |
+| 8 | A level is never set below the level in the code. An Admin's REST edit of `CPC_OP_WRITE` to `safe` is refused with HTTP 400 (`risk_level_below_classification`), and the level stays at least `caution`. A policy file that sets it to `safe` is refused in the preview (`ok: false`). |
+| 9 | An Admin's own change of the policy needs a fresh sign-in. The Admin's REST raise of `CPC_OP_WRITE` waits (HTTP 202). The same Admin approves it in the web console, MEHO asks them to sign in again first, and the audit row of the approval names a rule of the source `approve:` and a sign-in at most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old. |
+| 11 | The check runner writes the caller kind `system`: the audit row of a sensor run, with the rule `model:safe_runs`. |
+| 12 | The default policy. `safe` runs for every caller (`model:safe_runs`). `caution` runs for a person in the web console (`model:person_runs_caution`) and waits for a personal agent and a service agent (`model:waits_for_person`). `dangerous` waits for every caller (`model:waits_for_person`). `destructive` waits for every caller (`model:destructive_waits`). |
+| 13 | A standing grant covers a `dangerous` call, also one that reads a credential: both run (`model:standing_grant_runs`). It never covers `destructive`: MEHO refuses to make such a grant (HTTP 422), and the call waits (`model:destructive_waits`). |
+| 14 | Who approves. An Operator approves their own `dangerous` request and an agent's (`approve:operator_up_to_dangerous`). The Operator may not approve a `destructive` request (same rule); an Admin approves it (`approve:admin_all`). |
+| 15 | An imported operation that nobody confirmed, with no preview, waits for a person, a personal agent and a service agent (`model:always_waits`). |
+| 16 | A multi-step operation has the level of its highest step: the preview's reason names the level in force `dangerous` and the step (`highest_step`), and the call waits (`model:waits_for_person`). One approval by an Operator (`approve:operator_up_to_dangerous`) covers the steps on the card: the run ends with every step done, and no step asks for an approval of its own. |
+| 17 | Test mode. The robot login approves an agent's request in the web console. The audit row of the approval names the rule `test_mode:robot_approval`, and its proof has the mark `test_mode_robot`. |
+| 18 | A stricter entry of the policy file (`approvals.levels.dangerous: Admin`): the Operator may no longer approve a `dangerous` request (`approve:stricter_level`); an Admin may. |
+| 19 | An admin's rule in the policy file lets agents run `caution` (`model:agent_cell_runs`); `dangerous` still waits (`model:waits_for_person`). With `up_to: dangerous`, an Admin's personal agent runs `dangerous` (`model:agent_cell_runs`), and an Operator's waits at the limit of the role (`model:above_limit_waits`). Nothing lets an agent run `destructive` (`model:destructive_waits`). |
 
 What makes a check pass:
 
-- A call passes on its answer (runs, waits or refused), its audit row, and
-  the expected rule id on that row. A rule marked `(shadow)` did not
-  decide the call, and an empty rule never matches. The expected rule ids
-  sit next to each check in the script, each with its row in the rule
-  table of [policy-evaluator.md](../codebase/policy-evaluator.md).
-- Each `destructive` call and each delete first asks for a preview with
-  the same login, target and parameters, and sends its hash. When the
-  preview fails or gives no hash, the step prints `[FAIL]` and sends no
-  call. After the lowering in check 6, the risk level must be exactly one
-  level lower than before; a raise, the same level or no level fails.
-- Check 1 starts its search at the person step itself: the server's time
-  of the step start (the audit row of one GET the script sends just
-  before). It finds the override of this run by its own fields: connector,
-  operation, level `caution`, `set_at` after the step began, and
-  `set_by_sub` equal to the login of the Admin's edit row
-  (`meho_connector_edit_op`) of that operation. `rule_ref` of the override
-  list names a classification entry, so the script does not use it. The
-  edit row is the Admin's edit on the connector of `CPC_OP_LOWERED` that
-  lowered the risk level to `caution`: its new level is `caution`, and its
-  old level is higher (in the order `safe`, `caution`, `dangerous`,
-  `destructive`). An edit that leaves the level at `caution`, a raise to
-  `caution`, an edit of an operation with the same id on another
-  connector, an edit of another setting, or the removal of an override is
-  not that row. It takes only the run row of
-  the Operator of `CPC_PERSON_TOKEN`, with the connector and target of
-  `CPC_OP_LOWERED`, after that edit row. The run's
-  audit row must carry a rule of the source `override`.
-- A click in the web console passes on the request's status and the audit
-  row of the click (`POST /ui/approvals/{id}/approve`). Every click row
-  must have HTTP 200: a 401, a sign-in redirect or an error is a failure
-  for another reason. An approval needs the click row of the person who
-  approved it (`reviewed_by`).
-- A refused click (checks 2 and 5): the person who may not approve the
-  request first opens it on the Approvals page. When the Approve button is
-  off, a correct install writes no click row: the person says whether the
-  button was off and which reason the page named, and the request must
-  still wait. When the button is active, the person clicks it: the check
-  needs the row of a click by another person than the sender, and the
-  person confirms that MEHO showed the refusal of the rule (the audit row
-  does not hold its text). MEHO answers a refused click and a click with a
-  too-old approval sign-in both with HTTP 200 and a banner, so each
-  question names the "Sign in again" banner as a "no".
-- Check 10 on the command line passes on the Operator's audit row of
-  `POST /api/v1/approvals/{id}/decide` (the route `meho approvals approve`
-  calls) with HTTP 403, a request that still waits, and the person's
-  confirmation that `meho` printed "you may approve it yourself with a
-  click in the web interface".
-- The agent's approve attempt in check 6 goes only to a request the script
-  made for `CPC_OP_HARMLESS`. It passes only on HTTP 403 with a `detail`
-  that starts with `human_principal_required`, the audit row of the
-  attempt, and a request that still waits. Any other answer fails, also a
-  401.
-- An agent's policy import (`policy.apply`, check 6) passes only when MEHO
-  refuses it with "Only a person can ask for a policy import". An
-  Operator's token is refused too, with "needs the tenant_admin role". The
-  same call with the Admin's token (`CPC_ADMIN_TOKEN`) must wait. Check 7
-  probes the policy import with the agent login, the Operator's token and
-  the Admin's token.
-- Check 8 with a token passes only on HTTP 200 with `ok: false` and the
-  mistake of the write rule itself. Checks 8 and 9 in the console count
-  only the audit rows of the Admin of `CPC_ADMIN_TOKEN` for the edit of
-  `CPC_OP_WRITE`. Check 8 needs the refused console edit of
-  `CPC_OP_WRITE` (`/ui/connectors/registry/<connector>/review/operation`)
-  with HTTP 400. The op id travels in the form of the edit, so the script
-  finds the row by the fields `review_connector_id` and `review_op_id` of
-  the audit row; a refused edit of another operation does not count.
-  Check 8 also needs
-  the answer of the "Edit rejected" panel, no edit row of the operation, a
-  risk level read back of at least `caution`, and the person's word that
-  the "Edit rejected" panel said the risk level is lower than the
-  classification (MEHO's reason `risk_level_below_classification`). Every
-  other "Edit rejected" text is a no, for example an empty edit, a value
-  that is not valid or a missing reason. "Not found", a sign-in page and
-  an error are a no too. A 404, or a 403 or 401 for a login, does not
-  count, and nor does a saved edit.
-  Check 9 needs an edit row (`meho_connector_edit_op`) of the connector and
-  operation that sets the level `dangerous`, followed by the row that
-  removes that override.
+- A call passes on its answer (runs, waits or refused), its audit row, the
+  expected rule id on that row, and the caller kind on that row (`person`,
+  `personal_agent`, `service_agent` or `system`). A rule marked `(shadow)`
+  did not decide the call, and an empty rule never matches. The expected
+  rule ids sit next to each check in the script. The code of the policy
+  model and the rule tables of [policy.md](../codebase/policy.md),
+  [policy-evaluator.md](../codebase/policy-evaluator.md) and
+  [test-mode.md](../codebase/test-mode.md) name each one; the script's
+  test checks both.
+- A call that a person makes in the web console (checks 12 and 15) passes
+  on its audit row: the newest row of that operation by the Operator of
+  `CPC_PERSON_TOKEN` with the caller kind `person`, since the step
+  started. A row of a call with the Operator's token has the caller kind
+  `personal_agent`, so it does not count.
+- Each `destructive` call first asks for a preview with the same login,
+  target and parameters, and sends its hash. When the preview fails or
+  gives no hash, the step prints `[FAIL]` and sends no call.
+- An approval passes on the state of the request (`approved`) and the
+  audit row of the decision (`approval.decision` with the request id): who
+  approved, and the approve rule. For "their own request" the approver
+  must be the sender; for the other approvals another person.
+- A refused approval (checks 14 and 18) has three parts. The request says
+  to the Operator's token that the Operator may not approve it
+  (`may_approve: false`), and to the Admin's token that the Admin may. A
+  read that fails is never read as "no". Then the Operator opens the
+  request on the Approvals page. When the Approve button is off, a correct
+  install writes no click row: the person says whether the button was off
+  and whether the page named the rule, and the request must still wait.
+  When the button is active, the person clicks it: the audit row of the
+  click (`POST /ui/approvals/{id}/approve`) must name the rule of the
+  refusal, and the request must still wait.
+- Check 9 reads the time of the sign-in from the audit row of the approval
+  (`approval_auth.auth_time`) and compares it with the time of the
+  decision. The limit is 300 seconds; set `CPC_FRESH_SIGN_IN_SECONDS` when
+  the install has another `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`. The person
+  also says whether MEHO asked them to sign in again. So use a web console
+  sign-in that is older than the limit when the step starts.
+- Check 13 needs a credential read that a standing grant can cover: an
+  operation with every fact declared, without a mark that makes every call
+  wait. For an operation with such a mark MEHO answers
+  `model:always_waits`, and the check fails.
+- Check 15 needs an imported operation that is stored below `destructive`,
+  has no preview, and has facts that nobody confirmed, on a target without
+  the mark "high risk". No answer of MEHO shows whether the facts of an
+  imported operation are confirmed, so the script cannot check this
+  itself.
+- Check 16 reads the level in force and the highest step from the
+  `policy_reason` of the preview, and the level and the steps of the card
+  from the request (`proposed_effect.safety_level` and
+  `proposed_effect.card_steps`). After the approval it reads the request
+  until its `result_state` is `executed`, and reads the waiting requests:
+  a new request of the service login since the approval is a step that
+  asked for an approval of its own. The script puts it on its list and
+  withdraws it at the end.
+- Check 17 passes only on the rule and the mark that MEHO writes for the
+  robot login while test mode is on. With test mode off, the robot login
+  approves as every other login does: on its normal session, with no test
+  mode rule and no mark. Such an audit row fails the check. The script
+  itself does not run with test mode off.
 - Check 11 reads the sensor from the list `GET /api/v1/sensors` (MEHO has
   no GET of one sensor), page by page with `offset`, and fails at once
   when it is not there. It passes only on the audit row of a run after its
@@ -379,30 +400,14 @@ What makes a check pass:
   For such an install, set `CPC_NO_RESULT_HISTORY=1`. Only then does an
   empty list lead the script to read the sensor list again, and the
   sensor's `last_evaluated_at` counts when it is at or after
-  `next_fire_at`. Without the setting, an empty list is no fresh result,
-  and the check runner line fails. Any other value than `1` stops the
-  script with exit code 2 before any call. A fresh result row counts in
-  both cases. The audit row of the run is still needed.
-
-Check 7 runs last, because it turns the switch off. The script reads the
-switch again first and fails when it is still on or cannot be read. Then
-it asks `POST /api/v1/policy/explain` once for each probe, so it runs
-nothing. Each probe asks as the caller of the check it repeats, by the
-same way in (web console or token), and every operation of checks 1 to 6,
-8 and 10 has a probe. A probe keeps the answer, who may approve (the
-`approvers` of the answer), and, for an operation with `CPC_PARAMS_*`, the
-`policy_verdict` of a REST preview with those parameters, because explain
-takes no parameters. A preview that answers `status: "error"` (for example
-`invalid_params`) is no valid answer. It passes only with HTTP 200, a valid
-answer, its audit rows, and the same three values as the baseline. It
-does not compare whether the owner may approve their own request: that
-line is always `[skip]`, because MEHO's explain answer says it only while
-the switch is on. Check 10 tests it while the switch is on.
+  `next_fire_at`. Any other value than `1` stops the script with exit code
+  2 before any call.
 
 ## The start of a run
 
-The script reads the install as it is; it does not upgrade it. Which start
-was checked by a run is in the pull request of the script.
+The script reads the install as it is; it does not upgrade it. Which
+install was checked by a run is in the pull request of the script, or on
+the issue that asked for the run.
 
 ## The tests of the script
 
@@ -410,18 +415,18 @@ was checked by a run is in the pull request of the script.
   `--dry-run <folder>`: every answer comes from a recorded file
   (`<step>.json`, `{"code": ..., "body": ...}`). It checks the pass, fail
   and skip lines and their audit row ids, the order of the checks, the
-  stop rules, the switch, and one broken answer for each check.
+  stop rules, and broken answers for each check. Its `RuleIdTest` reads
+  each rule id that the script expects, and fails when the code or the
+  docs do not name it.
 - `scripts/tests/test_custom_policy_check_live.py` runs the script without
   `--dry-run`, with a stand-in `curl` and `meho` on `PATH` that write down
   their own command lines. It checks that every call goes to the checked
   install, that no token or parameter value is on a command line, the
-  preview hash of each delete, the clean-up, a call without a target, a run
-  with no terminal (no destructive call, root command or delete is sent,
-  and no take-back question), a stopped run (a request found in the queue
-  is withdrawn), a request from before the run that is never withdrawn,
-  a work reference of its own on every call, a request of the same
-  Operator from another session that still waits after the run, and a stop
-  during the clean-up.
+  preview hash of each destructive call, the clean-up, a call without a
+  target, a run with no terminal (no destructive call is sent, and no
+  take-back question), a stopped run (a request found in the queue is
+  withdrawn), a work reference of its own on every call, and a stop during
+  the clean-up.
 
 Run both with `jq` on the `PATH`:
 
