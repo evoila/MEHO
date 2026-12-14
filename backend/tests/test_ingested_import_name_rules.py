@@ -204,14 +204,14 @@ async def test_the_connectors_own_name_waits_for_approval() -> None:
 
 @pytest.mark.asyncio
 async def test_another_version_label_of_the_own_name_passes_the_name_check() -> None:
-    """The name check passes for every version label of the own name.
+    """The name check passes for a version label in the own name's line.
 
     The Robot floor does not read the version, so the call waits for approval.
     """
-    other_version = (ROBOT_PRODUCT, "2099.01", ROBOT_IMPL_ID)
+    other_version = (ROBOT_PRODUCT, "2026.04.1", ROBOT_IMPL_ID)
     target = await _setup(other_version)
 
-    status, _code, sent = await _call(target, f"{ROBOT_IMPL_ID}-2099.01")
+    status, _code, sent = await _call(target, f"{ROBOT_IMPL_ID}-2026.04.1")
 
     assert (status, sent) == ("awaiting_approval", 0)
     assert await _approval_count() == 1
