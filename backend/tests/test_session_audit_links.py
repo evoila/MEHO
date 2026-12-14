@@ -541,6 +541,7 @@ async def test_with_the_switch_off_nothing_links_and_answers_are_unchanged(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("AUDIT_SESSION_LINKS", "false")
+    monkeypatch.setenv("AUDIT_SECRET_READ_AS", "false")
     get_settings.cache_clear()
     mcp_session = uuid.uuid4()
     row_id = await _audit_row(agent_session_id=mcp_session, work_ref="CHG-7")

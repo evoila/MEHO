@@ -239,6 +239,8 @@ def test_a_failed_cluster_login_is_recorded(
 def test_with_the_switch_off_the_rows_are_as_before(
     monkeypatch: pytest.MonkeyPatch, retired: bool, surface: str
 ) -> None:
+    monkeypatch.setenv("K8S_APPLY_PREVIEW_DRY_RUN", "false")
+    get_settings.cache_clear()
     cluster = _StandInCluster()
     _setup(monkeypatch, cluster)
     caller = _login(f"audit-off-{surface}")

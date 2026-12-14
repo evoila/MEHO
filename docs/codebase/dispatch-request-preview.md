@@ -268,7 +268,7 @@ blast-radius builder declines rather than dialling out. A declined plan is
 not silent (#4028): the envelope carries `plan_shown=false` and a plain
 `plan_note` that says the plan is built at send time and shown on the
 approval request. Only `k8s.apply` reads its target in a preview, with
-`K8S_APPLY_PREVIEW_DRY_RUN` on (`register_preview_target_read` in
+`K8S_APPLY_PREVIEW_DRY_RUN` on (the default; `register_preview_target_read` in
 `_preview.py`; see [connectors-kubernetes.md](connectors-kubernetes.md)).
 Its builder sends a dry run: every request that can change something
 carries `dryRun=All`, and the only other requests are `GET` reads of the

@@ -922,12 +922,14 @@ data:
   # Switches for what the agent sees, off by default until model tests
   # show they help: team knowledge before an operation and in the start
   # text, the similar-entry check on a new knowledge entry, and short
-  # texts for the biggest tools on the MCP tool list.
+  # texts for the biggest tools on the MCP tool list. The three knowledge
+  # search switches (KB_SEARCH_WORD_HINT, KB_WIKI_FILTERED_SEARCH,
+  # KB_WIKI_INTERLEAVE) are on by default.
   TEAM_KNOWLEDGE_RECALL: "false"
   KB_SIMILAR_CHECK: "false"
-  KB_SEARCH_WORD_HINT: "false"
-  KB_WIKI_FILTERED_SEARCH: "false"
-  KB_WIKI_INTERLEAVE: "false"
+  KB_SEARCH_WORD_HINT: "true"
+  KB_WIKI_FILTERED_SEARCH: "true"
+  KB_WIKI_INTERLEAVE: "true"
   FILE_REF_PARAMS: "false"
   MCP_SHORT_TOOL_TEXTS: "false"
   # Tool profiles with a connector list. Off by default.

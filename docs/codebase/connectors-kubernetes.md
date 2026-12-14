@@ -995,7 +995,7 @@ fit whole keeps only its identity; when not even that fits, one closing
 entry counts the documents left out.
 
 **`k8s.apply` dry run in the agent's own preview.** With the switch
-`K8S_APPLY_PREVIEW_DRY_RUN` on (off by default), `preview_operation` for
+`K8S_APPLY_PREVIEW_DRY_RUN` on (on by default), `preview_operation` for
 `k8s.apply` asks the cluster too. With the switch off, the preview never
 contacts the cluster. `ops_write_preview.py` registers the op with
 `register_preview_target_read`, so `operations/_composite_preview.py`
@@ -1058,7 +1058,7 @@ it before the apply runs.
 
 **The `k8s.apply` agent texts and the switch `K8S_APPLY_ONE_APPROVAL_HINT`.**
 A call of `k8s.apply` with `dry_run="server"` waits for approval, like the
-real call. With the switch on (`Settings.k8s_apply_one_approval_hint`, off
+real call. With the switch on (`Settings.k8s_apply_one_approval_hint`, on
 by default), `register_operations()` stores the op with the texts of
 `with_apply_hint()` in `_apply_hint.py`:
 
@@ -1068,12 +1068,13 @@ by default), `register_operations()` stores the op with the texts of
 - A `when_to_use` text, a `dry_run` hint and an `output_shape` text. The
   agent reads them in the `guidance` block of an exact-op
   `search_operations` call. That block is there only while
-  `OPERATION_CONTRACT_GUIDANCE` is on too (off by default).
+  `OPERATION_CONTRACT_GUIDANCE` is on too (off by default). So on a default
+  install only the summary line reaches the agent.
 
 It tells the agent:
 
-- `preview_operation` needs no approval. What the text says about the
-  preview follows the switch `K8S_APPLY_PREVIEW_DRY_RUN` (off by default):
+- `preview_operation` asks nobody for approval. What the text says about the
+  preview follows the switch `K8S_APPLY_PREVIEW_DRY_RUN` (on by default):
   - Off: the preview does not contact the cluster. It shows the manifest
     text that was sent, after the check of the parameter shape
     (`plan_shown` is false). It does not show what the apply will change on
@@ -1087,10 +1088,6 @@ It tells the agent:
   call applies them in that order.
 - The approval request shows the result of a server dry run. A call with
   `dry_run='server'` waits for approval like the real call.
-
-A measurement of these texts turns on three switches:
-`K8S_APPLY_ONE_APPROVAL_HINT`, `OPERATION_CONTRACT_GUIDANCE` and
-`K8S_APPLY_PREVIEW_DRY_RUN`.
 
 This operation is at risk level `dangerous`. It waits for a person on every
 call, also when a platform admin has turned approval off for it.

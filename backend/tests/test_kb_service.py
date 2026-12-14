@@ -55,6 +55,7 @@ from meho_backplane.retrieval.indexer import index_document
 from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import get_settings
 from tests._kb_embedding_stub import fake_embedding_service
+from tests._switches_off import kb_plain_sentences_off  # noqa: F401 — pytest-discovered fixture
 
 
 @pytest.fixture(autouse=True)
@@ -1170,6 +1171,7 @@ async def test_delete_entry_returns_false_for_unknown_slug(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_search_entries_pins_kb_source_and_adapts_hits(
     stub_embedding: AsyncMock,
 ) -> None:
@@ -1218,6 +1220,7 @@ async def test_search_entries_pins_kb_source_and_adapts_hits(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_search_entries_kind_filter_passthrough(
     stub_embedding: AsyncMock,
 ) -> None:
@@ -1239,6 +1242,7 @@ async def test_search_entries_kind_filter_passthrough(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_search_entries_short_body_snippet_is_full_body(
     stub_embedding: AsyncMock,
 ) -> None:

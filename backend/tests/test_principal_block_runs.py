@@ -191,14 +191,29 @@ def _invoker(model: FunctionModel) -> AgentInvoker:
 
 
 def _spy_handler(monkeypatch: pytest.MonkeyPatch, name: str) -> list[dict[str, Any]]:
+    """Record the calls of the tool *name* in place of its handler, for every run.
+
+    The spy goes on the tool the run gets from ``toolset._active_catalog``.
+    With a knowledge search switch on, a run builds its own
+    ``search_knowledge`` with the texts of the switches, so the tool of the
+    fixed catalog is not the one the run calls.
+    """
     calls: list[dict[str, Any]] = []
 
     async def _handler(_operator: Operator, arguments: dict[str, Any]) -> dict[str, Any]:
         calls.append(arguments)
         return {"status": "ok"}
 
-    spec = next(s for s in toolset._META_TOOL_CATALOG if s.name == name)
-    monkeypatch.setattr(spec, "handler", _handler)
+    active_catalog = toolset._active_catalog
+
+    def _with_spy() -> tuple[toolset.MetaToolSpec, ...]:
+        specs = active_catalog()
+        for spec in specs:
+            if spec.name == name:
+                monkeypatch.setattr(spec, "handler", _handler)
+        return specs
+
+    monkeypatch.setattr(toolset, "_active_catalog", _with_spy)
     return calls
 
 

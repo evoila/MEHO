@@ -2621,7 +2621,7 @@ spec:
         # means any change to what the pod consumes — config.*, memory.*,
         # topology.*, or the derived MCP/backplane values — forces a rollout,
         # while an unchanged render leaves the checksum stable (no churn).
-        checksum/config: 7bc2a12444d9da542831da6fc16a55c5b41ff5da889ec4cbcc2f1b5a636a713b
+        checksum/config: 026a504b76e17f3c0284dda0a9f1c7595f13a7a349397ac0ff412652871b066e
         # Roll the pod when the chart-made metrics token changes, so the
         # token the pod checks is the one the Secret holds. On a cluster
         # `lookup` keeps the value and the checksum stays stable.
@@ -3890,12 +3890,14 @@ data:
   # Switches for what the agent sees, off by default until model tests
   # show they help: team knowledge before an operation and in the start
   # text, the similar-entry check on a new knowledge entry, and short
-  # texts for the biggest tools on the MCP tool list.
+  # texts for the biggest tools on the MCP tool list. The three knowledge
+  # search switches (KB_SEARCH_WORD_HINT, KB_WIKI_FILTERED_SEARCH,
+  # KB_WIKI_INTERLEAVE) are on by default.
   TEAM_KNOWLEDGE_RECALL: "false"
   KB_SIMILAR_CHECK: "false"
-  KB_SEARCH_WORD_HINT: "false"
-  KB_WIKI_FILTERED_SEARCH: "false"
-  KB_WIKI_INTERLEAVE: "false"
+  KB_SEARCH_WORD_HINT: "true"
+  KB_WIKI_FILTERED_SEARCH: "true"
+  KB_WIKI_INTERLEAVE: "true"
   FILE_REF_PARAMS: "false"
   MCP_SHORT_TOOL_TEXTS: "false"
   # Tool profiles with a connector list. Off by default.

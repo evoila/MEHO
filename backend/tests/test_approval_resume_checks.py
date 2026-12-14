@@ -910,6 +910,41 @@ async def test_a_waiting_request_with_a_list_card_is_not_given_to_a_new_call(
     assert fresh.id != first.id
 
 
+async def test_the_same_call_gets_a_fresh_request_after_a_port_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a change of the target's port, the same call gets a new request that can run."""
+    monkeypatch.setenv("APPROVAL_SAME_CALL_REUSE", "true")
+    get_settings.cache_clear()
+    target_id = await _persist_target("vc-port-change")
+
+    async def _park() -> ApprovalRequest:
+        async with get_sessionmaker()() as s:
+            # Read for each call, as the dispatcher reads the target.
+            target = await s.get(TargetORM, target_id)
+            request = await create_pending_request(
+                s,
+                operator=_operator(),
+                connector_id=_CONNECTOR_ID,
+                op_id=_OP_ID,
+                target=target,
+                params=dict(_PARAMS),
+                params_hash=compute_params_hash(_PARAMS),
+            )
+            await s.commit()
+        return request
+
+    first = await _park()
+    assert (await _park()).id == first.id, "a waiting request of the same call is given back"
+
+    await _update_target(target_id, port=8443)
+    fresh = await _park()
+
+    assert fresh.id != first.id
+    assert fresh.target_hash != first.target_hash
+    assert (await _park()).id == fresh.id, "the new request is the one given back now"
+
+
 # ---------------------------------------------------------------------------
 # The preview
 # ---------------------------------------------------------------------------
