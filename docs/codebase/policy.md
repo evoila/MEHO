@@ -844,7 +844,13 @@ grant.
 only that. "Approval on" is stored as a raise to `destructive`, the way
 migration 0206 converts the edits of earlier releases. "Approval off"
 passes its checks and stores no flag; it ends the scope's raise to
-`destructive`.
+`destructive`. With your own PostgreSQL, or with a rolling update, 0.49 can
+store an edit with a flag after migration 0206. So every start makes the
+same changes as 0206 (`operations/old_policy_rows.py`): an edit with
+"approval on" becomes `destructive`, an "approval off" flag is cleared, and
+a live sandbox delete grant ends. An edit that a 0.49 pod stores after the
+first 0.50 pod has started gets its raise at the next start of a 0.50 pod.
+A failure stops the start.
 
 **No exception to "destructive always waits".** An Admin's own change of
 rights in the web console gets the answer of every other call of that
