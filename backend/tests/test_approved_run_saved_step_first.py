@@ -9,8 +9,8 @@ step's ``caution`` card. When the step's level in force rises after the
 approval (an admin marks the step's target "high risk"; the read has no
 target, so the mark does not touch it), the resume sends nothing:
 the read is not sent again, and the answer names
-``level_rose_since_approval``. With no rise the run resumes as before: the
-read is sent again, and the step runs.
+``level_rose_since_approval``. With no rise the run resumes: the read is
+sent again, and the step runs.
 
 The step may have its own target, not the parent's. When that target got
 the mark after the approval, the resume sends nothing too. When that target
@@ -36,6 +36,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select, update
 
+from meho_backplane.agent.approval_wait import resume_or_surface_awaiting_approval
 from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
@@ -61,6 +62,7 @@ from tests.test_approved_run_level_in_force import (
     _REVIEWER,
     _ROSE,
     _STEP,
+    _TARGET,
     _TENANT,
     _approve,
     _mark_high_risk,
@@ -535,9 +537,20 @@ async def _park_and_mark() -> uuid.UUID:
     return request_id
 
 
+async def _audit_ids() -> set[uuid.UUID]:
+    async with get_sessionmaker()() as session:
+        return set((await session.execute(select(AuditLog.id))).scalars())
+
+
 async def test_the_refused_step_keeps_its_own_operation_in_the_answer() -> None:
-    """The client gets the step's operation; the run's own row records the refusal."""
+    """The client gets the step's operation; one denied row on the run records the refusal.
+
+    The resume writes exactly one denied row. It is on the run's own
+    operation, the answer's ``audit_id`` names it, and the resume writes no
+    row on the step's path.
+    """
     request_id = await _park_and_mark()
+    seen = await _audit_ids()
 
     result = await resume_dispatch_after_approval(
         operator=_person(_REVIEWER), request=await _request(request_id), params=None
@@ -546,9 +559,11 @@ async def test_the_refused_step_keeps_its_own_operation_in_the_answer() -> None:
     assert result.status == "denied", result
     assert result.op_id == _STEP, result
     async with get_sessionmaker()() as session:
-        rows = (await session.execute(select(AuditLog).where(AuditLog.path == _RUN))).scalars()
-        statuses = [row.payload.get("result_status") for row in rows]
-    assert "denied" in statuses, statuses
+        rows = (await session.execute(select(AuditLog).where(AuditLog.id.not_in(seen)))).scalars()
+        written = [(row.id, row.path, row.payload.get("result_status")) for row in rows]
+    denied = [(row_id, path) for row_id, path, status in written if status == "denied"]
+    assert denied == [(result.audit_id, _RUN)], written
+    assert [path for _, path, _ in written if path == _STEP] == [], written
 
 
 async def test_a_refusal_whose_row_is_not_saved_answers_audit_commit_failed(
@@ -573,13 +588,14 @@ async def _drop_step_declared(request_id: uuid.UUID) -> None:
         request = await session.get(ApprovalRequest, request_id)
         assert request is not None
         effect = dict(request.proposed_effect or {})
-        assert effect.pop(STEP_DECLARED_KEY) == ["caution", True]
+        declared = effect.pop(STEP_DECLARED_KEY)
+        assert declared == ["caution", True]
         request.proposed_effect = effect
         await session.commit()
 
 
 async def test_a_card_with_no_declared_pair_is_checked_at_its_step() -> None:
-    """As on main: the read is sent a second time, and the step refuses the rise."""
+    """The read is sent a second time, and the step refuses the rise."""
     request_id = await _park_and_mark()
     await _drop_step_declared(request_id)
 
@@ -591,3 +607,44 @@ async def test_a_card_with_no_declared_pair_is_checked_at_its_step() -> None:
     assert result.extras["reason_code"] == LEVEL_ROSE_SINCE_APPROVAL
     assert result.op_id == _STEP, result
     assert _SENT == [_READ, _READ]
+
+
+async def test_the_agents_own_wait_checks_the_saved_step_before_the_read() -> None:
+    """An agent waits for its run's step; after the approval the target gets the mark.
+
+    The agent's own wait resumes the run: the read is not sent again, and
+    the answer names the step and ``level_rose_since_approval``.
+    """
+    _SENT.clear()
+    _STEP_TARGET.clear()
+    await _store_run()
+    target = await _seed_target()
+    agent = _operator()
+    await give_known_person(agent)
+    call_arguments: dict[str, Any] = {
+        "connector_id": _CONNECTOR,
+        "op_id": _RUN,
+        "params": {},
+        "target": _TARGET,
+    }
+    first = await dispatch(
+        operator=agent, connector_id=_CONNECTOR, op_id=_RUN, target=target, params={}
+    )
+    assert first.status == "awaiting_approval", first
+    assert _SENT == [_READ]
+    request_id = uuid.UUID(first.extras["approval_request_id"])
+    assert (await _request(request_id)).op_id == _STEP
+    await _approve(request_id)
+    await _mark_high_risk()
+
+    envelope = await resume_or_surface_awaiting_approval(
+        operator=agent,
+        call_arguments=call_arguments,
+        awaiting_envelope=first.model_dump(mode="json"),
+        timeout_seconds=2.0,
+    )
+
+    assert envelope["status"] == "denied", envelope
+    assert envelope["extras"]["reason_code"] == LEVEL_ROSE_SINCE_APPROVAL, envelope
+    assert envelope["op_id"] == _STEP, envelope
+    assert _SENT == [_READ]

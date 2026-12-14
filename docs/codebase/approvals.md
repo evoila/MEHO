@@ -1330,7 +1330,7 @@ when it does not, the answer is `audit_commit_failed`. Both resume paths pass
 the step's params and target for this check. A re-run never comes back to a
 saved step: MEHO refuses the re-run of a step's request (`multi_step_run`).
 A request that waited before the upgrade has no `step_declared` and is
-checked at its step, as before. So is a step with no stored row.
+checked at its step. So is a step with no stored row.
 
 On both resume paths (the agent's own wait and the requester's re-run)
 and before an approved step clears, the person who approved is checked
