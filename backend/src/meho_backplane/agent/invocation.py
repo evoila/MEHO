@@ -111,6 +111,7 @@ from meho_backplane.agent.toolset import toolset_admits_runbook_execution
 from meho_backplane.agents.schemas import AgentDefinitionRead
 from meho_backplane.agents.service import AgentDefinitionService
 from meho_backplane.auth.agent_token import get_client_credentials_token
+from meho_backplane.auth.current_tenant import without_tenant_role_source
 from meho_backplane.auth.delegation import (
     actor_delegation,
     delegated_operator,
@@ -1637,19 +1638,24 @@ class AgentInvoker:
         per-process stamp :meth:`_create_run_row` wrote with the lease;
         the loop's heartbeat sidecar reuses it (#1501). *model* is the
         model :meth:`_choose_model` built, named by *meta*.
+
+        The task copies the log context without the role note of the
+        person's request (:func:`without_tenant_role_source`): the run acts
+        with the agent's narrowed login, so its audit rows carry no note.
         """
-        task = asyncio.create_task(
-            self._run_loop_to_completion(
-                run_id,
-                definition,
-                operator,
-                inputs,
-                meta=meta,
-                lease_owner=lease_owner,
-                model=model,
-            ),
-            name=f"agent-invoke-{run_id}",
-        )
+        with without_tenant_role_source():
+            task = asyncio.create_task(
+                self._run_loop_to_completion(
+                    run_id,
+                    definition,
+                    operator,
+                    inputs,
+                    meta=meta,
+                    lease_owner=lease_owner,
+                    model=model,
+                ),
+                name=f"agent-invoke-{run_id}",
+            )
         self._store[run_id] = _RunState(
             task=task,
             operator_sub=operator.sub,
@@ -1908,24 +1914,27 @@ class AgentInvoker:
         # so a run that ends by an error or a closed stream is still charged.
         usage_sink: list[TokenUsage] = []
         try:
-            async for event in self._runtime.stream_events(
-                definition,
-                delegated_operator(operator),
-                inputs,
-                run_id,
-                usage_sink=usage_sink,
-                model=chosen,
-            ):
-                if event.kind is AgentRunEventKind.FINAL:
-                    terminal_output = _project_output(event.data.get("output"))
-                    usage = event.usage
-                    request_usages = event.request_usages
-                elif event.kind is AgentRunEventKind.ERROR:
-                    terminal_error = str(event.data.get("error"))
-                elif event.kind is AgentRunEventKind.TURN:
-                    turns += 1
-                await events.save_event(event)
-                yield run_id, event
+            # The run acts with the agent's narrowed login: its audit rows
+            # carry no role note, the rows of the person's request keep it.
+            with without_tenant_role_source():
+                async for event in self._runtime.stream_events(
+                    definition,
+                    delegated_operator(operator),
+                    inputs,
+                    run_id,
+                    usage_sink=usage_sink,
+                    model=chosen,
+                ):
+                    if event.kind is AgentRunEventKind.FINAL:
+                        terminal_output = _project_output(event.data.get("output"))
+                        usage = event.usage
+                        request_usages = event.request_usages
+                    elif event.kind is AgentRunEventKind.ERROR:
+                        terminal_error = str(event.data.get("error"))
+                    elif event.kind is AgentRunEventKind.TURN:
+                        turns += 1
+                    await events.save_event(event)
+                    yield run_id, event
         finally:
             await heartbeat.close()
             agent_run_audit_meta_var.reset(meta_token)

@@ -45,6 +45,8 @@ of their group there.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Final
 from uuid import UUID
 
@@ -72,6 +74,7 @@ __all__ = [
     "tenant_not_chosen_detail",
     "tenant_role_source_payload",
     "with_membership",
+    "without_tenant_role_source",
 ]
 
 #: The request header that names the current tenant. Same style as
@@ -178,6 +181,25 @@ def tenant_role_source_from_context() -> dict[str, str]:
     if isinstance(value, str) and value:
         return {TENANT_ROLE_SOURCE: value}
     return {}
+
+
+@contextmanager
+def without_tenant_role_source() -> Iterator[None]:
+    """Clear the bound role note inside the block; bind it as it was after.
+
+    For the work of a hosted agent run. The agent acts with its own
+    narrowed login (:func:`~meho_backplane.auth.delegation.delegated_operator`),
+    whose role never comes from the platform admin group. So the audit
+    rows the run writes carry no ``tenant_role_source`` note, also when
+    the person who started the run has it bound for their own request.
+    The rows of that request keep the note: it is bound again on exit.
+    """
+    bound = bool(tenant_role_source_from_context())
+    bind_role_from_platform_admin(False)
+    try:
+        yield
+    finally:
+        bind_role_from_platform_admin(bound)
 
 
 def reject_duplicate_tenants(tenants: tuple[TenantMembership, ...]) -> None:

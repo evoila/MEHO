@@ -119,7 +119,10 @@ def delegated_operator(operator: Operator) -> Operator:
     approves, so a ``tenant_admin`` caller is narrowed to ``operator``
     here, and the ``approver``, self-approval and ``platform_admin`` flags
     are cleared, and so are the group kind and the categories the bindings
-    of the policy file gave the caller. A lower role is kept as it is.
+    of the policy file gave the caller. A lower role is kept as it is. The
+    role of the run never comes from the platform admin group, so the copy
+    has no ``role_from_platform_admin`` either: the audit rows of the
+    agent's tool calls carry no ``tenant_role_source`` note.
 
     The policy gate does the same for grants (the stricter of the caller's
     and the agent's verdict wins), so a direct run may do only what both
@@ -135,6 +138,7 @@ def delegated_operator(operator: Operator) -> Operator:
             "self_approver": False,
             "old_group": None,
             "platform_admin": False,
+            "role_from_platform_admin": False,
             "bound_kind": None,
             "bound_categories": frozenset(),
         }
