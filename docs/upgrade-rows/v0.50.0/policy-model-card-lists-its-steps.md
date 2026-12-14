@@ -1,5 +1,5 @@
 ## Note
-An approval card lists the steps it shows, by connector and operation. An approval made before this release lists no steps, so it covers only the call it shows. Each of its steps waits for its own approval.
+An approval card lists the steps it shows, by connector and operation. One approval covers the steps on its card, up to `dangerous`; the card names the steps that may ask for their own approval. A run approved on v0.49 does not go on after the upgrade: MEHO answers `release_changed_while_waiting`, and no call is sent. Its waiting steps end at the first start of 0.50.
 
 ## Action
-Nothing to do. Approve each waiting step, or start the run again to approve all its steps at once.
+Ask for the run with a new request on 0.50, so that its card lists the steps.
