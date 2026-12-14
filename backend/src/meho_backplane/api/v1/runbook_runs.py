@@ -441,8 +441,9 @@ async def abort_run(
     Role floor: ``operator`` at the gate. The service then permits
     caller ∈ ``{run.assigned_to, any TENANT_ADMIN}``; the handler
     passes ``caller_is_admin=True`` when the operator's
-    ``tenant_role`` is ``TENANT_ADMIN`` so the service widens its
-    allowance. Non-assignee non-admin callers get
+    ``effective_tenant_role`` is ``TENANT_ADMIN`` (so also for a
+    platform admin, whatever their role group is) so the service widens
+    its allowance. Non-assignee non-admin callers get
     :class:`NotRunAssigneeError` from the service -> 403.
 
     Typed-error mapping:
@@ -465,7 +466,7 @@ async def abort_run(
         audit_op_id=_RUNBOOK_RUN_OP_IDS["abort"],
         audit_op_class="write",
     )
-    caller_is_admin = operator.tenant_role == TenantRole.TENANT_ADMIN
+    caller_is_admin = operator.effective_tenant_role == TenantRole.TENANT_ADMIN
     try:
         return await service.abort_run(
             operator.tenant_id,
@@ -531,8 +532,9 @@ async def list_runs(
     """List runs for the operator's tenant, scoped by role.
 
     Role floor: ``operator``. The handler computes
-    ``caller_is_admin`` from ``operator.tenant_role`` and passes it
-    to the service:
+    ``caller_is_admin`` from ``operator.effective_tenant_role`` (a
+    platform admin counts as ``TENANT_ADMIN``) and passes it to the
+    service:
 
     * ``caller_is_admin=False`` (operator path) -- the service forces
       ``assignee=operator.sub`` regardless of what the query string
@@ -574,7 +576,7 @@ async def list_runs(
         audit_op_id=_RUNBOOK_RUN_OP_IDS["list"],
         audit_op_class="read",
     )
-    caller_is_admin = operator.tenant_role == TenantRole.TENANT_ADMIN
+    caller_is_admin = operator.effective_tenant_role == TenantRole.TENANT_ADMIN
     filter_ = ListRunsFilter(
         assignee=assignee,
         status=status,

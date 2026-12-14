@@ -554,12 +554,18 @@ class Operator(BaseModel):
         the role floor of an operation for the person who asks
         (:func:`~meho_backplane.operations.role_floors.asker_floor_denial`),
         the role checks of the MCP door
-        (:func:`~meho_backplane.mcp.registry.tool_role_gate_met`), and the
+        (:func:`~meho_backplane.mcp.registry.tool_role_gate_met`), the
         role checks of the shared code behind these doors (the memory
         scopes, the session store, the previews, the stop of a run, the
         read of a built-in connector in the connector review,
-        ``targets.probe`` and ``targets.remove``) all read it. A person's
-        own request still follows the approve rule for one's own request.
+        ``targets.probe`` and ``targets.remove``), and the role checks
+        inside the REST routes (the ingest job of a built-in connector,
+        the credential check and the role of the status answer,
+        ``policy explain`` for one's own call, the unblock of a login, the
+        runbook runs and templates, the role floor of a standing grant,
+        and the admin checks of the settings, policy and tenant routes)
+        all read it. A person's own request still follows the approve rule
+        for one's own request.
         A guard test names every other read of :attr:`tenant_role`
         (``tests/cross/test_role_checks_read_the_helper.py``).
         """

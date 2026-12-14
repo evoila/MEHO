@@ -92,7 +92,7 @@ lowest tenant role that has it:
 | read quarantine | `tenant_admin` | `GET .../uploads/{seq}` of a quarantined upload |
 | set retention | `tenant_admin` | `GET` / `PUT /api/v1/sessions/retention` |
 
-The role is the one every role check reads,
+The role is the one of the role helper,
 `Operator.effective_tenant_role` (`has_right` in
 `session_store/rights.py`): a Platform Admin has every right in every
 tenant, whatever their role group there is.

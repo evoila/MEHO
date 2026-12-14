@@ -1029,7 +1029,7 @@ params={"target_id": "<target-uuid>"})`. It is the opposite of
   remove a target, the same rule as the REST route. Any other role gets
   an error and the target stays. The call runs, once approved, under the
   login of the person who approved it, so that person's role counts.
-  The role is the one every role check reads,
+  The role is the one of the role helper,
   `Operator.effective_tenant_role`: a Platform Admin counts as
   `tenant_admin` in every tenant, whatever their role group there is.
   `targets.probe` reads the same role for its own check (not a Reader).

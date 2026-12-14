@@ -1340,6 +1340,20 @@ _TENANT_ADMIN_SENTENCES = (
     "Only a platform admin removes a block in every tenant.",
 )
 _RULE_SENTENCES = _CONSOLE_SENTENCES + _PLATFORM_ADMIN_SENTENCES + _TENANT_ADMIN_SENTENCES
+#: principal-block.md and the user docs name the command and the page apart.
+#: The command counts a platform admin as an Admin of every tenant; the page
+#: reads the role group of the person.
+_COMMAND_AND_PAGE_SENTENCES = (
+    *_PLATFORM_ADMIN_SENTENCES,
+    _TENANT_ADMIN_SENTENCES[0],
+    "Another tenant admin of that tenant removes a block of that tenant.",
+    "A platform admin removes every block of another login with meho principal unblock, "
+    "whatever their role group in the current tenant is.",
+    "On the Blocked people page a platform admin does this with tenant_admin "
+    "in the current tenant.",
+    _TENANT_ADMIN_SENTENCES[2],
+)
+_DOC_PAGE_SENTENCES = _CONSOLE_SENTENCES + _COMMAND_AND_PAGE_SENTENCES
 
 
 def _plain(text: str) -> str:
@@ -1371,11 +1385,11 @@ def _rule_places() -> dict[str, tuple[str, tuple[str, ...]]]:
                 "A platform admin's way back:",
                 "\nTo stop a platform admin",
             ),
-            _RULE_SENTENCES,
+            _DOC_PAGE_SENTENCES,
         ),
         "the Console part of principal-block.md": (
             _doc_part("docs/codebase/principal-block.md", "Console: the page", "\n## Dependencies"),
-            _RULE_SENTENCES,
+            _DOC_PAGE_SENTENCES,
         ),
         "the unblock line of ui.md": (
             _doc_part(
@@ -1401,7 +1415,7 @@ def _rule_places() -> dict[str, tuple[str, tuple[str, ...]]]:
                 "The console page `/ui/blocked-people`",
                 "Who blocks whom:",
             ),
-            _PLATFORM_ADMIN_SENTENCES + _TENANT_ADMIN_SENTENCES,
+            _COMMAND_AND_PAGE_SENTENCES,
         ),
     }
 

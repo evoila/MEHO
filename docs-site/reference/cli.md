@@ -4370,7 +4370,9 @@ meho principal blocked [flags]
 
 ### `meho principal unblock`
 
-Unblock a person in MEHO (tenant_admin; a platform admin for their own block)
+Unblock a person in MEHO (tenant_admin; a platform admin in every tenant)
+
+On another person's login, a tenant admin removes the block of their own tenant. A platform admin removes every block of that login, the block of the current tenant and a block in every tenant, whatever their role group in the current tenant is. On the Blocked people page of the web console this needs tenant_admin in the current tenant. On your own login (a platform admin whom a tenant admin blocked), the command removes only the block of the current tenant, with --reason and a fresh sign-in in the browser.
 
 ```
 meho principal unblock <sub> [flags]

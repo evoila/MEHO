@@ -132,7 +132,7 @@ def bind_tenant_role_source(operator: Operator) -> None:
     the key is cleared, so a tenant switch does not keep the note of the
     tenant left. Called by the REST, MCP and console bind steps.
     """
-    bind_role_from_platform_admin(operator.role_from_platform_admin)
+    bind_role_from_platform_admin(_role_from_platform_admin_group(operator))
 
 
 def bind_role_from_platform_admin(from_platform_admin: bool) -> None:
@@ -161,9 +161,22 @@ def tenant_role_source_payload(operator: Operator) -> dict[str, str]:
     row also outside a request, for example in a test. With the wrapper
     rows retired, their row is the only record of the request.
     """
-    if operator.role_from_platform_admin:
+    if _role_from_platform_admin_group(operator):
         return {TENANT_ROLE_SOURCE: _PLATFORM_ADMIN_SOURCE}
     return {}
+
+
+def _role_from_platform_admin_group(operator: Operator) -> bool:
+    """True when the role MEHO decides with comes from the platform admin group.
+
+    That is a platform admin in a tenant without a role group there, and
+    also one whose role group there is lower than ``tenant_admin``: the role
+    helper (:attr:`Operator.effective_tenant_role`) then gives ``tenant_admin``.
+    It decides nothing: only the audit note of this module reads it.
+    """
+    return operator.role_from_platform_admin or (
+        operator.effective_tenant_role is not operator.tenant_role
+    )
 
 
 def tenant_role_source_from_context() -> dict[str, str]:

@@ -7600,8 +7600,15 @@ type HealthResponse struct {
 	// ``model_dump(mode="json")`` — the same wire shape the
 	// ``meho://tenant/<id>/info`` resource returns.
 	//
+	// ``tenant_role`` is the role MEHO decides with
+	// (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):
+	// ``tenant_admin`` for a platform admin, whatever their role group in
+	// the tenant is. It is the same value as ``operator_role`` of the tenant
+	// info resource.
+	//
 	// ``tenants`` (#5239) lists every tenant of the person, with the role
-	// in each, when the token carries a tenant list (empty otherwise). A
+	// of the person's group in each, when the token carries a tenant list
+	// (empty otherwise). A
 	// login with several tenants that chose none gets ``tenant_id`` and
 	// ``tenant_role`` as ``None``: the status answer then only lists the
 	// tenants.
@@ -8508,8 +8515,15 @@ type LivenessResponse struct {
 	// ``model_dump(mode="json")`` — the same wire shape the
 	// ``meho://tenant/<id>/info`` resource returns.
 	//
+	// ``tenant_role`` is the role MEHO decides with
+	// (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):
+	// ``tenant_admin`` for a platform admin, whatever their role group in
+	// the tenant is. It is the same value as ``operator_role`` of the tenant
+	// info resource.
+	//
 	// ``tenants`` (#5239) lists every tenant of the person, with the role
-	// in each, when the token carries a tenant list (empty otherwise). A
+	// of the person's group in each, when the token carries a tenant list
+	// (empty otherwise). A
 	// login with several tenants that chose none gets ``tenant_id`` and
 	// ``tenant_role`` as ``None``: the status answer then only lists the
 	// tenants.
@@ -9254,8 +9268,15 @@ type OperationRunSummaryResponse struct {
 // “model_dump(mode="json")“ — the same wire shape the
 // “meho://tenant/<id>/info“ resource returns.
 //
+// “tenant_role“ is the role MEHO decides with
+// (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):
+// “tenant_admin“ for a platform admin, whatever their role group in
+// the tenant is. It is the same value as “operator_role“ of the tenant
+// info resource.
+//
 // “tenants“ (#5239) lists every tenant of the person, with the role
-// in each, when the token carries a tenant list (empty otherwise). A
+// of the person's group in each, when the token carries a tenant list
+// (empty otherwise). A
 // login with several tenants that chose none gets “tenant_id“ and
 // “tenant_role“ as “None“: the status answer then only lists the
 // tenants.

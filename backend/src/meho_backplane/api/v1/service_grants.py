@@ -185,7 +185,7 @@ async def create_grant(
             operator.tenant_id,
             operator.sub,
             payload,
-            creator_role=operator.tenant_role,
+            creator_role=operator.effective_tenant_role,
         )
     except GrantRoleFloorError as exc:
         raise HTTPException(
