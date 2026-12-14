@@ -433,9 +433,9 @@ group carries `tenant_role_source: platform_admin`. Over REST and MCP this
 also holds for a platform admin whose role group in the tenant is Readers or
 Operators: the
 role that MEHO's role checks use then comes from the platform admin group.
-The field says where that role comes from. It does not say that a page of
-the web console used it: the checks inside the web console pages decide by
-the role group.
+The field says where that role comes from. The checks inside the web
+console pages use the same role: there a platform admin gets the answer of
+an Admin in every tenant, whatever their role group is.
 
 ## When a change takes effect
 
