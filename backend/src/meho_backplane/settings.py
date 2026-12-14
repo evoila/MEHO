@@ -2008,7 +2008,7 @@ class Settings(BaseModel):
     # Off by default; with it off the audit rows stay as before.
     audit_client_identity: bool = False
     # On by default; with it off no audit read shows ``secret_read_as``.
-    audit_secret_read_as: bool = True
+    audit_secret_read_as: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     # Off by default; with it off auth-config lists no per-tool login client.
     mcp_client_per_tool_kind: bool = False
     result_handle_max_spill_rows: int = Field(default=10000, gt=0)
