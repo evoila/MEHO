@@ -8,10 +8,11 @@
 # subproject's native build system. Don't expand it into a
 # meta-orchestrator — let each surface evolve on its own cadence.
 
-.PHONY: help cli cli-build cli-test cli-lint
+.PHONY: help pre-pr cli cli-build cli-test cli-lint
 
 help:
 	@echo "Repo-level shortcuts (delegates to per-surface tooling):"
+	@echo "  make pre-pr      # run local pre-PR checks (scripts/pre-pr.sh)"
 	@echo "  make cli         # build the meho CLI (cli/Makefile build)"
 	@echo "  make cli-build   # alias for `make cli`"
 	@echo "  make cli-test    # run cli/ tests"
@@ -28,3 +29,6 @@ cli-test:
 
 cli-lint:
 	$(MAKE) -C cli lint
+
+pre-pr:
+	./scripts/pre-pr.sh
