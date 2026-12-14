@@ -104,8 +104,11 @@ person, or refuse. The model has no switch. It is the same on every install
 **Risk levels come from facts.** Every built-in operation now says what it
 does: a read or a change, a delete, whether it can be undone, a change of
 rights, a credential, an address from the caller, and three more facts. The
-risk level follows from these facts. Many levels go up, and no level goes
-down. One approve rule says who may approve (#7872, #8026).
+risk level follows from these facts. Many built-in levels go up, and no
+built-in level goes down. On an install that raised levels in the
+classification part of its policy file, or that used the old policy switches
+or the root shell mark, some calls can wait less: read the upgrade table for
+these settings. One approve rule says who may approve (#7872, #8026).
 
 **Before the upgrade:** take the removed settings out of your values file
 and your install settings. Make a grant for each agent. Write down your
@@ -120,21 +123,27 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
 `0209`.
 
 ### Breaking changes
-- **A multi-step operation is refused before it starts when one of its steps
-  is switched off.** Nothing runs, and MEHO makes no approval request. The
-  answer names the step and says why. On an install with an imported API
-  description where the imported operations are not switched on, most
-  multi-step operations are refused until those operations are reviewed and
-  switched on. Counted with the vCenter 9.0 description imported and nothing
-  switched on: 354 of 377. `meho policy explain` names the step that is not
-  switched on. What to do: Review and switch on the imported operations that
-  your multi-step operations use. If you turned a built-in operation off and
-  a multi-step operation uses it as a step, turn it on again, or do not use
-  that multi-step operation (#8116, #8108).
+- **A multi-step operation is refused before it starts when a step on its
+  step lists is switched off.** Nothing runs, and MEHO makes no approval
+  request. A step that is not on a list is refused when the run reaches it,
+  so earlier steps may have run. The answer names the step and says why. On
+  an install with an imported API description where the imported operations
+  are not switched on, most multi-step operations are refused until those
+  operations are reviewed and switched on. Counted with the vCenter 9.0
+  description imported and nothing switched on: 354 of 377. `meho policy
+  explain` names the step that is not switched on. What to do: Review and
+  switch on the imported operations that your multi-step operations use. If
+  you turned a built-in operation off and a multi-step operation uses it as
+  a step, turn it on again, or do not use that multi-step operation (#8116,
+  #8108).
 - **An imported operation that is switched on, but whose group nobody
-  confirmed, waits for approval for every caller.** No grant covers it. So
-  the two cases differ: not switched on means refused; switched on but not
-  confirmed means it waits for a person. A person confirms the facts of a
+  confirmed, waits for approval for every caller.** No grant covers it. On a
+  target marked high risk, such an operation is refused for everyone, also
+  for an Admin, when it has no preview of what else it affects. Nobody can
+  approve that call: confirm the group first
+  (`model:unconfirmed_on_high_risk`). So the cases differ: not switched on
+  means refused; switched on but not confirmed means it waits for a person,
+  or it is refused on a high-risk target. A person confirms the facts of a
   group (read or change, delete, credential, address from the caller, and
   five more) in the review drawer of the web console, many groups in one
   step, or with `meho connector confirm-group`. Only a person confirms: an
@@ -148,13 +157,16 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
 - **An approval needs only a normal session.** In the web console, a
   signed-in person with the right role approves with one click, also a
   `destructive` request. `meho approvals approve` opens one browser sign-in
-  per run and uses it for every request of the run. An agent token or a
-  service token gets 403 `human_principal_required`. A fresh sign-in (at
-  most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old, 5 minutes by default) is
-  still needed for four steps: to remove your own block, to approve your
-  own change of rights, to turn approval off or lower a risk level, and to
-  confirm a group of imported operations in the console. The `401` that
-  asks for a fresh sign-in says `max_age=300` (it was `900`): the value of
+  per run and uses it for every request of the run. Over REST the token must
+  come from this approval sign-in: a stored `meho login` token, an MCP token
+  or an API token gets 401 `approval_sign_in_required`, and the request
+  keeps waiting. An agent token or a service token gets 403
+  `human_principal_required`. A fresh sign-in (at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old, 5 minutes by default) is still
+  needed for four steps: to remove your own block, to approve your own
+  change of rights, to turn approval off or lower a risk level, and to
+  confirm a group of imported operations in the console. The `401` that asks
+  for a fresh sign-in says `max_age=300` (it was `900`): the value of
   `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` (#8112).
 - **Turning approval off or lowering a risk level needs a fresh sign-in.**
   This holds for an edit of an operation and for taking back an earlier
@@ -177,7 +189,10 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   approval end too. A request made on 0.49 does not run after the upgrade,
   also when a person approves it then. What to do: write down the grants and
   run approvals before the upgrade, make again the ones you still need after
-  it, and ask again with a new request (#7954, #8072, #8089, #8093, #8104).
+  it, and ask again with a new request. MEHO makes no sandbox delete grant:
+  for a delete that is not `destructive`, use an agent rule, or a standing
+  grant if the operation declares all its facts (#7954, #8072, #8089,
+  #8093, #8104).
 - **Removed settings stop the upgrade.** Helm refuses a values file that
   still holds a removed chart key ("additional properties ... not allowed"),
   and the upgrade does not run. MEHO does not start while `CUSTOM_POLICY`,
@@ -197,7 +212,11 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   `caution` and `dangerous`: their own request, their own agent's, any
   agent's and another person's. A `destructive` request needs an Admin or a
   Platform Admin. A request whose requester MEHO does not know needs an
-  Admin. A Reader decides no request, also with the approver flag. A person
+  Admin. A Reader decides no request, also with the approver flag. These
+  roles are the defaults. Some requests need a higher role at every level:
+  a change of rights needs an Admin, a change in MEHO's own login realm
+  needs a Platform Admin, and some of MEHO's own operations need an Admin,
+  for example `targets.register` and the `topology.*` writes. A person
   who may not approve a request may not reject it either. Break-glass
   self-approval and approver routing are gone. The `approvals` part of the
   policy file asks for a higher role by level or for one operation (the
@@ -237,8 +256,11 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   release.
 - **Risk levels go up.** 98 built-in operations of the cloud, container,
   identity, Microsoft, network, Linux and MEHO's own connectors move up to
-  `dangerous`, the level their facts give. 15 of them get the approval mark.
-  Seven operations move from `safe` to `caution`:
+  `dangerous`. For 63 of them, this is the level their facts give. For the
+  other 35, the facts give `destructive`, but the operation has no preview
+  of what else is affected. So it counts as `dangerous`, every call of it
+  waits for a person, and no grant covers it. 15 of the 98 get the approval
+  mark. Seven operations move from `safe` to `caution`:
   `gh.composite.issue_create`, `gh.composite.issue_comment`,
   `gh.composite.project_item_add`, `gh.composite.project_item_set_field`,
   `gh.composite.sub_issue_add`, `rabbitmq.request` and `targets.probe`.
@@ -256,20 +278,29 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   steps, and a write step makes it at least `dangerous`. A VMware multi-step
   operation counts at least as `dangerous`, because the package has no
   stored rows for its steps. A delete that can be undone counts at least as
-  `dangerous`. An approved call does not run when its level rose after the
-  approval. What to do: for each service login and agent that calls VMware
-  multi-step operations, ask for example `meho policy explain
-  vmware-rest-9.0 vmware.composite.datastore.dir.create --groups Operators
-  --principal service --target <target-name>` (#7484, #7906, #8010, #8013,
-  #8076, #8115).
+  `dangerous`. When the level of an approved call rose after the approval, a
+  rise to `caution` runs. A rise to `dangerous` runs only when an Admin or a
+  Platform Admin approved the call. A rise to `destructive` never runs. A
+  call that does not run needs a new approval. What to do: for each service
+  login and agent that calls VMware multi-step operations, ask for example
+  `meho policy explain vmware-rest-9.0 vmware.composite.datastore.dir.create
+  --groups Operators --principal service --target <target-name>` (#7484,
+  #7906, #8010, #8013, #8076, #8115).
 - **What a grant covers.** A standing grant and a run approval cover a call
-  by its risk level: up to `dangerous`, never `destructive`. A run approval
-  covers a call only while the person who approved it may still approve
-  that call (#8124). Three kinds of
-  call wait for a person on every call, and no grant covers them: a Keycloak
-  write in MEHO's own login realm, a call with a rule for the call itself
-  (for example a parameter marked "wait when set"), and an operation marked
-  "a person approves each call". MEHO refuses to make a grant with a
+  by its risk level: up to `dangerous`, never `destructive`. MEHO stores the
+  role of the person who approves a run approval. The run approval covers a
+  call only while that stored role may approve the call, at the call's level
+  in force and under the policy at the time of the call. A later change of
+  the person's role does not end the cover: revoke the run approval when its
+  cover must end (#8124). No grant covers the following calls, so each of
+  them waits for a person: a Keycloak write to MEHO's own login realm, to
+  `master`, to the target's admin realm, or to a realm that MEHO cannot
+  read; an operation whose facts give `destructive` but that has no preview
+  of what else is affected, and a multi-step operation with such a step (35
+  of the 98 operations that move up are like this); an operation named under
+  `approvals.operations` in the policy file; a call with a rule for the call
+  itself (for example a parameter marked "wait when set"); and an operation
+  marked "a person approves each call". MEHO refuses to make a grant with a
   wildcard in the operation id, the connector id or the login, a grant that
   can cover nothing, and a grant from a person without the role the
   operation needs (#7954).
@@ -277,12 +308,23 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   and `approvals` parts. A risk level or "always wait" in the classification
   part decides nothing: raise the operation's level, or name it under
   `approvals.operations`. At the first start, a per-operation "approval on"
-  edit becomes a raise to `destructive`. A change of an operation's level or
-  approval waits for an Admin's approval in the web console (REST answers
-  `202`). An import stores the `limits` and `agents` parts as the file has
-  them, so a file without such a part removes the stored part. While a
-  stored `approvals` part cannot be read, every call waits, and only a
-  Platform Admin decides. What to do: export the stored policy on 0.50
+  edit becomes a raise to `destructive`, and a new "approval on" edit does
+  the same. A `destructive` call needs a preview that shows what else is
+  affected, so MEHO refuses every call of an operation without one. Where
+  this is too strict, set the level you want, or name the operation under
+  `approvals.operations`: then every call of it waits for a person at its
+  own level. A change of an operation's level or approval over REST or the
+  command line waits for an Admin's approval in the web console (REST
+  answers `202`). An Admin's change on the connector page of the web console
+  is stored at once. The MCP edit tool `meho_connector_edit_op` only makes
+  an operation stricter, and such a change waits the same way. The tool
+  refuses a change that turns approval off or lowers a level with
+  `edit_tool_cannot_loosen`, and nothing waits. An import stores the
+  `limits` and `agents` parts as the file has them, so a file without such a
+  part removes the stored part. While a stored `approvals` part cannot be
+  read, every call waits for a person, and only a Platform Admin decides.
+  Checks, satellite runner work and scheduled agent runs do not start for
+  that install or tenant. What to do: export the stored policy on 0.50
   before the first import, and start from that file (#7954, #8067, #8088).
 - **A secret value is shown only in the web console.** A call with
   `reveal_secret: true` from the command line, REST or MCP does not run and
@@ -309,12 +351,15 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   checked, and never reaches a protected range: set
   `config.targetSsrfProtectedRanges` to your pod and service ranges (#7534).
   The Vault client, `proxmox.api.get`, `tempo.get` and `prometheus.get`
-  follow no redirect: use the final address (#7817, #7799). A change follows
-  only a 307 or 308 to the same path (#7131). A console write must come from
-  the address in `BACKPLANE_URL` (#7044). A Vault login mount must be a
-  plain mount path (#7469). An approval records the per-call host of its
-  call, and that host must be a plain host name: fix stored checks whose
-  `fqdn` has a port (#8093).
+  follow no redirect: use the final address (#7817, #7799). A change that a
+  connector of MEHO sends follows only a 307 or 308 to the same path. A
+  connector package gets this rule only when it says that it names its
+  logins. Otherwise its changes follow a redirect on the same scheme, host
+  and port, like a read (#7131). A console write must come from the address
+  in `BACKPLANE_URL` (#7044). A Vault login mount must be a plain mount path
+  (#7469). An approval records the per-call host of its call, and that host
+  must be a plain host name: fix stored checks whose `fqdn` has a port
+  (#8093).
 - **Ten switches are on by default.** Eight of them were in 0.49 but off;
   two are new in 0.50. They are on for a new install and after the
   upgrade: `APPROVAL_SAME_CALL_REUSE`, `APPROVAL_RETRY_OWN_AUDIT_ROW`,
@@ -380,6 +425,13 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
     that was open before the upgrade: start a new session (#7267, #7468).
   - The settings export answers 409 while a stored text holds a vendor token
     or a link with a password: move the value to OpenBao (#7267).
+  - `meho targets import --update` and the target import of the web
+    console clear the stored extras of a target that exists when its entry
+    holds `extras: {}`. In 0.49, both kept them. An entry that sends any
+    `extras`, also through a key that is not a target field, replaces the
+    stored extras. What to do: remove `extras: {}` from a target file whose
+    stored extras must stay, and put every stored key that must stay into
+    an entry that sends `extras` (#7359).
   - A call with a NUL character in a param gets `invalid_params` (#8061).
   - A waiting call whose text param (JSON, YAML or XML, for example a
     ConfigMap in a `k8s.apply` manifest) holds a secret-named field keeps
@@ -455,7 +507,7 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   (#7954, #8067, #8080, #8112).
 - **Policy file.** The key `rights_changes` of an agent rule has no effect.
   A file with it stays valid (#7954).
-- **Product code.** In `backend/src`: 78,747 lines added, 21,144 lines
+- **Product code.** In `backend/src`: 78,810 lines added, 21,176 lines
   removed, 12 files removed (`git diff --shortstat v0.49.0 v0.50.0 --
   backend/src`).
 
@@ -463,13 +515,16 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
 - **High-risk targets.** Every target has a "high risk" mark, and MEHO
   stores who set it. MEHO marks its own secret store, its own login system
   and its own database, and every target at the same host. Every Keycloak
-  target counts as high risk until a Platform Admin lowers it. MEHO can tell
-  whether a Keycloak address serves its own login keys. An Admin marks a
-  target (`targets.mark_high_risk`, `meho targets mark-high-risk`, or a
-  button in the console). Only a Platform Admin takes the mark off. The
-  approval request names the raise: "Raised: the target is high risk". The
-  new switch `AGENT_TARGET_HIGH_RISK` (off by default) shows the mark to
-  agents (#7485, #7558, #7927, #7928, #8025).
+  target counts as high risk, and in 0.50 it stays high risk: a take-off is
+  refused for everyone, also for a Platform Admin, because a Keycloak target
+  can be MEHO's own login system. An Admin marks a target
+  (`targets.mark_high_risk`, `meho targets mark-high-risk`, or a button in
+  the console). Only a Platform Admin takes the mark off. Nobody takes it
+  off MEHO's own secret store, login system or database. A mark that MEHO
+  copies to a target at the same host counts as an Admin's mark: a Platform
+  Admin can take it off. The approval request names the raise: "Raised: the
+  target is high risk". The new switch `AGENT_TARGET_HIGH_RISK` (off by
+  default) shows the mark to agents (#7485, #7558, #7927, #7928, #8025).
 - **One approval for a multi-step operation.** The approval card lists the
   steps. One approval covers them, up to `dangerous`. The card names the
   steps that may still ask for their own approval. When a step asks, the
@@ -539,15 +594,16 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   step, the install makes a random password (#8083). The appliance image
   holds evoila's key for OS updates, and an OS update brings a newer key as
   a package (#7971, #8005, #8073). Every `meho-host` command that changes a
-  Linux server waits while `install.sh` runs (#7530). The update result of a
-  Linux server names its target networks, and a refusal names the command
-  that sets them (#7602). The console screen of the appliance has a line
-  `Connectors:` that lists evoila's connector packages in it, or `none`.
-  `meho-host check` shows the same in the line `connector-packages`, which
-  only informs and is never red. The download build checks a connector
-  image signed with a key (`MEHO_OVERLAY_PUBLIC_KEY`). The upload script
-  takes the enterprise OVA, and stops when `SHA256SUMS` does not list a
-  file it would upload (#8075).
+  Linux server stops with a `[FAIL]` line and changes nothing while
+  `install.sh` runs. Run the command a second time after `install.sh` ends
+  (#7530). The update result of a Linux server names its target networks,
+  and a refusal names the command that sets them (#7602). The console screen
+  of the appliance has a line `Connectors:` that lists evoila's connector
+  packages in it, or `none`. `meho-host check` shows the same in the line
+  `connector-packages`, which only informs and is never red. The download
+  build checks a connector image signed with a key
+  (`MEHO_OVERLAY_PUBLIC_KEY`). The upload script takes the enterprise OVA,
+  and stops when `SHA256SUMS` does not list a file it would upload (#8075).
 - **Other.** The new switch `REDIRECT_ON_CHANGE_RESULT` (off by default)
   says what a redirect after a change means (#7131). The new switch
   `MCP_RUN_APPROVED_REQUEST` (off by default) lets the person who asked run
@@ -588,13 +644,14 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   credential, at every level (#8042). A session with a read-only MCP profile
   is refused an operation that declares a change (#8108). A Reader's hosted
   agent runs `safe` operations at once (#8012).
-- **Approvals.** When an approved call or step runs, MEHO checks the person
-  who approved it again (#8028). An Admin's own change of rights in the web
-  console waits for approval like every other call (#7954). The note on a
-  waiting change of rights counts the platform admins on their own (#7046).
-  A step in MEHO's own login realm waits for a platform admin (#7361). An
-  approval of a policy change is stored only when the change can run, and a
-  tenant import checks the install's policy hash (#7679, #7714, #7716).
+- **Approvals.** When an approved call or step runs, MEHO checks the role
+  recorded at the approval against the policy at the time of the run
+  (#8028). An Admin's own change of rights in the web console waits for
+  approval like every other call (#7954). The note on a waiting change of
+  rights counts the platform admins on their own (#7046). A step in MEHO's
+  own login realm waits for a platform admin (#7361). An approval of a
+  policy change is stored only when the change can run, and a tenant import
+  checks the install's policy hash (#7679, #7714, #7716).
 - **Texts that say what is true.** Operation texts say the same as their
   declared facts (#7691, #7974, #7794, #8035). Six approval texts say what
   MEHO sends and checks (#8047). The preview of a waiting call and the CLI
@@ -683,9 +740,11 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   connects to the checked address. It refuses MEHO's own ranges (#7534). The
   TLS settings of a target hold only for its own host and port (#7520).
 - A connector picks its redirect rule by the kind of request: a read and a
-  login follow a redirect on the same origin, and a change is sent at most
-  twice (#7131). The Vault client, `proxmox.api.get`, `tempo.get` and
-  `prometheus.get` follow no redirect (#7817, #7799).
+  login follow a redirect on the same origin, and a change of a connector of
+  MEHO is sent at most twice. A connector package gets this change rule only
+  when it says that it names its logins (#7131). The Vault client,
+  `proxmox.api.get`, `tempo.get` and `prometheus.get` follow no redirect
+  (#7817, #7799).
 - An approved run checks the tenant of the request (#7693). It checks the
   stored params against the approved hash every time (#7416). A step runs
   only when its whole stored parent is unchanged (#7470, #7516). An approval

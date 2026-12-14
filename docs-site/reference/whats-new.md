@@ -15,24 +15,31 @@ notes.
   switch, the same on every install. One decision says whether a call runs
   at once, waits for a person, or is refused.
 - **Risk levels come from facts.** Every built-in operation says what it
-  does, for example whether it deletes, whether it can be undone, or
-  whether it changes rights. The level follows from these facts. Many
-  levels go up, and no level goes down. Plan who approves.
-- **Imported operations need a person first.** An imported operation that
-  is not switched on is refused. An imported operation that is switched on,
-  but whose group nobody confirmed, waits for a person on every call. A
-  multi-step operation is refused before it starts when one of its steps is
-  switched off. With the vCenter 9.0 description imported and nothing
-  switched on, this is 354 of 377 multi-step operations. Review and switch
-  on the imported operations that your multi-step operations use. An
-  imported operation runs only under a name that its connector registers,
-  so import each API description under the connector's own name.
-- **Simpler approvals.** An approval needs only a normal session of a
-  signed-in person with the right role. One approve rule says who may
-  approve: an Operator up to `dangerous`, an Admin or a Platform Admin for
-  `destructive`. A run approval is stored only inside its deadline.
-  Turning approval off or lowering a risk level needs a fresh sign-in,
-  also in the web console.
+  does, for example whether it deletes, whether it can be undone, or whether
+  it changes rights. The level follows from these facts. Many built-in
+  levels go up, and no built-in level goes down. On an install that raised
+  levels in its policy file, or that used the old policy switches, some
+  calls can wait less: read the upgrade notes. Plan who approves.
+- **Imported operations need a person first.** An imported operation that is
+  not switched on is refused. An imported operation that is switched on, but
+  whose group nobody confirmed, waits for a person on every call. On a
+  target marked high risk it is refused for everyone, when it has no preview
+  of what else it affects: confirm its group first. A multi-step operation
+  is refused before it starts when a step that it lists is switched off.
+  With the vCenter 9.0 description imported and nothing switched on, this is
+  354 of 377 multi-step operations. Review and switch on the imported
+  operations that your multi-step operations use. An imported operation runs
+  only under a name that its connector registers, so import each API
+  description under the connector's own name.
+- **Simpler approvals.** In the web console, an approval needs only the
+  normal session of a signed-in person with the right role. On the command
+  line, `meho approvals approve` asks for one browser sign-in per run. One
+  approve rule says who may approve: an Operator up to `dangerous`, an Admin
+  or a Platform Admin for `destructive`. Some requests need a higher role at
+  every level, for example a change of rights or `targets.register` needs an
+  Admin. A run approval is stored only inside its deadline. Turning approval
+  off or lowering a risk level needs a fresh sign-in, also in the web
+  console.
 - **Secret values only in the web console.** A person reads a secret value
   on a value page of the web console, after a fresh sign-in. `meho secret
   read` is gone.
@@ -40,20 +47,28 @@ notes.
   database as high risk, and an Admin can mark more targets. On such a
   target, a change of rights or a credential write needs an Admin.
 - **More to use.** A target page with a "Test connection" button, a reason
-  for each failed probe, settings file export and import on the command
-  line, one approval for all steps of a multi-step operation, and new
-  operations such as `vault.kv.read_hidden`. Ten changes that were off are
-  now on by default, for example a dry run on the cluster in the preview of
-  `k8s.apply`, and a knowledge search that also finds long questions.
+  stored with a failed probe (the switch `TARGETS_PROBE_REASON`, off by
+  default, adds a reason for target errors too), settings file export and
+  import on the command line, one approval for the steps of a multi-step
+  operation, and new operations such as `vault.kv.read_hidden`. That one
+  approval covers the steps up to `dangerous`. Some steps ask for their own
+  approval, for example a Keycloak write in MEHO's own login realm, and the
+  approval card names the steps that may ask. Ten switches are on by
+  default: eight that were off in 0.49, and two new ones. Examples: a dry
+  run on the cluster in the preview of `k8s.apply`, and a knowledge search
+  that also finds long questions.
 - **Before the upgrade.** Take the removed settings out of your values file:
   Helm refuses a file that still holds one, and MEHO does not start while
   `CUSTOM_POLICY`, `POLICY_CLASSIFICATION` or `POLICY_APPROVER_ROUTING` is
   true. Make a grant for each agent, and write down your standing grants
   and run approvals.
 - **After the upgrade.** All standing grants, run approvals and sandbox
-  delete grants end at the first start: make them again. Import your API
-  files again, confirm their groups, and switch on the imported operations
-  you use. The upgrade runs 15 database migrations, new head `0209`.
+  delete grants end at the first start. Recreate the standing grants and
+  run approvals that you need. MEHO makes no sandbox delete grant: for a
+  delete that is not `destructive`, use an agent rule, or a standing grant
+  if the operation declares all its facts. Import your API files again,
+  confirm their groups, and switch on the imported operations you use. The
+  upgrade runs 15 database migrations, new head `0209`.
 - **Update the command line too.** Update `meho` together with the server.
   A 0.49 `meho` leaves new fields out of its `--json` output, and its
   `meho policy explain` shows no one who may approve.
