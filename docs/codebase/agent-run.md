@@ -259,7 +259,7 @@ one transaction):
   operator-authorized cancellation path. Requires at least
   `TenantRole.OPERATOR` (cancelling in-flight work is a control action,
   not a read); a `read_only` operator gets `UnauthorizedCancellationError`.
-  The role is the one every role check reads,
+  The role is the one of the role helper,
   `Operator.effective_tenant_role`, so a Platform Admin whose group in
   the tenant is Readers passes this check. The stop of a background
   operation run (`operations/operation_run.py`) reads the same role.

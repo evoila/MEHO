@@ -215,7 +215,7 @@ operator console persisted `expires_at = null` and the expiry sweeper
    target-scoped writes without a `target_name`.
 2. Check RBAC: `read_only` can write no scope. `tenant` writes need
    `tenant_admin`. Any other operator can write the three user-flavoured
-   scopes and `target`. The role is the one every role check reads,
+   scopes and `target`. The role is the one of the role helper,
    `Operator.effective_tenant_role`: a Platform Admin counts as
    `tenant_admin` in every tenant, whatever their role group there is.
    The forget and the promote read the same role.

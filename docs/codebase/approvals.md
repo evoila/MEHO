@@ -1450,7 +1450,10 @@ model, or resume endpoint):
    - the approver's role: Reader, Operator, Admin or Platform Admin. A
      platform admin counts as the highest role in every tenant, whatever
      their role group there is. `Operator.effective_tenant_role` is the
-     one place of this rule, and every tenant role check reads it: the
+     one place of this rule. The checks inside the pages of the web
+     console and the confirm of the groups of a tenant import
+     (`operations/ingest/service.py`) still read the role group; these
+     role checks read the helper: the
      shared role check of the REST routes (`require_role` in
      `auth/rbac.py`), the role check of the web console
      (`_require_ui_role`, so also the passkey step

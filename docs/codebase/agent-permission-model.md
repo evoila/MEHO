@@ -368,7 +368,7 @@ rule holds for every kind of login with the Reader role: a person in the
 web console, a person's token (MCP, the command line, REST), a service
 login, an agent login, and a hosted agent run that a Reader started.
 
-The role is the one every role check reads,
+The role is the one of the role helper,
 `Operator.effective_tenant_role`. A Platform Admin counts as an Admin in
 every tenant, also when their group in the tenant is Readers. So the rule
 does not refuse a Platform Admin who asks for a change themselves, in a
@@ -546,7 +546,7 @@ non-agent branch of `policy_gate` checks it first for a person
 (`is_human_principal`): a role below the floor is `deny`, so the call is
 refused on every path (`call_operation`, the REST dispatch route, the
 CLI, `preview_operation`) and the audit row says `denied`. The role is
-the one every role check reads, `Operator.effective_tenant_role`
+the one of the role helper, `Operator.effective_tenant_role`
 (`asker_floor_denial`): a Platform Admin counts as an Admin in every
 tenant, whatever their role group there is, so no floor refuses a
 Platform Admin who asks. It is one rule for every operation with a

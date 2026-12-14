@@ -92,7 +92,8 @@ To make an operation wait for a person without that raise, name it under
   `read_only` cannot approve, also with the approver flag.
 - An Operator approves `safe`, `caution` and `dangerous` changes, also
   their own. Only an Admin or a Platform Admin approves a `destructive`
-  change. A Platform Admin counts as the highest role in every tenant.
+  change. For an approve, a Platform Admin counts as the highest role in
+  every tenant.
 - A change of rights is approved only by an admin, and only with a click
   in the web console. This also holds for a change of rights that waits.
   See [Changes of rights](approvals-and-break-glass.md#changes-of-rights).

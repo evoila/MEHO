@@ -4370,7 +4370,7 @@ meho principal blocked [flags]
 
 ### `meho principal unblock`
 
-Unblock a person in MEHO (tenant_admin; a platform admin for their own block)
+Unblock a person in MEHO (tenant_admin; a platform admin in every tenant)
 
 ```
 meho principal unblock <sub> [flags]

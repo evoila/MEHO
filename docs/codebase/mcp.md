@@ -1351,9 +1351,11 @@ in `all_tools_for` (`mcp/registry.py`) and re-checked at `tools/call` in
    info resource (`meho://tenant/{tenant_id}/info`) is the role that the
    role checks of the MCP door use. `tenant_role` in the answer of
    `meho_status` is the same role: the two fields agree. For a Platform
-   Admin both are `tenant_admin`, whatever their group is. The `tenants`
-   list of `meho_status` keeps the role group of the person in each
-   tenant, for example `read_only`.
+   Admin both are `tenant_admin`, whatever their group is. When the
+   login token carries a tenant list (the `meho_tenants` claim), the
+   `tenants` list of `meho_status` keeps the role group of the person in
+   each tenant, for example `read_only`. A token without that list gives
+   an empty `tenants` list.
 2. **capability** — a tool declaring `required_capability` (only the
    `meho-docs` docs tools today) is absent unless the tenant provisioned
    that key (`capability_satisfied`).
