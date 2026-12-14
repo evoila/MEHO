@@ -167,6 +167,9 @@ jobs:
           # Every ::add-mask:: value is sent with % as %25: GitHub decodes
           # %25 in a workflow command, so a raw % could mask the wrong text.
           IFS=, read -ra dns <<<"${DNS}"
+          # First start writes the host name in lower case, and install.sh
+          # prints it so: mask that spelling, and use it from here on.
+          HOST_C=${HOST_C,,}
           for value in "${ADDRESS_A%/*}" "${ADDRESS_B%/*}" "${ADDRESS_C%/*}" "${HOST_C}" "${ADMIN_NETWORK%/*}" "${dns[@]// /}"; do
             [[ -z "${value}" ]] || echo "::add-mask::${value//\%/%25}"
           done
@@ -509,10 +512,7 @@ jobs:
           set -euo pipefail
           # install.sh checks the host name through DNS before an update;
           # check it here first, so a missing lab record has a plain message.
-          if ! "${TEST}" root "${IP_C}" getent -s dns ahostsv4 "${HOST_C}" | awk '{ print $1 }' | grep -xF "${IP_C}" >/dev/null; then
-            echo "::error::The host name in MEHO_TEST_HOSTNAME_C does not resolve to MEHO_TEST_ADDRESS_C through the lab DNS. Ask the lab owner to create the A record."
-            exit 1
-          fi
+          "${TEST}" dns "${IP_C}" "${HOST_C}"
           "${TEST}" update "${IP_C}" "${MEHO_DOWNLOAD}" "${OS_PACKAGES}" "${VERSION}"
 
       - name: "Update part: check the updated appliance"

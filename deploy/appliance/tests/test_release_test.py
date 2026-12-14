@@ -322,6 +322,19 @@ class WorkflowVmTests(unittest.TestCase):
 
 
 class WorkflowMaskTests(unittest.TestCase):
+    def test_c_host_name_is_lowercased_before_it_is_masked(self) -> None:
+        # First start and install.sh print the name in lower case; a mask of
+        # a mixed-case spelling would not hide it.
+        workflow = (APPLIANCE.parent.parent / ".github" / "workflows" / "release-test-appliance.yml").read_text()
+        lower = workflow.index("HOST_C=${HOST_C,,}")
+        self.assertLess(lower, workflow.index('"${HOST_C}" "${ADMIN_NETWORK%/*}"'))
+        self.assertLess(lower, workflow.index('echo "HOST_C=${HOST_C}"'))
+        lowered = subprocess.run(
+            ["bash", "-c", 'v=$1; printf %s "${v,,}"', "bash", "Release-C.Lab.Example"],
+            capture_output=True, text=True, check=True, timeout=10,
+        ).stdout
+        self.assertEqual("release-c.lab.example", lowered)
+
     def test_every_mask_sends_percent_as_25(self) -> None:
         # GitHub decodes %25 in ::add-mask::, so a raw % could mask the wrong
         # text and leave the real value in the log.
@@ -766,6 +779,37 @@ class ReleaseTestScriptTests(unittest.TestCase):
         oscap = next(line for line in log if line.startswith("oscap "))
         self.assertIn("/home/admin/cis-candidate/tailoring.xml", oscap)
         self.assertIn("/home/admin/cis-candidate/ssg-ubuntu2404-ds.xml", oscap)
+
+    def test_dns_asks_as_install_sh_does(self) -> None:
+        resolvectl = 'echo "resolvectl $*" >> "$LOG"\nprintf "%s\\n" "$ANSWER"\n'
+        getent = 'echo "getent $*" >> "$LOG"\nprintf "%s\\n" "$ANSWER"\n'
+        for resolved, answer, code in (
+            (True, "c.lab.example: 192.0.2.10                      -- link: ens160", 0),
+            # systemd-resolved with --synthesize=no leaves /etc/hosts out:
+            # no record, no answer.
+            (True, "", 1),
+            (True, "c.lab.example: 192.0.2.100                     -- link: ens160", 1),
+            (False, "192.0.2.10      STREAM c.lab.example", 0),
+            (False, "", 1),
+        ):
+            with self.subTest(resolved=resolved, answer=answer):
+                self.log.write_text("")
+                self.stub_remote(json.dumps({
+                    "systemctl": "exit 0\n" if resolved else "exit 3\n",
+                    "resolvectl": resolvectl,
+                    "getent": getent,
+                }))
+                self.env["ANSWER"] = answer
+                result = self.run_script("dns", "192.0.2.10", "c.lab.example")
+
+                self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+                if code:
+                    self.assertIn("c.lab.example does not resolve to 192.0.2.10 through DNS", result.stderr)
+                lookup = [line for line in self.logged() if line.startswith(("resolvectl ", "getent "))]
+                if resolved:
+                    self.assertEqual(["resolvectl query --legend=no --synthesize=no --cache=no -4 c.lab.example"], lookup)
+                else:
+                    self.assertEqual(["getent -s dns ahostsv4 c.lab.example"], lookup)
 
     def test_cis_stops_when_oscap_cannot_scan(self) -> None:
         self.stub_remote(json.dumps({"oscap": "exit 1\n"}))

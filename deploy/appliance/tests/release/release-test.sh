@@ -42,6 +42,10 @@
 #       the appliance: only the hash leaves it.
 #   secrets-kept <before> <after>
 #       Fails when a Secret of the before list is gone or has other data.
+#   dns <address> <host name>
+#       Fails unless the host name resolves to <address> through DNS, asked
+#       on the appliance as install.sh asks: an entry in /etc/hosts does
+#       not count.
 #   update <address> <form-2 download> <OS-package file> <version>
 #       Update the appliance as the guide says: copy both files, unpack the
 #       download, run install.sh --os-packages --confirm-backup. Restart
@@ -287,6 +291,19 @@ command_secrets_kept() {
     ok "the update kept all $(wc -l <"$1" | xargs) Secrets of the meho namespace"
 }
 
+command_dns() {
+    (($# == 2)) || usage
+    local answer
+    # As dns_addresses in deploy/linux-server/lib/checks.sh: systemd-resolved
+    # answers from /etc/hosts too, unless asked with --synthesize=no.
+    # shellcheck disable=SC2016 # $1 is the remote sh's argument
+    answer=$(command_root "$1" sh -c 'if systemctl is-active --quiet systemd-resolved; then resolvectl query --legend=no --synthesize=no --cache=no -4 "$1"; else getent -s dns ahostsv4 "$1"; fi' \
+        sh "$2" 2>/dev/null) || true
+    grep -qwF -- "$1" <<<"$answer" ||
+        fail "$2 does not resolve to $1 through DNS on $1. Ask the lab owner to create the A record (the secret MEHO_TEST_HOSTNAME_C)."
+    ok "$2 resolves to $1 through DNS"
+}
+
 command_update() {
     (($# == 4)) || usage
     local address=$1 download=$2 packages=$3 version=$4 folder deadline boot now rc=0 record installed deb
@@ -382,6 +399,7 @@ main() {
         not-worse) command_not_worse "$@" ;;
         secrets) command_secrets "$@" ;;
         secrets-kept) command_secrets_kept "$@" ;;
+        dns) command_dns "$@" ;;
         update) command_update "$@" ;;
         destroy) command_destroy "$@" ;;
         *) usage ;;
