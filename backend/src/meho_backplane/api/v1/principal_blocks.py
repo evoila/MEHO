@@ -23,7 +23,9 @@ Routes (REST and CLI only; there is no MCP tool):
   ``unknown_login``. Every other text is a login id, and MEHO stores its
   block. The answer says in one sentence that the block is stored
   (``message``). The answer and the list name the agent of a block of an
-  agent name (``agent``).
+  agent name (``agent``). The block revokes every live run approval that
+  the person approved in the block's scope, and the answer says how many
+  (``run_approvals_ended``).
 * ``DELETE /api/v1/principals/blocked/{sub}`` -- unblock. 404 when there
   is no block the admin may remove. A tenant admin removes the blocks of
   their tenant; a platform admin removes every block of another person's
@@ -201,6 +203,9 @@ class BlockCreated(BlockRead):
     """Response of ``POST /api/v1/principals/blocked``."""
 
     message: str = Field(description="One sentence that says the block is stored.")
+    run_approvals_ended: int = Field(
+        description="How many run approvals that this person approved the block revoked."
+    )
 
 
 class BlockListResponse(BaseModel):
@@ -250,7 +255,7 @@ async def block_principal_route(
     """Block a login. Blocking again in the same scope updates the reason."""
     structlog.contextvars.bind_contextvars(audit_op_id="principal.block", audit_op_class="write")
     try:
-        person = await block_principal(operator, body.sub, body.reason)
+        person, ended = await block_principal(operator, body.sub, body.reason)
     except CannotBlockSelfError as exc:
         raise HTTPException(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -266,7 +271,11 @@ async def block_principal_route(
             status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="principal_block_check_unavailable",
         ) from exc
-    return BlockCreated(**_read(person).model_dump(), message=stored_sentence(person.sub))
+    return BlockCreated(
+        **_read(person).model_dump(),
+        message=stored_sentence(person.sub),
+        run_approvals_ended=ended,
+    )
 
 
 @router.delete("/{sub}", response_model=UnblockResponse)

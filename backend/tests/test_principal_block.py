@@ -17,6 +17,7 @@ What these tests check:
   block, with a fresh sign-in and a reason. There is no MCP tool.
 * Each block and each unblock writes one audit row with the admin, the
   login and the reason.
+* The block answer says how many run approvals of the person it revoked.
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ from meho_backplane.db.models import (
     ApprovalRequestStatus,
     AuditLog,
     PrincipalBlock,
+    RunApproval,
     Tenant,
 )
 from meho_backplane.main import app
@@ -498,6 +500,38 @@ async def test_block_again_updates_the_reason_and_unblock_of_nobody_is_404(
 
     (row,) = await _rows(_BLOCKED)
     assert row.reason == "second"
+
+
+@pytest.mark.asyncio
+async def test_the_block_answer_says_how_many_run_approvals_ended(
+    _client: tuple[httpx.AsyncClient, Any],
+) -> None:
+    ac, key = _client
+    await _seed_tenants()
+    now = datetime.now(UTC)
+    async with get_sessionmaker()() as session:
+        session.add(
+            RunApproval(
+                tenant_id=_TENANT_A,
+                principal_sub="svc-of-the-run",
+                work_ref="run-1",
+                entries=[{"connector_id": "vmware-rest-9.0", "op_id": "POST:/vcenter/vm"}],
+                reason="build",
+                requested_at=now,
+                expires_at=now + timedelta(hours=1),
+                approved_at=now,
+                approved_by_sub=_BLOCKED,
+            )
+        )
+        await session.commit()
+
+    first = await _block(ac, _admin(key))
+    again = await _block(ac, _admin(key), reason="still away")
+
+    assert first.status_code == 201, first.text
+    assert first.json()["run_approvals_ended"] == 1
+    # It was revoked by the first block, so the second one ends nothing.
+    assert again.json()["run_approvals_ended"] == 0
 
 
 @pytest.mark.asyncio

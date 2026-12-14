@@ -23,7 +23,8 @@ operations one run may use and approve it once.
    the `work_ref` of `call_operation`). A call that is on the list runs
    without a new approval.
 5. **It ends** when the add-on calls `.../{id}/end`, when a person revokes
-   it, or at `expires_at` (default 24 hours, at most 7 days).
+   it, or at `expires_at` (default 24 hours, at most 7 days). A block of
+   the person who approved it revokes it too (see below).
 
 **Design choice for the add-on gate (comment of 2026-10-21 on the issue).**
 The add-on does not decide anything itself. It asks MEHO for a run
@@ -154,6 +155,12 @@ call, it calls `consult_and_record_run_approval`:
   The key is the `sub`, never a client name.
 - An entry must match the connector id and op id exactly, and the target
   as in the table above. An exact target wins over a target kind.
+- A matching row covers no call while the person who approved it is
+  blocked in the row's tenant (`is_principal_blocked`, with the copy of the
+  block list of up to 5 seconds). This holds also for a block that did not
+  revoke the row. The call waits for a person, and the gate logs
+  `run_approval_approver_blocked`. A block list that cannot be read stops
+  the call with `PrincipalBlockUnavailableError`.
 - A matching row covers the call only while the person who approved it
   may approve this call. The gate asks the one approve rule
   (`approved_run_rights.approve_rule_answer`, the same rule as for one
@@ -463,10 +470,29 @@ There is no MCP tool. Approving is a person's decision (v0.1-spec §7).
 - No push to the add-on when the decision is made; the add-on polls the
   show route.
 
+## A block of the person who approved
+
+When an admin blocks a person (`block_principal` in
+`auth/principal_block.py`), the same transaction revokes every live run
+approval that this person approved, in the block's scope: the admin's
+tenant, or every tenant for a platform admin's block
+(`end_for_blocked_approver` in `operations/run_approvals.py`).
+
+- A live run approval is approved, not revoked, not ended and before
+  `expires_at`. A pending, revoked, ended or expired one is left alone.
+- Each revoke stores the admin in `revoked_by_sub` and "The person who
+  approved it was blocked." in `revoked_reason`. It writes one
+  `run_approval.revoke` audit row in the tenant of the run approval, with
+  the admin as the one who acted.
+- The REST answer of the block says how many ended
+  (`run_approvals_ended`). The console page of the block does not show it.
+- An unblock does not bring a revoked run approval back. The add-on asks
+  for a new one.
+
 ## Tests
 
 `tests/test_run_approvals.py` (call time, dispatch, revoke, end, expiry,
-destructive, root commands, tenants, target kinds),
+destructive, root commands, tenants, target kinds, a blocked approver),
 `tests/test_approve_rule_run_approvals.py` (who may approve the list and
 who may turn a pending one down, the level in force of an entry with its
 named target, the note on the card before and after the approve),

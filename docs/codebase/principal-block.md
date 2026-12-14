@@ -44,6 +44,16 @@ How fast a block holds:
 - Test on PostgreSQL with two real processes:
   `tests/integration/test_principal_block_two_processes_pg.py`.
 
+What a block does to run approvals:
+
+- The block revokes every live run approval that the blocked person
+  approved, in the block's scope, in the transaction that writes the
+  block. Each revoke gets one `run_approval.revoke` audit row. The REST
+  answer says how many ended (`run_approvals_ended`).
+- A run approval whose approver is blocked covers no call, also when the
+  block did not revoke it. See
+  [run-approvals.md](run-approvals.md#a-block-of-the-person-who-approved).
+
 What a block does to approved requests:
 
 - The block ends every approved request of the login that has not run, in

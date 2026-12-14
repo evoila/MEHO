@@ -40,6 +40,9 @@ Where it is checked (all through :func:`is_principal_blocked`):
   when that login is blocked;
 * an approved call, which does not run while the person who asked is
   blocked (:func:`~meho_backplane.operations.approval_queue.refuse_resume_if_asker_blocked`);
+* a call under a run approval, which that run approval does not cover
+  while the person who approved it is blocked
+  (:mod:`~meho_backplane.operations.run_approval_gate`);
 * each step of a multi-step operation;
 * a running call, at fixed points while it runs (:func:`raise_if_send_refused`).
   A call that reaches such a point while its login is blocked ends with
@@ -497,9 +500,13 @@ async def block_principal(
     reason: str,
     *,
     route: tuple[str, str] = ("POST", _REST_ROUTE),
-) -> BlockedPerson:
-    """Block *sub*: a login id or an agent name. The block row and its audit row commit together.
+) -> tuple[BlockedPerson, int]:
+    """Block *sub*: a login id or an agent name. Return the block and how many run approvals ended.
 
+    The block row, its audit row and the revoke of every live run approval
+    that *sub* approved in the block's scope commit together, each revoke
+    with its own audit row
+    (:func:`~meho_backplane.operations.run_approvals.end_for_blocked_approver`).
     After the write, every approved request of *sub* that has not run is
     ended in the block's scope
     (:func:`~meho_backplane.operations.approval_queue.end_approved_requests_of_blocked_login`).
@@ -534,7 +541,7 @@ async def block_principal(
         "blocked_by_sub": operator.sub,
         "blocked_at": now,
     }
-    await _database_step(
+    ended = await _database_step(
         lambda: _write_block(operator, values, route),
         event="principal_block_write_failed",
         operation="block",
@@ -549,11 +556,18 @@ async def block_principal(
     await end_approved_requests_of_blocked_login(
         operator, sub, None if scope == BLOCK_SCOPE_ALL else operator.tenant_id
     )
-    return BlockedPerson(sub, scope, reason, operator.sub, now)
+    return BlockedPerson(sub, scope, reason, operator.sub, now), ended
 
 
-async def _write_block(operator: Operator, values: dict[str, Any], route: tuple[str, str]) -> None:
-    """Write the block row (insert, or update the row that is there) and its audit row."""
+async def _write_block(operator: Operator, values: dict[str, Any], route: tuple[str, str]) -> int:
+    """Write the block row (insert, or update the row that is there) and its audit row.
+
+    In the same transaction it revokes the live run approvals of the
+    blocked person, and returns how many.
+    """
+    # Imported here: the operations package imports this module.
+    from meho_backplane.operations.run_approvals import end_for_blocked_approver
+
     changed = {k: v for k, v in values.items() if k not in ("sub", "scope")}
     async with get_sessionmaker()() as session:
         await raise_if_unknown_agent(session, operator, values["sub"])
@@ -578,7 +592,11 @@ async def _write_block(operator: Operator, values: dict[str, Any], route: tuple[
                 "reason": values["reason"],
             },
         )
+        ended = await end_for_blocked_approver(
+            session, operator, values["sub"], values["tenant_id"], route
+        )
         await session.commit()
+    return ended
 
 
 def block_set_digest(blocks: Iterable[BlockedPerson]) -> str:

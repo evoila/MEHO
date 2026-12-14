@@ -2960,8 +2960,11 @@ type BlockCreated struct {
 	// Message One sentence that says the block is stored.
 	Message string `json:"message"`
 	Reason  string `json:"reason"`
-	Scope   string `json:"scope"`
-	Sub     string `json:"sub"`
+
+	// RunApprovalsEnded How many run approvals that this person approved the block revoked.
+	RunApprovalsEnded int    `json:"run_approvals_ended"`
+	Scope             string `json:"scope"`
+	Sub               string `json:"sub"`
 }
 
 // BlockListResponse Response of “GET /api/v1/principals/blocked“.

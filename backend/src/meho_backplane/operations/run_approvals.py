@@ -22,7 +22,9 @@ lets a person approve the whole list of one run once:
    ``run_approval_id`` too. Every call still goes through the policy gate
    and the audit log.
 4. It ends when the add-on ends the run (:meth:`RunApprovalService.end`),
-   when a person revokes it, or at ``expires_at``.
+   when a person revokes it, or at ``expires_at``. A block of the person
+   who approved it revokes it too (:func:`end_for_blocked_approver`), and
+   a run approval whose approver is blocked covers no call.
 
 Rules that never change:
 
@@ -117,6 +119,7 @@ from meho_backplane.operations.service_grants import (
     delete_grant_reason,
 )
 from meho_backplane.policy.approve_rule import Relation, may_approve
+from meho_backplane.session_store.audit import add_audit_row
 
 __all__ = [
     "DEFAULT_RUN_APPROVAL_HOURS",
@@ -130,6 +133,7 @@ __all__ = [
     "RunApprovalService",
     "RunApprovalValidationError",
     "as_utc",
+    "end_for_blocked_approver",
     "target_kinds_enabled",
 ]
 
@@ -151,6 +155,9 @@ RIGHTS_CHANGE_TURN_DOWN = (
     "approves or turns down this list. It covers no call, and it ends when the "
     "add-on ends its run or when it expires."
 )
+
+#: Why a block revoked a run approval. It names no admin and no block reason.
+BLOCKED_APPROVER_REASON = "The person who approved it was blocked."
 
 #: How long a run approval lasts when the request names no ``expires_at``.
 DEFAULT_RUN_APPROVAL_HOURS = 24
@@ -641,6 +648,84 @@ async def _insert_one_open(session: AsyncSession, row: RunApproval, now: datetim
         if not winners:
             raise
         raise _still_open(winners[0], now) from exc
+
+
+async def end_for_blocked_approver(
+    session: AsyncSession,
+    operator: Operator,
+    sub: str,
+    tenant_id: uuid.UUID | None,
+    route: tuple[str, str],
+) -> int:
+    """Revoke every live run approval that *sub* approved, and return how many.
+
+    The block (:func:`~meho_backplane.auth.principal_block.block_principal`)
+    calls it in the transaction that writes the block, so the block and
+    these revokes commit together. *tenant_id* is the tenant of the block,
+    ``None`` for a block in every tenant. A run approval that is pending,
+    revoked, ended or expired is left alone. *operator* (the admin) is the
+    one who revoked, and each revoke gets one ``run_approval.revoke`` audit
+    row in the tenant of the run approval, with the method and path of
+    *route*. A run approval that a revoke or an end changes at the same
+    moment is counted only by the step that changed it.
+    """
+    now = datetime.now(UTC)
+    query = select(RunApproval).where(
+        RunApproval.approved_by_sub == sub,
+        RunApproval.approved_at.is_not(None),
+        RunApproval.revoked_at.is_(None),
+        RunApproval.ended_at.is_(None),
+    )
+    if tenant_id is not None:
+        query = query.where(RunApproval.tenant_id == tenant_id)
+    rows = [row for row in (await session.scalars(query)).all() if _status(row, now) == "approved"]
+    if not rows:
+        return 0
+    revoked = set(
+        (
+            await session.scalars(
+                update(RunApproval)
+                .where(
+                    RunApproval.id.in_([row.id for row in rows]),
+                    RunApproval.revoked_at.is_(None),
+                    RunApproval.ended_at.is_(None),
+                )
+                .values(
+                    revoked_at=now,
+                    revoked_by_sub=operator.sub,
+                    revoked_reason=BLOCKED_APPROVER_REASON,
+                )
+                .returning(RunApproval.id)
+                .execution_options(synchronize_session=False)
+            )
+        ).all()
+    )
+    for row in rows:
+        if row.id not in revoked:
+            continue
+        add_audit_row(
+            session,
+            # The row goes into the run approval's tenant; the admin who blocked acted.
+            operator.model_copy(update={"tenant_id": row.tenant_id}),
+            op_id="run_approval.revoke",
+            method=route[0],
+            path=route[1],
+            payload={
+                "run_approval_id": str(row.id),
+                "principal_sub": row.principal_sub,
+                "work_ref": row.work_ref,
+                "approved_by_sub": sub,
+                "reason": BLOCKED_APPROVER_REASON,
+            },
+        )
+        _log.info(
+            "run_approval_revoked",
+            tenant_id=str(row.tenant_id),
+            run_approval_id=str(row.id),
+            revoked_by_sub=operator.sub,
+            approver_blocked=True,
+        )
+    return len(revoked)
 
 
 class RunApprovalService:

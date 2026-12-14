@@ -31556,6 +31556,11 @@
             "type": "string",
             "title": "Message",
             "description": "One sentence that says the block is stored."
+          },
+          "run_approvals_ended": {
+            "type": "integer",
+            "title": "Run Approvals Ended",
+            "description": "How many run approvals that this person approved the block revoked."
           }
         },
         "type": "object",
@@ -31565,7 +31570,8 @@
           "reason",
           "blocked_by_sub",
           "blocked_at",
-          "message"
+          "message",
+          "run_approvals_ended"
         ],
         "title": "BlockCreated",
         "description": "Response of ``POST /api/v1/principals/blocked``."

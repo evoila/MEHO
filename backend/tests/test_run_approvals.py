@@ -12,7 +12,10 @@ A person approves the operation list of one automation run once. Then:
 * a destructive call waits for a person, even when it is on the list;
 * a call that runs a command as root on the host waits too, also a safe one;
 * an approval in tenant A does nothing in tenant B;
-* a target kind entry works only with the tenant setting on.
+* a target kind entry works only with the tenant setting on;
+* a block of the person who approved revokes their live run approvals in
+  the block's scope, and while they are blocked their run approvals cover
+  no call.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from sqlalchemy import select, update
 
 from meho_backplane import op_classes
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.principal_block import block_principal, reset_block_cache
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.connectors.schemas import FingerprintResult, OperationResult, ProbeResult
@@ -39,6 +43,7 @@ from meho_backplane.db.models import (
     EndpointDescriptor,
     OperationPolicyOverride,
     PermissionVerdict,
+    PrincipalBlock,
     RunApproval,
     Target,
     Tenant,
@@ -61,6 +66,7 @@ from meho_backplane.operations.run_approval_schemas import (
     RunApprovalRead,
 )
 from meho_backplane.operations.run_approvals import (
+    BLOCKED_APPROVER_REASON,
     ROOT_SHELL_REFUSAL,
     RunApprovalConflictError,
     RunApprovalGroupError,
@@ -1465,4 +1471,142 @@ async def test_the_wait_reason_names_a_run_approval_that_ends_while_the_call_is_
         f"run approval {approval_id} lists this call, but the person who approved it "
         "may not approve it at the level dangerous"
     ) in reason
+    assert await _use_rows(approval_id) == []
+
+
+# ---------------------------------------------------------------------------
+# A block of the person who approved
+# ---------------------------------------------------------------------------
+
+_APPROVER = "person-approver"
+
+
+def _blocking_admin(*, platform_admin: bool = False) -> Operator:
+    admin = _operator(sub="admin-blocker", kind=PrincipalKind.USER, role=TenantRole.TENANT_ADMIN)
+    return admin.model_copy(update={"platform_admin": platform_admin})
+
+
+async def _approved_run(
+    work_ref: str, *, tenant_id: uuid.UUID = _TENANT_A, approver: Operator | None = None
+) -> uuid.UUID:
+    """A run approval of *work_ref* that lists ``_WRITE_OP`` with no target."""
+    service = RunApprovalService()
+    with bound_target_view(WHOLE_TENANT):
+        read = await service.request(
+            _operator(tenant_id=tenant_id),
+            RunApprovalCreate(
+                work_ref=work_ref,
+                entries=[RunApprovalEntry(connector_id=_CONNECTOR, op_id=_WRITE_OP)],
+                reason="build one VM",
+            ),
+        )
+        await service.approve(approver or _person(tenant_id), read.id)
+    return read.id
+
+
+async def _status_of(tenant_id: uuid.UUID, run_approval_id: uuid.UUID) -> RunApprovalRead:
+    return await RunApprovalService().get(tenant_id, run_approval_id)
+
+
+async def _revoke_rows() -> list[AuditLog]:
+    async with get_sessionmaker()() as s:
+        rows = (await s.scalars(select(AuditLog))).all()
+    return [r for r in rows if r.payload.get("op_id") == "run_approval.revoke"]
+
+
+async def _block_row(scope: uuid.UUID) -> None:
+    """A block of the approver written straight into the table, with no revoke."""
+    async with get_sessionmaker()() as s:
+        s.add(
+            PrincipalBlock(
+                sub=_APPROVER,
+                scope=str(scope),
+                tenant_id=scope,
+                reason="left the team",
+                blocked_by_sub="admin-blocker",
+                blocked_at=datetime.now(UTC),
+            )
+        )
+        await s.commit()
+    reset_block_cache()
+
+
+@pytest.mark.asyncio
+async def test_a_block_in_every_tenant_revokes_each_live_run_approval_of_the_approver(
+    run_ref: str,
+) -> None:
+    in_a = await _approved_run(_RUN)
+    in_b = await _approved_run(_RUN, tenant_id=_TENANT_B)
+    other_person = _operator(sub="person-other", kind=PrincipalKind.USER)
+    of_another_person = await _approved_run("run-0002", approver=other_person)
+    ended_before = await _approved_run("run-0003")
+    await RunApprovalService().end(_operator(), ended_before)
+    admin = _blocking_admin(platform_admin=True)
+
+    _, ended = await block_principal(admin, _APPROVER, "left the team")
+
+    assert ended == 2
+    for tenant_id, run_approval_id in ((_TENANT_A, in_a), (_TENANT_B, in_b)):
+        read = await _status_of(tenant_id, run_approval_id)
+        assert read.status == "revoked"
+        assert read.revoked_by_sub == "admin-blocker"
+        assert read.revoked_reason == BLOCKED_APPROVER_REASON
+    assert (await _status_of(_TENANT_A, of_another_person)).status == "approved"
+    assert (await _status_of(_TENANT_A, ended_before)).status == "ended"
+    rows = await _revoke_rows()
+    assert {(r.tenant_id, r.payload["run_approval_id"]) for r in rows} == {
+        (_TENANT_A, str(in_a)),
+        (_TENANT_B, str(in_b)),
+    }
+    assert {r.operator_sub for r in rows} == {"admin-blocker"}
+    assert {r.payload["approved_by_sub"] for r in rows} == {_APPROVER}
+    assert (await _verdict(None))[0] is PermissionVerdict.NEEDS_APPROVAL
+
+
+@pytest.mark.asyncio
+async def test_a_tenant_admins_block_revokes_only_the_run_approvals_of_that_tenant(
+    run_ref: str,
+) -> None:
+    in_a = await _approved_run(_RUN)
+    in_b = await _approved_run(_RUN, tenant_id=_TENANT_B)
+
+    _, ended = await block_principal(_blocking_admin(), _APPROVER, "left the team")
+
+    assert ended == 1
+    assert (await _status_of(_TENANT_A, in_a)).status == "revoked"
+    assert (await _status_of(_TENANT_B, in_b)).status == "approved"
+    assert len(await _revoke_rows()) == 1
+    assert (await _verdict(None))[0] is PermissionVerdict.NEEDS_APPROVAL
+    in_tenant_b = _operator(tenant_id=_TENANT_B)
+    assert (await _verdict(None, operator=in_tenant_b))[0] is PermissionVerdict.AUTO_EXECUTE
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_approver_covers_no_call_also_when_the_block_revoked_nothing(
+    run_ref: str,
+) -> None:
+    approval_id = await _approved_run(_RUN)
+    assert (await _verdict(None, decide_only=True))[0] is PermissionVerdict.AUTO_EXECUTE
+    # A block in another tenant changes nothing here.
+    await _block_row(_TENANT_B)
+    assert (await _verdict(None, decide_only=True))[0] is PermissionVerdict.AUTO_EXECUTE
+
+    await _block_row(_TENANT_A)
+
+    assert (await _verdict(None))[0] is PermissionVerdict.NEEDS_APPROVAL
+    assert await _use_rows(approval_id) == []
+    assert (await _status_of(_TENANT_A, approval_id)).status == "approved"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("stub_op")
+async def test_dispatch_under_a_run_approval_of_a_blocked_approver_waits(run_ref: str) -> None:
+    approval_id = await _approved(RunApprovalEntry(connector_id=_STUB_CONNECTOR, op_id=_STUB_OP))
+    await _block_row(_TENANT_A)
+
+    result = await dispatch(
+        operator=_operator(), connector_id=_STUB_CONNECTOR, op_id=_STUB_OP, target=None, params={}
+    )
+
+    assert result.status == "awaiting_approval", result
     assert await _use_rows(approval_id) == []

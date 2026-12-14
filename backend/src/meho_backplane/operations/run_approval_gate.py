@@ -6,6 +6,9 @@
 The policy gate calls :func:`consult_and_record_run_approval` for a service
 principal whose call would wait for approval and that no standing grant
 covers. The rules are in :mod:`meho_backplane.operations.run_approvals`.
+A run approval whose approver is blocked in its tenant covers no call
+(:func:`~meho_backplane.auth.principal_block.is_principal_blocked`); this
+holds also for a block that did not revoke it.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from sqlalchemy import select
 from meho_backplane.auth.caller_record import caller_columns
 from meho_backplane.auth.current_tenant import tenant_role_source_payload
 from meho_backplane.auth.operator import Operator
+from meho_backplane.auth.principal_block import is_principal_blocked
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditEventClass, AuditLog, EndpointDescriptor, RunApproval
 from meho_backplane.op_classes import needs_per_call_approval
@@ -178,9 +182,11 @@ async def _find_covering(
     """The live run approval that covers this call, and how its list matched it.
 
     A run approval covers the call only while the person who approved it
-    may approve the call: at *level*, the level in force the policy gate
-    decided with, under *policy*, the policy files it decided with
-    (:func:`_approver_may_approve`). The other rows are still looked at.
+    is not blocked in its tenant, and may approve the call: at *level*, the
+    level in force the policy gate decided with, under *policy*, the policy
+    files it decided with (:func:`_approver_may_approve`). The other rows
+    are still looked at. A block list that cannot be read raises
+    :class:`~meho_backplane.auth.principal_block.PrincipalBlockUnavailableError`.
     The id of each run approval that lists the call but whose approver may
     not approve it goes into *refused*, for the wait reason
     (:func:`approver_wait_note`).
@@ -188,6 +194,11 @@ async def _find_covering(
     for row, matched_by in await _matching_rows(
         operator, work_ref=work_ref, connector_id=connector_id, op_id=op_id, target=target
     ):
+        if row.approved_by_sub is not None and await is_principal_blocked(
+            row.approved_by_sub, row.tenant_id
+        ):
+            _log.info("run_approval_approver_blocked", run_approval_id=str(row.id), op_id=op_id)
+            continue
         if _approver_may_approve(row, level, op_id, policy):
             return row, matched_by
         refused.append(row.id)
