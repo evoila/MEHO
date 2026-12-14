@@ -4586,6 +4586,16 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.0</strong></td>
+<td>The switch <code>APPROVAL_RETRY_OWN_AUDIT_ROW</code> is on by default from release 0.50. After the upgrade, a retry with the same <code>idempotency_key</code> that gets the waiting (or approved) request writes its own <code>approval.reuse</code> audit row. The row names the reused request and the session of the retry. The <code>audit_id</code> in the answer of the retry is this new row, not the row of the first call. There is still no second <code>approval.pending</code> event.</td>
+<td>A script that reads the <code>audit_id</code> of a retry gets the retry's own row; the first call's row is its <code>parent_audit_id</code>. To turn it off, set the switch with Helm: <code>extraEnv: [{name: APPROVAL_RETRY_OWN_AUDIT_ROW, value: "false"}]</code>.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
+<td>The switch <code>APPROVAL_SAME_CALL_REUSE</code> is on by default from release 0.50. After the upgrade, a call that must wait for approval gets the request that already waits, when the same login in the same tenant sent the same call before (same operation, connector, target, params and work reference). When the connection settings of the target changed in between (for example its port), the call gets a new request. So a second call with the same content gets the waiting request of the first call: an agent can get back a request id that it did not make. The answer has that request's <code>approval_request_id</code> and <code>approval_request_reused: true</code>, and the call writes its own <code>approval.reuse</code> audit row. The approver sees the change once, not twice. A call inside an agent run and a step of a multi-step operation always get their own request.</td>
+<td>An agent or a script that counts on a new request for every call must accept <code>approval_request_reused: true</code> and the id of the earlier request. To turn it off, set the switch with Helm: <code>extraEnv: [{name: APPROVAL_SAME_CALL_REUSE, value: "false"}]</code>. A retry key that was linked to a request while the switch was on keeps finding that request.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
 <td>Texts about a call that waits say only that it waits for approval. They do not say who approves. This holds on these pages of the web console: the Operations page, the secret value page, the Vault page, the connection check, the classify page, the credential card of a connector, and the windows that create a Keycloak user or reset a password. A Reader who tries to decide a request in the web console reads "Your role is too low to decide approval requests."; the text names no approver flag. The Operator line of <code>meho status</code> says what the approve rule gives an Operator: "you may approve changes up to <code>dangerous</code>, also your own". For a call whose answer only the caller gets, the approve cards of the web console name both ways it can run: in the wait of a hosted agent run that asked and still waits, or when the person who asked sends the call once more.</td>
 <td>No action. A script that reads one of these texts reads the new text.</td>
 </tr>
@@ -4628,6 +4638,11 @@ Rows of the next release are in this table at once.</p>
 <td><strong>v0.50.0</strong></td>
 <td>The REST route <code>POST /api/v1/approvals/&lt;id&gt;/reveal</code> and the install variable <code>MCP_REVEAL_FETCH</code> are gone. A call to the old route gets the answer of an unknown route (HTTP 404 or 405) and runs nothing. An install that still sets <code>MCP_REVEAL_FETCH</code> starts as before; MEHO does not read the variable. On MCP, <code>call_operation</code> with <code>approval_request_id</code> reads only the state of your own approval request (with <code>MCP_OWN_REQUEST_STATUS</code> on). For your own request with <code>reveal_secret</code>, it is refused with the reason code <code>reveal_console_only</code>, one sentence and the address of the web console, and uses up nothing. This holds in every state of the request (it waits, it is approved, the approval is used, it is rejected or expired). With <code>MCP_OWN_REQUEST_STATUS</code> off, <code>call_operation</code> has no such input, and a call that sends it is refused as bad input. After the approval, the person who asked opens the value page of the request in the web console (<code>/ui/secret-values/&lt;id&gt;</code>) and presses "Show value", within the fetch time after the approval. The command line texts after an approve name only this page. See https://github.com/evoila/meho/blob/main/docs/codebase/approvals.md.</td>
 <td>Take <code>MCP_REVEAL_FETCH</code> out of the install settings. Change every script that calls <code>POST /api/v1/approvals/&lt;id&gt;/reveal</code> or sends <code>approval_request_id</code> to get a value: the person who asked reads the value on the value page of the web console. No schema action.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
+<td>The switch <code>AUDIT_SECRET_READ_AS</code> is on by default from release 0.50. After the upgrade, every audit read (REST, <code>meho audit</code>, the MCP audit tools and the web console) shows the field <code>secret_read_as</code>: the id of the login under which the secret a call used was read from the secret store, in that call or in an earlier call of the same caller. It can also be one of three fixed texts (<code>meho</code>, <code>check-runner</code>, <code>kept-login:reader-unknown</code>). It is empty when the call used no secret. MEHO wrote this column before the upgrade too, so rows of the last release can show a value.</td>
+<td>None; a client that refuses fields it does not know must accept <code>secret_read_as</code>. To turn it off, set the switch with Helm: <code>extraEnv: [{name: AUDIT_SECRET_READ_AS, value: "false"}]</code>.</td>
 </tr>
 <tr>
 <td><strong>v0.50.0</strong></td>
@@ -4686,6 +4701,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.0</strong></td>
+<td>The switch <code>EMBEDDING_MODEL_HEALTH_CHECK</code> is on by default from release 0.50. After the upgrade, when the stored search vectors come from another model than <code>RETRIEVAL_EMBEDDING_MODEL</code> names, <code>/ready</code> and the <code>meho_status</code> tool show the new check <code>embedding_model</code>, which names both models. The check never makes MEHO not ready. An install whose stored vectors match the set model sees no change.</td>
+<td>When the check shows, embed the stored vectors again (<code>python -m meho_backplane.retrieval.reembed</code> in the backplane container) and restart MEHO. To turn the check off, set the switch with Helm: <code>extraEnv: [{name: EMBEDDING_MODEL_HEALTH_CHECK, value: "false"}]</code>.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
 <td><code>meho policy explain</code> now lists who may approve as roles from the one approve rule: <code>approvers.roles</code> (<code>Operator</code>, <code>Admin</code>, <code>Platform Admin</code>, the lowest first), at the level the call counts as. The fields <code>approvers.groups</code> and <code>approvers.floor</code> are gone, <code>approvers.rule</code> now names a rule of the approve rule (for example <code>approve:operator_up_to_dangerous</code>), and the new <code>approvers.reason</code> says why no role is named. The stored <code>routing</code> section no longer makes this list, and a stored routing that is not valid no longer gives a 409 from explain. So the list names Operators for a <code>dangerous</code> call, where it named only Admins before.</td>
 <td>A script that reads <code>approvers.groups</code> from <code>POST /api/v1/policy/explain</code> (also under <code>request</code>, for a stored request) must read <code>approvers.roles</code> instead. The values are role names (<code>Operator</code>, <code>Admin</code>, <code>Platform Admin</code>), not group names (<code>MEHO-Operators</code>, <code>MEHO-Admins</code>). A script that reads <code>approvers.floor</code> must stop reading it: no field takes its place. Update the <code>meho</code> command line together with the server, so <code>meho policy explain</code> prints the new list.</td>
 </tr>
@@ -4741,8 +4761,33 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.0</strong></td>
-<td>A new switch <code>K8S_APPLY_PREVIEW_DRY_RUN</code>, off by default. With it on, <code>preview_operation</code> for <code>k8s.apply</code> asks the cluster what the apply would do: it sends a server-side apply for every document of the manifest, with the target's own cluster account. Every request that can change something carries <code>dryRun=All</code>; the only other requests are <code>GET</code> reads of the cluster's API list (<code>/version</code>, <code>/api</code>, <code>/apis</code> and the group paths). Nothing is stored on the cluster. The preview then shows for each document whether the apply creates it, changes it or is refused, or that the cluster did not check it. MEHO records each such preview in one audit row of the class read. Only a caller with the role Operator or higher, whom the policy does not refuse the apply, gets this dry run. The apply itself waits for approval, and its approval request is not changed. With the switch off, nothing changes.</td>
-<td>None. To turn it on, set the switch with Helm: <code>extraEnv: [{name: K8S_APPLY_PREVIEW_DRY_RUN, value: "true"}]</code>. The cluster account of each Kubernetes target needs the rights of the real apply; the dry run needs the same rights.</td>
+<td>The switch <code>K8S_APPLY_ONE_APPROVAL_HINT</code> is on by default from release 0.50. After the upgrade, the one-line summary of <code>k8s.apply</code> in every <code>search_operations</code> answer is "Server-side apply one or more manifests in order, in one call; one approval covers the whole call." The longer texts of this switch reach an agent only while <code>OPERATION_CONTRACT_GUIDANCE</code> is on, and that switch stays off. The risk level, the approval rule and the parameters of <code>k8s.apply</code> do not change.</td>
+<td>None. To get the old summary back, set the switch with Helm: <code>extraEnv: [{name: K8S_APPLY_ONE_APPROVAL_HINT, value: "false"}]</code>.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
+<td>The switch <code>K8S_APPLY_PREVIEW_DRY_RUN</code> is on by default from release 0.50. After the upgrade, <code>preview_operation</code> for <code>k8s.apply</code> contacts the cluster: it sends a server-side apply for every document of the manifest, with the target's own cluster account. Every request that can change something carries <code>dryRun=All</code>; the only other requests are <code>GET</code> reads of the cluster's API list (<code>/version</code>, <code>/api</code>, <code>/apis</code> and the group paths). Nothing is stored on the cluster. The preview shows for each document whether the apply creates it, changes it or is refused, or that the cluster did not check it. A cluster account that may not apply gets <code>refused</code> for each document. MEHO writes one audit row of the class read for each such preview. Only a caller with the role Operator or higher, whom the policy does not refuse the apply, gets this dry run. The apply itself waits for approval as before, and its approval request is not changed.</td>
+<td>The cluster account of each Kubernetes target needs the rights of the real apply; the dry run needs the same rights. To turn the dry run off, set the switch with Helm: <code>extraEnv: [{name: K8S_APPLY_PREVIEW_DRY_RUN, value: "false"}]</code>. The preview then never contacts the cluster.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
+<td>The switch <code>KB_SEARCH_PLAIN_SENTENCES</code> is on by default from release 0.50. After the upgrade, a knowledge search with a question that no passage holds word for word gets a second word search: a passage then needs only one of the first 32 different words of the question. So a long question, for example a pasted ticket sentence, can get hits and word scores where it had none, and the order of the hits of <code>search_knowledge</code> and of a knowledge search on REST can change. A question that some passage holds word for word is answered as before. Memory search and operation search do not change.</td>
+<td>None. To turn it off, set the switch with Helm: <code>extraEnv: [{name: KB_SEARCH_PLAIN_SENTENCES, value: "false"}]</code>.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
+<td>The switch <code>KB_SEARCH_WORD_HINT</code> (Helm: <code>config.kbSearchWordHint</code>) is on by default from release 0.50. After the upgrade, the shape of a <code>search_knowledge</code> answer changes: it has the new field <code>word_match</code>, <code>some</code> when at least one stored hit matched words of the question and <code>none</code> when no hit did. The text of the <code>query</code> input tells the agent to search with a few key words, and to search again with other words when <code>word_match</code> is <code>none</code>.</td>
+<td>None; a client that refuses fields it does not know must accept <code>word_match</code>. To turn it off, set the Helm value <code>config.kbSearchWordHint: "false"</code>.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
+<td>The switch <code>KB_WIKI_FILTERED_SEARCH</code> (Helm: <code>config.kbWikiFilteredSearch</code>) is on by default from release 0.50. After the upgrade, a <code>search_knowledge</code> call (and <code>POST /api/v1/retrieve</code>) whose only filters are <code>product</code> and/or <code>version</code> also searches the tenant's wiki, when the wiki's collection applies these filters. So such an answer can hold wiki hits where it had none, and a filtered search sends more queries to the docs service: one search more, and <code>read_docs</code> can read a hit a second time with the caller's exact filter values. An install without the docs add-on or without a wiki sees no change.</td>
+<td>None. To turn it off, set the Helm value <code>config.kbWikiFilteredSearch: "false"</code>. Every filter then skips the wiki.</td>
+</tr>
+<tr>
+<td><strong>v0.50.0</strong></td>
+<td>The switch <code>KB_WIKI_INTERLEAVE</code> (Helm: <code>config.kbWikiInterleave</code>) is on by default from release 0.50. After the upgrade, the order of the hits in a <code>search_knowledge</code> answer changes when the tenant's wiki has hits: store hits and wiki hits come in turns (store hit 1, wiki hit 1, store hit 2, ...), not all store hits first. When the answer is too large, the last places of both lists are left out. The tool text of <code>search_knowledge</code> says so. The REST answer does not change. An install without a wiki sees no change in the order.</td>
+<td>An agent or a script that reads the first hit as the best hit of the whole list must read the best hit of each source. To turn it off, set the Helm value <code>config.kbWikiInterleave: "false"</code>.</td>
 </tr>
 <tr>
 <td><strong>v0.50.0</strong></td>
