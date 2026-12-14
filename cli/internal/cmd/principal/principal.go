@@ -110,6 +110,15 @@ func newUnblockCmd() *cobra.Command {
 			"`meho login` token is not enough for it. A reason has 1 to 500 characters, " +
 			"with at least one character that is not a blank. MEHO writes the reason and the " +
 			"sign-in to the audit log.",
+		Annotations: map[string]string{
+			"docs-reference-note": "On another person's login, a tenant admin removes the block of " +
+				"their own tenant. A platform admin removes every block of that login, the block " +
+				"of the current tenant and a block in every tenant, whatever their role group in " +
+				"the current tenant is. On the Blocked people page of the web console this needs " +
+				"tenant_admin in the current tenant. On your own login (a platform admin whom a " +
+				"tenant admin blocked), the command removes only the block of the current tenant, " +
+				"with --reason and a fresh sign-in in the browser.",
+		},
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,

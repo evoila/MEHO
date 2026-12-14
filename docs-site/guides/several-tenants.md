@@ -431,7 +431,13 @@ A platform admin **may not**:
   carries the platform admin claim.
 
 Every audit row of a request where the role came from the platform admin
-group carries `tenant_role_source: platform_admin`.
+group carries `tenant_role_source: platform_admin`. Over REST and MCP this
+also holds for a platform admin whose role group in the tenant is Readers or
+Operators: the
+role that MEHO's role checks use then comes from the platform admin group.
+The field says where that role comes from. It does not say that a page of
+the web console used it: the checks inside the web console pages decide by
+the role group.
 
 ## When a change takes effect
 

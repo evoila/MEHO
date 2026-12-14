@@ -327,6 +327,13 @@ ALLOWED: Final[tuple[Stays, ...]] = (
         "It only records the group: the role that the token gives in its own "
         "tenant, kept when a platform admin works in another tenant.",
     ),
+    Stays(
+        "auth/current_tenant.py",
+        "_role_from_platform_admin_group",
+        ("operator.effective_tenant_role is not operator.tenant_role",),
+        "It only records where the role came from, as a field of the audit row. "
+        "It decides nothing.",
+    ),
     Stays("auth/rbac.py", "require_role._checker", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
     Stays("auth/rbac.py", "require_operator_for_call", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
     Stays("auth/rbac.py", "require_approvals_access", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),

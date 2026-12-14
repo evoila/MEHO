@@ -109,7 +109,11 @@ this stage it exposes:
     and the console's bind step `_verify_session_token` in
     `ui/auth/refresh.py`) puts `tenant_role_source: platform_admin` into the
     payload of every audit row of such a request that the middleware or
-    the MCP dispatcher writes. A console route that checks no role (the
+    the MCP dispatcher writes. It does the same for a platform admin
+    whose role group in the tenant is lower than `tenant_admin`: the role
+    helper gives them `tenant_admin`
+    (`_role_from_platform_admin_group` in `auth/current_tenant.py`, also
+    read by `tenant_role_source_payload`). A console route that checks no role (the
     account pages, the memory preview) gets the same note from
     `require_ui_session` (`ui/auth/middleware.py`): it binds what the
     session's last token check showed (`session_role_from_platform_admin`

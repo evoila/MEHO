@@ -1351,7 +1351,9 @@ in `all_tools_for` (`mcp/registry.py`) and re-checked at `tools/call` in
    info resource (`meho://tenant/{tenant_id}/info`) is the role that the
    role checks of the MCP door use. `tenant_role` in the answer of
    `meho_status` is the same role: the two fields agree. For a Platform
-   Admin both are `tenant_admin`, whatever their group is. When the
+   Admin both are `tenant_admin` in the selected tenant, whatever their
+   group is. A login with several tenants that selected none gets
+   `tenant_role: null` in `meho_status`. When the
    login token carries a tenant list (the `meho_tenants` claim), the
    `tenants` list of `meho_status` keeps the role group of the person in
    each tenant, for example `read_only`. A token without that list gives
