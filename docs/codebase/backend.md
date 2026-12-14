@@ -113,11 +113,19 @@ this stage it exposes:
     whose role group in the tenant is lower than `tenant_admin`: the role
     helper gives them `tenant_admin`
     (`_role_from_platform_admin_group` in `auth/current_tenant.py`, also
-    read by `tenant_role_source_payload`). A console route that checks no role (the
-    account pages, the memory preview) gets the same note from
-    `require_ui_session` (`ui/auth/middleware.py`): it binds what the
-    session's last token check showed (`session_role_from_platform_admin`
-    in `ui/auth/revalidation.py`), without a new token check. The kept
+    read by `tenant_role_source_payload`). A console route that checks the
+    token leaves the note in both cases: its bind step
+    `_verify_session_token` calls `bind_tenant_role_source`. A console
+    route that checks no role (the account pages, the memory preview)
+    gets its note from `require_ui_session` (`ui/auth/middleware.py`),
+    without a new token check. It binds the flag that the session's last
+    token check kept (`session_role_from_platform_admin` in
+    `ui/auth/revalidation.py`). That flag is
+    `operator.role_from_platform_admin`, which is true only for a
+    platform admin with no role group in the tenant. So such a route
+    leaves the note for a platform admin with no role group in the
+    tenant, and no note for a platform admin whose role group there is
+    lower than `tenant_admin`. The kept
     answer names the token and the tenant it came from. After a tenant
     switch, or after another route refreshed the stored token, the session
     middleware checks the token again before the next answer. The session
