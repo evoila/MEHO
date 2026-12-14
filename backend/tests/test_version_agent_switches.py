@@ -44,6 +44,7 @@ AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "agent_target_high_risk",
         "approval_retry_own_audit_row",
         "approval_same_call_reuse",
+        "audit_secret_read_as",
         "audit_session_links",
         "checks_agent_events",
         "checks_failed_call_details",
@@ -88,12 +89,13 @@ AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
     }
 )
 
-#: The agent-facing switches that are on when nothing sets them (release
-#: 0.50). Every other agent-facing switch is off.
+#: The ten agent-facing switches that are on when nothing sets them
+#: (release 0.50). Every other agent-facing switch is off.
 ON_BY_DEFAULT: frozenset[str] = frozenset(
     {
         "approval_retry_own_audit_row",
         "approval_same_call_reuse",
+        "audit_secret_read_as",
         "embedding_model_health_check",
         "k8s_apply_one_approval_hint",
         "k8s_apply_preview_dry_run",
@@ -103,10 +105,6 @@ ON_BY_DEFAULT: frozenset[str] = frozenset(
         "kb_wiki_interleave",
     }
 )
-
-#: ``audit_secret_read_as`` is on by default too. It is not agent-facing, so
-#: ``GET /version`` does not list it; its default is pinned here by name.
-ON_BY_DEFAULT_NOT_ON_VERSION: frozenset[str] = frozenset({"audit_secret_read_as"})
 
 #: Settings that do not change what an AI agent sees.
 NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
@@ -135,7 +133,6 @@ NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "approval_presence_touch_valid_seconds",
         "approval_reveal_fetch_window_seconds",
         "audit_client_identity",
-        "audit_secret_read_as",
         "audit_wrapper_rows_retired",
         "backplane_url",
         "bedrock_default_model",
@@ -414,10 +411,9 @@ def test_version_lists_each_switch_at_its_default(
 
 
 def test_on_by_default_names_are_known_settings() -> None:
-    assert len(ON_BY_DEFAULT | ON_BY_DEFAULT_NOT_ON_VERSION) == 10
+    assert len(ON_BY_DEFAULT) == 10
     assert ON_BY_DEFAULT <= AGENT_FACING_SETTINGS
     assert not ON_BY_DEFAULT & INT_SETTINGS
-    assert ON_BY_DEFAULT_NOT_ON_VERSION <= NOT_AGENT_FACING_SETTINGS
 
 
 def test_only_the_named_agent_facing_fields_have_the_default_on() -> None:
@@ -425,7 +421,7 @@ def test_only_the_named_agent_facing_fields_have_the_default_on() -> None:
     assert on == set(ON_BY_DEFAULT)
 
 
-@pytest.mark.parametrize("name", sorted(ON_BY_DEFAULT | ON_BY_DEFAULT_NOT_ON_VERSION))
+@pytest.mark.parametrize("name", sorted(ON_BY_DEFAULT))
 def test_switch_is_on_when_nothing_sets_it(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     monkeypatch.delenv(name.upper(), raising=False)
     get_settings.cache_clear()
@@ -434,7 +430,7 @@ def test_switch_is_on_when_nothing_sets_it(monkeypatch: pytest.MonkeyPatch, name
     assert getattr(get_settings(), name) is True
 
 
-@pytest.mark.parametrize("name", sorted(ON_BY_DEFAULT | ON_BY_DEFAULT_NOT_ON_VERSION))
+@pytest.mark.parametrize("name", sorted(ON_BY_DEFAULT))
 @pytest.mark.parametrize("value", ["false", "0"])
 def test_switch_can_still_be_turned_off(
     monkeypatch: pytest.MonkeyPatch, name: str, value: str

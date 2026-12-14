@@ -446,9 +446,11 @@ def _active_catalog() -> tuple[MetaToolSpec, ...]:
     With ``KB_WIKI_INTERLEAVE`` or ``KB_SEARCH_WORD_HINT`` on,
     ``search_knowledge`` is built again with the texts these switches set.
 
-    Off (the default): :data:`_META_TOOL_CATALOG` as it is. On: the same
-    catalog, with the three operation tools built from the MCP tools in the
-    place of the hand-written copies. Tool names and order do not change.
+    With these switches, ``AGENT_OPERATION_TOOLS_FROM_MCP`` and
+    ``SEARCH_TYPED_FIRST`` all off: :data:`_META_TOOL_CATALOG` as it is.
+    With ``AGENT_OPERATION_TOOLS_FROM_MCP`` on: the same catalog, with the
+    three operation tools built from the MCP tools in the place of the
+    hand-written copies. Tool names and order do not change.
 
     The ``include_raw`` input of the two discovery tools follows the
     ``SEARCH_TYPED_FIRST`` switch in both forms (#4712). So the MCP-based
