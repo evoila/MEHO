@@ -21,17 +21,18 @@ one tool row, and the tool answer shows the role the run acts with.
 * Control: the row of the person's own request, for the platform admin
   without a role group, carries the note.
 
-A streamed run runs inside the caller's own context, so the note is
-cleared there while the stream waits between events. Three more tests drive
-:meth:`~meho_backplane.agent.invocation.AgentInvoker.stream_events` as the
-event stream route does and check that the note is bound again: when the
-caller closes the stream after its first event (a lost client), when the
-run ends with an error, and after the last event.
+A streamed run runs inside the caller's own context. Each step of the run
+runs without the note, but the caller has it at every event. Three more
+tests drive :meth:`~meho_backplane.agent.invocation.AgentInvoker.stream_events`
+as the event stream route does and check that the caller has the note at
+each event and after the stream: when the caller closes the stream after its
+first event (a lost client), when the run ends with an error, and after the
+last event. One more test sends the stream through the real app and lets the
+first frame fail to send: the stored request row keeps the note.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -48,6 +49,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import select
+from starlette.requests import ClientDisconnect
 
 from meho_backplane.agent.invocation import AgentInvoker, reset_agent_invoker_for_testing
 from meho_backplane.agent.run import AgentRunEvent, AgentRunEventKind, PydanticAgentRun
@@ -199,27 +201,83 @@ async def _stream_with_note(model: FunctionModel) -> AsyncIterator[tuple[Any, Ag
 
 
 @pytest.mark.usefixtures("_env")
-async def test_note_is_bound_again_when_the_caller_closes_the_stream_early() -> None:
+async def test_caller_has_the_note_while_paused_and_after_an_early_close() -> None:
     stream = await _stream_with_note(_model([]))
     await anext(stream)
-    assert tenant_role_source_from_context() == {}
-    # An early close raises this error, pinned on purpose. The point is the note after the close.
-    with pytest.raises(asyncio.CancelledError):
-        await stream.aclose()
+    assert tenant_role_source_from_context() == _BOUND
+    await stream.aclose()
     assert tenant_role_source_from_context() == _BOUND
 
 
 @pytest.mark.usefixtures("_env")
-async def test_note_is_bound_again_when_the_run_ends_with_an_error() -> None:
+async def test_caller_has_the_note_at_each_event_and_after_a_run_error() -> None:
     stream = await _stream_with_note(_failing_model())
-    kinds = [event.kind async for _run_id, event in stream]
-    assert kinds[-1] is AgentRunEventKind.ERROR
+    seen = [(event.kind, tenant_role_source_from_context()) async for _run_id, event in stream]
+    assert seen[-1][0] is AgentRunEventKind.ERROR
+    assert all(note == _BOUND for _kind, note in seen)
     assert tenant_role_source_from_context() == _BOUND
 
 
 @pytest.mark.usefixtures("_env")
-async def test_note_is_bound_again_after_the_last_event() -> None:
+async def test_caller_has_the_note_at_each_event_and_after_the_last_event() -> None:
     stream = await _stream_with_note(_model([]))
-    kinds = [event.kind async for _run_id, event in stream]
-    assert kinds[-1] is AgentRunEventKind.FINAL
+    seen = [(event.kind, tenant_role_source_from_context()) async for _run_id, event in stream]
+    assert seen[-1][0] is AgentRunEventKind.FINAL
+    assert all(note == _BOUND for _kind, note in seen)
     assert tenant_role_source_from_context() == _BOUND
+
+
+@pytest.mark.usefixtures("_env")
+async def test_request_row_keeps_the_note_when_the_first_frame_cannot_be_sent() -> None:
+    """The client goes away while the first event of the stream is sent.
+
+    The real app gets the request as an ASGI server with spec version 2.4
+    gives it, and the server's send fails on the first body frame. The
+    stored audit row of the person's request still carries the note.
+    """
+    await _seed_definition(name=_AGENT)
+    reset_agent_invoker_for_testing(
+        AgentInvoker(runtime=PydanticAgentRun(model_factory=lambda: _model([])))
+    )
+    key = make_rsa_keypair("kid-role-note-send")
+    login = mint_token(
+        key, sub=_SUB, platform_admin=True, extra_claims={"meho_tenants": [_NO_GROUP]}
+    )
+    path = _DOORS["events"]
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [
+            (b"host", b"testserver"),
+            (b"authorization", f"Bearer {login}".encode()),
+            (b"meho-tenant", str(_TENANT_A).encode()),
+            (b"content-type", b"application/json"),
+        ],
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 443),
+        "state": {},
+    }
+    messages = [{"type": "http.request", "body": b'{"input": "go"}', "more_body": False}]
+
+    async def receive() -> dict[str, Any]:
+        return messages.pop(0) if messages else {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.body" and message.get("body"):
+            raise OSError("the client went away")
+
+    with respx.mock as mock:
+        mock_discovery_and_jwks(mock, public_jwks(key))
+        with pytest.raises(ClientDisconnect):
+            await app(scope, receive, send)
+
+    request_rows = [row for row in await _rows() if row.path == path]
+    assert request_rows
+    assert all((row.payload or {}).get(_NOTE) == "platform_admin" for row in request_rows)

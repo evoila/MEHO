@@ -139,9 +139,14 @@ this stage it exposes:
     (`AUDIT_WRAPPER_ROWS_RETIRED=true`) and the writer's row is the only
     one. Writers that have the operator at hand (approval decisions,
     standing grants, add-on runs, topology edits and refresh, gateway
-    commands, agent tool calls) add the key themselves with
+    commands) add the key themselves with
     `tenant_role_source_payload(operator)`, so it is there also outside
-    a request.
+    a request. The tool rows of a hosted agent run carry no note: the
+    agent acts with its narrowed copy of the person
+    (`auth/delegation.py::delegated_operator`), which has no
+    `role_from_platform_admin`, and the run's steps run without the bound
+    note (`docs/codebase/agent-runtime.md`, "Whose identity a direct run
+    uses").
   - Status without a tenant: `GET /api/v1/health` uses
     `verify_jwt_allow_unchosen`. A login with several tenants and no
     header gets `Operator.tenant_chosen=False`; the route then skips the

@@ -803,12 +803,15 @@ identity of its parent.
 The narrowed copy also has no `role_from_platform_admin`, and the run starts
 without the role note of the person's request
 (`auth/current_tenant.py::without_tenant_role_source`, used where
-`_launch_run` starts the loop task and around the loop of `stream_events`). So the audit
-rows of the run's tool calls carry no `tenant_role_source: platform_admin`:
-the agent acts as `operator` at most, whatever role the person has. The
-audit row of the person's own request keeps the note. A streamed run runs in
-the caller's own context, so while it waits between two events, that context
-has no note. The note is bound again when the stream ends or is closed.
+`_launch_run` starts the loop task and around each step of the loop of
+`stream_events`). So the audit rows of the run's tool calls carry no
+`tenant_role_source: platform_admin`: the agent acts as `operator` at most,
+whatever role the person has. The audit row of the person's own request
+keeps the note. A streamed run runs in the caller's own context. Only the
+steps of the run (getting the next event and saving it) run without the
+note. The caller has the note at every event it gets and after the stream.
+So the request row keeps the note, also when the client goes away while an
+event is sent.
 
 The policy gate (`operations/_validate.py::policy_gate`) also reads the
 binding. It works out the agent's verdict from its `agent:<name>` grants

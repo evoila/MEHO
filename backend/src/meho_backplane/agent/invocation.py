@@ -1913,18 +1913,26 @@ class AgentInvoker:
         # Usage of the requests the run finished, kept current by the runtime,
         # so a run that ends by an error or a closed stream is still charged.
         usage_sink: list[TokenUsage] = []
+        stream = self._runtime.stream_events(
+            definition,
+            delegated_operator(operator),
+            inputs,
+            run_id,
+            usage_sink=usage_sink,
+            model=chosen,
+        )
         try:
-            # The run acts with the agent's narrowed login: its audit rows
-            # carry no role note, the rows of the person's request keep it.
-            with without_tenant_role_source():
-                async for event in self._runtime.stream_events(
-                    definition,
-                    delegated_operator(operator),
-                    inputs,
-                    run_id,
-                    usage_sink=usage_sink,
-                    model=chosen,
-                ):
+            while True:
+                # The run acts with the agent's narrowed login: each step of
+                # the run (the next event and its save) runs without the role
+                # note of the person's request, so the run's audit rows carry
+                # none. The caller has the note at every yield: its request
+                # row keeps it, also when the client goes away during a send.
+                with without_tenant_role_source():
+                    try:
+                        event = await anext(stream)
+                    except StopAsyncIteration:
+                        break
                     if event.kind is AgentRunEventKind.FINAL:
                         terminal_output = _project_output(event.data.get("output"))
                         usage = event.usage
@@ -1934,7 +1942,7 @@ class AgentInvoker:
                     elif event.kind is AgentRunEventKind.TURN:
                         turns += 1
                     await events.save_event(event)
-                    yield run_id, event
+                yield run_id, event
         finally:
             await heartbeat.close()
             agent_run_audit_meta_var.reset(meta_token)
