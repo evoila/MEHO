@@ -3903,10 +3903,13 @@ own disk.</p>
 
   Console:  https://meho.example.com/ui/
   Address:  10.0.0.10
+  Connectors: none
   One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/first-login-passwords
   One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/unseal-key
   One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/bootloader-password
 </code></pre></div>
+<p><code>Connectors:</code> lists evoila's connector packages in this appliance. The
+open-source appliance shows <code>none</code>.</p>
 <p>When a step failed, the screen shows <code>First start stopped:</code> and one
 <code>[FAIL]</code> line with the fix for that step. Follow that fix. Change the
 vApp options of the VM only when the fix says so: then power the VM
