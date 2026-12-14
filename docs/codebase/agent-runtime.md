@@ -807,11 +807,16 @@ without the role note of the person's request
 `stream_events`). So the audit rows of the run's tool calls carry no
 `tenant_role_source: platform_admin`: the agent acts as `operator` at most,
 whatever role the person has. The audit row of the person's own request
-keeps the note. A streamed run runs in the caller's own context. Only the
-steps of the run (getting the next event and saving it) run without the
-note. The caller has the note at every event it gets and after the stream.
-So the request row keeps the note, also when the client goes away while an
-event is sent.
+keeps the note.
+
+A streamed run runs in the caller's own context, so one rule covers both
+bindings. Only inside a step of the run (getting the next event and saving
+it, and the close of the stream) is the agent bound as the actor and the
+note cleared. At every event the caller gets, and after the stream, the
+caller has its own actor and its own note. So the audit row of the person's
+request names the person and keeps the note, also when the client goes away
+while an event is sent. The tool calls run inside a step, so their rows
+name the agent as the actor.
 
 The policy gate (`operations/_validate.py::policy_gate`) also reads the
 binding. It works out the agent's verdict from its `agent:<name>` grants

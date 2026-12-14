@@ -437,7 +437,8 @@ Operators: the
 role that MEHO's role checks use then comes from the platform admin group.
 The field says where that role comes from. It does not say that a page of
 the web console used it: the checks inside the web console pages decide by
-the role group.
+the role group. The tool calls of a hosted agent run are not such requests:
+the agent acts with its own login, so their audit rows carry no note.
 
 ## When a change takes effect
 

@@ -18,8 +18,8 @@ one tool row, and the tool answer shows the role the run acts with.
   whose role group there is Operators.
 * Both audit modes: request audit rows on and off
   (``AUDIT_WRAPPER_ROWS_RETIRED``).
-* Control: the row of the person's own request, for the platform admin
-  without a role group, carries the note.
+* Control: the row of the person's own request carries the note, for both
+  logins.
 
 A streamed run runs inside the caller's own context. Each step of the run
 runs without the note, but the caller has it at every event. Three more
@@ -28,11 +28,16 @@ as the event stream route does and check that the caller has the note at
 each event and after the stream: when the caller closes the stream after its
 first event (a lost client), when the run ends with an error, and after the
 last event. One more test sends the stream through the real app and lets the
-first frame fail to send: the stored request row keeps the note.
+first frame fail to send: the stored request row keeps the note and names
+the person, not the agent. The 8 run cases check that the tool row names the
+agent as actor, with the caller kind ``service_agent``. The last
+test gives the invoker a runtime whose event stream fails at its start: the
+heartbeat stops and the stored run is ``failed``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -61,7 +66,7 @@ from meho_backplane.auth.current_tenant import (
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, RoleGroup, TenantMembership, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog
+from meho_backplane.db.models import AgentRun, AgentRunStatus, AuditLog
 from meho_backplane.main import app
 from meho_backplane.settings import get_settings
 from tests._oidc_jwt_helpers import (
@@ -159,13 +164,13 @@ async def test_tool_rows_of_a_run_carry_no_platform_admin_note(door: str, group:
     assert len(tool_rows) == 1, [row.path for row in rows]
     assert tool_rows[0].operator_sub == _SUB
     assert tool_rows[0].actor_sub == f"agent:{_AGENT}"
+    assert tool_rows[0].caller_kind == "service_agent"
     assert _NOTE not in (tool_rows[0].payload or {})
     assert [_acting_role(answer) for answer in answers] == ["operator"]
 
-    if group == _NO_GROUP:
-        request_rows = [row for row in rows if row.path == _DOORS[door]]
-        assert request_rows, [row.path for row in rows]
-        assert all((row.payload or {}).get(_NOTE) == "platform_admin" for row in request_rows)
+    request_rows = [row for row in rows if row.path == _DOORS[door]]
+    assert request_rows, [row.path for row in rows]
+    assert all((row.payload or {}).get(_NOTE) == "platform_admin" for row in request_rows)
 
 
 _BOUND = {_NOTE: "platform_admin"}
@@ -180,7 +185,9 @@ def _failing_model() -> FunctionModel:
     return FunctionModel(fn)
 
 
-async def _stream_with_note(model: FunctionModel) -> AsyncIterator[tuple[Any, AgentRunEvent]]:
+async def _stream_with_note(
+    model: FunctionModel, runtime: type[PydanticAgentRun] = PydanticAgentRun
+) -> AsyncIterator[tuple[Any, AgentRunEvent]]:
     """Bind the note as the REST bind step does, then open the run's event stream."""
     await _seed_definition(name=_AGENT)
     person = Operator(
@@ -196,7 +203,7 @@ async def _stream_with_note(model: FunctionModel) -> AsyncIterator[tuple[Any, Ag
     person = await select_current_tenant(person, str(_TENANT_A))
     bind_tenant_role_source(person)
     assert tenant_role_source_from_context() == _BOUND
-    invoker = AgentInvoker(runtime=PydanticAgentRun(model_factory=lambda: model))
+    invoker = AgentInvoker(runtime=runtime(model_factory=lambda: model))
     return invoker.stream_events(person, _AGENT, "go")
 
 
@@ -233,7 +240,9 @@ async def test_request_row_keeps_the_note_when_the_first_frame_cannot_be_sent() 
 
     The real app gets the request as an ASGI server with spec version 2.4
     gives it, and the server's send fails on the first body frame. The
-    stored audit row of the person's request still carries the note.
+    stored audit row of the person's request carries the note and names
+    the person: no agent as actor, and the caller kind of a person's REST
+    login.
     """
     await _seed_definition(name=_AGENT)
     reset_agent_invoker_for_testing(
@@ -281,3 +290,33 @@ async def test_request_row_keeps_the_note_when_the_first_frame_cannot_be_sent() 
     request_rows = [row for row in await _rows() if row.path == path]
     assert request_rows
     assert all((row.payload or {}).get(_NOTE) == "platform_admin" for row in request_rows)
+    # The row names the person who asked over REST, not the agent.
+    assert [(row.actor_sub, row.caller_kind) for row in request_rows] == [
+        (None, "personal_agent")
+    ] * len(request_rows)
+
+
+class _RuntimeFailsAtStart(PydanticAgentRun):
+    """A runtime whose event stream fails before it gives its iterator."""
+
+    def stream_events(self, *args: Any, **kwargs: Any) -> AsyncIterator[AgentRunEvent]:
+        raise RuntimeError("the runtime did not start")
+
+
+@pytest.mark.usefixtures("_env")
+async def test_a_stream_that_fails_at_its_start_stops_the_heartbeat_and_fails_the_run() -> None:
+    stream = await _stream_with_note(_model([]), runtime=_RuntimeFailsAtStart)
+    with pytest.raises(RuntimeError, match="the runtime did not start"):
+        await anext(stream)
+
+    heartbeats = [
+        task
+        for task in asyncio.all_tasks()
+        if task.get_name().startswith("agent-heartbeat-") and not task.done()
+    ]
+    assert heartbeats == []
+    async with get_sessionmaker()() as session:
+        runs = list((await session.execute(select(AgentRun))).scalars())
+    assert [run.status for run in runs] == [AgentRunStatus.FAILED.value]
+    assert runs[0].error == "the runtime did not start"
+    assert tenant_role_source_from_context() == _BOUND
