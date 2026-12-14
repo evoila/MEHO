@@ -155,27 +155,33 @@ def test_an_operation_edit_that_names_no_copy_is_refused_after_a_second_copy_com
     assert _overrides() == 0
 
 
-def test_a_platform_admin_reader_gets_the_install_copy_in_the_picker_of_a_group_confirm(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("picked_copy", ["builtin", "tenant"])
+def test_a_platform_admin_reader_gets_both_copies_in_the_picker_of_a_group_confirm(
+    monkeypatch: pytest.MonkeyPatch, picked_copy: str
 ) -> None:
+    """A platform admin counts as an Admin of the tenant, so the dialog lists its copy too."""
     person, body, _table = _open_the_only_install_copy(monkeypatch, TenantRole.READ_ONLY)
     try:
         url = re.search(r'hx-post="([^"]+/confirm-attributes)"', body)
         assert url is not None, body
         refused = person.post(url.group(1))
-        picked = person.post(f"{url.group(1)}?prefer=builtin")
+        nothing_stored = (_state(None), _state(_TENANT_A))
+        picked = person.post(f"{url.group(1)}?prefer={picked_copy}")
     finally:
         person.stop()
 
     _assert_refused_with_the_copies(refused)
-    assert _picks(refused.text) == ["builtin"]
+    assert _picks(refused.text) == ["tenant", "builtin"]
+    assert nothing_stored == (_UNCHANGED, _UNCHANGED)
     assert picked.status_code == 200, picked.text
-    assert _state(None)[0] is not None
-    assert _state(_TENANT_A) == _UNCHANGED
+    stored, other = (None, _TENANT_A) if picked_copy == "builtin" else (_TENANT_A, None)
+    assert _state(stored)[0] is not None
+    assert _state(other) == _UNCHANGED
 
 
-def test_a_platform_admin_reader_gets_the_install_copy_in_the_picker_of_a_bulk_confirm(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("picked_copy", ["builtin", "tenant"])
+def test_a_platform_admin_reader_gets_both_copies_in_the_picker_of_a_bulk_confirm(
+    monkeypatch: pytest.MonkeyPatch, picked_copy: str
 ) -> None:
     person, _body, table = _open_the_only_install_copy(monkeypatch, TenantRole.READ_ONLY)
     try:
@@ -183,15 +189,24 @@ def test_a_platform_admin_reader_gets_the_install_copy_in_the_picker_of_a_bulk_c
         check = re.search(r'name="ungrouped"\s+value="([^"]+)"', table)
         assert url is not None and check is not None, table
         refused = person.post(url.group(1), {"ungrouped": check.group(1)})
-        picked = person.post(f"{url.group(1)}?prefer=builtin", {"ungrouped": check.group(1)})
+        nothing_stored = (_state(None), _state(_TENANT_A))
+        picked_table = person.get(f"{_REVIEW}/waiting-groups?prefer={picked_copy}").text
+        picked_check = re.search(r'name="ungrouped"\s+value="([^"]+)"', picked_table)
+        assert picked_check is not None, picked_table
+        picked = person.post(
+            f"{url.group(1)}?prefer={picked_copy}", {"ungrouped": picked_check.group(1)}
+        )
     finally:
         person.stop()
 
     _assert_refused_with_the_copies(refused)
-    assert _picks(refused.text) == ["builtin"]
+    assert _picks(refused.text) == ["tenant", "builtin"]
+    assert nothing_stored == (_UNCHANGED, _UNCHANGED)
     assert picked.status_code == 200, picked.text
-    assert _state(None)[1] is not None
-    assert _state(_TENANT_A) == _UNCHANGED
+    assert "Not confirmed" not in picked.text
+    stored, other = (None, _TENANT_A) if picked_copy == "builtin" else (_TENANT_A, None)
+    assert _state(stored)[1] is not None
+    assert _state(other) == _UNCHANGED
 
 
 def _policy_of(text: str) -> tuple[str, str]:

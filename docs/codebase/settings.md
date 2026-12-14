@@ -88,7 +88,8 @@ While the install has no settings revision and no target
 (`is_first_run` in `service.py`), `GET /ui/` sends such a person to this page
 (`lands_on_settings`). The page then offers two choices: fill in the target
 form, or import a settings file. "Fill in the form" shows only for a person
-with `tenant_admin` in the current tenant, because only they may use that form.
+with `tenant_admin` in the current tenant, or a platform admin, whatever their
+role group there is, because only they may use that form.
 Once a target or a revision exists, the dashboard is the landing page again.
 This holds in every install form. There is no page before login.
 

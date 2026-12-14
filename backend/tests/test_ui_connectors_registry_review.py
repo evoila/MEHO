@@ -1663,20 +1663,35 @@ def test_platform_admin_with_the_reader_role_opens_the_install_drawer_and_confir
     assert _read_attributes(None) == ("read", _OP_ADMIN)
 
 
-@pytest.mark.parametrize(
-    ("install", "platform_admin"),
-    [(True, None), (False, True)],
-    ids=["install-import-reader", "tenant-import-platform-admin-reader"],
-)
-def test_review_drawer_refuses_a_reader_outside_an_install_import_platform_admin(
-    install: bool, platform_admin: bool | None
-) -> None:
+@pytest.mark.parametrize("install", [True, False], ids=["install-import", "tenant-import"])
+def test_review_drawer_refuses_a_reader_who_is_no_platform_admin(install: bool) -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_connector(tenant_id=None if install else _TENANT_A)
 
-    drawer = _get_review("", role=TenantRole.READ_ONLY, platform_admin=platform_admin)
+    drawer = _get_review("", role=TenantRole.READ_ONLY, platform_admin=None)
 
     assert drawer.status_code == 403
+    assert "operator_required" in drawer.text
+
+
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_platform_admin_below_admin_opens_the_drawer_of_a_tenant_import_and_confirms(
+    monkeypatch: pytest.MonkeyPatch, role: TenantRole
+) -> None:
+    """A platform admin counts as an Admin of the tenant, whatever their role group is."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_connector(tenant_id=_TENANT_A)
+
+    drawer = _get_review("", role=role, platform_admin=True)
+    body = _get_review("/groups/resources", role=role, platform_admin=True)
+    confirmed = _confirm_click(monkeypatch, fresh=True, role=role, platform_admin=True)
+
+    assert drawer.status_code == 200, drawer.text
+    assert body.status_code == 200, body.text
+    assert 'data-action="confirm-attributes"' in body.text
+    assert confirmed.status_code == 200, confirmed.text
+    assert "data-attributes-confirmed" in confirmed.text
+    assert _read_attributes() == ("read", _OP_ADMIN)
 
 
 def test_confirm_click_by_an_operator_on_a_tenant_import_stores_nothing(
@@ -1860,7 +1875,7 @@ def test_empty_error_slot_takes_no_room() -> None:
 
 
 @pytest.mark.parametrize("path", ["/groups/resources", "/groups/unknown"])
-def test_platform_admin_with_the_reader_role_gets_the_install_copy_not_the_ambiguous_panel(
+def test_platform_admin_with_the_reader_role_picks_from_both_copies_not_the_ambiguous_panel(
     path: str,
 ) -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
@@ -1870,29 +1885,45 @@ def test_platform_admin_with_the_reader_role_gets_the_install_copy_not_the_ambig
     response = _get_review(path, role=TenantRole.READ_ONLY, platform_admin=True)
 
     assert response.status_code == 409
-    assert re.findall(r'data-pick-copy="([a-z]+)"', response.text) == ["builtin"]
+    assert re.findall(r'data-pick-copy="([a-z]+)"', response.text) == ["tenant", "builtin"]
     assert "ambiguous" not in response.text.lower()
     assert "data-registry-error" not in response.text
 
 
-@pytest.mark.parametrize("path", ["", "/groups/resources"])
-def test_platform_admin_with_the_reader_role_gets_the_refusal_not_the_not_found_panel(
-    path: str,
-) -> None:
-    _seed_tenant(_TENANT_A, "tenant-a")
+def _get_missing_review(path: str, *, platform_admin: bool | None) -> Any:
     client, mock, _csrf = _client_with_role(
         tenant_id=_TENANT_A,
         operator_sub=_OP_ADMIN,
         role=TenantRole.READ_ONLY,
-        platform_admin=True,
+        platform_admin=platform_admin,
     )
     try:
-        response = client.get(
+        return client.get(
             f"/ui/connectors/registry/ghost-connector-0.0/review{path}",
             headers={"HX-Request": "true"},
         )
     finally:
         mock.stop()
+
+
+@pytest.mark.parametrize("path", ["", "/groups/resources"])
+def test_platform_admin_with_the_reader_role_gets_the_not_found_panel(path: str) -> None:
+    """The panel of a failed read is for an Operator or an Admin; a platform admin is one."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+
+    response = _get_missing_review(path, platform_admin=True)
+
+    assert response.status_code == 404
+    assert "data-registry-error" in response.text
+
+
+@pytest.mark.parametrize("path", ["", "/groups/resources"])
+def test_reader_who_is_no_platform_admin_gets_the_refusal_not_the_not_found_panel(
+    path: str,
+) -> None:
+    _seed_tenant(_TENANT_A, "tenant-a")
+
+    response = _get_missing_review(path, platform_admin=None)
 
     assert response.status_code == 403
     assert "data-registry-error" not in response.text
@@ -1925,10 +1956,17 @@ def _confirmed_by_group(tenant_id: uuid.UUID = _TENANT_A) -> dict[str, str | Non
 
 
 def _waiting_table(
-    role: TenantRole = TenantRole.TENANT_ADMIN, *, platform_admin: bool | None = None
+    role: TenantRole = TenantRole.TENANT_ADMIN,
+    *,
+    platform_admin: bool | None = None,
+    principal_kind: str | None = None,
 ) -> Any:
     client, mock, _csrf = _client_with_role(
-        tenant_id=_TENANT_A, operator_sub=_OP_ADMIN, role=role, platform_admin=platform_admin
+        tenant_id=_TENANT_A,
+        operator_sub=_OP_ADMIN,
+        role=role,
+        platform_admin=platform_admin,
+        principal_kind=principal_kind,
     )
     try:
         return client.get(
@@ -2017,6 +2055,39 @@ def test_not_confirmed_table_has_no_tick_boxes_for_an_operator() -> None:
     assert "Groups not confirmed (3)" in response.text
     assert 'name="group"' not in response.text
     assert "data-bulk-confirm-button" not in response.text
+
+
+#: Who gets the tick boxes of the table of an install import: ``(role, platform
+#: admin claim, kind of login)``, then the HTTP code and whether the boxes show.
+_TICK_BOX_CASES = [
+    ("admin", TenantRole.TENANT_ADMIN, None, None, 200, True),
+    ("platform-admin-reader", TenantRole.READ_ONLY, True, None, 200, True),
+    ("platform-admin-operator", TenantRole.OPERATOR, True, None, 200, True),
+    ("operator", TenantRole.OPERATOR, None, None, 200, False),
+    ("reader", TenantRole.READ_ONLY, None, None, 403, False),
+    ("service-operator-with-the-claim", TenantRole.OPERATOR, True, "service", 200, False),
+    ("service-reader-with-the-claim", TenantRole.READ_ONLY, True, "service", 403, False),
+    ("agent-operator-with-the-claim", TenantRole.OPERATOR, True, "agent", 200, False),
+]
+
+
+@pytest.mark.parametrize(
+    ("role", "platform_admin", "kind", "status", "boxes"),
+    [case[1:] for case in _TICK_BOX_CASES],
+    ids=[case[0] for case in _TICK_BOX_CASES],
+)
+def test_the_tick_boxes_show_for_an_admin_and_a_platform_admin_as_before(
+    role: TenantRole, platform_admin: bool | None, kind: str | None, status: int, boxes: bool
+) -> None:
+    """The check "an Admin by the one role helper" gives the answers the table gave before."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_connector(tenant_id=None, groups=_THREE_GROUPS)
+
+    response = _waiting_table(role, platform_admin=platform_admin, principal_kind=kind)
+
+    assert response.status_code == status, response.text
+    assert ('name="group"' in response.text) is boxes
+    assert ("data-bulk-confirm-button" in response.text) is boxes
 
 
 def test_bulk_confirm_stores_the_two_ticked_groups_and_not_the_third(
@@ -2117,9 +2188,29 @@ def test_single_confirm_by_a_reader_gets_the_same_refusal_for_an_existing_and_a_
     assert _read_attributes() == (None, None)
 
 
-@pytest.mark.parametrize("connector_id", [_CONNECTOR_ID, _MISSING_CONNECTOR_ID])
-def test_platform_admin_reader_gets_the_same_refusal_for_a_tenant_import_and_a_missing_one(
-    monkeypatch: pytest.MonkeyPatch, connector_id: str
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_platform_admin_below_admin_bulk_confirms_a_tenant_import(
+    monkeypatch: pytest.MonkeyPatch, role: TenantRole
+) -> None:
+    """The table after the stored step answers 200, with the confirmed groups."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_connector(tenant_id=_TENANT_A, groups=_THREE_GROUPS)
+    table = _waiting_table(role, platform_admin=True)
+    assert table.status_code == 200, table.text
+
+    response = _bulk_click(
+        monkeypatch, _ticked(table.text, "resources"), role=role, platform_admin=True
+    )
+
+    assert response.status_code == 200, response.text
+    assert "Not confirmed" not in response.text
+    confirmed = _confirmed_by_group()
+    assert confirmed["resources"] == _OP_ADMIN
+    assert {confirmed["clusters"], confirmed["nodes"]} == {None}
+
+
+def test_platform_admin_reader_gets_the_not_confirmed_panel_for_a_missing_connector(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_connector(tenant_id=_TENANT_A, groups=_THREE_GROUPS)
@@ -2130,11 +2221,11 @@ def test_platform_admin_reader_gets_the_same_refusal_for_a_tenant_import_and_a_m
         ticked,
         role=TenantRole.READ_ONLY,
         platform_admin=True,
-        connector_id=connector_id,
+        connector_id=_MISSING_CONNECTOR_ID,
     )
 
-    assert response.status_code == 403
-    assert "operator_required" in response.text
+    assert response.status_code == 200, response.text
+    assert "Not confirmed" in response.text
     assert set(_confirmed_by_group().values()) == {None}
 
 

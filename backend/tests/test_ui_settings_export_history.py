@@ -275,18 +275,23 @@ def test_first_login_lands_on_settings_with_two_choices() -> None:
         mock.stop()
 
 
-def test_a_platform_admin_who_cannot_use_the_form_gets_only_the_file_choice() -> None:
-    """The target form is open only to ``tenant_admin`` in the current tenant."""
-    client, mock, _csrf = _client(TenantRole.READ_ONLY, platform_admin=True)
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_a_platform_admin_below_admin_gets_both_choices_and_the_target_form(
+    role: TenantRole,
+) -> None:
+    """The target form is open to an Admin of the tenant; a platform admin counts as one."""
+    client, mock, _csrf = _client(role, platform_admin=True)
     try:
         assert client.get("/ui/").headers.get("location") == "/ui/settings"
         page = client.get("/ui/settings")
+        form = client.get("/ui/connectors/create")
     finally:
         mock.stop()
     assert page.status_code == 200
     assert "data-settings-first-run" in page.text
     assert 'data-action="first-run-import"' in page.text
-    assert 'data-action="first-run-form"' not in page.text
+    assert 'data-action="first-run-form"' in page.text
+    assert form.status_code == 200, form.text
 
 
 def test_once_a_target_exists_login_lands_on_the_dashboard() -> None:

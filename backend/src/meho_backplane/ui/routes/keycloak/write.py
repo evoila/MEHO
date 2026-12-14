@@ -141,7 +141,7 @@ async def _resolve_keycloak_admin_or_403(
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
     operator = await _lift_operator(session_ctx)
-    if operator.tenant_role != TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="keycloak authoring requires tenant_admin",

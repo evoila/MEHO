@@ -38,7 +38,7 @@
               <td class="text-right">
                 {% if person.sub == own_sub %}
                   {% if not platform_admin %}
-                    <span class="text-xs text-muted" data-own-login>Your own login: the console never removes a block on the admin's own login. A tenant admin cannot remove a block on their own login. Another tenant admin of that tenant removes a block of that tenant, and a platform admin with <span class="font-mono">tenant_admin</span> in the current tenant removes every block of another login, on the Blocked people page or with <span class="font-mono">meho principal unblock</span>. Only a platform admin removes a block in every tenant.</span>
+                    <span class="text-xs text-muted" data-own-login>Your own login: the console never removes a block on the admin's own login. A tenant admin cannot remove a block on their own login. Another tenant admin of that tenant removes a block of that tenant, and a platform admin removes every block of another login, on the Blocked people page or with <span class="font-mono">meho principal unblock</span>, whatever their role group in the current tenant is. Only a platform admin removes a block in every tenant.</span>
                   {% elif person.scope == scope_all %}
                     <span class="text-xs text-muted" data-own-login>Your own login, blocked in all tenants: the console never removes a block on the admin's own login. A block in every tenant stays until another platform admin removes it.</span>
                   {% else %}

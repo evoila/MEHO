@@ -352,11 +352,13 @@ def test_a_tenant_admin_who_picks_the_install_copy_is_refused_at_the_confirm(
     assert _state(_TENANT_A) == (None, None)
 
 
-def test_a_platform_admin_who_reads_the_tenant_sees_only_the_install_copy(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_a_platform_admin_below_admin_sees_both_copies_and_confirms_the_tenant_copy(
+    monkeypatch: pytest.MonkeyPatch, role: TenantRole
 ) -> None:
+    """A platform admin counts as an Admin of the tenant, whatever their role group is."""
     _seed_two_copies()
-    person = _Person(monkeypatch, TenantRole.READ_ONLY, platform_admin=True)
+    person = _Person(monkeypatch, role, platform_admin=True)
     try:
         pick = person.get(_REVIEW)
         tenant_drawer = person.get(f"{_REVIEW}?prefer=tenant")
@@ -366,11 +368,36 @@ def test_a_platform_admin_who_reads_the_tenant_sees_only_the_install_copy(
         person.stop()
 
     assert pick.status_code == 409, pick.text
-    assert _picks(pick.text) == ["builtin"]
-    assert tenant_drawer.status_code == 403
-    assert tenant_table.status_code == 403
-    assert group.status_code == 403
-    assert line.status_code == 403
+    assert _picks(pick.text) == ["tenant", "builtin"]
+    assert tenant_drawer.status_code == 200, tenant_drawer.text
+    assert 'data-review-copy="tenant"' in tenant_drawer.text
+    assert tenant_table.status_code == 200, tenant_table.text
+    assert 'name="group"' in tenant_table.text
+    assert group.status_code == 200, group.text
+    assert "data-attributes-confirmed" in group.text
+    assert line.status_code == 200, line.text
+    assert "Confirmed 1 operation\n" in line.text
+    confirmed_by, effect = _state(_TENANT_A)
+    assert confirmed_by is not None and effect is not None
+    assert _state(None) == (None, None)
+
+
+def test_a_reader_who_is_no_platform_admin_sees_no_copy_and_confirms_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _seed_two_copies()
+    person = _Person(monkeypatch, TenantRole.READ_ONLY)
+    try:
+        pick = person.get(_REVIEW)
+        tenant_drawer = person.get(f"{_REVIEW}?prefer=tenant")
+        tenant_table = person.get(f"{_REVIEW}/waiting-groups?prefer=tenant")
+        group, line = person.confirm_group_and_line("tenant")
+    finally:
+        person.stop()
+
+    for answer in (pick, tenant_drawer, tenant_table, group, line):
+        assert answer.status_code == 403, answer.text
+        assert "data-pick-copy" not in answer.text
     assert _state(_TENANT_A) == (None, None)
     assert _state(None) == (None, None)
 

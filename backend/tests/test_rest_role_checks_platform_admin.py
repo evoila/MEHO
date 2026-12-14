@@ -20,8 +20,8 @@ token.
   role, also with the platform admin claim.
 
 This file holds the ingest job of a built-in connector, ``policy explain``
-for one's own call, and the role floor of a standing grant. It also shows
-the confirm of a tenant import, which still reads the role group. The
+for one's own call, the role floor of a standing grant, and the confirm of
+the groups of a tenant import. The
 other routes are in :mod:`tests.test_rest_role_checks_platform_admin_runbooks`,
 :mod:`tests.test_rest_role_checks_platform_admin_unblock` and
 :mod:`tests.test_rest_role_checks_platform_admin_status`.
@@ -206,18 +206,37 @@ def test_a_machine_login_with_the_platform_admin_claim_makes_no_grant(column: st
     assert _stored_grants() == []
 
 
-# -- the confirm of a tenant import: it still reads the role group ----------------
+# -- the confirm of a tenant import ---------------------------------------------
 
 
 def _confirmed_by() -> str | None:
     return asyncio.run(_group()).attributes_confirmed_by
 
 
-def test_a_platform_admin_in_the_readers_group_confirms_no_group_of_a_tenant_import() -> None:
-    """The confirm check moves together with the review pages of the web console."""
+def _confirm(login: Login) -> Any:
+    return rest(login, "POST", _CONFIRM, json={"as_suggested": True})
+
+
+@pytest.mark.parametrize(("group", "platform_admin"), AS_AN_ADMIN)
+def test_a_platform_admin_confirms_a_group_of_a_tenant_import_as_an_admin(
+    group: str, platform_admin: bool
+) -> None:
+    asyncio.run(_seed_rows(tenant_id=TENANT))
+    login = Login(group, platform_admin=platform_admin)
+
+    got = _confirm(login)
+
+    assert got.status_code == 200, got.text
+    assert _confirmed_by() == login.sub
+
+
+@pytest.mark.parametrize("group", _LOWER_GROUPS)
+def test_a_person_who_is_no_platform_admin_confirms_no_group_of_a_tenant_import(
+    group: str,
+) -> None:
     asyncio.run(_seed_rows(tenant_id=TENANT))
 
-    got = rest(Login("Readers", platform_admin=True), "POST", _CONFIRM, json={"as_suggested": True})
+    got = _confirm(Login(group))
 
     assert got.status_code == 403, got.text
     assert got.json()["detail"] == (
@@ -226,11 +245,12 @@ def test_a_platform_admin_in_the_readers_group_confirms_no_group_of_a_tenant_imp
     assert _confirmed_by() is None
 
 
-def test_an_admin_of_the_tenant_confirms_a_group_of_a_tenant_import() -> None:
+@pytest.mark.parametrize("column", MACHINE_LOGINS)
+def test_a_machine_login_with_the_platform_admin_claim_confirms_no_group(column: str) -> None:
     asyncio.run(_seed_rows(tenant_id=TENANT))
-    login = Login("Admins")
 
-    got = rest(login, "POST", _CONFIRM, json={"as_suggested": True})
+    got = _confirm(Login("Operators", column=column, platform_admin=True))
 
-    assert got.status_code == 200, got.text
-    assert _confirmed_by() == login.sub
+    assert got.status_code == 403, got.text
+    assert got.json()["detail"].startswith("human_principal_required: ")
+    assert _confirmed_by() is None

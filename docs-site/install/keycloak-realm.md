@@ -1125,11 +1125,10 @@ run in the tenant of that block, with a fresh sign-in. It removes only the
 block of that tenant. A block in every tenant stays until another platform
 admin removes it. A tenant admin cannot remove a block on their own login.
 This holds on the page and with the command. Another tenant admin of that
-tenant removes a block of that tenant. A platform admin removes every block
-of another login with `meho principal unblock`, whatever their role group in
-the current tenant is. On the Blocked people page a platform admin does this
-with `tenant_admin` in the current tenant. Only a platform admin removes a
-block in every tenant.
+tenant removes a block of that tenant, and a platform admin removes every
+block of another login, on the Blocked people page or with
+`meho principal unblock`, whatever their role group in the current tenant
+is. Only a platform admin removes a block in every tenant.
 
 Who blocks whom:
 

@@ -192,7 +192,9 @@ def is_menu_admin(operator: Operator) -> bool:
     The same check as the pages: a service, runner or agent login with
     ``tenant_admin`` gets 403 there, so it does not see the entries.
     """
-    return operator.tenant_role is TenantRole.TENANT_ADMIN and is_human_principal(operator)
+    return operator.effective_tenant_role is TenantRole.TENANT_ADMIN and is_human_principal(
+        operator
+    )
 
 
 def session_client_block(session_id: uuid.UUID) -> dict[str, Any] | None:

@@ -1005,7 +1005,7 @@ class _OtherTabSwitchesTenant:
             decrypted.id, tenant_id=_TENANT_B, tenant_chosen=True, can_switch=True
         )
         operator = SimpleNamespace(
-            tenant_role=TenantRole.TENANT_ADMIN,
+            effective_tenant_role=TenantRole.TENANT_ADMIN,
             principal_kind=PrincipalKind.USER,
             role_from_platform_admin=False,
         )
@@ -1055,7 +1055,7 @@ class _OtherTabChoosesTheSameTenant:
             decrypted.id, tenant_id=_TENANT_A, tenant_chosen=True, can_switch=True
         )
         operator = SimpleNamespace(
-            tenant_role=TenantRole.TENANT_ADMIN,
+            effective_tenant_role=TenantRole.TENANT_ADMIN,
             principal_kind=PrincipalKind.USER,
             role_from_platform_admin=False,
         )
@@ -1102,15 +1102,23 @@ def test_a_refresh_that_finds_the_tenant_chosen_names_and_checks_that_tenant(
             assert "Tenant tenant-a" in page.text, path
 
 
-def _signed_in(kind: str, sub: str, claims: dict[str, Any] | None) -> tuple[Any, Any, Any]:
-    """Sign in through the real login step with a ``tenant_admin`` token of *kind*."""
+def _signed_in(
+    kind: str,
+    sub: str,
+    claims: dict[str, Any] | None,
+    *,
+    role: TenantRole = TenantRole.TENANT_ADMIN,
+    platform_admin: bool | None = None,
+) -> tuple[Any, Any, Any]:
+    """Sign in through the real login step with a token of *kind*; ``tenant_admin`` by default."""
     clear_jwks_cache()
     keypair, jwks = _make_keypair_and_jwks()
     token = mint_token(
         keypair,
         sub=sub,
         tenant_id=str(_TENANT_A),
-        tenant_role=TenantRole.TENANT_ADMIN.value,
+        tenant_role=role.value,
+        platform_admin=platform_admin,
         principal_kind=kind,
         extra_claims=claims,
     )
@@ -1163,6 +1171,44 @@ def test_only_a_person_with_tenant_admin_gets_the_menu_entry_at_sign_in_and_at_a
     assert at_token_check is sees_entry
     if page.status_code == 200:
         assert (_PAGE in page.text) is sees_entry
+
+
+@pytest.mark.parametrize(
+    ("kind", "sub", "platform_admin", "sees_entry"),
+    [
+        ("user", _OP_A, True, True),
+        ("user", _OP_A, None, False),
+        ("service", "service:bot", True, False),
+        ("agent", "agent:bot", True, False),
+    ],
+    ids=["platform-admin", "person", "service-with-the-claim", "agent-with-the-claim"],
+)
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_a_platform_admin_below_admin_gets_the_menu_entry_at_sign_in_and_at_a_token_check(
+    monkeypatch: pytest.MonkeyPatch,
+    role: TenantRole,
+    kind: str,
+    sub: str,
+    platform_admin: bool | None,
+    sees_entry: bool,
+) -> None:
+    """The menu shows the entry to every person who may open the page."""
+    _tenants()
+    client, mock, session_id = _signed_in(kind, sub, None, role=role, platform_admin=platform_admin)
+    try:
+        at_sign_in = revalidation.session_is_tenant_admin(session_id, _TENANT_A)
+        monkeypatch.setenv("UI_SESSION_READ_REVALIDATION_SECONDS", "0")
+        get_settings.cache_clear()
+        page = client.get("/ui/account")
+        at_token_check = revalidation.session_is_tenant_admin(session_id, _TENANT_A)
+        blocked_people = client.get(_PAGE)
+    finally:
+        mock.stop()
+    assert at_sign_in is sees_entry
+    assert at_token_check is sees_entry
+    assert page.status_code == 200, page.text
+    assert (_PAGE in page.text) is sees_entry
+    assert blocked_people.status_code == (200 if sees_entry else 403)
 
 
 def test_the_menu_flag_is_not_part_of_the_request_schema() -> None:
@@ -1304,6 +1350,52 @@ def test_only_a_platform_admin_removes_a_tenant_admins_block_in_every_tenant() -
     assert row["unblocked_sub"] == _BLOCKED and row["scopes"] == ["*"]
 
 
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_a_platform_admin_below_admin_removes_every_block_of_another_login_on_the_page(
+    role: TenantRole,
+) -> None:
+    """The page answers a platform admin as an Admin, whatever their role group is."""
+    _tenants()
+    _seed_blocks((_BLOCKED, "*", "blocked everywhere"), (_BLOCKED, str(_TENANT_A), "blocked in a"))
+    client, mock, csrf = _client(role=role, platform_admin=True)
+    try:
+        page = client.get(_PAGE)
+        form = _confirm_form(client, csrf, _BLOCKED)
+        removed = client.post(_UNBLOCK, data=form, headers=_csrf_headers(csrf))
+    finally:
+        mock.stop()
+    assert page.status_code == 200, page.text
+    assert _BLOCKED in page.text
+    assert removed.status_code == 303, removed.text
+    assert _block_rows() == []
+    (row,) = _unblock_rows()
+    assert row["unblocked_sub"] == _BLOCKED and sorted(row["scopes"]) == ["*", str(_TENANT_A)]
+
+
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+@pytest.mark.parametrize("claim", [None, "service", "agent"], ids=["person", "service", "agent"])
+def test_a_login_below_admin_that_is_no_platform_admin_removes_no_block_on_the_page(
+    role: TenantRole, claim: str | None
+) -> None:
+    """A machine login keeps its own role, also with the platform admin claim."""
+    _tenants()
+    _seed_blocks((_BLOCKED, str(_TENANT_A), "blocked in a"))
+    client, mock, csrf = _client(
+        role=role,
+        platform_admin=None if claim is None else True,
+        principal_kind=claim,
+        sub=_OP_A if claim is None else f"{claim}:bot",
+    )
+    try:
+        page = client.get(_PAGE)
+        removed = client.post(_UNBLOCK, data=_confirmed(_BLOCKED), headers=_csrf_headers(csrf))
+    finally:
+        mock.stop()
+    assert page.status_code == 403
+    assert removed.status_code == 403
+    assert _block_rows() == [(_BLOCKED, str(_TENANT_A), "blocked in a")]
+
+
 def test_a_platform_admin_removes_a_block_in_every_tenant_over_rest() -> None:
     _tenants()
     _seed_blocks((_BLOCKED, "*", "blocked everywhere"))
@@ -1334,26 +1426,15 @@ _PLATFORM_ADMIN_SENTENCES = (
 _TENANT_ADMIN_SENTENCES = (
     "A tenant admin cannot remove a block on their own login.",
     "Another tenant admin of that tenant removes a block of that tenant, "
-    "and a platform admin with tenant_admin in the current tenant "
-    "removes every block of another login, "
-    "on the Blocked people page or with meho principal unblock.",
+    "and a platform admin removes every block of another login, "
+    "on the Blocked people page or with meho principal unblock, "
+    "whatever their role group in the current tenant is.",
     "Only a platform admin removes a block in every tenant.",
 )
 _RULE_SENTENCES = _CONSOLE_SENTENCES + _PLATFORM_ADMIN_SENTENCES + _TENANT_ADMIN_SENTENCES
-#: principal-block.md and the user docs name the command and the page apart.
-#: The command counts a platform admin as an Admin of every tenant; the page
-#: reads the role group of the person.
-_COMMAND_AND_PAGE_SENTENCES = (
-    *_PLATFORM_ADMIN_SENTENCES,
-    _TENANT_ADMIN_SENTENCES[0],
-    "Another tenant admin of that tenant removes a block of that tenant.",
-    "A platform admin removes every block of another login with meho principal unblock, "
-    "whatever their role group in the current tenant is.",
-    "On the Blocked people page a platform admin does this with tenant_admin "
-    "in the current tenant.",
-    _TENANT_ADMIN_SENTENCES[2],
-)
-_DOC_PAGE_SENTENCES = _CONSOLE_SENTENCES + _COMMAND_AND_PAGE_SENTENCES
+#: The user docs state the rule without the sentence about the console.
+_COMMAND_AND_PAGE_SENTENCES = _PLATFORM_ADMIN_SENTENCES + _TENANT_ADMIN_SENTENCES
+_DOC_PAGE_SENTENCES = _RULE_SENTENCES
 
 
 def _plain(text: str) -> str:

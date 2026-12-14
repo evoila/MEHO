@@ -182,7 +182,7 @@ async def _require_topology_operator(
     operator acts.
     """
     operator = await lift_operator_from_session(session_ctx)
-    if operator.tenant_role not in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
+    if operator.effective_tenant_role not in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="topology refresh requires operator",

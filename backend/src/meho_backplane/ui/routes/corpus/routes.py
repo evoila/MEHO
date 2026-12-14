@@ -504,7 +504,7 @@ async def _render_corpus_index(
         # (T2 #1883): a tenant_admin gets a "Register a collection" CTA, a
         # plain operator gets a "a tenant administrator can register one" hint.
         # Derived from the already-resolved operator (no extra JWT round-trip).
-        "is_tenant_admin": operator.tenant_role == TenantRole.TENANT_ADMIN,
+        "is_tenant_admin": operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
         "csrf_token": csrf_token,
         "active_surface": "corpus",
         "page_title": "Docs Corpus",

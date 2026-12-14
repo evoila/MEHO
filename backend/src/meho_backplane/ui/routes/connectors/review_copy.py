@@ -32,11 +32,11 @@ htmx 2.0.9 does not swap an error answer, so the dialog carries the header
 ``Meho-Review-Pick-Copy``; ``static/src/app/review-pick-copy.js`` turns the
 swap on for it.
 
-Who sees which copy: an Operator or an Admin of the tenant sees every copy;
-a platform admin with another role sees the install-wide copy only, also in
-the dialog of a refused confirm. The role of each step stays where it was:
-the read checks it on the picked copy, the confirm step checks Admin of the
-tenant or platform admin on the picked copy.
+Who sees which copy: an Operator or an Admin of the tenant sees every copy,
+also in the dialog of a refused confirm. A platform admin counts as an Admin
+of the tenant, whatever their role group there is. The role of each step
+stays where it was: the read checks it on the picked copy, the confirm step
+checks the Admin role on the picked copy.
 """
 
 from __future__ import annotations
@@ -113,13 +113,11 @@ def readable_copies(operator: Operator, copies: list[ConnectorCopy]) -> list[Con
     """The copies of *copies* the person may read.
 
     An Operator or an Admin of the tenant reads every copy. A platform admin
-    with another role in the tenant reads only the install-wide copy.
-    Anyone else reads none.
+    counts as an Admin, whatever their role group in the tenant is. Anyone
+    else reads none.
     """
-    if operator.tenant_role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
+    if operator.effective_tenant_role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
         return copies
-    if operator.platform_admin:
-        return [copy for copy in copies if copy.prefer == "builtin"]
     return []
 
 

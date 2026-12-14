@@ -461,18 +461,54 @@ async def test_reader_without_platform_admin_may_not_confirm(
 
 
 @pytest.mark.asyncio
-async def test_platform_admin_who_is_not_tenant_admin_may_not_confirm_a_tenant_import(
+@pytest.mark.parametrize("role", ["operator", "read_only"])
+async def test_platform_admin_below_tenant_admin_confirms_a_tenant_import(
+    client: TestClient, role: str
+) -> None:
+    """A platform admin counts as an Admin of the tenant, whatever their role group is."""
+    tenant = uuid.uuid4()
+    await _seed_rows(tenant_id=tenant)
+    key, token = _token(tenant_id=tenant, role=role, platform_admin=True)
+
+    response = _post(client, key, token, _CONFIRM, {"as_suggested": True})
+
+    assert response.status_code == 200, response.text
+    assert (await _group()).attributes_confirmed_by == f"op-{role}"
+    assert (await _rows())["GET:/items"].effect == "read"
+    assert len(await _audit_rows("meho_connector_confirm_group_attributes")) == 1
+
+
+@pytest.mark.asyncio
+async def test_operator_who_is_no_platform_admin_may_not_confirm_a_tenant_import(
     client: TestClient,
 ) -> None:
     tenant = uuid.uuid4()
     await _seed_rows(tenant_id=tenant)
-    key, token = _token(tenant_id=tenant, role="operator", platform_admin=True)
+    key, token = _token(tenant_id=tenant, role="operator")
 
     response = _post(client, key, token, _CONFIRM, {"as_suggested": True})
 
     assert response.status_code == 403
     assert "Admin role" in response.json()["detail"]
     assert all(row.effect is None for row in (await _rows()).values())
+    assert await _audit_rows("meho_connector_confirm_group_attributes") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["service", "agent"])
+@pytest.mark.parametrize("role", ["operator", "read_only"])
+async def test_machine_login_with_the_platform_admin_claim_may_not_confirm_a_tenant_import(
+    client: TestClient, role: str, kind: str
+) -> None:
+    tenant = uuid.uuid4()
+    await _seed_rows(tenant_id=tenant)
+    key, token = _token(tenant_id=tenant, role=role, platform_admin=True, principal_kind=kind)
+
+    response = _post(client, key, token, _CONFIRM, {"as_suggested": True})
+
+    assert response.status_code == 403
+    assert all(row.effect is None for row in (await _rows()).values())
+    assert (await _group()).attributes_confirmed_by is None
     assert await _audit_rows("meho_connector_confirm_group_attributes") == []
 
 

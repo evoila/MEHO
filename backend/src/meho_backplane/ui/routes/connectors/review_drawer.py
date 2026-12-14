@@ -375,27 +375,16 @@ def _panel_from_http_exception(
     raise exc
 
 
-def _require_review_role(operator: Operator, payload: ConnectorReviewPayload | None) -> None:
-    """Refuse a role below Operator, except a platform admin on an install import.
-
-    An install import (``tenant_id`` ``None``) belongs to the whole install,
-    so a platform admin opens its drawer whatever their role in the tenant.
-    With *payload* ``None`` (not read yet) only a platform admin may go on.
-    """
-    if operator.platform_admin and (payload is None or payload.tenant_id is None):
-        return
-    _require_operator_role(operator)
-
-
 def _require_operator_role(operator: Operator) -> None:
     """Refuse a role below Operator in the tenant.
 
-    A panel of a failed read (the "ambiguous" or "not found" panel) tells
-    about the imports of the person's own tenant. So the drawer shows it
-    only to an Operator or an Admin of the tenant; any other person gets
-    the refusal.
+    The drawer, and a panel of a failed read (the "ambiguous" or "not
+    found" panel), tell about the imports of the person's own tenant. So
+    the drawer shows them only to an Operator or an Admin of the tenant;
+    any other person gets the refusal. A platform admin counts as an Admin
+    of the tenant, whatever their role group there is.
     """
-    if operator.tenant_role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
+    if operator.effective_tenant_role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
         return
     raise HTTPException(status_code=403, detail="operator_required")
 
@@ -434,7 +423,7 @@ async def render_review_drawer(
     edit and no confirm for it.
     """
     _validate_connector_id(connector_id)
-    _require_review_role(operator, None)
+    _require_operator_role(operator)
     if prefer is None:
         pick = await render_pick_copy(request, connector_id=connector_id, operator=operator)
         if pick is not None:
@@ -446,9 +435,7 @@ async def render_review_drawer(
             prefer=prefer,
         )
     except HTTPException as exc:
-        _require_operator_role(operator)
         return _panel_from_http_exception(request, exc, connector_id=connector_id)
-    _require_review_role(operator, payload)
     loaded = picked_copy(prefer, connector_id, payload.tenant_id, payload.product)
 
     csrf_token = mint_csrf_token(str(session_ctx.session_id))
@@ -506,7 +493,7 @@ async def render_group_body(
     """
     _validate_connector_id(connector_id)
     _validate_group_key(group_key)
-    _require_review_role(operator, None)
+    _require_operator_role(operator)
     if prefer is None:
         pick = await render_pick_copy(request, connector_id=connector_id, operator=operator)
         if pick is not None:
@@ -518,9 +505,7 @@ async def render_group_body(
             prefer=prefer,
         )
     except HTTPException as exc:
-        _require_operator_role(operator)
         return _panel_from_http_exception(request, exc, connector_id=connector_id)
-    _require_review_role(operator, payload)
 
     group = next((g for g in payload.groups if g.group_key == group_key), None)
     if group is None:

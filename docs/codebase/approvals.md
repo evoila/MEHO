@@ -1469,10 +1469,7 @@ model, or resume endpoint):
    - the approver's role: Reader, Operator, Admin or Platform Admin. A
      platform admin counts as the highest role in every tenant, whatever
      their role group there is. `Operator.effective_tenant_role` is the
-     one place of this rule. The checks inside the pages of the web
-     console and the confirm of the groups of a tenant import
-     (`operations/ingest/service.py`) still read the role group; these
-     role checks read the helper: the
+     one place of this rule. These role checks read the helper: the
      shared role check of the REST routes (`require_role` in
      `auth/rbac.py`), the role check of the web console
      (`_require_ui_role`, so also the passkey step
@@ -1498,7 +1495,13 @@ model, or resume endpoint):
      explain` for one's own call, the unblock of a login, the list and
      the end of the runbook runs, the read of a runbook template, the
      role floor of a standing grant, and the Admin checks of the
-     settings, policy and tenant routes. A guard test fails when new
+     settings, policy and tenant routes, and the role checks inside the
+     pages of the web console (`ui/`): the write pages and forms, the
+     Admin buttons of the read pages, the menu entry "Blocked people",
+     the copies of the connector review, the list of the runbook runs
+     and the role on the account page, and the confirm of the groups of
+     a tenant import (`operations/ingest/service.py`), in the console
+     and over REST. A guard test fails when new
      code reads the role group for a decision
      (`tests/cross/test_role_checks_read_the_helper.py`). So the role
      floor of `targets.register` refuses no platform admin who asks, also

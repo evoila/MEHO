@@ -83,7 +83,7 @@ async def resolve_grants_admin_or_403(
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
     operator = await _lift_operator(session_ctx)
-    if operator.tenant_role != TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         _log.info(
             "ui_agent_grants_non_admin_denied",
             session_ref=session_ref(session_ctx.session_id),

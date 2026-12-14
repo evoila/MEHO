@@ -13,7 +13,7 @@ answer, or with an imported operation of a connector package that is not
 installed, has no tick box.
 
 Both routes check the read role of the drawer first
-(:func:`~meho_backplane.ui.routes.connectors.review_drawer._require_review_role`).
+(:func:`~meho_backplane.ui.routes.connectors.review_drawer._require_operator_role`).
 A refusal that tells about the connector (not found, a former product name,
 no Admin role) is shown only to a person who may open the drawer; anyone
 else gets the drawer's ``403``. For a tenant's old copy under a former
@@ -85,7 +85,6 @@ from meho_backplane.ui.routes.connectors.review_copy import (
 from meho_backplane.ui.routes.connectors.review_drawer import (
     _panel_from_http_exception,
     _require_operator_role,
-    _require_review_role,
     _set_csrf_cookie,
     _validate_connector_id,
 )
@@ -151,23 +150,20 @@ async def _read_or_panel[T](
     drawer's ``403``.
     """
     _validate_connector_id(connector_id)
-    _require_review_role(operator, None)
+    _require_operator_role(operator)
     try:
         return await read()
     except AmbiguousConnectorScopeError as exc:
-        _require_operator_role(operator)
         return _panel_from_http_exception(
             request,
             HTTPException(status_code=409, detail=build_connector_scope_ambiguous_detail(exc)),
             connector_id=connector_id,
         )
     except LegacyTenantConnectorCopyError as exc:
-        _require_operator_role(operator)
         return _panel_from_http_exception(
             request, _legacy_tenant_copy_409(exc), connector_id=connector_id
         )
     except ConnectorNotFoundError as exc:
-        _require_operator_role(operator)
         return _panel_from_http_exception(
             request, HTTPException(status_code=404, detail=str(exc)), connector_id=connector_id
         )
@@ -219,8 +215,6 @@ async def render_waiting_groups(
     if isinstance(found, HTMLResponse):
         return found
     scope, waiting, ungrouped, operations = found
-    if scope.tenant_id is not None or not operator.platform_admin:
-        _require_operator_role(operator)
     stored = confirmed or BulkConfirmed(groups={})
     loaded = picked_copy(prefer, connector_id, scope.tenant_id, scope.product)
     csrf_token = mint_csrf_token(str(session_ctx.session_id))
@@ -284,8 +278,6 @@ async def render_ungrouped_operations(
     if isinstance(found, HTMLResponse):
         return found
     scope, operations = found
-    if scope.tenant_id is not None or not operator.platform_admin:
-        _require_operator_role(operator)
     return await render_ungrouped_list(
         request,
         connector_id=connector_id,
@@ -346,11 +338,10 @@ async def submit_bulk_confirm(
     picked in the drawer; the step stores for that copy only. A step that
     names no copy of an id stored in more than one copy is refused before
     anything is stored; the answer is the ``409`` dialog that lists the
-    copies the person may act on (a platform admin with another role in the
-    tenant gets the install-wide copy).
+    copies the person may act on.
     """
     _validate_connector_id(connector_id)
-    _require_review_role(operator, None)
+    _require_operator_role(operator)
     if await console_run_auth(operator) is None:
         return confirm_panel(
             request,
@@ -382,7 +373,6 @@ async def submit_bulk_confirm(
         )
         if pick is not None:
             return pick
-        _require_operator_role(operator)
         return confirm_panel(
             request,
             title="Not confirmed",
@@ -390,7 +380,6 @@ async def submit_bulk_confirm(
             target=_RESULT_SLOT,
         )
     except _CONNECTOR_REFUSALS as exc:
-        _require_operator_role(operator)
         return confirm_panel(request, title="Not confirmed", message=str(exc), target=_RESULT_SLOT)
     except _GROUP_REFUSALS as exc:
         return confirm_panel(request, title="Not confirmed", message=str(exc), target=_RESULT_SLOT)
