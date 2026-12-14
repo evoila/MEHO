@@ -110,12 +110,13 @@ classification part of its policy file, or that used the old policy switches
 or the root shell mark, some calls can wait less: read the upgrade table for
 these settings. One approve rule says who may approve (#7872, #8026).
 
-**Before the upgrade:** take the removed settings out of your values file
-and your install settings. Make a grant for each agent. Write down your
-standing grants and run approvals. **After the upgrade:** make the standing
-grants and run approvals again. Import your API files again, confirm their
-groups, and switch on the imported operations that you use. Update the
-`meho` command line together with the server.
+**What the upgrade changes for you:** Helm refuses a values file that holds
+a removed key, and MEHO does not start while one of three removed variables
+is set to a true value. In every other case, a removed variable that is set
+gives one warning. An agent with no grant is refused, the standing grants
+and run approvals end, and an imported operation waits for a person to
+confirm its group. The upgrade table gives the steps. Update the `meho`
+command line together with the server.
 
 Read "Breaking changes" and the [upgrade
 page](https://evoila.github.io/meho/latest/install/upgrades/) first. The
@@ -131,11 +132,8 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   are not switched on, most multi-step operations are refused until those
   operations are reviewed and switched on. Counted with the vCenter 9.0
   description imported and nothing switched on: 354 of 377. `meho policy
-  explain` names the step that is not switched on. What to do: Review and
-  switch on the imported operations that your multi-step operations use. If
-  you turned a built-in operation off and a multi-step operation uses it as
-  a step, turn it on again, or do not use that multi-step operation (#8116,
-  #8108).
+  explain` names the step that is not switched on. The upgrade table gives
+  the steps (#8116, #8108).
 - **An imported operation that is switched on, but whose group nobody
   confirmed, waits for approval for every caller.** No grant covers it. On a
   target marked high risk, such an operation is refused for everyone, also
@@ -143,17 +141,12 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   approve that call: confirm the group first
   (`model:unconfirmed_on_high_risk`). So the cases differ: not switched on
   means refused; switched on but not confirmed means it waits for a person,
-  or it is refused on a high-risk target. A person confirms the facts of a
-  group (read or change, delete, credential, address from the caller, and
-  five more) in the review drawer of the web console, many groups in one
-  step, or with `meho connector confirm-group`. Only a person confirms: an
-  Admin of the tenant for a tenant import, a Platform Admin for an install
-  import. `meho connector groups --unconfirmed` and `GET
-  /api/v1/connectors/imported-groups` list the groups. What to do: first
-  import each API file again (add `--replaces <first address>` when the file
-  is at a new address), then confirm the groups, then switch on the
-  operations you use (#7402, #7892, #7893, #7894, #7910, #7911, #7912,
-  #7917, #7920, #7922, #7936).
+  or it is refused on a high-risk target. Only a person confirms the facts
+  of a group: an Admin of the tenant for a tenant import, a Platform Admin
+  for an install import. Import each API file a second time, confirm its
+  groups, and switch on the operations you use. The upgrade table gives the
+  steps (#7402, #7892, #7893, #7894, #7910, #7911, #7912, #7917, #7920,
+  #7922, #7936).
 - **An approval needs only a normal session.** In the web console, a
   signed-in person with the right role approves with one click, also a
   `destructive` request. `meho approvals approve` opens one browser sign-in
@@ -190,23 +183,18 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   0.50. A request made on 0.49 does not run after the upgrade, also when a
   person approves it then. With your own PostgreSQL, Helm runs the database
   step while the 0.49 server keeps serving, so a grant or run approval made
-  in that time stays live. What to do: write down the grants and run
-  approvals before the upgrade, and make no grant or run approval during the
-  upgrade. After it, list the live standing grants (`meho service-principals
-  grants list`) and run approvals, end each one that was made on 0.49, make
-  again the ones you still need, and ask again with a new request. MEHO
-  makes no sandbox delete grant: for a delete that is not `destructive`, use
-  an agent rule, or a standing grant if the operation declares all its facts
-  (#7954, #8072, #8089, #8093, #8104).
+  in that time stays live. The upgrade table gives the steps. MEHO makes no
+  sandbox delete grant: for a delete that is not `destructive`, use an agent
+  rule, or a standing grant if the operation declares all its facts (#7954,
+  #8072, #8089, #8093, #8104).
 - **Removed settings stop the upgrade.** Helm refuses a values file that
   still holds a removed chart key ("additional properties ... not allowed"),
   and the upgrade does not run. MEHO does not start while `CUSTOM_POLICY`,
   `POLICY_CLASSIFICATION` or `POLICY_APPROVER_ROUTING` is true. For the
   other removed variables it starts and writes one warning. "Removed" below
-  names every key and variable. What to do: take them out before the
-  upgrade. First read the upgrade row of each of the three stopping
-  variables: it says what to add to the policy file so that the same calls
-  keep waiting (#8067, #8086, #8112).
+  names every key and variable. The upgrade table gives the steps. For the
+  three that stop the start, it also says what to add to the policy file so
+  that the same calls keep waiting (#8067, #8086, #8112).
 - **An agent with no grant is refused on every install**, at every risk
   level, also `safe`, with the code `agent_no_grant`. The upgrade hands out
   no grant and removes none. Registering an agent needs a starting grant
@@ -218,17 +206,15 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   agent's and another person's. A `destructive` request needs an Admin or a
   Platform Admin. A request whose requester MEHO does not know needs an
   Admin. A Reader decides no request, also with the approver flag. These
-  roles are the defaults. Some requests need a higher role at every level:
-  a change of rights needs an Admin, a change in MEHO's own login realm
-  needs a Platform Admin, and some of MEHO's own operations need an Admin,
-  for example `targets.register` and the `topology.*` writes. A person
+  roles are the defaults. Some requests need a higher role, for example
+  `targets.register` needs an Admin: the upgrade table names them. A person
   who may not approve a request may not reject it either. Break-glass
   self-approval and approver routing are gone. The `approvals` part of the
   policy file asks for a higher role by level or for one operation (the
   shipped file `separated-duties.yaml` has `dangerous: Admin`). `meho policy
   explain` and the console list who may approve as roles. What to do: give
-  each approver the Operator or Admin role, and add `approvals.levels`
-  entries where you need a stricter rule (#8026, #8066, #8080).
+  each approver the Operator or Admin role. The upgrade table gives the
+  other steps (#8026, #8066, #8080).
 - **A Platform Admin counts as an Admin in every tenant**, whatever their
   role group there is: in the role checks of REST, the web console and the
   MCP door, in the approve rule, and in the role floor of an operation. The
@@ -286,11 +272,9 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   `dangerous`. When the level of an approved call rose after the approval, a
   rise to `caution` runs. A rise to `dangerous` runs only when an Admin or a
   Platform Admin approved the call. A rise to `destructive` never runs. A
-  call that does not run needs a new approval. What to do: for each service
-  login and agent that calls VMware multi-step operations, ask for example
-  `meho policy explain vmware-rest-9.0 vmware.composite.datastore.dir.create
-  --groups Operators --principal service --target <target-name>` (#7484,
-  #7906, #8010, #8013, #8076, #8115).
+  call that does not run needs a new approval. For VMware multi-step
+  operations, the upgrade table gives the steps (#7484, #7906, #8010, #8013,
+  #8076, #8115).
 - **What a grant covers.** A standing grant and a run approval cover a call
   by its risk level: up to `dangerous`, never `destructive`. MEHO stores the
   role of the person who approves a run approval. The run approval covers a
@@ -312,29 +296,24 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
 - **The policy file.** A call's decision reads only the `agents`, `limits`
   and `approvals` parts. A risk level or "always wait" in the classification
   part decides nothing: raise the operation's level, or name it under
-  `approvals.operations`. At the first start, a per-operation "approval on"
-  edit becomes a raise to `destructive`, and a new "approval on" edit does
-  the same. A `destructive` call needs a preview that shows what else is
-  affected, so MEHO refuses every call of an operation without one. Where
-  this is too strict, a platform admin first ends the raise: set the level
-  you want, not lower than the operation's own level, or turn approval off.
-  Then, if every call must wait for a person, name the operation under
-  `approvals.operations`: every call of it waits for a person at its own
-  level. A name under `approvals.operations` alone does not end the raise:
-  MEHO checks the `destructive` level first. A change of an operation's
-  level or approval over REST or the command line waits for an Admin's
-  approval in the web console (REST answers `202`). An Admin's change on the
-  connector page of the web console is stored at once. The MCP edit tool
-  `meho_connector_edit_op` only makes an operation stricter, and such a
-  change waits the same way. The tool refuses a change that turns approval
-  off or lowers a level with `edit_tool_cannot_loosen`, and nothing waits.
-  An import stores the `limits` and `agents` parts as the file has them, so
-  a file without such a part removes the stored part. While a stored
-  `approvals` part cannot be read, every call waits for a person, and only a
-  Platform Admin decides. Checks, satellite runner work and scheduled agent
-  runs do not start for that install or tenant. What to do: export the
-  stored policy on 0.50 before the first import, and start from that file
-  (#7954, #8067, #8088).
+  `approvals.operations`. When the upgrade runs its database step, a
+  per-operation "approval on" edit becomes a raise to `destructive`, and a
+  new "approval on" edit does the same. MEHO refuses a `destructive` call of
+  an operation that has no preview of what else is affected. The upgrade
+  table gives the steps. A change of an operation's level or approval over
+  REST or the command line waits for approval in the web console (REST
+  answers `202`). An Admin approves a change of one tenant; only a platform
+  admin approves a change of the whole install or one that ends approval. An
+  Admin's change on the connector page of the web console is stored at once.
+  The MCP edit tool `meho_connector_edit_op` only makes an operation
+  stricter, and such a change waits the same way. The tool refuses a change
+  that turns approval off or lowers a level with `edit_tool_cannot_loosen`,
+  and nothing waits. An import stores the `limits` and `agents` parts as the
+  file has them, so a file without such a part removes the stored part.
+  While a stored `approvals` part cannot be read, every call waits for a
+  person, and only a Platform Admin decides. Checks, satellite runner work
+  and scheduled agent runs do not start for that install or tenant. The
+  upgrade table gives the steps for the first import (#7954, #8067, #8088).
 - **A secret value is shown only in the web console.** A call with
   `reveal_secret: true` from the command line, REST or MCP does not run and
   answers `reveal_console_only` (an agent gets `agent_reveal_refused`). Its

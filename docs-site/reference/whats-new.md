@@ -35,9 +35,9 @@ notes.
   normal session of a signed-in person with the right role. On the command
   line, `meho approvals approve` asks for one browser sign-in per run. One
   approve rule says who may approve: an Operator up to `dangerous`, an Admin
-  or a Platform Admin for `destructive`. Some requests need a higher role at
-  every level, for example a change of rights or `targets.register` needs an
-  Admin. A run approval is stored only inside its deadline. Turning approval
+  or a Platform Admin for `destructive`. Some requests need a higher role,
+  for example `targets.register` needs an Admin: the upgrade table names
+  them. A run approval is stored only inside its deadline. Turning approval
   off or lowering a risk level needs a fresh sign-in, also in the web
   console.
 - **Secret values only in the web console.** A person reads a secret value
@@ -57,20 +57,19 @@ notes.
   default: eight that were off in 0.49, and two new ones. Examples: a dry
   run on the cluster in the preview of `k8s.apply`, and a knowledge search
   that also finds long questions.
-- **Before the upgrade.** Take the removed settings out of your values file:
-  Helm refuses a file that still holds one, and MEHO does not start while
-  `CUSTOM_POLICY`, `POLICY_CLASSIFICATION` or `POLICY_APPROVER_ROUTING` is
-  true. Make a grant for each agent, and write down your standing grants
-  and run approvals.
+- **Before the upgrade.** Helm refuses a values file that holds a removed
+  key, and MEHO does not start while one of three removed variables is set
+  to a true value. In every other case, a removed variable that is set gives
+  one warning. An agent with no grant is refused, and the standing grants
+  and run approvals end. The upgrade table gives the steps.
 - **After the upgrade.** All standing grants, run approvals and sandbox
   delete grants end when the upgrade runs its database step. With your own
-  PostgreSQL, one made on 0.49 during the upgrade stays live: list the live
-  ones and end it. Recreate the standing grants and run approvals that you
-  need. MEHO makes no sandbox delete grant: for a delete that is not
-  `destructive`, use an agent rule, or a standing grant if the operation
-  declares all its facts. Import your API files again, confirm their groups,
-  and switch on the imported operations you use. The upgrade runs 15
-  database migrations, new head `0209`.
+  PostgreSQL, one made on 0.49 during the upgrade stays live. The upgrade
+  table gives the steps. MEHO makes no sandbox delete grant: for a delete
+  that is not `destructive`, use an agent rule, or a standing grant if the
+  operation declares all its facts. Import your API files again, confirm
+  their groups, and switch on the imported operations you use. The upgrade
+  runs 15 database migrations, new head `0209`.
 - **Update the command line too.** Update `meho` together with the server.
   A 0.49 `meho` leaves new fields out of its `--json` output, and its
   `meho policy explain` shows no one who may approve.
