@@ -236,7 +236,8 @@ It needs five more repository secrets than the build:
   run that updates stops without it;
 - `MEHO_TEST_HOSTNAME_C`: a host name for the third address, with an A
   record for that address in the lab DNS (the DNS servers of the build
-  VM). An update checks the host name through DNS, as the appliance guide
+  VM). The name must not hold an IPv4 address: the log hides addresses,
+  which would show the rest of the name. An update checks the host name through DNS, as the appliance guide
   asks. Only the update part uses it; a release run that updates stops
   without it;
 - `MEHO_TEST_ADMIN_NETWORK`: the address range (for example `10.0.0.0/24`)

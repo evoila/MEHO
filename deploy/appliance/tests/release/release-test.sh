@@ -45,7 +45,8 @@
 #   dns <address> <host name>
 #       Fails unless the host name resolves to <address> through DNS, asked
 #       on the appliance as install.sh asks: an entry in /etc/hosts does
-#       not count.
+#       not count. Refuses a name that holds an IPv4 address: the update's
+#       output hides addresses, which would cut the name and show the rest.
 #   update <address> <form-2 download> <OS-package file> <version>
 #       Update the appliance as the guide says: copy both files, unpack the
 #       download, run install.sh --os-packages --confirm-backup. Restart
@@ -111,7 +112,8 @@ scp_admin() {
         -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$MEHO_TEST_KNOWN_HOSTS" "$@"
 }
 
-hide_addresses() { sed -E 's/[0-9]+(\.[0-9]+){3}/<address>/g'; }
+readonly IPV4_RE='[0-9]+(\.[0-9]+){3}'
+hide_addresses() { sed -E "s/$IPV4_RE/<address>/g"; }
 
 command_import() {
     (($# == 5)) || usage
@@ -294,12 +296,16 @@ command_secrets_kept() {
 command_dns() {
     (($# == 2)) || usage
     local answer
+    # The message does not name it: the log's mask covers only the whole name.
+    [[ ! $2 =~ $IPV4_RE ]] ||
+        fail "the host name of $1 holds an IPv4 address. Use a name without one (the secret MEHO_TEST_HOSTNAME_C)."
     # As dns_addresses in deploy/linux-server/lib/checks.sh: systemd-resolved
-    # answers from /etc/hosts too, unless asked with --synthesize=no.
+    # answers from /etc/hosts too, unless asked with --synthesize=no. Only
+    # the addresses of the answer count, not the name in it.
     # shellcheck disable=SC2016 # $1 is the remote sh's argument
-    answer=$(command_root "$1" sh -c 'if systemctl is-active --quiet systemd-resolved; then resolvectl query --legend=no --synthesize=no --cache=no -4 "$1"; else getent -s dns ahostsv4 "$1"; fi' \
+    answer=$(command_root "$1" sh -c 'if systemctl is-active --quiet systemd-resolved; then resolvectl query --legend=no --synthesize=no --cache=no -4 "$1" | sed -e "s/^[^ ]*: //" -e "s/([^)]*)//g"; else getent -s dns ahostsv4 "$1" | awk "{ print \$1 }"; fi' \
         sh "$2" 2>/dev/null) || true
-    grep -qwF -- "$1" <<<"$answer" ||
+    grep -oE "$IPV4_RE" <<<"$answer" | grep -xF -- "$1" >/dev/null ||
         fail "$2 does not resolve to $1 through DNS on $1. Ask the lab owner to create the A record (the secret MEHO_TEST_HOSTNAME_C)."
     ok "$2 resolves to $1 through DNS"
 }

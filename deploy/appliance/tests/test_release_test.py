@@ -791,6 +791,8 @@ class ReleaseTestScriptTests(unittest.TestCase):
             (True, "c.lab.example: 192.0.2.100                     -- link: ens160", 1),
             (False, "192.0.2.10      STREAM c.lab.example", 0),
             (False, "", 1),
+            # The other columns of getent do not count.
+            (False, "192.0.2.99      STREAM c.lab.example 192.0.2.10", 1),
         ):
             with self.subTest(resolved=resolved, answer=answer):
                 self.log.write_text("")
@@ -810,6 +812,16 @@ class ReleaseTestScriptTests(unittest.TestCase):
                     self.assertEqual(["resolvectl query --legend=no --synthesize=no --cache=no -4 c.lab.example"], lookup)
                 else:
                     self.assertEqual(["getent -s dns ahostsv4 c.lab.example"], lookup)
+
+    def test_dns_refuses_a_name_that_holds_an_address(self) -> None:
+        # The update's output hides addresses, so the name would show cut.
+        self.stub_remote(json.dumps({"resolvectl": 'echo "resolvectl $*" >> "$LOG"\n'}))
+        result = self.run_script("dns", "192.0.2.10", "192.0.2.10.lab.example")
+
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("holds an IPv4 address", result.stderr)
+        self.assertNotIn("lab.example", result.stdout + result.stderr)
+        self.assertFalse(any(line.startswith("resolvectl ") for line in self.logged()))
 
     def test_cis_stops_when_oscap_cannot_scan(self) -> None:
         self.stub_remote(json.dumps({"oscap": "exit 1\n"}))
