@@ -43,6 +43,7 @@ from ._oidc_jwt_helpers import APPROVAL_CLIENT_ID as _APPROVAL_CLIENT
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
 from ._oidc_jwt_helpers import make_rsa_keypair, mint_token, mock_discovery_and_jwks, public_jwks
+from ._switches_off import same_call_reuse_off  # noqa: F401 — pytest-discovered fixture
 
 _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _PARAMS: dict[str, Any] = {"disk_gb": 40}
@@ -245,6 +246,7 @@ async def test_a_token_without_a_sign_in_time_or_credentials_mark_approves(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 @pytest.mark.parametrize("second_route", ["approve", "decide"])
 async def test_one_sign_in_approves_two_destructive_requests(
     second_route: str,
@@ -266,6 +268,7 @@ async def test_one_sign_in_approves_two_destructive_requests(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_a_request_without_a_stored_level_is_approved_like_every_other(
     _client: tuple[httpx.AsyncClient, Any],
     _fake_resume: list[uuid.UUID],

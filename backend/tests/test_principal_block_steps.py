@@ -59,6 +59,7 @@ from meho_backplane.operations.composite import enforce_subop_policy, run_govern
 from meho_backplane.settings import get_settings
 
 from . import _composite_wait_audit_helpers as h
+from ._block_order import _block_written_after_the_end_step
 from ._people_behind_helpers import give_agent_a_known_person
 
 pytestmark = pytest.mark.asyncio
@@ -489,7 +490,7 @@ async def test_approved_run_refused_after_a_wait_says_if_a_step_was_sent(
     assert first.status == "awaiting_approval", first
     request = await h.approve(UUID(first.extras["approval_request_id"]), sub="op-approver")
     if case == "blocked":
-        await _block_requester(h.operator())
+        await _block_written_after_the_end_step(_admin(), h.operator().sub)
     else:
         await _unreadable(monkeypatch)(h.operator())
 

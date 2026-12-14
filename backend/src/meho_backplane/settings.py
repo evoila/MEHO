@@ -708,7 +708,7 @@ class Settings(BaseModel):
         same caller (a login MEHO kept in memory names who read it, or
         ``kept-login:reader-unknown``); empty when the call used no secret.
         MEHO writes the column on every install. Default
-        ``False``: no audit read shows the field. Env var
+        ``True``. When off, no audit read shows the field. Env var
         ``AUDIT_SECRET_READ_AS``.
     audit_client_identity:
         Write a ``client`` block into every audit row: the login client
@@ -1512,22 +1512,20 @@ class Settings(BaseModel):
         It stays off until model tests show it helps. Env
         ``TEAM_KNOWLEDGE_RECALL``.
     kb_wiki_filtered_search:
-        Off by default. When on, a knowledge search whose only filters are
+        On by default. When on, a knowledge search whose only filters are
         ``product`` and/or ``version`` still searches the tenant's wiki
         (:func:`meho_backplane.kb.wiki_search.wiki_exact_filters`), and
         sends them to its index as exact filters. It does so only when the
         wiki's collection has ``scope_filters`` on; else the wiki is still
         not searched and the answer says ``filtered``. Any other filter, a
         time window or scope ``shared`` skips the wiki as before. When off,
-        every filter skips the wiki. It stays off until a measurement shows
-        it helps. Env ``KB_WIKI_FILTERED_SEARCH``.
+        every filter skips the wiki. Env ``KB_WIKI_FILTERED_SEARCH``.
     kb_wiki_interleave:
-        Off by default. When on, ``search_knowledge`` lists the store hits
+        On by default. When on, ``search_knowledge`` lists the store hits
         and the knowledge repo hits in turns (store 1, knowledge repo 1,
         store 2, ...), so the knowledge repo's hits are not always last
         and cut first when the answer is too large. When off, the store
-        hits come first. It stays off until a before-and-after
-        measurement shows it helps. Env ``KB_WIKI_INTERLEAVE``.
+        hits come first. Env ``KB_WIKI_INTERLEAVE``.
     mcp_short_tool_texts:
         Off by default. When on, the biggest tools on the default MCP tool
         list send a short description and short input texts
@@ -1582,7 +1580,7 @@ class Settings(BaseModel):
         console always show it. It stays off until model tests show it helps.
         Env ``MCP_APPROVAL_EXIT_CODE``.
     approval_same_call_reuse:
-        Off by default. When on, a call that must wait for approval gets the
+        On by default. When on, a call that must wait for approval gets the
         request that already waits when the same login in the same tenant
         already has one for the same call (same operation, connector, target,
         params, ``preview_hash``, ``work_ref`` and ``reveal_secret`` choice,
@@ -1603,7 +1601,7 @@ class Settings(BaseModel):
         linked to a request while the switch was on keeps finding that
         request after it is turned off. Env ``APPROVAL_SAME_CALL_REUSE``.
     approval_retry_own_audit_row:
-        Off by default. When on, a retry that gets the waiting (or approved)
+        On by default. When on, a retry that gets the waiting (or approved)
         request through the same ``idempotency_key`` writes its own
         ``approval.reuse`` audit row, in the same transaction. The row names
         the reused request and the retry's own session. The answer's
@@ -1838,15 +1836,15 @@ class Settings(BaseModel):
     # written as before, and a dry run lists no entries. It stays off until
     # model tests show it helps. Set via ``KB_SIMILAR_CHECK``.
     kb_similar_check: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    # Off by default. When on, `search_knowledge` tells the agent to search
+    # On by default. When on, `search_knowledge` tells the agent to search
     # with a few key words, and its answer has `word_match` (some / none).
     # Set via ``KB_SEARCH_WORD_HINT``.
-    kb_search_word_hint: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    # Off by default. When on and the stored vectors come from another model
+    kb_search_word_hint: bool = Field(default=True, json_schema_extra=AGENT_FACING)
+    # On by default. When on and the stored vectors come from another model
     # than ``RETRIEVAL_EMBEDDING_MODEL``, the start adds the readiness check
     # ``embedding_model`` (seen in ``/ready`` and ``meho_status``). The start
     # warning is logged either way. Set via ``EMBEDDING_MODEL_HEALTH_CHECK``.
-    embedding_model_health_check: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    embedding_model_health_check: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     database_url: str = Field(min_length=1)
     database_pool_size: int = Field(default=10, gt=0)
     database_pool_timeout: float = Field(default=30.0, gt=0)
@@ -2009,11 +2007,8 @@ class Settings(BaseModel):
     operation_search_store_query_text: bool = False
     # Off by default; with it off the audit rows stay as before.
     audit_client_identity: bool = False
-    # Off by default; with it off no audit read shows ``secret_read_as``.
-    # Measured in the issue "Task: Measure the AUDIT_SECRET_READ_AS switch
-    # (audit answers name whose login read the secret) before it is on by
-    # default".
-    audit_secret_read_as: bool = False
+    # On by default; with it off no audit read shows ``secret_read_as``.
+    audit_secret_read_as: bool = True
     # Off by default; with it off auth-config lists no per-tool login client.
     mcp_client_per_tool_kind: bool = False
     result_handle_max_spill_rows: int = Field(default=10000, gt=0)
@@ -2588,8 +2583,8 @@ class Settings(BaseModel):
     )
     topology_estate_graph: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     team_knowledge_recall: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    kb_wiki_filtered_search: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    kb_wiki_interleave: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    kb_wiki_filtered_search: bool = Field(default=True, json_schema_extra=AGENT_FACING)
+    kb_wiki_interleave: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     mcp_short_tool_texts: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     mcp_call_flow_guide: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     mcp_profile_connector_lists: bool = Field(default=False, json_schema_extra=AGENT_FACING)
@@ -2597,8 +2592,8 @@ class Settings(BaseModel):
     mcp_own_request_status: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     mcp_run_approved_request: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     mcp_approval_exit_code: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    approval_same_call_reuse: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    approval_retry_own_audit_row: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    approval_same_call_reuse: bool = Field(default=True, json_schema_extra=AGENT_FACING)
+    approval_retry_own_audit_row: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     redirect_on_change_result: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     audit_session_links: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     #: Absolute URL of the external vendor-document corpus search
@@ -2677,8 +2672,8 @@ class Settings(BaseModel):
     #: evaluation and the model tests show it helps. Set via
     #: ``SEARCH_PLAIN_SENTENCES``.
     search_plain_sentences: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    #: Word half of the knowledge search (#6784). ``False`` (default): a
-    #: passage needs every word of the question, as before. ``True``: only
+    #: Word half of the knowledge search (#6784). ``False``: a passage
+    #: needs every word of the question. ``True`` (default): only
     #: when that finds no passage, a second word search keeps passages that
     #: hold one of the first 32 different words of the question
     #: (``ANY_WORD_MAX_WORDS`` in ``retrieval/retriever.py``). The choice
@@ -2686,7 +2681,7 @@ class Settings(BaseModel):
     #: if a passage of any searched tenant (own and shared) holds every word,
     #: no tenant uses the any-word search. Only ``source="kb"``; memory and
     #: operations search do not change. Set via ``KB_SEARCH_PLAIN_SENTENCES``.
-    kb_search_plain_sentences: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    kb_search_plain_sentences: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     #: Stricter ``matched`` outcome of ``search_operations`` (#6014), behind
     #: a switch that is off by default. When on, a search answers
     #: ``ambiguous`` if another hit is closer in meaning than the top hit.
@@ -2723,7 +2718,7 @@ class Settings(BaseModel):
     #: The node list then also reads the pods of all namespaces. Off: the op
     #: is as before. Set via ``K8S_NODE_LIST_RESOURCES``.
     k8s_node_list_resources: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    #: The agent texts of ``k8s.apply``, behind a switch that is off by
+    #: The agent texts of ``k8s.apply``, behind a switch that is on by
     #: default. When on, the summary line "Server-side apply one or more
     #: manifests in order, in one call; one approval covers the whole call."
     #: shows in every ``search_operations`` answer. The ``when_to_use`` text
@@ -2731,19 +2726,17 @@ class Settings(BaseModel):
     #: of an exact-op ``search_operations`` call, while
     #: ``OPERATION_CONTRACT_GUIDANCE`` is on too (off by default). They say to
     #: send all manifests of one deploy in one call, and that
-    #: ``preview_operation`` needs no approval. With
+    #: ``preview_operation`` asks nobody for approval. With
     #: ``K8S_APPLY_PREVIEW_DRY_RUN`` off, they say that the preview does not
     #: contact the cluster and shows the manifest text that was sent. With it
     #: on, they say that the preview sends a dry run to the cluster and shows
     #: for each document whether the apply creates it, changes it or is
     #: refused, and that a document with no decision of the cluster is
-    #: ``not_checked``. A measurement turns on three switches:
-    #: ``K8S_APPLY_ONE_APPROVAL_HINT``, ``OPERATION_CONTRACT_GUIDANCE`` and
-    #: ``K8S_APPLY_PREVIEW_DRY_RUN``
+    #: ``not_checked``
     #: (:mod:`meho_backplane.connectors.kubernetes._apply_hint`). Off:
     #: ``k8s.apply`` keeps the texts written in ``ops_write_meta.py``. Set via
     #: ``K8S_APPLY_ONE_APPROVAL_HINT``.
-    k8s_apply_one_approval_hint: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    k8s_apply_one_approval_hint: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     #: The realm in every Keycloak answer, behind a switch that is off by
     #: default. When on, each dict answer of a Keycloak operation starts with
     #: ``managed_realm``: the realm the call acted on
@@ -2758,7 +2751,7 @@ class Settings(BaseModel):
     #: before. Set via ``AGENT_TARGET_HIGH_RISK``.
     agent_target_high_risk: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     #: A dry run on the cluster in ``preview_operation`` for ``k8s.apply``,
-    #: behind a switch that is off by default. When on, the preview sends a
+    #: behind a switch that is on by default. When on, the preview sends a
     #: server-side apply with ``dryRun=All`` for every document of the
     #: manifest, with the target's own cluster account, and shows for each
     #: one whether the apply creates it, changes it or is refused
@@ -2769,7 +2762,7 @@ class Settings(BaseModel):
     #: gets the dry run, and MEHO records it in one audit row of the class
     #: read. Off: the preview never contacts the cluster. Set via
     #: ``K8S_APPLY_PREVIEW_DRY_RUN``.
-    k8s_apply_preview_dry_run: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    k8s_apply_preview_dry_run: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     #: Wider ``preview_operation`` for typed writes (#5074), behind a switch
     #: that is off by default. When on, a typed write previews also when it
     #: does not carry ``requires_approval``, and a credential write with its
@@ -3390,8 +3383,10 @@ def get_settings() -> Settings:
         kb_shared_tenant_ids=os.environ.get("KB_SHARED_TENANT_IDS", "").strip(),
         kb_similar_min_score=float(os.environ.get("KB_SIMILAR_MIN_SCORE", "0.85")),
         kb_similar_check=parse_bool_env(os.environ.get("KB_SIMILAR_CHECK")),
-        kb_search_word_hint=parse_bool_env(os.environ.get("KB_SEARCH_WORD_HINT")),
-        embedding_model_health_check=parse_bool_env(os.environ.get("EMBEDDING_MODEL_HEALTH_CHECK")),
+        kb_search_word_hint=parse_bool_env(os.environ.get("KB_SEARCH_WORD_HINT", "true")),
+        embedding_model_health_check=parse_bool_env(
+            os.environ.get("EMBEDDING_MODEL_HEALTH_CHECK", "true")
+        ),
         database_url=os.environ["DATABASE_URL"],
         database_pool_size=int(os.environ.get("DATABASE_POOL_SIZE", "10")),
         database_pool_timeout=float(
@@ -3493,7 +3488,7 @@ def get_settings() -> Settings:
             os.environ.get("AUDIT_CLIENT_IDENTITY", "false"),
         ),
         audit_secret_read_as=parse_bool_env(
-            os.environ.get("AUDIT_SECRET_READ_AS", "false"),
+            os.environ.get("AUDIT_SECRET_READ_AS", "true"),
         ),
         mcp_client_per_tool_kind=parse_bool_env(
             os.environ.get("MCP_CLIENT_PER_TOOL_KIND", "false"),
@@ -3852,10 +3847,10 @@ def get_settings() -> Settings:
             os.environ.get("TEAM_KNOWLEDGE_RECALL"),
         ),
         kb_wiki_filtered_search=parse_bool_env(
-            os.environ.get("KB_WIKI_FILTERED_SEARCH"),
+            os.environ.get("KB_WIKI_FILTERED_SEARCH", "true"),
         ),
         kb_wiki_interleave=parse_bool_env(
-            os.environ.get("KB_WIKI_INTERLEAVE"),
+            os.environ.get("KB_WIKI_INTERLEAVE", "true"),
         ),
         mcp_short_tool_texts=parse_bool_env(
             os.environ.get("MCP_SHORT_TOOL_TEXTS"),
@@ -3879,10 +3874,10 @@ def get_settings() -> Settings:
             os.environ.get("MCP_APPROVAL_EXIT_CODE"),
         ),
         approval_same_call_reuse=parse_bool_env(
-            os.environ.get("APPROVAL_SAME_CALL_REUSE"),
+            os.environ.get("APPROVAL_SAME_CALL_REUSE", "true"),
         ),
         approval_retry_own_audit_row=parse_bool_env(
-            os.environ.get("APPROVAL_RETRY_OWN_AUDIT_ROW"),
+            os.environ.get("APPROVAL_RETRY_OWN_AUDIT_ROW", "true"),
         ),
         redirect_on_change_result=parse_bool_env(
             os.environ.get("REDIRECT_ON_CHANGE_RESULT"),
@@ -3913,7 +3908,7 @@ def get_settings() -> Settings:
             os.environ.get("SEARCH_PLAIN_SENTENCES"),
         ),
         kb_search_plain_sentences=parse_bool_env(
-            os.environ.get("KB_SEARCH_PLAIN_SENTENCES"),
+            os.environ.get("KB_SEARCH_PLAIN_SENTENCES", "true"),
         ),
         search_clear_lead=parse_bool_env(
             os.environ.get("SEARCH_CLEAR_LEAD"),
@@ -3931,7 +3926,7 @@ def get_settings() -> Settings:
             os.environ.get("K8S_NODE_LIST_RESOURCES"),
         ),
         k8s_apply_one_approval_hint=parse_bool_env(
-            os.environ.get("K8S_APPLY_ONE_APPROVAL_HINT"),
+            os.environ.get("K8S_APPLY_ONE_APPROVAL_HINT", "true"),
         ),
         keycloak_answer_realm=parse_bool_env(
             os.environ.get("KEYCLOAK_ANSWER_REALM"),
@@ -3940,7 +3935,7 @@ def get_settings() -> Settings:
             os.environ.get("AGENT_TARGET_HIGH_RISK"),
         ),
         k8s_apply_preview_dry_run=parse_bool_env(
-            os.environ.get("K8S_APPLY_PREVIEW_DRY_RUN"),
+            os.environ.get("K8S_APPLY_PREVIEW_DRY_RUN", "true"),
         ),
         preview_typed_writes=parse_bool_env(
             os.environ.get("PREVIEW_TYPED_WRITES"),

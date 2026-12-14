@@ -71,6 +71,7 @@ from meho_backplane.runner.work_item_signing import (
     verify_remote_write_item,
 )
 from meho_backplane.settings import get_settings
+from tests._block_order import _block_written_after_the_end_step
 
 _TENANT = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _MINTER_SUB = "minter-sub"
@@ -804,7 +805,6 @@ async def _refusal_case_setup(
     """Set up one refusal *case*; return the approval request id the mint names."""
     from meho_backplane.auth.principal_block import (
         PrincipalBlockUnavailableError,
-        block_principal,
         reset_block_cache,
     )
 
@@ -819,12 +819,15 @@ async def _refusal_case_setup(
     elif case == "blocked_asker":
         reset_block_cache()
         admin = _caller("admin-person", PrincipalKind.USER, TenantRole.TENANT_ADMIN)
-        await block_principal(admin, _MINTER_SUB, "left the team")
+        await _block_written_after_the_end_step(admin, _MINTER_SUB)
         reset_block_cache()
     elif case == "block_list_unreadable":
 
         async def _unreadable(
-            sub: str, tenant_id: uuid.UUID, agent_name: str | None = None
+            sub: str,
+            tenant_id: uuid.UUID,
+            agent_name: str | None = None,
+            max_age: float | None = None,
         ) -> bool:
             raise PrincipalBlockUnavailableError(sub)
 
@@ -1073,13 +1076,13 @@ async def test_mint_remote_write_refuses_a_blocked_asker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The mint refuses when the login that asked is on the block list."""
-    from meho_backplane.auth.principal_block import block_principal, reset_block_cache
+    from meho_backplane.auth.principal_block import reset_block_cache
 
     approval_id = await _seed_committed_approval()
     await _seed_write_allowlist()
     admin = _caller("admin-person", PrincipalKind.USER, TenantRole.TENANT_ADMIN)
     reset_block_cache()
-    await block_principal(admin, _MINTER_SUB, "left the team")
+    await _block_written_after_the_end_step(admin, _MINTER_SUB)
     reset_block_cache()
 
     result = await _mint_caution(monkeypatch, approval_id=approval_id)
@@ -1099,7 +1102,12 @@ async def test_mint_remote_write_refuses_when_the_block_list_cannot_be_read(
     approval_id = await _seed_committed_approval()
     await _seed_write_allowlist()
 
-    async def _unreadable(sub: str, tenant_id: uuid.UUID, agent_name: str | None = None) -> bool:
+    async def _unreadable(
+        sub: str,
+        tenant_id: uuid.UUID,
+        agent_name: str | None = None,
+        max_age: float | None = None,
+    ) -> bool:
         raise PrincipalBlockUnavailableError(sub)
 
     monkeypatch.setattr(gc, "is_principal_blocked", _unreadable)

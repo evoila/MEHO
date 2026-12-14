@@ -715,7 +715,9 @@ config:
   # records.
   approvalOneTimeCodeAcrValues: ""
   # -- Switches for what the agent sees. Each is off (`"false"`) by default
-  # and stays off until model tests show it helps.
+  # and stays off until model tests show it helps, except the three
+  # knowledge search switches `kbSearchWordHint`, `kbWikiFilteredSearch`
+  # and `kbWikiInterleave`, which are on (`"true"`) by default.
   # `teamKnowledgeRecall` is rendered into `TEAM_KNOWLEDGE_RECALL`. When
   # `"true"`, `preview_operation` and `call_operation` show what the team
   # knows about a known target, and the MCP start text and hosted runs
@@ -727,19 +729,19 @@ config:
   kbSimilarCheck: "false"
   # -- `kbSearchWordHint` is rendered into `KB_SEARCH_WORD_HINT`. When
   # `"true"`, `search_knowledge` tells the agent to search with a few key
-  # words, and its answer has `word_match` (`some` or `none`). Off until a
-  # measurement shows it helps. See `docs/codebase/kb.md`.
-  kbSearchWordHint: "false"
+  # words, and its answer has `word_match` (`some` or `none`). On by
+  # default; set `"false"` to turn it off. See `docs/codebase/kb.md`.
+  kbSearchWordHint: "true"
   # -- `kbWikiFilteredSearch` is rendered into `KB_WIKI_FILTERED_SEARCH`.
   # When `"true"`, a product or version filter on `search_knowledge` can
-  # still search the wiki. Off until a measurement shows it helps. See
-  # `docs/codebase/kb.md`.
-  kbWikiFilteredSearch: "false"
+  # still search the wiki. On by default; set `"false"` to turn it off.
+  # See `docs/codebase/kb.md`.
+  kbWikiFilteredSearch: "true"
   # -- `kbWikiInterleave` is rendered into `KB_WIKI_INTERLEAVE`. When
   # `"true"`, `search_knowledge` mixes wiki hits into the knowledge hits
-  # in turns. Off until a measurement shows it helps. See
+  # in turns. On by default; set `"false"` to turn it off. See
   # `docs/codebase/kb.md`.
-  kbWikiInterleave: "false"
+  kbWikiInterleave: "true"
   # -- `fileRefParams` is rendered into `FILE_REF_PARAMS`. When `"true"`,
   # the operation parameters that wait behind this switch show to agents
   # and people and are accepted. See `docs/codebase/mcp.md`.

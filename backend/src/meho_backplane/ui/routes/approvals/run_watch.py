@@ -274,7 +274,7 @@ async def start_approved_run(operator: Operator, approval: ApprovalRequest) -> d
     if waits_for_requester(approval):
         # A block of the asker that came after the approve refuses the
         # request, and the refusal is its result.
-        if await refuse_resume_if_asker_blocked(operator, approval) is None:
+        if await refuse_resume_if_asker_blocked(operator, approval, fresh=True) is None:
             return _waiting_for_requester(approval)
         refused = live_run(await _load(operator.tenant_id, approval.id), None)
         return refused or _state(ApprovalResultState.FAILED.value, None, polling=False)

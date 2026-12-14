@@ -113,6 +113,20 @@ Examples in current use:
   Message: `ingested_ops_not_accepted: connector <class> runs only its
   own hand-written operations; ...` — see `docs/codebase/spec-ingestion.md`,
   "Which connector class ingested operations run on")
+- `imported_under_another_name` (`call_operation` and `preview_operation`:
+  an ingested op whose product and connector name are not one of the
+  names the connector class of its target registers, in the view of the
+  target's tenant. The name check passes for every version label of the
+  own name; the version label is checked by the class's version range, as
+  before.
+  Refused at the same places as `ingested_ops_not_accepted`, with the same
+  audit row; nothing reaches the vendor. Message:
+  `imported_under_another_name: this operation was imported under the name
+  <product>/<connector name>; connector <class> runs an imported operation
+  only under a name it registers (<names>). Import the description under a name the connector
+  registers` — see
+  `docs/codebase/spec-ingestion.md`, "Which connector class ingested
+  operations run on")
 - `target_connector_mismatch` (`call_operation` and `preview_operation`:
   a typed or multi-step operation whose handler is a method of one
   connector class, called on a target whose connector does not have that

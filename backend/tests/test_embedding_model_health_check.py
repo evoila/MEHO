@@ -6,9 +6,9 @@
 These tests start the real app (the lifespan start in ``main.py``) and read
 the full ``meho_status`` answer:
 
-* with the switch off (the default), a model mismatch gives the same answer
+* with the switch off, a model mismatch gives the same answer
   as matching models, and the start still logs the warning;
-* with the switch on, a mismatch adds the ``embedding_model`` item.
+* with the switch on (the default), a mismatch adds the ``embedding_model`` item.
 """
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ def test_with_the_switch_off_a_mismatch_leaves_the_meho_status_answer_as_it_was(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.delenv("EMBEDDING_MODEL_HEALTH_CHECK", raising=False)
+    monkeypatch.setenv("EMBEDDING_MODEL_HEALTH_CHECK", "false")
     get_settings.cache_clear()
     _store_model(get_settings().retrieval_embedding_model)
     matching, matching_warnings = _start_and_read_status(capfd)

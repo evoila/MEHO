@@ -73,6 +73,7 @@ from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME, UISessionMiddleware
 from meho_backplane.ui.auth.session_store import create_session, reset_fernet_cache_for_testing
 
+from ._block_order import _block_written_after_the_end_step
 from ._oidc_jwt_helpers import (
     AUDIENCE,
     ISSUER,
@@ -675,7 +676,7 @@ async def test_approved_call_does_not_run_while_the_asker_is_blocked(
         return OperationResult(status="ok", op_id=kwargs["op_id"], data={}, duration_ms=1.0)
 
     monkeypatch.setattr("meho_backplane.operations.dispatcher.dispatch", _fake_dispatch)
-    await block_principal(_operator("admin-person"), "asker-person", "left the team")
+    await _block_written_after_the_end_step(_operator("admin-person"), "asker-person")
 
     async with get_sessionmaker()() as session:
         row = await session.get(ApprovalRequest, request_id)

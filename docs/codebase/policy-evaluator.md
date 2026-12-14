@@ -396,7 +396,7 @@ whose step would wait is asked the announce rule.
 | Check | Code | Asked when the gate says |
 |---|---|---|
 | The announce rule of the tenant (`announce_required`): an agent or a service login, not a person | `announce_gate_blocks` (`broadcast/announce_gate.py`) | `run` only. A call that waits is not asked again after the approval. |
-| An ingested operation on a target whose connector does not take ingested operations (`ingested_ops_not_accepted`) | `_ingested_ops_refusal` (`operations/dispatcher.py`) | `run` (in the connector lookup) or `wait` |
+| An ingested operation on a target whose connector does not take ingested operations (`ingested_ops_not_accepted`), or whose import name is not a name that connector registers (`imported_under_another_name`) | `_ingested_ops_refusal` (`operations/dispatcher.py`) | `run` (in the connector lookup) or `wait` |
 
 When one refuses, `answer` is `deny`, and `today` holds `deny` with the
 call's reason (`announce_required: ...` or

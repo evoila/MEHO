@@ -65,7 +65,7 @@ func newShowCmd() *cobra.Command {
 				"`kept-login:reader-unknown` (the call used a login MEHO kept in memory, " +
 				"and it is not known whose login read it). The line is missing when no " +
 				"login read a secret for this call. The backplane sends the field " +
-				"only while the switch `AUDIT_SECRET_READ_AS` is on (off by default).",
+				"only while the switch `AUDIT_SECRET_READ_AS` is on (on by default).",
 		},
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,

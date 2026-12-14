@@ -1017,8 +1017,32 @@ class says whether ingested operations may run on it:
   `preview_operation`. Nothing reaches the vendor. A refused call writes
   one `policy_decision` audit row with `result_status` `denied` and the
   code under `payload["error"]`; a refused preview writes none.
+- **The import name is one of the class's own names.** MEHO's code keeps
+  the safety rules for imported operations under a connector name: the
+  connector's safety floor and its per-operation and batch corrections
+  (by product and impl id), the op classes and per-call marks a connector
+  declares (by product and impl id), and the catalog's safety overlay and
+  operation allow list (by product and version). MEHO applies them at
+  import, by the name of the import. So a class that accepts ingested
+  operations runs an imported operation only when it was imported under
+  one of the class's own names: a product and connector name (impl id)
+  the class is registered under, in the view of the target's tenant
+  (`connectors_for_tenant`, the view the resolver picks the class from;
+  `import_name_refusal` in `operations/_ingested_owner.py`). MEHO does not
+  compare rule sets: another product or connector name, also one with the
+  same rules, is refused. The name check passes for every version label
+  of the own name; which rules then hold is decided by the import's label.
+  The version label is checked by the class's version range, as before.
+  Otherwise the call
+  answers `imported_under_another_name`, at the same places as
+  `ingested_ops_not_accepted` and with the same audit row. The message
+  names the import name and the names the class registers, and says to
+  import the description under a name the connector registers. For
+  example, the Hetzner Robot file imported as `hzx-rest` is refused on a
+  Hetzner target: the class registers `hetzner/hetzner-rest`.
 
-Tests: `tests/test_operations_ingested_ops_owner.py`.
+Tests: `tests/test_operations_ingested_ops_owner.py`,
+`tests/test_ingested_import_name_rules.py`.
 
 #### Applying corrected floors to existing rows
 

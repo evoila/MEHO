@@ -681,8 +681,9 @@ async def _run_lifespan_startup() -> None:
     await _preload_embedding_model()
     # Warn when the stored vectors come from another model than the set one.
     # The readiness check is added only then, and only with the switch
-    # EMBEDDING_MODEL_HEALTH_CHECK on, so by default the health answer (and
-    # so meho_status) stays as it was.
+    # EMBEDDING_MODEL_HEALTH_CHECK on (the default). With the same model, or
+    # with the switch off, the health answer (and so meho_status) has no
+    # such check.
     model_differs = await check_embedding_model_at_start()
     if model_differs and get_settings().embedding_model_health_check:
         register_probe("embedding_model", embedding_model_probe)
