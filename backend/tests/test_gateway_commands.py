@@ -1744,5 +1744,9 @@ async def test_a_block_between_the_mints_read_and_its_claim_mints_nothing(
         reset_block_cache()
 
     assert not result.minted
+    assert result.refusal_code is MintRefusalCode.ASKER_BLOCKED
+    rows = await _mint_refusal_rows()
+    assert [row.id for row in rows] == [result.refusal_audit_id]
+    assert rows[0].payload["result_status"] == MintRefusalCode.ASKER_BLOCKED.value
     assert await _count(GatewayCommand) == 0
     assert await _approval_resumed_at(approval_id) is None

@@ -55,6 +55,15 @@ What a block does to approved requests:
   claims before it commits (`_approved_not_run`). A run that wants one of
   them waits for that transaction and then finds the claim taken, also
   when an unblock comes in between.
+- For a block by agent name, the name is in the request's own record, not
+  in a column. So that transaction locks every approved request with a
+  free claim in the block's scope (the tenant, or every tenant for a
+  platform admin's block), then keeps the ones whose record names the
+  agent. A run of another login's approved request waits for it too. The
+  lock is short: an approved request keeps a free claim only until its run
+  starts or the one who asked fetches it, so there are few such rows, and
+  the transaction only reads them and takes the claims of the matching
+  ones; the audit rows and stored results are written after it commits.
 - Each request is ended because of this block, and the block is not asked
   again: the stored run input is deleted, one audit row
   is written in the tenant of the request, with the admin who blocked as
@@ -85,8 +94,14 @@ What a block does to approved requests:
   is left between "not blocked" and "claimed". A claim lost that way ends
   the request with the same refusal
   (`refusal_if_claim_lost_to_a_block`); a mint lost that way mints
-  nothing. The agent's own wait answers at both of its stop exits as the
-  run after an approve does (`stop_signal_result`).
+  nothing and answers `ASKER_BLOCKED`, in its answer and its audit row.
+  The agent's own wait answers at both of its stop exits as the run after
+  an approve does (`stop_signal_result`). When the claim is
+  taken already (for example by the block's end step), the wait gives the
+  stored result of the request, as for every lost claim. When the wait
+  cannot read the request at its first stop exit, it answers
+  `meho_shutting_down` with the claim free and logs
+  `approval_wait_stop_read_failed` with the error type only.
 - When one request cannot be ended (also when its audit row or its stored
   result cannot be written), the block holds and answers as usual. MEHO
   logs `principal_block_request_not_ended` with the request id, the error

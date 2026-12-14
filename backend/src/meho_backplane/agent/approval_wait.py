@@ -399,6 +399,32 @@ def _build_already_resumed_envelope(
     return annotated
 
 
+async def _stop_answer(
+    operator: Operator,
+    request: Any,
+    awaiting_envelope: dict[str, Any],
+    approval_request_id: uuid.UUID,
+) -> dict[str, Any]:
+    """The answer of the agent's wait at a stop signal, as the run after an approve gives it.
+
+    A block of the asker ends the request
+    (:func:`~meho_backplane.operations.approval_queue.stop_signal_result`).
+    When the claim is taken already (for example by the block's end step),
+    the answer is the stored outcome of the request, as for every lost claim
+    (:func:`_lost_claim_envelope`).
+    """
+    from meho_backplane.operations.approval_queue import stop_signal_result
+
+    result = await stop_signal_result(operator, request)
+    if result.status == "already_resumed":
+        return await _lost_claim_envelope(
+            operator=operator,
+            original_envelope=awaiting_envelope,
+            approval_request_id=approval_request_id,
+        )
+    return result.model_dump(mode="json")
+
+
 async def _lost_claim_envelope(
     *,
     operator: Operator,
@@ -545,7 +571,6 @@ async def _resume_approved_or_already_resumed(
         refuse_resume_if_release_changed,
         refuse_resume_if_step_has_no_parent,
         refuse_resume_if_target_changed,
-        stop_signal_result,
     )
     from meho_backplane.operations.op_class_of import request_op_class
     from meho_backplane.operations.shutdown_drain import is_draining, shutting_down_result
@@ -564,7 +589,15 @@ async def _resume_approved_or_already_resumed(
                 )
         except ApprovalNotFoundError:
             return shutting_down_result(op_id).model_dump(mode="json")
-        return (await stop_signal_result(operator, stopping)).model_dump(mode="json")
+        except Exception as exc:
+            # The claim stays free; nothing runs. The line holds no error text.
+            _log.warning(
+                "approval_wait_stop_read_failed",
+                approval_request_id=str(approval_request_id),
+                error_type=type(exc).__name__,
+            )
+            return shutting_down_result(op_id).model_dump(mode="json")
+        return await _stop_answer(operator, stopping, awaiting_envelope, approval_request_id)
 
     # Load the parked row (tenant-isolated). Its pre-generated
     # ``approval.request`` audit id is bound below so the resumed dispatch
@@ -650,7 +683,7 @@ async def _resume_approved_or_already_resumed(
     # above. The claim and the custody row come next, so this is the last
     # point at which both are still untouched.
     if is_draining():
-        return (await stop_signal_result(operator, request)).model_dump(mode="json")
+        return await _stop_answer(operator, request, awaiting_envelope, approval_request_id)
 
     # The claim asks in the same statement that the login that asked is not blocked.
     if not await claim_resume(approval_request_id, asker=request):

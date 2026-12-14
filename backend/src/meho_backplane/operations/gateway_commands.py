@@ -99,6 +99,7 @@ from meho_backplane.operations._validate import (
 )
 from meho_backplane.operations.approval_queue import (
     approval_release_changed,
+    claim_is_free,
     consume_remote_write_approval,
     end_run_input,
     find_remote_write_approval,
@@ -903,6 +904,17 @@ async def _mint_remote_write(
             # write lock, and the refusal audit row is written in its own
             # session. The UPDATE changed nothing, so end its transaction.
             await sqlite_driver.rollback()
+        if await claim_is_free(approval.id):
+            # The claim asks that the login that asked is not blocked: a free
+            # claim after a lost claim means a block refused it.
+            return await _refuse_remote_write(
+                MintRefusalCode.ASKER_BLOCKED,
+                f"remote-write op {op_id!r} refused: {PRINCIPAL_BLOCKED_MESSAGE}",
+                op_id=op_id,
+                operator=operator,
+                runner_id=runner_id,
+                approval_request_id=approval_request_id,
+            )
         return await _refuse_remote_write(
             MintRefusalCode.REMOTE_WRITE_GATE_UNSATISFIED,
             f"remote-write op {op_id!r} refused: the binding approval "

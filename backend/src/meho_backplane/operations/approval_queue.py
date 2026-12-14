@@ -314,6 +314,7 @@ __all__ = [
     "asker_not_blocked",
     "check_may_decide",
     "checks_as_the_asker",
+    "claim_is_free",
     "claim_resume",
     "composite_resume_binding",
     "consume_remote_write_approval",
@@ -4047,6 +4048,29 @@ async def _shutting_down_result_of(
     return shutting_down_result(request.op_id)
 
 
+async def claim_is_free(request_id: uuid.UUID) -> bool:
+    """True when *request_id* is approved and its claim is free, read from the database.
+
+    After a lost run claim that asked for the asker (:func:`claim_resume` with
+    *asker*), a free claim means that a block of the asker refused it.
+    """
+    from meho_backplane.db.engine import get_sessionmaker
+
+    async with get_sessionmaker()() as session:
+        state = (
+            await session.execute(
+                select(ApprovalRequest.status, ApprovalRequest.resumed_at).where(
+                    ApprovalRequest.id == request_id
+                )
+            )
+        ).first()
+    return (
+        state is not None
+        and state.status == ApprovalRequestStatus.APPROVED.value
+        and state.resumed_at is None
+    )
+
+
 async def refusal_if_claim_lost_to_a_block(
     operator: Operator, request: ApprovalRequest
 ) -> OperationResult | None:
@@ -4061,22 +4085,9 @@ async def refusal_if_claim_lost_to_a_block(
     another run won, or a request that is not approved any more, gives
     ``None``.
     """
-    from meho_backplane.db.engine import get_sessionmaker
     from meho_backplane.operations._principal_block_gate import blocked_refusal
 
-    async with get_sessionmaker()() as session:
-        state = (
-            await session.execute(
-                select(ApprovalRequest.status, ApprovalRequest.resumed_at).where(
-                    ApprovalRequest.id == request.id
-                )
-            )
-        ).first()
-    if (
-        state is None
-        or state.status != ApprovalRequestStatus.APPROVED.value
-        or state.resumed_at is not None
-    ):
+    if not await claim_is_free(request.id):
         return None
     refusal = blocked_refusal(
         request.op_id,
