@@ -6,7 +6,8 @@
 Initiative #1824 (G10.8 Agents console), Task #1825 (T1). The chassis
 :class:`~meho_backplane.ui.auth.middleware.UISessionContext` carries
 ``operator_sub`` + ``tenant_id`` only; the agents surface needs the
-operator's :attr:`~meho_backplane.auth.operator.Operator.tenant_role`
+operator's role, read through
+:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`,
 to:
 
 * hide the create / edit / enable-disable / delete affordances from
@@ -18,11 +19,11 @@ The lift mirrors the pattern
 :mod:`~meho_backplane.ui.routes.connectors.operator` ships for the
 connectors surface: read the encrypted BFF session row, decrypt the
 access token, and re-validate it through the chassis JWT chain to
-produce a full :class:`~meho_backplane.auth.operator.Operator` carrying
-``tenant_role``. The JWT round-trip catches a same-session role
-demotion the next time the operator browses the surface; storing a
-cached role on the session row would extend the demotion's effective
-window to the session's absolute TTL.
+produce a full :class:`~meho_backplane.auth.operator.Operator`, whose
+``effective_tenant_role`` the checks read. The JWT round-trip catches a
+same-session role demotion the next time the operator browses the
+surface; storing a cached role on the session row would extend the
+demotion's effective window to the session's absolute TTL.
 
 Two dependencies:
 
@@ -90,8 +91,9 @@ class OperatorRoleProbe:
 def _probe_from_operator(operator: Operator) -> OperatorRoleProbe:
     """Project a full :class:`Operator` into the booleans the templates read."""
     return OperatorRoleProbe(
-        is_tenant_admin=operator.tenant_role == TenantRole.TENANT_ADMIN,
-        is_operator=operator.tenant_role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN),
+        is_tenant_admin=operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
+        is_operator=operator.effective_tenant_role
+        in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN),
     )
 
 
@@ -198,7 +200,7 @@ async def resolve_operator_or_403(
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
     operator = await _lift_operator(session_ctx)
-    if operator.tenant_role != TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="agent_write_requires_tenant_admin",
@@ -239,7 +241,7 @@ async def resolve_run_operator_or_403(
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
     operator = await _lift_operator(session_ctx)
-    if operator.tenant_role not in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
+    if operator.effective_tenant_role not in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="agent_run_requires_operator",

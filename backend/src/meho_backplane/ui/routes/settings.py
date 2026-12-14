@@ -184,7 +184,7 @@ _raw_session_dep = Depends(get_raw_session)
 
 
 def _may_use_settings(operator: Operator) -> bool:
-    return operator.platform_admin or operator.tenant_role is TenantRole.TENANT_ADMIN
+    return operator.effective_tenant_role is TenantRole.TENANT_ADMIN
 
 
 async def require_ui_settings_admin(
@@ -213,11 +213,11 @@ _settings_admin_dep = Depends(require_ui_settings_admin)
 def _may_fill_in_form(operator: Operator) -> bool:
     """Whether the target form of ``/ui/connectors`` is open to this person.
 
-    That page shows the form, and its write routes accept it, only for
-    ``tenant_admin`` in the current tenant. A platform admin whose role in
-    this tenant is lower does not get it.
+    That page shows the form, and its write routes accept it, only for an
+    Admin of the current tenant. A platform admin counts as one, whatever
+    their role group in the tenant is.
     """
-    return operator.tenant_role is TenantRole.TENANT_ADMIN
+    return operator.effective_tenant_role is TenantRole.TENANT_ADMIN
 
 
 async def lands_on_settings(session_ctx: UISessionContext) -> bool:

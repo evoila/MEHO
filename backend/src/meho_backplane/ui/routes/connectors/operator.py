@@ -96,8 +96,9 @@ class OperatorRoleProbe:
 def _probe_from_operator(operator: Operator) -> OperatorRoleProbe:
     """Project a full :class:`Operator` into the booleans the template reads."""
     return OperatorRoleProbe(
-        is_tenant_admin=operator.tenant_role == TenantRole.TENANT_ADMIN,
-        is_operator=operator.tenant_role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN),
+        is_tenant_admin=operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
+        is_operator=operator.effective_tenant_role
+        in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN),
     )
 
 
@@ -238,7 +239,7 @@ async def resolve_operator_or_403(
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
     operator = await _lift_operator(session_ctx)
-    if operator.tenant_role != TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="re-probe requires tenant_admin",

@@ -53,8 +53,6 @@ keeps the whole family ahead of the bare detail route.
 
 from __future__ import annotations
 
-from functools import partial
-
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
@@ -82,7 +80,6 @@ from meho_backplane.ui.routes.connectors.review_drawer import (
     CONNECTOR_ID_MAX,
     GROUP_KEY_MAX,
     _require_operator_role,
-    _require_review_role,
     name_op_in_audit_row,
     render_group_body,
     render_review_drawer,
@@ -220,13 +217,12 @@ async def _confirm_handler(
     operator = await _resolve_operator(session_ctx)
     if not 0 < len(connector_id) <= CONNECTOR_ID_MAX or not 0 < len(group_key) <= GROUP_KEY_MAX:
         raise HTTPException(status_code=404, detail="group not found")
-    _require_review_role(operator, None)
+    _require_operator_role(operator)
     panel = await submit_confirm(
         request,
         connector_id=connector_id,
         group_key=group_key,
         operator=operator,
-        require_read_role=partial(_require_operator_role, operator),
         prefer=prefer,
     )
     if panel is not None:
@@ -245,11 +241,11 @@ async def _confirm_handler(
 
 
 def _can_confirm(operator: Operator) -> bool:
-    """Show the tick boxes to an Admin of the tenant or a platform admin.
+    """Show the tick boxes to an Admin of the tenant; a platform admin counts as one.
 
     The service checks the role against the group's scope on the click.
     """
-    return operator.tenant_role is TenantRole.TENANT_ADMIN or operator.platform_admin
+    return operator.effective_tenant_role is TenantRole.TENANT_ADMIN
 
 
 async def _waiting_groups_handler(

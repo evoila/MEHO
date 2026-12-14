@@ -563,9 +563,13 @@ class Operator(BaseModel):
         the credential check and the role of the status answer,
         ``policy explain`` for one's own call, the unblock of a login, the
         runbook runs and templates, the role floor of a standing grant,
-        and the admin checks of the settings, policy and tenant routes)
-        all read it. A person's own request still follows the approve rule
-        for one's own request.
+        and the admin checks of the settings, policy and tenant routes),
+        the role checks inside the pages of the web console (the write
+        pages and forms, the Admin buttons of the read pages, the menu
+        entry "Blocked people", the copies of the connector review, the
+        runbook runs and the role on the account page), and the confirm of
+        the groups of a tenant import all read it. A person's own request
+        still follows the approve rule for one's own request.
         A guard test names every other read of :attr:`tenant_role`
         (``tests/cross/test_role_checks_read_the_helper.py``).
         """

@@ -653,6 +653,29 @@ def test_admin_gets_approve_now_and_operator_gets_the_text(
     assert f"/ui/approvals/{request_id}" in as_operator.text
 
 
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_a_platform_admin_gets_approve_now_whatever_their_role_group_is(
+    monkeypatch: pytest.MonkeyPatch, role: TenantRole
+) -> None:
+    """The card of a waiting request shows a platform admin the link of an Admin."""
+    _setup()
+    _seed_target(_TENANT_A, "web-1")
+    envelope = _awaiting_envelope("vault.kv.put")
+    request_id = envelope["extras"]["approval_request_id"]
+    _patch_ops(monkeypatch, put=envelope)
+    client, mock, csrf = _client_with_role_and_csrf(
+        tenant_id=_TENANT_A, operator_sub="platform-admin-a", role=role, platform_admin=True
+    )
+    with mock:
+        card = client.post(
+            "/ui/connectors/web-1/credential", headers=_csrf_headers(csrf), data=_PASSWORD_FORM
+        )
+    assert 'data-credential-result="awaiting_approval"' in card.text
+    assert "data-credential-approve-now" in card.text
+    assert f"/ui/approvals/{request_id}" in card.text
+    assert "This waits for approval." not in card.text
+
+
 def test_a_path_outside_the_tenant_folder_is_refused_with_the_clear_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

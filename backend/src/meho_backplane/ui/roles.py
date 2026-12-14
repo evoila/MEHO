@@ -93,7 +93,7 @@ async def is_ui_tenant_admin(session_ctx: UISessionContext) -> bool:
     affordance still 403s there.
     """
     operator = await resolve_ui_operator(session_ctx)
-    return operator is not None and operator.tenant_role is TenantRole.TENANT_ADMIN
+    return operator is not None and operator.effective_tenant_role is TenantRole.TENANT_ADMIN
 
 
 async def is_ui_operator(session_ctx: UISessionContext) -> bool:
@@ -110,7 +110,7 @@ async def is_ui_operator(session_ctx: UISessionContext) -> bool:
     itself.
     """
     operator = await resolve_ui_operator(session_ctx)
-    return operator is not None and operator.tenant_role in (
+    return operator is not None and operator.effective_tenant_role in (
         TenantRole.OPERATOR,
         TenantRole.TENANT_ADMIN,
     )

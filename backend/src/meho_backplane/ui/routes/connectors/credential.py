@@ -126,7 +126,7 @@ async def _render_card(
         "card_url": card_url,
         "plan": plan,
         "stored": stored,
-        "is_tenant_admin": operator.tenant_role == TenantRole.TENANT_ADMIN,
+        "is_tenant_admin": operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
         "result": result,
         "errors": errors or {},
         "chosen_way": chosen_way or (plan.ways[0].key if plan.ways else ""),

@@ -127,16 +127,15 @@ Who may block:
   login gets 403. There is no MCP tool.
 - Block, list and unblock need `tenant_admin`. A platform admin counts
   as one in every tenant, whatever their role group there is
-  (`Operator.effective_tenant_role`). The Blocked people page of the web
-  console still checks the role group for its unblock.
+  (`Operator.effective_tenant_role`), over REST, with the command line
+  and on the Blocked people page of the web console.
 
 Who removes a block:
 
 - A tenant admin removes the blocks of their own tenant.
 - A platform admin removes every block of another person's login, over
-  REST and with `meho principal unblock`, whatever their role group in
-  the current tenant is. On the Blocked people page of the web console
-  this needs `tenant_admin` in the current tenant.
+  REST, with `meho principal unblock` and on the Blocked people page of
+  the web console, whatever their role group in the current tenant is.
 - A platform admin who is blocked in the current tenant removes only
   their own block.
 - Only a platform admin removes a block that a platform admin made (scope
@@ -193,11 +192,10 @@ A platform admin's way back:
   block, with a fresh sign-in. It removes only the block of that tenant. A
   block in every tenant stays until another platform admin removes it. A
   tenant admin cannot remove a block on their own login. Another tenant
-  admin of that tenant removes a block of that tenant. A platform admin
-  removes every block of another login with `meho principal unblock`,
-  whatever their role group in the current tenant is. On the Blocked
-  people page a platform admin does this with `tenant_admin` in the
-  current tenant. Only a platform admin removes a block in every tenant.
+  admin of that tenant removes a block of that tenant, and a platform
+  admin removes every block of another login, on the Blocked people page
+  or with `meho principal unblock`, whatever their role group in the
+  current tenant is. Only a platform admin removes a block in every tenant.
 
 To stop a platform admin: another platform admin blocks the person in
 every tenant. In the login server, take the platform admin role away and
@@ -470,10 +468,10 @@ login. A platform admin removes a block on their own login with
 block, with a fresh sign-in. It removes only the block of that tenant. A
 block in every tenant stays until another platform admin removes it. A
 tenant admin cannot remove a block on their own login. Another tenant
-admin of that tenant removes a block of that tenant. A platform admin
-removes every block of another login with `meho principal unblock`,
-whatever their role group in the current tenant is. On the Blocked people
-page a platform admin does this with `tenant_admin` in the current tenant.
+admin of that tenant removes a block of that tenant, and a platform admin
+removes every block of another login, on the Blocked people page or with
+`meho principal unblock`, whatever their role group in the current tenant
+is.
 Only a platform admin removes a block in every tenant. The own-login hint of
 the page says the rule for the role of the viewer. When MEHO cannot read the blocks, the page and
 both steps of an unblock answer 503 `principal_block_check_unavailable`. Every form is a plain

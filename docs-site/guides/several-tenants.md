@@ -398,14 +398,12 @@ A platform admin **may**:
   line, use `MEHO_TENANT=<tenant-uuid>`: `meho tenants use` accepts only
   the tenants of the person's own groups.
 - act there as `tenant_admin`, whatever their role group there is, in
-  the REST routes and on the command line, in the MCP tools, in the approve
-  and the reject of a request, and in the call of an operation and its run
-  after an approval. For example, a platform admin in the Readers group of
-  a tenant makes a standing grant for an operation that needs the Admin
-  role there. Two places go by the role group in a tenant where the
-  person has one: the checks inside the pages of the web console, and the
-  confirm of the groups of a tenant import (also over REST). There, a
-  person in the Readers or Operators group gets the answer of that group.
+  the REST routes and on the command line, in the MCP tools, on the pages
+  of the web console, in the approve and the reject of a request, and in
+  the call of an operation and its run after an approval. For example, a
+  platform admin in the Readers group of a tenant makes a standing grant
+  for an operation that needs the Admin role there, and confirms the
+  groups of a tenant import.
 - approve their own changes in a tenant where they act as `tenant_admin`.
   They count as an admin there, so they may approve their own changes
   like members of `MEHO-Admins`. A change of rights they approve only
@@ -435,9 +433,9 @@ group carries `tenant_role_source: platform_admin`. Over REST and MCP this
 also holds for a platform admin whose role group in the tenant is Readers or
 Operators: the
 role that MEHO's role checks use then comes from the platform admin group.
-The field says where that role comes from. It does not say that a page of
-the web console used it: the checks inside the web console pages decide by
-the role group.
+The field says where that role comes from. The checks inside the web
+console pages use the same role: there a platform admin gets the answer of
+an Admin in every tenant, whatever their role group is.
 
 ## When a change takes effect
 

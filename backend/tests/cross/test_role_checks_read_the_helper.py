@@ -60,9 +60,6 @@ class Stays:
     reason: str
 
 
-_CONSOLE_PAGES: Final = (
-    "It stays until the sixth pull request of the Task moves the web console pages."
-)
 _OWN_REQUEST: Final = (
     "Planning decided: a person's own request follows the approve rule for "
     "one's own request; it reads the group on purpose."
@@ -87,79 +84,12 @@ _REFUSAL_FIELD: Final = (
 )
 _LOG_LINE: Final = "It only records the group: a field of a log line. It decides nothing."
 
-_ADMIN: Final = "operator.tenant_role == TenantRole.TENANT_ADMIN"
-_IS_ADMIN: Final = "operator.tenant_role is TenantRole.TENANT_ADMIN"
-_NOT_ADMIN: Final = "operator.tenant_role != TenantRole.TENANT_ADMIN"
-_AT_LEAST_OPERATOR: Final = "operator.tenant_role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN)"
-_BELOW_OPERATOR: Final = (
-    "operator.tenant_role not in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN)"
-)
 _ROLE_TEXT: Final = "operator.tenant_role.value"
 _ROLE_FIELD: Final = "role=" + _ROLE_TEXT
 _ACTUAL_ROLE_FIELD: Final = "actual_role=" + _ROLE_TEXT
 _TENANT_ROLE_FIELD: Final = "tenant_role=" + _ROLE_TEXT
 
-#: The reads of the web console pages: module, function, expressions.
-_CONSOLE_PAGE_READS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
-    "ui/auth/revalidation.py": {"is_menu_admin": (_IS_ADMIN,)},
-    "ui/auth/routes.py": {"_persist_session_from_tokens": (_IS_ADMIN,)},
-    "ui/roles.py": {
-        "is_ui_tenant_admin": (_IS_ADMIN,),
-        "is_ui_operator": (_AT_LEAST_OPERATOR,),
-    },
-    "ui/routes/account.py": {"_lift_identity": ("operator.tenant_role",)},
-    "ui/routes/agents/grants/operator.py": {
-        "resolve_grants_admin_or_403": (_NOT_ADMIN, _TENANT_ROLE_FIELD),
-    },
-    "ui/routes/agents/operator.py": {
-        "_probe_from_operator": (_ADMIN, _AT_LEAST_OPERATOR),
-        "resolve_operator_or_403": (_NOT_ADMIN,),
-        "resolve_run_operator_or_403": (_BELOW_OPERATOR,),
-    },
-    "ui/routes/audit/stored_session.py": {"drawer_rights": (_IS_ADMIN,)},
-    "ui/routes/connectors/credential.py": {"_render_card": (_ADMIN,)},
-    "ui/routes/connectors/high_risk.py": {"_admin_or_platform_admin": (_NOT_ADMIN,)},
-    "ui/routes/connectors/operator.py": {
-        "_probe_from_operator": (_ADMIN, _AT_LEAST_OPERATOR),
-        "resolve_operator_or_403": (_NOT_ADMIN,),
-    },
-    "ui/routes/connectors/review_copy.py": {"readable_copies": (_AT_LEAST_OPERATOR,)},
-    "ui/routes/connectors/review_drawer.py": {"_require_operator_role": (_AT_LEAST_OPERATOR,)},
-    "ui/routes/connectors/review_router.py": {"_can_confirm": (_IS_ADMIN,)},
-    "ui/routes/connectors/review_ungrouped_rows.py": {
-        "_row_rights": ("operator.tenant_role is not TenantRole.TENANT_ADMIN",),
-    },
-    "ui/routes/corpus/routes.py": {"_render_corpus_index": (_ADMIN,)},
-    "ui/routes/kb/routes.py": {"_require_tenant_admin": (_NOT_ADMIN,)},
-    "ui/routes/keycloak/routes.py": {"_resolve_admin_or_403": (_NOT_ADMIN,)},
-    "ui/routes/keycloak/write.py": {"_resolve_keycloak_admin_or_403": (_NOT_ADMIN,)},
-    "ui/routes/runbooks/routes.py": {"_is_admin": (_ADMIN,), "_render_detail": (_ADMIN,)},
-    "ui/routes/settings.py": {
-        "_may_use_settings": (_IS_ADMIN,),
-        "require_ui_settings_admin": (_TENANT_ROLE_FIELD,),
-        "_may_fill_in_form": (_IS_ADMIN,),
-        "_page_handler": (_TENANT_ROLE_FIELD,),
-    },
-    "ui/routes/tenant.py": {"tenant_choices": (_ROLE_FIELD,)},
-    "ui/routes/topology/batch.py": {"_require_topology_operator": (_BELOW_OPERATOR,)},
-    "ui/routes/topology/edges.py": {"_require_topology_admin": (_NOT_ADMIN,)},
-}
-
-
-def _area(reads: dict[str, dict[str, tuple[str, ...]]], reason: str) -> tuple[Stays, ...]:
-    return tuple(
-        Stays(module, function, expressions, reason)
-        for module, functions in reads.items()
-        for function, expressions in functions.items()
-    )
-
-
 _QUEUE: Final = "operations/approval_queue.py"
-_REVIEW: Final = "operations/ingest/service.py"
-_CONFIRM_WITH_THE_PAGES: Final = (
-    "the sixth pull request of the Task (web console pages): planning decided on the "
-    "Task that the confirm checks move with the console review pages."
-)
 _TOOLSET: Final = "agent/toolset.py"
 
 #: The reads that stay. One entry covers the named expressions of one
@@ -291,19 +221,6 @@ ALLOWED: Final[tuple[Stays, ...]] = (
         ("role_floor_denial(asked.op_id, asker.tenant_role)",),
         _OLD_EVALUATOR,
     ),
-    # The confirm of a group of a tenant import, in the connector review.
-    Stays(
-        _REVIEW,
-        "ReviewService.confirm_group_attributes",
-        ("self._operator.tenant_role is not TenantRole.TENANT_ADMIN",),
-        _CONFIRM_WITH_THE_PAGES,
-    ),
-    Stays(
-        _REVIEW,
-        "ReviewService.confirm_groups_as_suggested",
-        ("self._operator.tenant_role is not TenantRole.TENANT_ADMIN",),
-        _CONFIRM_WITH_THE_PAGES,
-    ),
     # The decision of a call.
     Stays(
         "operations/decide_call.py",
@@ -373,7 +290,26 @@ ALLOWED: Final[tuple[Stays, ...]] = (
         "It only shows the group: the role of the asker in the answer of "
         "`meho policy explain`. It decides nothing.",
     ),
-    *_area(_CONSOLE_PAGE_READS, _CONSOLE_PAGES),
+    Stays(
+        "ui/routes/agents/grants/operator.py",
+        "resolve_grants_admin_or_403",
+        (_TENANT_ROLE_FIELD,),
+        _LOG_LINE,
+    ),
+    Stays(
+        "ui/routes/settings.py",
+        "require_ui_settings_admin",
+        (_TENANT_ROLE_FIELD,),
+        _LOG_LINE,
+    ),
+    Stays("ui/routes/settings.py", "_page_handler", (_TENANT_ROLE_FIELD,), _LOG_LINE),
+    Stays(
+        "ui/routes/tenant.py",
+        "tenant_choices",
+        (_ROLE_FIELD,),
+        "It only shows the group: the label of a tenant in the list of tenants. "
+        "It decides nothing.",
+    ),
 )
 
 
@@ -588,10 +524,32 @@ MOVED_READS: Final[dict[str, int]] = {
     "operations/_composite_preview.py": 1,
     "operations/_preview.py": 1,
     "operations/agent_run.py": 1,
-    "operations/ingest/service.py": 1,
+    "operations/ingest/service.py": 3,
     "operations/meta_tools.py": 1,
     "operations/operation_run.py": 1,
     "session_store/rights.py": 1,
+    "ui/auth/revalidation.py": 1,
+    "ui/auth/routes.py": 1,
+    "ui/roles.py": 2,
+    "ui/routes/account.py": 1,
+    "ui/routes/agents/grants/operator.py": 1,
+    "ui/routes/agents/operator.py": 4,
+    "ui/routes/audit/stored_session.py": 1,
+    "ui/routes/connectors/credential.py": 1,
+    "ui/routes/connectors/high_risk.py": 1,
+    "ui/routes/connectors/operator.py": 3,
+    "ui/routes/connectors/review_copy.py": 1,
+    "ui/routes/connectors/review_drawer.py": 1,
+    "ui/routes/connectors/review_router.py": 1,
+    "ui/routes/connectors/review_ungrouped_rows.py": 1,
+    "ui/routes/corpus/routes.py": 1,
+    "ui/routes/kb/routes.py": 1,
+    "ui/routes/keycloak/routes.py": 1,
+    "ui/routes/keycloak/write.py": 1,
+    "ui/routes/runbooks/routes.py": 2,
+    "ui/routes/settings.py": 2,
+    "ui/routes/topology/batch.py": 1,
+    "ui/routes/topology/edges.py": 1,
 }
 
 

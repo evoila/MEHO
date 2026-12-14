@@ -682,7 +682,8 @@ async def _persist_session_from_tokens(
             # The menu's admin entries: a person with ``tenant_admin``, the
             # same check as the pages (``revalidation.is_menu_admin``).
             tenant_admin=(
-                operator.tenant_role is TenantRole.TENANT_ADMIN and is_human_principal(operator)
+                operator.effective_tenant_role is TenantRole.TENANT_ADMIN
+                and is_human_principal(operator)
             ),
         )
     # The push messages decide who may approve from these facts.

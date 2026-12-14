@@ -163,6 +163,8 @@ def _client(
     tenant_id: uuid.UUID = _TENANT_A,
     role: TenantRole | None = None,
     app: FastAPI | None = None,
+    platform_admin: bool | None = None,
+    principal_kind: str | None = None,
 ) -> tuple[TestClient, respx.MockRouter]:
     """A signed-in client; with *role*, the role lift sees that role.
 
@@ -178,7 +180,12 @@ def _client(
             keypair = make_rsa_keypair("ui-push-test-kid")
         mock_discovery_and_jwks(mock, public_jwks(keypair))
         access_token = mint_token(
-            keypair, sub=sub, tenant_id=str(tenant_id), tenant_role=role.value
+            keypair,
+            sub=sub,
+            tenant_id=str(tenant_id),
+            tenant_role=role.value,
+            platform_admin=platform_admin,
+            principal_kind=principal_kind,
         )
 
     async def _do() -> uuid.UUID:
@@ -486,6 +493,41 @@ def test_a_tenant_admin_sees_and_removes_any_subscription_of_the_tenant() -> Non
     assert _OTHER in listing
     assert removed.status_code == 200, removed.text
     assert _rows() == []
+
+
+@pytest.mark.parametrize(
+    ("principal_kind", "sub", "platform_admin", "acts_as_admin"),
+    [
+        (None, "op-admin", True, True),
+        (None, "op-admin", None, False),
+        ("service", "service:bot", True, False),
+        ("agent", "agent:bot", True, False),
+    ],
+    ids=["platform-admin", "person", "service-with-the-claim", "agent-with-the-claim"],
+)
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_a_platform_admin_below_admin_sees_and_removes_any_subscription_of_the_tenant(
+    role: TenantRole,
+    principal_kind: str | None,
+    sub: str,
+    platform_admin: bool | None,
+    acts_as_admin: bool,
+) -> None:
+    other, mock_other = _client(sub=_OTHER)
+    caller, mock_caller = _client(
+        sub=sub, role=role, platform_admin=platform_admin, principal_kind=principal_kind
+    )
+    try:
+        other_id = _ids_of(other, _subscription("theirs"))
+        listing = caller.get(_LIST)
+        removed = caller.post(_REMOVE, data={"subscription_id": str(other_id)})
+    finally:
+        mock_other.stop()
+        mock_caller.stop()
+    assert listing.status_code == 200, listing.text
+    assert (f'data-push-row="{other_id}"' in listing.text) is acts_as_admin
+    assert removed.status_code == (200 if acts_as_admin else 404), removed.text
+    assert [r.id for r in _rows()] == ([] if acts_as_admin else [other_id])
 
 
 def test_a_tenant_admin_cannot_remove_a_subscription_of_another_tenant() -> None:
