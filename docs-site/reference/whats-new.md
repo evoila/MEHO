@@ -9,6 +9,55 @@ for each breaking one.
 MEHO is under active development. Each release below links to its full
 notes.
 
+## [v0.50.0](https://github.com/evoila/meho/releases/tag/v0.50.0) — 2026-12-14
+
+- **One decision for every call.** The new policy model is here, with no
+  switch, the same on every install. One decision says whether a call runs
+  at once, waits for a person, or is refused.
+- **Risk levels come from facts.** Every built-in operation says what it
+  does, for example whether it deletes, whether it can be undone, or
+  whether it changes rights. The level follows from these facts. Many
+  levels go up, and no level goes down. Plan who approves.
+- **Imported operations need a person first.** An imported operation that
+  is not switched on is refused. An imported operation that is switched on,
+  but whose group nobody confirmed, waits for a person on every call. A
+  multi-step operation is refused before it starts when one of its steps is
+  switched off. With the vCenter 9.0 description imported and nothing
+  switched on, this is 354 of 377 multi-step operations. Review and switch
+  on the imported operations that your multi-step operations use. An
+  imported operation runs only under a name that its connector registers,
+  so import each API description under the connector's own name.
+- **Simpler approvals.** An approval needs only a normal session of a
+  signed-in person with the right role. One approve rule says who may
+  approve: an Operator up to `dangerous`, an Admin or a Platform Admin for
+  `destructive`. A run approval is stored only inside its deadline.
+  Turning approval off or lowering a risk level needs a fresh sign-in,
+  also in the web console.
+- **Secret values only in the web console.** A person reads a secret value
+  on a value page of the web console, after a fresh sign-in. `meho secret
+  read` is gone.
+- **High-risk targets.** MEHO marks its own secret store, login system and
+  database as high risk, and an Admin can mark more targets. On such a
+  target, a change of rights or a credential write needs an Admin.
+- **More to use.** A target page with a "Test connection" button, a reason
+  for each failed probe, settings file export and import on the command
+  line, one approval for all steps of a multi-step operation, and new
+  operations such as `vault.kv.read_hidden`. Ten changes that were off are
+  now on by default, for example a dry run on the cluster in the preview of
+  `k8s.apply`, and a knowledge search that also finds long questions.
+- **Before the upgrade.** Take the removed settings out of your values file:
+  Helm refuses a file that still holds one, and MEHO does not start while
+  `CUSTOM_POLICY`, `POLICY_CLASSIFICATION` or `POLICY_APPROVER_ROUTING` is
+  true. Make a grant for each agent, and write down your standing grants
+  and run approvals.
+- **After the upgrade.** All standing grants, run approvals and sandbox
+  delete grants end at the first start: make them again. Import your API
+  files again, confirm their groups, and switch on the imported operations
+  you use. The upgrade runs 15 database migrations, new head `0209`.
+- **Update the command line too.** Update `meho` together with the server.
+  A 0.49 `meho` leaves new fields out of its `--json` output, and its
+  `meho policy explain` shows no one who may approve.
+
 ## [v0.49.0](https://github.com/evoila/meho/releases/tag/v0.49.0) — 2026-11-29
 
 - **An interim release.** It holds the changes since 0.48.0 (18

@@ -94,6 +94,809 @@ connector-related release-notes line.
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-14
+
+**One decision for every call.** MEHO 0.50.0 brings the new policy model.
+One decision now gives the answer for every call: run at once, wait for a
+person, or refuse. The model has no switch. It is the same on every install
+(#7954, #8067, #8086).
+
+**Risk levels come from facts.** Every built-in operation now says what it
+does: a read or a change, a delete, whether it can be undone, a change of
+rights, a credential, an address from the caller, and three more facts. The
+risk level follows from these facts. Many levels go up, and no level goes
+down. One approve rule says who may approve (#7872, #8026).
+
+**Before the upgrade:** take the removed settings out of your values file
+and your install settings. Make a grant for each agent. Write down your
+standing grants and run approvals. **After the upgrade:** make the standing
+grants and run approvals again. Import your API files again, confirm their
+groups, and switch on the imported operations that you use. Update the
+`meho` command line together with the server.
+
+Read "Breaking changes" and the [upgrade
+page](https://evoila.github.io/meho/latest/install/upgrades/) first. The
+upgrade runs 15 database migrations (`0195` to `0209`). The new head is
+`0209`.
+
+### Breaking changes
+- **A multi-step operation is refused before it starts when one of its steps
+  is switched off.** Nothing runs, and MEHO makes no approval request. The
+  answer names the step and says why. On an install with an imported API
+  description where the imported operations are not switched on, most
+  multi-step operations are refused until those operations are reviewed and
+  switched on. Counted with the vCenter 9.0 description imported and nothing
+  switched on: 354 of 377. `meho policy explain` names the step that is not
+  switched on. What to do: Review and switch on the imported operations that
+  your multi-step operations use. If you turned a built-in operation off and
+  a multi-step operation uses it as a step, turn it on again, or do not use
+  that multi-step operation (#8116, #8108).
+- **An imported operation that is switched on, but whose group nobody
+  confirmed, waits for approval for every caller.** No grant covers it. So
+  the two cases differ: not switched on means refused; switched on but not
+  confirmed means it waits for a person. A person confirms the facts of a
+  group (read or change, delete, credential, address from the caller, and
+  five more) in the review drawer of the web console, many groups in one
+  step, or with `meho connector confirm-group`. Only a person confirms: an
+  Admin of the tenant for a tenant import, a Platform Admin for an install
+  import. `meho connector groups --unconfirmed` and `GET
+  /api/v1/connectors/imported-groups` list the groups. What to do: first
+  import each API file again (add `--replaces <first address>` when the file
+  is at a new address), then confirm the groups, then switch on the
+  operations you use (#7402, #7892, #7893, #7894, #7910, #7911, #7912,
+  #7917, #7920, #7922, #7936).
+- **An approval needs only a normal session.** In the web console, a
+  signed-in person with the right role approves with one click, also a
+  `destructive` request. `meho approvals approve` opens one browser sign-in
+  per run and uses it for every request of the run. An agent token or a
+  service token gets 403 `human_principal_required`. A fresh sign-in (at
+  most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old, 5 minutes by default) is
+  still needed for four steps: to remove your own block, to approve your
+  own change of rights, to turn approval off or lower a risk level, and to
+  confirm a group of imported operations in the console. The `401` that
+  asks for a fresh sign-in says `max_age=300` (it was `900`): the value of
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` (#8112).
+- **Turning approval off or lowering a risk level needs a fresh sign-in.**
+  This holds for an edit of an operation and for taking back an earlier
+  edit, in every tenant the change reaches. In the web console, such an
+  edit with an older sign-in answers 403 "Sign in again" and stores
+  nothing; before, the console stored it. An edit sent over REST or the
+  command line waits for approval, as before, and the person who approves
+  it needs a fresh sign-in. The MCP edit tool `meho_connector_edit_op`
+  refuses every edit that would turn approval off or lower a level, in any
+  tenant, with the code `edit_tool_cannot_loosen` in
+  `error.data.error_code`. The refusal code
+  `approval_off_needs_fresh_sign_in` is now `needs_fresh_sign_in`. What to
+  do: sign in again right before such a change, and let scripts read the
+  new code (#8118).
+- **A run approval is stored only inside its deadline.** An approve that
+  arrives after the deadline answers 409 and stores nothing (#8112).
+- **All standing grants, run approvals and sandbox delete grants end at the
+  first start of 0.50.** Each ended row keeps the reason "policy model of
+  release 0.50: make it again". Agent grants stay. Requests that wait for
+  approval end too. A request made on 0.49 does not run after the upgrade,
+  also when a person approves it then. What to do: write down the grants and
+  run approvals before the upgrade, make again the ones you still need after
+  it, and ask again with a new request (#7954, #8072, #8089, #8093, #8104).
+- **Removed settings stop the upgrade.** Helm refuses a values file that
+  still holds a removed chart key ("additional properties ... not allowed"),
+  and the upgrade does not run. MEHO does not start while `CUSTOM_POLICY`,
+  `POLICY_CLASSIFICATION` or `POLICY_APPROVER_ROUTING` is true. For the
+  other removed variables it starts and writes one warning. "Removed" below
+  names every key and variable. What to do: take them out before the
+  upgrade. First read the upgrade row of each of the three stopping
+  variables: it says what to add to the policy file so that the same calls
+  keep waiting (#8067, #8086, #8112).
+- **An agent with no grant is refused on every install**, at every risk
+  level, also `safe`, with the code `agent_no_grant`. The upgrade hands out
+  no grant and removes none. Registering an agent needs a starting grant
+  (`starting_grants`, or `--grants` on the command line). What to do: make a
+  grant for each agent before the upgrade. This also holds for an install
+  that upgrades from 0.46 or older straight to 0.50 (#8114).
+- **One approve rule decides who may approve.** An Operator approves `safe`,
+  `caution` and `dangerous`: their own request, their own agent's, any
+  agent's and another person's. A `destructive` request needs an Admin or a
+  Platform Admin. A request whose requester MEHO does not know needs an
+  Admin. A Reader decides no request, also with the approver flag. A person
+  who may not approve a request may not reject it either. Break-glass
+  self-approval and approver routing are gone. The `approvals` part of the
+  policy file asks for a higher role by level or for one operation (the
+  shipped file `separated-duties.yaml` has `dangerous: Admin`). `meho policy
+  explain` and the console list who may approve as roles. What to do: give
+  each approver the Operator or Admin role, and add `approvals.levels`
+  entries where you need a stricter rule (#8026, #8066, #8080).
+- **A Platform Admin counts as an Admin in every tenant**, whatever their
+  role group there is: in the role checks of REST, the web console and the
+  MCP door, in the approve rule, and in the role floor of an operation. The
+  platform admin fact counts for a person only: an agent, service or runner
+  login keeps its own role, also with the platform admin claim. What to do:
+  check who is in the platform admin group (#8100, #8102, #8110, #8111).
+  The role checks inside eight REST routes give a platform admin the answer
+  of an Admin too: the ingest job of a built-in connector, the Vault check
+  of the status answer, `POST /api/v1/policy/explain` for their own call,
+  the removal of another login's block (`meho principal unblock`), the list
+  and the end of other people's runbook runs, a runbook template, and a
+  standing grant for an operation that needs the Admin role. The field
+  `operator.tenant_role` of the status answer (`GET /api/v1/health`, `GET
+  /api/v1/health/live` and `meho_status`) now shows the role MEHO decides
+  with: `tenant_admin` for a platform admin in the selected tenant. A login
+  with several tenants that selected none gets `null`; `GET
+  /api/v1/health/live` answers it 400 `tenant_not_chosen`. Each audit row
+  of a request in which a platform admin gets the role of an Admin over
+  their role group carries `tenant_role_source: platform_admin`. The checks
+  inside the pages of the web console, and the confirm of the groups of a
+  tenant import, still go by the role group. What to do: a script that
+  reads `operator.tenant_role` to learn the role group of a platform admin
+  must read `operator.tenants` (#8136).
+  Known fault: the audit row of a tool call of a hosted agent run can carry
+  `tenant_role_source: platform_admin` of the platform admin who started
+  the run: when that person has no role group in the tenant, and, with the
+  request audit rows turned off (`AUDIT_WRAPPER_ROWS_RETIRED=true`), also
+  when their role group there is lower. The note decides nothing. An audit
+  search on the field finds these rows too. It is fixed in the next
+  release.
+- **Risk levels go up.** 98 built-in operations of the cloud, container,
+  identity, Microsoft, network, Linux and MEHO's own connectors move up to
+  `dangerous`, the level their facts give. 15 of them get the approval mark.
+  Seven operations move from `safe` to `caution`:
+  `gh.composite.issue_create`, `gh.composite.issue_comment`,
+  `gh.composite.project_item_add`, `gh.composite.project_item_set_field`,
+  `gh.composite.sub_issue_add`, `rabbitmq.request` and `targets.probe`.
+  `vault.kv.read` moves from `safe` to `dangerous`: use
+  `vault.kv.read_hidden` when you need only the key names. `msad.ou.move`
+  moves to `dangerous`, and `rke2.etcd-snapshot.save` is `caution`. A
+  satellite runner never runs a `dangerous` operation. A request of a moved
+  operation made before the upgrade does not run after it. What to do: plan
+  who approves, and check the standing grants and run approvals of your
+  automation logins. The upgrade page lists each operation with its old and
+  new level (#7825, #7853, #7887, #7246).
+- **The level in force of a call.** A change of rights, or a credential
+  write or mint, on a target marked high risk or inside MEHO is
+  `destructive`. A multi-step operation counts at least at the level of its
+  steps, and a write step makes it at least `dangerous`. A VMware multi-step
+  operation counts at least as `dangerous`, because the package has no
+  stored rows for its steps. A delete that can be undone counts at least as
+  `dangerous`. An approved call does not run when its level rose after the
+  approval. What to do: for each service login and agent that calls VMware
+  multi-step operations, ask for example `meho policy explain
+  vmware-rest-9.0 vmware.composite.datastore.dir.create --groups Operators
+  --principal service --target <target-name>` (#7484, #7906, #8010, #8013,
+  #8076, #8115).
+- **What a grant covers.** A standing grant and a run approval cover a call
+  by its risk level: up to `dangerous`, never `destructive`. A run approval
+  covers a call only while the person who approved it may still approve
+  that call (#8124). Three kinds of
+  call wait for a person on every call, and no grant covers them: a Keycloak
+  write in MEHO's own login realm, a call with a rule for the call itself
+  (for example a parameter marked "wait when set"), and an operation marked
+  "a person approves each call". MEHO refuses to make a grant with a
+  wildcard in the operation id, the connector id or the login, a grant that
+  can cover nothing, and a grant from a person without the role the
+  operation needs (#7954).
+- **The policy file.** A call's decision reads only the `agents`, `limits`
+  and `approvals` parts. A risk level or "always wait" in the classification
+  part decides nothing: raise the operation's level, or name it under
+  `approvals.operations`. At the first start, a per-operation "approval on"
+  edit becomes a raise to `destructive`. A change of an operation's level or
+  approval waits for an Admin's approval in the web console (REST answers
+  `202`). An import stores the `limits` and `agents` parts as the file has
+  them, so a file without such a part removes the stored part. While a
+  stored `approvals` part cannot be read, every call waits, and only a
+  Platform Admin decides. What to do: export the stored policy on 0.50
+  before the first import, and start from that file (#7954, #8067, #8088).
+- **A secret value is shown only in the web console.** A call with
+  `reveal_secret: true` from the command line, REST or MCP does not run and
+  answers `reveal_console_only` (an agent gets `agent_reveal_refused`). Its
+  preview gives the same answer. The person who asked opens the value page
+  `/ui/secret-values/<id>` and presses "Show value", after a fresh sign-in
+  in the last 5 minutes. What to do: read values in the console, and take
+  `reveal_secret` out of scripts (#7678, #7786, #7975, #8020, #8022).
+- **New credentials go to Vault.** `harbor.robot.create` needs
+  `vault_target`, `vault.auth.approle.generate_secret_id` needs
+  `store.vault_kv`, and `vault.token.create` refuses every call and names
+  `vault.token.create_and_store`. At each start, MEHO replaces the stored
+  values of these three operations with a mark. What to do: rotate every
+  credential that one of them made with an earlier release (#7611, #7615,
+  #7639, #7650).
+- **Stored answers are kept for 30 days.** Then a daily clean-up replaces
+  the answer of a run, and its copy on an approved request, with a short
+  stub. To keep them longer, set `OPERATION_RESULT_RETENTION_DAYS` (Helm
+  `storedAnswers.retentionDays`), or `0` to keep them for ever (#7641,
+  #7652).
+- **Targets and addresses.** The TLS settings of a target hold only for its
+  own host and port: add the internal CA of a sign-in host to MEHO's trust
+  store (#7520). A host name in the target allowlist is looked up and
+  checked, and never reaches a protected range: set
+  `config.targetSsrfProtectedRanges` to your pod and service ranges (#7534).
+  The Vault client, `proxmox.api.get`, `tempo.get` and `prometheus.get`
+  follow no redirect: use the final address (#7817, #7799). A change follows
+  only a 307 or 308 to the same path (#7131). A console write must come from
+  the address in `BACKPLANE_URL` (#7044). A Vault login mount must be a
+  plain mount path (#7469). An approval records the per-call host of its
+  call, and that host must be a plain host name: fix stored checks whose
+  `fqdn` has a port (#8093).
+- **Ten switches are on by default.** Eight of them were in 0.49 but off;
+  two are new in 0.50. They are on for a new install and after the
+  upgrade: `APPROVAL_SAME_CALL_REUSE`, `APPROVAL_RETRY_OWN_AUDIT_ROW`,
+  `K8S_APPLY_ONE_APPROVAL_HINT`, `K8S_APPLY_PREVIEW_DRY_RUN`,
+  `KB_WIKI_FILTERED_SEARCH`, `KB_WIKI_INTERLEAVE`, `KB_SEARCH_WORD_HINT`,
+  `KB_SEARCH_PLAIN_SENTENCES`, `AUDIT_SECRET_READ_AS` and
+  `EMBEDDING_MODEL_HEALTH_CHECK`. Every other switch keeps its default.
+  What changes:
+  - A call that must wait gets the request that already waits for the same
+    call of the same login (same operation, connector, target, params and
+    work reference), with `approval_request_reused: true`. After a change of
+    the target's host or port, the call gets a new request. A call inside an
+    agent run and a step of a multi-step operation always get their own
+    request.
+  - A retry with the same `idempotency_key` writes its own `approval.reuse`
+    audit row. The `audit_id` of the retry is that row; the first call's
+    row is its `parent_audit_id`.
+  - The preview of `k8s.apply` sends a dry run to the cluster
+    (`dryRun=All`) with the target's cluster account. The one-line summary
+    of `k8s.apply` says that one approval covers the whole call.
+  - A `search_knowledge` answer has the new field `word_match` (`some` or
+    `none`), and its store hits and wiki hits come in turns. A search whose
+    only filters are `product` or `version` also searches the wiki. A long
+    question that no passage holds word for word can now get hits.
+  - Every audit read shows the field `secret_read_as`: the login under
+    which the secret of a call was read from the secret store.
+  - `/ready` and `meho_status` show the check `embedding_model` when the
+    stored search vectors come from another model than
+    `RETRIEVAL_EMBEDDING_MODEL`. The check never makes MEHO not ready.
+  - `GET /version` lists all ten switches as on in `agent_switches`, with
+    `AUDIT_SECRET_READ_AS` (#8135).
+  - What to do: let clients accept the new fields
+    `approval_request_reused`, `word_match` and `secret_read_as`. Give the
+    cluster account of each Kubernetes target the rights of the real apply,
+    because the dry run needs the same rights. When the `embedding_model`
+    check shows, embed the stored vectors again and restart MEHO. To turn a
+    switch off, set it to `"false"` with Helm `extraEnv`; for the three
+    knowledge search switches use the Helm values `config.kbSearchWordHint`,
+    `config.kbWikiFilteredSearch` and `config.kbWikiInterleave` (#8122).
+- **More changes that need a step:**
+  - `gh.composite.sub_issue_add` only links an issue that has no parent. A
+    move goes through the new operation `gh.composite.sub_issue_move`, which
+    is `dangerous`; the `replace_parent` input is gone (#7683, #7710).
+  - `linux.file.write` needs the tool `flock` on the host, and runs one
+    write per host at a time (#7982).
+  - A Hyper-V path must start with a drive letter, a colon and a slash
+    (#7887).
+  - `proxmox.api.get` refuses three paths that read guest command output or
+    backup files. `bind9.record.add` refuses a zone file whose SOA record is
+    not in the usual form (#7676).
+  - With Traefik and TLS, the chart serves MEHO on the `websecure` entry
+    point only (#7868).
+  - Test mode `YOLO_MODE`, with `YOLO_MODE_ROBOT_SUB`, replaces sandbox mode
+    on a test install (#7355).
+  - A paired add-on reaches a short list of routes. Pair it again with
+    `--operations` when it calls operations (#8092).
+  - `meho approvals approve` shows the SHA-256 of a script request and asks
+    first. Approve such a request on its own, with its id (#6644, #7503).
+  - A step of a multi-step operation that waited across the upgrade, or
+    across a change of `PARAMS_HASH_KEY`, does not run: ask again (#7470,
+    #7516).
+  - `meho sessions push` can answer 409 `session_conflict` for a session
+    that was open before the upgrade: start a new session (#7267, #7468).
+  - The settings export answers 409 while a stored text holds a vendor token
+    or a link with a password: move the value to OpenBao (#7267).
+  - A call with a NUL character in a param gets `invalid_params` (#8061).
+  - A waiting call whose text param (JSON, YAML or XML, for example a
+    ConfigMap in a `k8s.apply` manifest) holds a secret-named field keeps
+    its params only in the encrypted one-time store. Four everyday
+    `k8s.apply` shapes that only name a Secret are kept there too: the
+    `secrets` list of a ServiceAccount, `imagePullSecrets`, a volume with
+    `secret: {secretName: ...}`, and a Helm values text with
+    `existingSecret`. On an install without
+    `APPROVAL_HANDOFF_ENCRYPTION_KEY`, such a call is refused and does not
+    wait. The default install makes the key. What to do: on an install
+    without it, set it (Helm `approvalHandoff`, see the install guide). A
+    re-run of a failed run of such a call needs the params sent again (for
+    `k8s.apply`, the manifest) (#8125).
+  - An imported operation runs only under a product and connector name that
+    the connector of its target registers. An operation imported under
+    another name answers `imported_under_another_name`, also in the
+    preview, and nothing is sent. The message names the import name and the
+    names the connector registers. A fresh install has no such refusal.
+    What to do: import the API description again under a name the connector
+    registers (#8126).
+  - Update the `meho` command line together with the server. A 0.49
+    command line works against a 0.50 server, but its `--json` output
+    leaves out the fields it does not know, for example `high_risk` and
+    `high_risk_source` in `meho targets list`, and `yolo_mode` (test mode)
+    in `meho status`. Its `meho policy explain` prints "Who may approve:
+    nobody", because the field it reads is gone.
+  - Scripts that read a removed answer field must stop reading it. "Removed"
+    lists the fields.
+
+### Removed
+- **Install variables.** MEHO no longer uses `CUSTOM_POLICY`,
+  `POLICY_CLASSIFICATION`, `POLICY_APPROVER_ROUTING` (these three stop the
+  start while true), `POLICY_ENGINE_SHADOW`, `APPROVAL_ALLOW_SELF_APPROVAL`,
+  `APPROVAL_ALLOW_DELEGATED_DECISION`,
+  `SERVICE_GRANT_DELETE_SHAPED_PATTERNS`, `MEHO_SANDBOX_MODE`,
+  `MEHO_SANDBOX_MODE_CONFIRM`, `MEHO_SANDBOX_DELETE_GRANTS_FROM_API`,
+  `MCP_REVEAL_FETCH`, `FRESH_SIGN_IN_MAX_AGE_SECONDS`,
+  `APPROVAL_SIGN_IN_LEVEL` and `AGENT_GRANT_REQUIRED` (with its mode
+  `observe`). For each one that is still set, MEHO writes one warning at
+  start (`removed_install_variable`) (#8086, #8112, #8114, #8120).
+- **Chart keys.** Helm refuses a values file that still sets one of them:
+  `config.policy.classification`, `config.policy.engineShadow`,
+  `config.policy.approverRouting`, `config.policy.customPolicy`,
+  `sandboxMode.enabled`, `sandboxMode.confirmHost`,
+  `sandboxMode.deleteGrantsFromApi`, `config.approvalAllowSelfApproval`,
+  `config.approvalAllowDelegatedDecision`, `config.freshSignInMaxAgeSeconds`
+  and `config.approvalSignInLevel` (#8067, #8086, #8112).
+- **Modes.** Sandbox mode (test mode replaces it), sandbox delete grants,
+  break-glass self-approval, approver routing, and the old policy evaluator
+  with its shadow run. The read route `GET /api/v1/audit/policy-shadow`
+  stays and answers empty (#7355, #7571, #8026, #8086).
+- **Commands.** `meho secret read` (also with `--approval`) and `meho policy
+  carry-over`. `meho connector enable-reads` stays, but it is refused on
+  every path, also as REST route and MCP tool (#7975, #8067, #7402).
+- **Routes and pages.** `POST /api/v1/approvals/{id}/reveal`, `GET
+  /api/v1/policy/carry-over/dry-run` and the console route `POST
+  /ui/vault/read/reveal`. Opening `/ui/vault/read` as a page leads to
+  `/ui/vault`. The console's "For you" tab and its sandbox banner are gone
+  (#8022, #8067, #7678, #8117, #8080).
+- **Inputs.** The `replace_parent` input of `gh.composite.sub_issue_add`
+  (#7683). The `approval_request_id` input of `call_operation` no longer
+  fetches a value (#8022).
+- **Answer fields.** `sandbox_mode` in `GET /ready` and `/api/v1/health`;
+  `features.policy`, `features.approval_queue.sandbox_mode`,
+  `features.approval_queue.effective_posture`,
+  `features.approval_queue.fresh_sign_in_max_age_seconds` and
+  `features.approval_queue.delegated_decision_posture` in `GET /ready`;
+  `approvals.effective_posture` and the four `approvals.sign_in_level`
+  fields in `/api/v1/health`; `enabled` in `/api/v1/policy/classification`;
+  `engine`, `evaluator`, `approvers.groups` and `approvers.floor` in `meho
+  policy explain`; `policy_rule` and `approvers` in `preview_operation`; the
+  `meho doctor` line "approval level"; the sandbox line of `meho status`
+  (#7954, #8067, #8080, #8112).
+- **Policy file.** The key `rights_changes` of an agent rule has no effect.
+  A file with it stays valid (#7954).
+- **Product code.** In `backend/src`: 78,747 lines added, 21,144 lines
+  removed, 12 files removed (`git diff --shortstat v0.49.0 v0.50.0 --
+  backend/src`).
+
+### Added
+- **High-risk targets.** Every target has a "high risk" mark, and MEHO
+  stores who set it. MEHO marks its own secret store, its own login system
+  and its own database, and every target at the same host. Every Keycloak
+  target counts as high risk until a Platform Admin lowers it. MEHO can tell
+  whether a Keycloak address serves its own login keys. An Admin marks a
+  target (`targets.mark_high_risk`, `meho targets mark-high-risk`, or a
+  button in the console). Only a Platform Admin takes the mark off. The
+  approval request names the raise: "Raised: the target is high risk". The
+  new switch `AGENT_TARGET_HIGH_RISK` (off by default) shows the mark to
+  agents (#7485, #7558, #7927, #7928, #8025).
+- **One approval for a multi-step operation.** The approval card lists the
+  steps. One approval covers them, up to `dangerous`. The card names the
+  steps that may still ask for their own approval. When a step asks, the
+  console says so and does not call the run failed. The approvals page says
+  when an earlier step did not run (#8028, #8094, #7446, #7717).
+- **The approval request says what a call does.** 16 writes that newly need
+  approval show a short text of what the call sends and what MEHO checks.
+  The approvals page says what an operation does (#7852, #7657).
+- **Passkey touch on approve.** With the setting `APPROVAL_PRESENCE_TOUCH`
+  (off by default), the console asks for a passkey touch for a `dangerous`
+  or `destructive` approve and logs it. A touch that could not start is kept
+  after a restart. The typed reason goes in the request body (#7968, #8024,
+  #8023).
+- **Target page.** A new target opens on its own page, with a card to store
+  its credential. The card shows the stored version by itself after the
+  approved write. A "Test connection" button runs three checks. The target
+  form shows the extra settings and the default port that a connector
+  declares, and says whether the caller can run the test read now. Every
+  connector declares its target fields, sign-in ways and test read (#7087,
+  #7088, #7089, #7090, #7097, #7561, #7626).
+- **Why a probe failed.** A failed probe stores a reason: `address_refused`,
+  `name_unresolved`, `connect_failed`, `auth_failed`, `access_denied`,
+  `tls_failed` or `other`. It never stores the system's text. With the new
+  switch `TARGETS_PROBE_REASON` (off by default), the REST probe and
+  `targets.probe` also store a target error as "not reachable" with its
+  reason. MEHO warns when a target has never answered (#7653, #7667, #7694,
+  #7851).
+- **Settings file.** `meho settings export`, `meho settings import` (with
+  `--preview`) and `meho settings history`. The console's settings page gets
+  an Export button, the history of applied files, and a first page for an
+  install with no target. `meho targets export` writes targets in the form
+  of the settings file. `meho login --ca-file` trusts a private CA (#7359).
+- **New operations.** `vault.kv.read_hidden` returns the key names and
+  version of a Vault entry, never a value (#7806). `freeipa.host.create`
+  adds a host with a one-time join password, which MEHO writes straight to
+  Vault (#7633). `linux.logs.read` and `k8s.logs.read` read logs in one
+  shape, at `safe` (#6852). `gh.composite.sub_issue_move` moves an issue
+  under another parent (#7683). `targets.mark_high_risk` and
+  `targets.unmark_high_risk` (#8025).
+- **Checks.** A check can count only the rows that match a condition
+  (`where` in `select`) (#7840). A dashboard can count a check without an
+  answer as critical (`no_answer_state`) (#7774). The new switch
+  `CHECKS_FAILED_CALL_DETAILS` (off by default) names the HTTP status, or
+  the phase, of a failed call (#7844).
+- **Kubernetes.** The new switch `K8S_APPLY_PREVIEW_DRY_RUN` (on by
+  default, see "Ten switches are on by default"): the preview of
+  `k8s.apply` asks the cluster for a dry run with the target's own account,
+  and changes nothing (#7169). The new switch `K8S_APPLY_ONE_APPROVAL_HINT`
+  (on by default) gives `k8s.apply` a hint: send all manifests of one
+  deploy in one call. An agent reads its one-line summary in every
+  operation search; the longer texts show only while
+  `OPERATION_CONTRACT_GUIDANCE` is on, and it is off by default (#6926).
+- **Topology.** The new switch `TOPOLOGY_ESTATE_GRAPH` (off by default):
+  MEHO joins what different systems report about the same machine into one
+  graph. An agent can search it and ask what depends on a node, with live
+  check health. A check can point at one node. A preview shows which systems
+  a change affects (#7867).
+- **Web console.** A shared top bar and a theme switch (light, dark, or the
+  computer's setting). Branded 404, 403 and 500 pages. A failed update says
+  so, in place of a control that does nothing. A usability pass of
+  Broadcast, Audit, Approvals, the menu, the dashboard and forms (#7175,
+  #7588, #6865, #7589, #7864).
+- **Install.** The chart hands out the install's CA in the ConfigMap
+  `<release>-core-ca`, so a person needs no right to read Secrets (#7826).
+  An install can take the first admin's temporary password from a hidden
+  prompt, and the setup job checks it (at least 16 characters). Without this
+  step, the install makes a random password (#8083). The appliance image
+  holds evoila's key for OS updates, and an OS update brings a newer key as
+  a package (#7971, #8005, #8073). Every `meho-host` command that changes a
+  Linux server waits while `install.sh` runs (#7530). The update result of a
+  Linux server names its target networks, and a refusal names the command
+  that sets them (#7602). The console screen of the appliance has a line
+  `Connectors:` that lists evoila's connector packages in it, or `none`.
+  `meho-host check` shows the same in the line `connector-packages`, which
+  only informs and is never red. The download build checks a connector
+  image signed with a key (`MEHO_OVERLAY_PUBLIC_KEY`). The upload script
+  takes the enterprise OVA, and stops when `SHA256SUMS` does not list a
+  file it would upload (#8075).
+- **Other.** The new switch `REDIRECT_ON_CHANGE_RESULT` (off by default)
+  says what a redirect after a change means (#7131). The new switch
+  `MCP_RUN_APPROVED_REQUEST` (off by default) lets the person who asked run
+  an approved request once over MCP, for an operation whose answer has a
+  field that only the caller gets (#7628). The setting
+  `RETRIEVAL_IVFFLAT_PROBES` (0 by default) lets the meaning search fill its
+  list (#6791). The runner enrollment route has a request limit,
+  `RUNNER_ENROLL_RATE_PER_MINUTE` (60 by default) (#6913). A new MCP session
+  writes one audit row, `mcp.session_open` (#8012). The `meho doctor` line
+  "second admin" counts the platform admins of the tenant, from the new
+  route `GET /api/v1/tenants/platform-admins` (#7461, #7511). A connector
+  package can mark its generic operations for its own connector only
+  (#7666).
+
+### Changed
+- **The parts of the policy model.** The rule table that turns nine facts
+  into a lowest level (#7319). The policy plan tables in one data file
+  (#7349). The model as plain functions with its policy file parts (#7401).
+  Every operation of each connector group declares its facts: databases,
+  messages, logs and GitHub (#7316); network and Linux (#7317); Kubernetes,
+  Harbor, Argo CD and RKE2 (#7320); Windows (#7339); Vault and MEHO's own
+  operations (#7340); Azure, Google Cloud and Entra ID (#7356); Keycloak and
+  FreeIPA (#7358). Seven BIND and SQL Server operations declare eight more
+  facts as yes (#7408). Every built-in operation declares the credential
+  kind, "changes rights" and "address from the caller" (#7872).
+  `targets.update` and `targets.remove` declare that they change rights,
+  because a target's address and sign-in settings decide where MEHO sends
+  its logins (#7531).
+- **Levels are checked at start.** MEHO checks each operation's level
+  against the level its facts give. A built-in operation above that level
+  needs a written reason, or it is left out (#7815, #8016). The level code
+  knows whether a preview shows "what else is affected" (#7882). Every
+  reader of an operation's class uses the stored class (#6581). An imported
+  operation never gets a level below its stored level, and an imported
+  delete with no preview waits for approval (#7737, #7788).
+- **Readers and read-only sessions.** A Reader is refused at once for an
+  operation whose stored facts say it changes rights or stores or makes a
+  credential, at every level (#8042). A session with a read-only MCP profile
+  is refused an operation that declares a change (#8108). A Reader's hosted
+  agent runs `safe` operations at once (#8012).
+- **Approvals.** When an approved call or step runs, MEHO checks the person
+  who approved it again (#8028). An Admin's own change of rights in the web
+  console waits for approval like every other call (#7954). The note on a
+  waiting change of rights counts the platform admins on their own (#7046).
+  A step in MEHO's own login realm waits for a platform admin (#7361). An
+  approval of a policy change is stored only when the change can run, and a
+  tenant import checks the install's policy hash (#7679, #7714, #7716).
+- **Texts that say what is true.** Operation texts say the same as their
+  declared facts (#7691, #7974, #7794, #8035). Six approval texts say what
+  MEHO sends and checks (#8047). The preview of a waiting call and the CLI
+  help name no approver (#7861, #7873). The policy import card and the realm
+  rule say what happens; the import card says its list is worked out with no
+  target (#8012, #8038). Every text about `reveal_secret` says one rule
+  (#7978, #8117). The 16 newly marked operations preview like every
+  operation that needs approval (#7877). Texts of the web console about a
+  waiting call say only that it waits for approval, and name no second
+  person and no admin. A Reader who tries to decide a request reads "Your
+  role is too low to decide approval requests." The Operator line of `meho
+  status` says that an Operator may approve changes up to `dangerous`, also
+  their own (#8121).
+- **Secret value audit rows.** A secret value shown in the web console
+  writes one `secret_value.web_console` row with `released`, `refused` or
+  `failed` and a reason, and never a value or a field name. The value page
+  shows no field for a deleted Vault version (#7755, #7807, #7976, #7987,
+  #8109).
+- **Refusals name fields, not values.** A refusal of an input names the
+  field and the kind of error, also when MEHO stores it after an approval
+  (#7231, #7397, #7596).
+- **Connectors.** An SSH call signs in with the target's current values
+  (#7414). A sign-in that fails for a missing right says so (#7398). The
+  hourly topology run skips a target whose sign-in needs a person, for any
+  secret store (#7437, #7668). `wsfc.witness.set` replaces only a witness
+  state that MEHO can set itself (#7798). Five operations declare that their
+  change can be undone (#7675). `bind9.record.add` changes only the SOA
+  serial and one line (#7676).
+- **Checks and runners.** A failed check run keeps a short error code and
+  class, and no error text (#7846, #7875). A check run that waits for a
+  person keeps the sign-in count (#7787). A refused runner result counts
+  once, and runner notices survive a restart (#7023).
+- **Operation search** finds the operations that are really nearest in
+  meaning, so the order of results can change (#7644).
+- **Broadcast and times.** A Broadcast row names only the agent that
+  published (#7970). The agent and grant pages print times as `YYYY-MM-DD
+  HH:MM UTC` (#7958).
+- **Docs site.** The default docs version comes only from a release tag.
+  Pages built from main say that they describe the next release (#7781,
+  #7811).
+
+### Fixed
+- A target change with `extras: null`, or with `null` for a field that must
+  have a value, gets a 422 answer, not a server error (#7562, #7578).
+- Two `meho` commands that save a login at the same time both keep it. `meho
+  login` keeps a config file that it fails to read (#7559, #7576).
+- `rke2.node.config.get` ends as an error when it cannot read the config.
+  The RKE2 snapshot and token operations find `rke2` where the install
+  script puts it (#7941, #7849).
+- `linux.file.read` ends as an error when it cannot read. `linux.file.write`
+  keeps the old file until its check has passed, and names only a real
+  backup (#7943, #7955).
+- `argocd.app.delete` sends the JSON content type (#7953).
+- FreeIPA: `tls_server_name` is sent as the HTTP Host, and the error text of
+  a failed password policy read shows (#7856, #7942).
+- An imported group with an operation of a missing connector package is not
+  confirmed. An import that turns an operation into a delete asks for a new
+  confirmation. The suggestion for a group uses the import's own delete
+  decision. A refused import of several files writes nothing. The dry run of
+  an import gives the real import's answer. An import keeps a person's
+  confirmed answers, and an import and a confirmation at the same moment
+  both finish (#7920, #7912, #7922, #7893, #7719, #7913, #7560, #7581).
+- The address of an imported API file is stored without its login, query and
+  fragment (#7946).
+- The review drawer loads a group, edits dotted operation ids and shows a
+  refused edit; a switch in it changes only its own operation (#7399,
+  #7980).
+- The event source form shows every error and explains the slug in plain
+  words (#7961).
+- The calculated risk level uses each step's own target and a declared Vault
+  write (#7906).
+- The local console dev login and the demo data use the default tenant again
+  (#7997, #8003).
+
+### Security
+- The `meho` command line sends its access token only to the scheme, host
+  and port of the first request of a call. A redirect to another address
+  stops the call (#7436).
+- After a sign-in, the web console goes only to a page under `/ui/` (#7697).
+- The web console checks where each write comes from and that a form names
+  its tenant (#7044). The write forms of the Vault page send values in the
+  request body, never in the address. A path outside the tenant's folder is
+  refused before the write and writes a `denied` audit row (#7433, #7463,
+  #7491).
+- The target guard looks up a listed host name, checks every address, and
+  connects to the checked address. It refuses MEHO's own ranges (#7534). The
+  TLS settings of a target hold only for its own host and port (#7520).
+- A connector picks its redirect rule by the kind of request: a read and a
+  login follow a redirect on the same origin, and a change is sent at most
+  twice (#7131). The Vault client, `proxmox.api.get`, `tempo.get` and
+  `prometheus.get` follow no redirect (#7817, #7799).
+- An approved run checks the tenant of the request (#7693). It checks the
+  stored params against the approved hash every time (#7416). A step runs
+  only when its whole stored parent is unchanged (#7470, #7516). An approval
+  binds the target and the per-call host of its call (#8093). An approved
+  run sees targets with the view of the one who asked, and rebuilds the one
+  who asked from MEHO's own record (#8089, #8104). One check decides whether
+  a call goes ahead under a person's approval (#8072). Every target lookup
+  answers with the view of the caller (#8097). When an approved multi-step
+  run resumes, MEHO first checks the saved step that waited, with the level
+  and approval flag that the step declared and with the step's own target.
+  When the approval no longer covers that step, for example because its
+  level rose, nothing of the run is sent, also not a credential read. The
+  answer is the step's refusal with the step's `op_id`, and the `denied`
+  audit row is on the parent operation. The approval card of a waiting step
+  has the new field `step_declared` (#8137).
+- A run approval covers a call only while the person who approved it may
+  approve that call, at the level and under the policy files that decide
+  the call. Else the call waits for a person, and its wait reason names
+  the run approval. The approve stores the approver's role and their
+  relation to the one who asked; a run approval without them covers no
+  call (#8124).
+- A waiting call that has a value under a secret name keeps its params only
+  in the encrypted one-time store (#7418). A number under a secret name is
+  hidden on the approval card and in the stored params (#7466). Each reader
+  of an approval card sees the params with secrets hidden (#7506). A
+  waiting call whose JSON, YAML or XML text param holds a secret-named
+  field keeps its params only in the encrypted one-time store. The approval
+  card hides the value of a secret-named field in a text, on top of what
+  the value-shape rules hide, also on a card that a connector builds and in
+  the error of a preview that failed (#8125).
+- The hand-off token of `secret.handoff.export` goes only to the one who
+  asked, and no stored copy keeps it (#7628).
+- MEHO hides more secrets in answers, traces, approval cards and session
+  uploads: a password on a command line, a key block that a log read starts
+  inside, a key block spread over log entries or mixed with another key, a
+  whole BIND or Ceph key in the command preview, cookies, one-time codes,
+  PINs, `*_PW` names, names that end in `passwd`, and the SNMP community of
+  a Net-SNMP command. One list of secret shapes serves the command preview,
+  the knowledge page check and the session upload check (#7267, #7431,
+  #7467, #7468, #7514, #7542, #7440, #7597, #7603, #7637, #7638).
+- The Argo CD trace masks the free-form values of an Application source
+  (#7430). The passkey setup traces its realm reads as a fixed mark (#7262).
+- A secret store error shows no store address and no store text (#6775). The
+  error texts of the runner's key login name only short values (#6948). The
+  console's login secret and session key print as a mask (#8063).
+- A block of an agent name stops every token of that agent (#7415). MEHO
+  checks the caller's block while a Vault or secret operation runs (#7015).
+- A block of an agent by its name holds at every check after the start of
+  a call. The approve of a request whose asker is blocked answers 409
+  `principal_blocked` on `/approve` and `/decide`, stores nothing, and the
+  request waits; the web console shows a banner. A run that is tried while
+  the asker is blocked is refused, and that refusal is final: a re-run
+  answers 409 `asker_blocked`. The next step of a running multi-step
+  operation is not sent, and the feed stream of the agent's token ends
+  (#8123). When an admin blocks a login, by its id or an agent by its
+  name, MEHO ends every approved request of that login that has not run.
+  It stays ended after the block is lifted. The approve, and every run of
+  an approved request, read the block list from the database (#8128).
+- Every run of an approved request checks the block of the login that
+  asked, in the same database step that marks the run as taken: the run
+  after an approve, the fetch of the one who asked, the agent's own wait,
+  and the mint of a remote write. A block counts when it holds everywhere
+  or in the tenant of the request; for an agent, a block of its name counts
+  too. When a block holds, the request ends with `principal_blocked`, and
+  nothing runs. A remote-write mint for a blocked asker mints nothing and
+  answers `ASKER_BLOCKED`. When MEHO stops while an agent waits for its
+  approved request, the wait ends the request of a blocked asker in the
+  same way; with no block it answers `meho_shutting_down`, and the request
+  can still run (#8134).
+- The platform admin fact counts for a person only (#8111).
+- The settings preview checks who may set the Vault login role (#7529). The
+  GitHub read operations check the owner and repository names (#7245). The
+  Kubernetes probe checks a pinned CA. `rke2.etcd-snapshot.save` writes all
+  cluster data, Secrets too, so it is `caution`: an agent or a service login
+  runs it only under the agent rules, a standing grant or a run approval
+  (#7246).
+- An imported operation runs only when it was imported under a product and
+  connector name that the connector of its target registers, in the view of
+  the target's tenant. MEHO applies the safety rules of an imported
+  operation by the name it was imported under, so the connector's own rules
+  hold for every operation it runs. Any other name is refused with
+  `imported_under_another_name`: before the wait for approval, when an
+  approved call runs, and in the preview. Nothing is sent, no approval
+  request is made, and one `denied` audit row is written. Every version
+  label of the connector's own name passes this check (#8126).
+- The open runner enrollment route limits requests and keeps its audit row
+  (#6913).
+- The command line writes every owner-only file through one shared function
+  (#7486).
+- The OS-package update of a Linux server refuses an unsigned repository, or
+  one signed with another key, also when a setting of the machine allows it
+  (#8001). On the appliance, sysstat writes its daily files with mode 0640
+  (#7640).
+- The image updates its OpenSSL and glibc packages, so the image scan passes
+  (#7829, #8069). Go 1.26.12 fixes three `net/http` advisories (#8091).
+
+### Connector kit
+- Connector kit 1.17 (it was 1.10 in 0.49.0). New names and inputs:
+  - `AUTH_REASON_MISSING_RIGHT`: a connector says that a sign-in failed for
+    a missing right (kit 1.11, #7398).
+  - `build_http_client`: the one way a package builds an `httpx` client,
+    with the check of the caller's block (kit 1.12, #7259).
+  - `login_request` and `send_login_request`: a package names its logins
+    (kit 1.13, #7465).
+  - `OperatorTokenRequiredError`: a call needs a person's sign-in to read
+    the target's secret (kit 1.14, #7690, #7687).
+  - The input `level_reason` of `register_typed_operation`: why a level is
+    above what the facts give (kit 1.15, #7815).
+  - The inputs `credential` and `caller_address` of
+    `register_typed_operation` (kit 1.16, #7872).
+  - The input `blast_radius` of `register_preview_builder`: the preview
+    shows "what else is affected" (kit 1.17, #7882).
+  No name was removed or changed. A package that uses a new name needs at
+  least the kit version named next to it, for example
+  `meho-connector-kit>=1.17,<2` for `blast_radius`.
+- A package operation that leaves out a fact, or whose level is below what
+  its facts give, keeps its level and its approval mark, and MEHO writes the
+  warning `operation_facts_warning`. In a multi-step operation, declare
+  `effect="read"`, `changes_rights=False` and the `credential` on every step
+  that only reads; otherwise MEHO counts the step as a write (#7815, #7872,
+  #8013).
+- A package gets the redirect rule of a change for its requests only when
+  its class declares `names_its_logins = True` (#7131).
+
+### CI and tests
+- The policy plan test runner runs the plan's cases on a test install over
+  REST and MCP, renews its token, trusts the install's own CA, reads no
+  approvers from a preview, and marks cells that no run can cover as "proven
+  by test". Tests run the whole plan table through every door (#7746, #7830,
+  #7841, #7876, #7888, #7983, #7989, #8009, #8079).
+- The acceptance check script `scripts/acceptance/custom-policy-check.sh`
+  checks the policy model of release 0.50. It no longer uses the old switch
+  `CUSTOM_POLICY` or a baseline. It runs only on an install with test mode
+  on, and each check names the rule on its audit row (#8119).
+- Policy and approval tests: declared reads, step lists, the contract check,
+  package operations with a missing fact, a Reader's migration inventory, a
+  Platform Admin in the Readers group, and a guard test that fails when
+  deciding code reads a name, a name pattern, an HTTP verb or `hard_to_undo`
+  (#7612, #7689, #8036, #8040, #8041, #8044, #8049, #8064, #8099, #8107).
+- Redaction, audit, UI and topology tests: fixed sample values, speed tests
+  that keep the fastest run, tests that fail when their rule breaks, no
+  background compare writes, released secret value rows, the console value
+  page, and topology guards (#7487, #7591, #7606, #7608, #7629, #7822,
+  #7904, #7990, #8095, #8098).
+- Test stability: test order, clocks, time limits, container starts and
+  shared state (#6851, #7227, #7235, #7241, #7478, #7498, #7500, #7502,
+  #7504, #7512, #7519, #7527, #7528, #7551, #7553, #7557, #7573, #7583,
+  #7658, #7711, #7733, #8103, #8106).
+- Test folders and the connector template: contract tests in `tests/cross`,
+  test folder guards, and the template's `httpx` guard (#7226, #7499).
+- CI runner sites: unit shards on a second and third runner site, retries
+  for downloads and package mirrors, and a fair time limit on slower runners
+  (#7230, #7347, #7429, #7475, #7496, #7507, #7521, #7540, #7550, #7554,
+  #7574, #7575, #7585, #7595, #7937).
+- CI jobs: the approval table judge, a nightly run started by hand, the
+  bind9 test image, light jobs on GitHub-hosted runners behind a switch, the
+  test map, integration tests of changed files, tests that read only CI
+  files on a light runner, retries for the SBOM and scan tools, the loaded
+  embedding model, the cluster smoke test turned off until its cluster is
+  ready, and compatibility checks that never cancel each other (#7232,
+  #7240, #7432, #7462, #7479, #7497, #7508, #7524, #7535, #7556, #7753,
+  #7795, #7885).
+- Each appliance build tests its OVA before publish: a fresh install, the
+  first sign-in, root commands and a port scan (#7670, part of #4816). The
+  release test takes the admin network from a setting (#7962).
+
+### Documentation
+- Decision records: the policy model of release 0.50, a secret value only in
+  the web console, one platform admin approving their own change of rights
+  in MEHO's login realm, a change that only adds is not "cannot be undone",
+  high-risk targets and the agent grant default, a site's own read passwords
+  for the runner, and what replaced the GitHub ticket write record (#7360,
+  #7609, #7635, #7721, #7973, #6834, #8062).
+- The 0.50 upgrade notes: rotate credentials, what holds on every install,
+  which VMware multi-step operations wait for a person, every removed
+  install variable, when a multi-step operation with an imported step is
+  refused and when it waits, and the deadline of a run approval (#7650,
+  #8096, #8115, #8120).
+- Install guides: the VKS page, the appliance chapter, the form 2 and form 3
+  chapters to a first target and a first VMware call, the laptop page on
+  kind, the Node.js version, the first sign-in pages in order, nine fixes to
+  the Kubernetes guide, the ports of kind, and first-start times (#7352,
+  #7353, #7354, #7624, #7662, #7664, #7686, #7702, #7764, #7778, #7842,
+  #7850, #7860, #7869, #7871, #7883, #7960).
+- Client pages: the Codex page with its test results and login limits, and
+  the Node.js version for the Claude Desktop and laptop tools (#7350,
+  #7796).
+- Policy, secrets and approvals pages: `vault.kv.read` as the credential
+  read example, what a category is, one rule for secret values, target
+  settings, the same-login check of Keycloak, and the design of one approval
+  for a whole automation run (#7949, #8015, #8045, #8105, #8113, #7513).
+- Pages that match the code: credentials, the connector kit, the install,
+  and `OperatorTokenRequiredError` (#7705, #7687).
+- Developer and release docs: running the web console locally, the unit test
+  lane, the VCF 9 and vSphere 8 appliance tests before publish, and an
+  urgent OS fix for the appliance as a patch release (#7995, #7582, #8002,
+  #8074).
+
+### Dependencies and chores
+- Dependency updates: OpenTelemetry, `filelock`, the Python packages, the
+  GitHub Actions, and the base image of the OSS scanner (#6481, #7403,
+  #7586, #7837, #7919, #7921, #7923).
+- The review token script gets its key from a key file or a password manager
+  only (#7627). The issue forms ask for the parent Initiative and add a
+  report form (#7669). The console dev loop starts from a fresh clone and
+  migrates its database (#7992). One `as_utc` helper in place of nine copies
+  (#7956).
+
+### Release files
+- `meho-linux-*.tar`: the install on a plain Linux server, available and in testing. Ask evoila before you use it in production. See [Ways to install MEHO](https://evoila.github.io/meho/latest/install/ways-to-install/).
+
 ## [0.49.0] - 2026-11-29
 
 **An interim release.** MEHO 0.49.0 holds the changes since 0.48.0 (18
