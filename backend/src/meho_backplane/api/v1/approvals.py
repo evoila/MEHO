@@ -1903,7 +1903,7 @@ async def rerun_approval_request(
             detail=f"approval_rerun_needs_new_approval: {exc}",
         ) from exc
     except RerunRoleTooLowError as exc:
-        sentence = reader_change_refusal(operator.tenant_role, is_change=True)
+        sentence = reader_change_refusal(operator.effective_tenant_role, is_change=True)
         if sentence is not None:
             raise RoleRefusedError(READER_CHANGE_CODE, sentence) from exc
         raise HTTPException(

@@ -397,8 +397,15 @@ A platform admin **may**:
   web interface, the tenant picker lists every tenant. On the command
   line, use `MEHO_TENANT=<tenant-uuid>`: `meho tenants use` accepts only
   the tenants of the person's own groups.
-- act there as `tenant_admin`. When the person has a role group in that
-  tenant, the role of that group applies instead.
+- act there as `tenant_admin`, whatever their role group there is, in
+  the REST routes and on the command line, in the MCP tools, in the approve
+  and the reject of a request, and in the call of an operation and its run
+  after an approval. For example, a platform admin in the Readers group of
+  a tenant makes a standing grant for an operation that needs the Admin
+  role there. Two places go by the role group in a tenant where the
+  person has one: the checks inside the pages of the web console, and the
+  confirm of the groups of a tenant import (also over REST). There, a
+  person in the Readers or Operators group gets the answer of that group.
 - approve their own changes in a tenant where they act as `tenant_admin`.
   They count as an admin there, so they may approve their own changes
   like members of `MEHO-Admins`. A change of rights they approve only
@@ -410,7 +417,8 @@ A platform admin **may**:
 - use the cross-tenant options, for example `--tenant` on the commands
   that have it. For a tenant where the person has a role group, MEHO
   answers `403 tenant_select_with_header`: pick that tenant with
-  `MEHO_TENANT` or `meho tenants use`, so the role of that group applies.
+  `MEHO_TENANT` or `meho tenants use`, so MEHO reads the role group of
+  that tenant for the checks that go by it.
 
 A platform admin **may not**:
 
@@ -423,7 +431,13 @@ A platform admin **may not**:
   carries the platform admin claim.
 
 Every audit row of a request where the role came from the platform admin
-group carries `tenant_role_source: platform_admin`.
+group carries `tenant_role_source: platform_admin`. Over REST and MCP this
+also holds for a platform admin whose role group in the tenant is Readers or
+Operators: the
+role that MEHO's role checks use then comes from the platform admin group.
+The field says where that role comes from. It does not say that a page of
+the web console used it: the checks inside the web console pages decide by
+the role group.
 
 ## When a change takes effect
 

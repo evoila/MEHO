@@ -200,8 +200,15 @@ class OperatorIdentity(BaseModel):
     ``model_dump(mode="json")`` — the same wire shape the
     ``meho://tenant/<id>/info`` resource returns.
 
+    ``tenant_role`` is the role MEHO decides with
+    (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):
+    ``tenant_admin`` for a platform admin, whatever their role group in
+    the tenant is. It is the same value as ``operator_role`` of the tenant
+    info resource.
+
     ``tenants`` (#5239) lists every tenant of the person, with the role
-    in each, when the token carries a tenant list (empty otherwise). A
+    of the person's group in each, when the token carries a tenant list
+    (empty otherwise). A
     login with several tenants that chose none gets ``tenant_id`` and
     ``tenant_role`` as ``None``: the status answer then only lists the
     tenants.
@@ -233,8 +240,8 @@ def _operator_identity(operator: Operator) -> OperatorIdentity:
 
     def _entry_role(entry: TenantMembership) -> TenantRole:
         role = group_grant(entry.group).role
-        if in_agent_run and not role_at_least(operator.tenant_role, role):
-            return operator.tenant_role
+        if in_agent_run and not role_at_least(operator.effective_tenant_role, role):
+            return operator.effective_tenant_role
         return role
 
     return OperatorIdentity(
@@ -242,7 +249,7 @@ def _operator_identity(operator: Operator) -> OperatorIdentity:
         name=operator.name,
         email=operator.email,
         tenant_id=operator.tenant_id if chosen else None,
-        tenant_role=operator.tenant_role if chosen else None,
+        tenant_role=operator.effective_tenant_role if chosen else None,
         tenants=[
             TenantEntry(
                 tenant_id=entry.tenant_id,
@@ -907,9 +914,11 @@ async def _federation_status_for(operator: Operator, log: Any) -> VaultStatus:
 
     A caller below :data:`_FEDERATION_CHECK_ROLE` gets
     :data:`_FEDERATION_NOT_CHECKED_FOR_ROLE`: no login to the credential
-    backend and no secret read, whatever the backend is.
+    backend and no secret read, whatever the backend is. The role is the
+    one every role check reads, so a platform admin holds it in every
+    tenant.
     """
-    if not role_at_least(operator.tenant_role, _FEDERATION_CHECK_ROLE):
+    if not role_at_least(operator.effective_tenant_role, _FEDERATION_CHECK_ROLE):
         return _FEDERATION_NOT_CHECKED_FOR_ROLE
     return await _probe_federation(operator, log)
 

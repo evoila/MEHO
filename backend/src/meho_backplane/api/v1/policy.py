@@ -89,7 +89,7 @@ PolicyScope = Literal["tenant", "install"]
 
 
 def _is_policy_admin(operator: Operator) -> bool:
-    return operator.platform_admin or operator.tenant_role == TenantRole.TENANT_ADMIN
+    return operator.effective_tenant_role == TenantRole.TENANT_ADMIN
 
 
 def _require_policy_admin(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
@@ -432,7 +432,7 @@ def _asker(operator: Operator, body: PolicyExplainBody) -> Operator:
         )
     if body.principal != "person":
         raise _unprocessable("principal works only with groups.")
-    if operator.tenant_role == TenantRole.READ_ONLY:
+    if operator.effective_tenant_role == TenantRole.READ_ONLY:
         # The same role the preview and the call need.
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
     if body.via is None:

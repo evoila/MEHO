@@ -1337,9 +1337,10 @@ in `all_tools_for` (`mcp/registry.py`) and re-checked at `tools/call` in
    Tests: `tests/test_shared_role_checks_platform_admin.py` and the
    three files next to it.
 
-   One check passes the door and then answers by the role group of the
-   person in the tenant (`Operator.tenant_role`): the Vault check of
-   `meho_status` (`api/v1/health.py`).
+   The Vault check of `meho_status` reads the same role
+   (`_federation_status_for` in `api/v1/health.py`): it runs for a
+   Platform Admin, whatever their group is. Tests:
+   `tests/test_rest_role_checks_platform_admin_status.py`.
 
    A guard test reads every module of `backend/src` and fails when code
    reads `tenant_role` and not the helper
@@ -1349,9 +1350,14 @@ in `all_tools_for` (`mcp/registry.py`) and re-checked at `tools/call` in
    Two fields name the role of the caller. `operator_role` of the tenant
    info resource (`meho://tenant/{tenant_id}/info`) is the role that the
    role checks of the MCP door use. `tenant_role` in the answer of
-   `meho_status` is the role group. For a Platform Admin the two can
-   differ: `operator_role` is `tenant_admin`, and `tenant_role` is the
-   group, for example `read_only`.
+   `meho_status` is the same role: the two fields agree. For a Platform
+   Admin both are `tenant_admin` in the selected tenant, whatever their
+   group is. A login with several tenants that selected none gets
+   `tenant_role: null` in `meho_status`. When the
+   login token carries a tenant list (the `meho_tenants` claim), the
+   `tenants` list of `meho_status` keeps the role group of the person in
+   each tenant, for example `read_only`. A token without that list gives
+   an empty `tenants` list.
 2. **capability** — a tool declaring `required_capability` (only the
    `meho-docs` docs tools today) is absent unless the tenant provisioned
    that key (`capability_satisfied`).
@@ -1744,7 +1750,8 @@ add-on-family gate.
 
 **`meho_status` and the Vault check.** The tool is open to every role,
 but its Vault check runs only for a caller with the `operator` role or
-higher. That is the rule of `GET /api/v1/health`
+higher, or a Platform Admin, whatever their group. That is the rule of
+`GET /api/v1/health`
 (`_federation_status_for` in `api/v1/health.py`). The check logs in to
 Vault as the caller and reads a secret. A `read_only` caller gets every
 other part of the answer, and `vault.checked = false` with

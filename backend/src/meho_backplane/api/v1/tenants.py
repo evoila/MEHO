@@ -454,7 +454,7 @@ def _require_admin_or_platform_admin(
     operator: Operator = Depends(verify_jwt_and_bind),
 ) -> Operator:
     """An Admin of the tenant or a platform admin; anyone else gets 403 ``insufficient_role``."""
-    if operator.platform_admin or operator.tenant_role == TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role == TenantRole.TENANT_ADMIN:
         return operator
     raise HTTPException(status_code=403, detail="insufficient_role")
 

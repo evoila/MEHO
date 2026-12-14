@@ -866,7 +866,7 @@ async def get_ingest_job_endpoint(
         job = await registry.get(
             job_id,
             tenant_id=operator.tenant_id,
-            is_tenant_admin=operator.tenant_role is TenantRole.TENANT_ADMIN,
+            is_tenant_admin=operator.effective_tenant_role is TenantRole.TENANT_ADMIN,
             is_platform_admin=operator.platform_admin,
         )
     except IngestJobNotFoundError as exc:
