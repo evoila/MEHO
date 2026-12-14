@@ -1211,6 +1211,39 @@ def test_a_platform_admin_below_admin_gets_the_menu_entry_at_sign_in_and_at_a_to
     assert blocked_people.status_code == (200 if sees_entry else 403)
 
 
+@pytest.mark.parametrize(
+    ("platform_admin", "sees_entry"),
+    [(True, True), (None, False)],
+    ids=["platform-admin", "person"],
+)
+def test_the_first_page_after_the_tenant_choice_shows_the_menu_entry_to_a_platform_admin(
+    platform_admin: bool | None, sees_entry: bool
+) -> None:
+    """A Reader in two tenants picks the tenant the sign-in holds; the menu follows the choice."""
+    _tenants()
+    readers_in_both = {
+        "meho_tenants": [f"{_TENANT_A}:tenant-a:Readers", f"{_TENANT_B}:tenant-b:Readers"]
+    }
+    client, mock, session_id = _signed_in(
+        "user", _OP_A, readers_in_both, role=TenantRole.READ_ONLY, platform_admin=platform_admin
+    )
+    csrf = mint_csrf_token(str(session_id))
+    client.cookies.set(CSRF_COOKIE_NAME, csrf)
+    try:
+        # The sign-in waits for a tenant choice. The session holds tenant A.
+        at_sign_in = revalidation.session_is_tenant_admin(session_id, _TENANT_A)
+        chosen = client.post(
+            "/ui/tenant/switch", data={"csrf_token": csrf, "tenant": str(_TENANT_A)}
+        )
+        page = client.get("/ui/account")
+    finally:
+        mock.stop()
+    assert at_sign_in is False
+    assert chosen.status_code == 303, chosen.text
+    assert page.status_code == 200, page.text
+    assert (_PAGE in page.text) is sees_entry
+
+
 def test_the_menu_flag_is_not_part_of_the_request_schema() -> None:
     assert "is_tenant_admin" not in UISessionContext.__dataclass_fields__
     schemas = _build_app().openapi()["components"]["schemas"]

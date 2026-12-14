@@ -743,6 +743,34 @@ def test_account_page_lists_the_tenants_with_the_role_in_each(keypair: Any) -> N
     assert 'data-field="role">operator<' in page.text
 
 
+def test_account_page_after_a_switch_lists_the_own_tenant_of_a_token_without_a_list(
+    keypair: Any,
+) -> None:
+    """A platform admin who is a Reader in the token's tenant works in another tenant."""
+    _seed_tenants((_TENANT_A, "team-a"), (_TENANT_C, "team-c"))
+    token = mint_token(
+        keypair,
+        sub=_PERSON,
+        platform_admin=True,
+        tenant_id=str(_TENANT_A),
+        tenant_role=TenantRole.READ_ONLY.value,
+    )
+    session_id = _seed_session(token, tenant_id=_TENANT_A)
+    client = _client(session_id)
+    assert _switch(client, session_id, str(_TENANT_C)).status_code == 303
+
+    page = client.get("/ui/account")
+
+    assert page.status_code == 200, page.text
+    tenants = page.text.split('data-field="tenants"', 1)[1].split("</ul>", 1)[0]
+    # "Your tenants" names the token's own tenant with the role there.
+    assert "Tenant team-a" in tenants
+    assert 'data-field="tenant-role">read_only<' in tenants
+    assert "Tenant team-c" not in tenants
+    # The role shown is the role in the current tenant (C: Admin as platform admin).
+    assert 'data-field="role">tenant_admin<' in page.text
+
+
 # ---------------------------------------------------------------------------
 # Page marker script
 # ---------------------------------------------------------------------------

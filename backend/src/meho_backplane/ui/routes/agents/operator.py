@@ -6,7 +6,8 @@
 Initiative #1824 (G10.8 Agents console), Task #1825 (T1). The chassis
 :class:`~meho_backplane.ui.auth.middleware.UISessionContext` carries
 ``operator_sub`` + ``tenant_id`` only; the agents surface needs the
-operator's :attr:`~meho_backplane.auth.operator.Operator.tenant_role`
+operator's role, read through
+:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`,
 to:
 
 * hide the create / edit / enable-disable / delete affordances from
@@ -18,11 +19,11 @@ The lift mirrors the pattern
 :mod:`~meho_backplane.ui.routes.connectors.operator` ships for the
 connectors surface: read the encrypted BFF session row, decrypt the
 access token, and re-validate it through the chassis JWT chain to
-produce a full :class:`~meho_backplane.auth.operator.Operator` carrying
-``tenant_role``. The JWT round-trip catches a same-session role
-demotion the next time the operator browses the surface; storing a
-cached role on the session row would extend the demotion's effective
-window to the session's absolute TTL.
+produce a full :class:`~meho_backplane.auth.operator.Operator`, whose
+``effective_tenant_role`` the checks read. The JWT round-trip catches a
+same-session role demotion the next time the operator browses the
+surface; storing a cached role on the session row would extend the
+demotion's effective window to the session's absolute TTL.
 
 Two dependencies:
 
