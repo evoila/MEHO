@@ -848,9 +848,13 @@ passes its checks and stores no flag; it ends the scope's raise to
 store an edit with a flag after migration 0206. So every start makes the
 same changes as 0206 (`operations/old_policy_rows.py`): an edit with
 "approval on" becomes `destructive`, an "approval off" flag is cleared, and
-a live sandbox delete grant ends. An edit that a 0.49 pod stores after the
-first 0.50 pod has started gets its raise at the next start of a 0.50 pod.
-A failure stops the start.
+a live sandbox delete grant ends. An edit that a 0.49 pod stores after a
+0.50 pod has started is converted at the next start of a 0.50 pod. The
+step takes the edit lock of each operation it converts (`_lock_operation`),
+and an update changes a row only while it holds its flag. So a live edit
+on a serving pod and the step take turns, and the step never writes over
+an edit of 0.50. The step waits at most 60 seconds for a lock. A failure,
+also a wait that runs out, stops the start.
 
 **No exception to "destructive always waits".** An Admin's own change of
 rights in the web console gets the answer of every other call of that

@@ -3,11 +3,9 @@
 
 """Every start converts the rows of the old policy model that migration 0206 missed.
 
-With your own PostgreSQL, the 0.49 server keeps serving while Helm runs the
-database step. An edit with "approval on" that 0.49 stores in that time
-keeps its flag and gets no raise: under 0.50 the flag makes no call of an
-operation with all nine facts wait. A delete grant made in that time stays
-live. The start step (``operations/old_policy_rows.py``):
+With your own PostgreSQL, a 0.49 server can serve while Helm runs the
+database step, and store an edit with "approval on" or a delete grant. The
+start step (``operations/old_policy_rows.py``):
 
 * turns such an edit into the risk level ``destructive``; an agent's or a
   service login's call of the operation is then refused, as a
@@ -17,6 +15,15 @@ live. The start step (``operations/old_policy_rows.py``):
 * leaves an edit made on 0.50 and an ended delete grant as they are;
 * changes nothing on a second start, also when two starts run at once;
 * stops the start when it fails.
+
+The step leaves standing grants and run approvals as they are. At the call
+MEHO checks them by the rules of 0.50:
+
+* a standing grant stored the way 0.49 stores it covers a call that a grant
+  of 0.50 covers, and no ``destructive`` call and no call that an operation
+  rule of the policy file makes wait;
+* a run approval that 0.49 approved (no stored role of the approver) covers
+  no call: the call waits for a person.
 """
 
 from __future__ import annotations
@@ -25,7 +32,7 @@ import asyncio
 import inspect
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -35,11 +42,22 @@ from sqlalchemy import select
 import meho_backplane.main as main_module
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import OperationPolicyOverride, SandboxDeleteGrant
+from meho_backplane.db.models import (
+    OperationPolicyOverride,
+    PermissionVerdict,
+    RunApproval,
+    SandboxDeleteGrant,
+    ServicePrincipalGrant,
+    TenantPolicy,
+)
 from meho_backplane.operations import old_policy_rows
+from meho_backplane.operations._audit import work_ref_var
+from meho_backplane.operations._lookup import lookup_descriptor
+from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.operations.old_policy_rows import OldPolicyRowsError, convert_old_policy_rows
 from meho_backplane.operations.typed_register import register_typed_operation
+from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.settings import get_settings
 from tests._agent_grants import give_read_everything
 from tests._install_limits_helpers import DECLARED_FACTS
@@ -183,13 +201,13 @@ async def test_an_approval_on_edit_of_0_49_is_raised_and_the_call_is_refused(
 ) -> None:
     await _register(embedding)
     await _edit(tenant_id=None if scope == "install" else _TENANT, requires_approval=True)
-    missed = await call_operation(_operator(caller), _CALL)
+    ahead_of_the_step = await call_operation(_operator(caller), _CALL)
 
     await convert_old_policy_rows()
 
     row = await _edit_of(_OP, None if scope == "install" else _TENANT)
     assert (row.safety_level, row.requires_approval) == ("destructive", None)
-    assert missed["status"] == "ok"
+    assert ahead_of_the_step["status"] == "ok"
     assert (await call_operation(_operator(caller), _CALL))["status"] == "denied"
 
 
@@ -258,3 +276,122 @@ async def test_a_failure_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_the_start_runs_the_step() -> None:
     assert "await convert_old_policy_rows()" in inspect.getsource(main_module._run_lifespan_startup)
+
+
+# ---------------------------------------------------------------------------
+# Rows the step leaves, checked by the rules of 0.50 at the call
+# ---------------------------------------------------------------------------
+
+_CHANGE = "oldrows.vm.restart"
+_DESTRUCTIVE = "oldrows.vm.reset"
+_RULED = "oldrows.vm.resize"
+
+
+async def _register_changes(embedding: AsyncMock) -> None:
+    """Three changes with all nine facts; a policy file rule makes one of them wait."""
+    for op_id, level in ((_CHANGE, "caution"), (_DESTRUCTIVE, "destructive"), (_RULED, "caution")):
+        await register_typed_operation(
+            **_FIX,
+            op_id=op_id,
+            handler=_handler,
+            summary="Fixture operation.",
+            description="Fixture operation.",
+            parameter_schema={"type": "object", "properties": {}},
+            group_key="compute",
+            when_to_use="Fixture group.",
+            safety_level=level,
+            # Registration asks for it at the level destructive.
+            requires_approval=level == "destructive",
+            effect="change",
+            embedding_service=embedding,
+            **DECLARED_FACTS,
+        )
+    text = f"policy: v1\napprovals:\n  operations:\n    - {{op_id: {_RULED}, approver: Admin}}\n"
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            TenantPolicy(
+                tenant_id=_TENANT,
+                document=document_of(parse_policy_file(text.encode()).model),
+                set_by_sub="admin-a",
+            )
+        )
+
+
+async def _grant_of_0_49(op_id: str) -> None:
+    """A standing grant as 0.49 stores it: the row has the same shape as one of 0.50."""
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            ServicePrincipalGrant(
+                id=uuid.uuid4(),
+                tenant_id=_TENANT,
+                principal_sub="service:oldrows",
+                op_id=op_id,
+                connector_id=_CONNECTOR,
+                target_id=None,
+                reason="made on 0.49",
+                created_by_sub="admin-a",
+            )
+        )
+
+
+async def _service_verdict(op_id: str) -> PermissionVerdict:
+    descriptor = await lookup_descriptor(tenant_id=_TENANT, op_id=op_id, **_FIX)
+    assert descriptor is not None
+    verdict, _reason = await policy_gate(
+        operator=_operator("service"), descriptor=descriptor, target=None, connector_id=_CONNECTOR
+    )
+    return verdict
+
+
+@pytest.mark.asyncio
+async def test_a_standing_grant_of_0_49_is_checked_by_the_rules_of_0_50(
+    embedding: AsyncMock,
+) -> None:
+    await _register_changes(embedding)
+    assert await _service_verdict(_CHANGE) is PermissionVerdict.NEEDS_APPROVAL
+
+    for op_id in (_CHANGE, _DESTRUCTIVE, _RULED):
+        await _grant_of_0_49(op_id)
+
+    assert await _service_verdict(_CHANGE) is PermissionVerdict.AUTO_EXECUTE
+    assert await _service_verdict(_DESTRUCTIVE) is not PermissionVerdict.AUTO_EXECUTE
+    assert await _service_verdict(_RULED) is PermissionVerdict.NEEDS_APPROVAL
+
+
+async def _run_approval(work_ref: str, *, approver_role: str | None) -> None:
+    """An approved run approval that lists ``_CHANGE``; 0.49 stored no role of the approver."""
+    now = datetime.now(UTC)
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            RunApproval(
+                tenant_id=_TENANT,
+                principal_sub="service:oldrows",
+                work_ref=work_ref,
+                entries=[{"connector_id": _CONNECTOR, "op_id": _CHANGE}],
+                reason="build",
+                requested_at=now,
+                expires_at=now + timedelta(hours=1),
+                approved_at=now,
+                approved_by_sub="person-a",
+                approver_role=approver_role,
+                approver_relation=None if approver_role is None else "other_person",
+            )
+        )
+
+
+async def _verdict_in_run(work_ref: str) -> PermissionVerdict:
+    token = work_ref_var.set(work_ref)
+    try:
+        return await _service_verdict(_CHANGE)
+    finally:
+        work_ref_var.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_a_run_approval_that_0_49_approved_covers_no_call(embedding: AsyncMock) -> None:
+    await _register_changes(embedding)
+    await _run_approval("run-of-0-49", approver_role=None)
+    await _run_approval("run-of-0-50", approver_role="Admin")
+
+    assert await _verdict_in_run("run-of-0-49") is PermissionVerdict.NEEDS_APPROVAL
+    assert await _verdict_in_run("run-of-0-50") is PermissionVerdict.AUTO_EXECUTE
