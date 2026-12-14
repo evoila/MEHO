@@ -1316,12 +1316,21 @@ approved may not approve that level.
 The saved step is checked with this same rule before the parent operation
 enters again (`_saved_step_stop` in `operations/approved_run_rights.py`,
 called from `approved_run_refusal`). Its row is the one the step gate builds,
-with the card's `registered_level` as the declared level, and the level in
-force of the step with its target's "high risk" mark. When the approval
-does not cover the step, the run stops with the step's refusal before the
-parent enters, so no step of the run is sent again, also not a credential
-read that a resume may repeat. Both resume paths pass the step's params for
-this check. A step with no stored row is checked when it runs, as above.
+with the level and the approval flag the step's handler declared. Only the
+step gate (`_gate_subop` in `operations/composite.py`) writes them, from the
+values it used, on the step's approval card as `step_declared`
+(`[level, flag]`); this check is the one reader. Its target is the step's
+own target as the resume loaded it, with the host the request recorded, and
+its level in force has the target's "high risk" mark. When the approval does
+not cover the step, the run stops with the step's refusal before the parent
+enters, so no step of the run is sent again, also not a credential read that
+a resume may repeat. The answer names the step's `op_id`. The `denied` audit
+row is a policy decision row of the parent operation, and it must commit:
+when it does not, the answer is `audit_commit_failed`. Both resume paths pass
+the step's params and target for this check. A re-run never comes back to a
+saved step: MEHO refuses the re-run of a step's request (`multi_step_run`).
+A request that waited before the upgrade has no `step_declared` and is
+checked at its step, as before. So is a step with no stored row.
 
 On both resume paths (the agent's own wait and the requester's re-run)
 and before an approved step clears, the person who approved is checked

@@ -3765,6 +3765,7 @@ async def resume_dispatch_after_approval(
         request=request,
         resolved_target=targets.run,
         effective_params=cast(dict[str, Any], effective_params),
+        saved_step=(cast(dict[str, Any], effective_params), targets.own),
         resume_parent_override=resume_parent_override,
         reveal_secret=reveal_secret,
         console_value_page=console_value_page,
@@ -4850,6 +4851,7 @@ async def _dispatch_resume_with_bound_context(
     request: ApprovalRequest,
     resolved_target: Any,
     effective_params: dict[str, Any],
+    saved_step: tuple[dict[str, Any], Any] | None = None,
     resume_parent_override: dict[str, Any] | None = None,
     rerun_attempt: int | None = None,
     reveal_secret: bool = False,
@@ -4928,7 +4930,7 @@ async def _dispatch_resume_with_bound_context(
         with (
             structlog.contextvars.bound_contextvars(**_run_audit_context(request, rerun_attempt)),
             bind_approved_requester(request),
-            bind_approved_run(request, parent=resume_parent, step_params=effective_params),
+            bind_approved_run(request, parent=resume_parent, step=saved_step),
             restored_connector_limit(request.allowed_connectors),
             # The run reads targets with the view the request saved.
             asker_view(request),

@@ -18,6 +18,11 @@ is outside the view of the one who asked (the connector list of the
 session's MCP profile changed after the approval), the resume is refused as
 for a target that is gone, and nothing is sent.
 
+The check uses the step's own host, and the level and the approval flag the
+step declared. A refused step keeps its own operation in the answer, and
+the parent's row of the refusal must commit. A card with no declared pair
+(a request that waited before the upgrade) is checked at its step.
+
 The set-up is the one of ``test_approved_run_level_in_force.py``. All names
 and values are made up.
 """
@@ -29,22 +34,29 @@ import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from meho_backplane.auth.operator import Operator
+from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor, Target
+from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor, Target
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations.approval_queue import resume_dispatch_after_approval
+from meho_backplane.operations.approval_resume_checks import apply_recorded_host
+from meho_backplane.operations.approved_run_rights import STEP_DECLARED_KEY
 from meho_backplane.operations.composite import enforce_subop_policy, run_governed_subop
 from meho_backplane.operations.composite_steps import STEP_RUN_AGAIN
 from meho_backplane.operations.deny_reasons import LEVEL_ROSE_SINCE_APPROVAL
 from meho_backplane.settings import get_settings
+from meho_backplane.targets import high_risk
+from meho_backplane.targets.caller_view import bound_target_view, caller_view_of
 from meho_backplane.targets.resolver import resolve_target_by_id
-from tests._composite_wait_audit_helpers import EMBEDDING
+from tests._composite_wait_audit_helpers import EMBEDDING, fail_operation_row
 from tests._people_behind_helpers import give_known_person
+from tests.test_agent_grant_required import _grant, _operator
 from tests.test_approved_run_level_in_force import (
     _CONNECTOR,
+    _NINE_FACTS,
     _PARAMS,
     _REVIEWER,
     _ROSE,
@@ -103,7 +115,7 @@ async def read_then_step(operator: Operator, target: Any, params: dict[str, Any]
         op_id=_STEP,
         safety_level="caution",
         requires_approval=True,
-        target=await _step_target(target),
+        target=await _step_target(operator, target),
         params=_PARAMS,
     )
     if gated is not None:
@@ -112,12 +124,17 @@ async def read_then_step(operator: Operator, target: Any, params: dict[str, Any]
     return {"done": True}
 
 
-async def _step_target(target: Any) -> Any:
-    """The step's own target, read fresh by its id as the run's view sees it; else *target*."""
+async def _step_target(operator: Operator, target: Any) -> Any:
+    """The step's own target, read fresh by its id; else *target*.
+
+    The read binds the view of *operator*'s call, as its entrance does: in
+    the run of an approved request, the view of the one who asked.
+    """
     if not _STEP_TARGET:
         return target
     async with get_sessionmaker()() as session:
-        return await resolve_target_by_id(session, _TENANT, _STEP_TARGET[0])
+        with bound_target_view(caller_view_of(operator)):
+            return await resolve_target_by_id(session, _TENANT, _STEP_TARGET[0])
 
 
 async def _store_run() -> None:
@@ -286,3 +303,291 @@ async def test_a_step_target_outside_the_askers_view_sends_nothing(
     assert result.extras["error_code"] == "target_gone_since_approval"
     assert result.extras["target_id"] == str((await _request(request_id)).target_id)
     assert _SENT == [_READ]
+
+
+# --- The early check reads the saved step as the step ran -----------------------------
+
+_PG_CONNECTOR = "postgres-pack-1.x"
+_PG_RUN = "dbpack.run.read_then_step"
+_PG_STEP = "dbpack.step.change"
+_PG_HOST = "meho-db.test"
+_FREE_RUN = "levelpack.run.read_then_free_step"
+_FREE_STEP = "levelpack.step.free"
+#: The plan of the step of :func:`read_then_own_step`: connector, operation,
+#: approval flag and the host its call names (or ``None``).
+_OWN_STEP: list[tuple[str, str, bool, str | None]] = []
+
+
+class _PgPackConnector(_PackConnector):
+    product = "postgres"
+    version = "1.x"
+    impl_id = "postgres-pack"
+
+
+async def read_then_own_step(operator: Operator, target: Any, params: dict[str, Any]) -> Any:
+    """A credential read, then the step of :data:`_OWN_STEP` on the run's target."""
+    del params
+    connector_id, step_op, requires_approval, host = _OWN_STEP[0]
+
+    async def _read() -> dict[str, Any]:
+        _SENT.append(_READ)
+        return {"data": {"value": "made-up"}, "version": 1}
+
+    read = await run_governed_subop(
+        operator=operator,
+        connector_id=connector_id,
+        op_id=_READ,
+        safety_level="safe",
+        requires_approval=False,
+        target=None,
+        params={"path": "app"},
+        call=_read,
+    )
+    if read.stopped is not None:
+        return read.stopped
+    step_target = target
+    if host is not None:
+        # The step's call names its own host on the run's target: a fresh copy carries it.
+        async with get_sessionmaker()() as session:
+            with bound_target_view(caller_view_of(operator)):
+                step_target = await resolve_target_by_id(session, _TENANT, target.id)
+        apply_recorded_host(step_target, host)
+    gated = await enforce_subop_policy(
+        operator=operator,
+        connector_id=connector_id,
+        op_id=step_op,
+        safety_level="caution",
+        requires_approval=requires_approval,
+        target=step_target,
+        params=_PARAMS,
+    )
+    if gated is not None:
+        return gated
+    _SENT.append(step_op)
+    return {"done": True}
+
+
+def _row(op_id: str, *, product: str, impl_id: str, **values: Any) -> EndpointDescriptor:
+    return EndpointDescriptor(
+        id=uuid.uuid4(),
+        tenant_id=None,
+        product=product,
+        version="1.x",
+        impl_id=impl_id,
+        op_id=op_id,
+        summary="Made up.",
+        description="Made up.",
+        tags=[],
+        parameter_schema={"type": "object"},
+        is_enabled=True,
+        embedding=EMBEDDING,
+        **values,
+    )
+
+
+async def _store_own_run(run_op: str, step: EndpointDescriptor) -> None:
+    """The run *run_op* of :func:`read_then_own_step` and its step's stored row *step*."""
+    async with get_sessionmaker()() as session:
+        session.add(
+            _row(
+                run_op,
+                product=step.product,
+                impl_id=step.impl_id,
+                source_kind="composite",
+                handler_ref=f"{__name__}.read_then_own_step",
+                safety_level="safe",
+                requires_approval=False,
+                changes_rights=False,
+            )
+        )
+        session.add(step)
+        await session.commit()
+
+
+async def _seed_pg_target() -> Target:
+    """A PostgreSQL target; its own host is not MEHO's database address."""
+    async with get_sessionmaker()() as session:
+        target = Target(
+            tenant_id=_TENANT,
+            name="pg-target",
+            aliases=[],
+            product="postgres",
+            host="pg-a.test",
+            port=5432,
+            fqdn=None,
+            secret_ref=None,
+            auth_model="shared_service_account",
+            vpn_required=False,
+            extras={},
+            fingerprint={"version": "1.x"},
+            notes="seeded by test_approved_run_saved_step_first",
+        )
+        session.add(target)
+        await session.commit()
+        await session.refresh(target)
+        session.expunge(target)
+        return target
+
+
+async def _park_own_run(
+    asker: Operator, connector_id: str, run_op: str, target: Target
+) -> uuid.UUID:
+    _SENT.clear()
+    await give_known_person(asker)
+    first = await dispatch(
+        operator=asker, connector_id=connector_id, op_id=run_op, target=target, params={}
+    )
+    assert first.status == "awaiting_approval", first
+    assert _SENT == [_READ]
+    request_id = uuid.UUID(first.extras["approval_request_id"])
+    request = await _request(request_id)
+    assert (request.proposed_effect or {})["safety_level"] == "caution"
+    await _approve(request_id)
+    return request_id
+
+
+async def test_the_step_host_of_a_shared_target_is_checked_before_the_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The step's call names a host on the parent's target; only that host is MEHO's database.
+
+    After the approval MEHO's database address moves to that host, so the
+    step's level rises. The parent's own host is not MEHO's database.
+    """
+    register_connector_v2(product="postgres", version="", impl_id="", cls=_PgPackConnector)
+    _OWN_STEP[:] = [(_PG_CONNECTOR, _PG_STEP, True, _PG_HOST)]
+    step = _row(
+        _PG_STEP,
+        product="postgres",
+        impl_id="postgres-pack",
+        source_kind="typed",
+        safety_level="caution",
+        requires_approval=True,
+        **_NINE_FACTS,
+    )
+    await _store_own_run(_PG_RUN, step)
+    target = await _seed_pg_target()
+    request_id = await _park_own_run(_person("person-1"), _PG_CONNECTOR, _PG_RUN, target)
+    assert (await _request(request_id)).target_id == target.id
+    # MEHO's database address moves to the step's host; MEHO's other settings stay.
+    moved = get_settings().model_copy(
+        update={"database_url": f"postgresql+asyncpg://meho@{_PG_HOST}:5432/meho"}
+    )
+    monkeypatch.setattr(high_risk, "read_settings", lambda: moved)
+    reset_dispatcher_caches()
+
+    result = await resume_dispatch_after_approval(
+        operator=_person(_REVIEWER), request=await _request(request_id), params=None
+    )
+
+    assert result.status == "denied", result
+    assert result.extras.get("reason_code") == LEVEL_ROSE_SINCE_APPROVAL, result
+    assert _SENT == [_READ]
+
+
+async def test_a_step_that_waits_by_a_grant_runs_after_an_operators_approval() -> None:
+    """A caution step with no approval mark and one undeclared fact waits by a grant.
+
+    Nothing changes after an Operator approves its caution card: the run
+    goes on, and the step runs.
+    """
+    register_connector_v2(product="levelpack", version="", impl_id="", cls=_PackConnector)
+    _OWN_STEP[:] = [(_CONNECTOR, _FREE_STEP, False, None)]
+    facts = {name: value for name, value in _NINE_FACTS.items() if name != "interrupts_service"}
+    step = _row(
+        _FREE_STEP,
+        product="levelpack",
+        impl_id="levelpack",
+        source_kind="typed",
+        safety_level="caution",
+        requires_approval=False,
+        **facts,
+    )
+    await _store_own_run(_FREE_RUN, step)
+    await _grant(_FREE_STEP, "needs-approval")
+    target = await _seed_target()
+    request_id = await _park_own_run(_operator(), _CONNECTOR, _FREE_RUN, target)
+    assert (await _request(request_id)).op_id == _FREE_STEP
+
+    result = await resume_dispatch_after_approval(
+        operator=_person(_REVIEWER), request=await _request(request_id), params=None
+    )
+
+    assert result.status == "ok", result
+    assert _SENT == [_READ, _READ, _FREE_STEP]
+
+
+async def _park_and_mark() -> uuid.UUID:
+    """The run of the first test waits on its step; after the approval the target gets the mark."""
+    _SENT.clear()
+    _STEP_TARGET.clear()
+    await _store_run()
+    target = await _seed_target()
+    person = _person("person-1")
+    await give_known_person(person)
+    first = await dispatch(
+        operator=person, connector_id=_CONNECTOR, op_id=_RUN, target=target, params={}
+    )
+    assert first.status == "awaiting_approval", first
+    request_id = uuid.UUID(first.extras["approval_request_id"])
+    await _approve(request_id)
+    await _mark_high_risk()
+    return request_id
+
+
+async def test_the_refused_step_keeps_its_own_operation_in_the_answer() -> None:
+    """The client gets the step's operation; the run's own row records the refusal."""
+    request_id = await _park_and_mark()
+
+    result = await resume_dispatch_after_approval(
+        operator=_person(_REVIEWER), request=await _request(request_id), params=None
+    )
+
+    assert result.status == "denied", result
+    assert result.op_id == _STEP, result
+    async with get_sessionmaker()() as session:
+        rows = (await session.execute(select(AuditLog).where(AuditLog.path == _RUN))).scalars()
+        statuses = [row.payload.get("result_status") for row in rows]
+    assert "denied" in statuses, statuses
+
+
+async def test_a_refusal_whose_row_is_not_saved_answers_audit_commit_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run's row of the refusal does not commit: the caller never hears a plain "denied"."""
+    request_id = await _park_and_mark()
+    fail_operation_row(monkeypatch, _RUN, RuntimeError("audit DB unavailable"))
+
+    result = await resume_dispatch_after_approval(
+        operator=_person(_REVIEWER), request=await _request(request_id), params=None
+    )
+
+    assert result.status == "error", result
+    assert result.extras["error_code"] == "audit_commit_failed", result
+    assert result.audit_id is None
+
+
+async def _drop_step_declared(request_id: uuid.UUID) -> None:
+    """The card as a request that waited before the upgrade has it: no ``step_declared``."""
+    async with get_sessionmaker()() as session:
+        request = await session.get(ApprovalRequest, request_id)
+        assert request is not None
+        effect = dict(request.proposed_effect or {})
+        assert effect.pop(STEP_DECLARED_KEY) == ["caution", True]
+        request.proposed_effect = effect
+        await session.commit()
+
+
+async def test_a_card_with_no_declared_pair_is_checked_at_its_step() -> None:
+    """As on main: the read is sent a second time, and the step refuses the rise."""
+    request_id = await _park_and_mark()
+    await _drop_step_declared(request_id)
+
+    result = await resume_dispatch_after_approval(
+        operator=_person(_REVIEWER), request=await _request(request_id), params=None
+    )
+
+    assert result.status == "denied", result
+    assert result.extras["reason_code"] == LEVEL_ROSE_SINCE_APPROVAL
+    assert result.op_id == _STEP, result
+    assert _SENT == [_READ, _READ]
