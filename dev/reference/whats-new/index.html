@@ -3030,6 +3030,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0500-2026-12-14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.50.0 — 2026-12-14
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0490-2026-11-29" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3800,6 +3811,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0500-2026-12-14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.50.0 — 2026-12-14
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0490-2026-11-29" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4393,6 +4415,73 @@ which carries the full detail — every change, and the migration recipe
 for each breaking one.</p>
 <p>MEHO is under active development. Each release below links to its full
 notes.</p>
+<h2 id="v0500-2026-12-14"><a href="https://github.com/evoila/meho/releases/tag/v0.50.0">v0.50.0</a> — 2026-12-14<a class="headerlink" href="#v0500-2026-12-14" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>One decision for every call.</strong> The new policy model is here, with no
+  switch, the same on every install. One decision says whether a call runs
+  at once, waits for a person, or is refused.</li>
+<li><strong>Risk levels come from facts.</strong> Every built-in operation says what it
+  does, for example whether it deletes, whether it can be undone, or whether
+  it changes rights. The level follows from these facts. Many built-in
+  levels go up, and no built-in level goes down. On an install that raised
+  levels in its policy file, or that used the old policy switches, some
+  calls can wait less: read the upgrade notes. Plan who approves.</li>
+<li><strong>Imported operations need a person first.</strong> An imported operation that is
+  not switched on is refused. An imported operation that is switched on, but
+  whose group nobody confirmed, waits for a person on every call. On a
+  target marked high risk it is refused for everyone, when it has no preview
+  of what else it affects: confirm its group first. A multi-step operation
+  is refused before it starts when a step that it lists is switched off.
+  With the vCenter 9.0 description imported and nothing switched on, this is
+  354 of 377 multi-step operations. Review and switch on the imported
+  operations that your multi-step operations use. An imported operation runs
+  only under a name that its connector registers, so import each API
+  description under the connector's own name.</li>
+<li><strong>Simpler approvals.</strong> In the web console, an approval needs only the
+  normal session of a signed-in person with the right role. On the command
+  line, <code>meho approvals approve</code> asks for one browser sign-in per run. One
+  approve rule says who may approve: an Operator up to <code>dangerous</code>, an Admin
+  or a Platform Admin for <code>destructive</code>. Some requests need a higher role,
+  for example <code>targets.register</code> needs an Admin: the upgrade table names
+  them. A run approval is stored only inside its deadline. Turning approval
+  off or lowering a risk level needs a fresh sign-in, also in the web
+  console.</li>
+<li><strong>Secret values only in the web console.</strong> A person reads a secret value
+  on a value page of the web console, after a fresh sign-in. <code>meho secret
+  read</code> is gone.</li>
+<li><strong>High-risk targets.</strong> MEHO marks its own secret store, login system and
+  database as high risk, and an Admin can mark more targets. On such a
+  target, a change of rights or a credential write needs an Admin.</li>
+<li><strong>More to use.</strong> A target page with a "Test connection" button, a reason
+  stored with a failed probe (the switch <code>TARGETS_PROBE_REASON</code>, off by
+  default, adds a reason for target errors too), settings file export and
+  import on the command line, one approval for the steps of a multi-step
+  operation, and new operations such as <code>vault.kv.read_hidden</code>. That one
+  approval covers the steps up to <code>dangerous</code>. Some steps ask for their own
+  approval, for example a Keycloak write in MEHO's own login realm, and the
+  approval card names the steps that may ask. Ten switches are on by
+  default: eight that were off in 0.49, and two new ones. Examples: a dry
+  run on the cluster in the preview of <code>k8s.apply</code>, and a knowledge search
+  that also finds long questions.</li>
+<li><strong>Before the upgrade.</strong> Helm refuses a values file that holds a removed
+  key, and MEHO does not start while one of three removed variables is set
+  to a true value. In every other case, a removed variable that is set gives
+  one warning. An agent with no grant is refused, and the standing grants
+  and run approvals end. The upgrade table gives the steps.</li>
+<li><strong>After the upgrade.</strong> All standing grants, run approvals and sandbox
+  delete grants end when the upgrade runs its database step. With your own
+  PostgreSQL, or with a rolling update, the 0.49 server serves while that
+  step runs: make no standing grant, no run approval and no per-operation
+  edit while a 0.49 pod runs. The upgrade table gives the steps. MEHO makes
+  no sandbox delete grant: for a delete that is not <code>destructive</code>, use an
+  agent rule, or a standing grant if the operation declares all its facts.
+  Import your API files again, confirm their groups, and switch on the
+  imported operations you use. The upgrade runs 15 database migrations, new
+  head <code>0209</code>.</li>
+<li><strong>Update the command line too.</strong> Update <code>meho</code> together with the server.
+  A 0.49 <code>meho</code> leaves new fields out of its <code>--json</code> output, and its
+  <code>meho policy explain</code> shows no one who may approve.</li>
+</ul>
 <h2 id="v0490-2026-11-29"><a href="https://github.com/evoila/meho/releases/tag/v0.49.0">v0.49.0</a> — 2026-11-29<a class="headerlink" href="#v0490-2026-11-29" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>An interim release.</strong> It holds the changes since 0.48.0 (18
