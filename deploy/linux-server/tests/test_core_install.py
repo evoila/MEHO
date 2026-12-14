@@ -250,6 +250,7 @@ class CoreInstallTests(InstallTestCase):
                 "meho_version": "0.36.0",
                 "chart_version": "0.36.0",
                 "rke2_version": "v1.37.1+rke2r1",
+                "connector_packages": "",
                 "installed_at": INSTALL_DATE,
                 "options": {
                     "hostname": "meho.example.com",
@@ -265,6 +266,25 @@ class CoreInstallTests(InstallTestCase):
             },
             record,
         )
+
+    def test_the_install_record_names_the_connector_packages_of_the_download(self) -> None:
+        version = self.machine.download / "VERSION"
+        packages = "vmware-connectors 0.2.0, example-connectors 1.2.0rc1"
+        version.write_text(version.read_text() + f"CONNECTOR_PACKAGES={packages}\n")
+
+        self.assert_succeeds(self.machine.run())
+
+        record = json.loads(self.machine.host_path(INSTALL_RECORD).read_text())
+        self.assertEqual(packages, record["connector_packages"])
+
+    def test_a_connector_list_with_other_signs_stops_before_anything_changes(self) -> None:
+        version = self.machine.download / "VERSION"
+        version.write_text(version.read_text() + 'CONNECTOR_PACKAGES=bad"name 1.0\n')
+
+        result = self.machine.run()
+
+        self.assert_fails_once(result, "a CONNECTOR_PACKAGES line that install.sh cannot read")
+        self.assertFalse(self.machine.host_path(INSTALL_RECORD).exists())
 
     def test_the_result_names_the_console_and_the_two_files(self) -> None:
         result = self.machine.run()

@@ -313,7 +313,9 @@ with Kubernetes tools.
   the rest of that folder.
 
 `write_install_record` writes `/etc/meho/install.json`: the MEHO, chart
-and RKE2 versions from `VERSION`, the date, and the options used. It holds
+and RKE2 versions from `VERSION`, the connector packages of an overlay
+image (`CONNECTOR_PACKAGES` in `VERSION`, empty for the public image), the
+date, and the options used. It holds
 no secret. A later run reads it to find the install and its answers (see
 [The update](#the-update)). The update reads the file with `awk`, one key
 per line, so the file keeps this layout. `join_address` is in the record
@@ -327,6 +329,7 @@ it in front of `from_disk` in a record of an older `install.sh`.
   "meho_version": "0.36.0",
   "chart_version": "0.36.0",
   "rke2_version": "v1.37.1+rke2r1",
+  "connector_packages": "",
   "installed_at": "2026-10-23T12:00:00Z",
   "options": {
     "hostname": "meho.example.com",
@@ -448,7 +451,7 @@ the install (`check_dns <name> <public address> 1`).
 | 3. install the OS packages of the appliance | only with `--os-packages` (below) |
 | 4. update RKE2 | RKE2's settings and the pod security file again from the stored answers, the MEHO image archive, the storage manifest and the Traefik setting again, RKE2's installer again (it replaces RKE2's own image archive), the CIS host steps again, then `systemctl restart --no-block rke2-server.service` and the wait |
 | 5. update the MEHO core | `values-place.yaml` again from the stored answers, then the same `helm upgrade --install` as the install |
-| 6. the commands, the record and the list | the new `meho` and `meho-host`, the console CA again, `install.json` with the new versions and the date of the update, then the result: what the update kept, the target networks line of the install (`print_target_networks_line`, with the list of the record; #6859), and the line that names where to read the first-start list |
+| 6. the commands, the record and the list | the new `meho` and `meho-host`, the console CA again, `install.json` with the new versions and the date of the update, on the appliance the `banner.sh` of the download and the console banner again (`systemctl start meho-banner.service`, so it shows the connector packages of the new record without a restart; a failure is only a warning), then the result: what the update kept, the target networks line of the install (`print_target_networks_line`, with the list of the record; #6859), and the line that names where to read the first-start list |
 
 Without `--os-packages` the steps after step 2 move up by one, so the
 headers always count from 1 without a gap.

@@ -51,6 +51,7 @@ from pathlib import Path
 
 LINUX_SERVER = Path(__file__).resolve().parents[1]
 INSTALL_SH = LINUX_SERVER / "install.sh"
+APPLIANCE_BANNER_SH = LINUX_SERVER.parent / "appliance" / "firststart" / "banner.sh"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 FAIL_LINE = re.compile(r"^\[FAIL\] .*$", re.MULTILINE)
 
@@ -476,6 +477,8 @@ class FakeMachine:
         shutil.copy2(LINUX_SERVER / "meho-host", self.download / "meho-host")
         shutil.copytree(LINUX_SERVER / "lib", self.download / "lib")
         shutil.copytree(LINUX_SERVER / "storage", self.download / "storage")
+        (self.download / "appliance").mkdir()
+        shutil.copy2(APPLIANCE_BANNER_SH, self.download / "appliance" / "banner.sh")
         (self.download / "chart").mkdir()
         shutil.copy2(
             LINUX_SERVER / "values-single-node.yaml",

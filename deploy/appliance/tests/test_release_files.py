@@ -822,6 +822,37 @@ class UploadTests(ReleaseFilesCase):
         for path in self.folder().iterdir():
             self.assertEqual((self.release / path.name).read_bytes(), path.read_bytes())
 
+    def test_the_enterprise_upload_has_only_its_ova_and_the_checksums(self) -> None:
+        ova = self.release / f"meho-appliance-enterprise-{VERSION}.ova"
+        ova.write_bytes(b"enterprise ova\n")
+        for name in (f"meho-appliance-{VERSION}.ova", f"meho-appliance-{VERSION}-os-packages.tar"):
+            (self.release / name).unlink()
+        (self.release / "SHA256SUMS").write_text(
+            f"{hashlib.sha256(ova.read_bytes()).hexdigest()}  {ova.name}\n"
+        )
+
+        result = subprocess.run(
+            [str(UPLOAD), VERSION, str(self.release), "enterprise"],
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STORE": str(self.store),
+                 "GCLOUD_LOG": str(self.log), "MEHO_RELEASE_BUCKET": "release-files"},
+            capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(
+            sorted([ova.name, "SHA256SUMS", "SHA256SUMS.cosign.bundle"]),
+            sorted(path.name for path in self.folder().iterdir()),
+        )
+
+    def test_another_third_argument_is_wrong_usage(self) -> None:
+        result = subprocess.run(
+            [str(UPLOAD), VERSION, str(self.release), "public"],
+            capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn("3 with enterprise last", result.stderr)
+
     def test_a_second_upload_with_the_same_content_changes_nothing(self) -> None:
         self.upload()
         before = {p.name: p.read_bytes() for p in self.folder().iterdir()}
@@ -906,6 +937,48 @@ class UploadTests(ReleaseFilesCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("does not match SHA256SUMS", result.stderr)
         self.assertEqual([], list((self.store).rglob("*.ova")))
+
+    def test_a_file_that_the_checksums_do_not_list_is_not_uploaded(self) -> None:
+        public = f"meho-appliance-{VERSION}.ova"
+        enterprise = self.release / f"meho-appliance-enterprise-{VERSION}.ova"
+        enterprise.write_bytes(b"enterprise ova\n")
+        for case, args in {"public": (), "enterprise": ("enterprise",)}.items():
+            with self.subTest(case=case):
+                # Lists only the public OVA: the OS-package file and the
+                # enterprise OVA are missing from it.
+                (self.release / "SHA256SUMS").write_text(
+                    f"{hashlib.sha256((self.release / public).read_bytes()).hexdigest()}  {public}\n"
+                )
+
+                result = subprocess.run(
+                    [str(UPLOAD), VERSION, str(self.release), *args],
+                    env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STORE": str(self.store),
+                         "GCLOUD_LOG": str(self.log), "MEHO_RELEASE_BUCKET": "release-files"},
+                    capture_output=True, text=True, timeout=60, check=False,
+                )  # fmt: skip
+
+                self.assertEqual(1, result.returncode)
+                self.assertIn("SHA256SUMS does not list", result.stderr)
+                self.assertEqual([], list(self.store.rglob("*.ova")))
+
+    def test_a_mistyped_checksum_line_stops_the_upload(self) -> None:
+        enterprise = f"meho-appliance-enterprise-{VERSION}.ova"
+        (self.release / enterprise).write_bytes(b"enterprise ova\n")
+        sums = self.release / "SHA256SUMS"
+        # The public lines are right; the enterprise line has a digest one
+        # sign too short, which sha256sum --check alone skips.
+        sums.write_text(sums.read_text() + f"{'0' * 63}  {enterprise}\n")
+
+        result = subprocess.run(
+            [str(UPLOAD), VERSION, str(self.release), "enterprise"],
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STORE": str(self.store),
+                 "GCLOUD_LOG": str(self.log), "MEHO_RELEASE_BUCKET": "release-files"},
+            capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("does not match SHA256SUMS", result.stderr)
+        self.assertEqual([], list(self.store.rglob("*.ova")))
 
     def test_a_missing_file_stops_the_upload(self) -> None:
         (self.release / "SHA256SUMS.cosign.bundle").unlink()

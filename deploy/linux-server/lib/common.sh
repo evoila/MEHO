@@ -52,6 +52,9 @@ readonly MEHO_IMAGES_ARCHIVE=images/meho-images.linux-amd64.tar.zst
 readonly STORAGE_MANIFEST=storage/local-path-storage.yaml
 readonly MEHO_HOST_FILE=meho-host
 readonly MEHO_HOST_LIB_FILES=(lib/firewall.sh lib/cis.sh lib/targets.sh)
+# The appliance's console banner script. An update of an appliance installs
+# it, so an older appliance gets the lines of this version.
+readonly APPLIANCE_BANNER_FILE=appliance/banner.sh
 readonly VERSION_FILE=VERSION
 readonly SINGLE_NODE_VALUES=chart/values-single-node.yaml
 readonly HELM_FILE=bin/helm
@@ -64,6 +67,7 @@ readonly RKE2_DOWNLOAD_FILES=(
     "$MEHO_IMAGES_ARCHIVE"
     "$STORAGE_MANIFEST"
     "$MEHO_HOST_FILE"
+    "$APPLIANCE_BANNER_FILE"
 )
 readonly CORE_DOWNLOAD_FILES=("$VERSION_FILE" "$SINGLE_NODE_VALUES" "$HELM_FILE" "$CLI_FILE")
 readonly DOWNLOAD_FILES=("${RKE2_DOWNLOAD_FILES[@]}" "${CORE_DOWNLOAD_FILES[@]}")

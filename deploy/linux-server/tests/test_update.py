@@ -12,9 +12,10 @@ OS packages of the appliance in test_os_packages.py.
 from __future__ import annotations
 
 import json
+import os
 import unittest
 
-from harness import TENANT_ID, FakeMachine, InstallTestCase
+from harness import APPLIANCE_BANNER_SH, TENANT_ID, FakeMachine, InstallTestCase
 from update_harness import (
     FIREWALL_FILES,
     HELM_UPGRADE,
@@ -32,6 +33,10 @@ from update_harness import (
 )
 
 HINT = "run 'meho-host support-bundle' and send the file to support."
+APPLIANCE_BANNER = "/opt/meho/appliance/firststart/banner.sh"
+BANNER_START = "systemctl start meho-banner.service"
+# The commit that build.sh writes into the appliance's banner script.
+DOCS_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
 class FindInstallTests(InstallTestCase):
@@ -246,6 +251,34 @@ class UpdateFlowTests(UpdateTestCase):
         self.assertEqual("v1.37.1+rke2r1", record["rke2_version"])
         self.assertEqual(UPDATE_DATE, record["installed_at"])
         self.assertEqual(before["options"], record["options"])
+
+    def test_on_the_appliance_the_update_writes_the_console_banner_again(self) -> None:
+        # The script of an older appliance, which has no connector line.
+        self.machine.host_file(APPLIANCE_BANNER, f"#!/bin/sh\nreadonly DOCS_REF={DOCS_COMMIT}\n")
+        self.machine.host_path(APPLIANCE_BANNER).chmod(0o755)
+        version = self.machine.download / "VERSION"
+        version.write_text(version.read_text() + "CONNECTOR_PACKAGES=vmware-connectors 0.3.0\n")
+
+        self.assert_succeeds(self.machine.run("--confirm-backup"))
+
+        record = json.loads(self.host_text(INSTALL_RECORD))
+        self.assertEqual("vmware-connectors 0.3.0", record["connector_packages"])
+        calls = self.machine.calls()
+        self.assertLess(calls.index(HELM_UPGRADE), calls.index(BANNER_START))
+        installed = self.machine.host_path(APPLIANCE_BANNER)
+        self.assertTrue(os.access(installed, os.X_OK))
+        self.assertEqual(
+            APPLIANCE_BANNER_SH.read_text().replace(
+                "readonly DOCS_REF=main\n", f"readonly DOCS_REF={DOCS_COMMIT}\n"
+            ),
+            installed.read_text(),
+        )
+        self.assertIn("Connectors:", installed.read_text())
+
+    def test_a_linux_server_has_no_banner_to_write(self) -> None:
+        self.assert_succeeds(self.machine.run("--confirm-backup"))
+
+        self.assertNotIn(BANNER_START, self.machine.calls())
 
     def test_the_images_the_manifests_and_the_commands_are_replaced(self) -> None:
         self.machine.host_file("/var/lib/rancher/rke2/server/manifests/local-path-storage.yaml", "")

@@ -739,6 +739,7 @@ The command prints a red/green list:
 | `firewall` | The MEHO host firewall is loaded, and it is loaded again at every start of the machine. |
 | `cis-profile` | The CIS hardening profile of RKE2 is on. |
 | `console-certificate` | The certificate of the console is valid, names the DNS name, and has more than 30 days left. |
+| `connector-packages` | Only information, never red: evoila's connector packages in this MEHO, or `none`. |
 
 Each line is `[ok]`, `[WARN]` or `[FAIL]`. A line that is not ok says
 what to do. The exit code is 0 when every line is ok or a warning, and 1

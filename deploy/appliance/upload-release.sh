@@ -5,11 +5,15 @@
 # upload-release.sh: put the files of an appliance release into Google
 # Cloud Storage, one folder per release: gs://<bucket>/<version>/.
 #
-# Usage: upload-release.sh <version> <dir>
+# Usage: upload-release.sh <version> <dir> [enterprise]
 #
 # <dir> holds meho-appliance-<version>.ova,
 # meho-appliance-<version>-os-packages.tar, SHA256SUMS and
 # SHA256SUMS.cosign.bundle. The bucket name is in MEHO_RELEASE_BUCKET.
+# With "enterprise" (the appliance with evoila's connectors, built in a
+# private repository into a private bucket), <dir> holds
+# meho-appliance-enterprise-<version>.ova instead of the two files: the
+# OS-package file is the same for both and stays in the public bucket.
 #
 # The script never creates a bucket and never changes who can read it.
 # It never overwrites a file. A second run of the same release with the
@@ -33,7 +37,7 @@ fail() {
 }
 
 usage_error() {
-    printf 'upload-release.sh: %s\nUsage: upload-release.sh <version> <dir>\n' "$1" >&2
+    printf 'upload-release.sh: %s\nUsage: upload-release.sh <version> <dir> [enterprise]\n' "$1" >&2
     exit 2
 }
 
@@ -67,8 +71,8 @@ upload() {
 }
 
 main() {
-    [[ $# -eq 2 ]] || usage_error "expected 2 arguments."
-    local version=$1 dir=$2
+    [[ $# -eq 2 || ($# -eq 3 && $3 == enterprise) ]] || usage_error "expected 2 arguments, or 3 with enterprise last."
+    local version=$1 dir=$2 edition=${3:-}
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
         usage_error "the version '$version' is not like 0.36.0."
     # Not local: in_bucket reads it.
@@ -80,11 +84,20 @@ main() {
     command -v gcloud >/dev/null || fail "gcloud is not installed." "install the Google Cloud CLI on the runner."
 
     local files=("meho-appliance-$version.ova" "meho-appliance-$version-os-packages.tar" SHA256SUMS.cosign.bundle)
+    [[ $edition != enterprise ]] || files=("meho-appliance-enterprise-$version.ova" SHA256SUMS.cosign.bundle)
     local file
     for file in "${files[@]}" SHA256SUMS; do
         [[ -f $dir/$file ]] || fail "$dir/$file is missing." "run the build and the signing steps first."
     done
-    (cd "$dir" && sha256sum --check --quiet SHA256SUMS) ||
+    # sha256sum --check checks only the files SHA256SUMS lists; a file it
+    # does not list would be published without a checksum. --strict: it
+    # skips a line it cannot read, so a mistyped entry would pass too.
+    for file in "${files[@]}"; do
+        [[ $file == SHA256SUMS.cosign.bundle ]] ||
+            awk -v name="$file" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$dir/SHA256SUMS" ||
+            fail "SHA256SUMS does not list $file." "make the checksums again from the files you upload."
+    done
+    (cd "$dir" && sha256sum --check --strict --quiet SHA256SUMS) ||
         fail "A file does not match SHA256SUMS." "make the checksums again from the files you upload."
 
     local dest=gs://$bucket/$version

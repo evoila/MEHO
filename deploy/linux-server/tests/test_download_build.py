@@ -355,6 +355,47 @@ class OverlaySettingsTests(PackagingTestCase):
                 )
                 self.assert_usage_error(result, fragment)
 
+    def key_env(self) -> dict[str, str]:
+        key = self.shell.work / "release-cosign.pub"
+        key.write_text("fake public key\n")
+        return {
+            "MEHO_OVERLAY_IMAGE": OVERLAY,
+            "MEHO_OVERLAY_PUBLIC_KEY": str(key),
+            "MEHO_OVERLAY_LICENCE": OVERLAY_LICENCE,
+        }
+
+    def test_an_overlay_can_name_a_public_key_in_place_of_a_signer(self) -> None:
+        env = self.key_env()
+        result = self.shell.run_snippet(
+            self.SHOW + '; printf "%s\\n" "$IMAGE_KEY"',
+            env={"SIGNER_REF": "refs/tags/v0.36.0", **env},
+        )
+
+        self.assertEqual(0, result.returncode, self.output(result))
+        self.assertEqual(
+            [OVERLAY, f"the key in {env['MEHO_OVERLAY_PUBLIC_KEY']}", "", OVERLAY_LICENCE,
+             env["MEHO_OVERLAY_PUBLIC_KEY"]],
+            result.stdout.split("\n")[:5],
+        )  # fmt: skip
+
+    def test_a_public_key_with_a_signer_or_without_its_file_exits_2(self) -> None:
+        env = self.key_env()
+        cases = {
+            "cannot go with MEHO_OVERLAY_SIGNER": {**env, "MEHO_OVERLAY_SIGNER": OVERLAY_SIGNER},
+            "cannot go with MEHO_OVERLAY_SIGNER or MEHO_OVERLAY_OIDC_ISSUER": {
+                **env,
+                "MEHO_OVERLAY_OIDC_ISSUER": GITHUB_ISSUER,
+            },
+            "is not a file": {**env, "MEHO_OVERLAY_PUBLIC_KEY": "/nowhere/key.pub"},
+            "need MEHO_OVERLAY_IMAGE": {"MEHO_OVERLAY_PUBLIC_KEY": env["MEHO_OVERLAY_PUBLIC_KEY"]},
+        }
+        for fragment, case in cases.items():
+            with self.subTest(fragment=fragment):
+                result = self.shell.run_snippet(
+                    "read_image_settings", env={"SIGNER_REF": "refs/tags/v0.36.0", **case}
+                )
+                self.assert_usage_error(result, fragment)
+
     def test_the_script_checks_the_overlay_inputs_before_it_starts(self) -> None:
         cli = self.shell.work / "meho"
         cli.write_text("#!/bin/sh\n")
@@ -422,12 +463,145 @@ class SignatureTests(PackagingTestCase):
             result, f"{OVERLAY}@{MEHO}", f"no valid signature from {OVERLAY_SIGNER}"
         )
 
+    def key_env(self) -> dict[str, str]:
+        key = self.shell.work / "release-cosign.pub"
+        key.write_text("fake public key\n")
+        return {
+            "MEHO_OVERLAY_IMAGE": OVERLAY,
+            "MEHO_OVERLAY_PUBLIC_KEY": str(key),
+            "MEHO_OVERLAY_LICENCE": OVERLAY_LICENCE,
+        }
+
+    def test_an_overlay_signed_with_the_given_key_passes_without_the_log(self) -> None:
+        env = self.key_env()
+        key = env["MEHO_OVERLAY_PUBLIC_KEY"]
+
+        result = self.publish(OVERLAY, f"{OVERLAY}@{MEHO} key:{key} no-tlog\n", env)
+
+        self.assert_succeeds(result)
+        self.assertIn(f"is signed by the key in {key}", result.stdout)
+        self.assertIn(
+            f"cosign verify {OVERLAY}@{MEHO} --key {key} --insecure-ignore-tlog=true",
+            self.shell.calls(),
+        )
+
+    def test_an_overlay_signed_with_another_key_or_keyless_stops_the_build(self) -> None:
+        env = self.key_env()
+        key = env["MEHO_OVERLAY_PUBLIC_KEY"]
+        for case, signers in {
+            "another key": f"{OVERLAY}@{MEHO} key:/other.pub no-tlog\n",
+            "keyless": f"{OVERLAY}@{MEHO} {OVERLAY_SIGNER} {GITHUB_ISSUER}\n",
+        }.items():
+            with self.subTest(case=case):
+                result = self.publish(OVERLAY, signers, env)
+
+                self.assert_fails_once(
+                    result, f"{OVERLAY}@{MEHO}", f"no valid signature from the key in {key}"
+                )
+
     def test_an_overlay_signed_by_the_public_workflow_does_not_pass(self) -> None:
         result = self.publish(
             OVERLAY, f"{OVERLAY}@{MEHO} {PUBLIC_SIGNER} {GITHUB_ISSUER}\n", OVERLAY_ENV
         )
 
         self.assert_fails_once(result, OVERLAY_SIGNER)
+
+
+class ConnectorPackagesTests(PackagingTestCase):
+    """read_connector_packages: the list in the checked overlay image goes
+    into the download's VERSION file."""
+
+    SHOW = 'read_connector_packages; printf "%s\\n" "$CONNECTOR_PACKAGES"'
+
+    def read(self, env: dict[str, str]):
+        return self.shell.run_snippet(
+            self.SHOW,
+            env={
+                "IMAGE_REPOSITORY": OVERLAY,
+                "IMAGE_DIGEST": MEHO,
+                "WORK": str(self.shell.work),
+                **env,
+            },
+        )
+
+    def test_an_overlay_lists_its_packages(self) -> None:
+        self.shell.answer(
+            "connector_packages_json",
+            '{"packages": [{"name": "vmware-connectors", "version": "0.2.0", "folders": []},'
+            ' {"name": "nsx", "version": "1.0.0", "folders": []}]}',
+        )
+
+        result = self.read({"MEHO_OVERLAY_IMAGE": OVERLAY})
+
+        self.assert_succeeds(result)
+        self.assertIn("vmware-connectors 0.2.0, nsx 1.0.0\n", result.stdout)
+        self.assertIn(
+            f"regctl image get-file {OVERLAY}@{MEHO} /app/connector-packages.json",
+            self.shell.calls(),
+        )
+
+    def test_the_public_image_has_none_and_is_not_read(self) -> None:
+        result = self.read({})
+
+        self.assert_succeeds(result)
+        self.assertEqual("\n", result.stdout)
+        self.assertNotIn("get-file", self.shell.calls())
+
+    def version_file(self, env: dict[str, str]) -> str:
+        """The VERSION file that write_version_file writes after the list is read."""
+        stage = self.shell.work / "stage"
+        stage.mkdir(exist_ok=True)
+        result = self.shell.run_snippet(
+            "read_connector_packages; write_version_file",
+            env={
+                "IMAGE_REPOSITORY": OVERLAY,
+                "IMAGE_DIGEST": MEHO,
+                "WORK": str(self.shell.work),
+                "STAGE": str(stage),
+                "VERSION": "0.36.0",
+                "IMAGE_TAG": "v0.36.0",
+                "CHART_VERSION": "0.36.0",
+                **env,
+            },
+        )
+        self.assert_succeeds(result)
+        return (stage / "VERSION").read_text()
+
+    def test_the_version_file_has_the_line_only_with_an_overlay(self) -> None:
+        self.shell.answer(
+            "connector_packages_json",
+            '{"packages": [{"name": "vmware-connectors", "version": "0.2.0", "folders": []},'
+            ' {"name": "nsx", "version": "1.0.0", "folders": []}]}',
+        )
+
+        overlay = self.version_file({"MEHO_OVERLAY_IMAGE": OVERLAY}).splitlines()
+        public = self.version_file({}).splitlines()
+
+        self.assertEqual(
+            ["CONNECTOR_PACKAGES=vmware-connectors 0.2.0, nsx 1.0.0"],
+            [line for line in overlay if line.startswith("CONNECTOR_PACKAGES")],
+        )
+        self.assertEqual([], [line for line in public if line.startswith("CONNECTOR_PACKAGES")])
+        self.assertIn("MEHO_VERSION=0.36.0", public)
+
+    def test_an_overlay_without_a_readable_list_stops(self) -> None:
+        for case, content in {
+            "no file": None,
+            "no package": '{"packages": []}',
+            "a quote in a name": '{"packages": [{"name": "a\\"b", "version": "1"}]}',
+            "no version": '{"packages": [{"name": "example"}]}',
+            "a number as version": '{"packages": [{"name": "example", "version": 1}]}',
+            "a line break in a name": '{"packages": [{"name": "a 1\\nb", "version": "2"}]}',
+        }.items():
+            with self.subTest(case=case):
+                path = self.shell.fake / "connector_packages_json"
+                path.unlink(missing_ok=True)
+                if content is not None:
+                    path.write_text(content)
+
+                result = self.read({"MEHO_OVERLAY_IMAGE": OVERLAY})
+
+                self.assert_fails_once(result, "no readable list of connector packages")
 
 
 class RegistryLoginTests(PackagingTestCase):

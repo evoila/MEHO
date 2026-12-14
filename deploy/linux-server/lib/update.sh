@@ -21,6 +21,9 @@ readonly OS_PACKAGES_WORK_DIR=/var/tmp
 # Ubuntu writes this file when an installed package needs a restart of the
 # machine, for example a new kernel.
 readonly REBOOT_REQUIRED_FILE=/run/reboot-required
+# The appliance's console banner (deploy/appliance/firststart/banner.sh).
+# A form-2 machine does not have it.
+readonly APPLIANCE_BANNER=/opt/meho/appliance/firststart/banner.sh
 readonly RKE2_VERSION_RE='^v([0-9]+)\.([0-9]+)\.([0-9]+)\+rke2r[0-9]+$'
 readonly MEHO_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 
@@ -402,6 +405,28 @@ install_os_packages() {
 # target networks line is the one of the install (print_target_networks_line
 # in lib/core.sh), with the list that use_install_answers read from the
 # record.
+# refresh_console_banner <download folder>: the banner shows the connector
+# packages of the install record, but meho-banner.service writes it only at
+# boot. An update that needs no restart writes the record, so it installs
+# the banner script of the download (an older appliance's script has no
+# connector line) and writes the banner again.
+refresh_console_banner() {
+    local banner=${HOST_ROOT}${APPLIANCE_BANNER} docs_ref
+    [[ -x $banner ]] || return 0
+    # Keep the commit build.sh wrote: the boot-menu steps it links to are
+    # those of this appliance, not of the download.
+    docs_ref=$(sed -n 's/^readonly DOCS_REF=//p' "$banner")
+    [[ $docs_ref =~ ^[0-9a-f]{40}$ ]] || docs_ref=main
+    sed "s/^readonly DOCS_REF=main\$/readonly DOCS_REF=$docs_ref/" "$1/$APPLIANCE_BANNER_FILE" >"$banner.new"
+    chmod 0755 "$banner.new"
+    mv "$banner.new" "$banner"
+    if systemctl start meho-banner.service; then
+        ok "the console banner shows the new install"
+    else
+        warn "The console banner shows the new install only after the next restart."
+    fi
+}
+
 print_update_result() {
     printf '\ninstall.sh: MEHO %s is installed on %s. Before this run: MEHO %s.\n' "$MEHO_VERSION" "$1" "$2"
     printf '  Console:               https://%s/ui/\n' "$1"
