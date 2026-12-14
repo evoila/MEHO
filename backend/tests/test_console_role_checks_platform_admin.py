@@ -96,6 +96,14 @@ CHECKS: Final[tuple[Check, ...]] = (
     _admin_only("1-connector-ingest", "/ui/connectors/registry/ingest", _TARGET_WRITE),
     _admin_only("1-policy-overrides", "/ui/connectors/overrides", _TARGET_WRITE),
     _admin_only("1-scheduler-create", "/ui/scheduler/create", _TARGET_WRITE),
+    _admin_only("1-convention-create", "/ui/conventions/create", _TARGET_WRITE),
+    Check(
+        "1-policy",
+        "/ui/policy",
+        200,
+        _NO_READER_PAGE,
+        "The policy page needs the tenant_admin role.",
+    ),
     _admin_only("1-event-source-new", "/ui/event-sources/new", _TARGET_WRITE),
     _admin_only("1-broadcast-overrides", "/ui/broadcast/overrides", _HTML),
     _admin_only(
