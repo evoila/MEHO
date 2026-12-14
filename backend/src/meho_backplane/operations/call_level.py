@@ -185,9 +185,20 @@ async def step_not_available(tenant_id: Any, row: EndpointDescriptor) -> str | N
     a reason it has no name for.
     A step whose operation has no row at all is not such a step: it keeps
     the rule of a step with no stored row.
+
+    A usable imported row is checked the way a direct call checks it
+    (:func:`~meho_backplane.operations._version_label_refusal.result_unknown_version_label`):
+    a label the connector's rules in code do not know, an operation its
+    allow list leaves out, or a row stored with a weaker rule than its
+    connector gives, or one MEHO cannot decide. The reason then starts with
+    the code of that refusal.
     """
+    from meho_backplane.operations._version_label_refusal import (
+        result_unknown_version_label,
+    )
+
     async with get_sessionmaker()() as session:
-        return await why_not_usable(
+        why = await why_not_usable(
             session,
             tenant_id=tenant_id,
             product=row.product,
@@ -195,6 +206,13 @@ async def step_not_available(tenant_id: Any, row: EndpointDescriptor) -> str | N
             impl_id=row.impl_id,
             op_id=row.op_id,
         )
+        if why is not None:
+            return why
+        stored = await _stored_row(session, tenant_id, row)
+    if stored is None:
+        return None
+    refused = result_unknown_version_label(stored, stored.op_id, 0.0)
+    return None if refused is None else str(refused.error)
 
 
 def as_registered(row: EndpointDescriptor) -> EndpointDescriptor:

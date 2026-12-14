@@ -236,6 +236,15 @@ class MintResult:
         return self.command is not None
 
 
+def _stored_import_refusal(descriptor: Any, op_id: str) -> str | None:
+    """The refusal text of a stored imported row the rules in code do not let run, or ``None``."""
+    # Imported here: the module of the check imports the ingest package lazily too.
+    from meho_backplane.operations._version_label_refusal import result_unknown_version_label
+
+    refused = result_unknown_version_label(descriptor, op_id, 0.0)
+    return None if refused is None else str(refused.error)
+
+
 def _refused(code: MintRefusalCode, reason: str) -> MintResult:
     """Build a fail-closed refusal result (no rows written)."""
     return MintResult(refusal_code=code, refusal_reason=reason)
@@ -559,6 +568,19 @@ async def mint_gateway_command(
             MintRefusalCode.DESCRIPTOR_UNKNOWN,
             f"no enabled descriptor for op {op_id!r} on connector {connector_id!r}",
         )
+    # A stored imported row that the connector's rules in code do not let run
+    # (an unknown version label, off the allow list, or a weaker rule) is not
+    # minted either: a runner would send it as a direct call would not.
+    stored_refusal = _stored_import_refusal(descriptor, op_id)
+    if stored_refusal is not None:
+        structlog.get_logger(__name__).info(
+            "gateway_command_mint_refused",
+            reason=MintRefusalCode.POLICY_DENIED.value,
+            op_id=op_id,
+            connector_id=connector_id,
+            operator_sub=operator.sub,
+        )
+        return _refused(MintRefusalCode.POLICY_DENIED, stored_refusal)
 
     # --- Step 3: parameter_schema validation -----------------------------
     # Classified first so a refused remote-write call (also one with invalid

@@ -20,9 +20,10 @@ preview. Three cases, checked in this order:
 * ``stored_weaker_than_rule``: the row's label is not itself a known label
   (it matches one by its line, for example ``9.0.2`` for ``9.0``), and its
   stored risk level is lower, or its approval mark is off where the rule
-  turns it on, than a fresh import under the matched label gives. A fresh
-  import corrects such a row. A row under a known label itself is not
-  compared: its import ran the rules.
+  turns it on, than a fresh import under the matched label gives
+  (:mod:`~meho_backplane.operations.ingest.stored_posture`), or MEHO cannot
+  tell what a fresh import gives. A fresh import corrects such a row. A row
+  under a known label itself is not compared: its import ran the rules.
 
 The rows stay stored and the console lists them. No stored level changes.
 """
@@ -61,6 +62,7 @@ def result_unknown_version_label(
         NOT_ON_ALLOW_LIST,
         outside_allow_list,
     )
+    from meho_backplane.operations.ingest.stored_posture import MISSING_DELETE_DECISION
     from meho_backplane.operations.ingest.version_labels import (
         UNKNOWN_VERSION_LABEL,
         rules_label,
@@ -88,11 +90,23 @@ def result_unknown_version_label(
     weaker = _weaker_than_rule(descriptor, known=known, method=method, path=path)
     if weaker is None:
         return None
+    if weaker == MISSING_DELETE_DECISION:
+        return _refusal(
+            STORED_WEAKER_THAN_RULE,
+            f"{STORED_WEAKER_THAN_RULE}: this operation of connector {product}/{impl_id} was "
+            f"imported under the label {version!r} before MEHO kept the facts it needs to "
+            f"check it against the rules its connector gives under {known!r}, so nothing "
+            "runs. Import the description again: meho connector ingest --product "
+            f"{product} --version {version} --impl {impl_id} --spec <the API description>. "
+            "A change that a person made to its risk level or approval stays",
+            op_id,
+            duration_ms,
+        )
     return _refusal(
         STORED_WEAKER_THAN_RULE,
         f"{STORED_WEAKER_THAN_RULE}: this operation of connector {product}/{impl_id} was "
-        f"stored under the label {version!r} with a weaker rule than its connector gives "
-        f"under {known!r} ({weaker}). Import this description again; nothing runs until "
+        f"stored under the label {version!r} and does not hold the rule its connector "
+        f"gives under {known!r}: {weaker}. Import this description again; nothing runs until "
         "then. A change that a person made to its risk level or approval stays",
         op_id,
         duration_ms,
@@ -102,19 +116,19 @@ def result_unknown_version_label(
 def _weaker_than_rule(
     descriptor: EndpointDescriptor, *, known: str, method: str, path: str
 ) -> str | None:
-    """How the stored row is weaker than a fresh import under *known* gives, or ``None``."""
-    from meho_backplane.operations.ingest._internals import ConnectorScope
-    from meho_backplane.operations.ingest.delete_review import expected_posture
+    """How the stored row is weaker than a fresh import under *known* gives, or ``None``.
+
+    A row that MEHO cannot decide (``FreshImportPosture.undecided``) counts
+    as weaker: it needs a fresh import too.
+    """
+    from meho_backplane.operations.ingest.stored_posture import fresh_import_posture
 
     if not method or not path:
         return None
-    scope = ConnectorScope(
-        product=descriptor.product,
-        version=known,
-        impl_id=descriptor.impl_id,
-        tenant_id=descriptor.tenant_id,
-    )
-    expected_level, expected_approval, _ = expected_posture(descriptor, scope, method, path)
+    fresh = fresh_import_posture(descriptor, known=known, method=method, path=path)
+    if fresh.undecided is not None:
+        return fresh.undecided
+    expected_level, expected_approval = fresh.safety_level, fresh.requires_approval
     # The code's own values: an override of a person sits on top of them.
     stored_level = descriptor.code_safety_level or descriptor.safety_level
     stored_approval = (

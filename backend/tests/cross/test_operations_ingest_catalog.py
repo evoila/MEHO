@@ -996,7 +996,7 @@ def test_shipped_catalog_marks_runtime_only_rows_spec_only() -> None:
 def test_entry_defaults_to_no_op_allowlist() -> None:
     """``op_allowlist=None`` is the default — absence keeps every op."""
     assert _entry().op_allowlist is None
-    assert op_allowlist_for("demo", "1.0", impl_id="demo-rest") is None  # not a shipped product
+    assert op_allowlist_for("demo", "1.0") is None  # not a shipped product
 
 
 def test_entry_accepts_an_op_allowlist_and_normalises_it() -> None:
@@ -1044,7 +1044,7 @@ def test_shipped_mehoauto_row_declares_its_op_allowlist() -> None:
     (#3707), plus the two run-read GETs a governed launcher observes with
     (#3699), and the blueprint list GET. The human-only run-node skip route is
     deliberately absent."""
-    allow = op_allowlist_for("mehoauto", "0.1.0", impl_id="mehoauto-rest")
+    allow = op_allowlist_for("mehoauto", "0.1.0")
     assert allow == {
         ("POST", "/api/v1/runs"),
         ("POST", "/api/v1/blueprints/{blueprint_id}/validate"),
@@ -1065,7 +1065,7 @@ def test_shipped_mehoauto_allowlist_covers_the_connector_safety_floor_keys() -> 
     the ``caution`` write floor), so they are allowlisted but unpinned. If a floor key drops off the
     allowlist, or an unexpected op joins it, one of the two files drifted.
     """
-    allow = op_allowlist_for("mehoauto", "0.1.0", impl_id="mehoauto-rest")
+    allow = op_allowlist_for("mehoauto", "0.1.0")
     floor = meho_automation_ingest_safety._CAUTION_OPS
     # Every caution-pinned op is allowlisted (a pinned op must be persistable).
     assert floor <= allow
@@ -1083,7 +1083,7 @@ def test_shipped_mehoauto_allowlist_excludes_the_run_node_skip_op() -> None:
     allowlisted or floor-pinned (agents get resume, not skip). The allowlist
     keys on (method, path), so the skip pair — sharing resume's method but not
     its path — is not admitted and drops before persistence (#3707)."""
-    allow = op_allowlist_for("mehoauto", "0.1.0", impl_id="mehoauto-rest")
+    allow = op_allowlist_for("mehoauto", "0.1.0")
     skip = ("POST", "/api/v1/runs/{run_id}/nodes/{node_id}/skip")
     assert skip not in allow
     assert skip not in meho_automation_ingest_safety._CAUTION_OPS

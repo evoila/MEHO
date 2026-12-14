@@ -121,6 +121,7 @@ from meho_backplane.operations._validate import (
     compute_params_hash,
     params_errors,
     policy_gate,
+    unavailable_step,
     validate_params,
 )
 from meho_backplane.operations._version_label_refusal import result_unknown_version_label
@@ -1273,6 +1274,17 @@ async def _preview_resolved_op(
     previewable: bool,
 ) -> dict[str, Any]:
     """The preview envelope for a resolved descriptor, before the governance fields."""
+    if descriptor.source_kind == "composite":
+        # Same answer as the call: a step the tenant may not use refuses the
+        # multi-step call before it starts (``unavailable_step``).
+        unavailable = await unavailable_step(operator.tenant_id, descriptor)
+        if unavailable is not None:
+            return _refused_envelope(
+                result_denied(op_id, unavailable, 0.0, reason_code="step_not_available"),
+                op_id=op_id,
+                connector_id=connector_id,
+                source_kind=descriptor.source_kind,
+            )
     fault = _gate_and_validate(
         descriptor=descriptor,
         connector_id=connector_id,

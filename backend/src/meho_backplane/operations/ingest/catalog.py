@@ -838,36 +838,61 @@ def load_catalog() -> ConnectorSpecCatalog:
     return ConnectorSpecCatalog(entries=tuple(entries))
 
 
-def op_allowlist_for(
-    product: str, version: str, *, impl_id: str
-) -> frozenset[tuple[str, str]] | None:
+def _row_of_product_line(product: str, version: str) -> ConnectorSpecEntry | None:
+    """The catalog row of *product* at *version*, or the row whose label *version* matches.
+
+    Every connector name of the product gets it. A label matches a row's label
+    when it starts with the same numbers (x stands for any number); when more
+    than one row matches, the one with the most numbers wins
+    (:func:`~meho_backplane.operations.ingest.version_labels.label_matches`).
+    """
+    from meho_backplane.operations.ingest.version_labels import label_matches
+
+    catalog = load_catalog()
+    entry = catalog.get(product, version)
+    if entry is not None:
+        return entry
+    matches = [
+        row
+        for row in catalog.entries
+        if row.product == product and label_matches(version, row.version)
+    ]
+    if not matches:
+        return None
+    return max(
+        matches, key=lambda row: (sum(p != "x" for p in row.version.split(".")), row.version)
+    )
+
+
+def op_allowlist_for(product: str, version: str) -> frozenset[tuple[str, str]] | None:
     """Return the declared ``(METHOD, path)`` ingest allowlist for a product.
 
-    Looks up the catalog row for ``(product, version)`` of the connector
-    name *impl_id*: an allow list describes one implementation, so another
-    name of the same product does not get it. Projects the row's
+    Looks up the catalog row of *product* at *version* or in its line
+    (:func:`_row_of_product_line`), for every connector name of the product:
+    an allow list only takes operations away, like the safety overlay, so an
+    import under another name of the product keeps it. Projects the row's
     :attr:`ConnectorSpecEntry.op_allowlist` to a frozen set of normalised
     ``(method, path)`` keys the ingest filter matches parsed operations
     against. Returns ``None`` when the product is not in the catalog or the
     row declares no allowlist — the caller reads ``None`` as "no allowlist,
     persist every op" (the historical behaviour, security review T3-F01).
     """
-    entry = load_catalog().get(product, version)
-    if entry is None or entry.impl_id != impl_id or entry.op_allowlist is None:
+    entry = _row_of_product_line(product, version)
+    if entry is None or entry.op_allowlist is None:
         return None
     return frozenset(op.key for op in entry.op_allowlist)
 
 
 def safety_overlay_for(product: str, version: str) -> tuple[SafetyOverlayEntry, ...]:
-    """Return the catalog safety overlay for ``(product, version)``.
+    """Return the catalog safety overlay for *product* at *version* or in its line.
 
-    Found by product and label for every connector name: an overlay only
-    raises a level, so an import under another name of the same product
-    keeps it (the allow list and the attributes overlay describe one
-    implementation and are found by its name too). Returns an empty tuple
+    Found by product and label for every connector name
+    (:func:`_row_of_product_line`): an overlay only raises a level, so an
+    import under another name of the same product keeps it. Only the
+    attributes overlay follows the connector name. Returns an empty tuple
     when the product is not in the catalog or its row declares no overlay.
     """
-    entry = load_catalog().get(product, version)
+    entry = _row_of_product_line(product, version)
     if entry is None or entry.safety_overlay is None:
         return ()
     return entry.safety_overlay

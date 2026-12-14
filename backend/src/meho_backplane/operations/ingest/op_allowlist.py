@@ -96,7 +96,7 @@ def apply_op_allowlist(
     (:func:`~meho_backplane.operations.ingest.version_labels.rules_label`).
     """
     known = rules_label(product=product, version=version, impl_id=impl_id)
-    allow = op_allowlist_for(product, known, impl_id=impl_id)
+    allow = op_allowlist_for(product, known)
     if allow is None:
         return OpAllowlistResult(kept=tuple(operations), dropped=())
     kept: list[EndpointDescriptorProto] = []
@@ -118,7 +118,7 @@ def outside_allow_list(*, product: str, version: str, impl_id: str, method: str,
     when the connector declares no allow list.
     """
     known = rules_label(product=product, version=version, impl_id=impl_id)
-    allow = op_allowlist_for(product, known, impl_id=impl_id)
+    allow = op_allowlist_for(product, known)
     if allow is None:
         return False
     return (method.upper(), path.split("?", 1)[0]) not in allow

@@ -57,10 +57,14 @@ The ingest pipeline only ever sees the *bytes* of an OpenAPI 3.x document — it
 
    ```bash
    meho connector ingest \
-     --product hetzner --version 1.0 --impl hetzner-rest \
+     --product hetzner --version 2026.04 --impl hetzner-rest \
      --spec file:///abs/path/hetzner-robot.yaml \
      --dry-run
    ```
+
+   Use a version label that the connector registers (for Hetzner Robot
+   `2026.04`); MEHO refuses an import under a label its code does not
+   know (`unknown_version_label`).
 
 A minimal worked example for a spec-less product (two ops — list servers, reset one):
 
@@ -69,7 +73,7 @@ A minimal worked example for a spec-less product (two ops — list servers, rese
 openapi: 3.0.3
 info:
   title: Hetzner Robot (hand-authored)
-  version: "1.0"
+  version: "2026.04"
 paths:
   /server:
     get:

@@ -56,9 +56,9 @@ from meho_backplane.operations._version_label_refusal import STORED_WEAKER_THAN_
 from meho_backplane.operations.ingest import (
     IngestionPipelineService,
     SpecSource,
-    delete_review,
     parse_openapi,
     register_ingested_operations,
+    stored_posture,
 )
 from meho_backplane.operations.ingest import catalog as catalog_module
 from meho_backplane.operations.ingest.api_schemas import IngestRequest
@@ -75,6 +75,8 @@ from meho_backplane.operations.ingest.safety_floors import (
     register_ingest_safety_floor,
 )
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
+from meho_backplane.operations.ingest.service import ReviewService
+from meho_backplane.operations.ingest.spec_corrections import register_ingest_spec_correction
 from meho_backplane.operations.ingest.version_labels import (
     UNKNOWN_VERSION_LABEL,
     UnknownVersionLabelError,
@@ -441,8 +443,15 @@ async def _seed_stored_row(
     method: str = "PATCH",
     path: str = _HW_PATH,
     params: tuple[str, ...] = ("vm",),
+    query: tuple[str, ...] = (),
+    level: str = "caution",
+    deletes: bool | None = False,
 ) -> None:
-    """A row stored earlier under *version*, as the import stored it: no approval."""
+    """A row stored earlier under *version*, as the import stored it: no approval.
+
+    *deletes* is the import's saved delete decision; ``None`` is a row
+    written before the import saved it.
+    """
     async with get_sessionmaker()() as session:
         session.add(
             EndpointDescriptor(
@@ -462,15 +471,17 @@ async def _seed_stored_row(
                 parameter_schema={
                     "type": "object",
                     "properties": {
-                        name: {"type": "string", "x-meho-param-loc": "path"} for name in params
+                        **{name: {"type": "string", "x-meho-param-loc": "path"} for name in params},
+                        **{name: {"type": "string", "x-meho-param-loc": "query"} for name in query},
                     },
-                    "required": list(params),
+                    "required": [*params, *query],
                 },
                 response_schema=None,
                 llm_instructions=None,
-                safety_level="caution",
+                safety_level=level,
                 requires_approval=False,
                 is_enabled=True,
+                deletes_at_import=deletes,
                 embedding=[0.1] * 384,
                 custom_description=None,
                 custom_notes=None,
@@ -615,7 +626,7 @@ async def _preview(version: str, target: TargetORM) -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_a_weaker_row_under_a_line_label_is_refused_and_sends_nothing(vlab: None) -> None:
-    """Stored before the fix under 9.0.2 at caution with no approval; the 9.0 rule asks more."""
+    """A row under 9.0.2 holds caution with no approval; the 9.0 rule gives dangerous with it."""
     target = await _seed_target(_PRODUCT, "9.0.2")
     await _seed_stored_row(_PRODUCT, "9.0.2", _IMPL_ID)
 
@@ -675,13 +686,13 @@ async def test_a_row_under_a_known_label_is_not_recomputed(
     vlab: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[str] = []
-    real = delete_review.expected_posture
+    real = stored_posture.fresh_import_posture
 
     def _counting(*args: Any, **kwargs: Any) -> Any:
         calls.append(args[0].version)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(delete_review, "expected_posture", _counting)
+    monkeypatch.setattr(stored_posture, "fresh_import_posture", _counting)
     target = await _seed_target(_PRODUCT, "9.0")
     await _seed_stored_row(_PRODUCT, "9.0", _IMPL_ID)
     await _seed_stored_row(_PRODUCT, "9.0.2", _IMPL_ID)
@@ -836,23 +847,49 @@ def two_impl_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("version", ["1.0", "1.0.3"])
-def test_the_allow_list_and_attributes_of_one_implementation_do_not_reach_another(
+def test_the_allow_list_holds_for_every_name_and_the_attributes_for_its_own(
     two_impl_catalog: None, version: str
 ) -> None:
+    """An allow list only takes operations away: another name of the product keeps it.
+
+    The attributes overlay describes one implementation, so only its own name
+    gets it.
+    """
     ops = [_proto("GET", "/status"), _proto("POST", "/items")]
 
-    own = apply_op_allowlist(
-        product="twoimpl", version=version, impl_id="twoimpl-rest", operations=ops
-    )
-    other = apply_op_allowlist(
-        product="twoimpl", version=version, impl_id="twoimpl-other", operations=ops
-    )
-
-    assert [(d.method, d.path) for d in own.dropped] == [("GET", "/status")]
-    assert other.dropped == () and len(other.kept) == 2
+    for impl_id in ("twoimpl-rest", "twoimpl-other"):
+        result = apply_op_allowlist(
+            product="twoimpl", version=version, impl_id=impl_id, operations=ops
+        )
+        assert [(d.method, d.path) for d in result.dropped] == [("GET", "/status")], impl_id
     known = rules_label(product="twoimpl", version=version, impl_id="twoimpl-rest")
     assert ("POST", "/items") in attributes_overlay_for("twoimpl", known, impl_id="twoimpl-rest")
     assert attributes_overlay_for("twoimpl", known, impl_id="twoimpl-other") == {}
+
+
+@pytest.mark.asyncio
+async def test_an_import_of_the_add_on_under_another_name_does_not_store_the_skip(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """``mehoauto-alt`` has no known labels; the add-on's allow list still holds for it."""
+    result = await register_ingested_operations(
+        product="mehoauto",
+        version="0.1.0",
+        impl_id="mehoauto-alt",
+        spec_source="automation-fixture.yaml",
+        operations=parse_openapi("file:///automation-fixture.yaml", content=_AUTO_SPEC),
+        tenant_id=_TENANT,
+        embedding_service=stub_embedding_service,
+    )
+
+    assert ("POST", _SKIP_PATH) in {(d.method, d.path) for d in result.dropped_ops}
+    async with get_sessionmaker()() as session:
+        stored = (
+            await session.execute(
+                select(EndpointDescriptor.op_id).where(EndpointDescriptor.impl_id == "mehoauto-alt")
+            )
+        ).scalars()
+        assert sorted(stored.all()) == ["POST:/api/v1/runs"]
 
 
 def test_an_import_under_another_name_keeps_the_safety_overlay(two_impl_catalog: None) -> None:
@@ -862,3 +899,223 @@ def test_an_import_under_another_name_keeps_the_safety_overlay(two_impl_catalog:
             product="twoimpl", version="1.0", impl_id=impl_id, proto=_proto("GET", "/secret")
         )
         assert (floored.safety_level, floored.requires_approval) == ("caution", True)
+
+
+# ---------------------------------------------------------------------------
+# Every input of the import's posture: corrections and the saved delete decision
+# ---------------------------------------------------------------------------
+
+_FETCH_PATH = "/v1/fetch"
+_ITEM_ACTION_PATH = "/items/{id}/action"
+
+
+def _mark_fetch_address(version: str, proto: EndpointDescriptorProto) -> EndpointDescriptorProto:
+    """The 8.0 and 9.0 correction: ``url`` of ``GET /v1/fetch`` is an address the caller gives."""
+    if version not in {"8.0", "9.0"} or proto.path != _FETCH_PATH:
+        return proto
+    properties = proto.parameter_schema.get("properties")
+    assert isinstance(properties, dict)
+    url = properties["url"]
+    assert isinstance(url, dict)
+    marked = {**properties, "url": {**url, "x-meho-caller-address": True}}
+    return proto.model_copy(
+        update={"parameter_schema": {**proto.parameter_schema, "properties": marked}}
+    )
+
+
+async def _call_and_preview(
+    op_id: str, version: str, params: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], int]:
+    target = await _seed_target(_PRODUCT, version)
+    with respx.mock(assert_all_called=False) as router:
+        sent = router.route(host=_HOST).mock(return_value=httpx.Response(200, json={}))
+        envelope = await preview_dispatch(
+            operator=_console_operator(),
+            connector_id=f"{_IMPL_ID}-{version}",
+            op_id=op_id,
+            target=target,
+            params=params,
+        )
+        result = await call_operation(
+            _console_operator(),
+            {
+                "connector_id": f"{_IMPL_ID}-{version}",
+                "op_id": op_id,
+                "target": f"{_PRODUCT}-target",
+                "params": params,
+            },
+        )
+    return envelope, result, sent.calls.call_count
+
+
+@pytest.mark.asyncio
+async def test_a_row_stored_before_the_correction_marked_its_address_is_refused(
+    vlab: None,
+) -> None:
+    """The 9.0 correction makes ``url`` a caller address, so a fresh 9.0.2 import asks approval.
+
+    The row holds the level of the rule (caution) and no approval mark: only
+    the mark is weaker.
+    """
+    register_ingest_spec_correction(
+        product=_PRODUCT, impl_id=_IMPL_ID, correction=_mark_fetch_address
+    )
+    await _seed_stored_row(
+        _PRODUCT,
+        "9.0.2",
+        _IMPL_ID,
+        method="GET",
+        path=_FETCH_PATH,
+        params=(),
+        query=("url",),
+        level="caution",
+    )
+
+    envelope, result, sent = await _call_and_preview(
+        f"GET:{_FETCH_PATH}", "9.0.2", {"url": "https://example.test/file"}
+    )
+
+    assert envelope["extras"]["error_code"] == STORED_WEAKER_THAN_RULE, envelope
+    assert result["extras"]["error_code"] == STORED_WEAKER_THAN_RULE, result
+    assert "stored without approval, the rule asks for it" in result["error"]
+    assert sent == 0
+    assert await _approval_requests() == 0
+    (row,) = await _refusal_rows(STORED_WEAKER_THAN_RULE, f"GET:{_FETCH_PATH}")
+    assert row.payload["result_status"] == "denied"
+
+
+@pytest.mark.asyncio
+async def test_a_delete_that_only_the_operation_id_names_is_refused(vlab: None) -> None:
+    """``POST /items/{id}/action`` named ``DeleteItem``: the import saved "deletes"."""
+    await _seed_stored_row(
+        _PRODUCT,
+        "9.0.2",
+        _IMPL_ID,
+        method="POST",
+        path=_ITEM_ACTION_PATH,
+        params=("id",),
+        deletes=True,
+    )
+
+    envelope, result, sent = await _call_and_preview(
+        f"POST:{_ITEM_ACTION_PATH}", "9.0.2", {"id": "item-1"}
+    )
+
+    assert envelope["extras"]["error_code"] == STORED_WEAKER_THAN_RULE, envelope
+    assert result["extras"]["error_code"] == STORED_WEAKER_THAN_RULE, result
+    assert "stored caution, the rule gives dangerous" in result["error"]
+    assert sent == 0
+    assert await _approval_requests() == 0
+    assert len(await _refusal_rows(STORED_WEAKER_THAN_RULE, f"POST:{_ITEM_ACTION_PATH}")) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_older_row_without_the_saved_delete_decision_needs_a_fresh_import(
+    vlab: None,
+) -> None:
+    """The ``operationId`` is not stored: MEHO cannot tell, so the row waits for an import."""
+    await _seed_stored_row(
+        _PRODUCT,
+        "9.0.2",
+        _IMPL_ID,
+        method="POST",
+        path=_ITEM_ACTION_PATH,
+        params=("id",),
+        deletes=None,
+    )
+
+    envelope, result, sent = await _call_and_preview(
+        f"POST:{_ITEM_ACTION_PATH}", "9.0.2", {"id": "item-1"}
+    )
+
+    assert envelope["extras"]["error_code"] == STORED_WEAKER_THAN_RULE, envelope
+    assert result["extras"]["error_code"] == STORED_WEAKER_THAN_RULE, result
+    assert "before MEHO kept the facts it needs to check it" in result["error"]
+    assert (
+        "Import the description again: meho connector ingest --product vlab --version 9.0.2 "
+        "--impl vlab-rest --spec <the API description>" in result["error"]
+    )
+    assert sent == 0
+    assert await _approval_requests() == 0
+    assert len(await _refusal_rows(STORED_WEAKER_THAN_RULE, f"POST:{_ITEM_ACTION_PATH}")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_row_the_import_saved_as_no_delete_is_not_refused(vlab: None) -> None:
+    await _seed_stored_row(
+        _PRODUCT,
+        "9.0.2",
+        _IMPL_ID,
+        method="POST",
+        path=_ITEM_ACTION_PATH,
+        params=("id",),
+        deletes=False,
+    )
+    target = await _seed_target(_PRODUCT, "9.0.2")
+
+    envelope = await preview_dispatch(
+        operator=_console_operator(),
+        connector_id=f"{_IMPL_ID}-9.0.2",
+        op_id=f"POST:{_ITEM_ACTION_PATH}",
+        target=target,
+        params={"id": "item-1"},
+    )
+
+    assert envelope.get("extras", {}).get("error_code") != STORED_WEAKER_THAN_RULE, envelope
+
+
+# ---------------------------------------------------------------------------
+# A person's change, and a label that fails both checks
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_persons_level_change_stays_after_a_fresh_import(
+    vlab: None, stub_embedding_service: AsyncMock
+) -> None:
+    """The change is kept apart from the row, so the import leaves it in force."""
+    target = await _seed_target(_PRODUCT, "9.0.2")
+    await _seed_stored_row(_PRODUCT, "9.0.2", _IMPL_ID)
+    await ReviewService(_admin()).edit_op(
+        f"{_IMPL_ID}-9.0.2", _HW_OP, tenant_id=_TENANT, safety_level="destructive"
+    )
+    refused = await _preview("9.0.2", target)
+
+    await _register_vlab("9.0.2", stub_embedding_service)
+    envelope = await _preview("9.0.2", target)
+
+    assert refused["extras"]["error_code"] == STORED_WEAKER_THAN_RULE, refused
+    assert envelope.get("extras", {}).get("error_code") != STORED_WEAKER_THAN_RULE, envelope
+    assert envelope["safety_level"] == "destructive", envelope
+
+
+@pytest.mark.asyncio
+async def test_rest_gives_the_range_answer_first_for_a_label_that_fails_both(vlab: None) -> None:
+    """7.0: no class range takes it and no known label matches it."""
+    with pytest.raises(HTTPException) as info:
+        await ingest_endpoint(
+            body=_request(product=_PRODUCT, version="7.0", impl_id=_IMPL_ID), operator=_admin()
+        )
+
+    assert info.value.status_code == 422
+    detail = info.value.detail
+    assert isinstance(detail, dict)
+    assert detail["kind"] == "uncovered_version_label", detail
+
+
+@pytest.mark.asyncio
+async def test_mcp_gives_the_range_answer_first_for_a_label_that_fails_both(vlab: None) -> None:
+    with pytest.raises(McpInvalidParamsError) as info:
+        await _ingest_handler(
+            _admin(),
+            {
+                "product": _PRODUCT,
+                "version": "7.0",
+                "impl_id": _IMPL_ID,
+                "specs": [{"uri": "https://vendor.example/openapi.yaml"}],
+                "tenant_id": str(_TENANT),
+            },
+        )
+
+    assert info.value.data is not None
+    assert info.value.data["kind"] == "uncovered_version_label", info.value.data

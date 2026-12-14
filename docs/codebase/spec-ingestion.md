@@ -2506,12 +2506,15 @@ label matches.
 * **The rules run with the known label** (`rules_label`): an import under
   `9.0.2` gets the `9.0` floor, overlay, corrections and allow list. When
   more than one known label matches, the one with the most numbers wins.
-* **Which catalog row gives which rule.** The allow list and the attributes
-  overlay describe the API of one implementation, so only the catalog row of
-  the import's own connector name gives them (`op_allowlist_for`,
-  `attributes_overlay_for`). The safety overlay is found by product and
-  label for every connector name (`safety_overlay_for`): it only raises a
-  level, so an import under another name of the same product keeps it.
+* **Which catalog row gives which rule.** The safety overlay and the allow
+  list of a catalog row hold for every connector name of the product, at the
+  row's label and in its line (`safety_overlay_for`, `op_allowlist_for`): an
+  overlay only raises a level and an allow list only takes operations away,
+  so an import under another name of the product must not lose them. A
+  second implementation that needs other operations gets its own catalog
+  row. The attributes overlay describes the API of one implementation, so
+  only the catalog row of the import's own connector name gives it
+  (`attributes_overlay_for`).
 * **An unknown label is refused.** A label that matches no known label of a
   name that has known labels: MEHO cannot tell which rules hold, so the
   import is refused with `kind=unknown_version_label`, the known labels and
@@ -2538,11 +2541,33 @@ label matches.
   not itself a known label (it matches one by its line, for example `9.0.2`)
   and whose stored risk level is lower, or whose approval mark is off where
   the rule turns it on, than a fresh import under the matched label gives.
-  The check recomputes that the way `meho connector review` does
-  (`delete_review.expected_posture`). A row under a known label itself is
-  not recomputed. A fresh import corrects such a row; a person's change of
-  its risk level or approval is kept apart from the row (an override), so it
-  stays. A disabled row is not found by a call: like every disabled row, it
+  `ingest/stored_posture.py` recomputes that from the stored row with every
+  input the import uses for the level and the approval mark: the parser
+  default from the method and the path; the import's saved delete decision
+  (`deletes_at_import`), which holds a delete that only the `operationId`
+  names; the connector's spec corrections (the one per operation, and the
+  one per file given this row alone); and the floor, the package's declared
+  class, the catalog safety overlay and the credential and caller-address
+  floors (`apply_safety_floor`). The `operationId` itself is not stored, so a
+  row without the saved delete decision whose method and path do not show a
+  delete cannot be decided, and neither can a row that a file correction
+  leaves out: both need a fresh import, with the same code. Imports before
+  0.50 did not keep the delete decision, so after the upgrade every operation
+  of a description stored under a line label is refused until that
+  description is imported again; the refusal names the `meho connector
+  ingest` command. A row under a known label itself is not recomputed and
+  not touched. A fresh import corrects such a row; a person's change of its
+  risk level or approval is kept apart from the row (an override), so it
+  stays. The stored-row check answers first: `dispatch` runs it at step 2,
+  right after the descriptor lookup, and the check of the connector class
+  and its own import names (`ingested_ops_not_accepted`,
+  `imported_under_another_name`) at step 5, so a row that fails both gets
+  the stored-row refusal. The preview keeps the same order. The same three checks run for the imported row of each step of a
+  multi-step operation (`step_not_available` in `operations/call_level.py`):
+  the step lists are checked before the operation starts and again at each
+  step, so the whole call is refused before anything runs, with the step's
+  reason, both for a child call and for a step its own code sends.
+  A disabled row is not found by a call: like every disabled row, it
   answers `unknown_op`, and no audit row is written.
 * **A name with no known labels** is not checked, and its rules run with
   the label as it is. A rule that does not read the version (the

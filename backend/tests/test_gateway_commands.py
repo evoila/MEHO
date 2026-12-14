@@ -1709,3 +1709,55 @@ async def test_revoked_runner_delivery_skips_remote_write_keeps_safe() -> None:
         )
         await session.commit()
     assert row is not None and row.id == write_cmd
+
+
+@pytest.mark.parametrize(
+    ("version", "method", "path", "code"),
+    [
+        ("0.2.0", "GET", "/api/v1/runs", "unknown_version_label"),
+        ("0.1.0", "POST", "/api/v1/runs/{run_id}/nodes/{node_id}/skip", "not_on_allow_list"),
+    ],
+)
+async def test_mint_refuses_a_stored_import_the_rules_in_code_do_not_let_run(
+    monkeypatch: pytest.MonkeyPatch, version: str, method: str, path: str, code: str
+) -> None:
+    """A runner would send the row as a direct call would not: nothing is minted.
+
+    The automation add-on's rules know the label ``0.1.0``, and its allow list
+    leaves the run-node skip out.
+    """
+    await _seed_tenant()
+    _patch_lookup(
+        monkeypatch,
+        EndpointDescriptor(
+            product="mehoauto",
+            version=version,
+            impl_id="mehoauto-rest",
+            op_id=f"{method}:{path}",
+            source_kind="ingested",
+            method=method,
+            path=path,
+            safety_level="safe",
+            requires_approval=False,
+            parameter_schema={},
+            is_enabled=True,
+        ),
+    )
+
+    async with get_sessionmaker()() as session:
+        result = await mint_gateway_command(
+            session,
+            operator=_operator(),
+            connector_id=f"mehoauto-rest-{version}",
+            op_id=f"{method}:{path}",
+            target=None,
+            params={},
+            runner_id=_RUNNER,
+        )
+        await session.commit()
+
+    assert not result.minted
+    assert result.refusal_code is MintRefusalCode.POLICY_DENIED
+    assert (result.refusal_reason or "").startswith(f"{code}: "), result.refusal_reason
+    assert await _count(GatewayCommand) == 0
+    assert await _count(ApprovalRequest) == 0
