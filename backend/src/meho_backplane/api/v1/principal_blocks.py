@@ -26,8 +26,9 @@ Routes (REST and CLI only; there is no MCP tool):
   agent name (``agent``).
 * ``DELETE /api/v1/principals/blocked/{sub}`` -- unblock. 404 when there
   is no block the admin may remove. A tenant admin removes the blocks of
-  their tenant; a platform admin with ``tenant_admin`` removes every block
-  of another person's login. A platform admin whom a tenant admin blocked
+  their tenant; a platform admin removes every block of another person's
+  login, whatever their role group in the tenant is. A platform admin
+  whom a tenant admin blocked
   in this tenant removes that block on their own login: this is their
   way back, also on an install with one tenant. On their own login the
   call needs a reason (JSON body ``{"reason": "..."}``, 1 to 500
@@ -42,8 +43,11 @@ Routes (REST and CLI only; there is no MCP tool):
   route removes it, the route removes nothing and answers 409
   ``principal_block_changed``.
 
-Block and list need ``tenant_admin``. Unblock needs ``tenant_admin``, or a
-platform admin who removes their own block. Every route needs a person's
+Block, list and unblock need ``tenant_admin``; a platform admin counts as
+one in every tenant
+(:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`). A
+platform admin who is blocked in this tenant still reaches the unblock
+route, and removes only their own block there. Every route needs a person's
 login: an agent, service or runner login is refused with 403. Block and
 unblock write one audit row each, with the admin, the login and the
 reason; the unblock of the caller's own login also holds the sign-in
@@ -122,17 +126,13 @@ def _require_person_admin(operator: Operator = _require_admin) -> Operator:
 
 
 async def _require_unblock_caller(
-    sub: Annotated[str, Path(min_length=1, max_length=_SUB_MAX_LENGTH)],
     operator: Operator = Depends(verify_jwt_and_bind_platform_admin_way_back),
 ) -> Operator:
-    """A person with ``tenant_admin``, or a platform admin for their own login."""
+    """A person who is an Admin of the tenant. A platform admin is one in every tenant."""
     structlog.contextvars.bind_contextvars(audit_op_id="principal.unblock", audit_op_class="write")
-    admin = operator.tenant_role is TenantRole.TENANT_ADMIN
-    if not admin and not operator.platform_admin:
+    if operator.effective_tenant_role is not TenantRole.TENANT_ADMIN:
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="insufficient_role")
     ensure_human_principal(operator, remediation=_PEOPLE_ONLY)
-    if not admin and sub != operator.sub:
-        raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="insufficient_role")
     return operator
 
 

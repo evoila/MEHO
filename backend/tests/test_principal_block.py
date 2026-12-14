@@ -12,9 +12,9 @@ What these tests check:
 * A block list that cannot be read refuses the call; it never lets it through.
 * A tenant admin blocks in their own tenant only. A platform admin blocks
   in every tenant. Nobody blocks their own login.
-* Only a person with ``tenant_admin`` blocks or unblocks. A platform admin
-  also removes their own block, with a fresh sign-in and a reason. There is
-  no MCP tool.
+* Only a person with ``tenant_admin`` blocks or unblocks; a platform admin
+  counts as one in every tenant. A platform admin also removes their own
+  block, with a fresh sign-in and a reason. There is no MCP tool.
 * Each block and each unblock writes one audit row with the admin, the
   login and the reason.
 """
@@ -1055,19 +1055,20 @@ async def _seed_one_tenant() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
-async def test_platform_admin_below_tenant_admin_cannot_remove_another_persons_block(
+async def test_platform_admin_below_tenant_admin_removes_another_persons_block(
     _client: tuple[httpx.AsyncClient, Any], role: TenantRole
 ) -> None:
+    """A platform admin counts as an Admin of the tenant, whatever their role group is."""
     ac, key = _client
     await _seed_one_tenant()
     assert (await _block(ac, _admin(key))).status_code == 201
     platform_reader = _token(key, "platform-reader", role=role, platform_admin=True)
 
-    refused = await _unblock(ac, platform_reader, _BLOCKED, reason=None)
+    removed = await _unblock(ac, platform_reader, _BLOCKED, reason=None)
 
-    assert refused.status_code == 403, refused.text
-    assert refused.json()["detail"] == "insufficient_role"
-    assert len(await _rows(_BLOCKED)) == 1
+    assert removed.status_code == 200, removed.text
+    assert removed.json() == {"sub": _BLOCKED, "removed": 1}
+    assert await _rows(_BLOCKED) == []
 
 
 @pytest.mark.asyncio

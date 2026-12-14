@@ -347,8 +347,10 @@ passes `_review`: `create`. It takes
 `creator_role`, the role of the person. Its default is `operator`, the
 lowest role that makes grants, so a caller that does not pass it is held to
 the floor. REST answers 403 `role_floor_required: <op> needs the
-tenant_admin role; your role is operator`. The console passes the
-session's role; its grant writes need `tenant_admin` anyway.
+tenant_admin role; your role is operator`. REST and the console both pass
+the role from the helper (`Operator.effective_tenant_role`), so a platform
+admin is not refused below the floor, whatever their role group in the
+tenant is. The grant writes of the console need `tenant_admin` anyway.
 
 **No grant makes or changes a target.** `targets.register` and
 `targets.update` mark `host` and `fqdn` as addresses MEHO connects to, so

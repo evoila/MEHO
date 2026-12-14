@@ -60,7 +60,6 @@ class Stays:
     reason: str
 
 
-_REST_ROUTES: Final = "It stays until the fifth pull request of the Task moves the REST routes."
 _CONSOLE_PAGES: Final = (
     "It stays until the sixth pull request of the Task moves the web console pages."
 )
@@ -71,6 +70,10 @@ _OWN_REQUEST: Final = (
 _BINDING: Final = "A binding belongs to the group; it reads the group on purpose."
 _AGENT_RUN: Final = "Planning decides this case: the role of an agent run."
 _STORED_ROLE: Final = "Planning decides this case: a stored role."
+_RUNNER_LOGIN: Final = (
+    "Only a runner login reaches this route. The role is copied into the login "
+    "that the runner builds, so it stays the login's own role."
+)
 _NOT_CALLED: Final = "No MEHO code calls it."
 _OLD_EVALUATOR: Final = (
     "It reads the asker of the old policy evaluator, which only "
@@ -95,36 +98,6 @@ _ROLE_TEXT: Final = "operator.tenant_role.value"
 _ROLE_FIELD: Final = "role=" + _ROLE_TEXT
 _ACTUAL_ROLE_FIELD: Final = "actual_role=" + _ROLE_TEXT
 _TENANT_ROLE_FIELD: Final = "tenant_role=" + _ROLE_TEXT
-
-#: The reads of the REST routes: module, function, expressions.
-_REST_ROUTE_READS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
-    "api/v1/approvals.py": {
-        "rerun_approval_request": ("reader_change_refusal(operator.tenant_role, is_change=True)",),
-    },
-    "api/v1/connectors_ingest.py": {"get_ingest_job_endpoint": (_IS_ADMIN,)},
-    "api/v1/health.py": {
-        "_operator_identity._entry_role": (
-            "role_at_least(operator.tenant_role, role)",
-            "operator.tenant_role",
-        ),
-        "_operator_identity": ("operator.tenant_role",),
-        "_federation_status_for": ("role_at_least(operator.tenant_role, _FEDERATION_CHECK_ROLE)",),
-    },
-    "api/v1/instance_settings.py": {"_require_settings_admin": (_ADMIN, _TENANT_ROLE_FIELD)},
-    "api/v1/kb.py": {
-        "_require_importer": (_ACTUAL_ROLE_FIELD,),
-        "_require_exporter": (_ACTUAL_ROLE_FIELD,),
-    },
-    "api/v1/policy.py": {
-        "_is_policy_admin": (_ADMIN,),
-        "_asker": ("operator.tenant_role == TenantRole.READ_ONLY",),
-    },
-    "api/v1/principal_blocks.py": {"_require_unblock_caller": (_IS_ADMIN,)},
-    "api/v1/runbook_runs.py": {"abort_run": (_ADMIN,), "list_runs": (_ADMIN,)},
-    "api/v1/runbook_templates.py": {"show_template": (_ADMIN,)},
-    "api/v1/service_grants.py": {"create_grant": ("creator_role=operator.tenant_role",)},
-    "api/v1/tenants.py": {"_require_admin_or_platform_admin": (_ADMIN,)},
-}
 
 #: The reads of the web console pages: module, function, expressions.
 _CONSOLE_PAGE_READS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
@@ -238,19 +211,20 @@ ALLOWED: Final[tuple[Stays, ...]] = (
         ("role_at_least(operator.tenant_role, definition.required_role)",),
         _AGENT_RUN,
     ),
-    # A stored role.
+    # The login that a runner builds for a check.
     Stays(
         "api/v1/checks.py",
         "_principal_from_operator",
         ("tenant_role=operator.tenant_role",),
-        "The role of the runner principal of a check. " + _STORED_ROLE,
+        _RUNNER_LOGIN,
     ),
     Stays(
         "runner/executor.py",
         "_build_operator",
         ("tenant_role=principal.tenant_role",),
-        "The role of the runner principal of a check. " + _STORED_ROLE,
+        _RUNNER_LOGIN,
     ),
+    # A stored role.
     Stays(
         "web_push/recipients.py",
         "login_facts_for",
@@ -356,6 +330,14 @@ ALLOWED: Final[tuple[Stays, ...]] = (
     Stays("auth/rbac.py", "require_role._checker", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
     Stays("auth/rbac.py", "require_operator_for_call", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
     Stays("auth/rbac.py", "require_approvals_access", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
+    Stays(
+        "api/v1/instance_settings.py",
+        "_require_settings_admin",
+        (_TENANT_ROLE_FIELD,),
+        _LOG_LINE,
+    ),
+    Stays("api/v1/kb.py", "_require_importer", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
+    Stays("api/v1/kb.py", "_require_exporter", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
     Stays("memory/service.py", "MemoryService.remember", (_ROLE_TEXT,), _REFUSAL_TEXT),
     Stays("memory/service.py", "MemoryService.forget", (_ROLE_TEXT,), _REFUSAL_TEXT),
     Stays(_QUEUE, "_check_reviewer_role", (_ROLE_FIELD,), _REFUSAL_FIELD),
@@ -384,7 +366,6 @@ ALLOWED: Final[tuple[Stays, ...]] = (
         "It only shows the group: the role of the asker in the answer of "
         "`meho policy explain`. It decides nothing.",
     ),
-    *_area(_REST_ROUTE_READS, _REST_ROUTES),
     *_area(_CONSOLE_PAGE_READS, _CONSOLE_PAGES),
 )
 
@@ -579,9 +560,19 @@ def _helper_reads(source: str) -> list[int]:
     )
 
 
-#: The modules whose role checks read the helper since the fourth pull
-#: request of the Task, each with the number of its reads.
+#: The modules whose role checks moved to the helper, each with the number
+#: of its reads of the helper.
 MOVED_READS: Final[dict[str, int]] = {
+    "api/v1/approvals.py": 1,
+    "api/v1/connectors_ingest.py": 1,
+    "api/v1/health.py": 4,
+    "api/v1/instance_settings.py": 1,
+    "api/v1/policy.py": 2,
+    "api/v1/principal_blocks.py": 1,
+    "api/v1/runbook_runs.py": 2,
+    "api/v1/runbook_templates.py": 1,
+    "api/v1/service_grants.py": 1,
+    "api/v1/tenants.py": 1,
     "auth/permissions.py": 2,
     "connectors/targets/ops.py": 1,
     "connectors/targets/probe.py": 1,

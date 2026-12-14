@@ -1470,8 +1470,14 @@ model, or resume endpoint):
      scores of the search for operations, the read of a built-in
      connector in the connector review
      (`operations/ingest/service.py`), and `targets.probe` and
-     `targets.remove`. A guard test fails when new code reads the role
-     group for a decision
+     `targets.remove`, and the role checks inside the REST routes
+     (`api/v1/`): the ingest job of a built-in connector, the Vault
+     check and the `tenant_role` field of the status answer, `policy
+     explain` for one's own call, the unblock of a login, the list and
+     the end of the runbook runs, the read of a runbook template, the
+     role floor of a standing grant, and the Admin checks of the
+     settings, policy and tenant routes. A guard test fails when new
+     code reads the role group for a decision
      (`tests/cross/test_role_checks_read_the_helper.py`). So the role
      floor of `targets.register` refuses no platform admin who asks, also
      one in a tenant's Operator or Readers group. The usual approval
