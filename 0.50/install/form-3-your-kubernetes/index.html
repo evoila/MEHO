@@ -1,0 +1,4684 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Governance backplane for AI agents acting on infrastructure — policy-gated, audit-grade, MCP-native.">
+      
+      
+      
+        <link rel="canonical" href="https://evoila.github.io/meho/latest/install/form-3-your-kubernetes/">
+      
+      
+        <link rel="prev" href="../form-2-linux-server/">
+      
+      
+        <link rel="next" href="../form-3-vks/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Form 3: Your Kubernetes - MEHO</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#form-3-your-kubernetes" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="MEHO" class="md-header__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            MEHO
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Form 3: Your Kubernetes
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../.." class="md-tabs__link">
+          
+  
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../can-do/" class="md-tabs__link">
+          
+  
+  
+  What MEHO can do
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../try-on-laptop/" class="md-tabs__link">
+          
+  
+  
+  Install & operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../clients/" class="md-tabs__link">
+          
+  
+  
+  Connect clients
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/" class="md-tabs__link">
+          
+  
+  
+  Do real work
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../extend/connector-kit/" class="md-tabs__link">
+          
+  
+  
+  Extend MEHO
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../project/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Project
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="MEHO" class="md-nav__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    MEHO
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deployment-shapes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment shapes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    What MEHO can do
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/installation-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/connectors-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/hidden-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secret values stay hidden
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install & operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install & operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../try-on-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try MEHO on your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../which-form/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Which install form is right for you?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../form-1-vmware-appliance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../form-2-linux-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 2: Linux server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#step-1-check-what-you-need" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 1: Check what you need
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 1: Check what you need">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#which-ingress-controller-does-your-cluster-have" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which ingress controller does your cluster have?
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Which ingress controller does your cluster have?">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#traefik-that-you-installed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Traefik that you installed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#no-ingress-controller-yet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No ingress controller yet
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-2-decide-the-hostname-and-the-certificate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2: Decide the hostname and the certificate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-3-write-your-values-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3: Write your values file
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 3: Write your values file">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tell-the-chart-where-your-ingress-controller-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tell the chart where your ingress controller runs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#give-hosted-agents-a-model-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Give hosted agents a model (optional)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#let-meho-reach-the-systems-it-manages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let MEHO reach the systems it manages
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#let-meho-accept-targets-on-private-addresses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let MEHO accept targets on private addresses
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-a-certificate-comes-from-an-internal-authority" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If a certificate comes from an internal authority
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#set-the-first-admins-password" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Set the first admin's password
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-4-install-the-chart" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4: Install the chart
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-5-check-that-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 5: Check that it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-6-install-the-cli-and-log-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 6: Install the CLI and log in
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 6: Install the CLI and log in">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#finish-the-first-sign-in-in-the-web-console" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Finish the first sign-in in the web console
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#log-in-with-the-cli" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Log in with the CLI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-you-are-the-only-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If you are the only admin
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#notes-for-your-platform" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notes for your platform
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Notes for your platform">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#k3s" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        k3s
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vks-vsphere-kubernetes-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VKS (vSphere Kubernetes Service)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#remove-the-install-fully" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remove the install fully
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../form-3-vks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on VKS by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../form-3-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on OpenShift by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../setup-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The setup page and the settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-start-checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The first-start checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../laptop-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools for your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backup-restore-update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up, restore and update
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../move-login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Move the login setup to another install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../common-problems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common problems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ways-to-install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The install trail: full detail and your own parts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../credential-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credential backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../keycloak-realm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak realm setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../keycloak-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak break-glass: get admin access back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../company-login-authentik/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login with authentik
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../openbao-unseal-key/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenBao unseal key: who keeps what
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_23" id="__nav_3_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Company login
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/local-users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local users
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/ad-ldap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AD / LDAP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/entra-id/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entra ID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../login/customer-keycloak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own Keycloak
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tls-ingress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLS and ingress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connect clients
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-surface-and-scopes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP surface and scopes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The meho CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/organisation-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Organisation setup for the Claude admin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-remote-shim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Other MCP clients (mcp-remote shim)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Do real work
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/targets-and-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/first-vmware-call/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First VMware call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/first-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run your first operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/sensors-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/approvals-and-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/who-is-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who is calling: person, personal agent, service agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/tenant-bootstrap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add a tenant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/several-tenants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One person in several tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Topology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/broadcast/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Broadcast
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/phone-and-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEHO on your phone and laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/your-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tools: sign out one tool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/memory-and-knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/agent-sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/audit-forensics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit forensics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/policy-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/flight-recorder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flight recorder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/runbooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/hosted-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosted agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/event-ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Event ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/satellite-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Satellite gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/windows-and-guest-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows estate and in-guest execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/add-ons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add-ons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend MEHO
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend MEHO
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/connector-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/words/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Words we use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/mcp-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/maturity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maturity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#step-1-check-what-you-need" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 1: Check what you need
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 1: Check what you need">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#which-ingress-controller-does-your-cluster-have" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which ingress controller does your cluster have?
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Which ingress controller does your cluster have?">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#traefik-that-you-installed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Traefik that you installed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#no-ingress-controller-yet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No ingress controller yet
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-2-decide-the-hostname-and-the-certificate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2: Decide the hostname and the certificate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-3-write-your-values-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3: Write your values file
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 3: Write your values file">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tell-the-chart-where-your-ingress-controller-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tell the chart where your ingress controller runs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#give-hosted-agents-a-model-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Give hosted agents a model (optional)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#let-meho-reach-the-systems-it-manages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let MEHO reach the systems it manages
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#let-meho-accept-targets-on-private-addresses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let MEHO accept targets on private addresses
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-a-certificate-comes-from-an-internal-authority" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If a certificate comes from an internal authority
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#set-the-first-admins-password" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Set the first admin's password
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-4-install-the-chart" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4: Install the chart
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-5-check-that-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 5: Check that it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-6-install-the-cli-and-log-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 6: Install the CLI and log in
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 6: Install the CLI and log in">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#finish-the-first-sign-in-in-the-web-console" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Finish the first sign-in in the web console
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#log-in-with-the-cli" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Log in with the CLI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-you-are-the-only-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If you are the only admin
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#notes-for-your-platform" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notes for your platform
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Notes for your platform">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#k3s" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        k3s
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vks-vsphere-kubernetes-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VKS (vSphere Kubernetes Service)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#remove-the-install-fully" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remove the install fully
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/evoila/meho/edit/main/docs-site/install/form-3-your-kubernetes.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="form-3-your-kubernetes">Form 3: your Kubernetes<a class="headerlink" href="#form-3-your-kubernetes" title="Permanent link">&para;</a></h1>
+<p>This page is for MEHO 0.50.0 and newer. Release 0.50.0 is the first one
+with the ConfigMap <code>meho-core-ca</code> (Step 5) and the option <code>--ca-file</code> of
+<code>meho login</code> (Step 6). With v0.49.0 or older, these two steps fail.</p>
+<p>This chapter takes you from a Kubernetes cluster to a running MEHO and
+a successful <code>meho login</code>. Follow it from top to bottom. The Helm chart
+brings its own PostgreSQL (the database, with pgvector), Keycloak (the
+login server) and OpenBao (the password safe, an open-source fork of
+Vault). You bring none of them. The chart connects them and makes every
+password and key.</p>
+<p>Not sure this is your form? See
+<a href="../which-form/">Which install form is right for you?</a>.</p>
+<p>To connect your own PostgreSQL, Keycloak or Vault instead, use
+<a href="../#part-b-bring-your-own-parts-expert-path">Bring your own parts</a>.
+This chapter does not need it.</p>
+<p>Only want to try MEHO first? <a href="../try-on-laptop/">Try MEHO on your laptop</a>
+needs no cluster and no DNS name.</p>
+<h2 id="step-1-check-what-you-need">Step 1: Check what you need<a class="headerlink" href="#step-1-check-what-you-need" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>You bring</th>
+<th>Requirements</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Kubernetes cluster</strong></td>
+<td>Kubernetes 1.28 or newer, with an ingress controller (the examples use ingress-nginx; k3s and RKE2 bring Traefik: then change the ingress class, the controller namespace and two network rules, see <a href="#k3s">k3s</a>) and a default storage class. The built-in parts keep their data on disks the cluster makes.</td>
+</tr>
+<tr>
+<td><strong>Helm</strong></td>
+<td><a href="https://helm.sh/">Helm</a> 3.8 or newer on your workstation, so it can install from an OCI registry. Helm 4 is recommended.</td>
+</tr>
+<tr>
+<td><strong>Tools on your workstation</strong></td>
+<td><code>kubectl</code> for your cluster, <code>curl</code> and <code>jq</code>. Steps 5 and 6 use them.</td>
+</tr>
+<tr>
+<td><strong>A DNS name</strong></td>
+<td>A hostname for MEHO, for example <code>meho.example.com</code>, that points to your ingress controller. It must resolve through real DNS, for every person who uses MEHO and inside the cluster. A name that is only in the <code>/etc/hosts</code> file of your workstation is not enough: the logins of other people and MEHO's own checks of its address then fail.</td>
+</tr>
+<tr>
+<td><strong>Cluster capacity</strong></td>
+<td>With the default values, all parts together (MEHO, PostgreSQL, Keycloak, OpenBao and Valkey) ask for 0.77 CPU and 2.2 GiB of memory (requests). They may use up to 4.2 CPU and 5.1 GiB of memory (limits). They need 20 GiB of disk: 10 GiB for PostgreSQL and 10 GiB for OpenBao. Short setup jobs and the migration step run at install and upgrade. Each asks for 0.05 CPU and 256 MiB, so leave a little room. Bigger estates need more. See <code>values.yaml</code> to change each part.</td>
+</tr>
+<tr>
+<td><strong>A browser</strong></td>
+<td>The web console is built with Tailwind CSS 4, which is made for Chrome 111, Safari 16.4 and Firefox 128 or newer. Use a browser at least that new.</td>
+</tr>
+<tr>
+<td><strong>A second platform admin</strong></td>
+<td>Plan for a second platform admin. An admin makes most changes of rights alone in the web console. A few changes in MEHO's own login realm need a platform admin other than you, and MEHO refuses some changes there completely. The approvals guide lists them. See <a href="../../guides/approvals-and-break-glass/#changes-of-rights-need-another-admin">who approves a change of rights</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>Everything else ships inside the Helm release: the activity-feed store
+(Valkey), the database migrations and the operations catalog.</p>
+<h3 id="which-ingress-controller-does-your-cluster-have">Which ingress controller does your cluster have?<a class="headerlink" href="#which-ingress-controller-does-your-cluster-have" title="Permanent link">&para;</a></h3>
+<p>The chart is set up for <a href="https://kubernetes.github.io/ingress-nginx/">ingress-nginx</a>
+in the namespace <code>ingress-nginx</code>. With another controller, the network
+rules of the chart block the way in to MEHO and to its login page, until
+you set the values for your controller. Find out what your cluster has:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># The ingress classes and the controller of each.</span>
+kubectl<span class="w"> </span>get<span class="w"> </span>ingressclass
+<span class="c1"># The namespace where the controller pods run.</span>
+kubectl<span class="w"> </span>get<span class="w"> </span>pods<span class="w"> </span>-A<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-i<span class="w"> </span>-E<span class="w"> </span><span class="s1">'ingress|traefik|router'</span>
+</code></pre></div>
+<p>Then use the row of your controller:</p>
+<table>
+<thead>
+<tr>
+<th>Your controller</th>
+<th>What to set</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ingress-nginx in the namespace <code>ingress-nginx</code></td>
+<td>The values file of Step 3 fits as it is. It sets the class <code>nginx</code>, and the labels and the port of the controller pods of the ingress-nginx Helm chart (<code>app.kubernetes.io/name: ingress-nginx</code>, <code>app.kubernetes.io/component: controller</code>, port <code>443</code>). MEHO needs them to check its own certificate.</td>
+</tr>
+<tr>
+<td>Traefik on k3s</td>
+<td>Use the example file of <a href="#k3s">k3s</a>.</td>
+</tr>
+<tr>
+<td>Traefik that you installed yourself, for example from its Helm chart</td>
+<td>Use the values of <a href="#traefik-that-you-installed">Traefik that you installed</a> below.</td>
+</tr>
+<tr>
+<td>Traefik on VKS</td>
+<td>Use the example file of <a href="#vks-vsphere-kubernetes-service">VKS</a>.</td>
+</tr>
+<tr>
+<td>The router of OpenShift</td>
+<td>Use <a href="../form-3-openshift/">Install MEHO on OpenShift by hand</a>.</td>
+</tr>
+<tr>
+<td>Any other controller, or ingress-nginx in another namespace</td>
+<td>Set <code>ingress.className</code> to the class name from <code>kubectl get ingressclass</code>, and <code>networkPolicy.ingressControllerNamespace</code> to the namespace of the controller pods. In the <code>networkPolicy</code> block of Step 3, put the labels and the HTTPS port of your controller pods in place of those of ingress-nginx (for ingress-nginx in another namespace, they stay). If the controller is Traefik under another class name than <code>traefik</code>, or Traefik is the default class of the cluster and <code>ingress.className</code> is empty, also set the annotation <code>traefik.ingress.kubernetes.io/router.entrypoints: websecure</code> as in <a href="#traefik-that-you-installed">Traefik that you installed</a>. See <a href="#tell-the-chart-where-your-ingress-controller-runs">Tell the chart where your ingress controller runs</a>.</td>
+</tr>
+</tbody>
+</table>
+<h4 id="traefik-that-you-installed">Traefik that you installed<a class="headerlink" href="#traefik-that-you-installed" title="Permanent link">&para;</a></h4>
+<p>In your <code>values.yaml</code> of Step 3, these two blocks take the place of its
+<code>ingress:</code> block and of its <code>networkPolicy:</code> block. A file has each key
+only once: do not add a second <code>ingress:</code> or <code>networkPolicy:</code> line.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">ingress</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">className</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">traefik</span>
+<span class="w">  </span><span class="nt">annotations</span><span class="p">:</span>
+<span class="w">    </span><span class="c1"># HTTPS only. Without it, Traefik also serves MEHO and its login page</span>
+<span class="w">    </span><span class="c1"># on plain HTTP, with no redirect.</span>
+<span class="w">    </span><span class="nt">traefik.ingress.kubernetes.io/router.entrypoints</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">websecure</span>
+<span class="w">  </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">meho.example.com</span>
+<span class="w">  </span><span class="nt">tls</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">    </span><span class="nt">secretName</span><span class="p">:</span><span class="w"> </span><span class="s">""</span>
+
+<span class="nt">networkPolicy</span><span class="p">:</span>
+<span class="w">  </span><span class="c1"># The namespace where the Traefik pods run.</span>
+<span class="w">  </span><span class="nt">ingressControllerNamespace</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">traefik</span>
+<span class="w">  </span><span class="nt">ingressControllerEgress</span><span class="p">:</span>
+<span class="w">    </span><span class="c1"># The label of the Traefik pods, and the pod port of the HTTPS entry</span>
+<span class="w">    </span><span class="c1"># point. Both are the defaults of the Traefik Helm chart.</span>
+<span class="w">    </span><span class="nt">podLabels</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">app.kubernetes.io/name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">traefik</span>
+<span class="w">    </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8443</span>
+</code></pre></div>
+<p>Keep the other lines of Step 3. Put your own host name and TLS Secret
+in the <code>ingress:</code> block, as in Step 3. If your Traefik runs in another
+namespace, put that namespace in place of <code>traefik</code>. The rules of
+<a href="#let-meho-reach-the-systems-it-manages">Let MEHO reach the systems it manages</a>
+go under this <code>networkPolicy:</code> key too.</p>
+<h4 id="no-ingress-controller-yet">No ingress controller yet<a class="headerlink" href="#no-ingress-controller-yet" title="Permanent link">&para;</a></h4>
+<p>MEHO needs an ingress controller. If the cluster has none, this command
+installs ingress-nginx from its Helm chart, in the namespace
+<code>ingress-nginx</code>. The values file of Step 3 fits it as it is:</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>upgrade<span class="w"> </span>--install<span class="w"> </span>ingress-nginx<span class="w"> </span>ingress-nginx<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--repo<span class="w"> </span>https://kubernetes.github.io/ingress-nginx<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--version<span class="w"> </span><span class="m">4</span>.15.1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span>ingress-nginx<span class="w"> </span>--create-namespace<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--wait<span class="w"> </span>--timeout<span class="w"> </span>5m
+</code></pre></div>
+<p>The controller gets a Service of type LoadBalancer. Point your DNS name
+to its address (<code>kubectl -n ingress-nginx get svc ingress-nginx-controller</code>,
+under <code>EXTERNAL-IP</code>). A cluster with no load balancer (for example kind)
+gives it no address. There, also pass
+<code>--set controller.hostPort.enabled=true --set controller.service.type=ClusterIP</code>,
+so the controller listens on the ports 80 and 443 of the node, as in
+<a href="../try-on-laptop/">Try MEHO on your laptop</a>. On kind, this works only if
+the cluster was made with the ports 80 and 443 passed to the node, as in
+<a href="../try-on-laptop/#step-1-make-the-cluster">Step 1 of that page</a>.</p>
+<p>On VKS (vSphere Kubernetes Service), read the
+<a href="#vks-vsphere-kubernetes-service">VKS notes</a> first.</p>
+<h2 id="step-2-decide-the-hostname-and-the-certificate">Step 2: Decide the hostname and the certificate<a class="headerlink" href="#step-2-decide-the-hostname-and-the-certificate" title="Permanent link">&para;</a></h2>
+<p>MEHO serves one hostname, set as <code>ingress.host</code>. The chart derives the
+MCP audience from it. The MCP audience is the name every agent token
+must be made for.</p>
+<p>You can leave the certificate empty. Then the install makes a
+self-signed certificate. Or name your own TLS Secret. If your company
+uses an internal certificate authority, read
+<a href="../tls-ingress/">TLS and ingress</a>.</p>
+<h2 id="step-3-write-your-values-file">Step 3: Write your values file<a class="headerlink" href="#step-3-write-your-values-file" title="Permanent link">&para;</a></h2>
+<p>Create <code>values.yaml</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">image</span><span class="p">:</span>
+<span class="w">  </span><span class="c1"># Pin an immutable tag: v&lt;x.y.z&gt; for a release (see</span>
+<span class="w">  </span><span class="c1"># https://github.com/evoila/meho/releases).</span>
+<span class="w">  </span><span class="nt">tag</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;REPLACE:</span><span class="nv"> </span><span class="s">a</span><span class="nv"> </span><span class="s">release</span><span class="nv"> </span><span class="s">tag&gt;"</span>
+
+<span class="nt">ingress</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="c1"># The class of your ingress controller. k3s and RKE2 use traefik: see</span>
+<span class="w">  </span><span class="c1"># the notes for your platform.</span>
+<span class="w">  </span><span class="nt">className</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nginx</span>
+<span class="w">  </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">meho.example.com</span>
+<span class="w">  </span><span class="nt">tls</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">    </span><span class="c1"># Empty: the install makes a self-signed certificate in the Secret</span>
+<span class="w">    </span><span class="c1"># meho-core-tls. Or name your own TLS Secret here.</span>
+<span class="w">    </span><span class="nt">secretName</span><span class="p">:</span><span class="w"> </span><span class="s">""</span>
+
+<span class="nt">coreKeycloak</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">hostname</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">meho.example.com</span><span class="w">      </span><span class="c1"># the same value as ingress.host</span>
+<span class="w">  </span><span class="c1"># A UUID you pick once for your first tenant, and keep.</span>
+<span class="w">  </span><span class="c1"># For example, make one with: uuidgen | tr 'A-Z' 'a-z'</span>
+<span class="w">  </span><span class="nt">firstTenantId</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;REPLACE:</span><span class="nv"> </span><span class="s">a</span><span class="nv"> </span><span class="s">new</span><span class="nv"> </span><span class="s">UUID&gt;"</span>
+
+<span class="c1"># The web console at https://meho.example.com/ui/. It is off by default.</span>
+<span class="c1"># The install makes the Secret that holds its login secret.</span>
+<span class="nt">uiConsole</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="nt">config</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">uiKeycloakClientId</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">meho-web</span>
+
+<span class="c1"># For ingress-nginx from its Helm chart: MEHO reaches its own address</span>
+<span class="c1"># through the controller pods. With another controller, use the values</span>
+<span class="c1"># of its row in Step 1.</span>
+<span class="nt">networkPolicy</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">ingressControllerEgress</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">podLabels</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">app.kubernetes.io/name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ingress-nginx</span>
+<span class="w">      </span><span class="nt">app.kubernetes.io/component</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">controller</span>
+<span class="w">    </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">443</span>
+</code></pre></div>
+<p>That is all. Leave <code>postgres.credentialsSecret</code>, <code>vault.address</code>,
+<code>config.vaultAddr</code>, <code>config.keycloakIssuerUrl</code> and <code>keycloak.issuer</code>
+empty. The chart sets them, and Helm stops with an error that names the
+key if you set one. You never type a database password.</p>
+<h3 id="tell-the-chart-where-your-ingress-controller-runs">Tell the chart where your ingress controller runs<a class="headerlink" href="#tell-the-chart-where-your-ingress-controller-runs" title="Permanent link">&para;</a></h3>
+<p>The network rules let only one namespace reach MEHO. The default is
+<code>ingress-nginx</code>. If your controller runs in another namespace, set
+<code>networkPolicy.ingressControllerNamespace</code> to it. Without it, the
+controller is blocked.</p>
+<p>MEHO also needs to reach its own address, <code>ingress.host</code>. The first-start
+checks <code>dns</code> and <code>certificate</code> use it. Name the pods of your ingress
+controller in <code>networkPolicy.ingressControllerEgress.podLabels</code>, and the
+port of their HTTPS entry point in <code>networkPolicy.ingressControllerEgress.port</code>
+(the default is 8443). With no labels, MEHO has no rule for its own
+address. <a href="#traefik-that-you-installed">Traefik that you installed</a> shows both keys for Traefik.</p>
+<h3 id="give-hosted-agents-a-model-optional">Give hosted agents a model (optional)<a class="headerlink" href="#give-hosted-agents-a-model-optional" title="Permanent link">&para;</a></h3>
+<p>Hosted agents and the sensor investigator need a model and its key. Set
+<code>agent.modelBackend</code>: <code>anthropic</code> (the default), <code>openai</code> for an
+OpenAI-compatible server such as vLLM, <code>bedrock</code>, or <code>vcf-paif</code>. Then
+give the key:</p>
+<ul>
+<li><strong>Anthropic:</strong> set <code>agent.enabled: true</code> and <code>agent.secretName</code> to a
+  Secret that holds the key (under <code>api_key</code>, or the name in
+  <code>agent.secretKey</code>).</li>
+<li><strong>OpenAI-compatible server:</strong> set <code>agent.openai.enabled: true</code>,
+  <code>agent.openai.baseUrl</code>, <code>agent.openai.defaultModel</code> and
+  <code>agent.openai.secretName</code>.</li>
+</ul>
+<p>Without a model and key, every agent run fails at the start. Every tier
+of every agent uses the one backend you set here.</p>
+<h3 id="let-meho-reach-the-systems-it-manages">Let MEHO reach the systems it manages<a class="headerlink" href="#let-meho-reach-the-systems-it-manages" title="Permanent link">&para;</a></h3>
+<p>The network rules of the chart are on by default. They let MEHO reach
+its own parts and DNS, and nothing else. vCenter, NSX, ESXi, SSH hosts,
+WinRM hosts and the AI service are blocked. MEHO still reports ready,
+because its readiness check only tests its own parts. So list the
+networks MEHO must reach in <code>networkPolicy.extraEgress</code>. Each item is a
+normal Kubernetes egress rule. Open only the networks and ports MEHO
+needs.</p>
+<p>Put <code>extraEgress</code> under the <code>networkPolicy:</code> key that your file has
+from Step 3, next to <code>ingressControllerEgress</code>. Do not add a second
+<code>networkPolicy:</code> line: Helm then keeps only the last one, and the rule
+for your ingress controller is lost. With the values of Step 3, the
+block is:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">networkPolicy</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">ingressControllerEgress</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">podLabels</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">app.kubernetes.io/name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ingress-nginx</span>
+<span class="w">      </span><span class="nt">app.kubernetes.io/component</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">controller</span>
+<span class="w">    </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">443</span>
+<span class="w">  </span><span class="nt">extraEgress</span><span class="p">:</span>
+<span class="w">    </span><span class="c1"># The systems MEHO manages. Replace the range with yours, and list</span>
+<span class="w">    </span><span class="c1"># only the ports your connectors use.</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">to</span><span class="p">:</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">ipBlock</span><span class="p">:</span>
+<span class="w">            </span><span class="nt">cidr</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">192.0.2.0/24</span>
+<span class="w">      </span><span class="nt">ports</span><span class="p">:</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">443</span><span class="w">     </span><span class="c1"># vCenter, NSX</span>
+<span class="w">          </span><span class="nt">protocol</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">TCP</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">22</span><span class="w">      </span><span class="c1"># SSH</span>
+<span class="w">          </span><span class="nt">protocol</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">TCP</span>
+</code></pre></div>
+<p>Every rule needs a <code>to</code> list. The chart refuses a rule without one.</p>
+<p>With approval notifications on (<code>webPush.enabled: true</code>), MEHO also needs
+HTTPS to the push services of Apple, Google, Microsoft and Mozilla. The
+host names are in
+<a href="../#push-services-for-approval-notifications">Push services for approval notifications</a>.</p>
+<p><strong>A target behind your ingress.</strong> Kubernetes does not say whether a
+network rule is checked before or after the cluster redirects a
+connection. On Calico and Canal with kube-proxy (RKE2's default), it is
+checked after. So when a target name points to your ingress load
+balancer, the connection goes to an ingress Pod on that Pod's own port,
+and a rule for the port you expect never matches. Write the rule for
+the real Pod and its port, not for the load balancer address. For
+ingress-nginx the port is usually 443. Check the <code>targetPort</code> of your
+ingress Service.</p>
+<h3 id="let-meho-accept-targets-on-private-addresses">Let MEHO accept targets on private addresses<a class="headerlink" href="#let-meho-accept-targets-on-private-addresses" title="Permanent link">&para;</a></h3>
+<p>MEHO refuses a target on a private address (for example <code>192.168.x.x</code>
+or <code>10.x.x.x</code>) by default. Most systems MEHO manages are on such
+addresses. To allow them, list their networks in
+<code>config.targetSsrfAllowlist</code>, separated by commas:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">config</span><span class="p">:</span>
+<span class="w">  </span><span class="c1"># List only the networks of the systems MEHO manages. Never 0.0.0.0/0.</span>
+<span class="w">  </span><span class="c1"># Never the pod and service networks of your cluster.</span>
+<span class="w">  </span><span class="nt">targetSsrfAllowlist</span><span class="p">:</span><span class="w"> </span><span class="s">"192.0.2.0/24"</span>
+<span class="w">  </span><span class="c1"># The pod and service networks of your cluster (here the k3s defaults).</span>
+<span class="w">  </span><span class="nt">targetSsrfProtectedRanges</span><span class="p">:</span><span class="w"> </span><span class="s">"10.42.0.0/16,10.43.0.0/16"</span>
+</code></pre></div>
+<p>The list can also hold host names. MEHO looks up a listed name and
+refuses it when it points into <code>config.targetSsrfProtectedRanges</code>, or to
+a loopback or link-local address. Inside the MEHO pod a short name is
+looked up in the cluster's own DNS first, so set the pod and service
+networks of your cluster there. Then a listed name cannot lead MEHO to
+its own database or password safe.</p>
+<p>This is a second rule, next to <code>networkPolicy.extraEgress</code> above. The
+network rule decides what the pod may reach. This list decides which
+addresses MEHO accepts as a target. A target needs both. The default
+stays on until you set it. For the details, see
+<a href="../../guides/targets-and-secrets/">Targets and secrets</a>.</p>
+<h3 id="if-a-certificate-comes-from-an-internal-authority">If a certificate comes from an internal authority<a class="headerlink" href="#if-a-certificate-comes-from-an-internal-authority" title="Permanent link">&para;</a></h3>
+<p>Skip this when every certificate you use is public. If a target or your
+company login uses an internal certificate authority, MEHO must trust
+it. Make a bundle that holds the public roots and your authority, put it
+in a ConfigMap, and name it in the values. The bundle must hold both.
+With only your authority, MEHO stops trusting every public site.</p>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>create<span class="w"> </span>namespace<span class="w"> </span>meho
+<span class="c1"># /etc/ssl/certs/ca-certificates.crt is the public roots on Debian and</span>
+<span class="c1"># Ubuntu. On another system use any file of public roots.</span>
+cat<span class="w"> </span>/etc/ssl/certs/ca-certificates.crt<span class="w"> </span>my-internal-ca.pem<span class="w"> </span>&gt;<span class="w"> </span>ca.crt
+kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>create<span class="w"> </span>configmap<span class="w"> </span>internal-ca-bundle<span class="w"> </span>--from-file<span class="o">=</span>ca.crt<span class="o">=</span>ca.crt
+</code></pre></div>
+<p>Then add the <code>extraVolumes</code>, <code>extraVolumeMounts</code> and <code>extraEnv</code> block
+from
+<a href="../tls-ingress/#the-backplanes-own-trust-internal-ca-bundle">TLS and ingress</a>
+to <code>values.yaml</code>.</p>
+<h3 id="set-the-first-admins-password">Set the first admin's password<a class="headerlink" href="#set-the-first-admins-password" title="Permanent link">&para;</a></h3>
+<p>The install makes one Admin login, <code>admin</code>. Choose its temporary
+password now, so you never have to read it back from the cluster. Use at
+least 16 characters, with no space at the start or the end. The prompt
+does not show what you type:</p>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>get<span class="w"> </span>namespace<span class="w"> </span>meho<span class="w"> </span>&gt;/dev/null<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="o">||</span><span class="w"> </span>kubectl<span class="w"> </span>create<span class="w"> </span>namespace<span class="w"> </span>meho
+<span class="nb">printf</span><span class="w"> </span><span class="s1">'Temporary password of admin (16 or more characters): '</span><span class="p">;</span><span class="w"> </span><span class="nv">IFS</span><span class="o">=</span><span class="w"> </span><span class="nb">read</span><span class="w"> </span>-rs<span class="w"> </span>ADMIN_PASSWORD<span class="p">;</span><span class="w"> </span><span class="nb">echo</span>
+<span class="nb">printf</span><span class="w"> </span><span class="s1">'%s'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ADMIN_PASSWORD</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>create<span class="w"> </span>secret<span class="w"> </span>generic<span class="w"> </span>meho-core-first-login<span class="w"> </span><span class="se">\</span>
+<span class="w">      </span>--from-literal<span class="o">=</span><span class="nv">admin_username</span><span class="o">=</span>admin<span class="w"> </span>--from-file<span class="o">=</span><span class="nv">admin_password</span><span class="o">=</span>/dev/stdin
+<span class="nb">unset</span><span class="w"> </span>ADMIN_PASSWORD
+kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>label<span class="w"> </span>secret<span class="w"> </span>meho-core-first-login<span class="w"> </span>meho.evoila.com/managed-by<span class="o">=</span>core-bootstrap
+</code></pre></div>
+<p>The install keeps this Secret. At the first sign-in, the login system
+asks for a new password and an authenticator code, so this password
+works only once. If the password is too short or has a space at an end,
+the install stops and says so. Then delete the Secret, run this block
+again, and run the install again.</p>
+<p>If you skip this step, the install makes a random password and keeps it
+in the same Secret. Step 6 says how to copy it.</p>
+<h2 id="step-4-install-the-chart">Step 4: Install the chart<a class="headerlink" href="#step-4-install-the-chart" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>upgrade<span class="w"> </span>--install<span class="w"> </span>meho<span class="w"> </span>oci://ghcr.io/evoila/meho-chart<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--version<span class="w"> </span>&lt;chart-version&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span>meho<span class="w"> </span>--create-namespace<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-f<span class="w"> </span>values.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--wait<span class="w"> </span>--wait-for-jobs<span class="w"> </span>--timeout<span class="w"> </span>20m
+</code></pre></div>
+<p>The first start takes up to 15 minutes (see below). Helm waits only 5
+minutes by default, so the command gives it 20. Keep <code>--wait</code>: without it,
+Helm says <code>deployed</code> while a pod still fails.</p>
+<p>Put the chart version in place of <code>&lt;chart-version&gt;</code>, for example <code>1.2.3</code>
+(the release tag without the <code>v</code>). Find the newest with
+<code>helm show chart oci://ghcr.io/evoila/meho-chart</code>. To deploy by digest
+and verify the signature, see
+<a href="../#step-3-install-the-chart">Step 3 of the install trail</a>.</p>
+<p>What happens, in order:</p>
+<ol>
+<li>A setup Job makes every password and key once and keeps them in
+   Secrets named <code>meho-core-*</code>. Every upgrade keeps them.</li>
+<li>PostgreSQL, Keycloak and OpenBao start. Keycloak loads the realm
+   <code>meho</code>. A second Job sets up OpenBao, and a third one makes the two
+   first users in Keycloak.</li>
+<li>MEHO runs its database migrations, then starts.</li>
+</ol>
+<p>The <strong>first start takes up to 15 minutes</strong>. On an empty database, MEHO
+first registers the full operations catalog and builds the search data,
+before it starts listening. A Pod that is <code>Running</code> but not <code>Ready</code> for
+some minutes is normal. Later starts take about 20 seconds.</p>
+<p>The install notes (<code>helm status meho -n meho</code>) print the Secret with
+OpenBao's unseal key, <code>meho-core-vault-unseal</code>. Copy the key to your own
+key store now. See <a href="../openbao-unseal-key/">OpenBao unseal key</a>.</p>
+<h2 id="step-5-check-that-it-works">Step 5: Check that it works<a class="headerlink" href="#step-5-check-that-it-works" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>rollout<span class="w"> </span>status<span class="w"> </span>deploy/meho<span class="w"> </span>--timeout<span class="o">=</span>960s
+
+<span class="c1"># The image has no curl, so use a port-forward.</span>
+kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>port-forward<span class="w"> </span>deploy/meho<span class="w"> </span><span class="m">8000</span>:8000<span class="w"> </span>&gt;/dev/null<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">&amp;</span>
+<span class="nv">PF</span><span class="o">=</span><span class="nv">$!</span>
+<span class="k">for</span><span class="w"> </span>_<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="k">$(</span>seq<span class="w"> </span><span class="m">30</span><span class="k">)</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>curl<span class="w"> </span>-s<span class="w"> </span>-o<span class="w"> </span>/dev/null<span class="w"> </span>http://localhost:8000/healthz<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="k">break</span>
+<span class="w">  </span>sleep<span class="w"> </span><span class="m">1</span>
+<span class="k">done</span>
+
+curl<span class="w"> </span>-fsS<span class="w"> </span>http://localhost:8000/healthz
+<span class="c1"># /ready answers 503 until every check is green, so read the body.</span>
+curl<span class="w"> </span>-sS<span class="w"> </span>http://localhost:8000/ready<span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>.
+<span class="nb">kill</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PF</span><span class="s2">"</span>
+
+<span class="c1"># From outside the cluster, through the ingress. With the self-signed</span>
+<span class="c1"># certificate, curl needs its authority, the ca.crt key of the ConfigMap</span>
+<span class="c1"># meho-core-ca. With your own TLS Secret, leave out --cacert.</span>
+kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>get<span class="w"> </span>configmap<span class="w"> </span>meho-core-ca<span class="w"> </span>-o<span class="w"> </span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">'{.data.ca\.crt}'</span><span class="w"> </span>&gt;<span class="w"> </span>meho-ca.crt
+curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>meho-ca.crt<span class="w"> </span>https://meho.example.com/healthz
+curl<span class="w"> </span>-fsS<span class="w"> </span>--cacert<span class="w"> </span>meho-ca.crt<span class="w"> </span>https://meho.example.com/api/v1/auth-config
+</code></pre></div>
+<p>If the DNS name does not resolve yet, <code>curl</code> stops with "Could not
+resolve host". To test before DNS is ready, tell <code>curl</code> the address of
+your ingress controller with <code>--resolve</code>, for example
+<code>curl -fsS --cacert meho-ca.crt --resolve meho.example.com:443:192.0.2.10 https://meho.example.com/healthz</code>.
+For the login and for the work with MEHO, the name must resolve through
+real DNS (see Step 1).</p>
+<p>Keep <code>meho-ca.crt</code>. In Step 6 you give it to the CLI (<code>meho login
+--ca-file meho-ca.crt</code>), and to your browser for the web console.</p>
+<p>If <code>/healthz</code> is green but <code>/ready</code> answers 503, MEHO may not trust a
+certificate. See
+<a href="../tls-ingress/#the-backplanes-own-trust-internal-ca-bundle">TLS and ingress</a>.</p>
+<h2 id="step-6-install-the-cli-and-log-in">Step 6: Install the CLI and log in<a class="headerlink" href="#step-6-install-the-cli-and-log-in" title="Permanent link">&para;</a></h2>
+<p>Download the <code>meho</code> CLI for your platform from the
+<a href="https://github.com/evoila/meho/releases">releases page</a>:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">TAG</span><span class="o">=</span>&lt;the<span class="w"> </span>release<span class="w"> </span>tag<span class="w"> </span>of<span class="w"> </span>your<span class="w"> </span>backplane,<span class="w"> </span><span class="k">for</span><span class="w"> </span>example<span class="w"> </span>vX.Y.Z&gt;
+<span class="nv">TARBALL</span><span class="o">=</span>meho_<span class="si">${</span><span class="nv">TAG</span><span class="p">#v</span><span class="si">}</span>_linux_amd64.tar.gz<span class="w">   </span><span class="c1"># or darwin_arm64, etc.</span>
+curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/evoila/meho/releases/download/<span class="si">${</span><span class="nv">TAG</span><span class="si">}</span>/<span class="si">${</span><span class="nv">TARBALL</span><span class="si">}</span>
+curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/evoila/meho/releases/download/<span class="si">${</span><span class="nv">TAG</span><span class="si">}</span>/SHA256SUMS
+sha256sum<span class="w"> </span>-c<span class="w"> </span>SHA256SUMS<span class="w"> </span>--ignore-missing
+tar<span class="w"> </span>xzf<span class="w"> </span><span class="si">${</span><span class="nv">TARBALL</span><span class="si">}</span>
+sudo<span class="w"> </span>install<span class="w"> </span>-m<span class="w"> </span><span class="m">0755</span><span class="w"> </span>meho<span class="w"> </span>/usr/local/bin/meho
+</code></pre></div>
+<h3 id="finish-the-first-sign-in-in-the-web-console">Finish the first sign-in in the web console<a class="headerlink" href="#finish-the-first-sign-in-in-the-web-console" title="Permanent link">&para;</a></h3>
+<p>Do this before you run <code>meho login</code>. At the first sign-in, the login
+system (Keycloak) asks the first admin for four more steps. They can
+take longer than the code of <code>meho login</code> is valid (10 minutes). The
+web console uses no such code, so do them there.</p>
+<p>Have this ready:</p>
+<ul>
+<li><strong>A one-time code app</strong> on your phone, for example FreeOTP, Google
+  Authenticator or Microsoft Authenticator.</li>
+<li>
+<p><strong>The admin's login.</strong> The install made one Admin login, <code>admin</code>
+  (in <code>MEHO-Admins</code> and <code>MEHO-Platform-Admins</code>), with the temporary
+  password you set in
+  <a href="#set-the-first-admins-password">Step 3</a>.
+  If you skipped that step, the install made a random password and keeps
+  it in the Secret <code>meho-core-first-login</code>. Then read the user name, and
+  copy the password to the clipboard, so it does not show on your
+  screen:</p>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>get<span class="w"> </span>secret<span class="w"> </span>meho-core-first-login<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-o<span class="w"> </span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">'{.data.admin_username}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>base64<span class="w"> </span>-d<span class="p">;</span><span class="w"> </span><span class="nb">echo</span>
+<span class="c1"># macOS</span>
+kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>get<span class="w"> </span>secret<span class="w"> </span>meho-core-first-login<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-o<span class="w"> </span><span class="nv">jsonpath</span><span class="o">=</span><span class="s1">'{.data.admin_password}'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>base64<span class="w"> </span>-d<span class="w"> </span><span class="p">|</span><span class="w"> </span>pbcopy
+<span class="c1"># Linux with X11: ... | base64 -d | xclip -selection clipboard</span>
+<span class="c1"># Linux with Wayland: ... | base64 -d | wl-copy</span>
+</code></pre></div>
+<p>With no clipboard tool, put <code>; echo</code> in place of the last pipe. Then
+the password shows on your screen. In both ways, no password goes
+into a file or into your shell history.</p>
+</li>
+<li>
+<p><strong>An email address, a first name and a last name</strong> for the admin.</p>
+</li>
+<li><strong>A safe place</strong> for a new password and for twelve recovery codes,
+  for example your own key store.</li>
+</ul>
+<p>Then:</p>
+<ol>
+<li>Open <code>https://meho.example.com/ui/</code> in a browser. Do this only when
+   the browser trusts the certificate of the install. That is your own
+   certificate from Step 2, or the self-signed one. For the self-signed
+   certificate, add its authority, the file <code>meho-ca.crt</code> from Step 5,
+   to the trust store of your system, as the documentation of your
+   system says. If the browser shows a certificate warning, stop. Do
+   not type the password.</li>
+<li>Sign in with the user name and the temporary password.</li>
+<li><strong>Set up the one-time code app.</strong> Scan the QR code with the app and
+   type the code that the app shows.</li>
+<li><strong>Set a new password.</strong> Keep it in your own key store.</li>
+<li><strong>Fill in the profile:</strong> email, first name and last name.</li>
+<li><strong>Save the recovery codes.</strong> Keycloak shows twelve recovery codes
+   once. Save them in your safe place. Each works one time, instead of
+   the code from the app.</li>
+</ol>
+<p>Keycloak shows these pages in the order of its required actions
+(in the Keycloak admin console: <strong>Authentication</strong>, then <strong>Required
+actions</strong>). MEHO does not change that order. If someone changed it
+there, the same pages come in another order.</p>
+<p>The web console opens. The first sign-in is done, and the temporary
+password no longer works.</p>
+<h3 id="log-in-with-the-cli">Log in with the CLI<a class="headerlink" href="#log-in-with-the-cli" title="Permanent link">&para;</a></h3>
+<p>With the self-signed certificate, name its authority when you log in:
+the file <code>meho-ca.crt</code> from Step 5. Later commands against this
+backplane keep trusting it:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>login<span class="w"> </span>https://meho.example.com<span class="w"> </span>--ca-file<span class="w"> </span>meho-ca.crt
+</code></pre></div>
+<p>With a certificate your workstation already trusts, leave <code>--ca-file</code>
+out. To trust a private CA for every program on the workstation, add it
+to the system trust store instead; see
+<a href="../tls-ingress/#your-workstation-os-trust-store">TLS and ingress</a>.</p>
+<div class="admonition warning">
+<p class="admonition-title"><code>meho login</code> changes your default backplane</p>
+<p>The CLI saves the address you log in to. If you already use another
+MEHO, later commands go to the new one. Run <code>meho status</code> after the
+login to see which backplane you talk to.</p>
+</div>
+<p>The CLI prints an address and a short code. Open the address on any
+device with a browser and enter the code. No browser opens on the
+machine where the CLI runs, and nothing comes back to it. Sign in with
+the admin's user name, the new password and a code from the app. The
+code of the CLI is valid for 10 minutes. If it runs out, run the whole
+command again, with the address:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>login<span class="w"> </span>https://meho.example.com<span class="w"> </span>--ca-file<span class="w"> </span>meho-ca.crt
+</code></pre></div>
+<p>With a certificate your workstation already trusts, leave <code>--ca-file</code>
+out here too.</p>
+<p>Prove the whole chain:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>status
+</code></pre></div>
+<h3 id="if-you-are-the-only-admin">If you are the only admin<a class="headerlink" href="#if-you-are-the-only-admin" title="Permanent link">&para;</a></h3>
+<p>The first login is an Admin, and an Admin may approve their own changes,
+at every risk level. This is on purpose, so one person can use MEHO. Read
+the rule in
+<a href="../../guides/approvals-and-break-glass/#who-may-approve">Who may approve</a>.
+Do not turn on the emergency switch for this.</p>
+<ul>
+<li>A change of rights (who may do what in MEHO) runs only with a click in
+  the web console.</li>
+<li><code>meho status</code> shows the rule for your own role on its <code>Approvals</code> line.</li>
+<li>MEHO refuses a change that resets or sets the password of your own
+  login, before it waits. No approval allows it. Another person asks for it
+  and a platform admin approves it. So you need a second active platform
+  admin first: MEHO also refuses this reset for the last active platform
+  admin, when another person asks for it.</li>
+<li>Some operations need the Admin role from the person who runs them and
+  from the person who approves them, for example registering or changing a
+  target, the topology writes, the space writes, the policy changes and
+  signing out a tool. A person with a lower role is refused when they run
+  one and when they approve one, also with break-glass on.</li>
+<li>In MEHO's own login realm, a change that can change the sign-in MEHO asks
+  for before an approval never runs alone, also not for a platform admin
+  with a fresh sign-in. It waits, and a second platform admin approves it.
+  This holds for a change that MEHO lets wait. MEHO refuses some of these
+  changes at once, for example a change of the login flow of an approval
+  client.</li>
+</ul>
+<p>To add a second admin:</p>
+<ol>
+<li>
+<p>Route the Keycloak admin console. This is one upgrade, with the same
+   chart version you installed. If you do not know it, run
+   <code>helm list -n meho</code> and read it from the <code>CHART</code> column (for example
+   <code>meho-chart-1.2.3</code> is version <code>1.2.3</code>):</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>upgrade<span class="w"> </span>meho<span class="w"> </span>oci://ghcr.io/evoila/meho-chart<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--version<span class="w"> </span>&lt;chart-version&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span>meho<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--reuse-values<span class="w"> </span>--set<span class="w"> </span>coreKeycloak.ingress.exposeAdmin<span class="o">=</span><span class="nb">true</span>
+</code></pre></div>
+</li>
+<li>
+<p>Log in to the console as the console admin. Its steps are in
+   <a href="../keycloak-realm/#the-console-admin">The console admin</a>.</p>
+</li>
+<li>Create the person and join them to the group <strong>MEHO-Admins</strong>. The
+   steps are in <a href="../login/local-users/">Local users</a>. An admin alone
+   cannot approve a change of rights that someone sent with a token in MEHO's own login realm. Only a second
+   person who is a platform admin approves it. If this person should do
+   that, also join them to the group <strong>MEHO-Platform-Admins</strong>. The rule
+   is in
+   <a href="../../guides/approvals-and-break-glass/#more-rules-for-a-change-of-one-login-or-one-group">More rules for a change of one login or one group</a>.</li>
+<li>
+<p>Set the route back when you are done:</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>upgrade<span class="w"> </span>meho<span class="w"> </span>oci://ghcr.io/evoila/meho-chart<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--version<span class="w"> </span>&lt;chart-version&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span>meho<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--reuse-values<span class="w"> </span>--set<span class="w"> </span>coreKeycloak.ingress.exposeAdmin<span class="o">=</span><span class="nb">false</span>
+</code></pre></div>
+</li>
+</ol>
+<p>If your values file already sets <code>coreKeycloak.ingress.exposeAdmin</code>,
+change it there instead: <code>true</code> to open the admin console, <code>false</code> to
+close it. Each time, run the install command of Step 4 with these
+options, so the chart stays at the version you run:</p>
+<ul>
+<li><code>--version &lt;chart-version&gt;</code>: the version you installed (item 1 above
+  says how to find it);</li>
+<li>the same <code>-f</code> values files you used for the installation, in the same
+  order.</li>
+</ul>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>upgrade<span class="w"> </span>--install<span class="w"> </span>meho<span class="w"> </span>oci://ghcr.io/evoila/meho-chart<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--version<span class="w"> </span>&lt;chart-version&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span>meho<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-f<span class="w"> </span>values.yaml
+</code></pre></div>
+<p><strong>You now have a running MEHO and a logged-in operator.</strong> Go on with
+<a href="../setup-page/">the setup page and the settings file</a>.</p>
+<h2 id="notes-for-your-platform">Notes for your platform<a class="headerlink" href="#notes-for-your-platform" title="Permanent link">&para;</a></h2>
+<h3 id="k3s">k3s<a class="headerlink" href="#k3s" title="Permanent link">&para;</a></h3>
+<p>No cluster yet? On a Linux machine, one command starts a k3s cluster
+with one node (<a href="https://docs.k3s.io/quick-start">k3s quick start</a>):</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-sfL<span class="w"> </span>https://get.k3s.io<span class="w"> </span><span class="p">|</span><span class="w"> </span>sh<span class="w"> </span>-
+</code></pre></div>
+<p>Then wait until the node is ready and Traefik has an address:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>k3s<span class="w"> </span>kubectl<span class="w"> </span><span class="nb">wait</span><span class="w"> </span>--for<span class="o">=</span><span class="nv">condition</span><span class="o">=</span>Ready<span class="w"> </span>node<span class="w"> </span>--all<span class="w"> </span>--timeout<span class="o">=</span>5m
+sudo<span class="w"> </span>k3s<span class="w"> </span>kubectl<span class="w"> </span>-n<span class="w"> </span>kube-system<span class="w"> </span>get<span class="w"> </span>svc<span class="w"> </span>traefik
+</code></pre></div>
+<p>Traefik is ready when the second command shows an address under
+<code>EXTERNAL-IP</code>. That takes about a minute. If the command says the
+Service is not found, wait a little and run it again.</p>
+<p>Helm and <code>kubectl</code> need the login file of the cluster,
+<code>/etc/rancher/k3s/k3s.yaml</code>. Only root can read it. Point the variable
+<code>KUBECONFIG</code> at it. These steps do not touch an existing
+<code>~/.kube/config</code>. As root:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">KUBECONFIG</span><span class="o">=</span>/etc/rancher/k3s/k3s.yaml
+</code></pre></div>
+<p>Or, as your own user, copy the file to a separate private file and point
+<code>KUBECONFIG</code> at that file:</p>
+<div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>~/.kube
+sudo<span class="w"> </span>cp<span class="w"> </span>/etc/rancher/k3s/k3s.yaml<span class="w"> </span>~/.kube/k3s.yaml
+sudo<span class="w"> </span>chown<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>id<span class="w"> </span>-u<span class="k">)</span><span class="s2">:</span><span class="k">$(</span>id<span class="w"> </span>-g<span class="k">)</span><span class="s2">"</span><span class="w"> </span>~/.kube/k3s.yaml
+chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>~/.kube/k3s.yaml
+<span class="nb">export</span><span class="w"> </span><span class="nv">KUBECONFIG</span><span class="o">=</span>~/.kube/k3s.yaml
+</code></pre></div>
+<p>The variable holds only in this shell. Set it again in a new shell.</p>
+<p>The file points to <code>https://127.0.0.1:6443</code>. To work from another
+machine, copy the file there and change that address to the address of
+the k3s machine.</p>
+<p>k3s brings Traefik, in the namespace <code>kube-system</code>, and enforces
+network rules. Use the example file
+<a href="https://github.com/evoila/meho/blob/main/deploy/values-examples/values-k3s.yaml"><code>values-k3s.yaml</code></a>.
+It was made from the Traefik chart of k3s v1.37.2+k3s1. Download the
+file of your release, next to your <code>values.yaml</code>, and take it as it is:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/evoila/meho/&lt;release<span class="w"> </span>tag&gt;/deploy/values-examples/values-k3s.yaml
+</code></pre></div>
+<p>It sets:</p>
+<ul>
+<li><code>ingress.className: traefik</code>, and the annotation
+  <code>traefik.ingress.kubernetes.io/router.entrypoints: websecure</code>. MEHO
+  then answers on HTTPS only.</li>
+<li><code>networkPolicy.ingressControllerNamespace: kube-system</code>. Only pods in
+  <code>kube-system</code>, where Traefik runs, may reach MEHO. This rule names the
+  namespace, not the Traefik pods, so every pod in <code>kube-system</code> can reach
+  MEHO.</li>
+<li><code>networkPolicy.ingressControllerEgress.podLabels</code> with the label
+  <code>app.kubernetes.io/name: traefik</code>. MEHO can then reach its own address
+  through Traefik, on the pod port 8443.</li>
+<li><code>uiConsole.enabled: true</code> and <code>config.uiKeycloakClientId: meho-web</code>:
+  the web console.</li>
+<li><code>coreKeycloak.networkPolicy</code> and <code>coreVault.networkPolicy</code>, on. Only
+  MEHO and the setup Jobs reach them. Keycloak also lets in every pod in
+  <code>kube-system</code>, where Traefik runs, for browser and CLI logins. If you
+  copy this file for a Traefik in another namespace, put the namespace
+  of your Traefik in <code>coreKeycloak.networkPolicy.extraFrom</code> (and in
+  <code>networkPolicy.ingressControllerNamespace</code>). Otherwise the login page
+  answers 504, while the health page of MEHO stays green.</li>
+<li><code>corePostgres.persistence.storageClass</code> and
+  <code>coreVault.persistence.storageClass</code>, empty. The disks use the default
+  class of k3s, <code>local-path</code>.</li>
+</ul>
+<p>In your own <code>values.yaml</code> from Step 3, remove only these lines:</p>
+<ul>
+<li>the line <code>className: nginx</code>;</li>
+<li>under <code>networkPolicy:</code>, the key <code>ingressControllerEgress</code> with its
+  <code>podLabels</code> and <code>port</code> lines.</li>
+</ul>
+<p>The example file sets the class and the network rule for Traefik. Keep
+<code>networkPolicy.extraEgress</code> with the rules for the systems MEHO
+manages. If no line is left under <code>networkPolicy:</code>, remove that line
+too. Keep the <code>uiConsole</code> and <code>config</code> lines: they set the same values
+as the example file. If you remove them, or leave an empty
+<code>networkPolicy:</code> line, Helm reads the empty key as no value, and the
+install fails. Then pass both files in Step 4, the example file first:</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>upgrade<span class="w"> </span>--install<span class="w"> </span>meho<span class="w"> </span>oci://ghcr.io/evoila/meho-chart<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--version<span class="w"> </span>&lt;chart-version&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span>meho<span class="w"> </span>--create-namespace<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-f<span class="w"> </span>values-k3s.yaml<span class="w"> </span>-f<span class="w"> </span>values.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--wait<span class="w"> </span>--wait-for-jobs<span class="w"> </span>--timeout<span class="w"> </span>20m
+</code></pre></div>
+<p>MEHO's call to its own address works when the name <code>ingress.host</code>
+resolves to an address that <code>kubectl -n kube-system get svc traefik</code>
+shows under <code>EXTERNAL-IP</code>. k3s then sends the call straight to Traefik.
+The install test of MEHO release 0.49.0 on a fresh k3s cluster showed
+that this works.
+If the name resolves to another address (for example a public address
+that a router translates, or a proxy in front), the file's rule does not
+match. Add a rule for that address in <code>networkPolicy.extraEgress</code>.</p>
+<p>Also list the networks of your systems in <code>networkPolicy.extraEgress</code>
+and <code>config.targetSsrfAllowlist</code>, as in Step 3. Never put the pod and
+service networks of k3s (<code>10.42.0.0/16</code> and <code>10.43.0.0/16</code> by default)
+in <code>config.targetSsrfAllowlist</code>, so <code>10.0.0.0/8</code> is a bad value on k3s.</p>
+<h3 id="vks-vsphere-kubernetes-service">VKS (vSphere Kubernetes Service)<a class="headerlink" href="#vks-vsphere-kubernetes-service" title="Permanent link">&para;</a></h3>
+<p>VKS is the Kubernetes that VMware Cloud Foundation (VCF) runs on a
+vSphere Supervisor. MEHO is tested on two VKS clusters: Kubernetes
+v1.35.5 on VCF 9.1, and Kubernetes v1.32.10 on vSphere 8.0 Update 3
+(VCF 5.2). The chart needs no change for VKS. Every command,
+step by step, is on <a href="../form-3-vks/">Install MEHO on VKS by hand</a>. The
+steps above stay the same, with these differences:</p>
+<ul>
+<li><strong>The way in.</strong> VKS brings no ingress controller. The cluster admin
+  installs <a href="https://doc.traefik.io/traefik/">Traefik</a> from its Helm
+  chart first, in its own namespace <code>traefik</code>. Its Service of type
+  LoadBalancer gets an address from the Supervisor. Point your DNS name
+  to that address.</li>
+<li><strong>Storage.</strong> VKS makes one storage class for each vSphere storage
+  policy of the namespace, and marks none as the default. The cluster
+  admin sets the annotation
+  <code>storageclass.kubernetes.io/is-default-class: "true"</code> on one class.
+  Or you name a class in your values file
+  (<code>corePostgres.persistence.storageClass</code> and
+  <code>coreVault.persistence.storageClass</code>).</li>
+<li><strong>Rights.</strong> The kubeconfig from the Supervisor login
+  (<code>kubectl vsphere login</code>) is a cluster admin inside the VKS cluster.
+  MEHO needs less: an admin of one namespace is enough. For that, the
+  cluster admin makes the namespace and a Role with a RoleBinding for
+  the person who installs. Then leave out <code>--create-namespace</code> in
+  Step 4.</li>
+<li><strong>Pod security.</strong> MEHO runs under the strictest pod security rule
+  (<code>restricted</code>). You do not need to relax anything.</li>
+<li>
+<p><strong>The values.</strong> Use the example file
+  <a href="https://github.com/evoila/meho/blob/main/deploy/values-examples/values-vks.yaml"><code>values-vks.yaml</code></a>.
+  It sets Traefik as the way in with HTTPS only, turns on the web
+  console, and turns on the network rules of the built-in OpenBao and
+  Keycloak. Without these two rules, every pod in the cluster can reach
+  OpenBao and Keycloak. In your own <code>values.yaml</code> from Step 3, remove
+  the line <code>className: nginx</code>. Under <code>networkPolicy:</code>, put the
+  <code>ingressControllerEgress</code> lines of
+  <a href="#traefik-that-you-installed">Traefik that you installed</a> in place of
+  those of ingress-nginx. Keep <code>extraEgress</code> with the rules for the
+  systems MEHO manages. The <code>networkPolicy:</code> block then starts with:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">networkPolicy</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">ingressControllerEgress</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">podLabels</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">app.kubernetes.io/name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">traefik</span>
+<span class="w">    </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8443</span>
+</code></pre></div>
+<p>Then pass both files in Step 4, the example file first:</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>upgrade<span class="w"> </span>--install<span class="w"> </span>meho<span class="w"> </span>oci://ghcr.io/evoila/meho-chart<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--version<span class="w"> </span>&lt;chart-version&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span>meho<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-f<span class="w"> </span>values-vks.yaml<span class="w"> </span>-f<span class="w"> </span>values.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--wait<span class="w"> </span>--wait-for-jobs<span class="w"> </span>--timeout<span class="w"> </span>20m
+</code></pre></div>
+</li>
+<li>
+<p><strong>vCenter and NSX.</strong> List their networks in
+  <code>networkPolicy.extraEgress</code>, as in Step 3. Without it, MEHO cannot
+  reach the vCenter it runs on.</p>
+</li>
+<li><strong>vSphere 8.</strong> The install is the same as on VCF 9.1, with the same
+  <code>values-vks.yaml</code>. A vSphere 8 Supervisor offers an older Kubernetes:
+  v1.32.10 in our test. MEHO needs 1.28 or newer. In our test the
+  load balancer was the NSX load balancer of the Supervisor and the
+  disks were on NFS storage. Both worked with no extra setting.</li>
+</ul>
+<div class="admonition warning">
+<p class="admonition-title">No firewall rule between the nodes</p>
+<p>Do not block the traffic from a worker node to its control plane,
+for example with an NSX firewall rule. If you do, the Supervisor
+rebuilds the worker nodes every few minutes.</p>
+</div>
+<p>One message is normal: right after the install, the Pods of PostgreSQL
+and OpenBao show the warning "unbound immediate PersistentVolumeClaims"
+for about 20 seconds. It goes away when vSphere has made the disks.</p>
+<h2 id="remove-the-install-fully">Remove the install fully<a class="headerlink" href="#remove-the-install-fully" title="Permanent link">&para;</a></h2>
+<p>This part says only what the install test ran: a k3s cluster that was
+made only for MEHO, with the default storage of k3s.</p>
+<p><code>helm uninstall</code> leaves three kinds of objects behind: the two disks,
+the Secrets with the passwords and keys, and the objects of the setup
+Jobs. Delete them together, or none of them. New passwords do not match
+old data, and old passwords do not match a new database.</p>
+<p>The third command below deletes every Secret of the setup Job in the
+namespace. So run it only in a namespace that holds this one release.</p>
+<div class="highlight"><pre><span></span><code>helm<span class="w"> </span>uninstall<span class="w"> </span>meho<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>--wait
+kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>delete<span class="w"> </span>pvc<span class="w"> </span>-l<span class="w"> </span>app.kubernetes.io/instance<span class="o">=</span>meho
+kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>delete<span class="w"> </span>secret<span class="w"> </span>-l<span class="w"> </span>meho.evoila.com/managed-by<span class="o">=</span>core-bootstrap
+kubectl<span class="w"> </span>-n<span class="w"> </span>meho<span class="w"> </span>delete<span class="w"> </span>configmap,serviceaccount,role,rolebinding<span class="w"> </span>-l<span class="w"> </span>app.kubernetes.io/instance<span class="o">=</span>meho
+</code></pre></div>
+<p>You should see <code>release "meho" uninstalled</code>, then the two disks, the
+Secrets and four other objects deleted. Each command lists what it
+deletes. In the install test, both disks had the reclaim policy
+<code>Delete</code>, the policy of the default storage of k3s.</p>
+<p>To remove k3s too, run its uninstall script:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>/usr/local/bin/k3s-uninstall.sh
+</code></pre></div>
+<p>The script removes all k3s data, also the data of <code>local-path</code>.</p>
+<p>This part does not cover these cases: a cluster that you keep and share
+with other workloads, a storage class that keeps disks (reclaim policy
+<code>Retain</code>), a reinstall over old disks, and a setup Job that failed. In
+those cases, ask your cluster admin before you delete anything.</p>
+<p>On VKS, follow
+<a href="../form-3-vks/#step-8-remove-the-install-fully">Remove the install fully</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../form-2-linux-server/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Form 2: Linux server">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Form 2: Linux server
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../form-3-vks/" class="md-footer__link md-footer__link--next" aria-label="Next: Install MEHO on VKS by hand">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Install MEHO on VKS by hand
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 evoila Group — Apache 2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.footer", "navigation.top", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

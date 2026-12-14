@@ -1,0 +1,4392 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Governance backplane for AI agents acting on infrastructure — policy-gated, audit-grade, MCP-native.">
+      
+      
+      
+        <link rel="canonical" href="https://evoila.github.io/meho/latest/extend/connector-kit/">
+      
+      
+        <link rel="prev" href="../../guides/add-ons/">
+      
+      
+        <link rel="next" href="../../reference/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Write a connector package - MEHO</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#write-a-connector-package" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="MEHO" class="md-header__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            MEHO
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Write a connector package
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../.." class="md-tabs__link">
+          
+  
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../can-do/" class="md-tabs__link">
+          
+  
+  
+  What MEHO can do
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../install/try-on-laptop/" class="md-tabs__link">
+          
+  
+  
+  Install & operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../clients/" class="md-tabs__link">
+          
+  
+  
+  Connect clients
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/" class="md-tabs__link">
+          
+  
+  
+  Do real work
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="./" class="md-tabs__link">
+          
+  
+  
+  Extend MEHO
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../project/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Project
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="MEHO" class="md-nav__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    MEHO
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deployment-shapes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment shapes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    What MEHO can do
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/installation-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/connectors-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/hidden-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secret values stay hidden
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install & operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install & operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/try-on-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try MEHO on your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/which-form/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Which install form is right for you?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-1-vmware-appliance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-2-linux-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 2: Linux server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-your-kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-vks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on VKS by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on OpenShift by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/setup-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The setup page and the settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-start-checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The first-start checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/laptop-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools for your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/backup-restore-update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up, restore and update
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/move-login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Move the login setup to another install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/common-problems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common problems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/ways-to-install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The install trail: full detail and your own parts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/credential-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credential backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-realm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak realm setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak break-glass: get admin access back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/company-login-authentik/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login with authentik
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/openbao-unseal-key/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenBao unseal key: who keeps what
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_23" id="__nav_3_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Company login
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/local-users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local users
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/ad-ldap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AD / LDAP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/entra-id/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entra ID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/customer-keycloak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own Keycloak
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/tls-ingress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLS and ingress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/upgrades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connect clients
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-surface-and-scopes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP surface and scopes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The meho CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/organisation-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Organisation setup for the Claude admin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-remote-shim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Other MCP clients (mcp-remote shim)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Do real work
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/targets-and-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/first-vmware-call/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First VMware call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/first-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run your first operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/sensors-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/approvals-and-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/who-is-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who is calling: person, personal agent, service agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/tenant-bootstrap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add a tenant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/several-tenants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One person in several tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Topology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/broadcast/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Broadcast
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/phone-and-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEHO on your phone and laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/your-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tools: sign out one tool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/memory-and-knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/agent-sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/audit-forensics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit forensics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/policy-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/flight-recorder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flight recorder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/runbooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/hosted-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosted agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/event-ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Event ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/satellite-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Satellite gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/windows-and-guest-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows estate and in-guest execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/add-ons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add-ons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend MEHO
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend MEHO
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-what-you-build" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. What you build
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-start-from-the-template-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Start from the template folder
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-the-connector-kit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. The connector kit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-write-the-connector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Write the connector
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Write the connector">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-client-your-package-builds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A client your package builds
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-add-operations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Add operations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-say-which-meho-releases-fit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Say which MEHO releases fit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Test
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-build-an-image" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Build an image
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-when-the-kit-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. When the kit changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/words/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Words we use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/mcp-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/maturity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maturity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-what-you-build" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. What you build
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-start-from-the-template-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Start from the template folder
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-the-connector-kit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. The connector kit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-write-the-connector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Write the connector
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Write the connector">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-client-your-package-builds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A client your package builds
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-add-operations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Add operations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-say-which-meho-releases-fit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Say which MEHO releases fit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Test
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-build-an-image" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Build an image
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-when-the-kit-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. When the kit changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/evoila/meho/edit/main/docs-site/extend/connector-kit.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="write-a-connector-package">Write a connector package<a class="headerlink" href="#write-a-connector-package" title="Permanent link">&para;</a></h1>
+<p>A connector package adds a connector to MEHO from a repository of your
+own. You write the connector against the <strong>connector kit</strong>: one small
+Python module with the MEHO names a package may use. MEHO then runs the
+package's operations like the ones it ships itself.</p>
+<p>This page is for people who write a connector. If you run MEHO and want
+to use connectors, start with <a href="../../guides/">Do real work</a>.</p>
+<div class="admonition note">
+<p class="admonition-title">Words used on this page</p>
+<ul>
+<li><strong>Wheel:</strong> a built Python package file (<code>.whl</code>).</li>
+<li><strong>Connector package:</strong> a wheel that adds one or more connector
+  folders under <code>meho_backplane/connectors/</code>.</li>
+<li><strong>Connector kit:</strong> the module <code>meho_connector_kit</code>, from the package
+  <code>meho-connector-kit</code>. It holds the MEHO names a package may import.</li>
+<li><strong>Kit version:</strong> the version of <code>meho-connector-kit</code>, for example
+  1.0. It is not the MEHO release number.</li>
+<li><strong>Range:</strong> the kit versions your package fits, for example
+  <code>&gt;=1.0,&lt;2</code>.</li>
+<li><strong>Overlay image:</strong> a new image built from the public MEHO image,
+  with connector packages added.</li>
+</ul>
+</div>
+<h2 id="1-what-you-build">1. What you build<a class="headerlink" href="#1-what-you-build" title="Permanent link">&para;</a></h2>
+<p>You build a wheel with one folder under <code>meho_backplane/connectors/</code>, for
+example <code>meho_backplane/connectors/example_widget/</code>. The wheel has no
+other files. The folder holds:</p>
+<ul>
+<li>the connector class, which talks to the vendor's API;</li>
+<li>the operations: hand-written functions that MEHO runs when an agent or
+  a person calls them.</li>
+</ul>
+<p>MEHO runs your operations the same way as its own. Each call goes through
+MEHO's policy check, waits for a person's approval when it must, is
+written to the audit log, has secret values removed from its answer, and
+gets a result handle (a link to the stored result) when the answer is a
+long list. Your code does none of this.</p>
+<p>There are two ways to bring a package into MEHO:</p>
+<ul>
+<li><strong>Tier 1: your own image.</strong> You build an overlay image for your own
+  install. evoila does not sign it.</li>
+<li><strong>Tier 2: an image evoila signs.</strong> Only for evoila's own packages. A
+  person reviews each package version before evoila signs the image.</li>
+</ul>
+<h2 id="2-start-from-the-template-folder">2. Start from the template folder<a class="headerlink" href="#2-start-from-the-template-folder" title="Permanent link">&para;</a></h2>
+<p>The template folder is
+<a href="https://github.com/evoila/meho/tree/main/templates/connector-package"><code>templates/connector-package/</code></a>
+in the MEHO repository. It holds a small working sample connector, its
+tests and its <code>pyproject.toml</code>.</p>
+<ol>
+<li>Copy the folder into a repository of your own.</li>
+<li>Rename the made-up names: the package name <code>example-connectors</code>, the
+   folder <code>example_widget</code>, the product <code>example</code> and the
+   implementation id <code>example-widget</code>.</li>
+<li>Replace the made-up widget API with the API of your product.</li>
+</ol>
+<h2 id="3-the-connector-kit">3. The connector kit<a class="headerlink" href="#3-the-connector-kit" title="Permanent link">&para;</a></h2>
+<p>Your package imports MEHO only through one module:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">meho_connector_kit</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">kit</span>
+</code></pre></div>
+<p>The kit version this page describes: <strong>1.17</strong>.</p>
+<p>The names below are the promise. Every other MEHO module is private. It
+can change in any MEHO release, without notice. A module whose path has a
+part that starts with an underscore is private by its name too.</p>
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Name</th>
+<th>What a package uses it for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Register</td>
+<td><code>register_connector_v2</code></td>
+<td>Register the connector class under its product, version and implementation id.</td>
+</tr>
+<tr>
+<td>Register</td>
+<td><code>register_typed_op_registrar</code></td>
+<td>Queue the function that registers your operations when MEHO starts.</td>
+</tr>
+<tr>
+<td>Register</td>
+<td><code>register_typed_operation</code></td>
+<td>Register one operation: the shape of its inputs and its answer, its risk level, whether it waits for approval, and its texts for agents.</td>
+</tr>
+<tr>
+<td>Register</td>
+<td><code>register_connector_catalog</code></td>
+<td>Bring the catalog rows of your package: for a product and version, the vendor API file MEHO can load, the ingest profile, and the safety overlay for the operations made from that file.</td>
+</tr>
+<tr>
+<td>Register</td>
+<td><code>register_retired_operations</code></td>
+<td>List the operations a later version of your package removed, so MEHO deletes their stored rows at start.</td>
+</tr>
+<tr>
+<td>Register</td>
+<td><code>RetiredOp</code></td>
+<td>One entry of that list: product, version, implementation id and operation id.</td>
+</tr>
+<tr>
+<td>Register</td>
+<td><code>CALLER_ADDRESS_MARKER</code></td>
+<td>The schema keyword <code>x-meho-caller-address</code>. Put <code>CALLER_ADDRESS_MARKER: True</code> on each input that holds an address MEHO connects to. See "An input that holds an address" below.</td>
+</tr>
+<tr>
+<td>Register</td>
+<td><code>SWITCH_MARKER</code></td>
+<td>The schema keyword <code>x-meho-switch</code>. Put <code>SWITCH_MARKER: FILE_REF_PARAMS_SWITCH</code> on an input that stays hidden until a MEHO switch is on. While the switch is off, MEHO shows no trace of the input and refuses a call that gives it, like any unknown input.</td>
+</tr>
+<tr>
+<td>Register</td>
+<td><code>FILE_REF_PARAMS_SWITCH</code></td>
+<td>The name of the switch for the file inputs. It is the only switch name MEHO knows today. A keyword with another name stops the operation from registering.</td>
+</tr>
+<tr>
+<td>Register</td>
+<td><code>EmbeddingService</code></td>
+<td>The type of the <code>embedding_service</code> value that MEHO hands to your registering function. Pass it on unchanged.</td>
+</tr>
+<tr>
+<td>Connector</td>
+<td><code>Connector</code></td>
+<td>The base class of every connector.</td>
+</tr>
+<tr>
+<td>Connector</td>
+<td><code>HttpConnector</code></td>
+<td>The base class for an HTTP API. It brings MEHO's checks for TLS (secure, encrypted connections), addresses, redirects and answer size.</td>
+</tr>
+<tr>
+<td>Connector</td>
+<td><code>Target</code></td>
+<td>The target fields a connector may read.</td>
+</tr>
+<tr>
+<td>Connector</td>
+<td><code>TargetField</code></td>
+<td>One extra setting of a target, for <code>target_fields</code>. Needs kit 1.6 or higher.</td>
+</tr>
+<tr>
+<td>Connector</td>
+<td><code>CredentialWay</code></td>
+<td>One way to log in, with the fields of its secret, for <code>credential_ways</code>. Needs kit 1.6 or higher.</td>
+</tr>
+<tr>
+<td>Connector</td>
+<td><code>CredentialField</code></td>
+<td>One field of the secret of a <code>CredentialWay</code>. Needs kit 1.6 or higher.</td>
+</tr>
+<tr>
+<td>Answers</td>
+<td><code>FingerprintResult</code></td>
+<td>The answer of <code>fingerprint</code>: the detected product and version.</td>
+</tr>
+<tr>
+<td>Answers</td>
+<td><code>ProbeResult</code></td>
+<td>The answer of <code>probe</code>: can MEHO reach the target.</td>
+</tr>
+<tr>
+<td>Answers</td>
+<td><code>OperationResult</code></td>
+<td>The answer of <code>execute</code>.</td>
+</tr>
+<tr>
+<td>Answers</td>
+<td><code>AuthModel</code></td>
+<td>How a target logs in.</td>
+</tr>
+<tr>
+<td>Errors</td>
+<td><code>ConnectorUpstreamError</code></td>
+<td>The vendor answered with an error status.</td>
+</tr>
+<tr>
+<td>Errors</td>
+<td><code>ConnectorAuthError</code></td>
+<td>The vendor refused the credential.</td>
+</tr>
+<tr>
+<td>Errors</td>
+<td><code>AUTH_REASON_MISSING_RIGHT</code></td>
+<td>The <code>reason</code> of a <code>ConnectorAuthError</code> at sign-in when the vendor accepted the credential, but the account lacks a right. Needs kit 1.11 or higher.</td>
+</tr>
+<tr>
+<td>Errors</td>
+<td><code>ConnectorOwnMessage</code></td>
+<td>Mark an error type whose message the connector wrote itself, so MEHO shows it also for an operation that sends a secret.</td>
+</tr>
+<tr>
+<td>Errors</td>
+<td><code>CredentialsReadError</code></td>
+<td>MEHO could not read the target's secret.</td>
+</tr>
+<tr>
+<td>Errors</td>
+<td><code>VaultCredentialsReadError</code></td>
+<td>MEHO could not read the target's secret from Vault.</td>
+</tr>
+<tr>
+<td>Errors</td>
+<td><code>VaultClientError</code></td>
+<td>MEHO could not log in to Vault for the caller.</td>
+</tr>
+<tr>
+<td>Errors</td>
+<td><code>OperatorTokenRequiredError</code></td>
+<td>A call needs a person's sign-in and has none. Raise it when your connector needs the target's secret and the caller is MEHO's own caller, for example a scheduled run. It is a <code>VaultCredentialsReadError</code>, for any secret store. Needs kit 1.14 or higher: <code>meho-connector-kit&gt;=1.14,&lt;2</code>.</td>
+</tr>
+<tr>
+<td>Caller</td>
+<td><code>Operator</code></td>
+<td>The person or agent who called. Pass it on.</td>
+</tr>
+<tr>
+<td>Caller</td>
+<td><code>synthesise_system_operator</code></td>
+<td>MEHO's own caller, for checks that run without a person.</td>
+</tr>
+<tr>
+<td>Caller</td>
+<td><code>is_system_operator</code></td>
+<td>Check if the caller is MEHO's own caller.</td>
+</tr>
+<tr>
+<td>Secrets</td>
+<td><code>load_vault_secret_data</code></td>
+<td>Read the target's secret from Vault, as the caller.</td>
+</tr>
+<tr>
+<td>Secrets</td>
+<td><code>load_param_secret_data</code></td>
+<td>Read a secret that an operation input names, after MEHO checks that the caller may name it.</td>
+</tr>
+<tr>
+<td>Secrets</td>
+<td><code>strip_credential_value</code></td>
+<td>Clean a secret value, for example remove a new line at the end.</td>
+</tr>
+<tr>
+<td>Secrets</td>
+<td><code>is_acceptable_auth_model</code></td>
+<td>Check that the target uses the shared service account login.</td>
+</tr>
+<tr>
+<td>Secrets</td>
+<td><code>target_cache_key</code></td>
+<td>A cache key for one target that keeps tenants apart.</td>
+</tr>
+<tr>
+<td>Approvals</td>
+<td><code>PreviewContext</code></td>
+<td>What a preview gets: the target, the caller, the inputs and the connector.</td>
+</tr>
+<tr>
+<td>Approvals</td>
+<td><code>PreviewBuilder</code></td>
+<td>The type of a preview: it shows a person what a change will do, while the change waits for approval.</td>
+</tr>
+<tr>
+<td>Approvals</td>
+<td><code>register_preview_builder</code></td>
+<td>Register a preview for one operation.</td>
+</tr>
+<tr>
+<td>Approvals</td>
+<td><code>PermissionPreflight</code></td>
+<td>The type of a check that runs while a change waits: may the caller make it?</td>
+</tr>
+<tr>
+<td>Approvals</td>
+<td><code>register_permission_preflight</code></td>
+<td>Register such a check for one operation.</td>
+</tr>
+<tr>
+<td>Approvals</td>
+<td><code>declare_root_shell</code></td>
+<td>Mark the operations that change a host by running a command or script as root, for example over SSH with <code>sudo</code>. A run approval of an automation run never covers them: a person approves each call.</td>
+</tr>
+<tr>
+<td>Requests</td>
+<td><code>build_http_client</code></td>
+<td>Build an <code>httpx.AsyncClient</code> that checks the caller's block before each request. The one way your package builds an <code>httpx</code> client. See "A client your package builds" below. Needs kit 1.12 or higher.</td>
+</tr>
+<tr>
+<td>Requests</td>
+<td><code>check_before_send</code></td>
+<td>The check of a caller's block right before a request goes out. Call it right before each call of a client that is not <code>httpx</code>. See "A client your package builds" below. Needs kit 1.8 or higher.</td>
+</tr>
+<tr>
+<td>Requests</td>
+<td><code>PrincipalBlockedStepError</code></td>
+<td>The refusal that <code>check_before_send</code> raises when the caller is blocked. Let it pass: do not retry it and do not turn it into a vendor error. Needs kit 1.8 or higher.</td>
+</tr>
+<tr>
+<td>Requests</td>
+<td><code>login_request</code></td>
+<td>Name the requests sent inside it as a login, so they follow a redirect on the same address. See "Logins and redirects" below. Needs kit 1.13 or higher.</td>
+</tr>
+<tr>
+<td>Requests</td>
+<td><code>send_login_request</code></td>
+<td>Send one login request for a target through the client of <code>HttpConnector</code>, named as a login. See "Logins and redirects" below. Needs kit 1.13 or higher.</td>
+</tr>
+<tr>
+<td>Audit</td>
+<td><code>compute_audit_digest_hash</code></td>
+<td>A hash made with a secret key of MEHO, for a value that lands in an audit or approval row.</td>
+</tr>
+</tbody>
+</table>
+<p>Inside six classes, the kit also promises some parts:</p>
+<ul>
+<li><code>HttpConnector</code>: <code>__init__</code>, <code>auth_headers</code>, <code>aclose</code>,
+  <code>trace_response_body</code>, <code>_get_json</code> and <code>_post_json</code>. The last two
+  start with an underscore, but your subclass calls them, so they are part
+  of the kit.</li>
+<li><code>PreviewContext</code>: <code>target</code>, <code>operator</code>, <code>params</code>, <code>connector_instance</code>
+  and <code>connector_id</code>.</li>
+<li><code>Target</code>: <code>name</code>, <code>host</code>, <code>extras</code>, <code>auth_model</code>, <code>verify_tls</code> and
+  <code>secret_ref</code>. Any other field of a target is private.</li>
+<li><code>TargetField</code>: <code>key</code>, <code>label</code>, <code>help</code>, <code>required</code>, <code>kind</code>, <code>choices</code>
+  and <code>default</code>.</li>
+<li><code>CredentialWay</code>: <code>key</code>, <code>label</code> and <code>fields</code>.</li>
+<li><code>CredentialField</code>: <code>name</code>, <code>label</code>, <code>help</code>, <code>required</code>, <code>hidden</code> and
+  <code>multiline</code>.</li>
+</ul>
+<p>For every other class, the kit promises only the name.</p>
+<h2 id="4-write-the-connector">4. Write the connector<a class="headerlink" href="#4-write-the-connector" title="Permanent link">&para;</a></h2>
+<p>The connector is a subclass of <code>kit.HttpConnector</code> (for an HTTP API) or
+of <code>kit.Connector</code>. It sets <code>product</code>, <code>version</code> and <code>impl_id</code>, and has
+<code>fingerprint</code> and <code>probe</code>. You do not write <code>execute</code>: MEHO runs the
+operations you register, not <code>execute</code>.</p>
+<ul>
+<li><strong>The target.</strong> Read only the six fields of <code>kit.Target</code>. Put settings
+  that only your connector needs in <code>extras</code>.</li>
+<li><strong>A failed <code>fingerprint</code>.</strong> When it cannot detect the system, return a
+  <code>FingerprintResult</code> with <code>reachable=False</code> and set <code>reason</code> to one of
+  <code>address_refused</code>, <code>name_unresolved</code>, <code>connect_failed</code>, <code>auth_failed</code>,
+  <code>access_denied</code>, <code>tls_failed</code> or <code>other</code>. Pick it from the class of the error, never from
+  its text. Put only the error's class name and the reason into
+  <code>extras["error"]</code>, never the text of the system. The "Test connection"
+  card shows the reason. The answer of <code>targets.probe</code> holds it only when
+  the switch <code>TARGETS_PROBE_REASON</code> is on. A result with no <code>reason</code> shows
+  as "could not reach the system". An error your <code>fingerprint</code> lets out
+  gets a reason from its class; MEHO stores it as <code>reachable=False</code> only
+  when the switch <code>TARGETS_PROBE_REASON</code> is on, else it answers the error
+  and keeps the stored result.</li>
+<li><strong>What <code>fingerprint</code> may catch.</strong> Catch only the errors of your call to
+  the system. An error that leaves <code>kit.load_vault_secret_data</code> is MEHO's
+  own: MEHO could not read the target's secret. Let it out of
+  <code>fingerprint</code>. The sample connector reads the secret once, before its
+  <code>try</code>, for this reason. MEHO then answers the error and keeps the stored
+  result. When you catch it anyway and return <code>reachable=False</code>, MEHO does
+  the same: it does not store your result, and it answers that it could
+  not read the secret. A result with <code>reachable=True</code> is stored as usual.
+  When a later read of the same secret in the same <code>fingerprint</code> works (a
+  retry), also under its other name (with or without <code>vault:</code>, or a
+  Google path with or without <code>/versions/latest</code>), the failed read no
+  longer counts. A good read of another secret
+  does not change this.</li>
+<li><strong>A failed sign-in at the system is the system's result.</strong> When your
+  <code>auth_headers</code> also signs in at the system (for example to get a
+  session ticket), a refused sign-in there is not a failed secret read.
+  Return it as <code>reachable=False</code> with <code>reason="auth_failed"</code>. MEHO stores
+  it.</li>
+<li><strong>Secrets.</strong> Read the target's secret with <code>kit.load_vault_secret_data</code>.
+  It reads as the caller, so MEHO's rules for who may read what still
+  hold. Never write a secret into an answer, an error text or a log line.</li>
+<li><strong>Errors.</strong> Raise <code>kit.ConnectorUpstreamError</code> when the vendor answers
+  with an error, and <code>kit.ConnectorAuthError</code> when it refuses the
+  credential. When the sign-in fails because the vendor accepted the
+  credential but the account lacks a right, pass
+  <code>reason=kit.AUTH_REASON_MISSING_RIGHT</code>. MEHO then tells the reader to
+  give the account the missing right, not that the credential was
+  refused. This needs kit 1.11 or higher: <code>meho-connector-kit&gt;=1.11,&lt;2</code>.
+  A failed read must never look like an empty answer.
+  For an operation that sends a secret, MEHO hides every error text,
+  because vendor text may hold the secret. When your error message is a
+  fixed sentence you wrote yourself, add <code>kit.ConnectorOwnMessage</code> as a
+  base class of the error type, and MEHO shows the message. Never put
+  vendor text, a call input or a secret into such a message. A package
+  that uses <code>kit.ConnectorOwnMessage</code> needs kit 1.4 or higher:
+  <code>meho-connector-kit&gt;=1.4,&lt;2</code>.</li>
+<li><strong>Version range.</strong> Set <code>supported_version_range</code> (for example
+  <code>"&gt;=1.0,&lt;2.0"</code>) to the product versions the connector is built for. When no
+  range applies, for example for a cloud API with no product version, leave
+  it out and set <code>version_range_reason</code> to one plain sentence. The template
+  has a test, <code>tests/test_version_range.py</code>, that fails when a connector has
+  neither.</li>
+<li><strong>Other product names.</strong> When people know the product by other names,
+  list them in <code>product_aliases</code>, for example <code>("vcenter", "vsphere")</code>.
+  With the switch <code>CONNECTOR_LIST_PRODUCT_ALIASES</code> on, a <code>product</code> filter
+  of <code>meho_connector_list</code> also finds your connector by these names.</li>
+<li><strong>What a target needs.</strong> A connector can declare four optional
+  attributes: <code>default_port</code>, <code>target_fields</code> (the extra settings of a
+  target), <code>credential_ways</code> (the ways to log in and the fields of the
+  secret) and <code>test_operation</code> (one safe read that needs no input). MEHO
+  checks them at start. The console reads them from
+  <code>GET /api/v1/connectors/target-form?product=&lt;product&gt;</code>. A connector that
+  declares nothing passes the start check, and the route shows the four as
+  <code>null</code>. The test read is an operation that a registrar of the
+  connector itself writes at start (a typed or multi-step operation). A
+  read from an imported API spec cannot be declared: a class that declares
+  one stops the start with a message that names the class. Build the
+  entries with
+  <code>kit.TargetField</code>, <code>kit.CredentialWay</code> and <code>kit.CredentialField</code>
+  (kit 1.6 or higher).</li>
+<li><strong>Caches.</strong> Key a cache you keep across calls, for example a login
+  token, with <code>kit.target_cache_key(target)</code>.</li>
+<li><strong>Clients your package builds.</strong> Every client your package builds itself
+  checks the caller's block before each request. See
+  <a href="#a-client-your-package-builds">A client your package builds</a>.</li>
+</ul>
+<p><strong>Logins and redirects.</strong> MEHO's client (the one of <code>HttpConnector</code>)
+follows a redirect only on the same scheme, host and port. A read (GET,
+HEAD, OPTIONS) and a login follow such a redirect. A connector of MEHO
+itself gives every other request the change rule: MEHO sends it at most
+twice, and a second time only after a <code>307</code> or <code>308</code> to the same path with
+the same query. Every other redirect after a change ends the call.</p>
+<p>Your package gets the change rule when its connector class declares
+<code>names_its_logins = True</code>. Set it only when MEHO can tell each of your
+logins. A login that you send inside <code>auth_headers</code> is named already. Send
+every other login with <code>kit.send_login_request</code>, as in this example:</p>
+<div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">WidgetConnector</span><span class="p">(</span><span class="n">kit</span><span class="o">.</span><span class="n">HttpConnector</span><span class="p">):</span>
+    <span class="n">names_its_logins</span> <span class="o">=</span> <span class="kc">True</span>
+
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">_log_in</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">target</span><span class="p">:</span> <span class="n">kit</span><span class="o">.</span><span class="n">Target</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+        <span class="n">resp</span> <span class="o">=</span> <span class="k">await</span> <span class="n">kit</span><span class="o">.</span><span class="n">send_login_request</span><span class="p">(</span>
+            <span class="bp">self</span><span class="p">,</span> <span class="n">target</span><span class="p">,</span> <span class="s2">"POST"</span><span class="p">,</span> <span class="s2">"/api/session"</span><span class="p">,</span> <span class="n">json</span><span class="o">=</span><span class="p">{</span><span class="s2">"user"</span><span class="p">:</span> <span class="s2">"..."</span><span class="p">}</span>
+        <span class="p">)</span>
+        <span class="n">resp</span><span class="o">.</span><span class="n">raise_for_status</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">resp</span><span class="o">.</span><span class="n">json</span><span class="p">()[</span><span class="s2">"token"</span><span class="p">]</span>
+</code></pre></div>
+<p>Check the answer before you read it. A redirect that MEHO does not follow,
+for example a <code>307</code> to another host, comes back as the answer when the
+setting <code>REDIRECT_ON_CHANGE_RESULT</code> is off (the default); when it is on,
+MEHO ends the login itself with a login error.</p>
+<p><code>kit.send_login_request</code> sends the request on the client of
+<code>HttpConnector</code>, inside <code>kit.login_request</code>. A login that your package
+sends on a client it builds itself works as before: the rule above is the
+rule of MEHO's client. A request through <code>_get_json</code> or <code>_post_json</code> is
+part of an operation, never a login, also inside a
+<code>with kit.login_request():</code> block.</p>
+<p>The TLS setting of a target holds only for the target's own host and port.
+A login request to a path on the target, or to a full address with the
+target's host and port, uses the target's <code>verify_tls</code>, CA pin and TLS
+server name. An <code>https</code> request to any other host, for example a sign-in
+host, is sent with the normal certificate check of MEHO's trust store, the
+same check as for a target with <code>verify_tls</code> on and no CA pin. A
+sub-domain or another port counts as another host. This holds for
+<code>kit.send_login_request</code> and for a full address that you pass to
+<code>_get_json</code> or <code>_post_json</code>.</p>
+<p>Without <code>names_its_logins</code>, every request of your package keeps the rule
+of a read, so a login that is not named still follows a redirect on the
+same address. With it, such a login gets the change rule and can end on a
+redirect. A package that uses <code>kit.login_request</code> needs kit 1.13 or
+higher: <code>meho-connector-kit&gt;=1.13,&lt;2</code>.</p>
+<p>The steps, with code, are in
+<a href="https://github.com/evoila/meho/blob/main/docs/codebase/connector-packages.md#writing-the-connector">connector-packages.md, "Writing the connector"</a>.
+More to read:</p>
+<ul>
+<li>secrets:
+  <a href="https://github.com/evoila/meho/blob/main/docs/codebase/connectors-shared-vault-creds.md">connectors-shared-vault-creds.md</a>;</li>
+<li>error texts:
+  <a href="https://github.com/evoila/meho/blob/main/docs/codebase/error-message-shape.md">error-message-shape.md</a>.</li>
+</ul>
+<h3 id="a-client-your-package-builds">A client your package builds<a class="headerlink" href="#a-client-your-package-builds" title="Permanent link">&para;</a></h3>
+<p>MEHO checks the caller's block right before each request that a client
+sends. A client that MEHO builds (the one of <code>HttpConnector</code>) needs nothing.
+For a client your package builds itself:</p>
+<ul>
+<li><strong><code>httpx</code>: use <code>kit.build_http_client(...)</code>.</strong> It returns an
+  <code>httpx.AsyncClient</code> with <code>kit.check_before_send</code> as its last request hook.
+  It takes the options of <code>httpx.AsyncClient</code>, for example <code>base_url</code>,
+  <code>timeout</code>, <code>verify</code>, <code>auth</code>, <code>event_hooks</code> and <code>follow_redirects</code>. It
+  follows no redirects unless you ask; when it does, the check runs before
+  each redirect hop too. As a transport it takes only
+  <code>httpx.AsyncHTTPTransport(retries=0)</code> and <code>httpx.MockTransport</code>. It
+  refuses every other transport as one that retries by itself
+  (<code>httpx.AsyncHTTPTransport(retries=3)</code>, or a transport of another class),
+  because such a retry goes out without the check. A transport class with
+  its own send method (<code>handle_async_request</code>) is refused too. To retry, send the
+  request again through the client.
+  Needs kit 1.12 or higher: <code>meho-connector-kit&gt;=1.12,&lt;2</code>.</li>
+<li><strong>The template's test</strong> <code>tests/test_httpx_clients_have_the_check.py</code>
+  reports every other way to build an <code>httpx</code> client: <code>httpx.AsyncClient</code>
+  or <code>httpx.Client</code> under any import name, a class that inherits from one of
+  them, the request functions such as <code>httpx.get</code>, and a transport that
+  retries by itself. It follows a name into the other files of the package,
+  through a second name (<code>h = httpx</code>), and through <code>getattr</code>,
+  <code>importlib.import_module</code> and <code>__import__</code>. When the name in such a call
+  is not a fixed text, the test reports the call.</li>
+<li><strong>A blocking library.</strong> A file that must use the blocking <code>httpx.Client</code>
+  goes into <code>EXCEPTIONS</code> in that test, with one line that says where it calls
+  <code>await kit.check_before_send()</code>. The test prints the list. An entry leaves
+  out only the <code>httpx.Client</code> of that file: every other client in it is still
+  reported.</li>
+<li><strong>A client that is not <code>httpx</code></strong> (a vendor library, a database driver, an
+  SSH connection) calls <code>await kit.check_before_send()</code> right before each
+  call that sends something. A library that runs in a thread
+  (<code>asyncio.to_thread</code>) is checked in the event loop, right before the
+  thread starts. Turn off the redirects that such a library follows by
+  itself. The template's test cannot see these clients: cover them with a
+  test that runs them.</li>
+</ul>
+<p>Outside a running call the check does nothing.</p>
+<h2 id="5-add-operations">5. Add operations<a class="headerlink" href="#5-add-operations" title="Permanent link">&para;</a></h2>
+<p>Your folder's <code>__init__.py</code> calls <code>kit.register_typed_op_registrar</code> with
+one function. MEHO runs that function when it starts. The function calls
+<code>kit.register_typed_operation</code> once for each operation. Do not register
+the operations when the folder is imported: the import must stay quick
+and must not touch the database.</p>
+<p>The inputs of <code>register_typed_operation</code>:</p>
+<ul>
+<li><strong>Where it belongs:</strong> <code>product</code>, <code>version</code>, <code>impl_id</code> and <code>op_id</code>, for
+  example <code>example.widget.list</code>.</li>
+<li><strong>What runs:</strong> <code>handler</code>, an async function or an async method of your
+  connector class. It gets the caller, the target and the inputs, and
+  returns plain data (a dict).</li>
+<li><strong>Shapes:</strong> <code>parameter_schema</code> and <code>response_schema</code>, as JSON Schema.</li>
+<li><strong>Risk level:</strong> <code>safety_level</code> is <code>safe</code>, <code>caution</code>, <code>dangerous</code> or
+  <code>destructive</code>. Every operation that is not <code>safe</code> must set
+  <code>requires_approval=True</code>: MEHO then waits until a person approves the
+  call.</li>
+<li><strong>What a call does that is hard to undo</strong> (kit 1.7 or higher):</li>
+<li><code>hard_to_undo</code> is <code>"deletes"</code>, <code>"stops"</code> or <code>"overwrites"</code> when a
+    call can delete, stop or overwrite something, and no later call of
+    your connector brings it back. Leave it out (<code>None</code>) otherwise. MEHO
+    refuses any other word.
+    MEHO leaves an operation out at registration when a mark in its code
+    is not allowed: a mark that does not fit its risk level, or a delete
+    with no <code>cannot_be_undone</code> answer. The log line names it. Every other operation
+    registers, and the start goes on. For example, an operation with
+    <code>hard_to_undo</code> on a <code>safe</code> level is left out: look for the log line
+    <code>operation_left_out</code>. MEHO writes and deletes no row for it, and a
+    call answers <code>operation_left_out</code>. Every other check of the operation
+    still runs. When you fix the mark, the next start uses the operation
+    again, with the settings an operator stored on it.</li>
+<li><code>changes_rights=True</code> when a call gives or takes rights, a login or
+    an access policy in the target system, <code>False</code> when it does not. The
+    default is <code>False</code>. MEHO
+    leaves an operation that sets <code>changes_rights</code> at the risk level
+    <code>safe</code> out at registration, and the log line names it. Every other
+    operation registers.</li>
+</ul>
+<p>MEHO stores both on the operation. Set them from what the call does,
+  not from its name.
+- <strong>Does a call read or change, and does it delete</strong> (kit 1.9 or higher):
+  - <code>effect</code> is <code>"read"</code> or <code>"change"</code>. <code>read</code> means that with any
+    parameters the call changes nothing in the target system and nothing
+    in MEHO's stores. MEHO's own record of the call (audit row, stored
+    result, cache) does not count. Anything else is <code>change</code>. MEHO
+    refuses any other word.
+  - <code>deletes</code> is <code>True</code> when the call removes an object, an entry or a
+    membership, in the target system or in a MEHO store, and <code>False</code>
+    when it does not.</p>
+<p>Both are optional: leave one out (<code>None</code>) and it is "not declared".
+  MEHO stores both on the operation.
+- <strong>Four more yes/no facts</strong> (kit 1.10 or higher). Each is <code>True</code>,
+  <code>False</code>, or left out (<code>None</code>, "not declared"). MEHO refuses any other
+  value.
+  - <code>cannot_be_undone</code>: after the call, no later call of your connector
+    brings the old state back with nothing lost (an overwrite that keeps
+    no copy, a wipe, a delete that loses data).
+  - <code>runs_caller_code</code>: a parameter is code, a command or a query that
+    the target runs as given (a shell command, a script, SQL). A host or
+    web address is not code.
+  - <code>turns_off_safeguard</code>: the call can turn off a protection, such as
+    logging, audit, a backup, a lock or a password rule. Who may reach
+    what is not a safeguard here (that is <code>changes_rights</code>).
+  - <code>interrupts_service</code>: the call stops, restarts or moves running work,
+    and a later call of your connector brings it back.</p>
+<ul>
+<li><strong>Credential and address</strong> (kit 1.16 or higher). Both are optional:
+  leave one out (<code>None</code>) and it is "not declared".</li>
+<li><code>credential</code>: the kind of credential a call handles. <code>"read"</code>: the
+    answer can hold a secret value. <code>"mint"</code>: the call makes a new
+    credential and returns it. <code>"write"</code>: it sets or stores a password,
+    key, token or certificate. <code>"use"</code>: the request carries a secret, or
+    MEHO sends a stored secret, but nothing is written. <code>"none"</code>: no
+    credential. MEHO refuses any other word. The operation's name never
+    decides it.</li>
+<li><code>caller_address</code>: <code>True</code> when a parameter is a host or a web address
+    that MEHO or the target connects to. Mark that parameter with
+    <code>x-meho-caller-address</code> too (below). A marked parameter makes a
+    declared <code>False</code> count as <code>True</code>. Left out, <code>caller_address</code> stays
+    "not declared", also with the mark, and every call of a marked
+    operation still waits for a person.</li>
+</ul>
+<p>An operation with <code>deletes=True</code> must also set <code>cannot_be_undone</code> to
+  <code>True</code> or <code>False</code>. Without it, MEHO leaves the operation out at
+  registration, and the log line names it. MEHO stores all four on the
+  operation.
+- <strong>MEHO checks the level against the facts.</strong> MEHO turns the facts into
+  the lowest risk level the operation may have. A pack operation that
+  leaves out a fact keeps its level and its approval mark. MEHO writes one
+  warning at registration, <code>operation_facts_warning</code>, that names the
+  missing facts. The level does not change. A pack operation that declares
+  all nine facts (<code>effect</code>, <code>credential</code>, <code>changes_rights</code>,
+  <code>caller_address</code>, <code>deletes</code>, <code>cannot_be_undone</code>, <code>runs_caller_code</code>,
+  <code>turns_off_safeguard</code>, <code>interrupts_service</code>) but has a level below what
+  the facts give also keeps its level, with the same warning. Declare all
+  nine facts, and a level at or above what they give.
+  A level above what the facts give stays, with the warning
+  <code>operation_level_above_table</code>. The optional <code>level_reason</code> (kit 1.15 or
+  higher, one line of text) says why; the warning shows it.
+- <strong>Texts for agents:</strong> <code>summary</code>, <code>description</code>, <code>group_key</code>,
+  <code>when_to_use</code> and <code>llm_instructions</code>. An agent picks your operation
+  from these texts, so write them with care.
+- <code>embedding_service</code>: pass on the value MEHO hands to your function.
+- <strong>Tags:</strong> add the tag <code>no-trace-body</code> to an operation whose request
+  body must not be kept in the trace (for example an operation that runs
+  code with given inputs). It changes nothing else: not the risk level,
+  not the approval, and not the error text of the vendor.</p>
+<p><strong>An input that holds an address.</strong> Some operations connect to an
+address the caller gives: a URL, a host name, or a host and port. The
+connection can come from MEHO, or from the target for MEHO (for example a
+ping that a firewall sends). Mark each such input in <code>parameter_schema</code>
+with <code>kit.CALLER_ADDRESS_MARKER: True</code>, also when it sits inside a nested
+object or a list:</p>
+<div class="highlight"><pre><span></span><code><span class="s2">"properties"</span><span class="p">:</span> <span class="p">{</span>
+    <span class="s2">"url"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"type"</span><span class="p">:</span> <span class="s2">"string"</span><span class="p">,</span> <span class="n">kit</span><span class="o">.</span><span class="n">CALLER_ADDRESS_MARKER</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span> <span class="s2">"description"</span><span class="p">:</span> <span class="s2">"..."</span><span class="p">},</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>MEHO then runs the operation at risk level <code>caution</code> or higher, and it
+waits until a person approves each call. This holds whatever
+<code>safety_level</code> you set, and an operator override cannot turn the approval
+off. Set <code>safety_level="caution"</code> (or higher) and <code>requires_approval=True</code>
+yourself too, so your code says what MEHO does. Do not mark an input
+that only stores or names an address and never connects to it, for
+example a host name written into an inventory record. MEHO's sensors run
+only <code>safe</code> operations, so a sensor cannot use a marked operation.</p>
+<p><strong>An input that waits behind a switch.</strong> Some inputs ship before MEHO
+shows them to agents. Mark such an input with
+<code>kit.SWITCH_MARKER: kit.FILE_REF_PARAMS_SWITCH</code>. While the switch is off,
+MEHO leaves the input out of every place that shows the operation and
+refuses a call that gives it, like any unknown input. When the switch is
+on, the input shows and works as usual. Any other switch name, or the
+keyword on something that is not an input (for example on <code>items</code>),
+stops the operation from registering. This needs kit 1.5 or higher:
+<code>meho-connector-kit&gt;=1.5,&lt;2</code>.</p>
+<p><strong>A preview for a change.</strong> Register a preview with
+<code>kit.register_preview_builder</code>. It shows the person who approves what the
+change will do. Every <code>destructive</code> operation needs one.</p>
+<p>When your preview gives the "what else is affected" block (the
+<code>blast_radius</code> key with <code>object</code>, <code>children</code> and <code>irreversibility</code>), say so
+when you register it: <code>kit.register_preview_builder(op_id, builder,
+blast_radius=True)</code> (kit 1.17 or higher). The default is <code>False</code>. Set it
+only when the preview gives the block for every call. MEHO reads this mark,
+never the answer of one call. Since release 0.50, the decision of every call reads it
+through MEHO's level code:</p>
+<ul>
+<li>An operation registered below <code>destructive</code> that cannot be undone
+  (<code>cannot_be_undone=True</code>) has the level <code>destructive</code> with a marked
+  preview. Without the mark it has the level <code>dangerous</code>, and every call of
+  it waits for a person.</li>
+<li>An operation registered as <code>destructive</code> stays <code>destructive</code>, with or
+  without the mark.</li>
+<li>Another rule can still raise the level, for example a change of rights
+  inside MEHO.</li>
+</ul>
+<p>A package built for an older kit keeps working: it gets the default.</p>
+<p><strong>A multi-step operation.</strong> The kit has no names for multi-step
+operations yet. A package that registers one with MEHO's own modules must
+declare the steps of each multi-step operation that changes something:
+call <code>register_governed_subops</code> with every step the operation may run,
+or <code>declare_no_governed_subops</code> when it makes its change without a step
+that MEHO checks on its own (both in
+<code>meho_backplane.operations.governed_subops</code>). MEHO checks an agent's
+grants for each listed step before the call starts. When an operation
+declares neither, MEHO refuses an agent's call of it with
+<code>agent_steps_not_declared</code>. Check
+this in your package's own CI: after your operations are registered,
+<code>composites_without_declared_steps(op_ids)</code> from the same module must
+return an empty list for the ids of your multi-step operations that
+change something.</p>
+<p>What MEHO does for you, so you do not:</p>
+<ul>
+<li>the policy check and the approval wait
+  (<a href="https://github.com/evoila/meho/blob/main/docs/codebase/approvals.md">approvals.md</a>);</li>
+<li>the audit row;</li>
+<li>removing secret values from the answer;</li>
+<li>result handles for long lists
+  (<a href="https://github.com/evoila/meho/blob/main/docs/codebase/jsonflux.md">jsonflux.md</a>).</li>
+</ul>
+<p><strong>Catalog rows.</strong> MEHO can also make operations from a vendor's API file
+(an OpenAPI file). The catalog says, per product and version, which file
+to load, how to log in (the ingest profile), and which of the operations
+made from the file need a higher risk level or an approval (the safety
+overlay). Your package can bring such rows. Put a <code>catalog.yaml</code> with the
+same shape as MEHO's own
+<a href="https://github.com/evoila/meho/blob/main/backend/src/meho_backplane/operations/ingest/catalog.yaml"><code>catalog.yaml</code></a>
+in your connector folder, next to the API file and the profile it names,
+and call <code>kit.register_connector_catalog(__name__)</code> from the folder's
+<code>__init__.py</code>. MEHO reads the rows when it starts and checks them like its
+own. A row for a product and version that MEHO already has stops the
+start. The details are in
+<a href="https://github.com/evoila/meho/blob/main/docs/codebase/connector-packages.md#bring-catalog-rows">connector-packages.md, "Bring catalog rows"</a>.</p>
+<p><strong>Remove an operation.</strong> When a new version of your package drops an
+operation, MEHO still has its stored row from the older version. Agents
+would still find it, and every call would fail. So list it in the
+folder's <code>__init__.py</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="n">kit</span><span class="o">.</span><span class="n">register_retired_operations</span><span class="p">(</span>
+    <span class="vm">__name__</span><span class="p">,</span>
+    <span class="p">[</span><span class="n">kit</span><span class="o">.</span><span class="n">RetiredOp</span><span class="p">(</span><span class="s2">"example"</span><span class="p">,</span> <span class="s2">"1.x"</span><span class="p">,</span> <span class="s2">"example-widget"</span><span class="p">,</span> <span class="s2">"example.widget.old_report"</span><span class="p">)],</span>
+<span class="p">)</span>
+</code></pre></div>
+<p>At start, MEHO deletes each listed row that your package wrote, and logs
+<code>dead_handler_op_retired</code> once for each row it deletes. It never deletes a row of MEHO itself or
+of another package. Keep each entry in later versions, because an
+install can skip a version. Never use a listed operation id again. A row
+whose code is gone and that no list names stays, and MEHO logs
+<code>dead_handler_op_kept</code> for it: during an upgrade, an older MEHO server
+can share the database with a newer one.</p>
+<h2 id="6-say-which-meho-releases-fit">6. Say which MEHO releases fit<a class="headerlink" href="#6-say-which-meho-releases-fit" title="Permanent link">&para;</a></h2>
+<p>Your package names the kit versions it fits, in its <code>pyproject.toml</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="k">[project]</span>
+<span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"example-connectors"</span>
+<span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0.1.0"</span>
+<span class="n">dependencies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"meho-connector-kit&gt;=1.0,&lt;2"</span><span class="p">]</span>
+</code></pre></div>
+<p><code>&gt;=1.0,&lt;2</code> means kit version 1.0 or later, but before 2. Use the kit
+version of the oldest MEHO release you test against as the lower end.</p>
+<p><strong>The kit version of a MEHO release</strong> is in
+<code>backend/connector-kit/pyproject.toml</code> at the release tag. You can also
+read it from the image:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--entrypoint<span class="w"> </span>python<span class="w"> </span>ghcr.io/evoila/meho:v&lt;x.y.z&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-c<span class="w"> </span><span class="s2">"from importlib.metadata import version; print(version('meho-connector-kit'))"</span>
+</code></pre></div>
+<p><strong>When the range does not fit</strong>, the overlay build stops. It installs the
+wheels without any package index, against the kit of the base image, so a
+package that does not fit the kit cannot be installed.</p>
+<p>The kit is never published on a public package index. It ships only with
+MEHO's own image and its source code.</p>
+<h2 id="7-test">7. Test<a class="headerlink" href="#7-test" title="Permanent link">&para;</a></h2>
+<p>Test against the MEHO release you build for:</p>
+<ol>
+<li>Check out MEHO at the tag of that release.</li>
+<li>Copy your connector folder into
+   <code>backend/src/meho_backplane/connectors/</code> of the checkout, and your
+   tests next to it.</li>
+<li>In <code>backend/</code>, run <code>uv sync</code>, then your tests and MEHO's operation
+   contract check:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/cross/test_operation_contracts.py
+</code></pre></div>
+<p>The contract check reads every operation MEHO registers at start and
+   checks its texts, its schemas, its risk level and its approval
+   setting. It calls no vendor system.</p>
+<p>Your tests may use MEHO's own test setup inside the checkout. That setup
+is not part of the kit: it can change in any release.</p>
+<p>From MEHO 0.50.0, a test that looks up its own target (with
+<code>resolve_target</code>) binds the view of its own operator around that lookup,
+with <code>caller_view(operator)</code> from <code>meho_backplane.targets.caller_view</code>.
+Without it the lookup raises <code>NoTargetViewError</code>. Bind it around your own
+lookup only, never around the call of your operation: MEHO's dispatcher
+binds the caller's view for the handler. The test helpers of the template
+folder show both.</p>
+<h2 id="8-build-an-image">8. Build an image<a class="headerlink" href="#8-build-an-image" title="Permanent link">&para;</a></h2>
+<p><strong>Tier 1.</strong> Build an overlay image from the public MEHO image, pinned by
+its digest, with the script <code>deploy/connector-overlay/build.sh</code>. The
+build checks every wheel, installs it, and refuses a wheel that changes a
+file of the public image. The steps are in
+<a href="https://github.com/evoila/meho/blob/main/docs/codebase/connector-packages.md#tier-1-your-own-image">connector-packages.md, "Tier 1: your own image"</a>.</p>
+<p><strong>Tier 2.</strong> A person reviews each package version with a checklist and
+writes a review record. Only then does evoila build and sign the image.
+The steps are in
+<a href="https://github.com/evoila/meho/blob/main/docs/codebase/connector-packages.md#tier-2-an-image-evoila-signs">connector-packages.md, "Tier 2: an image evoila signs"</a>.</p>
+<h2 id="9-when-the-kit-changes">9. When the kit changes<a class="headerlink" href="#9-when-the-kit-changes" title="Permanent link">&para;</a></h2>
+<p>The kit version has two numbers:</p>
+<ul>
+<li>the <strong>first</strong> number goes up when a name is removed, or its inputs
+  change in a way that can break a package: a new input that can be given
+  by its place, a new input with no default, a changed default, type or
+  meaning of an input that exists, a new input on a function with a <code>**</code>
+  input, or any other change of the name (for example its answer type).
+  Your package may break. Read the notes and change your code;</li>
+<li>the <strong>second</strong> number goes up when names are only added, a name is
+  marked as old, or a function only gets new inputs that are given only by
+  name (after the <code>*</code> or after a <code>*args</code> input) and have a default. A
+  function with no such input before may get the <code>*</code> together with the
+  new inputs. Your package keeps working.</li>
+</ul>
+<p>When the kit changed, the MEHO release notes
+(<a href="https://github.com/evoila/meho/blob/main/CHANGELOG.md">CHANGELOG</a>) have
+a section <code>Connector kit</code>. It names the new kit version. For a change in
+the first number, each line says the smallest change a package must make.</p>
+<p>A name is never removed at once. First it is marked as old, on this page
+and in the release notes, with what to use instead. It may go in a later
+kit version.</p>
+<p>The full rules are in
+<a href="https://github.com/evoila/meho/blob/main/docs/codebase/connector-packages.md#the-connector-kit">connector-packages.md, "The connector kit"</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../../guides/add-ons/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Add-ons">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Add-ons
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../reference/" class="md-footer__link md-footer__link--next" aria-label="Next: Reference">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Reference
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 evoila Group — Apache 2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.footer", "navigation.top", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,4729 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Governance backplane for AI agents acting on infrastructure — policy-gated, audit-grade, MCP-native.">
+      
+      
+      
+        <link rel="canonical" href="https://evoila.github.io/meho/latest/guides/targets-and-secrets/">
+      
+      
+        <link rel="prev" href="../">
+      
+      
+        <link rel="next" href="../first-vmware-call/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Register targets and secrets - MEHO</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#register-targets-and-secrets" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="MEHO" class="md-header__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            MEHO
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Register targets and secrets
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../.." class="md-tabs__link">
+          
+  
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../can-do/" class="md-tabs__link">
+          
+  
+  
+  What MEHO can do
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../install/try-on-laptop/" class="md-tabs__link">
+          
+  
+  
+  Install & operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../clients/" class="md-tabs__link">
+          
+  
+  
+  Connect clients
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+  Do real work
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../extend/connector-kit/" class="md-tabs__link">
+          
+  
+  
+  Extend MEHO
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../project/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Project
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="MEHO" class="md-nav__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    MEHO
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deployment-shapes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment shapes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    What MEHO can do
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/installation-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/connectors-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/hidden-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secret values stay hidden
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install & operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install & operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/try-on-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try MEHO on your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/which-form/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Which install form is right for you?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-1-vmware-appliance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-2-linux-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 2: Linux server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-your-kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-vks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on VKS by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on OpenShift by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/setup-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The setup page and the settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-start-checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The first-start checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/laptop-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools for your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/backup-restore-update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up, restore and update
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/move-login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Move the login setup to another install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/common-problems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common problems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/ways-to-install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The install trail: full detail and your own parts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/credential-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credential backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-realm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak realm setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak break-glass: get admin access back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/company-login-authentik/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login with authentik
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/openbao-unseal-key/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenBao unseal key: who keeps what
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_23" id="__nav_3_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Company login
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/local-users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local users
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/ad-ldap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AD / LDAP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/entra-id/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entra ID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/customer-keycloak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own Keycloak
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/tls-ingress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLS and ingress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/upgrades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connect clients
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-surface-and-scopes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP surface and scopes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The meho CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/organisation-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Organisation setup for the Claude admin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-remote-shim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Other MCP clients (mcp-remote shim)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Do real work
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choose-a-registration-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose a registration path
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-a-targetsyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write a targets.yaml
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Write a targets.yaml">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#add-a-whole-vmware-cloud-foundation-stack" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add a whole VMware Cloud Foundation stack
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Add a whole VMware Cloud Foundation stack">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-vcf-automation-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What VCF Automation reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-record-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The record schema
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#use-a-secret-with-different-field-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use a secret with different field names
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-the-secret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage the secret
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Stage the secret">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#vault-default-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Vault (default backend)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Vault (default backend)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#store-the-credential-through-meho" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Store the credential through MEHO
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#google-secret-manager-credentialbackend-gsm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Google Secret Manager (credentialBackend: gsm)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#share-one-secret-between-targets-or-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Share one secret between targets, or not
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#targets-that-need-no-credential" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Targets that need no credential
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#keycloak-targets-need-a-managed-realm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keycloak targets need a managed realm
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#find-targets-whose-secret-is-outside-the-tenants-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find targets whose secret is outside the tenant's folder
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#change-a-secret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Change a secret
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#import-and-verify" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Import and verify
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mark-a-target-as-high-risk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mark a target as high risk
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#network-ports-and-account-rights-the-vmware-family" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Network ports and account rights: the VMware family
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-can-go-wrong-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What can go wrong here
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-vmware-call/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First VMware call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run your first operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sensors-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../approvals-and-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../who-is-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who is calling: person, personal agent, service agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tenant-bootstrap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add a tenant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../several-tenants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One person in several tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Topology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../broadcast/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Broadcast
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../phone-and-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEHO on your phone and laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../your-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tools: sign out one tool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-and-knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-forensics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit forensics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../policy-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../flight-recorder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flight recorder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hosted-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosted agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../event-ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Event ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../satellite-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Satellite gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../windows-and-guest-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows estate and in-guest execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../add-ons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add-ons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend MEHO
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend MEHO
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/connector-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/words/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Words we use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/mcp-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/maturity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maturity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choose-a-registration-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose a registration path
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-a-targetsyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write a targets.yaml
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Write a targets.yaml">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#add-a-whole-vmware-cloud-foundation-stack" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add a whole VMware Cloud Foundation stack
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Add a whole VMware Cloud Foundation stack">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-vcf-automation-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What VCF Automation reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-record-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The record schema
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#use-a-secret-with-different-field-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use a secret with different field names
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-the-secret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage the secret
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Stage the secret">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#vault-default-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Vault (default backend)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Vault (default backend)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#store-the-credential-through-meho" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Store the credential through MEHO
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#google-secret-manager-credentialbackend-gsm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Google Secret Manager (credentialBackend: gsm)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#share-one-secret-between-targets-or-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Share one secret between targets, or not
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#targets-that-need-no-credential" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Targets that need no credential
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#keycloak-targets-need-a-managed-realm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keycloak targets need a managed realm
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#find-targets-whose-secret-is-outside-the-tenants-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find targets whose secret is outside the tenant's folder
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#change-a-secret" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Change a secret
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#import-and-verify" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Import and verify
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mark-a-target-as-high-risk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mark a target as high risk
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#network-ports-and-account-rights-the-vmware-family" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Network ports and account rights: the VMware family
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-can-go-wrong-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What can go wrong here
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/evoila/meho/edit/main/docs-site/guides/targets-and-secrets.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="register-targets-and-secrets">Register targets and secrets<a class="headerlink" href="#register-targets-and-secrets" title="Permanent link">&para;</a></h1>
+<p>A <strong><a href="../../reference/words/#target">target</a></strong> is one system MEHO operates against — a Kubernetes API
+server, a vCenter, a Vault, a firewall. Registration gives the
+backplane three things: the coordinates to reach the system (<code>host</code>,
+<code>port</code>, TLS trust), the <code>product</code> token that selects which <a href="../../reference/words/#connector">connector</a>
+serves it, and a <code>secret_ref</code> — a <em>reference</em> into your credential
+store. MEHO never stores the credential itself; it resolves the
+reference at dispatch time, under an identity your store can audit.</p>
+<p>Until at least one target is registered and its probe is green, an
+agent session can discover <a href="../../reference/words/#operation">operations</a> but cannot act on anything —
+which is why this is the first guide.</p>
+<div class="admonition note">
+<p class="admonition-title">Prerequisites and roles</p>
+<ul>
+<li>A running backplane (<a href="../../install/">Install &amp; operate</a>)
+  and an authenticated CLI session
+  (<a href="../../clients/">Connect clients</a>):
+  <code>meho login https://meho.example.com</code>.</li>
+<li>Registration verbs (<code>import</code>, create, edit, delete) require the
+  <strong>tenant_admin</strong> role. Read verbs (<code>list</code>, <code>describe</code>, <code>probe</code>,
+  <code>discover</code>) need <strong>operator</strong>. If a step below answers
+  <code>403 insufficient_role</code>, that is your JWT's role, not a broken
+  deploy.</li>
+</ul>
+</div>
+<h2 id="choose-a-registration-path">Choose a registration path<a class="headerlink" href="#choose-a-registration-path" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>What it is</th>
+<th>When to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>CLI — <code>meho targets import</code></strong></td>
+<td>Bulk-import from a <code>targets.yaml</code> file you keep in version control.</td>
+<td>The canonical path. Your target registry becomes a reviewable, re-runnable file.</td>
+</tr>
+<tr>
+<td><strong>Operator console — "Targets" in the menu (<code>/ui/connectors</code>)</strong></td>
+<td>Create/edit forms plus a paste-or-upload <code>targets.yaml</code> import with a preview table.</td>
+<td>Console-first operators. Produces byte-identical writes to the CLI import.</td>
+</tr>
+<tr>
+<td><strong>REST — <code>POST /api/v1/targets</code></strong></td>
+<td>The API the other two paths call.</td>
+<td>Scripts that a person runs with their own login.</td>
+</tr>
+</tbody>
+</table>
+<p>Create, edit and delete on REST are for people only. A service login
+gets <code>403 human_principal_required</code>, also with the <strong>tenant_admin</strong>
+role. It registers a target with the <code>targets.register</code> operation,
+changes one with <code>targets.update</code> and removes one with <code>targets.remove</code>
+(connector <code>targets-registry-1.x</code>). Each new target and each change waits
+for a person's <a href="../../reference/words/#approval">approval</a>: no standing
+grant, run approval or agent grant covers it. The approval card shows the
+target's values, also its <code>extras</code>.</p>
+<p><strong>The CLI and REST wait for approval.</strong> A change made with your login
+token (<code>meho targets add</code>, <code>update</code>, <code>delete</code>, <code>import</code>, or a script on
+REST) waits until a person approves it. The command prints the approval
+id and exits 0; approving the request makes the change. Find it with
+<code>meho approvals list</code>, or in the console under approvals. A change you
+make in the operator console runs at once.</p>
+<p><strong>Register targets on the operator surfaces above.</strong> Registration is an
+operator-trust decision. For agents, the default <a href="../../reference/words/#mcp">MCP</a> tools only read
+targets (<code>list_targets</code>). A session that asked for the <code>mcp:admin</code>
+scope also has <code>meho_targets_register</code> and <code>meho_targets_update</code>
+(tenant_admin only). Through <code>call_operation</code>, the connector
+<code>targets-registry-1.x</code> offers <code>targets.register</code>, <code>targets.update</code>,
+<code>targets.remove</code> and <code>targets.probe</code>; every register and every update
+waits for a person's approval, and <code>targets.remove</code> always waits for one.</p>
+<p>MEHO has no MCP tool to stage a secret, on purpose: a password must
+never pass through an agent or a model. A person stores it with the
+CLI or the web console (see
+<a href="#store-the-credential-through-meho">Store the credential through MEHO</a>).
+This is also why the CLI is worth installing before your first agent
+session.</p>
+<h2 id="write-a-targetsyaml">Write a <code>targets.yaml</code><a class="headerlink" href="#write-a-targetsyaml" title="Permanent link">&para;</a></h2>
+<p>The file is a <code>targets:</code> list. A minimal, realistic pair — a
+Kubernetes cluster and a VMware appliance that is reached by IP:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">targets</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lab-rke2</span>
+<span class="w">    </span><span class="nt">product</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">k8s</span><span class="w">                    </span><span class="c1"># registered product token — NOT "kubernetes"</span>
+<span class="w">    </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">rke2-api.lab.example.com</span>
+<span class="w">    </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">6443</span>
+<span class="w">    </span><span class="nt">auth_model</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">shared_service_account</span>
+<span class="w">    </span><span class="nt">notes</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">RKE2 lab cluster, evaluation estate.</span>
+
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lab-vcenter</span>
+<span class="w">    </span><span class="nt">product</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vmware</span>
+<span class="w">    </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">192.0.2.15</span><span class="w">                </span><span class="c1"># reached by IP...</span>
+<span class="w">    </span><span class="nt">tls_server_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vc01.lab.example.com</span><span class="w">   </span><span class="c1"># ...but the cert's SAN is the FQDN</span>
+<span class="w">    </span><span class="nt">tls_ca_pin</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">|</span>
+<span class="w">      </span><span class="no">-----BEGIN CERTIFICATE-----</span>
+<span class="w">      </span><span class="no">...internal CA, PEM...</span>
+<span class="w">      </span><span class="no">-----END CERTIFICATE-----</span>
+<span class="w">    </span><span class="nt">notes</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vCenter reached by IP; SNI + cert verification pinned to the SAN name.</span>
+</code></pre></div>
+<p>The <code>vmware</code> entry needs a VMware connector package. Without one, MEHO
+refuses <code>product: vmware</code> with 422 <code>unknown_product</code>.</p>
+<p>Mapping rules the importer applies:</p>
+<ul>
+<li><strong>Recognised top-level keys</strong> map 1:1 to real columns: <code>name</code>,
+  <code>aliases</code>, <code>product</code>, <code>host</code>, <code>port</code>, <code>fqdn</code>, <code>secret_ref</code>,
+  <code>auth_model</code>, <code>vpn_required</code>, <code>notes</code>, <code>preferred_impl_id</code>,
+  <code>verify_tls</code>, <code>tls_ca_pin</code>, <code>tls_server_name</code>, <code>secret_field_map</code>,
+  <code>version</code> (a quoted string, for example <code>version: "9.0"</code>),
+  <code>flight_recorder_capture</code>, <code>extras</code>.</li>
+<li><strong><code>name</code>, <code>product</code>, and <code>host</code> are required</strong> and validated
+  locally before any HTTP request.</li>
+<li><strong>Unknown keys are not errors</strong> — they spill into the target's
+  <code>extras</code> JSON column, and the importer prints a warning for each one.
+  To carry your own annotations without the warning, put them under an
+  <code>extras:</code> block.</li>
+<li><strong><a href="../../reference/words/#detected-product-and-version"><code>fingerprint</code></a> is server-managed</strong> and dropped with a warning; the
+  probe verb is its only writer.</li>
+<li><code>verify_tls: false</code> and <code>tls_ca_pin</code> are mutually exclusive (422):
+  pin the CA <em>or</em> disable verification, never both.</li>
+<li><code>verify_tls</code>, <code>tls_ca_pin</code> and <code>tls_server_name</code> hold only for the
+  target's own host and port; an <code>https</code> request to another host is sent
+  with the normal certificate check of MEHO's trust store.</li>
+<li>Set <strong><code>tls_server_name</code></strong> whenever you reach an appliance by IP (or
+  by an alias) while its certificate only carries the FQDN — without
+  it, dispatch fails with <code>connector_tls_verify_failed</code>, carrying
+  Python's own <em>"IP address mismatch"</em> text inside
+  <code>extras.exception_message</code>.</li>
+<li>Some appliances also need their name when you reach them by IP,
+  because they pick the organisation from the name in the request. VCF
+  Automation and Aria Automation 8 (<code>product: vcfa</code>) work this way. Set
+  <strong><code>fqdn</code></strong> to the appliance's DNS name (<code>--fqdn</code> on
+  <code>meho targets add</code>), next to <code>tls_server_name</code>. See
+  <a href="#what-vcf-automation-reads">What VCF Automation reads</a>.</li>
+<li>If a target has a <code>tls_ca_pin</code> and TLS fails, the error says the pin
+  is stale. It does not tell you to set a pin. <code>extras.pin_stale</code> is
+  <code>true</code>, and <code>extras.presented_certificate</code> shows the issuer, the
+  subject and the SHA-256 fingerprint of the certificate the host
+  presents now. This happens when the host certificate was re-issued.
+  For an ESXi host or a vCenter whose certificates come from the VMCA
+  (the vCenter's own certificate authority), pin the <strong>VMCA root CA</strong>,
+  not the host certificate. Then a later re-issue does not break the
+  target. Update the pin with <code>--update</code>.</li>
+</ul>
+<p>You can leave <code>secret_ref</code> out entirely — see the next section.</p>
+<h3 id="add-a-whole-vmware-cloud-foundation-stack">Add a whole VMware Cloud Foundation stack<a class="headerlink" href="#add-a-whole-vmware-cloud-foundation-stack" title="Permanent link">&para;</a></h3>
+<p>VMware Cloud Foundation (VCF) is not one system. It is many systems
+that run side by side. Each part has its own address and its own login,
+so <strong>each part is its own target</strong>. Add one target for each part you
+want MEHO to operate.</p>
+<p>The <code>product</code> value of a target is the first part of the connector id:
+the part before the first dash. For example <code>vmware-rest-9.0</code> gives
+<code>vmware</code>, <code>sddc-vcf5-5.0</code> gives <code>sddc</code>, and <code>vault-1.x</code> gives <code>vault</code>.
+This table lists the value for each VCF part. The connector ids
+are in the <a href="../../reference/connectors/#evoilas-enterprise-pack">connector reference</a>.</p>
+<table>
+<thead>
+<tr>
+<th>VCF part</th>
+<th><code>product</code> value</th>
+<th>Connector ids</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>vCenter</td>
+<td><code>vmware</code></td>
+<td><code>vmware-rest-9.0</code>, <code>vmware-rest-8.0</code></td>
+</tr>
+<tr>
+<td>NSX Manager</td>
+<td><code>nsx</code></td>
+<td><code>nsx-rest-9.0</code>, <code>nsx-rest-4.2</code></td>
+</tr>
+<tr>
+<td>SDDC Manager</td>
+<td><code>sddc</code></td>
+<td><code>sddc-rest-9.0</code>, <code>sddc-vcf5-5.0</code></td>
+</tr>
+<tr>
+<td>VCF Installer and Cloud Builder</td>
+<td><code>installer</code></td>
+<td><code>installer-rest-9.1</code>, <code>installer-cb-5.0</code></td>
+</tr>
+<tr>
+<td>VCF fleet management</td>
+<td><code>fleet</code></td>
+<td><code>fleet-lcm-9.0</code>, <code>fleet-rest-9.0</code></td>
+</tr>
+<tr>
+<td>VCF Operations</td>
+<td><code>vrops</code></td>
+<td><code>vrops-rest-9.0</code>, <code>vrops-vrops8-8.0</code></td>
+</tr>
+<tr>
+<td>VCF Operations for logs</td>
+<td><code>vrli</code></td>
+<td><code>vrli-rest-9.0</code>, <code>vrli-vrli8-8.0</code></td>
+</tr>
+<tr>
+<td>VCF Operations orchestrator</td>
+<td><code>vro</code></td>
+<td><code>vro-rest-9.0</code></td>
+</tr>
+<tr>
+<td>VCF Automation</td>
+<td><code>vcfa</code></td>
+<td><code>vcfa-rest-9.0</code>, <code>vcfa-vra8-8.0</code></td>
+</tr>
+<tr>
+<td>VCF Identity Broker</td>
+<td><code>idb</code></td>
+<td><code>idb-rest-9.0</code>, <code>idb-wsa-3.3</code></td>
+</tr>
+</tbody>
+</table>
+<p>The connectors for VCF come with evoila's enterprise pack. Without the
+pack, MEHO refuses these <code>product</code> values with 422 <code>unknown_product</code>.
+That answer lists the <code>valid_products</code> of your backplane. The
+same list is in <code>meho connector list</code>. Use the value from that list if
+it ever differs from this table.</p>
+<p>A stack with the main parts looks like this. The names and the
+addresses (<code>192.0.2.0/24</code>) are examples. Where a target has no
+<code>secret_ref</code>, the server derives one secret path for each target (see
+<a href="#stage-the-secret">Stage the secret</a>).</p>
+<div class="highlight"><pre><span></span><code><span class="nt">targets</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vcenter-lab</span>
+<span class="w">    </span><span class="nt">product</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vmware</span>
+<span class="w">    </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">192.0.2.21</span>
+<span class="w">    </span><span class="nt">tls_server_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vcenter-lab.example.com</span>
+
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nsx-lab</span>
+<span class="w">    </span><span class="nt">product</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nsx</span>
+<span class="w">    </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">192.0.2.22</span>
+<span class="w">    </span><span class="nt">tls_server_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nsx-lab.example.com</span>
+
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">sddc-lab</span>
+<span class="w">    </span><span class="nt">product</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">sddc</span>
+<span class="w">    </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">192.0.2.23</span>
+<span class="w">    </span><span class="nt">tls_server_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">sddc-lab.example.com</span>
+
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vcfops-lab</span>
+<span class="w">    </span><span class="nt">product</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vrops</span>
+<span class="w">    </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">192.0.2.24</span>
+<span class="w">    </span><span class="nt">tls_server_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vcfops-lab.example.com</span>
+
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vcfa-lab</span>
+<span class="w">    </span><span class="nt">product</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vcfa</span>
+<span class="w">    </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">192.0.2.25</span>
+<span class="w">    </span><span class="nt">fqdn</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vcfa-lab.example.com</span><span class="w">      </span><span class="c1"># the appliance picks the organisation from this name</span>
+<span class="w">    </span><span class="nt">tls_server_name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vcfa-lab.example.com</span>
+<span class="w">    </span><span class="nt">extras</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">domain</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">example-org</span><span class="w">           </span><span class="c1"># the tenant organisation to log in to</span>
+<span class="w">      </span><span class="nt">provider_username</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">provider-svc</span>
+<span class="w">      </span><span class="nt">provider_secret_ref</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tenants/&lt;tenant-id&gt;/vcfa-lab-provider</span>
+</code></pre></div>
+<p>Add the other parts (<code>fleet</code>, <code>vrli</code>, <code>vro</code>, <code>idb</code>, <code>installer</code>) the same
+way: a <code>name</code>, the <code>product</code> value from the table, and a <code>host</code>. Add
+<code>tls_ca_pin</code> or <code>tls_server_name</code> as for any target. Then
+<a href="#import-and-verify">import and probe</a> each one. A probe that is green
+for a part shows that MEHO reaches it and identified its product and version.</p>
+<h4 id="what-vcf-automation-reads">What VCF Automation reads<a class="headerlink" href="#what-vcf-automation-reads" title="Permanent link">&para;</a></h4>
+<p>VCF Automation has two login planes on one appliance: the provider plane
+and the tenant plane. The connector reads these values.</p>
+<table>
+<thead>
+<tr>
+<th>Where</th>
+<th>Name</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Target <code>fqdn</code></td>
+<td><code>fqdn</code></td>
+<td>The appliance picks the organisation from the <code>Host</code> name. When you reach it by IP, set <code>fqdn</code> to its FQDN.</td>
+</tr>
+<tr>
+<td>Target <code>extras</code></td>
+<td><code>domain</code></td>
+<td>The tenant organisation to log in to. It is a target setting, <strong>not</strong> a field in the secret.</td>
+</tr>
+<tr>
+<td>Target <code>extras</code></td>
+<td><code>provider_username</code></td>
+<td>Optional. The user name for the provider plane, when the provider plane needs another login than the tenant plane.</td>
+</tr>
+<tr>
+<td>Target <code>extras</code></td>
+<td><code>provider_secret_ref</code></td>
+<td>Optional. The <code>secret_ref</code> of a second secret that holds the login of the provider user. It follows the same rules as <code>secret_ref</code> for your credential backend.</td>
+</tr>
+<tr>
+<td>Secret</td>
+<td><code>username</code>, <code>password</code></td>
+<td>The tenant login.</td>
+</tr>
+<tr>
+<td>Secret</td>
+<td><code>refresh_token</code></td>
+<td>Optional. A VCF Automation API token. For a VCF Automation 9.1 target whose appliance does not serve the usual login, add it to the secret of the target.</td>
+</tr>
+</tbody>
+</table>
+<p>Set these with <code>meho targets update</code>, for example
+<code>meho targets update vcfa-lab --extra domain=example-org</code>. <code>--extra</code> on
+<code>update</code> replaces the whole <code>extras</code> map, so pass every key you want to
+keep.</p>
+<p>The exact rules for each product, such as which login the provider plane
+uses when you set no <code>provider_username</code>, are in the setup guide that
+comes with the enterprise pack.</p>
+<h3 id="the-record-schema">The record schema<a class="headerlink" href="#the-record-schema" title="Permanent link">&para;</a></h3>
+<p>One entry of the <code>targets:</code> list has a published JSON Schema:
+<a href="https://github.com/evoila/meho/blob/main/docs/schemas/target-record-v1.schema.json"><code>docs/schemas/target-record-v1.schema.json</code></a>.
+The toolkit repos and MEHO use the same description, so a file that
+passes the schema imports without edits. The fields are the keys listed
+above, plus <code>fingerprint</code>: the detected product and version (<code>vendor</code>,
+<code>product</code>, <code>version</code>, <code>build</code>, <code>edition</code>, <code>reachable</code>, <code>probed_at</code>,
+<code>probe_method</code> and <code>extras</code>, and the optional <code>reason</code> and <code>refusal</code> of a
+failed probe). A file may carry <code>fingerprint</code>. The import
+skips it with a warning, because only a probe writes it.</p>
+<p>The schema allows keys it does not list. The import keeps them in
+<code>extras</code> and warns. The CLI import and the console import map the same
+keys.</p>
+<p>The schema has the same limits as the API. A name or alias has no
+spaces, line breaks or <code>/</code>. <code>secret_field_map</code> holds at most 50
+entries. A CA pin (<code>tls_ca_pin</code>) does not go together with
+<code>verify_tls: false</code>. <code>version</code> is text, for example <code>"8.0"</code>, or <code>null</code>.</p>
+<h3 id="use-a-secret-with-different-field-names">Use a secret with different field names<a class="headerlink" href="#use-a-secret-with-different-field-names" title="Permanent link">&para;</a></h3>
+<p>A connector reads fixed field names from the secret. For example, SSH
+reads <code>ssh_private_key</code> and <code>username</code>. If your secret already holds the
+right values under other names, you do not need a copy. Tell MEHO which
+field to read instead with <code>secret_field_map</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">targets</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">web-01</span>
+<span class="w">    </span><span class="nt">product</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">linux</span>
+<span class="w">    </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">web-01.example.com</span>
+<span class="w">    </span><span class="nt">secret_field_map</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">ssh_private_key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">private_key</span><span class="w">   </span><span class="c1"># the connector field: the field in your secret</span>
+<span class="w">      </span><span class="nt">username</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">login</span>
+</code></pre></div>
+<p>On the CLI, use <code>--secret-field ssh_private_key=private_key</code> with
+<code>meho targets add</code>, <code>meho targets update</code> or <code>meho targets import</code>.
+<code>meho targets probe</code> then checks that every field the map points to
+exists in the secret. It names any missing field, never a value. For SSH,
+a field named <code>private_key</code> also works with no map at all.</p>
+<h2 id="stage-the-secret">Stage the secret<a class="headerlink" href="#stage-the-secret" title="Permanent link">&para;</a></h2>
+<p>Every target that needs credentials carries a <code>secret_ref</code>. Which
+store it points at is decided by your deploy's credential backend
+(<code>vault</code>, the default, or <code>gsm</code> — see the
+<a href="../../install/">install trail</a>).</p>
+<h3 id="vault-default-backend">Vault (default backend)<a class="headerlink" href="#vault-default-backend" title="Permanent link">&para;</a></h3>
+<p>The <code>secret_ref</code> is the <strong>logical KV-v2 path relative to the <code>secret</code>
+mount</strong> — never include the mount or the <code>/data/</code> segment. The
+canonical, enforced layout is per-<a href="../../reference/words/#tenant">tenant</a>:</p>
+<div class="highlight"><pre><span></span><code>tenants/&lt;tenant-id&gt;/&lt;target-name&gt;
+</code></pre></div>
+<p>If you omit <code>secret_ref</code> at registration, <strong>the server derives exactly
+that path for you</strong>. The reliable recipe is therefore: register first,
+read the derived reference back, then store the secret at it through MEHO.</p>
+<h4 id="store-the-credential-through-meho">Store the credential through MEHO<a class="headerlink" href="#store-the-credential-through-meho" title="Permanent link">&para;</a></h4>
+<p>MEHO stores the credential for you. The write uses the operation
+<code>vault.kv.put</code>. It has the risk level <code>dangerous</code>, and <strong>it always waits for
+a person's approval.</strong> No grant and no run approval covers it. While it
+waits, MEHO keeps the value encrypted. The audit row keeps only a hash of
+it, never the value. This recipe is for installs that use Vault or the
+built-in OpenBao. It is not for Google Secret Manager (see below).</p>
+<ol>
+<li>
+<p>Read the derived reference:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>targets<span class="w"> </span>describe<span class="w"> </span>lab-vcenter
+<span class="c1">#   ...</span>
+<span class="c1">#   secret_ref:        tenants/4f6f6f6f-.../lab-vcenter</span>
+</code></pre></div>
+</li>
+<li>
+<p>Make a new, empty file that only you can read:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">CREDS</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span>mktemp<span class="k">)</span><span class="s2">"</span>
+</code></pre></div>
+<p><code>mktemp</code> always makes a new file with a new name, readable only by
+you. It never reuses an old file. Then open the file <code>$CREDS</code> in an
+editor and write the credential. The password stays out of your shell
+history:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"username"</span><span class="p">:</span><span class="w"> </span><span class="s2">"svc-meho"</span><span class="p">,</span><span class="w"> </span><span class="nt">"password"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;password&gt;"</span><span class="p">}</span>
+</code></pre></div>
+<p>Save the file.</p>
+</li>
+<li>
+<p>Send it. Use the mount <code>secret</code> and the <code>secret_ref</code> from step 1:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>vault<span class="w"> </span>kv<span class="w"> </span>put<span class="w"> </span>secret<span class="w"> </span>tenants/4f6f6f6f-.../lab-vcenter<span class="w"> </span>--data<span class="w"> </span>@<span class="s2">"</span><span class="nv">$CREDS</span><span class="s2">"</span>
+<span class="c1"># → status: awaiting_approval</span>
+<span class="c1">#   approval id: 4b1c… — inspect with: meho approvals show 4b1c…</span>
+</code></pre></div>
+<p>You need no <code>--target</code> for this, also not on the built-in OpenBao.
+MEHO logs in to its own Vault with your own login, so you need no
+Vault token of your own. If you registered the Vault as a target,
+<code>--target &lt;its name&gt;</code> works too, as in
+<a href="../tenant-bootstrap/#step-8-check-the-first-login-and-the-secret-access">Add a tenant, Step 8</a>.
+The <code>--data</code> flag reads a file with <code>@&lt;file&gt;</code>. It does not read
+standard input, and you should never put the password in the command
+itself. If MEHO refuses the path, check that the mount is <code>secret</code> and
+that the path is the <code>secret_ref</code> from step 1.</p>
+</li>
+<li>
+<p>A person approves the request. When they approve, MEHO runs the
+   write with <strong>the approver's</strong> Vault rights, not yours. MEHO also
+   checks your own write rights before the request waits. So both of
+   you need the right to write the exact path from step 1.</p>
+<ul>
+<li><strong>On the built-in OpenBao (the default install):</strong> a tenant
+  operator (<code>MEHO-Operators</code>) may write only under
+  <code>tenants/&lt;tenant-id&gt;/rotation/</code>. They cannot write the target's
+  path. So use a tenant admin (<code>MEHO-Admins</code>) for both steps: an
+  admin sends the request, and an admin approves it. If you are the
+  only admin, you may approve your own request with a click in the
+  web console, or on the command line. See
+  <a href="../approvals-and-break-glass/#approve-on-the-command-line">Approve on the command line</a>.</li>
+<li><strong>On your own Vault:</strong> the Vault policies of both people must allow
+  a write on the exact path. MEHO's own rules on who may approve
+  still hold: see
+  <a href="../approvals-and-break-glass/#who-may-approve">Who may approve</a>.
+  The write also needs the approval hand-off key. See
+  <a href="../../install/#the-approval-hand-off-key">The approval hand-off key</a>.</li>
+</ul>
+<p>On the command line, use the approval id from step 3:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>approvals<span class="w"> </span>approve<span class="w"> </span>4b1c…
+</code></pre></div>
+<p>Approving runs the write at once. No second step follows.</p>
+</li>
+<li>
+<p>Delete the file after the write is done:</p>
+<div class="highlight"><pre><span></span><code>rm<span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><span class="nv">$CREDS</span><span class="s2">"</span>
+</code></pre></div>
+<p>If the request was rejected, nothing was stored. Delete the file
+anyway. Fix the cause the person gave, make the file again (step 2)
+and send it again (step 3).</p>
+</li>
+</ol>
+<p><strong>The same in the web console.</strong> Open the page <strong>Vault</strong> (<code>/ui/vault</code>),
+press <strong>Write secret</strong>, and fill in the mount <code>secret</code>, the path from
+step 1, and the JSON body. The form shows that the write waits for
+approval. Approve it on the page <strong>Approvals</strong>.</p>
+<div class="admonition warning">
+<p class="admonition-title">An agent must not send a password</p>
+<p>Never send a password through <code>call_operation</code> or any other agent
+tool. The value would pass through the model. Store the credential
+yourself, as above.</p>
+</div>
+<p>The two path notations trip everyone once, so:</p>
+<table>
+<thead>
+<tr>
+<th>Context</th>
+<th>Path shape</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MEHO <code>secret_ref</code></td>
+<td>logical, no mount</td>
+<td><code>tenants/&lt;tenant-id&gt;/lab-vcenter</code></td>
+</tr>
+<tr>
+<td>Vault CLI / API</td>
+<td>mount-prefixed</td>
+<td><code>secret/tenants/&lt;tenant-id&gt;/lab-vcenter</code></td>
+</tr>
+</tbody>
+</table>
+<p>Rules the backplane enforces:</p>
+<ul>
+<li>An explicitly supplied Vault <code>secret_ref</code> must stay <strong>inside your
+  tenant subtree</strong> (<code>tenants/&lt;tenant-id&gt;/…</code>). Anything else is
+  rejected at registration with a structured 422
+  (<code>secret_ref_outside_tenant_scope</code>) that names the expected path —
+  because your operator Vault identity could never read it at
+  dispatch anyway.</li>
+<li>A mount- or API-shaped ref (<code>secret/data/…</code>, <code>kv/data/…</code>,
+  <code>data/…</code>) is rejected at read time: Vault inserts the <code>/data/</code>
+  segment itself, so a prefixed value double-resolves to a 404.</li>
+<li>Most connectors expect the fields <strong><code>username</code></strong> and
+  <strong><code>password</code></strong>. Some want a different shape — the Kubernetes
+  connector reads a single field named <strong><code>kubeconfig</code></strong> holding the
+  kubeconfig YAML. The per-connector field contract is listed in each
+  connector's onboarding notes
+  (<a href="https://github.com/evoila/meho/tree/main/docs/cross-repo"><code>docs/cross-repo/</code></a>).</li>
+</ul>
+<p>The <code>--data</code> file is a JSON object, so the kubeconfig text goes into
+one JSON string. This one-liner builds the file from a kubeconfig
+without printing it:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Kubernetes example — one field, whole kubeconfig as the value:</span>
+<span class="c1"># mktemp makes a new file that only you can read.</span>
+<span class="nv">CREDS</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span>mktemp<span class="k">)</span><span class="s2">"</span>
+python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">'import json,sys; print(json.dumps({"kubeconfig": open(sys.argv[1]).read()}))'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>rke2-kubeconfig.yaml<span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$CREDS</span><span class="s2">"</span>
+meho<span class="w"> </span>vault<span class="w"> </span>kv<span class="w"> </span>put<span class="w"> </span>secret<span class="w"> </span>tenants/&lt;tenant-id&gt;/lab-rke2<span class="w"> </span>--data<span class="w"> </span>@<span class="s2">"</span><span class="nv">$CREDS</span><span class="s2">"</span>
+<span class="c1"># After the request is approved and the write is done:</span>
+rm<span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><span class="nv">$CREDS</span><span class="s2">"</span>
+</code></pre></div>
+<h3 id="google-secret-manager-credentialbackend-gsm">Google Secret Manager (<code>credentialBackend: gsm</code>)<a class="headerlink" href="#google-secret-manager-credentialbackend-gsm" title="Permanent link">&para;</a></h3>
+<p>The ref grammar is:</p>
+<div class="highlight"><pre><span></span><code>gsm:&lt;project-id&gt;/&lt;secret-name&gt;[/versions/&lt;version&gt;][#&lt;field&gt;]
+</code></pre></div>
+<ul>
+<li><code>gsm:my-project/lab-vcenter-creds</code> — latest version, whole payload.</li>
+<li><code>gsm:my-project/lab-vcenter-creds/versions/3</code> — pinned version.</li>
+<li><code>gsm:my-project/lab-vcenter-creds#password</code> — one field only.</li>
+</ul>
+<p>The secret's payload <strong>must be a JSON object of named fields</strong>, e.g.
+<code>{"username": "svc-meho", "password": "..."}</code> — the same field names
+the connector expects on Vault. A kubeconfig ref looks like
+<code>gsm:my-project/lab-rke2-kubeconfig#kubeconfig</code>.</p>
+<p>On a GSM deploy, set <code>secret_ref</code> explicitly in the YAML (the
+server-derived default is the Vault layout).</p>
+<p>MEHO reads a <code>gsm:</code> secret only from a Google Cloud project listed in
+the setting <code>GSM_PARAM_ALLOWED_PROJECTS</code> (comma-separated project ids,
+set through the chart's <code>extraEnv</code>). The list is empty by default, so
+list your projects before you register targets. A target whose
+<code>secret_ref</code> names a project that is not listed is refused at
+registration (422 <code>secret_ref_project_not_allowed</code>), and a stored
+target in such a project fails every dispatch with
+<code>connector_error: GcpSecretManagerReadError</code> until the project is
+listed. The same list applies to <code>gsm:</code> refs in operation parameters.</p>
+<h3 id="share-one-secret-between-targets-or-not">Share one secret between targets, or not<a class="headerlink" href="#share-one-secret-between-targets-or-not" title="Permanent link">&para;</a></h3>
+<p>MEHO lets two targets name the same <code>secret_ref</code>. Use one secret for
+several targets only when one account is right for all of them. This is
+what it means:</p>
+<ul>
+<li><strong>Rights.</strong> Every call on every one of these targets runs with the
+  rights of that one account. A read-only target and a target that
+  changes things need two accounts, so give them two secrets.</li>
+<li><strong>Approvals.</strong> The approval rules depend on the operation, not on the
+  secret. A shared secret does not weaken them, and it does not make a
+  change wait less. It does mean that an approved change on one target
+  runs with an account that the other targets also use.</li>
+<li><strong>Audit.</strong> MEHO writes one <a href="../../reference/words/#audit-record">audit row</a> for each call. The row names the
+  target and the person (or agent) who made the call, also when targets
+  share a secret. The vendor sees only the one account, so the vendor's
+  own log cannot tell the targets apart. Use one secret for each target
+  when you need that in the vendor's log.</li>
+<li><strong>Logins.</strong> Some vendors allow one session for each user. For many
+  connectors, two targets of one tenant that use the same secret and the
+  same login address share one login and one token, so they do not end
+  each other's session. Targets with different secrets log in on their
+  own.</li>
+<li><strong>Rotation.</strong> When you change the shared secret, change it once. Then
+  send <code>meho targets update &lt;name&gt; --secret-ref &lt;same-ref&gt;</code> for each
+  target, to make MEHO read it again (see
+  <a href="#change-a-secret">Change a secret</a>).</li>
+</ul>
+<p>For a VCF stack, a simple rule works: one secret for each target, named
+after the target. Share a secret only for targets of the same product
+that need the same rights, for example several vCenter targets that
+use one read-only account.</p>
+<h3 id="targets-that-need-no-credential">Targets that need no credential<a class="headerlink" href="#targets-that-need-no-credential" title="Permanent link">&para;</a></h3>
+<p>Some products need no login, for example a Prometheus that you reach
+through a port-forward. If you leave <code>secret_ref</code> out, the server still
+derives the default path, and every call then fails on the Vault read.
+To store the target with no credential, send an explicit null:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Create it with no credential, over plain HTTP:</span>
+meho<span class="w"> </span>targets<span class="w"> </span>add<span class="w"> </span>lab-prom<span class="w"> </span>--product<span class="w"> </span>prometheus<span class="w"> </span>--host<span class="w"> </span>prom.example.com<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--port<span class="w"> </span><span class="m">9090</span><span class="w"> </span>--no-secret-ref<span class="w"> </span>--extra<span class="w"> </span><span class="nv">scheme</span><span class="o">=</span>http
+
+<span class="c1"># Or fix a target that already exists:</span>
+meho<span class="w"> </span>targets<span class="w"> </span>update<span class="w"> </span>lab-prom<span class="w"> </span>--clear<span class="w"> </span>secret-ref<span class="w"> </span>--extra<span class="w"> </span><span class="nv">scheme</span><span class="o">=</span>http
+</code></pre></div>
+<p><code>--extra</code> on <code>update</code> replaces the whole <code>extras</code> map, so pass every key
+you want to keep. To change one key and keep the others, use
+<code>--set-extra key=value</code> (a text value), <code>--set-extra-json key=&lt;json&gt;</code> (a
+number, <code>true</code> or <code>false</code>, a list or a map) and <code>--unset-extra key</code>. Each
+can be repeated. <code>--clear extra</code> removes every extra, and <code>--clear alias</code>
+removes every alias. In YAML, write <code>secret_ref: null</code>.</p>
+<h3 id="keycloak-targets-need-a-managed-realm">Keycloak targets need a managed realm<a class="headerlink" href="#keycloak-targets-need-a-managed-realm" title="Permanent link">&para;</a></h3>
+<p>A Keycloak target must name the realm MEHO manages, in
+<code>extras.managed_realm</code>. MEHO has no built-in realm. Without it, MEHO
+refuses to create or update the target, and refuses every operation on
+it. The target works on that realm only: a call that names another realm
+is refused.</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>targets<span class="w"> </span>add<span class="w"> </span>lab-sso<span class="w"> </span>--product<span class="w"> </span>keycloak<span class="w"> </span>--host<span class="w"> </span>sso.example.com<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--extra<span class="w"> </span><span class="nv">managed_realm</span><span class="o">=</span>example
+</code></pre></div>
+<p>To correct it later, change that one key; every other extra stays:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>targets<span class="w"> </span>update<span class="w"> </span>lab-sso<span class="w"> </span>--set-extra<span class="w"> </span><span class="nv">managed_realm</span><span class="o">=</span>example
+</code></pre></div>
+<p>In YAML, put it under <code>extras:</code> (<code>managed_realm: example</code>). The optional
+<code>extras.admin_realm</code> is the realm the target logs in to; it is <code>master</code>
+when you leave it out.</p>
+<ul>
+<li>A realm is one plain name: no <code>/</code>, <code>\</code>, <code>?</code>, <code>#</code> or <code>%</code>, no spaces at
+  the start or the end, not only dots, and at most 255 characters. MEHO
+  does not trim a value; it refuses it.</li>
+<li>MEHO allows a managed realm that is the admin realm, or the realm MEHO
+  itself signs in with, but it warns you. When the warning shows depends
+  on how you make the change:</li>
+<li>You make it in the console, or with <code>meho targets add</code> or <code>update</code>
+    after a person's login: the warning shows at once, after the save.</li>
+<li>A request made with a token waits for a person to approve it (an AI
+    agent's call, or a call with an API token). The warning is on the
+    approval card, so the approver sees it before approving. It is in the
+    result again after the approval.</li>
+<li>A settings file import writes at once. Its preview and its result
+    both list the warning, with the path of the target entry.</li>
+<li>Each later write on that target also shows the warning on its
+    approval card.</li>
+<li><code>meho doctor</code> lists the Keycloak targets MEHO refuses. A platform
+  admin sees the targets of every tenant. You can fix one with
+  <code>meho targets update</code>, or in the console edit form ("Managed realm").</li>
+</ul>
+<h2 id="find-targets-whose-secret-is-outside-the-tenants-folder">Find targets whose secret is outside the tenant's folder<a class="headerlink" href="#find-targets-whose-secret-is-outside-the-tenants-folder" title="Permanent link">&para;</a></h2>
+<p>MEHO keeps each tenant's secrets under the tenant's own folder in the
+secret store (Vault or OpenBao). When a target's <code>secret_ref</code> points
+outside that folder, MEHO writes a warning to the server log. It writes the
+warning at most once an hour for each target in each server process. After
+a restart, or with more than one server process, the warning can come more
+often. The warning never stops the read: the call still works. Move the
+secret into the tenant's folder.</p>
+<p>A target is listed, and a read of its secret warns, when its secret path
+lies outside the tenant's folder, whoever built the path. A target of a
+tenant with its own store role is listed too. A read of its secret is
+refused, with no warning.</p>
+<p>To list these targets, run this as an admin:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>targets<span class="w"> </span>outside-folder
+</code></pre></div>
+<p>A tenant admin sees their own tenant. A platform admin sees every tenant,
+or one tenant with <code>--tenant &lt;tenant-id&gt;</code>. To list one tenant you are a
+member of, choose it first, so your own role there applies, and then name
+its ID:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>tenants<span class="w"> </span>use<span class="w"> </span>&lt;name&gt;
+meho<span class="w"> </span>targets<span class="w"> </span>outside-folder<span class="w"> </span>--tenant<span class="w"> </span>&lt;tenant-id&gt;
+</code></pre></div>
+<p>Without <code>--tenant</code>, a platform admin still sees every tenant. The list of
+every tenant leaves out each other tenant where you are a member without
+the admin role. Each row has the target name, the
+tenant, the <code>secret_ref</code> and why it is outside. The same list is at
+<code>GET /api/v1/targets/checks/outside-tenant-folder</code>.</p>
+<p>The folder is set by <code>VAULT_KV_TENANT_SCOPE_PREFIX</code>, with the tenant id in
+place of <code>{tenant_id}</code>. By default it is <code>secret/tenants/&lt;tenant-id&gt;/</code>.
+Ask the person who runs your MEHO install if your install uses another
+folder.</p>
+<p>To move a target into the folder:</p>
+<ol>
+<li>Store the secret again in the tenant's folder, with
+   <code>meho vault kv put</code> as in
+   <a href="#store-the-credential-through-meho">Store the credential through MEHO</a>.
+   With the default folder, that is <code>tenants/&lt;tenant-id&gt;/&lt;target-name&gt;</code>
+   in the <code>secret</code> mount.</li>
+<li>Run <code>meho targets update &lt;name&gt; --secret-ref &lt;new path&gt;</code>. With the
+   default folder, the new path is <code>tenants/&lt;tenant-id&gt;/&lt;target-name&gt;</code>.</li>
+<li>The update waits until a person approves it. The command prints the
+   approval request. Wait for the approval.</li>
+<li>Run <code>meho targets outside-folder</code> again. The target is gone from the list.</li>
+</ol>
+<p>When the folder check is off on your install, the command says
+"The folder check is off on this install" and lists nothing.</p>
+<h2 id="change-a-secret">Change a secret<a class="headerlink" href="#change-a-secret" title="Permanent link">&para;</a></h2>
+<p>MEHO keeps a login for each target for a while, so it does not have to
+log in on every call. When you change a secret only in Vault (or your
+secret store), MEHO keeps using the old login until it expires.</p>
+<p>To make MEHO read the secret again right away, send the same
+<code>secret_ref</code> again:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>targets<span class="w"> </span>update<span class="w"> </span>lab-vcenter<span class="w"> </span>--secret-ref<span class="w"> </span>tenants/&lt;tenant-id&gt;/lab-vcenter
+</code></pre></div>
+<p>Any change to how MEHO reaches or logs in to a target (for example
+<code>--host</code>, <code>--secret-ref</code>, or <code>--extra</code>) does the same: the next call
+logs in with the new values.</p>
+<p>The MEHO server that gets the update drops its login at once. Any
+other backplane server, and any <a href="../../reference/words/#satellite-runner">satellite runner</a>, drops its login on
+its next call to that target.</p>
+<h2 id="import-and-verify">Import and verify<a class="headerlink" href="#import-and-verify" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="c1"># 1. Preview — classifies every entry CREATE / UPDATE, writes nothing:</span>
+meho<span class="w"> </span>targets<span class="w"> </span>import<span class="w"> </span>targets.yaml<span class="w"> </span>--dry-run
+
+<span class="c1"># 2. Apply. Default mode aborts before any write if a name already exists:</span>
+meho<span class="w"> </span>targets<span class="w"> </span>import<span class="w"> </span>targets.yaml
+<span class="c1">#   Applied: 0 created, 0 updated, 2 waiting for approval.</span>
+<span class="c1">#   Each target is created when a person approves its request.</span>
+
+<span class="c1"># 3. Iterate later with --update: PATCHes existing names, creates new ones.</span>
+<span class="c1">#    The PATCH is sparse — fields your YAML omits are left untouched.</span>
+meho<span class="w"> </span>targets<span class="w"> </span>import<span class="w"> </span>targets.yaml<span class="w"> </span>--update
+</code></pre></div>
+<p>Each row of the file makes its own approval request, because the CLI
+calls with a token. A file with 50 rows makes 50 requests. For a large
+file, use one of these:</p>
+<ul>
+<li>Import the file in the operator console. A person in the console
+  writes at once.</li>
+<li>Give the import a change ticket. Then a person goes through all its
+  rows with one command. It shows each row and asks for a yes.</li>
+</ul>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>--work-ref<span class="w"> </span>gh:acme/ops#42<span class="w"> </span>targets<span class="w"> </span>import<span class="w"> </span>targets.yaml
+meho<span class="w"> </span>approvals<span class="w"> </span>approve<span class="w"> </span>--filter-work-ref<span class="w"> </span>gh:acme/ops#42<span class="w"> </span>--in-order
+</code></pre></div>
+<p>Then probe. A target exists only after a person approved its request, so
+approve the rows first. The probe invokes the connector matched to the
+target's <code>product</code>, live, and persists the resulting fingerprint:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>approvals<span class="w"> </span>approve<span class="w"> </span>&lt;approval-id-of-the-row&gt;
+meho<span class="w"> </span>targets<span class="w"> </span>probe<span class="w"> </span>lab-rke2
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>vendor:        kubernetes
+product:       rke2
+version:       v1.31.4+rke2r1
+reachable:     true
+probed_at:     2026-07-31T09:14:22Z
+probe_method:  GET /version
+</code></pre></div>
+<p><strong>Probe-green means <code>reachable: true</code> with the product/version
+identified.</strong> (The fingerprint's <code>product</code> is what the connector
+<em>observed</em> — here the RKE2 distribution — which can be more specific
+than the <code>product</code> token you registered the target under.) The fingerprint is cached on the target row —
+<code>meho targets describe lab-rke2</code> shows it from then on without
+re-probing, and the connector resolver uses it to pick the right
+implementation version at dispatch time.</p>
+<p>Two useful companions:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>targets<span class="w"> </span>list<span class="w"> </span>--product<span class="w"> </span>k8s<span class="w">     </span><span class="c1"># everything registered, filterable</span>
+meho<span class="w"> </span>targets<span class="w"> </span>discover<span class="w"> </span>k8s<span class="w">           </span><span class="c1"># candidate systems a connector can see</span>
+<span class="w">                                    </span><span class="c1"># from an already-registered seed target</span>
+</code></pre></div>
+<h2 id="mark-a-target-as-high-risk">Mark a target as high risk<a class="headerlink" href="#mark-a-target-as-high-risk" title="Permanent link">&para;</a></h2>
+<p>Some systems matter more than others, for example the cluster MEHO runs
+on. Mark such a target as <strong>high risk</strong>. On a high-risk target, a call
+that changes rights, or that stores or makes a credential, waits for a
+person, and only an Admin or a Platform Admin approves it.</p>
+<p>MEHO marks its own components by itself: every Vault target, its own
+Keycloak and its own database. Every Keycloak target counts as high risk.</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>targets<span class="w"> </span>mark-high-risk<span class="w"> </span>&lt;target-name&gt;
+meho<span class="w"> </span>targets<span class="w"> </span>unmark-high-risk<span class="w"> </span>&lt;target-name&gt;<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"&lt;why the mark is not needed&gt;"</span>
+</code></pre></div>
+<ul>
+<li><strong>Set the mark:</strong> you need the <code>tenant_admin</code> role. An Admin or a
+  Platform Admin approves the request.</li>
+<li><strong>Take the mark off:</strong> only a Platform Admin may ask, and only a
+  Platform Admin approves, in the web console.</li>
+<li>Both requests wait for approval. Nothing changes before that. Each
+  command prints the id of the approval request.</li>
+<li>MEHO refuses a take-off for a mark that MEHO set, and for a Keycloak
+  target.</li>
+</ul>
+<p>In the web console, open the target, click "Edit", and use "Mark as high
+risk" or "Remove the mark". <code>meho targets list</code> and
+<code>meho targets describe</code> show the mark.</p>
+<h2 id="network-ports-and-account-rights-the-vmware-family">Network ports and account rights: the VMware family<a class="headerlink" href="#network-ports-and-account-rights-the-vmware-family" title="Permanent link">&para;</a></h2>
+<p>Open these ports from MEHO to the target, and give the target login at
+least these rights. These are the vendor's own role names and standard
+ports.</p>
+<table>
+<thead>
+<tr>
+<th>Target system</th>
+<th>Port MEHO opens</th>
+<th>Rights for reads</th>
+<th>Extra rights for changes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>vCenter</td>
+<td>HTTPS 443</td>
+<td>The built-in <code>Read-only</code> role, set on the top of the inventory with "propagate to children".</td>
+<td>A role that holds the rights of each change, for example power operations or snapshots on virtual machines. Set it only on the folders or clusters MEHO may change.</td>
+</tr>
+<tr>
+<td>ESXi host</td>
+<td>HTTPS 443</td>
+<td>The built-in <code>Read-only</code> role on the host.</td>
+<td>A role with the rights of each change.</td>
+</tr>
+<tr>
+<td>NSX</td>
+<td>HTTPS 443 to NSX Manager</td>
+<td>The built-in <code>Auditor</code> role.</td>
+<td><code>Network Admin</code>, or <code>Enterprise Admin</code> for the whole estate.</td>
+</tr>
+<tr>
+<td>SDDC Manager</td>
+<td>HTTPS 443</td>
+<td>The <code>VIEWER</code> role.</td>
+<td><code>OPERATOR</code>, or <code>ADMIN</code> for lifecycle tasks.</td>
+</tr>
+<tr>
+<td>VCF Operations</td>
+<td>HTTPS 443</td>
+<td>The <code>ReadOnly</code> role.</td>
+<td>A role that may edit the object a change touches.</td>
+</tr>
+</tbody>
+</table>
+<p>These products of the enterprise pack have no row here: VCF Automation,
+VCF Operations for logs, VCF Installer and Cloud Builder, VCF fleet
+management, VCF Operations orchestrator, VCF Identity Broker, VMware Cloud Director, HCX, Site Recovery Manager,
+vSphere Replication, Aria Automation Config (Salt) and Holodeck. The
+port and the role of each one are in the setup guide of its connector,
+which comes with the enterprise pack. The role names are the vendor's
+own, so they can change with the product version. To get the pack, contact evoila (see the
+<a href="../../reference/connectors/#evoilas-enterprise-pack">connector reference</a>).</p>
+<p>Use a separate login for reads and for changes where you can. MEHO also
+asks a person to approve a risky change before it runs
+(<a href="../approvals-and-break-glass/">Approvals and break-glass</a>).</p>
+<p>When a right is missing, the call fails with the vendor's own error.
+MEHO passes that error on and changes nothing.</p>
+<h2 id="what-can-go-wrong-here">What can go wrong here<a class="headerlink" href="#what-can-go-wrong-here" title="Permanent link">&para;</a></h2>
+<p>Real failure modes, with the errors they actually produce:</p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What it means</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>422 at registration: <em>"target destination is not a public address; refusing it as a server-side request forgery risk…"</em></td>
+<td>The SSRF guard rejects private/internal addresses by default. The number-one surprise on on-prem first installs.</td>
+<td>Add your internal ranges or hostnames to the chart's <code>config.targetSsrfAllowlist</code> (env <code>MEHO_TARGET_SSRF_ALLOWLIST</code>) and upgrade the release. An entry can end in a port (<code>host.name:8443</code>); it then admits that host on that port only. On a Linux server (install form 2), run <code>sudo meho-host target-networks &lt;list&gt;</code> instead (<a href="../../install/form-2-linux-server/#the-target-networks">The target networks</a>).</td>
+</tr>
+<tr>
+<td>422 at registration: <em>"target host name is on MEHO_TARGET_SSRF_ALLOWLIST, but it points to the protected range…"</em> or <em>"…to a protected address…"</em></td>
+<td>The name is on the allowlist, but its DNS record points to one of MEHO's own address ranges: loopback, link-local (for example a cloud metadata service), or a range in <code>config.targetSsrfProtectedRanges</code> (the pod and service ranges of the cluster). Inside the MEHO pod a short name is looked up in the cluster's own DNS first, so a name such as <code>vc</code> can point to a MEHO service. MEHO never connects there through a listed name.</td>
+<td>Check the name and its DNS record. Use the full DNS name of the system (for example <code>vc.example.com</code>), not a short name.</td>
+</tr>
+<tr>
+<td>422 <code>unknown_product</code>, listing <code>valid_products</code></td>
+<td>The <code>product</code> token isn't one a registered connector advertises. Product tokens are exact — <code>k8s</code>, not <code>kubernetes</code>.</td>
+<td>Pick a token from the error's <code>valid_products</code> list.</td>
+</tr>
+<tr>
+<td>422 <code>secret_ref_outside_tenant_scope</code></td>
+<td>You supplied a Vault ref outside <code>tenants/&lt;tenant-id&gt;/…</code>. It would fail with "permission denied" at every dispatch.</td>
+<td>Use the <code>expected_secret_ref</code> the error names — or omit <code>secret_ref</code> and take the server default.</td>
+</tr>
+<tr>
+<td>422 <code>secret_ref_project_not_allowed</code></td>
+<td>You supplied a <code>gsm:</code> ref in a Google Cloud project that <code>GSM_PARAM_ALLOWED_PROJECTS</code> does not list. MEHO would refuse every read of it.</td>
+<td>List the project in <code>GSM_PARAM_ALLOWED_PROJECTS</code> and upgrade the release — or point <code>secret_ref</code> at a secret in a listed project.</td>
+</tr>
+<tr>
+<td>Dispatch fails, <code>connector_error: GcpSecretManagerReadError</code> — <em>"…in the Google Cloud project '…', which GSM_PARAM_ALLOWED_PROJECTS does not list…"</em></td>
+<td>The target's <code>gsm:</code> login names a project that is not on the list (for example a target registered before the list was set). Nothing was read from Google.</td>
+<td>List the project in <code>GSM_PARAM_ALLOWED_PROJECTS</code> and upgrade the release.</td>
+</tr>
+<tr>
+<td>Probe exits with 501 — <em>"no connector registered for product=…"</em></td>
+<td>The target row is fine; no connector serves that product on this backplane version. Any cached fingerprint is left untouched.</td>
+<td>Check the <a href="https://github.com/evoila/meho/blob/main/docs/cross-repo/connector-catalog.md">connector catalog</a> for your version; for spec-ingested (generic) connectors, ingest one first.</td>
+</tr>
+<tr>
+<td>Dispatch fails, <code>connector_error: VaultCredentialsReadError</code> — <em>"…has a KV-v2 API-path-shaped secret_ref…"</em></td>
+<td>Your ref embeds the mount or a <code>data/</code> segment (<code>secret/data/…</code>).</td>
+<td>Store the logical path only: <code>tenants/&lt;tenant-id&gt;/&lt;name&gt;</code>.</td>
+</tr>
+<tr>
+<td>Dispatch fails, <code>connector_error: VaultCredentialsReadError</code> — <em>"…is missing required field '…'"</em></td>
+<td>The secret exists but doesn't carry the field the connector needs (<code>username</code>/<code>password</code>, or <code>kubeconfig</code> for Kubernetes).</td>
+<td>Re-stage the secret with the connector's field names.</td>
+</tr>
+<tr>
+<td>Dispatch fails, <code>connector_vault_forbidden</code> — Vault answered <em>permission denied</em></td>
+<td>Nine times out of ten the secret is staged at the wrong path, <strong>not</strong> a missing grant: the error reads like a policy problem but the ref simply doesn't match where you wrote the secret. The error names the expected path.</td>
+<td>Store the credential at the expected path with <code>meho vault kv put secret &lt;path&gt; --data @creds.json</code> (<a href="#store-the-credential-through-meho">recipe</a>). If the error says the ref is the default path MEHO builds from the target name, this install does not let MEHO read that path: store the credential at a path MEHO may read, then run <code>meho targets update &lt;name&gt; --secret-ref &lt;path&gt;</code>. If the error says it is not the target's own <code>secret_ref</code>, check the path the operation names. Do <strong>not</strong> widen the backplane's Vault policy — it is deploy-owned and re-applied on upgrade. A probe answers the same error with a 422.</td>
+</tr>
+<tr>
+<td>Dispatch fails, <code>connector_auth_failed</code> (HTTP 401 at session establish)</td>
+<td>The credential resolved but the vendor rejected it — usually a password rotated upstream while the store copy lagged.</td>
+<td>Re-stage the current credential at the same path, then retry.</td>
+</tr>
+<tr>
+<td>Dispatch fails TLS: <code>extras.error_code</code> is <code>connector_tls_verify_failed</code> and <code>extras.exception_message</code> contains <em>"IP address mismatch"</em> (CPython <code>ssl</code> text relayed verbatim, not a MEHO string — MEHO's own summary says the chain "is not trusted")</td>
+<td>You reach the appliance by IP but its certificate only names the FQDN.</td>
+<td>Set <code>tls_server_name: &lt;cert-fqdn&gt;</code> on the target and re-import with <code>--update</code>.</td>
+</tr>
+<tr>
+<td>Probe shows <code>reachable: false</code> / <code>auth_failed</code> on a GSM deploy with per-operator Workload Identity Federation</td>
+<td>Probes run under a system placeholder identity that cannot complete the per-operator token exchange, so credentialed-target probes cannot read the secret on that configuration. Reachability of <em>uncredentialed</em> endpoints still probes fine.</td>
+<td>Known limitation — documented in <a href="https://github.com/evoila/meho/blob/main/docs/deploying.md"><code>docs/deploying.md</code></a>; verify credentialed dispatch with a real operation call instead.</td>
+</tr>
+<tr>
+<td>Dispatch fails with <code>no_connector: no implementation for product='…' version='…'</code></td>
+<td>No connector implementation matches the target's product and version.</td>
+<td>Check the target's <code>product</code> and <code>version</code> against the connector catalog. Probe the target, or set its <code>version</code>.</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition tip">
+<p class="admonition-title">Prove the secret is readable — without printing it</p>
+<p>If Vault itself is registered as a MEHO target, dispatch the
+metadata-only <code>vault.kv.versions</code> operation against the
+credential's path instead of a read: it proves the path resolves
+and the policy allows access while returning version numbers,
+never values.</p>
+<p>To check that copies of one secret still match (for example after
+a password change), use <code>vault.kv.compare</code> for two or more Vault
+paths, or <code>k8s.secret.compare_to_ref</code> for a Kubernetes Secret key
+and its Vault copy. They answer only "same" or "different" per
+copy, never a value or a hash.</p>
+</div>
+<p><strong>Next:</strong> <a href="../first-operations/">Run your first operations</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../" class="md-footer__link md-footer__link--prev" aria-label="Previous: Do real work">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Do real work
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../first-vmware-call/" class="md-footer__link md-footer__link--next" aria-label="Next: First VMware call">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                First VMware call
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 evoila Group — Apache 2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.footer", "navigation.top", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

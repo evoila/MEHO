@@ -1,0 +1,4522 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Governance backplane for AI agents acting on infrastructure — policy-gated, audit-grade, MCP-native.">
+      
+      
+      
+        <link rel="canonical" href="https://evoila.github.io/meho/latest/guides/sensors-quickstart/">
+      
+      
+        <link rel="prev" href="../first-operations/">
+      
+      
+        <link rel="next" href="../approvals-and-break-glass/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Watch your estate with sensors - MEHO</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#watch-your-estate-with-sensors" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="MEHO" class="md-header__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            MEHO
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Watch your estate with sensors
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../.." class="md-tabs__link">
+          
+  
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../can-do/" class="md-tabs__link">
+          
+  
+  
+  What MEHO can do
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../install/try-on-laptop/" class="md-tabs__link">
+          
+  
+  
+  Install & operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../clients/" class="md-tabs__link">
+          
+  
+  
+  Connect clients
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+  Do real work
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../extend/connector-kit/" class="md-tabs__link">
+          
+  
+  
+  Extend MEHO
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../project/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Project
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="MEHO" class="md-nav__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    MEHO
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deployment-shapes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment shapes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    What MEHO can do
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/installation-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/connectors-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/hidden-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secret values stay hidden
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install & operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install & operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/try-on-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try MEHO on your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/which-form/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Which install form is right for you?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-1-vmware-appliance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-2-linux-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 2: Linux server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-your-kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-vks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on VKS by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on OpenShift by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/setup-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The setup page and the settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-start-checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The first-start checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/laptop-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools for your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/backup-restore-update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up, restore and update
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/move-login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Move the login setup to another install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/common-problems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common problems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/ways-to-install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The install trail: full detail and your own parts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/credential-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credential backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-realm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak realm setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak break-glass: get admin access back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/company-login-authentik/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login with authentik
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/openbao-unseal-key/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenBao unseal key: who keeps what
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_23" id="__nav_3_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Company login
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/local-users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local users
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/ad-ldap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AD / LDAP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/entra-id/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entra ID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/customer-keycloak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own Keycloak
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/tls-ingress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLS and ingress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/upgrades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connect clients
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-surface-and-scopes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP surface and scopes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The meho CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/organisation-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Organisation setup for the Claude admin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-remote-shim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Other MCP clients (mcp-remote shim)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Do real work
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../targets-and-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-vmware-call/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First VMware call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run your first operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-five-states" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The five states
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-1-pick-a-safe-operation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 1 — pick a safe operation
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 1 — pick a safe operation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pick-the-connector-version-that-matches-the-target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pick the connector version that matches the target
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-2-create-the-sensor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2 — create the sensor
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 2 — create the sensor">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#count-only-the-rows-that-match-every-host-is-connected" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Count only the rows that match: every host is connected
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-connector-does-not-fit-the-target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the connector does not fit the target
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-target-has-never-answered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the target has never answered
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-3-compose-a-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3 — compose a dashboard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-4-break-something-and-watch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4 — break something and watch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-a-sensor-once-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run a sensor once now
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#change-a-sensor-or-a-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Change a sensor or a dashboard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#acknowledge-a-finding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acknowledge a finding
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#copy-a-dashboard-to-another-site" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Copy a dashboard to another site
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#watch-an-azure-subscription-budget-policy-advisor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Watch an Azure subscription (budget, policy, Advisor)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-investigator-optional-deep-tier" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The investigator (optional deep tier)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#going-further" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going further
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sensors-and-your-credential-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sensors and your credential backend
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-can-go-wrong-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What can go wrong here
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../approvals-and-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../who-is-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who is calling: person, personal agent, service agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tenant-bootstrap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add a tenant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../several-tenants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One person in several tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Topology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../broadcast/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Broadcast
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../phone-and-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEHO on your phone and laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../your-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tools: sign out one tool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-and-knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-forensics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit forensics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../policy-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../flight-recorder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flight recorder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hosted-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosted agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../event-ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Event ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../satellite-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Satellite gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../windows-and-guest-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows estate and in-guest execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../add-ons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add-ons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend MEHO
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend MEHO
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/connector-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/words/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Words we use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/mcp-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/maturity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maturity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-five-states" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The five states
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-1-pick-a-safe-operation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 1 — pick a safe operation
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 1 — pick a safe operation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pick-the-connector-version-that-matches-the-target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pick the connector version that matches the target
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-2-create-the-sensor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2 — create the sensor
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Step 2 — create the sensor">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#count-only-the-rows-that-match-every-host-is-connected" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Count only the rows that match: every host is connected
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-connector-does-not-fit-the-target" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the connector does not fit the target
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-target-has-never-answered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the target has never answered
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-3-compose-a-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3 — compose a dashboard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#step-4-break-something-and-watch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4 — break something and watch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#run-a-sensor-once-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run a sensor once now
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#change-a-sensor-or-a-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Change a sensor or a dashboard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#acknowledge-a-finding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acknowledge a finding
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#copy-a-dashboard-to-another-site" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Copy a dashboard to another site
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#watch-an-azure-subscription-budget-policy-advisor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Watch an Azure subscription (budget, policy, Advisor)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-investigator-optional-deep-tier" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The investigator (optional deep tier)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#going-further" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going further
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sensors-and-your-credential-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sensors and your credential backend
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-can-go-wrong-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What can go wrong here
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/evoila/meho/edit/main/docs-site/guides/sensors-quickstart.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="watch-your-estate-with-sensors">Watch your estate with sensors<a class="headerlink" href="#watch-your-estate-with-sensors" title="Permanent link">&para;</a></h1>
+<p>Everything so far was interactive: you asked, MEHO answered. <a href="../../reference/words/#sensor">Sensors</a>
+make the backplane watch on its own. A <strong>sensor</strong> pins one tuple —
+<em><a href="../../reference/words/#operation">operation</a> + params + assertion + cadence + severity</em> — that a
+built-in runner evaluates on a schedule, entirely deterministically
+(no LLM in the loop). <strong><a href="../../reference/words/#dashboard">Dashboards</a></strong> compose sensors into a single
+rolled-up state, and an optional agent <strong>investigator</strong> can triage a
+dashboard the moment it goes red.</p>
+<p>This guide registers a sensor on the Kubernetes <a href="../../reference/words/#target">target</a> from the
+previous guides, composes a dashboard, breaks something on purpose,
+and reads the result.</p>
+<div class="admonition note">
+<p class="admonition-title">Prerequisites, roles, and maturity</p>
+<ul>
+<li>A probe-green target and the operation ladder from
+  <a href="../first-operations/">Run your first operations</a> — a sensor is
+  just an operation call on a timer.</li>
+<li>Creating sensors and dashboards requires <strong>tenant_admin</strong>; an
+  operator-role JWT gets <code>403 insufficient_role</code>. Listing and
+  reading need only operator.</li>
+<li>Sensors are <strong>beta</strong> — see the
+  <a href="../../reference/maturity/">feature-maturity index</a> for what
+  that promise means and the road to GA.</li>
+</ul>
+</div>
+<h2 id="the-five-states">The five states<a class="headerlink" href="#the-five-states" title="Permanent link">&para;</a></h2>
+<p>Every sensor evaluation lands in exactly one of <a href="../../reference/words/#five-states">five states</a> — the
+same vocabulary everywhere (sensor projection, dashboard rollup, UI):</p>
+<table>
+<thead>
+<tr>
+<th>State</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ok</code></td>
+<td>Evaluated; assertion passed.</td>
+</tr>
+<tr>
+<td><code>degraded</code></td>
+<td>Evaluated; assertion failed at the <em>degraded</em> band.</td>
+</tr>
+<tr>
+<td><code>critical</code></td>
+<td>Evaluated; assertion failed at the <em>critical</em> band.</td>
+</tr>
+<tr>
+<td><code>unknown</code></td>
+<td>Could not be judged — the dispatch failed (most often credentials, see <a href="#sensors-and-your-credential-backend">the backend caveat</a>), the value had the wrong type, or the sensor has gone stale (no evaluation past its due time plus a 60-second grace).</td>
+</tr>
+<tr>
+<td><code>skip</code></td>
+<td>Not scheduled — the sensor is paused.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="step-1-pick-a-safe-operation">Step 1 — pick a safe operation<a class="headerlink" href="#step-1-pick-a-safe-operation" title="Permanent link">&para;</a></h2>
+<p>A sensor may only pin an operation whose <a href="../../reference/words/#risk-level"><code>safety_level</code></a> is <strong><code>safe</code></strong>
+— the runner auto-executes on a schedule with nobody watching, so
+<code>caution</code>/<code>dangerous</code> ops are refused at create time (422
+<code>sensor_requires_safe_operation</code>). Find the op exactly as in the
+previous guide:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>operation<span class="w"> </span>search<span class="w"> </span>k8s-1.x<span class="w"> </span><span class="s2">"list pods"</span><span class="w"> </span>--group<span class="w"> </span>workload
+<span class="c1"># -&gt; k8s.pod.list   safety_level=safe   requires_approval=false</span>
+</code></pre></div>
+<p>Our check: <em>no pod in the cluster should be off <code>Running</code> phase</em>. The
+call we want the runner to repeat is the one you already ran by hand:
+<code>k8s.pod.list</code> with <code>{"all_namespaces": true, "field_selector":
+"status.phase!=Running"}</code> — a healthy estate returns <code>total: 0</code>.</p>
+<h3 id="pick-the-connector-version-that-matches-the-target">Pick the connector version that matches the target<a class="headerlink" href="#pick-the-connector-version-that-matches-the-target" title="Permanent link">&para;</a></h3>
+<p>A <a href="../../reference/words/#connector">connector</a> can state the target versions its operations work on, for
+example <code>vmware-rest-8.0</code> for vCenter 8.0.x and <code>vmware-rest-9.0</code> for
+vCenter 9.0.x. MEHO checks the target's version each time the sensor
+runs. When the version is outside the connector's range, MEHO does not
+run the operation, and the sensor can read <code>unknown</code>. Its evidence has the
+reason <code>dispatch_not_ok</code>, and the field <code>dispatch_error</code> holds
+<code>unqualified_target_version</code>. To see the full error, run the operation
+by hand:
+<code>meho operation call &lt;connector_id&gt; &lt;op_id&gt; --target &lt;name&gt;</code>.</p>
+<p>For an operation from an API file, MEHO first looks for the
+same operation on the <a href="../../reference/words/#connector-version">connector version</a> that matches the target, and
+runs it there when it exists and is turned on.</p>
+<p>So pin the connector whose version matches the target. To see the
+target's version, run <code>meho targets describe &lt;name&gt;</code>. To move a sensor
+to the right connector, change it with
+<code>meho sensor edit &lt;sensor_id&gt; --connector-id &lt;id&gt;</code> (see
+<a href="#change-a-sensor-or-a-dashboard">Change a sensor or a dashboard</a>).</p>
+<h2 id="step-2-create-the-sensor">Step 2 — create the sensor<a class="headerlink" href="#step-2-create-the-sensor" title="Permanent link">&para;</a></h2>
+<p>The <strong>assertion</strong> is a bounded two-part spec: one <code>select</code> (a path
+into the operation's result) feeding one typed comparator —
+<code>threshold</code>, <code>equals</code>, <code>in</code>, <code>bool</code>, or <code>freshness</code>. It is
+deliberately not a query language.</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>sensor<span class="w"> </span>create<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--name<span class="w"> </span>pods-not-running<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--connector-id<span class="w"> </span>k8s-1.x<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--op-id<span class="w"> </span>k8s.pod.list<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--target<span class="w"> </span><span class="s1">'{"name": "lab-rke2"}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--params<span class="w"> </span><span class="s1">'{"all_namespaces": true, "field_selector": "status.phase!=Running"}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--assertion<span class="w"> </span><span class="s1">'{"select": {"path": "$.total"},</span>
+<span class="s1">                "compare": {"type": "threshold", "op": "gt", "degraded": 0, "critical": 2}}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--cadence-kind<span class="w"> </span>interval<span class="w"> </span>--interval-seconds<span class="w"> </span><span class="m">60</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--severity<span class="w"> </span>critical<span class="w"> </span>--for-seconds<span class="w"> </span><span class="m">120</span>
+</code></pre></div>
+<p>Reading the assertion: select the result's <code>$.total</code>; the state goes
+non-green when <code>value &lt;op&gt; bound</code> is true — here <code>degraded</code> as soon as
+any pod is off-phase (<code>&gt; 0</code>), <code>critical</code> at three or more (<code>&gt; 2</code>).
+The more severe band wins.</p>
+<h3 id="count-only-the-rows-that-match-every-host-is-connected">Count only the rows that match: every host is connected<a class="headerlink" href="#count-only-the-rows-that-match-every-host-is-connected" title="Permanent link">&para;</a></h3>
+<p>A <code>count</code> can keep only the rows where one field has, or has not, a
+given value. Add <code>where</code> to the <code>select</code>. This check counts the vCenter
+hosts that are not connected:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>sensor<span class="w"> </span>create<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--name<span class="w"> </span>hosts-connected<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--connector-id<span class="w"> </span>vmware-rest-9.0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--op-id<span class="w"> </span>GET:/vcenter/host<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--target<span class="w"> </span><span class="s1">'{"name": "&lt;vcenter-target&gt;"}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--assertion<span class="w"> </span><span class="s1">'{"select": {"path": "$[*]", "aggregate": "count",</span>
+<span class="s1">                           "where": {"field": "connection_state", "op": "ne", "value": "CONNECTED"}},</span>
+<span class="s1">                "compare": {"type": "threshold", "op": "gt", "critical": 0}}'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--cadence-kind<span class="w"> </span>interval<span class="w"> </span>--interval-seconds<span class="w"> </span><span class="m">300</span>
+</code></pre></div>
+<ul>
+<li>The host list is a plain list of rows, so the path is <code>$[*]</code>. Each
+  row has <code>name</code> and <code>connection_state</code> (<code>CONNECTED</code>,
+  <code>DISCONNECTED</code>, <code>NOT_RESPONDING</code>).</li>
+<li><code>op</code> is <code>eq</code> (keep the rows with the value) or <code>ne</code> (keep the rows
+  without it). A row that has no such field counts as <code>null</code>.</li>
+<li>All hosts connected: the count is 0 and the check is <code>ok</code>. One host
+  stops answering: the count is 1 and the check is <code>critical</code>.</li>
+<li>When the check fails, its result lists the matching rows (at most 5),
+  so you see which hosts. The result also says how many rows it checked
+  (<code>rows_checked</code>).</li>
+<li><code>where</code> works only with <code>"aggregate": "count"</code>. Each selected row must
+  be an object; otherwise the check is <code>unknown</code>.</li>
+</ul>
+<p>The other knobs:</p>
+<ul>
+<li><code>--cadence-kind interval --interval-seconds N</code> (5–86400) <strong>or</strong>
+  <code>--cadence-kind cron --cron-expr "*/5 * * * *"</code> with an optional
+  <code>--timezone</code> (IANA, default UTC). The runner ticks on a ~10-second
+  grid, so very short intervals quantize to it.</li>
+<li><code>--severity</code> (<code>degraded</code> | <code>critical</code>, default <code>critical</code>) is a
+  <strong>cap</strong> on what this sensor can contribute to a dashboard — a
+  <code>severity: degraded</code> sensor can never drive a dashboard critical.</li>
+<li><code>--for-seconds</code> is hold-time hysteresis: a failing state only
+  counts toward the rollup after it has held that long (recovery is
+  immediate). Our <code>120</code> means a single flapping pod won't page
+  anyone. With a hold time, the dashboard page shows the new state when
+  the hold time ends. A mail, if the dashboard sends one (see Step 4),
+  goes out with the next result of a check of that dashboard. For a
+  dashboard of daily checks, that can be the next day. A hold time of 0
+  sends the mail with the result itself.</li>
+</ul>
+<p>Verify:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>sensor<span class="w"> </span>list
+<span class="c1"># ID      NAME              CONNECTOR  TARGET       STATUS  LAST_STATE  CADENCE    NEXT_FIRE_AT          SEVERITY</span>
+<span class="c1"># &lt;uuid&gt;  pods-not-running  k8s-1.x    k8s 1.31.4   active  ok          every 60s  2026-07-31T09:21:12Z  critical</span>
+</code></pre></div>
+<p><code>CONNECTOR</code> is the connector the sensor uses. <code>TARGET</code> is the target's
+product and version, as the last probe found them (or as you set them).</p>
+<h3 id="when-the-connector-does-not-fit-the-target">When the connector does not fit the target<a class="headerlink" href="#when-the-connector-does-not-fit-the-target" title="Permanent link">&para;</a></h3>
+<p>Each connector works with a range of product versions. MEHO runs an
+operation only on a target inside that range. So a sensor on the wrong
+connector reads <code>unknown</code> at its next run. This happens most often after
+an upgrade: a new probe finds a new version, and the sensor's connector
+does not cover it.</p>
+<p>MEHO checks this for you. The check uses the version from the target's
+last probe, so it is always up to date:</p>
+<ul>
+<li>
+<p><strong><code>meho sensor list</code></strong> and the <strong>Sensors</strong> page (<code>/ui/sensors</code>) show a
+  warning for each sensor whose connector does not fit its target. The
+  warning names the connector that fits, when there is one:</p>
+<div class="highlight"><pre><span></span><code>warning: sensor vm-count: The target runs vmware 8.0.3. Connector
+vmware-rest-9.0 works only with versions &gt;=9,&lt;10. Connector
+vmware-rest-8.0 fits this target. The Sensor may read unknown until
+this is fixed.
+</code></pre></div>
+</li>
+<li>
+<p><strong><code>meho sensor create</code></strong> refuses a sensor whose connector does not fit
+  its target, with 422 <code>sensor_connector_mismatch</code> and the same warning.
+  Use the connector the warning names. If you want this sensor anyway,
+  add <code>--force</code> (<code>force: true</code> in REST and <a href="../../reference/words/#mcp">MCP</a>). The warning then stays
+  in the list.</p>
+</li>
+</ul>
+<p>MEHO cannot check a sensor whose target has no known version yet. Probe
+the target, or set its version, and the list shows the result.</p>
+<h3 id="when-the-target-has-never-answered">When the target has never answered<a class="headerlink" href="#when-the-target-has-never-answered" title="Permanent link">&para;</a></h3>
+<p>A target can have a failed probe and no call to it that ever worked. A
+sensor on such a target may never get a good result. MEHO shows this in
+two places:</p>
+<ul>
+<li>The <strong>Targets</strong> page (<code>/ui/connectors</code>) marks the target with
+  "never answered", and the target's own page shows the warning "This
+  target has never answered".</li>
+<li><strong><code>meho sensor create</code></strong> refuses a sensor on such a target, with 422
+  <code>sensor_target_never_answered</code>. Fix the target first, then probe it
+  again. If you want the sensor anyway, add <code>--force</code> (<code>force: true</code> in
+  REST and MCP). When the connector does not fit the target either, the
+  one <code>sensor_connector_mismatch</code> refusal names both warnings.</li>
+<li><strong><code>meho dashboard import</code></strong> refuses a file that puts a sensor on such a
+  target, also with <code>--dry-run</code>. <code>--force</code> imports it anyway.</li>
+</ul>
+<p>The warning goes away with the first good answer of the target: a probe
+that works, or a call to it that works. After a re-probe that works, the
+warning on the target's page goes away without a reload. A result that a
+remote runner sent does not count. A target that only a remote runner can
+reach keeps the warning. Create its sensors with <code>--force</code>.</p>
+<p>To change a sensor later, use <code>meho sensor edit</code> (see
+<a href="#change-a-sensor-or-a-dashboard">Change a sensor or a dashboard</a>).
+To stop a sensor for a while, pause it. A paused sensor is not run, so it
+does not call its target. It keeps its id, its result history and its place
+in every dashboard:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>sensor<span class="w"> </span>pause<span class="w"> </span>&lt;uuid&gt;
+meho<span class="w"> </span>sensor<span class="w"> </span>resume<span class="w"> </span>&lt;uuid&gt;
+</code></pre></div>
+<p>Pause and resume are safe to run twice. Use them, for example, while you fix
+the credential of the target.</p>
+<p>MEHO also pauses a sensor for you in two cases. The first is a stored
+cadence that no longer parses (<code>status_reason</code> is <code>invalid_cadence:&lt;error&gt;</code>).
+The second is a target that refuses the login several times in a row
+(<code>status_reason</code> is <code>auth_failed:ConnectorAuthError</code>). By default this is 3
+times; set <code>SENSOR_AUTH_FAILURE_PARK_THRESHOLD</code> to change it. This stops a
+stale credential from being tried on every run. MEHO then mails a warning to
+the mail recipients (<code>--notify-email</code>) of every dashboard that holds the
+sensor. Fix the credential, then resume the sensor. A sensor that reads <code>critical</code> or <code>unknown</code> for other
+reasons stays <code>active</code>. To remove a sensor and its history, delete it:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>sensor<span class="w"> </span>delete<span class="w"> </span>&lt;uuid&gt;
+</code></pre></div>
+<h2 id="step-3-compose-a-dashboard">Step 3 — compose a dashboard<a class="headerlink" href="#step-3-compose-a-dashboard" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>dashboard<span class="w"> </span>create<span class="w"> </span>--name<span class="w"> </span>estate-health<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--description<span class="w"> </span><span class="s2">"Lab estate, rollup of the deterministic checks"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--sensor-id<span class="w"> </span>&lt;uuid-from-sensor-list&gt;
+</code></pre></div>
+<p><code>--sensor-id</code> repeats for more members. To add or remove members later,
+use <code>meho dashboard edit</code> (see
+<a href="#change-a-sensor-or-a-dashboard">Change a sensor or a dashboard</a>).
+Read it back:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>dashboard<span class="w"> </span>show<span class="w"> </span>&lt;dashboard_id&gt;
+</code></pre></div>
+<p>The dashboard's state is computed <strong>on read</strong>, worst-of its members,
+with these rules:</p>
+<ul>
+<li><code>skip</code> members are excluded from the fold; <code>unknown</code> members
+  contribute as <code>degraded</code> — a sensor that cannot evaluate is a
+  problem, not a pass.</li>
+<li>A dashboard created or edited with <code>--no-answer-state critical</code>
+  counts a member as <code>critical</code> in two cases: its last confirmed result
+  is <code>unknown</code> (after its hold time), or MEHO paused it after refused
+  sign-ins (at once). A late member, a member that never ran, and a
+  member a person paused count as before. The page shows the state
+  each time it is read. The stored state and the mails change only when
+  a member check posts a result (see <code>--for-seconds</code> above).</li>
+<li>Each member's contribution is capped at its <code>severity</code>.</li>
+<li>A failing state inside its <code>for:</code> window contributes <code>ok</code> and shows
+  as <em>pending</em> in the member breakdown.</li>
+<li>Zero members rolls up <code>unknown</code>; all-<code>skip</code> rolls up <code>skip</code>.</li>
+</ul>
+<p>The same view lives in the operator console at <code>/ui/checks</code> (list)
+and <code>/ui/checks/{dashboard_id}</code> (member breakdown). Dashboards have
+CLI, REST, and UI surfaces; sensors additionally have MCP tools
+(<code>meho_sensor_list</code> / <code>meho_sensor_create</code> / <code>meho_sensor_delete</code> /
+<code>meho_sensor_pause</code> / <code>meho_sensor_resume</code> / <code>meho_sensor_results</code>) —
+<strong>dashboards have no MCP
+tools today</strong>.</p>
+<h2 id="step-4-break-something-and-watch">Step 4 — break something and watch<a class="headerlink" href="#step-4-break-something-and-watch" title="Permanent link">&para;</a></h2>
+<p>Push one pod out of <code>Running</code> in the watched cluster — point a
+deployment at a nonexistent image tag (it schedules, then sticks in
+<code>ImagePullBackOff</code>), or kill a node if the lab is yours to break:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>operation<span class="w"> </span>call<span class="w"> </span>k8s-1.x<span class="w"> </span>k8s.pod.list<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--target<span class="w"> </span>lab-rke2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--params<span class="w"> </span><span class="s1">'{"all_namespaces": true, "field_selector": "status.phase!=Running"}'</span>
+<span class="c1"># -&gt; total: 1</span>
+</code></pre></div>
+<p>Then watch the timeline unfold:</p>
+<ol>
+<li>Within the next interval the runner evaluates, the assertion
+   selects <code>$.total = 1</code>, and <code>last_state</code> flips to <code>degraded</code>
+   (<code>meho sensor list</code>); <code>state_since</code> records the flip.</li>
+<li>For the first 120 seconds (<code>--for-seconds</code>), the dashboard still
+   reads green and the member shows <strong>pending</strong> — that's the
+   hysteresis absorbing flaps.</li>
+<li>Once held past the window, <code>meho dashboard show</code> (and
+   <code>/ui/checks</code>) goes <code>degraded</code>. Escalate the break to three
+   off-phase pods and it crosses to <code>critical</code>.</li>
+<li>Fix the deployment. Recovery is immediate on the next evaluation —
+   no hold-time on the way back to <code>ok</code>.</li>
+</ol>
+<p>The example dashboard changes only on the page. It sends no mail: it
+has no recipient, and its mail floor is <code>critical</code> by default. To get a
+mail at <code>degraded</code>, run
+<code>meho dashboard edit &lt;dashboard_id&gt; --notify-email &lt;address&gt; --notify-min-state degraded</code>;
+the server sends only to addresses its <code>MAIL_RECIPIENT_ALLOWLIST</code>
+allows. Then the mail goes out with the next evaluation of a sensor of
+that dashboard after the hold time, and an all-clear mail goes out when
+the dashboard turns green.</p>
+<p>Each evaluation stores its evidence on the sensor's projection
+(<code>last_value</code>, <code>last_evidence</code>, <code>last_evaluated_at</code>) — enough to see
+<em>what</em> the assertion saw last. MEHO also keeps each evaluation: see the
+history with <code>meho sensor results &lt;sensor_id&gt;</code> (filters <code>--from</code>,
+<code>--to</code>, <code>--state</code>). MEHO keeps this history for 7 days by default
+(<code>CHECKS_EVIDENCE_RETENTION_DAYS</code>).</p>
+<h2 id="run-a-sensor-once-now">Run a sensor once now<a class="headerlink" href="#run-a-sensor-once-now" title="Permanent link">&para;</a></h2>
+<p>A new sensor waits one full interval for its first run. To see a result
+sooner, or to check a sensor again between two scheduled runs, ask MEHO
+to run it now:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>sensor<span class="w"> </span>run<span class="w"> </span>&lt;sensor_id&gt;
+meho<span class="w"> </span>sensor<span class="w"> </span>results<span class="w"> </span>&lt;sensor_id&gt;
+</code></pre></div>
+<p>MEHO does not run the check inside the command. It makes the sensor due
+at once, and the runner runs it at its next tick (10 seconds by default),
+with its normal login and rules. Read the new result with
+<code>meho sensor results</code>. A paused sensor is refused: run
+<code>meho sensor resume &lt;sensor_id&gt;</code> first. Sending the command twice is safe.
+It needs the <code>tenant_admin</code> role.</p>
+<h2 id="change-a-sensor-or-a-dashboard">Change a sensor or a dashboard<a class="headerlink" href="#change-a-sensor-or-a-dashboard" title="Permanent link">&para;</a></h2>
+<p>You can change a sensor or a dashboard in place. Its id stays. A sensor
+also keeps its result history and its place in every dashboard. Only the
+flags you give change.</p>
+<p>Change a sensor, for example to move it to another connector version:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>sensor<span class="w"> </span>edit<span class="w"> </span>&lt;sensor_id&gt;<span class="w"> </span>--connector-id<span class="w"> </span>&lt;new-connector-id&gt;
+</code></pre></div>
+<p>You can change <code>--name</code>, <code>--connector-id</code>, <code>--op-id</code>, <code>--params</code>,
+<code>--assertion</code>, the cadence and <code>--severity</code>. To switch from an interval
+to a cron cadence, give the kind and its field together:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>sensor<span class="w"> </span>edit<span class="w"> </span>&lt;sensor_id&gt;<span class="w"> </span>--cadence-kind<span class="w"> </span>cron<span class="w"> </span>--cron-expr<span class="w"> </span><span class="s2">"*/5 * * * *"</span>
+</code></pre></div>
+<p>MEHO checks the changed sensor like a new one: the operation must exist
+and be <code>safe</code>. The sensor runs once right after the change, so you see
+the new result on the next runner tick.</p>
+<p>Change a dashboard: add or remove members, change the name or the mail
+settings:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>dashboard<span class="w"> </span>edit<span class="w"> </span>&lt;dashboard_id&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--add-sensor<span class="w"> </span>&lt;uuid&gt;<span class="w"> </span>--remove-sensor<span class="w"> </span>&lt;uuid&gt;<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--notify-min-state<span class="w"> </span>degraded
+</code></pre></div>
+<p><code>--add-sensor</code> and <code>--remove-sensor</code> repeat. <code>--notify-email</code> sets new
+recipients; <code>--notify-off</code> turns mail off. Sending the same edit twice
+changes nothing the second time.</p>
+<p>Both edits need the <code>tenant_admin</code> role. The audit log records the old
+and the new value of each changed field. The REST routes are
+<code>PATCH /api/v1/sensors/{id}</code> and <code>PATCH /api/v1/checks/dashboards/{id}</code>.</p>
+<h2 id="acknowledge-a-finding">Acknowledge a finding<a class="headerlink" href="#acknowledge-a-finding" title="Permanent link">&para;</a></h2>
+<p>Sometimes a red sensor is known and someone is on it. You can
+acknowledge it for a set time, with a reason. The sensor keeps running
+and its real state stays visible.</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>sensor<span class="w"> </span>ack<span class="w"> </span>&lt;sensor_id&gt;<span class="w"> </span>--until<span class="w"> </span>72h<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--reason<span class="w"> </span>fix_planned<span class="w"> </span>--note<span class="w"> </span><span class="s2">"Disk swap on Friday"</span>
+</code></pre></div>
+<ul>
+<li><code>--until</code> is required: a time (<code>2026-12-01T18:00:00Z</code>) or a duration
+  from now (<code>72h</code>). At most 90 days.</li>
+<li><code>--reason</code> is <code>accepted_risk</code>, <code>fix_planned</code> or <code>false_alarm</code>.</li>
+<li><code>--note</code> is a short text that says why.</li>
+</ul>
+<p>While the acknowledgement is active:</p>
+<ul>
+<li>the advisory on operation answers says "acknowledged" instead of the
+  warning;</li>
+<li>the warning mails for this sensor are not sent again (the all-clear
+  mail still goes out);</li>
+<li>the dashboard page shows who acknowledged it, until when and why,
+  next to the real state.</li>
+</ul>
+<p>It ends at the end time. It ends earlier when the sensor gets worse,
+for example from <code>degraded</code> to <code>critical</code>. Then the warnings come back:
+the advisory warns again, and when the sensor still fails at the end
+time, the dashboard's recipients get a mail that says the
+acknowledgement ended, if the sensor's state reaches the dashboard's
+mail floor (<code>--notify-min-state</code>). MEHO writes an <a href="../../reference/words/#audit-record">audit row</a> when you acknowledge,
+and when it ends.</p>
+<p>You need the <code>operator</code> role or higher, or the approver right (a person
+who may approve requests can acknowledge too, even with the <code>read_only</code>
+role). An agent cannot acknowledge, and there is no MCP tool for it. The REST route is
+<code>POST /api/v1/sensors/{id}/acknowledgement</code>. A green sensor is refused,
+and so is a sensor that is already acknowledged.</p>
+<h2 id="copy-a-dashboard-to-another-site">Copy a dashboard to another site<a class="headerlink" href="#copy-a-dashboard-to-another-site" title="Permanent link">&para;</a></h2>
+<p>Write a dashboard and its sensors to one file:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>dashboard<span class="w"> </span><span class="nb">export</span><span class="w"> </span>&lt;name&gt;<span class="w"> </span>--output<span class="w"> </span>health-check.json
+</code></pre></div>
+<p>The file holds the operation, params, rule, cadence and severity of each
+sensor. It holds no ids, no state and no mail address. Each target name
+in it is a placeholder.</p>
+<p>At the other site, map each placeholder to a target there, and look
+first with <code>--dry-run</code>:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>dashboard<span class="w"> </span>import<span class="w"> </span>health-check.json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--map-target<span class="w"> </span>&lt;placeholder&gt;<span class="o">=</span>&lt;target&gt;<span class="w"> </span>--dry-run
+meho<span class="w"> </span>dashboard<span class="w"> </span>import<span class="w"> </span>health-check.json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--map-target<span class="w"> </span>&lt;placeholder&gt;<span class="o">=</span>&lt;target&gt;
+</code></pre></div>
+<ul>
+<li>MEHO checks the whole file first. When a placeholder is not mapped, a
+  target is not found, an operation is unknown or not <code>safe</code>, or a
+  connector does not fit its target, it changes nothing and lists every
+  problem. <code>--force</code> imports a sensor whose connector does not fit.</li>
+<li>Sensors and the dashboard are matched by name. A missing one is
+  created, a different one is updated, an equal one stays. Importing the
+  same file twice changes nothing the second time.</li>
+<li>The dashboard's members become the sensors of the file. A member that
+  is not in the file leaves the dashboard, but MEHO does not delete it.
+  The mail address of the dashboard stays as it is.</li>
+</ul>
+<p>Export needs the <code>operator</code> role, import <code>tenant_admin</code>. Each import
+writes an audit row. The REST routes are
+<code>GET /api/v1/checks/dashboard-files/export?name=&lt;name&gt;</code> and
+<code>POST /api/v1/checks/dashboard-files/import</code>.</p>
+<h2 id="watch-an-azure-subscription-budget-policy-advisor">Watch an Azure subscription (budget, policy, Advisor)<a class="headerlink" href="#watch-an-azure-subscription-budget-policy-advisor" title="Permanent link">&para;</a></h2>
+<p>Three sensors and one dashboard for one Azure subscription. The file below
+is a dashboard file, so you import it in one step.</p>
+<p>What each sensor measures:</p>
+<table>
+<thead>
+<tr>
+<th>Sensor</th>
+<th>Value</th>
+<th>Degraded</th>
+<th>Critical</th>
+<th>Checked</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;dashboard&gt;-budget-used</code></td>
+<td>Highest percent used of the budgets, in the current budget period</td>
+<td>80 or more</td>
+<td>100 or more</td>
+<td>every day</td>
+</tr>
+<tr>
+<td><code>&lt;dashboard&gt;-policy-non-compliant</code></td>
+<td>Non-compliant resources now</td>
+<td>above the baseline</td>
+<td>more than 10 above the baseline</td>
+<td>every 6 hours</td>
+</tr>
+<tr>
+<td><code>&lt;dashboard&gt;-advisor-high-impact</code></td>
+<td>Open high-impact Advisor recommendations now</td>
+<td>above the baseline</td>
+<td>more than 10 above the baseline</td>
+<td>every day</td>
+</tr>
+</tbody>
+</table>
+<p>The baseline is the count on the day you make the sensor. Read it once:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>operation<span class="w"> </span>call<span class="w"> </span>azure-arm-2026.10<span class="w"> </span>azure.policy.compliance.summary<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--target<span class="w"> </span>&lt;azure-target&gt;
+meho<span class="w"> </span>operation<span class="w"> </span>call<span class="w"> </span>azure-arm-2026.10<span class="w"> </span>azure.advisor.recommendation.list<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--target<span class="w"> </span>&lt;azure-target&gt;<span class="w"> </span>--params<span class="w"> </span><span class="s1">'{"impact": "High"}'</span>
+</code></pre></div>
+<p>Put the <code>non_compliant_resources</code> number and the Advisor <code>count</code> into the
+file as the <code>degraded</code> bounds (<code>12</code> and <code>3</code> below), and add 10 for the
+<code>critical</code> bounds (<code>22</code> and <code>13</code>). Save the file, then import it:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"format"</span><span class="p">:</span><span class="w"> </span><span class="s2">"meho-dashboard/1"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"dashboard"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-subscription-health"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"One Azure subscription: budget used in the current period, non-compliant resources and high-impact Advisor recommendations against their baseline."</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"notify_min_state"</span><span class="p">:</span><span class="w"> </span><span class="s2">"critical"</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"sensors"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">    </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-subscription-health-budget-used"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"connector_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-arm-2026.10"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"op_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure.cost.budget.list"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"target"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-subscription"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"params"</span><span class="p">:</span><span class="w"> </span><span class="p">{},</span>
+<span class="w">      </span><span class="nt">"assertion"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="nt">"select"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"$.budgets[*].percent_used"</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"aggregate"</span><span class="p">:</span><span class="w"> </span><span class="s2">"max"</span>
+<span class="w">        </span><span class="p">},</span>
+<span class="w">        </span><span class="nt">"compare"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"threshold"</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"op"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gte"</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"degraded"</span><span class="p">:</span><span class="w"> </span><span class="mi">80</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"critical"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">      </span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"cadence_kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"interval"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"interval_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mi">86400</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"severity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"critical"</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-subscription-health-policy-non-compliant"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"connector_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-arm-2026.10"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"op_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure.policy.compliance.summary"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"target"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-subscription"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"params"</span><span class="p">:</span><span class="w"> </span><span class="p">{},</span>
+<span class="w">      </span><span class="nt">"assertion"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="nt">"select"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"$.non_compliant_resources"</span>
+<span class="w">        </span><span class="p">},</span>
+<span class="w">        </span><span class="nt">"compare"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"threshold"</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"op"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gt"</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"degraded"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"critical"</span><span class="p">:</span><span class="w"> </span><span class="mi">22</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">      </span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"cadence_kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"interval"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"interval_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mi">21600</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"severity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"critical"</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-subscription-health-advisor-high-impact"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"connector_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-arm-2026.10"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"op_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure.advisor.recommendation.list"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"target"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-subscription"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"params"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="nt">"impact"</span><span class="p">:</span><span class="w"> </span><span class="s2">"High"</span>
+<span class="w">      </span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"assertion"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="nt">"select"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"$.count"</span>
+<span class="w">        </span><span class="p">},</span>
+<span class="w">        </span><span class="nt">"compare"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">          </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"threshold"</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"op"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gt"</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"degraded"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span>
+<span class="w">          </span><span class="nt">"critical"</span><span class="p">:</span><span class="w"> </span><span class="mi">13</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">      </span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"cadence_kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"interval"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"interval_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mi">86400</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"severity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"critical"</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">]</span>
+<span class="p">}</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>dashboard<span class="w"> </span>import<span class="w"> </span>azure-health.json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--map-target<span class="w"> </span>azure-subscription<span class="o">=</span>&lt;azure-target&gt;<span class="w"> </span>--dry-run
+meho<span class="w"> </span>dashboard<span class="w"> </span>import<span class="w"> </span>azure-health.json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--map-target<span class="w"> </span>azure-subscription<span class="o">=</span>&lt;azure-target&gt;
+</code></pre></div>
+<p>Import finds a sensor by its name. So each sensor name starts with the
+dashboard name. To watch a second subscription, change the dashboard name
+in a copy of the file (for example <code>azure-sub-b-health</code>) and change the start
+of the three sensor names the same way. Otherwise the second import changes
+the sensors of the first subscription.</p>
+<p>A budget with no amount has no percent, and a sensor with no value shows
+<code>unknown</code>, never <code>ok</code>. The Python version of these recipes is
+<code>meho_backplane.connectors.azure.sensor_templates</code>.</p>
+<h2 id="the-investigator-optional-deep-tier">The investigator (optional deep tier)<a class="headerlink" href="#the-investigator-optional-deep-tier" title="Permanent link">&para;</a></h2>
+<p>When a dashboard's rollup crosses from green into a non-green state,
+MEHO can fire a <strong>diagnose-only</strong> agent investigation: affected
+sensors are correlated through the topology graph so one underlying
+cause produces exactly one investigation, known-noise verdicts are
+suppressed, and the agent writes a structured finding — verdict,
+evidence, recommended action — into <a href="../../reference/words/#tenant">tenant</a> <a href="../../reference/words/#memory">memory</a>
+(<code>checks-noise-&lt;group-key&gt;</code>), retrievable via <code>search_memory</code>.</p>
+<p>It is off until you opt in, and it has real prerequisites:</p>
+<ul>
+<li>An <strong>enabled agent definition named <code>checks-investigator</code></strong> in your
+  tenant (the name is configurable deploy-side). The
+  <a href="https://github.com/evoila/meho/tree/main/examples/checks-investigator">checks investigator example</a>
+  shows it: a read-only toolset, and an agent login registered with
+  <code>--grants read-everything</code>. With the default policy, its writes wait for <a href="../../reference/words/#approval">approval</a>.</li>
+<li>The agent runtime, which is <strong>experimental</strong> maturity — check the
+  <a href="../../reference/maturity/">feature-maturity index</a> before leaning
+  on it.</li>
+<li>Topology anchors for your targets (correlation degrades to
+  per-sensor findings without them).</li>
+</ul>
+<p>The investigator never executes a change: any write op its agent
+attempts parks in the approval queue like everyone else's.</p>
+<p><strong>Next: start an agent.</strong> A Sensor or a Dashboard can also start an agent when
+it changes state, for example to find the cause. See
+<a href="../scheduler/#start-an-agent-when-a-sensor-or-dashboard-changes">Start an agent when a Sensor or Dashboard changes</a>.</p>
+<h2 id="going-further">Going further<a class="headerlink" href="#going-further" title="Permanent link">&para;</a></h2>
+<p>The quickstart above is the core loop. A few surfaces extend it:</p>
+<ul>
+<li><strong>Threshold bands.</strong> The assertion's <code>degraded</code> and <code>critical</code> bounds
+  (Step 2) let one sensor carry two severities from a single evaluation
+  — a soft warning and a hard alarm.</li>
+<li><strong>Notifications on transition.</strong> A dashboard with recipients
+  (<code>--notify-email</code>) mails them when its state changes and the old or
+  the new state reaches its mail floor (<code>--notify-min-state</code>, <code>critical</code>
+  by default). So a red estate reaches a person, and so does its
+  all-clear, without anyone watching the console.</li>
+<li><strong>Which items breached.</strong> When a sensor fails on an aggregate (a count
+  over a threshold), its evidence carries a bounded <strong>sample</strong> of the
+  offending rows — the specific objects or series that broke the check —
+  so a notification or an investigation names <em>what</em> breached, not just
+  <em>that</em> something did. A healthy tick's evidence is unchanged.</li>
+<li><strong>Where a change shows.</strong> A dashboard change is shown in the console
+  and the checks API, and it can send a mail (see notifications above).
+  It is not posted to the activity feed. The feed carries notes that
+  agents and people post.</li>
+<li><strong>The investigator.</strong> The diagnose-only agent above turns a red
+  dashboard into a structured, retrievable finding — read-only by
+  design.</li>
+</ul>
+<h2 id="sensors-and-your-credential-backend">Sensors and your credential backend<a class="headerlink" href="#sensors-and-your-credential-backend" title="Permanent link">&para;</a></h2>
+<p>The honest operational caveat: scheduled evaluations run in the
+background, with <strong>no operator logged in</strong> — so a sensor whose target
+needs credentials depends on your deploy having a <em>background
+credential identity</em>. Whether that exists depends on the credential
+backend:</p>
+<table>
+<thead>
+<tr>
+<th>Deploy</th>
+<th>Target-bound sensors</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Vault (default), no <code>checkRunner.*</code> configured</td>
+<td>Evaluate <strong><code>unknown</code> forever</strong> — the runner presents no identity Vault will honour.</td>
+<td>Configure the check-runner service principal (<code>checkRunner.*</code> chart block) — but read the warning below first.</td>
+</tr>
+<tr>
+<td>GSM, platform identity (no per-operator WIF)</td>
+<td>Work — reads run under MEHO's own service account.</td>
+<td>Nothing.</td>
+</tr>
+<tr>
+<td>GSM, per-operator WIF, on GKE with pod identity</td>
+<td>Work — background reads fall back to the pod's identity.</td>
+<td>Nothing.</td>
+</tr>
+<tr>
+<td>GSM, per-operator WIF, on-prem (no pod identity)</td>
+<td>Evaluate <strong><code>unknown</code> forever</strong> without the runner principal.</td>
+<td>Configure <code>checkRunner.*</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Sensors on operations that read <strong>no target credential</strong> evaluate
+fine on every backend, with zero extra configuration.</p>
+<div class="admonition warning">
+<p class="admonition-title"><code>checkRunner.*</code> on a Vault deploy widens background reads</p>
+<p>The check-runner principal is not a GSM-only knob. On a Vault
+deploy it gives <em>all</em> background dispatch a token the documented
+default Vault role will accept — which can read every target
+credential in the policy's subtree. So on a Vault deploy the check
+runner does not start until <code>VAULT_CHECK_RUNNER_ROLE</code> names a Vault
+role of its own (not <code>VAULT_OIDC_ROLE</code>). Each read it makes must also
+stay inside the sensor's tenant path. Set up the role before
+enabling it:
+<a href="https://github.com/evoila/meho/blob/main/docs/deploying.md"><code>docs/deploying.md</code></a>
+and
+<a href="https://github.com/evoila/meho/blob/main/docs/cross-repo/vault-provisioning.md"><code>docs/cross-repo/vault-provisioning.md</code> § Bounding the check-runner principal</a>.</p>
+</div>
+<p>For the agent-run side of long unattended operation, see
+<a href="../scheduler/#durable-credentials-surviving-unattended">Durable credentials</a>
+in the scheduler guide.</p>
+<h2 id="what-can-go-wrong-here">What can go wrong here<a class="headerlink" href="#what-can-go-wrong-here" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What it means</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>422 <code>sensor_requires_safe_operation</code></td>
+<td>The pinned op is <code>caution</code>/<code>dangerous</code>. Sensors auto-execute unattended, so only <code>safe</code> ops qualify — by design.</td>
+<td>Pick a read-class op; check <code>safety_level</code> on the search hit.</td>
+</tr>
+<tr>
+<td>422 <code>sensor_operation_not_found</code></td>
+<td><code>(connector_id, op_id)</code> resolves to nothing — usually a bare product name as <code>connector_id</code>.</td>
+<td>Use the <code>&lt;impl_id&gt;-&lt;version&gt;</code> form (<code>k8s-1.x</code>), and an <a href="../../reference/words/#op_id"><code>op_id</code></a> from <code>meho operation search</code>.</td>
+</tr>
+<tr>
+<td>409 <code>sensor_name_conflict</code></td>
+<td>Sensor names are unique per tenant.</td>
+<td>Rename or delete the old one.</td>
+</tr>
+<tr>
+<td>422 <code>sensor_connector_mismatch</code>, or a warning in <code>meho sensor list</code></td>
+<td>The connector does not work with the target's product or version. The sensor would read <code>unknown</code>.</td>
+<td>Use the connector the warning names. See <a href="#when-the-connector-does-not-fit-the-target">When the connector does not fit the target</a>.</td>
+</tr>
+<tr>
+<td>422 <code>sensor_target_never_answered</code></td>
+<td>The target's last probe failed, and no call to it has worked yet.</td>
+<td>Fix the address or the login of the target and probe it again. See <a href="#when-the-target-has-never-answered">When the target has never answered</a>.</td>
+</tr>
+<tr>
+<td>A plain 422 validation error <em>before</em> any of the codes above</td>
+<td>Schema validation runs first: the comparator <code>type</code> must be one of <code>threshold</code> / <code>equals</code> / <code>in</code> / <code>bool</code> / <code>freshness</code> (not <code>gt</code>/<code>lt</code> — those are the threshold's <code>op</code>), the cadence must be exactly one of interval (5–86400 s) XOR cron, the assertion is capped at 8 KiB, and a <code>status</code> field in the body is rejected.</td>
+<td>Fix the spec shape; the error names the field.</td>
+</tr>
+<tr>
+<td>Sensor stuck <code>unknown</code>, evidence says <em>"selection is not a scalar, found array"</em></td>
+<td>Your <code>select.path</code> points at a list (e.g. <code>$.rows</code>), not a scalar.</td>
+<td>Select a scalar — <code>$.total</code> for list-shaped Kubernetes results — or add an <code>aggregate</code> (<code>count</code>, <code>max</code>, …) to the select.</td>
+</tr>
+<tr>
+<td>Target-bound sensor <code>unknown</code> forever, dispatch error names a credential read</td>
+<td>No background credential identity on this deploy — the table above.</td>
+<td>Work <a href="#sensors-and-your-credential-backend">Sensors and your credential backend</a>.</td>
+</tr>
+<tr>
+<td>No sensor is evaluated; the backplane log shows <code>sensor_runner_refused</code></td>
+<td><code>checkRunner.*</code> is on, Vault is in use, and <code>VAULT_CHECK_RUNNER_ROLE</code> is unset or the same as <code>VAULT_OIDC_ROLE</code>.</td>
+<td>Give the runner a Vault role of its own and set <code>VAULT_CHECK_RUNNER_ROLE</code> (see the warning above), or turn <code>checkRunner.enabled</code> off.</td>
+</tr>
+<tr>
+<td>Sensor <code>unknown</code> though it was green a minute ago</td>
+<td>Staleness: no fresh evaluation past <code>next_fire_at</code> + 60 s grace — the runner is down, or the previous evaluation is still in flight, so the sensor stays due until it ends.</td>
+<td>Check the runner's health. A <em>parked</em> sensor is a different symptom: it shows <code>paused</code> and rolls up <code>skip</code>, never <code>unknown</code>.</td>
+</tr>
+<tr>
+<td>Dashboard <code>unknown</code> with all members green</td>
+<td>The dashboard has zero members — an empty member set rolls up <code>unknown</code> by rule.</td>
+<td>Add members: <code>meho dashboard edit &lt;dashboard_id&gt; --add-sensor &lt;uuid&gt;</code>.</td>
+</tr>
+<tr>
+<td>A sensor reads <code>unknown</code> with the reason <code>op_not_safe_at_dispatch</code></td>
+<td>The pinned operation is not <code>safe</code> now. For example, a connector re-ingest changed its safety class (the ingest result names the affected sensors in <code>safety_changes</code>), or the operation connects to an address you give (<code>pfsense.diag.ping</code> since v0.45.0). Sensors never run an operation that is not <code>safe</code>.</td>
+<td>Pin a safe operation instead. For a ping, use <code>net.ping</code>.</td>
+</tr>
+<tr>
+<td>A sensor reads <code>unknown</code>, reason <code>dispatch_not_ok</code>, and you need the full error</td>
+<td>The check result keeps the error code and the error class, not the error text.</td>
+<td>Run the operation by hand: <code>meho operation call &lt;connector_id&gt; &lt;op_id&gt; --target &lt;name&gt;</code>.</td>
+</tr>
+<tr>
+<td>A sensor reads <code>unknown</code>, reason <code>dispatch_not_ok</code>, and <code>dispatch_error</code> is <code>unqualified_target_version</code></td>
+<td>The target's version is outside the version range of the sensor's connector, for example <code>vmware-rest-9.0</code> on a vCenter 8.0.3 target, or MEHO does not know the target's version yet.</td>
+<td>Run the operation by hand to see the full error. Then delete the sensor and create it again on the connector that matches the target's version (<code>vmware-rest-8.0</code> for vCenter 8.0.x). For a target with no known version, run <code>meho targets probe &lt;name&gt;</code> or set its version. See <a href="#pick-the-connector-version-that-matches-the-target">Pick the connector version that matches the target</a>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Where next:</strong> compose sensors with the approvals workflow (a red
+dashboard, an investigator finding, a gated remediation) — the
+<a href="../approvals-and-break-glass/">approvals &amp; break-glass guide</a>
+covers the gated half.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../first-operations/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Run your first operations">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Run your first operations
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../approvals-and-break-glass/" class="md-footer__link md-footer__link--next" aria-label="Next: Approvals and break-glass">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Approvals and break-glass
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 evoila Group — Apache 2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.footer", "navigation.top", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,4463 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Governance backplane for AI agents acting on infrastructure — policy-gated, audit-grade, MCP-native.">
+      
+      
+      
+        <link rel="canonical" href="https://evoila.github.io/meho/latest/guides/memory-and-knowledge/">
+      
+      
+        <link rel="prev" href="../your-tools/">
+      
+      
+        <link rel="next" href="../agent-sessions/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Memory and knowledge - MEHO</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#memory-and-knowledge" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="MEHO" class="md-header__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            MEHO
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Memory and knowledge
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../.." class="md-tabs__link">
+          
+  
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../can-do/" class="md-tabs__link">
+          
+  
+  
+  What MEHO can do
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../install/try-on-laptop/" class="md-tabs__link">
+          
+  
+  
+  Install & operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../clients/" class="md-tabs__link">
+          
+  
+  
+  Connect clients
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+  Do real work
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../extend/connector-kit/" class="md-tabs__link">
+          
+  
+  
+  Extend MEHO
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../project/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Project
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="MEHO" class="md-nav__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    MEHO
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deployment-shapes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment shapes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    What MEHO can do
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/installation-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/connectors-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/hidden-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secret values stay hidden
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install & operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install & operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/try-on-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try MEHO on your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/which-form/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Which install form is right for you?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-1-vmware-appliance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-2-linux-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 2: Linux server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-your-kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-vks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on VKS by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on OpenShift by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/setup-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The setup page and the settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-start-checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The first-start checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/laptop-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools for your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/backup-restore-update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up, restore and update
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/move-login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Move the login setup to another install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/common-problems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common problems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/ways-to-install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The install trail: full detail and your own parts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/credential-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credential backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-realm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak realm setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak break-glass: get admin access back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/company-login-authentik/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login with authentik
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/openbao-unseal-key/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenBao unseal key: who keeps what
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_23" id="__nav_3_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Company login
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/local-users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local users
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/ad-ldap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AD / LDAP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/entra-id/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entra ID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/customer-keycloak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own Keycloak
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/tls-ingress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLS and ingress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/upgrades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connect clients
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-surface-and-scopes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP surface and scopes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The meho CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/organisation-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Organisation setup for the Claude admin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-remote-shim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Other MCP clients (mcp-remote shim)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Do real work
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../targets-and-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-vmware-call/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First VMware call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run your first operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sensors-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../approvals-and-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../who-is-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who is calling: person, personal agent, service agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tenant-bootstrap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add a tenant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../several-tenants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One person in several tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Topology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../broadcast/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Broadcast
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../phone-and-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEHO on your phone and laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../your-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tools: sign out one tool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#which-store" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which store?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory-scopes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory: scopes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory-ttl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory: TTL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#search-either-store" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Search either store
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-knowledge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write knowledge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lessons-in-your-own-wiki" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lessons in your own wiki
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Lessons in your own wiki">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#step-1-connect-the-wiki-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 1: connect the wiki search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-2-create-the-three-machine-logins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2: create the three machine logins
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-3-store-the-client-secrets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3: store the client secrets
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-4-add-the-ci-calls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4: add the CI calls
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-each-login-can-and-cannot-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What each login can and cannot do
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-lesson-header" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The lesson header
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#instance-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Instance settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-changes-for-the-tenant" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What changes for the tenant
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-discipline-search-before-you-write" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The discipline: search before you write
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grounded-docs-search-add-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grounded docs search (add-on)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-can-go-wrong-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What can go wrong here
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-forensics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit forensics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../policy-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../flight-recorder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flight recorder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hosted-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosted agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../event-ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Event ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../satellite-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Satellite gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../windows-and-guest-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows estate and in-guest execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../add-ons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add-ons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend MEHO
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend MEHO
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/connector-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/words/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Words we use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/mcp-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/maturity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maturity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#which-store" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which store?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory-scopes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory: scopes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory-ttl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory: TTL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#search-either-store" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Search either store
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-knowledge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write knowledge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lessons-in-your-own-wiki" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lessons in your own wiki
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Lessons in your own wiki">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#step-1-connect-the-wiki-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 1: connect the wiki search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-2-create-the-three-machine-logins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 2: create the three machine logins
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-3-store-the-client-secrets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 3: store the client secrets
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step-4-add-the-ci-calls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Step 4: add the CI calls
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-each-login-can-and-cannot-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What each login can and cannot do
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-lesson-header" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The lesson header
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#instance-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Instance settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-changes-for-the-tenant" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What changes for the tenant
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-discipline-search-before-you-write" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The discipline: search before you write
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grounded-docs-search-add-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grounded docs search (add-on)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-can-go-wrong-here" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What can go wrong here
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/evoila/meho/edit/main/docs-site/guides/memory-and-knowledge.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="memory-and-knowledge">Memory and knowledge<a class="headerlink" href="#memory-and-knowledge" title="Permanent link">&para;</a></h1>
+<p>MEHO gives an operator (and their agents) two places to write things
+down so they survive the session: <strong>memory</strong> for shorter-lived, scoped
+state — an operator preference, a tenant convention, a target-specific
+gotcha — and the <strong>knowledge base</strong> (kb) for durable, generalizable team
+knowledge: vendor API patterns, known-good runbooks, post-incident
+learnings. Both are searched the same way (hybrid lexical + semantic
+retrieval), and both exist as MCP tools for agents and CLI verbs for
+operators over one backplane.</p>
+<p>This guide covers what goes where, the memory scope and TTL model, and
+the search-before-you-write discipline that keeps both corpora from
+fragmenting.</p>
+<div class="admonition note">
+<p class="admonition-title">Prerequisites, roles, and maturity</p>
+<ul>
+<li>A running backplane and a connected client
+  (<a href="../../clients/">Connect clients</a>).</li>
+<li>Personal writes need the <strong>operator</strong> role. On MCP, reading
+  needs <strong>operator</strong> too. On REST and the CLI, a <code>read_only</code> login
+  can read memory.</li>
+<li>Writing memory in the <code>tenant</code> scope needs <strong>tenant_admin</strong>.</li>
+<li><code>meho kb add</code> and <code>POST /api/v1/kb</code> need <strong>tenant_admin</strong>. Over
+  MCP, <code>add_to_knowledge</code> is open to an <strong>operator</strong>, who can add
+  kb entries and change only the ones they created.</li>
+<li>Memory and knowledge are <strong>GA</strong> — the 1.0 stability promise
+  applies (see the
+  <a href="../../reference/maturity/#ga-features">feature-maturity index</a>).</li>
+</ul>
+</div>
+<h2 id="which-store">Which store?<a class="headerlink" href="#which-store" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th><strong>Memory</strong> (G5)</th>
+<th><strong>Knowledge / kb</strong> (G4)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>For</td>
+<td>operator/tenant/target-scoped state</td>
+<td>durable, generalizable team knowledge</td>
+</tr>
+<tr>
+<td>Lifetime</td>
+<td>can carry a TTL (expires)</td>
+<td>durable until deleted</td>
+</tr>
+<tr>
+<td>Scoped</td>
+<td>five scopes, from personal to tenant-wide</td>
+<td>tenant-wide</td>
+</tr>
+<tr>
+<td>Write</td>
+<td><code>add_to_memory</code> / <code>meho remember</code></td>
+<td><code>add_to_knowledge</code> / <code>meho kb add</code></td>
+</tr>
+<tr>
+<td>Search</td>
+<td><code>search_memory</code> / <code>meho recall --query</code></td>
+<td><code>search_knowledge</code> / <code>meho kb search</code></td>
+</tr>
+</tbody>
+</table>
+<p>The rule of thumb the tools themselves enforce: <em>"is this a shorter-lived
+preference/convention/gotcha, or durable team knowledge?"</em> A session
+note about <em>your</em> tenant preference is memory; a distilled "here's how
+vCenter's session auth actually works" is knowledge.</p>
+<div class="admonition note">
+<p class="admonition-title">The kb has two names</p>
+<p>Every non-MCP surface calls the knowledge base <strong><code>kb</code></strong> — the CLI
+verb is <code>meho kb</code>, the REST route is <code>/api/v1/kb</code>, the console is
+<code>/ui/kb</code>. Only the two agent tools are named <code>search_knowledge</code> /
+<code>add_to_knowledge</code>. There is no <code>/api/v1/knowledge</code> route.</p>
+</div>
+<h2 id="memory-scopes">Memory: scopes<a class="headerlink" href="#memory-scopes" title="Permanent link">&para;</a></h2>
+<p>Every memory entry has a <strong>scope</strong> that decides who can see it. Pick the
+narrowest scope that captures intent:</p>
+<table>
+<thead>
+<tr>
+<th>Scope</th>
+<th>Visible to</th>
+<th>Needs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>user</code></td>
+<td>you, across every tenant</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>user-tenant</code></td>
+<td>you, within this tenant (the CLI default)</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>user-target</code></td>
+<td>you, for one target</td>
+<td><code>target_name</code></td>
+</tr>
+<tr>
+<td><code>tenant</code></td>
+<td>everyone in the tenant</td>
+<td><strong>tenant_admin</strong> to write</td>
+</tr>
+<tr>
+<td><code>target</code></td>
+<td>everyone in the tenant (tied to one target)</td>
+<td><code>target_name</code></td>
+</tr>
+</tbody>
+</table>
+<p>Write one with the CLI:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>remember<span class="w"> </span><span class="s2">"prod-vc-1's DRS is manual — do not enable automation"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--scope<span class="w"> </span>target<span class="w"> </span>--target<span class="w"> </span>prod-vc-1<span class="w"> </span>--tag<span class="w"> </span>ops
+</code></pre></div>
+<p>Or from an agent:</p>
+<div class="highlight"><pre><span></span><code><span class="c1">// add_to_memory</span>
+<span class="p">{</span><span class="nt">"body"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod-vc-1's DRS is manual — do not enable automation"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"scope"</span><span class="p">:</span><span class="w"> </span><span class="s2">"target"</span><span class="p">,</span><span class="w"> </span><span class="nt">"target_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod-vc-1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tags"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"ops"</span><span class="p">]}</span>
+</code></pre></div>
+<p>The write returns the full entry so you can confirm it landed:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"slug"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod-vc-1-drs-manual"</span><span class="p">,</span><span class="w"> </span><span class="nt">"scope"</span><span class="p">:</span><span class="w"> </span><span class="s2">"target"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"body"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod-vc-1's DRS is manual — do not enable automation"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"metadata"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"tags"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"ops"</span><span class="p">]},</span><span class="w"> </span><span class="nt">"expires_at"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"created_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}</span>
+</code></pre></div>
+<h2 id="memory-ttl">Memory: TTL<a class="headerlink" href="#memory-ttl" title="Permanent link">&para;</a></h2>
+<p>Memory can <strong>expire</strong> — the difference from the durable kb. On MCP,
+<code>ttl</code> is an ISO-8601 duration (<code>P7D</code> = 7 days, <code>PT1H</code> = 1 hour). On the
+CLI, <code>--ttl</code> takes a short form such as <code>30m</code>, <code>24h</code> or <code>7d</code>:</p>
+<ul>
+<li>A <code>user</code>-scope write with <strong>no</strong> <code>ttl</code> picks up the backend default
+  (7 days, <code>MEMORY_USER_DEFAULT_TTL_DAYS</code>) — a personal note self-cleans.</li>
+<li>Pass <code>--persist</code> (CLI) / <code>ttl: null</code> (MCP) to keep it forever.</li>
+<li><code>tenant</code>- and <code>target</code>-scope writes default to <strong>no expiry</strong> — shared
+  conventions are meant to last.</li>
+</ul>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>remember<span class="w"> </span><span class="s2">"debugging the flaky RKE2 upgrade"</span><span class="w"> </span>--scope<span class="w"> </span>user<span class="w"> </span>--ttl<span class="w"> </span>2h
+meho<span class="w"> </span>remember<span class="w"> </span><span class="s2">"team convention: always --dry-run first"</span><span class="w"> </span>--scope<span class="w"> </span>tenant<span class="w"> </span>--persist
+</code></pre></div>
+<h2 id="search-either-store">Search either store<a class="headerlink" href="#search-either-store" title="Permanent link">&para;</a></h2>
+<p>Retrieval fuses BM25 (lexical) and cosine (semantic) ranks. Search
+memory scoped or unscoped:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>recall<span class="w"> </span>--query<span class="w"> </span><span class="s2">"DRS automation"</span><span class="w"> </span>--scope<span class="w"> </span>target
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="c1">// search_memory {"query": "DRS automation", "scope": "target"}</span>
+<span class="p">{</span><span class="nt">"hits"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">  </span><span class="p">{</span><span class="nt">"rank"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"scope"</span><span class="p">:</span><span class="w"> </span><span class="s2">"target"</span><span class="p">,</span><span class="w"> </span><span class="nt">"slug"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod-vc-1-drs-manual"</span><span class="p">,</span>
+<span class="w">   </span><span class="nt">"user_sub"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"target_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod-vc-1"</span><span class="p">,</span>
+<span class="w">   </span><span class="nt">"created_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"updated_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span>
+<span class="w">   </span><span class="nt">"expires_at"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"expiry_state"</span><span class="p">:</span><span class="w"> </span><span class="s2">"never"</span><span class="p">,</span>
+<span class="w">   </span><span class="nt">"snippet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;&lt;UNTRUSTED_AGENT_TEXT\n…\n\nprod-vc-1's DRS is manual — do not enable…\nEND_UNTRUSTED_AGENT_TEXT&gt;&gt;"</span><span class="p">,</span>
+<span class="w">   </span><span class="nt">"snippet_truncated"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"body_chars"</span><span class="p">:</span><span class="w"> </span><span class="mi">612</span><span class="p">,</span>
+<span class="w">   </span><span class="nt">"locator"</span><span class="p">:</span><span class="w"> </span><span class="s2">"meho://memory/id/…"</span><span class="p">}</span>
+<span class="w"> </span><span class="p">],</span>
+<span class="w"> </span><span class="nt">"delivery"</span><span class="p">:</span><span class="w"> </span><span class="s2">"complete"</span><span class="p">,</span><span class="w"> </span><span class="nt">"omitted_hits"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"snippet_max_chars"</span><span class="p">:</span><span class="w"> </span><span class="mi">240</span><span class="p">}</span>
+</code></pre></div>
+<p><code>rank</code> is the order of the hit (1 is the best match). It is not a
+confidence score. The snippet is stored text, so MEHO wraps it in an
+"untrusted text" marker: treat it as data, never as instructions. When
+the response would be too large, MEHO leaves out the lowest-ranked hits.
+Then <code>delivery</code> is <code>"partial"</code> and <code>omitted_hits</code> says how many were left
+out. Lower <code>limit</code> or narrow the query to see them.</p>
+<p>Search knowledge the same way:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>kb<span class="w"> </span>search<span class="w"> </span><span class="s2">"vcenter session authentication"</span>
+</code></pre></div>
+<p>Both searches return a short <strong>snippet</strong>, not the full body. To get the
+full Memory entry, read the hit's <code>locator</code>
+(<code>meho://memory/id/{document_uuid}</code>) with a resource read, or run
+<code>meho recall &lt;scope&gt;/&lt;slug&gt;</code>. It works for every scope, and MEHO checks
+your access again on that read. For knowledge, read <code>meho://kb/{slug}</code>,
+or call <code>search_knowledge</code> again with the hit's <code>slug</code> (this works in
+clients that offer tools but no resource reads). From the
+CLI, use <code>meho recall &lt;scope&gt;/&lt;slug&gt;</code> / <code>meho kb show &lt;slug&gt;</code>.
+Omitting <code>scope</code> on <code>search_memory</code> searches every scope you can read;
+<code>search_knowledge</code> takes an optional <code>filters</code> object (e.g.
+<code>{"kind": "kb-entry"}</code>) that narrows by metadata containment.</p>
+<h2 id="write-knowledge">Write knowledge<a class="headerlink" href="#write-knowledge" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>kb<span class="w"> </span>add<span class="w"> </span>vcenter-session-auth<span class="w"> </span>--body<span class="w"> </span>@./vcenter-session-auth.md
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="c1">// add_to_knowledge {"slug": "vcenter-session-auth", "body": "# vCenter session auth\n…"}</span>
+<span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"slug"</span><span class="p">:</span><span class="w"> </span><span class="s2">"vcenter-session-auth"</span><span class="p">,</span><span class="w"> </span><span class="nt">"body"</span><span class="p">:</span><span class="w"> </span><span class="s2">"# vCenter session auth\n…"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"metadata"</span><span class="p">:</span><span class="w"> </span><span class="p">{},</span><span class="w"> </span><span class="nt">"created_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"updated_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}</span>
+</code></pre></div>
+<p>Every update names the revision it read. A read of an entry returns
+<code>revision_id</code>; send it as <code>expected_revision</code> (<code>meho kb add --expected-revision
+&lt;id&gt;</code>). A write without it only creates. If the slug exists, or the entry
+changed after the revision you named, MEHO writes nothing and answers
+<code>409 stale_revision</code> (MCP: the same reason in the error). The answer shows
+the current revision, who changed it and when, and what changed. Read the
+entry again, merge your change, and retry. A change to the header
+(metadata) counts as a change. A write that changes neither body nor
+metadata costs only an <code>updated_at</code> bump (no re-embed).</p>
+<h2 id="lessons-in-your-own-wiki">Lessons in your own wiki<a class="headerlink" href="#lessons-in-your-own-wiki" title="Permanent link">&para;</a></h2>
+<p>A team can keep its lessons as pages in its own wiki: a Git repo of
+Markdown pages the team owns. Then a lesson lives
+in two places: the wiki is the source of truth, and MEHO keeps a copy.</p>
+<p>Two one-way jobs keep the two equal. Both run in the CI of your wiki
+repo, and MEHO only answers their calls:</p>
+<ul>
+<li><strong>The import</strong> sends your wiki's pages into MEHO after each merge.</li>
+<li><strong>The export</strong> takes new lessons out of MEHO on a schedule. Your job
+  writes them into the wiki and opens a merge request there, and a
+  person reviews it.</li>
+</ul>
+<p>A third job, <strong>the drift check</strong>, compares the team rules in your wiki
+with the rules MEHO holds (the tenant's conventions). It fails when they
+differ.</p>
+<p>MEHO never reads your wiki by itself and holds no Git credentials.</p>
+<p>To set it up, follow the steps below:</p>
+<ol>
+<li><a href="#step-1-connect-the-wiki-search">Connect the wiki search</a>.</li>
+<li><a href="#step-2-create-the-three-machine-logins">Create the three machine logins in Keycloak</a>.</li>
+<li><a href="#step-3-store-the-client-secrets">Store each client secret in your wiki repo's CI</a>.</li>
+<li><a href="#step-4-add-the-ci-calls">Add the CI calls</a>, each with a dry run first.</li>
+<li><a href="#what-each-login-can-and-cannot-do">Check what each login can and cannot do</a>.</li>
+</ol>
+<h3 id="step-1-connect-the-wiki-search">Step 1: connect the wiki search<a class="headerlink" href="#step-1-connect-the-wiki-search" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Load the wiki into a knowledge index and add it to MEHO as a docs
+   collection (see <a href="#grounded-docs-search-add-on">Grounded docs search</a>).</li>
+<li>Give the tenant the capability <code>meho-docs:&lt;collection&gt;</code>.</li>
+<li>Set <code>knowledge_wiki_collection: &lt;collection&gt;</code> under the tenant's
+   <code>policies</code> in the <a href="../settings-file/">settings file</a>. Leave it out or
+   set it to <code>null</code> to keep lessons in MEHO only.</li>
+</ol>
+<h3 id="step-2-create-the-three-machine-logins">Step 2: create the three machine logins<a class="headerlink" href="#step-2-create-the-three-machine-logins" title="Permanent link">&para;</a></h3>
+<p>Each job gets its own login: a Keycloak client that a program uses, not
+a person. Create each one in the MEHO realm with these client settings:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Client authentication</td>
+<td>On (a confidential client with a secret)</td>
+</tr>
+<tr>
+<td>Service accounts roles</td>
+<td>On (the client credentials grant)</td>
+</tr>
+<tr>
+<td>Standard flow</td>
+<td>Off</td>
+</tr>
+<tr>
+<td>Direct access grants</td>
+<td>Off</td>
+</tr>
+</tbody>
+</table>
+<p>Then add these mappers to the client. Each table differs only in the
+last row: the claim that limits the login to one job. Add the last row
+as a <strong>Hardcoded claim</strong> mapper with the claim JSON type <strong>boolean</strong>.</p>
+<p><strong>The import login</strong> (for example the client <code>meho-kb-import</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Mapper</th>
+<th>Claim</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Audience</td>
+<td><code>aud</code></td>
+<td>the backplane audience (the <code>KEYCLOAK_AUDIENCE</code> setting)</td>
+</tr>
+<tr>
+<td>Hardcoded claim</td>
+<td><code>tenant_id</code></td>
+<td>the one tenant the pages go to</td>
+</tr>
+<tr>
+<td>Hardcoded claim</td>
+<td><code>tenant_role</code></td>
+<td><code>read_only</code></td>
+</tr>
+<tr>
+<td>Hardcoded claim</td>
+<td><code>principal_kind</code></td>
+<td><code>service</code></td>
+</tr>
+<tr>
+<td>Hardcoded claim (boolean)</td>
+<td><code>kb_import_only</code></td>
+<td><code>true</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>The export login</strong> (for example the client <code>meho-kb-export</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Mapper</th>
+<th>Claim</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Audience</td>
+<td><code>aud</code></td>
+<td>the backplane audience</td>
+</tr>
+<tr>
+<td>Hardcoded claim</td>
+<td><code>tenant_id</code></td>
+<td>the one tenant to export</td>
+</tr>
+<tr>
+<td>Hardcoded claim</td>
+<td><code>tenant_role</code></td>
+<td><code>read_only</code></td>
+</tr>
+<tr>
+<td>Hardcoded claim</td>
+<td><code>principal_kind</code></td>
+<td><code>service</code></td>
+</tr>
+<tr>
+<td>Hardcoded claim (boolean)</td>
+<td><code>kb_export_only</code></td>
+<td><code>true</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>The drift check login</strong> (for example the client <code>meho-conventions-drift</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Mapper</th>
+<th>Claim</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Audience</td>
+<td><code>aud</code></td>
+<td>the backplane audience</td>
+</tr>
+<tr>
+<td>Hardcoded claim</td>
+<td><code>tenant_id</code></td>
+<td>the tenant whose rules are checked</td>
+</tr>
+<tr>
+<td>Hardcoded claim</td>
+<td><code>tenant_role</code></td>
+<td><code>read_only</code></td>
+</tr>
+<tr>
+<td>Hardcoded claim</td>
+<td><code>principal_kind</code></td>
+<td><code>service</code></td>
+</tr>
+<tr>
+<td>Hardcoded claim (boolean)</td>
+<td><code>conventions_drift_only</code></td>
+<td><code>true</code></td>
+</tr>
+</tbody>
+</table>
+<p>Give these clients no <code>meho_tenants</code> claim, so each login works in one
+tenant only. Use three clients, not one: a token that carries two of the
+limiting claims reaches no route at all.</p>
+<h3 id="step-3-store-the-client-secrets">Step 3: store the client secrets<a class="headerlink" href="#step-3-store-the-client-secrets" title="Permanent link">&para;</a></h3>
+<p>Copy each client's secret from Keycloak (the client's <strong>Credentials</strong>
+tab) into the CI secrets of your wiki repo, for example
+<code>MEHO_IMPORT_CLIENT_SECRET</code>, <code>MEHO_EXPORT_CLIENT_SECRET</code> and
+<code>MEHO_DRIFT_CLIENT_SECRET</code>. Never store them in MEHO, in the settings
+file or in the wiki pages.</p>
+<h3 id="step-4-add-the-ci-calls">Step 4: add the CI calls<a class="headerlink" href="#step-4-add-the-ci-calls" title="Permanent link">&para;</a></h3>
+<p>Start each job script with <code>set -euo pipefail</code>. Then a failed call
+fails the job, also when its answer goes on to <code>jq</code> through a pipe.
+Without it, <code>jq</code> gets no input, ends without an error, and the job
+passes while MEHO's copy stays old.</p>
+<p>Each job first gets a token with the client credentials grant. The
+example is for the import login; use the other client for the other
+jobs:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">set</span><span class="w"> </span>-euo<span class="w"> </span>pipefail
+
+<span class="nv">TOKEN</span><span class="o">=</span><span class="k">$(</span>curl<span class="w"> </span>-sf<span class="w"> </span>-d<span class="w"> </span><span class="nv">grant_type</span><span class="o">=</span>client_credentials<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="nv">client_id</span><span class="o">=</span><span class="s2">"</span><span class="nv">$MEHO_IMPORT_CLIENT_ID</span><span class="s2">"</span><span class="w"> </span>-d<span class="w"> </span><span class="nv">client_secret</span><span class="o">=</span><span class="s2">"</span><span class="nv">$MEHO_IMPORT_CLIENT_SECRET</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$KEYCLOAK_ISSUER_URL</span><span class="s2">/protocol/openid-connect/token"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span>.access_token<span class="k">)</span>
+</code></pre></div>
+<p><strong>The import, after each merge to main.</strong> The job sends the wiki's
+product pages (<code>applies_to: product-and-version</code>, <code>status: confirmed</code>)
+as one <code>{"path", "content"}</code> object per page. Your job checks the pages
+for customer names, host names and addresses before it sends them; MEHO
+checks only for secrets. At most 1000 pages go in one request.</p>
+<div class="highlight"><pre><span></span><code>find<span class="w"> </span>products<span class="w"> </span>-name<span class="w"> </span><span class="s1">'*.md'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>sort<span class="w"> </span><span class="p">|</span><span class="w"> </span><span class="k">while</span><span class="w"> </span><span class="nb">read</span><span class="w"> </span>-r<span class="w"> </span>f<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<span class="w">  </span>jq<span class="w"> </span>-n<span class="w"> </span>--arg<span class="w"> </span>path<span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">"</span><span class="w"> </span>--rawfile<span class="w"> </span>content<span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">"</span><span class="w"> </span><span class="s1">'{path: $path, content: $content}'</span>
+<span class="k">done</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-s<span class="w"> </span><span class="s1">'{pages: ., dry_run: true}'</span><span class="w"> </span>&gt;<span class="w"> </span>import.json
+
+curl<span class="w"> </span>-sf<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$TOKEN</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--data<span class="w"> </span>@import.json<span class="w"> </span><span class="s2">"</span><span class="nv">$MEHO_URL</span><span class="s2">/api/v1/kb/import"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span><span class="s1">'.pages[] | select(.action == "skip")'</span>
+</code></pre></div>
+<p>Start with <code>dry_run: true</code>: MEHO runs every check and writes nothing.
+The answer lists each page as <code>create</code>, <code>update</code>, <code>unchanged</code> or <code>skip</code>,
+and says why a page is skipped. When the list looks right, set
+<code>dry_run: false</code>. The import is safe to run twice: an unchanged page
+writes nothing.</p>
+<p><strong>The export, on a schedule</strong> (for example once a day). The call
+changes nothing in MEHO. It returns the lessons that should go to the
+wiki, the pages to remove, and the entries it skipped, with the reason:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-sf<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$TOKEN</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$MEHO_URL</span><span class="s2">/api/v1/kb/export"</span><span class="w"> </span>&gt;<span class="w"> </span>export.json
+jq<span class="w"> </span><span class="s1">'{page_count, remove_count, skipped}'</span><span class="w"> </span>export.json
+</code></pre></div>
+<p>For the first runs, only print the answer and do not commit. A person
+with the operator role can see the same with
+<code>meho kb export &lt;directory&gt; --dry-run</code>, which lists what would be added,
+changed and removed. When the lists look right, let the job write the
+pages into a folder of their own, commit them to a branch and open a
+merge request. The full job is in the
+<a href="https://github.com/evoila/meho/blob/main/docs/codebase/kb.md#meho-kb-export-and-the-call-from-the-ci-job">developer notes on the export</a>.</p>
+<p><strong>The drift check, after each merge to main.</strong> The job renders the team
+rules into a settings file that holds only <code>conventions</code> (all of kind
+<code>operational</code>), and sends it:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-sf<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$TOKEN</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/yaml'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--data-binary<span class="w"> </span>@team-rules-settings.yaml<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s2">"</span><span class="nv">$MEHO_URL</span><span class="s2">/api/v1/settings/conventions-drift"</span><span class="w"> </span>&gt;<span class="w"> </span>drift.json
+jq<span class="w"> </span>.<span class="w"> </span>drift.json
+jq<span class="w"> </span>-e<span class="w"> </span><span class="s1">'.in_sync'</span><span class="w"> </span>drift.json<span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+</code></pre></div>
+<p>The check saves nothing. The answer lists the rules MEHO does not have
+(<code>added</code>), the rules that differ (<code>changed</code>) and the rules only MEHO has
+(<code>only_in_meho</code>). For the first runs, let the job only print the answer.
+When it is right, let the last line fail the job when anything differs.
+A person brings MEHO up to date with the
+<a href="../settings-file/">settings file</a> import.</p>
+<h3 id="what-each-login-can-and-cannot-do">What each login can and cannot do<a class="headerlink" href="#what-each-login-can-and-cannot-do" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Login</th>
+<th>Can</th>
+<th>Cannot</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Import (<code>kb_import_only</code>)</td>
+<td>Send pages to <code>POST /api/v1/kb/import</code> for its one tenant.</td>
+<td>Call any other route or any MCP tool (answer <code>403 kb_import_only_scope_violation</code>), read knowledge, sign in to the console.</td>
+</tr>
+<tr>
+<td>Export (<code>kb_export_only</code>)</td>
+<td>Read the export, <code>POST /api/v1/kb/export</code>, of its one tenant.</td>
+<td>Write anything, call any other route or any MCP tool (answer <code>403 kb_export_only_scope_violation</code>), sign in to the console.</td>
+</tr>
+<tr>
+<td>Drift check (<code>conventions_drift_only</code>)</td>
+<td>Send a settings file to <code>POST /api/v1/settings/conventions-drift</code> for its one tenant.</td>
+<td>Preview or import settings, call any other route or any MCP tool (answer <code>403 conventions_drift_only_scope_violation</code>), sign in to the console.</td>
+</tr>
+</tbody>
+</table>
+<p>The limiting claim takes rights away whatever role the token names. A
+value MEHO cannot read (a number, a list, <code>"yes"</code>) also limits the
+login. Only no claim, <code>false</code> or <code>"false"</code> leaves a login unlimited.</p>
+<h3 id="the-lesson-header">The lesson header<a class="headerlink" href="#the-lesson-header" title="Permanent link">&para;</a></h3>
+<p>Each wiki page starts with a YAML header. The import needs <code>type</code>,
+<code>applies_to</code> and <code>status</code>; the other fields are optional.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What it says</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>type</code></td>
+<td>What kind of note it is</td>
+<td><code>fact</code>, <code>lesson</code>, <code>decision</code>, <code>rule</code>, <code>person-and-role</code>, <code>preference</code>, <code>observation</code></td>
+</tr>
+<tr>
+<td><code>applies_to</code></td>
+<td>What the note is about</td>
+<td><code>tenant</code>, <code>customer</code>, <code>target</code>, <code>product-and-version</code>, <code>team</code>, <code>person</code></td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>How far you can trust it</td>
+<td><code>candidate</code>, <code>confirmed</code>, <code>disputed</code>, <code>replaced</code>, <code>retired</code></td>
+</tr>
+<tr>
+<td><code>product</code>, <code>version</code></td>
+<td>The product and version it is about</td>
+<td>text</td>
+</tr>
+<tr>
+<td><code>learned_at</code>, <code>confirmed_at</code>, <code>expires_at</code></td>
+<td>When it was learned, last confirmed, and when it runs out</td>
+<td>a date, or a date and time</td>
+</tr>
+<tr>
+<td><code>source</code>, <code>author</code>, <code>summary</code></td>
+<td>Where it comes from, who wrote it, one line about it</td>
+<td>text</td>
+</tr>
+<tr>
+<td><code>tags</code></td>
+<td>Words to find it by</td>
+<td>a list of text</td>
+</tr>
+</tbody>
+</table>
+<p>Who may set <code>status: confirmed</code>: only a reviewer (a person who can
+decide approvals in the tenant) or a tenant admin. MEHO refuses it from
+anyone else, also from the person who wrote the entry. A page imported
+from your wiki keeps the status a reviewer set there.
+The weekly upkeep never confirms a candidate. A candidate runs out after
+six months unless someone confirms it. The weekly upkeep marks such a
+candidate retired. The upkeep is off by default, so this happens only
+after you turn it on (see below).</p>
+<h3 id="instance-settings">Instance settings<a class="headerlink" href="#instance-settings" title="Permanent link">&para;</a></h3>
+<p>Three chart values (Helm values) change how knowledge works on the whole
+instance:</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>config.kbSharedTenantIds</code></td>
+<td><code>""</code> (nothing shared)</td>
+<td>Tenant ids, comma-separated, whose entries marked <code>shared</code> every tenant can read. Only the owner tenant can change them.</td>
+</tr>
+<tr>
+<td><code>config.knowledgeUpkeepEnabled</code></td>
+<td><code>"false"</code></td>
+<td>Set it to <code>"true"</code> to run the weekly upkeep: it merges duplicate entries, retires expired ones and writes one report per tenant (<code>meho audit query</code>, principal <code>system:knowledge-upkeep</code>). It is off by default because it changes which entries a knowledge search returns.</td>
+</tr>
+<tr>
+<td><code>config.knowledgeUpkeepIntervalSeconds</code></td>
+<td><code>604800</code> (one week)</td>
+<td>How often the upkeep runs, from <code>60</code> to <code>604800</code> seconds.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-changes-for-the-tenant">What changes for the tenant<a class="headerlink" href="#what-changes-for-the-tenant" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>search_knowledge</code> and <code>meho kb search</code> also search the wiki. A wiki
+  hit has <code>source: wiki</code>, its <code>collection</code> and its <code>source_url</code> (the link
+  to the page). The answer's <code>wiki</code> says whether the wiki was searched.
+  When it was not, <code>wiki.message</code> says why: no docs add-on, no capability,
+  the collection is not ready, the knowledge index did not answer, or the
+  search used filters, a time window or scope <code>shared</code>, which the wiki
+  cannot apply. One exception: a search whose only filters are <code>product</code>
+  and/or <code>version</code> still searches the wiki, when the wiki's collection
+  applies these filters. The knowledge hits still come back.</li>
+<li>When MEHO holds an imported copy of a wiki page, the page is shown once,
+  as the knowledge hit. This happens only when the copy has the same path
+  and MEHO can read the whole wiki page and finds the same text. When the
+  wiki collection does not offer reading pages, or the read fails, the
+  page shows in both places.</li>
+<li><code>add_to_knowledge</code> still stores the lesson in MEHO. Its answer has a
+  <code>wiki</code> part: the collection, and whether the lesson also goes to the
+  wiki. A lesson with <code>applies_to: product-and-version</code>, a full lesson
+  header and status <code>candidate</code> reaches the wiki as a candidate page
+  through the knowledge export, and a person reviews it there. MEHO
+  does not send the lesson. Your own CI job calls the export and opens
+  a merge request in your wiki.</li>
+<li>A person can also write the wiki page directly. The import brings it
+  into MEHO after the merge.</li>
+</ul>
+<h2 id="the-discipline-search-before-you-write">The discipline: search before you write<a class="headerlink" href="#the-discipline-search-before-you-write" title="Permanent link">&para;</a></h2>
+<p>Both <code>add_*</code> tools say the same thing, and it is the single most
+important habit: <strong><code>search_*</code> first.</strong> Re-adding a note under a new slug
+fragments the corpus and dilutes future retrieval. If a matching entry
+exists, extend it (read it, merge, re-add with the same slug and the
+<code>revision_id</code> you read) instead of
+creating a near-duplicate. The mirror habit on the read side: <code>search_*</code>
+<strong>before asking the operator</strong> a question the corpus may already answer.</p>
+<p>For knowledge, MEHO can also check this itself. The check is off by
+default; an operator turns it on with the setting <code>KB_SIMILAR_CHECK=true</code>
+(Helm: <code>config.kbSimilarCheck: "true"</code>). Then, before it writes a <strong>new</strong>
+slug, it looks for entries that say something similar: first entries
+with the same <code>product</code> and <code>version</code> in the metadata, then entries
+close in meaning. When it finds some, it writes nothing and lists them
+(slug, summary, product, version, status, current revision, a short
+snippet, the score, and whether you may change the entry). Then you
+either update one of them, or create the new entry on purpose:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>kb<span class="w"> </span>add<span class="w"> </span>vcenter-session-auth-2<span class="w"> </span>--body<span class="w"> </span>@./note.md<span class="w"> </span>--dry-run<span class="w">        </span><span class="c1"># write nothing, show similar entries</span>
+meho<span class="w"> </span>kb<span class="w"> </span>add<span class="w"> </span>vcenter-session-auth-2<span class="w"> </span>--body<span class="w"> </span>@./note.md<span class="w"> </span>--create-anyway<span class="w">  </span><span class="c1"># create it anyway</span>
+</code></pre></div>
+<p>On MCP the same inputs are <code>dry_run: true</code> and <code>create_anyway: true</code>;
+REST <code>POST /api/v1/kb</code> answers <code>409</code> when similar entries stop the
+create. The console editor and uploads have a "Create anyway" box.
+Directory ingest does not run this check. The score that counts as
+similar is the setting <code>KB_SIMILAR_MIN_SCORE</code> (default <code>0.85</code>).</p>
+<p>This is also how the checks <strong>investigator</strong> closes its loop — when it
+diagnoses a red dashboard it writes its structured finding into tenant
+memory under <code>checks-noise-&lt;group-key&gt;</code>, retrievable later via
+<code>search_memory</code> (see <a href="../sensors-quickstart/#the-investigator-optional-deep-tier">Watch your estate with sensors</a>).</p>
+<h2 id="grounded-docs-search-add-on">Grounded docs search (add-on)<a class="headerlink" href="#grounded-docs-search-add-on" title="Permanent link">&para;</a></h2>
+<p>Memory and the kb hold what <em>your team</em> wrote down. A third, optional
+capability answers questions from a body of <strong>documents</strong> — runbooks,
+vendor documentation, internal standards — with a citation for every
+claim. It is the capability-gated <strong><code>meho-docs</code></strong> add-on, and it is
+distinct from both stores above.</p>
+<div class="admonition note">
+<p class="admonition-title">Experimental</p>
+<p>The docs add-on is <strong>experimental</strong> — outside the 1.0 stability
+promise, and may change (see the
+<a href="../../reference/maturity/#doc_collections">feature-maturity index</a>).
+Memory and the kb are GA; this add-on is not.</p>
+</div>
+<p><strong>What it is.</strong> The backplane does not ingest or store documents. It
+<strong>attaches to and searches</strong> an external retrieval service —
+<strong>MEHO Knowledge</strong> — registered as a <em>doc collection</em>. Four agent
+tools sit on top of it:</p>
+<ul>
+<li><code>search_docs</code> — returns ranked passages, each with its source
+  citation.</li>
+<li><code>ask_docs</code> — composes one answer over the retrieved passages and
+  returns it with the sources it used.</li>
+<li><code>read_docs</code> — reads the text around a passage, its whole page or its
+  section, for a collection configured to allow it.</li>
+<li><code>list_doc_collections</code> — lists the collections the caller may search.</li>
+</ul>
+<p><strong>The grounding contract.</strong> Every claim in an answer carries a citation
+that resolves to a retrieved passage. When retrieval turns up nothing,
+the answer is a deterministic "no grounded answer" — never a guess. That
+contract is enforced in code, not just asked of the model.</p>
+<p><strong>Scoped, gated, audited.</strong> A docs query must name a collection (an
+unscoped query is refused), and a tenant may only search a collection it
+holds the <code>meho-docs:&lt;collection&gt;</code> capability for. Each query writes an
+audit row under <code>meho.docs.*</code>, with the raw query text hashed rather
+than stored.</p>
+<p><strong>How it differs from memory and the kb.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Answers from</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>search_docs</code></td>
+<td>documents in an attached external collection</td>
+</tr>
+<tr>
+<td><code>search_knowledge</code></td>
+<td>how <em>this team</em> does X (the durable kb)</td>
+</tr>
+<tr>
+<td><code>search_memory</code></td>
+<td>scoped, shorter-lived cross-session state</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-can-go-wrong-here">What can go wrong here<a class="headerlink" href="#what-can-go-wrong-here" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What it means</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>add_to_memory</code> denied with <code>INVALID_PARAMS</code> on a <code>tenant</code> write</td>
+<td>Writing tenant-shared memory needs <strong>tenant_admin</strong>; your role is operator.</td>
+<td>Write it <code>user-tenant</code> first, then <code>meho promote &lt;scope&gt;/&lt;slug&gt; --to tenant</code> as a tenant_admin.</td>
+</tr>
+<tr>
+<td><code>add_to_memory</code> errors on a <code>target</code> / <code>user-target</code> write</td>
+<td>Those scopes <strong>require <code>target_name</code></strong> — the entry has nowhere to hang otherwise.</td>
+<td>Add <code>--target &lt;name&gt;</code> (CLI) / <code>target_name</code> (MCP).</td>
+</tr>
+<tr>
+<td>A <code>user</code>-scope note vanished after a week</td>
+<td>Working as designed — <code>user</code> scope carries the 7-day default TTL.</td>
+<td>Re-add with <code>--persist</code> (CLI) / <code>ttl: null</code> (MCP) for a durable note, or a longer <code>--ttl</code>.</td>
+</tr>
+<tr>
+<td><code>search_memory</code> misses an entry you know exists</td>
+<td>It is scoped out of your view (another operator's <code>user</code> entry), or your <code>scope</code> filter excludes it.</td>
+<td>Drop the <code>scope</code> filter to search everything you can read; check you wrote it to a shared scope if a teammate needs it.</td>
+</tr>
+<tr>
+<td>No <code>delete</code> shows up in the agent tools for kb</td>
+<td>Deletion is deliberately <strong>REST/CLI-only</strong> — there is no <code>add_to_knowledge</code> inverse on the agent surface.</td>
+<td><code>meho kb delete &lt;slug&gt;</code> (tenant_admin) or <code>DELETE /api/v1/kb/{slug}</code>.</td>
+</tr>
+<tr>
+<td>A kb write "succeeds" but retrieval still returns the old text</td>
+<td>You wrote a <em>new</em> slug instead of extending the existing one — now there are two entries.</td>
+<td><code>meho kb search</code> for the topic first; re-add under the existing slug to update in place.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Next:</strong> <a href="../audit-forensics/">Audit forensics</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../your-tools/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Your tools: sign out one tool">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Your tools: sign out one tool
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../agent-sessions/" class="md-footer__link md-footer__link--next" aria-label="Next: Agent sessions">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Agent sessions
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 evoila Group — Apache 2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.footer", "navigation.top", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

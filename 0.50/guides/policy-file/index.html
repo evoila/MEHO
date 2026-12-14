@@ -1,0 +1,4385 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Governance backplane for AI agents acting on infrastructure — policy-gated, audit-grade, MCP-native.">
+      
+      
+      
+        <link rel="canonical" href="https://evoila.github.io/meho/latest/guides/policy-file/">
+      
+      
+        <link rel="prev" href="../settings-file/">
+      
+      
+        <link rel="next" href="../flight-recorder/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>The policy file - MEHO</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#the-policy-file" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="MEHO" class="md-header__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            MEHO
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              The policy file
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../.." class="md-tabs__link">
+          
+  
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../can-do/" class="md-tabs__link">
+          
+  
+  
+  What MEHO can do
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../install/try-on-laptop/" class="md-tabs__link">
+          
+  
+  
+  Install & operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../clients/" class="md-tabs__link">
+          
+  
+  
+  Connect clients
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+  Do real work
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../extend/connector-kit/" class="md-tabs__link">
+          
+  
+  
+  Extend MEHO
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../project/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Project
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="MEHO" class="md-nav__button md-logo" aria-label="MEHO" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    MEHO
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/evoila/meho" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    evoila/meho
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../deployment-shapes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment shapes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    What MEHO can do
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What MEHO can do
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/installation-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/connectors-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../can-do/hidden-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secret values stay hidden
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install & operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install & operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/try-on-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try MEHO on your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/which-form/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Which install form is right for you?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-1-vmware-appliance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 1: VMware appliance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-2-linux-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 2: Linux server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-your-kubernetes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Form 3: Your Kubernetes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-vks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on VKS by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/form-3-openshift/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install MEHO on OpenShift by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/setup-page/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The setup page and the settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-start-checks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The first-start checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/first-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set up login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/laptop-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools for your laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/backup-restore-update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up, restore and update
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/move-login-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Move the login setup to another install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/common-problems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Common problems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/ways-to-install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ways to install MEHO
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The install trail: full detail and your own parts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/credential-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credential backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-realm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak realm setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/keycloak-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keycloak break-glass: get admin access back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/company-login-authentik/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login with authentik
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/openbao-unseal-key/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenBao unseal key: who keeps what
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_23" id="__nav_3_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Company login
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Company login
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/local-users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local users
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/ad-ldap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AD / LDAP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/entra-id/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entra ID
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/login/customer-keycloak/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your own Keycloak
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/tls-ingress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TLS and ingress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/upgrades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connect clients
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect clients
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-surface-and-scopes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP surface and scopes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The meho CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/organisation-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Organisation setup for the Claude admin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/mcp-remote-shim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Other MCP clients (mcp-remote shim)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting auth walls
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Do real work
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Do real work
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../targets-and-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Register targets and secrets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-vmware-call/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First VMware call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run your first operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sensors-quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Watch your estate with sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../approvals-and-break-glass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals and break-glass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../who-is-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Who is calling: person, personal agent, service agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tenant-bootstrap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add a tenant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../several-tenants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One person in several tenants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Topology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../broadcast/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Broadcast
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../phone-and-laptop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MEHO on your phone and laptop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../your-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tools: sign out one tool
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-and-knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-forensics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit forensics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../settings-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The settings file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The policy file
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#start-from-the-small-team-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start from the "small team" file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-small-example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A small example
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-category-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a category is
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-approves-routing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who approves: routing
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Who approves: routing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-installs-routing-is-a-floor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The install's routing is a floor
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-login-group-is-which-team" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which login group is which team
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-outer-limit-for-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The outer limit for agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-for-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules for agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stricter-approvals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stricter approvals
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#risk-level-edits-in-the-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Risk-level edits in the file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-that-no-file-can-loosen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules that no file can loosen
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-does-a-call-run-wait-or-fail-meho-policy-explain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why does a call run, wait or fail? meho policy explain
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-an-import-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What an import does
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        REST
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../flight-recorder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flight recorder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runbooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runbooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hosted-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hosted agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../event-ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Event ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../satellite-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Satellite gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../windows-and-guest-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows estate and in-guest execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../add-ons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Add-ons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extend MEHO
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Extend MEHO
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../extend/connector-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a connector package
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What's new
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/words/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Words we use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/mcp-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/maturity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maturity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#start-from-the-small-team-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start from the "small team" file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-small-example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A small example
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-category-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a category is
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-approves-routing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who approves: routing
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Who approves: routing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-installs-routing-is-a-floor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The install's routing is a floor
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-login-group-is-which-team" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which login group is which team
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-outer-limit-for-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The outer limit for agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-for-agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules for agents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stricter-approvals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stricter approvals
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#risk-level-edits-in-the-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Risk-level edits in the file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-that-no-file-can-loosen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules that no file can loosen
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-does-a-call-run-wait-or-fail-meho-policy-explain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why does a call run, wait or fail? meho policy explain
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-an-import-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What an import does
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        REST
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/evoila/meho/edit/main/docs-site/guides/policy-file.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="the-policy-file">The policy file<a class="headerlink" href="#the-policy-file" title="Permanent link">&para;</a></h1>
+<p>The policy file says which category each connector, operation group and
+operation is in, and which labels it has. MEHO stores these as data: they
+do not decide whether a call runs or waits. The file can also make
+approval stricter (for example, a <code>dangerous</code> change then needs an
+Admin), set rules for agents, and set an outer limit for agents.</p>
+<p>You keep the policy as one file, <code>policy: v1</code>. You can:</p>
+<ul>
+<li><strong>validate</strong> a file and see every mistake,</li>
+<li>see a <strong>diff</strong>: what an import would change (a dry run),</li>
+<li><strong>import</strong> a file. An admin approves the import with a click in the web
+  console, and may be the person who asked. Only a
+  person can ask for an import, never an agent. Only a platform admin can
+  ask to import the install's policy,</li>
+<li><strong>export</strong> the stored policy as a file,</li>
+<li>read the <strong>history</strong>: the last 20 imported files.</li>
+</ul>
+<div class="admonition note">
+<p class="admonition-title">On every install</p>
+<p>The policy file needs no setting. Every install takes the commands
+below, and the web console has the Policy page in its menu.</p>
+</div>
+<p>The policy file is not part of the <a href="../settings-file/">settings file</a>. It
+has its own command, <code>meho policy</code>.</p>
+<h2 id="start-from-the-small-team-file">Start from the "small team" file<a class="headerlink" href="#start-from-the-small-team-file" title="Permanent link">&para;</a></h2>
+<p>MEHO ships a default policy file, "small team":
+<a href="https://github.com/evoila/meho/blob/main/deploy/policy-profiles/small-team.yaml"><code>deploy/policy-profiles/small-team.yaml</code></a>.
+It describes what MEHO does when no policy file is imported:</p>
+<ul>
+<li>it lists the six built-in categories (<code>network</code>, <code>storage</code>, <code>compute</code>,
+  <code>identity</code>, <code>secrets</code>, <code>other</code>),</li>
+<li>every operation has the category <code>other</code>,</li>
+<li>it has no entries, so every operation keeps the risk level and the
+  approval rule it has in MEHO's code.</li>
+</ul>
+<p>Until you import a file for the whole install, MEHO uses this file. So
+importing it changes nothing:</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>policy<span class="w"> </span>validate<span class="w"> </span>--scope<span class="w"> </span>install<span class="w"> </span>small-team.yaml<span class="w"> </span><span class="c1"># no mistakes</span>
+meho<span class="w"> </span>policy<span class="w"> </span>diff<span class="w"> </span>--scope<span class="w"> </span>install<span class="w"> </span>small-team.yaml<span class="w">     </span><span class="c1"># answers "No change."</span>
+</code></pre></div>
+<p>Check this file with <code>--scope install</code>. Without it, <code>validate</code> checks the
+file as a tenant's file and reports <code>taxonomy.default</code> as a mistake.</p>
+<p>On a fresh install, the diff of an install file with no <code>taxonomy</code> block
+shows the six built-in categories as removed, but they still apply. An
+install file with no entries and no <code>taxonomy</code> block is not the same as the
+"small team" file, so its import waits for an admin to approve it.</p>
+<p>On a fresh install, <code>meho policy export --scope install</code> writes the same
+policy, without the comments. To start your own policy:</p>
+<ol>
+<li>Export the install's policy, or copy <code>small-team.yaml</code>.</li>
+<li>Add your entries under <code>classifications</code>, and your own categories under
+   <code>taxonomy.categories</code>.</li>
+<li>Run <code>meho policy validate --scope install</code> to check it, and
+   <code>meho policy diff --scope install</code> to see what changes.</li>
+<li>Import it. An admin approves the import in the web console.</li>
+</ol>
+<p>An import replaces the whole stored policy of its scope. When your install
+already has a policy, importing <code>small-team.yaml</code> removes every entry of
+that policy, also an entry that made an operation stricter. So export the
+install's policy first and add your entries to that file. An admin must
+approve every import that changes something, and the changes made to
+single operations (<code>meho connector edit-op</code>) stay.</p>
+<p>The "small team" file is for the whole install (<code>--scope install</code>). A
+tenant's own file cannot set <code>taxonomy.default</code>.</p>
+<h2 id="a-small-example">A small example<a class="headerlink" href="#a-small-example" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="nt">policy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v1</span>
+<span class="nt">description</span><span class="p">:</span><span class="w"> </span><span class="s">"Rules</span><span class="nv"> </span><span class="s">for</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">network</span><span class="nv"> </span><span class="s">team"</span>
+<span class="nt">taxonomy</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">categories</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"firewall"</span><span class="p p-Indicator">]</span><span class="w">        </span><span class="c1"># adds a category for your tenant</span>
+<span class="nt">classifications</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">match</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">connector</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;connector-id&gt;"</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">category</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">network</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">match</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">connector</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;connector-id&gt;"</span><span class="p p-Indicator">,</span><span class="nt"> group</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;group-key&gt;"</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">labels</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">team</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;team-name&gt;"</span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">match</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">op</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;op-id-pattern&gt;"</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">category</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">firewall</span>
+</code></pre></div>
+<ul>
+<li><code>match</code> says what the entry is for: a connector, an operation group, an
+  operation, or a mix. <code>*</code> is any text, <code>?</code> is one character.</li>
+<li>An entry sets one or more of: <code>category</code>, <code>labels</code>, <code>risk</code>
+  (<code>safe</code>, <code>caution</code>, <code>dangerous</code>, <code>destructive</code>) and <code>always_wait</code>.</li>
+<li><code>risk</code> and <code>always_wait</code> do not decide whether a call runs or waits.
+  MEHO refuses a new entry that sets <code>risk</code> or <code>always_wait: true</code>: the
+  message says to use a raise of the operation's level. An entry that is
+  already stored with the same <code>match</code> and the same values stays. The
+  decision reads only the parts <code>agents</code>, <code>limits</code> and <code>approvals</code>. To
+  raise the level of an operation, make a raise for it
+  (<code>meho connector edit-op</code>). To make it wait on every direct call, name
+  it under <code>approvals.operations</code>.</li>
+<li><code>labels</code> follow the same rules as a single label change: at most 32
+  labels, a key of 1 to 63 characters, a value of 1 to 255 characters.</li>
+</ul>
+<h2 id="what-a-category-is">What a category is<a class="headerlink" href="#what-a-category-is" title="Permanent link">&para;</a></h2>
+<p>A category is a name for the area of work of an operation, for example
+<code>network</code> or <code>storage</code>. An operation that no entry gives a category has
+the default category. The install's file can set it with
+<code>taxonomy.default</code>. The built-in value is <code>other</code>.</p>
+<p>MEHO stores the category and the labels as data. They decide nothing:</p>
+<ul>
+<li>A category never raises or lowers a risk level, and never decides
+  whether a call runs or waits.</li>
+<li>A category does not decide who may approve a change: the one approve
+  rule and the <code>approvals</code> part do (see
+  <a href="#stricter-approvals">Stricter approvals</a>).</li>
+<li>A <code>search_operations</code> hit and the call contract show no category and
+  no labels (on MCP: <code>category: null</code>, <code>labels: {}</code>). A new approval
+  request carries neither.</li>
+</ul>
+<p>Since release 0.50, the risk level of a call starts from two things: the
+level of the operation in MEHO's code, and the stored raises
+(<code>meho connector edit-op</code>). Two more things can raise it further:</p>
+<ul>
+<li>the target, for example a target marked high risk;</li>
+<li>the steps of a multi-step operation.</li>
+</ul>
+<p>No classification entry counts for this level. To make every direct call
+of an operation wait, name the operation under <code>approvals.operations</code>. A
+direct call is a call of the operation itself, not a step of a multi-step
+operation. <a href="#stricter-approvals">Stricter approvals</a> says what holds for
+a step.</p>
+<p>A <code>bindings</code> entry also has <code>categories</code> (see
+<a href="#which-login-group-is-which-team">Which login group is which team</a>).
+MEHO stores them, but it does not read them.</p>
+<h2 id="who-approves-routing">Who approves: routing<a class="headerlink" href="#who-approves-routing" title="Permanent link">&para;</a></h2>
+<div class="admonition warning">
+<p class="admonition-title">Routing does not limit who may approve</p>
+<p>One approve rule decides who may approve a change that waits (see
+<a href="../approvals-and-break-glass/#who-may-approve">Who may approve</a>). The
+<code>routing</code> section plays no part in it. With the default rule an
+Operator approves another person's <code>safe</code>, <code>caution</code> and <code>dangerous</code>
+change, also when a <code>routing</code> entry for that change names only
+<code>Admins</code>.</p>
+<p>To make an approval need an Admin, write a stricter entry under
+<code>approvals</code> (see <a href="#stricter-approvals">Stricter approvals</a>):</p>
+<div class="highlight"><pre><span></span><code><span class="nt">approvals</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">levels</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">dangerous</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Admin</span><span class="w">        </span><span class="c1"># every dangerous change needs an Admin</span>
+</code></pre></div>
+<p><code>meho policy explain</code> and the request window of the web console then
+name <code>Admin</code> and <code>Platform Admin</code> for a <code>dangerous</code> change.</p>
+</div>
+<p>The <code>routing</code> section names login group kinds for the changes that fit
+an entry. MEHO checks the section when you validate or import a file, and
+stores it as data. It stores nothing on a change that waits, and it
+limits nobody.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">routing</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">match</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">category</span><span class="p">:</span><span class="w"> </span><span class="nv">network</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">approvers</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">Operators</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">Admins</span><span class="p p-Indicator">]</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">match</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">connector</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;connector-id-pattern&gt;"</span><span class="p p-Indicator">,</span><span class="nt"> risk</span><span class="p">:</span><span class="w"> </span><span class="nv">destructive</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">approvers</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">Admins</span><span class="p p-Indicator">]</span>
+</code></pre></div>
+<ul>
+<li><code>match</code> names a <code>category</code>, a <code>connector</code> (<code>*</code> is any text) and a
+  <code>risk</code> level, or some of them.</li>
+<li><code>approvers</code> lists login group kinds: <code>Readers</code>, <code>Operators</code>, <code>Admins</code>.
+  A file may still use the old kinds <code>SA-Operators</code> and <code>Approvers</code>.</li>
+<li>MEHO refuses an entry that names a group that may approve none of the
+  changes it fits, and an entry that leaves a risk level with no group
+  that may approve it.</li>
+<li>MEHO refuses an entry that fits an operation that needs the admin
+  role, for example registering a target, and does not name <code>Admins</code>.</li>
+</ul>
+<h3 id="the-installs-routing-is-a-floor">The install's routing is a floor<a class="headerlink" href="#the-installs-routing-is-a-floor" title="Permanent link">&para;</a></h3>
+<p>MEHO no longer compares a tenant's <code>routing</code> entries with the install's:
+the section limits nobody, so a tenant's entry can be wider than the
+install's. At the approve click MEHO reads no <code>routing</code> section and no
+group stored on an older request. The one approve rule decides, with the
+person's role, the level of the change and the stricter <code>approvals</code>
+entries of the install's file and the tenant's file.</p>
+<p>MEHO ships a starting file, "separated duties"
+(<code>deploy/policy-profiles/separated-duties.yaml</code>). It has no <code>routing</code>
+section. Its <code>approvals</code> part says <code>dangerous: Admin</code>, so an Operator
+cannot approve a dangerous change and an Admin approves it. Its
+categories name the kind of system of each connector and decide nothing.</p>
+<h2 id="which-login-group-is-which-team">Which login group is which team<a class="headerlink" href="#which-login-group-is-which-team" title="Permanent link">&para;</a></h2>
+<p>A tenant's file can say which login group is which team, in <code>bindings</code>.
+A binding gives a group one of the three group kinds (<code>Readers</code>,
+<code>Operators</code>, <code>Admins</code>) and a set of categories. A file may still use the
+old kinds <code>SA-Operators</code> and <code>Approvers</code>: MEHO reads them as <code>Operators</code>
+and <code>Readers</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">bindings</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">match</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">group</span><span class="p">:</span><span class="w"> </span><span class="nv">/MEHO-Operators/Network</span><span class="p p-Indicator">}</span><span class="w">   </span><span class="c1"># the full path of the group</span>
+<span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Operators</span>
+<span class="w">    </span><span class="nt">categories</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">network</span><span class="p p-Indicator">]</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">match</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">attribute</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;tenant&gt;-storage"</span><span class="p p-Indicator">}</span><span class="w">    </span><span class="c1"># the group attribute meho_group</span>
+<span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Operators</span>
+<span class="w">    </span><span class="nt">categories</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">storage</span><span class="p p-Indicator">]</span>
+</code></pre></div>
+<ul>
+<li>MEHO matches the group by its <strong>full path</strong> or by its <strong>group
+  attribute</strong> <code>meho_group</code>, never by its short name. A short name can
+  belong to more than one group.</li>
+<li><code>categories: ["*"]</code> means every category.</li>
+<li><code>principal: agent</code> or <code>principal: service</code> binds a machine login. It can
+  only get <code>Readers</code>: only a person approves. A runner gets no binding.</li>
+<li>A binding can name any group of the login setup, also a group of
+  another tenant. Bind only groups that your tenant manages.</li>
+<li>An admin of the tenant decides the bindings: an import with a token
+  waits until an admin approves it in the web console, and an admin's
+  import in the web console runs at once through the Run window, after a
+  fresh sign-in.</li>
+<li><code>meho policy diff</code> and the import compare your file with the stored
+  bindings. A file without <code>bindings</code> removes the stored ones.
+  <code>meho policy export</code> writes the stored <code>bindings</code> part as stored, and
+  the file imports again with "No change.".</li>
+</ul>
+<div class="admonition note">
+<p class="admonition-title">Bindings decide nothing at sign-in</p>
+<p>MEHO checks the bindings when you validate or import a file, and stores
+them. The sign-in applies none: a person keeps the kind, the role and
+the right to approve that their token gives. MEHO does not read the
+install variable <code>POLICY_APPROVER_ROUTING</code>.</p>
+</div>
+<h2 id="the-outer-limit-for-agents">The outer limit for agents<a class="headerlink" href="#the-outer-limit-for-agents" title="Permanent link">&para;</a></h2>
+<p>The install's policy file can say how far a tenant's rule for agents may
+go, for the whole install. This is the outer limit, one for each kind of
+agent:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">policy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v1</span>
+<span class="nt">limits</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">personal_agent</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">caution</span><span class="w">   </span><span class="c1"># safe, caution or dangerous</span>
+<span class="w">  </span><span class="nt">service_agent</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">safe</span><span class="w">       </span><span class="c1"># safe, caution or dangerous</span>
+</code></pre></div>
+<ul>
+<li><code>personal_agent</code> is the highest risk level that a tenant's rule for
+  personal agents may let run at once, and <code>service_agent</code> the same for
+  service agents. A <code>destructive</code> operation always waits, so
+  <code>destructive</code> is not a value.</li>
+<li>The old key <code>personal_agent_up_to</code> still works and means
+  <code>personal_agent</code>. A file with both keys is refused.</li>
+<li>Without a key, the limit for that kind of agent is <code>safe</code>. An empty
+  part (<code>limits: {}</code>) means the same.</li>
+<li>Only the install's file holds <code>limits</code>. A tenant's file with <code>limits</code>
+  is refused: "<code>limits</code> belongs to the install's policy file. Only a
+  platform admin sets the outer limit; a tenant's file stays inside it."</li>
+<li>Only a platform admin imports the install's file:
+  <code>meho policy import FILE --scope install</code>. The import is a change of the
+  policy. It waits until a platform admin approves it in the web console,
+  also when a platform admin asked for it there.
+  An agent, a service login or a hosted agent run cannot ask for it.</li>
+<li><code>meho policy export --scope install</code> writes the <code>limits</code> part. An
+  exported file imports again with "No change.".</li>
+<li>If MEHO cannot read a stored limit, it uses <code>safe</code>, the strictest
+  limit, and logs one warning that names the place. Import the install's
+  file again to fix it.</li>
+<li>Since release 0.50, the decision of every call reads the limit: an
+  agent rule counts only up to it.</li>
+</ul>
+<p>The <code>limits</code> part is accepted on every install.</p>
+<h2 id="rules-for-agents">Rules for agents<a class="headerlink" href="#rules-for-agents" title="Permanent link">&para;</a></h2>
+<p>A tenant's policy file can hold rules for personal agents and for service
+agents. A personal agent is your own login used by a tool: the command
+line, REST or MCP. A call from the web console is not a personal agent. A
+service agent is an agent login, a service login or a hosted agent run.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">policy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v1</span>
+<span class="nt">agents</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">admins-assistant</span>
+<span class="w">    </span><span class="nt">caller</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">personal_agent</span>
+<span class="w">    </span><span class="nt">roles</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">Admin</span><span class="p p-Indicator">]</span><span class="w">                  </span><span class="c1"># Reader, Operator, Admin</span>
+<span class="w">    </span><span class="nt">up_to</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dangerous</span><span class="w">                </span><span class="c1"># safe, caution or dangerous</span>
+<span class="w">    </span><span class="nt">connectors</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">vmware-rest-9.0</span><span class="p p-Indicator">]</span><span class="w">   </span><span class="c1"># optional</span>
+<span class="w">    </span><span class="nt">rights_changes</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">allow</span><span class="w">           </span><span class="c1"># optional, only with connectors</span>
+</code></pre></div>
+<ul>
+<li><code>name</code> names the rule. Each rule has its own name. MEHO names the rule
+  as <code>tenant_rule:&lt;name&gt;</code>.</li>
+<li><code>caller</code> is <code>personal_agent</code> or <code>service_agent</code>. <code>person</code> is refused: a
+  person in the web console has no rules.</li>
+<li><code>roles</code> names the roles the rule is for (Reader, Operator, Admin), for
+  the kind of agent that <code>caller</code> names. A platform admin counts as
+  <code>Admin</code>.</li>
+<li><code>up_to</code> is the highest risk level the rule may let run at once. A
+  <code>destructive</code> operation always waits for a person, so <code>up_to:
+  destructive</code> is refused: "<code>agents[0].up_to</code> is destructive. A
+  destructive operation always waits for a person, and no rule lets it
+  run; use caution or dangerous."</li>
+<li><code>up_to</code> can never be above the outer limit of the install for its kind
+  of agent (see the part before). Such a rule is refused, and the message
+  names the rule.</li>
+<li>A personal agent never gets more than its person. A Reader's agent
+  counts up to <code>safe</code>, an Operator's up to <code>caution</code>, an Admin's up to
+  <code>dangerous</code>. What counts is the lowest of the rule, the outer limit and
+  this limit by role.</li>
+<li>A rule with <code>connectors</code> counts only for those connectors, and wins
+  over a rule without <code>connectors</code>. Between two rules that fit equally,
+  the stricter one wins.</li>
+<li>The key <code>rights_changes</code> has no effect any more (since release 0.50).
+  A stored file with it stays valid. A change of rights is <code>dangerous</code> on
+  a normal target, and <code>destructive</code> on a target marked high risk and
+  inside MEHO. So a rule that lets <code>dangerous</code> run can let it run on a
+  normal target.</li>
+<li>When MEHO decides a call, a rule counts for a risk level only when the
+  rules let every role that can reach that level run it, on every
+  connector. A rule with <code>connectors</code> can only make that stricter.</li>
+<li>The part holds at most 200 rules. A file with more is refused.</li>
+<li>The import plan of a tenant's file (the preview and the approval card)
+  shows, for each role, the operations that a personal
+  agent would start to run at once (<code>runs_at_once</code>). MEHO builds the list
+  by asking the gate, the same check a call goes through, for each
+  operation and each role: once with the file and once with the stored
+  policy.
+  The list holds each operation that waits under the tenant's stored
+  policy and runs at once under the file. A file that changes neither the
+  rules nor what waits lists no operation.</li>
+<li>The list uses the same values as a call by a login of the tenant: the
+  operations the tenant turned on or off for itself, an admin's edit of
+  one operation (its risk level, or approval for each call), and the
+  tenant's own copy of a connector in place of the built-in one.</li>
+<li>Operations that always wait are never in the list: a <code>destructive</code>
+  operation, a credential call, a call to an address the caller gives, a
+  change of rights in MEHO, a change of the policy, an operation that must
+  be approved call by call, and a root shell.</li>
+<li>A multi-step operation is in the list when the policy lets it run. Its
+  risk level is at least the level of its highest step. It still waits,
+  and is not in the list, when one of its steps always waits.</li>
+<li>A person reads each role's whole list over REST, in the history and in
+  the web console. Every MCP answer (<code>meho_approvals_get</code>,
+  <code>meho_approvals_list</code> and <code>preview_operation</code> of <code>policy.apply</code>), also
+  for a person, gives for each role the count, the first 50 operations,
+  and "N more" when there are more. So does every answer to a caller that
+  is not a person: the REST approvals answers and <code>meho policy history</code>.</li>
+<li>When a tenant's import waits for approval, its card records the
+  install's outer limit and classifications. At the run, MEHO compares
+  the recorded value with the install's stored policy and refuses the run
+  when they differ: "The install's policy changed since this request was
+  planned. Ask again." Nothing is stored.</li>
+<li>Setting the rules is a change of the policy. The import waits until an
+  Admin approves it in the web console, also when the Admin asked for it
+  in the Run window there. An agent, a service login or a hosted
+  agent run cannot ask for it.</li>
+<li><code>meho policy export</code> writes the <code>agents</code> part. An exported file imports
+  again with "No change.", with or without stored bindings.</li>
+<li><code>meho policy diff</code> prints each rule the file adds, changes or removes,
+  by name, and for each role the operations that start to run at once.</li>
+<li>A Keycloak write in the list has a note, in the plan (<code>note</code>) and as a
+  second line in <code>meho policy diff</code>: it can start to run in an ordinary
+  realm when the target's risk level allows it. In a protected realm
+  (MEHO's own login realm, <code>master</code>, the admin realm of the target) it
+  waits for a person.</li>
+<li>MEHO works the list out with no target. A high-risk target raises the
+  level of a call, so a call from the list can wait for a person there. A
+  plan that lists an operation says so next to the list
+  (<code>runs_at_once_note</code>), and <code>meho policy diff</code> prints the sentence after
+  the list: "The list is worked out with no target, so on a high-risk
+  target a listed call can wait for a person."</li>
+<li>The install's file never holds <code>agents</code>. When a platform admin lowers
+  the outer limit, the install's import plan lists each tenant with a rule
+  above the new limit (<code>agents_above_limit</code>). Only a platform admin who
+  reads as a person sees that list and its warnings; every other reader
+  gets the card without them. Such a tenant's file is then
+  refused on its next import, also when it did not change: lower the rule
+  first.</li>
+<li>If MEHO cannot read the stored rules, no rule counts, and MEHO logs one
+  warning. Import the tenant's file again to fix it: the plan shows each
+  stored rule it cannot read as removed.</li>
+<li>Since release 0.50, the decision of every call reads the rules. With
+  no rule, an agent runs only <code>safe</code> operations at once. An operation
+  whose code leaves out one of its facts reads no rule: it runs as with
+  no rule.</li>
+</ul>
+<p>The <code>agents</code> part is accepted, shown in the plan with the list of what
+runs at once, and exported on every install.</p>
+<h2 id="stricter-approvals">Stricter approvals<a class="headerlink" href="#stricter-approvals" title="Permanent link">&para;</a></h2>
+<p>The install's file and a tenant's file can make approval stricter, by
+risk level or for one operation:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">policy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v1</span>
+<span class="nt">approvals</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">levels</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">dangerous</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Admin</span><span class="w">            </span><span class="c1"># a dangerous request needs an Admin</span>
+<span class="w">  </span><span class="nt">operations</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">op_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">kb.create</span><span class="w">          </span><span class="c1"># this operation always waits</span>
+<span class="w">      </span><span class="nt">approver</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Admin</span><span class="w">           </span><span class="c1"># an Admin or a Platform Admin approves</span>
+<span class="w">      </span><span class="nt">preview</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">             </span><span class="c1"># the approval card must show a preview</span>
+</code></pre></div>
+<ul>
+<li>The approve, the reject and the run approvals ask the one approve rule
+  (<code>policy/approve_rule.py</code>). In it an Operator may approve <code>safe</code>,
+  <code>caution</code> and <code>dangerous</code> by default, and an Admin or a Platform Admin
+  every level. A
+  Reader approves nothing. A request with nobody known behind it needs the
+  higher of two roles: the role for its own level and the role for
+  <code>destructive</code>.</li>
+<li><code>levels</code> names, for a risk level, the lowest role that may approve it:
+  <code>Operator</code>, <code>Admin</code> or <code>Platform Admin</code>. A role lower than the default
+  is refused.</li>
+<li><code>operations</code> lists operations that always wait, for every caller. The
+  named role or a higher one approves. <code>op_id</code> is a registered operation
+  or one of MEHO's own named actions: <code>kb.create</code>, <code>kb.delete</code>,
+  <code>kb.ingest</code> and <code>kb.import</code> (the knowledge writes). Any other id is
+  refused, and the message names it.</li>
+<li>A tenant's entry can only be stricter than the install's entry: a lower
+  role, or no preview where the install asks for one, is refused.</li>
+<li><code>meho policy diff</code> prints each entry the file adds, changes or removes,
+  and <code>meho policy export</code> writes the part.</li>
+<li>The part is accepted on every install.</li>
+<li>Since release 0.50, the decision of every call reads <code>operations</code>: a
+  direct call of a named operation waits for every caller, and no rule,
+  standing grant or run approval lets it run. A direct call is a call of
+  the operation itself.</li>
+<li>A named operation can also run as a step of a multi-step operation.
+  Then MEHO decides in this way:<ul>
+<li>No person has approved the multi-step operation: the step waits
+  for its own approval.</li>
+<li>A person approved the multi-step operation, or an earlier step of
+  the same run: the step goes ahead under that approval when the
+  entry under <code>operations</code> is its only reason to wait. MEHO asks for
+  no second approval.</li>
+<li>Some steps keep their own approval. That approval never covers a
+  step at the level <code>destructive</code>. A step that reads, writes or
+  makes a credential always waits for its own approval.</li>
+</ul>
+</li>
+</ul>
+<h2 id="risk-level-edits-in-the-file">Risk-level edits in the file<a class="headerlink" href="#risk-level-edits-in-the-file" title="Permanent link">&para;</a></h2>
+<p>An admin can raise the risk level of one operation, or make it ask for
+approval, in the web console or with <code>meho connector edit-op</code>. Each such
+change is a risk-level edit. Since release 0.50 an edit stores only a risk
+level: "approval on" is stored as a raise to <code>destructive</code> (every call
+needs a person, and a call must send the hash of its preview), and
+"approval off" stores nothing and ends that raise. To make one operation
+wait for a person at its own level, name it under <code>approvals.operations</code>.
+<code>meho policy export</code> also writes these edits, in the part <code>risk_levels</code>.
+So you keep them in the file, next to the rest of the policy.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">risk_levels</span><span class="p">:</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">rule</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">override:3c1f6a2e-5b7d-4e9a-8f10-2b3c4d5e6f70</span>
+<span class="w">  </span><span class="nt">operation</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">product</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">inslim</span>
+<span class="w">    </span><span class="nt">version</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.x</span>
+<span class="w">    </span><span class="nt">impl_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">inslim</span>
+<span class="w">    </span><span class="nt">op_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">inslim.vm.restart</span>
+<span class="w">  </span><span class="nt">scope</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tenant</span>
+<span class="w">  </span><span class="nt">level</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dangerous</span>
+<span class="w">  </span><span class="nt">reason</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Restarts drop users.</span>
+<span class="w">  </span><span class="nt">set_by</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">admin-a</span>
+<span class="w">  </span><span class="nt">set_at</span><span class="p">:</span><span class="w"> </span><span class="s">'2026-11-28T10:00:00+00:00'</span>
+</code></pre></div>
+<ul>
+<li>Each item is one edit: its rule id (<code>override:&lt;id&gt;</code>), the operation, the
+  scope, the risk level (<code>level</code>) or the approval flag
+  (<code>requires_approval</code>), the reason, who set it (<code>set_by</code>) and when
+  (<code>set_at</code>).</li>
+<li>A tenant's file holds only the edits of that tenant. It holds no edit
+  for the whole install and no edit of another tenant.</li>
+<li>The install's file (<code>--scope install</code>) holds only the edits for the
+  whole install. This includes a platform admin's "approval off"
+  (<code>requires_approval: false</code>).</li>
+<li>An edit that sets only a category or labels is not in the part.</li>
+<li>The file has no <code>risk_levels</code> part when there is no edit.</li>
+<li>The export only reads. It changes no stored edit.</li>
+</ul>
+<p>The import does not change the edits in this version of MEHO:</p>
+<ul>
+<li>A <code>risk_levels</code> part that is exactly what the export wrote changes
+  nothing. Export, then import of the same file, answers "No change.".</li>
+<li>A part that differs is refused, with the line named, for example:
+  "Line 12: <code>risk_levels[1]</code> is not a stored risk-level edit. Changing
+  risk-level edits with a policy file is not in this version of MEHO. Keep
+  the part as <code>meho policy export</code> wrote it, or remove it." Nothing waits
+  and nothing is stored.</li>
+<li>A file without the part leaves the edits as they are.</li>
+<li>The reason must be the stored text, every character. The export writes
+  a reason in double quotes when it holds a character that YAML would
+  read back changed.</li>
+<li><code>requires_approval</code> must be <code>true</code> or <code>false</code>. A number or a text is
+  refused.</li>
+<li>When the policy would make a file larger than 1024 KiB, the most the
+  import reads, the export writes no file and says so. Remove the edits
+  you no longer need, or shorten their reasons, then export again.</li>
+</ul>
+<div class="admonition note">
+<p class="admonition-title">On every install</p>
+<p>The part needs no setting: every export has it.</p>
+</div>
+<h2 id="rules-that-no-file-can-loosen">Rules that no file can loosen<a class="headerlink" href="#rules-that-no-file-can-loosen" title="Permanent link">&para;</a></h2>
+<p>MEHO checks each file against these rules. A file that breaks one is
+refused, and the message names the entry and the operation.</p>
+<ul>
+<li>An operation that shows a secret stays at least <code>caution</code> and always
+  waits for approval.</li>
+<li>An operation that connects to an address the caller gives stays at least
+  <code>caution</code> and always waits.</li>
+<li>A file can raise a risk level, but never lower it below the level in
+  MEHO's code.</li>
+<li><strong>The stricter of install and tenant counts.</strong> A tenant's file cannot
+  set a lower risk level than the install's file, and cannot set back an
+  "always wait" of the install's file: such an entry is refused. The
+  message names the install entry and the operation.</li>
+<li>A wide tenant entry, for example <code>{match: {connector: X}, risk: caution}</code>,
+  is refused when the install sets one operation of <code>X</code> higher. The level
+  does not count for that operation, but it still counts for the other
+  operations of <code>X</code>. So do not remove the level. Add a more specific
+  tenant entry for that operation with the install's level or higher, or
+  leave the operation out of the match. With such an entry, the file is
+  accepted. The message names the operation and its connector. Put both
+  in the new entry, for example
+  <code>{match: {connector: X, op: &lt;op-id&gt;}, risk: &lt;level&gt;}</code>. The same
+  operation id can exist on another connector, for example on another
+  version of the product. An entry without the connector sets that
+  operation's level too. When the refused entry names a group, the
+  message names the group as well. Put it in the new entry too, for
+  example <code>{match: {connector: X, group: &lt;group&gt;, op: &lt;op-id&gt;}, risk: &lt;level&gt;}</code>.
+  Without the group, the new entry is less specific than the refused
+  one, and the file is refused again.</li>
+<li><code>always_wait</code> and <code>risk</code> in an entry make no call wait (see
+  <a href="#what-a-category-is">What a category is</a>), and MEHO refuses a new
+  entry that sets them. To make every direct call of an operation wait,
+  name the operation under <code>approvals.operations</code> in the install's file
+  (see <a href="#stricter-approvals">Stricter approvals</a>).
+  Then a direct call of the operation waits for every caller in every
+  tenant. No rule, standing grant or run approval lets it run. As a step
+  of a multi-step operation that a person approved, the operation can go
+  ahead under that approval. "Stricter approvals" says when.</li>
+<li>An install entry matches connectors by their id, not by product. A
+  connector that a tenant registers itself, under its own id, is matched
+  only by an install entry with a wildcard connector, for example
+  <code>{connector: "*"}</code> for every operation of every connector, or
+  <code>{connector: "*", op: "&lt;op-id-pattern&gt;"}</code> for some operations.</li>
+</ul>
+<h2 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>policy<span class="w"> </span>validate<span class="w"> </span>policy.yaml<span class="w">     </span><span class="c1"># list every mistake</span>
+meho<span class="w"> </span>policy<span class="w"> </span>diff<span class="w"> </span>policy.yaml<span class="w">         </span><span class="c1"># what an import would change</span>
+meho<span class="w"> </span>policy<span class="w"> </span>import<span class="w"> </span>policy.yaml<span class="w">       </span><span class="c1"># ask to import; an admin approves in the web console</span>
+meho<span class="w"> </span>policy<span class="w"> </span><span class="nb">export</span><span class="w"> </span>-o<span class="w"> </span>policy.yaml<span class="w">    </span><span class="c1"># the stored policy as a file</span>
+meho<span class="w"> </span>policy<span class="w"> </span><span class="nb">history</span><span class="w">                  </span><span class="c1"># the last 20 imported files</span>
+</code></pre></div>
+<p>Add <code>--scope install</code> to work on the policy of the whole install. Only a
+platform admin may do that.</p>
+<h2 id="why-does-a-call-run-wait-or-fail-meho-policy-explain">Why does a call run, wait or fail? <code>meho policy explain</code><a class="headerlink" href="#why-does-a-call-run-wait-or-fail-meho-policy-explain" title="Permanent link">&para;</a></h2>
+<p><code>meho policy explain</code> says what MEHO does with one call: it <strong>runs</strong>,
+<strong>waits</strong> for approval, or is <strong>denied</strong>. It also says why, and who may
+approve it. Nothing runs and nothing is written.</p>
+<div class="highlight"><pre><span></span><code>meho<span class="w"> </span>policy<span class="w"> </span>explain<span class="w"> </span>&lt;connector-id&gt;<span class="w"> </span>&lt;op-id&gt;<span class="w"> </span>--me
+meho<span class="w"> </span>policy<span class="w"> </span>explain<span class="w"> </span>&lt;connector-id&gt;<span class="w"> </span>&lt;op-id&gt;<span class="w"> </span>--groups<span class="w"> </span>Operators<span class="w"> </span>--target<span class="w"> </span>&lt;target-name&gt;
+meho<span class="w"> </span>policy<span class="w"> </span>explain<span class="w"> </span>&lt;connector-id&gt;<span class="w"> </span>&lt;op-id&gt;<span class="w"> </span>--groups<span class="w"> </span>Operators<span class="w"> </span>--principal<span class="w"> </span>agent
+meho<span class="w"> </span>policy<span class="w"> </span>explain<span class="w"> </span>&lt;connector-id&gt;<span class="w"> </span>&lt;op-id&gt;<span class="w"> </span>--groups<span class="w"> </span>Operators<span class="w"> </span>--file<span class="w"> </span>policy.yaml
+meho<span class="w"> </span>policy<span class="w"> </span>explain<span class="w"> </span>--request<span class="w"> </span>&lt;request-id&gt;
+</code></pre></div>
+<ul>
+<li><code>--me</code> asks for yourself. You need the operator role, as for a call.</li>
+<li><code>--groups</code> asks for a login in these groups, with no grants of its own.
+  <code>--principal</code> says if it is a <code>person</code> (the default), an <code>agent</code> or a
+  <code>service</code> login. <code>--via web</code> asks for a person in the web interface.
+  For a person, <code>--via</code> is <code>token</code> by default with <code>--groups</code>, and as you
+  call with <code>--me</code>. Only a tenant admin or a platform admin may ask for
+  other groups.</li>
+<li><code>--file</code> asks with a policy file that is not imported. The file takes
+  the place of your stored policy: its <code>agents</code>, <code>limits</code> and <code>approvals</code>
+  parts decide. Nothing of the file is stored.</li>
+<li><code>--request</code> shows the rule stored on an approval request, and the
+  roles that may approve it. It is the list the request window of the web
+  console shows for that request.</li>
+</ul>
+<p>Good to know:</p>
+<ul>
+<li>explain asks about a call <strong>with no parameters</strong>. For an operation
+  whose answer depends on its parameters, the answer is the one of a call
+  without parameters.</li>
+<li>explain also asks two checks that come after the policy rules, as the
+  call does. When one of them refuses the call, the answer is <strong>deny</strong>
+  with its reason:</li>
+<li>the announce rule of your tenant: an agent or a service login must
+    announce a write of risk level <code>caution</code> or higher before it runs
+    (asked only when the call would run at once);</li>
+<li>an operation ingested from an API file, on a target whose connector
+    runs only its own hand-written operations.</li>
+<li>Some checks after the policy rules need the call's parameters, the
+  vendor, or a later step of the call. explain does <strong>not</strong> ask them. The
+  last line of the answer names each one that can still refuse the call
+  (<code>Not checked: ...</code>). When there is no such line, nothing after the
+  policy rules can refuse the call. The names:</li>
+<li><code>connector_resolution</code>: MEHO finds the connector of the target, and
+    only one.</li>
+<li><code>operation_param_check</code>: the operation's own check of its parameters
+    before the call waits (for example, a user write that names two
+    different users).</li>
+<li><code>destructive_preview_binding</code>: a call of an operation registered as
+    <code>destructive</code> waits only with the hash of a matching preview.</li>
+<li><code>permission_preflight</code>: the operation asks the vendor whether its
+    login may do the write.</li>
+<li><code>idempotency_key</code>: another waiting call holds the same idempotency
+    key.</li>
+<li>Who may approve is a list of <strong>roles</strong>, the lowest first: <code>Operator</code>,
+  <code>Admin</code>, <code>Platform Admin</code>. It comes from the one approve rule and the
+  stricter <code>approvals</code> entries of your stored policy files, at the level
+  the call counts as (a raise can lift it above the operation's own
+  level). The rule in brackets is the rule that sets the lowest role.
+  The <code>routing</code> section plays no part. An agent or service login with
+  nobody known behind it needs an Admin at every level.</li>
+<li>For some operations the answer depends on the values of the call, for
+  example a change of a login's rights. explain asks without the values,
+  so it names no role there and says so.</li>
+<li>When the answer is <strong>wait</strong>, explain also says whether you may approve
+  your own request, in the web console and with a token.</li>
+<li>Only a tenant admin or a platform admin sees the entries of the policy
+  and their places in it. Everyone else gets the answer, the reason, the
+  risk level and who may approve.</li>
+</ul>
+<p>An example answer, for a person with a token who asks for a <code>caution</code>
+operation:</p>
+<div class="highlight"><pre><span></span><code>Answer: wait (today's checks decide)
+Who may approve: Operator, Admin, Platform Admin (rule: approve:operator_up_to_dangerous)
+May you approve your own request:
+  in the web console: yes (&lt;reason&gt;)
+  with a token: yes (&lt;reason&gt;)
+Today: needs-approval: &lt;today's reason&gt;
+Risk level: caution, always waits: no, category: -
+Not checked: idempotency_key, connector_resolution
+</code></pre></div>
+<div class="admonition note">
+<p class="admonition-title">What explain prints</p>
+<p>explain prints the answer of today's checks: the answer, who may
+approve, today's reason, the risk level, and the checks it did not
+ask. It prints no list of rules and no line about the policy
+evaluator. No classification entry counts, so it prints no <code>matched</code>
+line and no category. A call that waits also gets the lines "May you
+approve your own request".</p>
+</div>
+<h2 id="what-an-import-does">What an import does<a class="headerlink" href="#what-an-import-does" title="Permanent link">&para;</a></h2>
+<ol>
+<li>MEHO checks the file and works out the diff.</li>
+<li>If the file changes nothing, MEHO answers "No change." Nothing waits.</li>
+<li>Otherwise the import waits for approval. <strong>Nothing changes yet.</strong> A
+   tenant admin approves it with a click in the web console, and may be
+   the person who asked. The command line and REST do not approve an
+   import.</li>
+<li>When it is approved, MEHO checks again. If the stored policy changed in
+   the meantime, the import does not run: run the diff again and import
+   again. An approved import that failed runs again only for an admin in
+   the web console. Or import the file again, and an admin approves the new
+   request.</li>
+<li>The import <strong>replaces the whole policy</strong>. An entry that is not in the
+   file is removed.</li>
+</ol>
+<div class="admonition note">
+<p class="admonition-title">A stored tenant entry against the install</p>
+<p>The import refuses a tenant entry that sets back an "always wait" of
+the install's file, or sets a lower risk level than the install's
+file. For such an entry that is already stored, <code>meho policy export</code>
+writes a <code># Has no effect:</code> comment above it, one for each part. The
+comment names the operation and says how to fix the entry. Fix it
+before you import the file again.</p>
+</div>
+<h2 id="rest">REST<a class="headerlink" href="#rest" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>POST /api/v1/policy/validate</code></td>
+<td>mistakes and warnings</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/policy/import?preview=true</code></td>
+<td>mistakes and the diff</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/policy/import</code></td>
+<td>asks to import; waits for approval</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/policy/export</code></td>
+<td>the stored policy as a file</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/policy/history</code></td>
+<td>the imported files</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/policy/explain</code></td>
+<td>why a call runs, waits or is denied; runs nothing</td>
+</tr>
+</tbody>
+</table>
+<p>Send the file as the request body with <code>Content-Type: application/yaml</code>.
+Every file route takes <code>?scope=tenant</code> (the default) or <code>?scope=install</code>.
+<code>explain</code> takes a JSON body with the same questions as the command.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../settings-file/" class="md-footer__link md-footer__link--prev" aria-label="Previous: The settings file">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                The settings file
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../flight-recorder/" class="md-footer__link md-footer__link--next" aria-label="Next: Flight recorder">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Flight recorder
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 evoila Group — Apache 2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.footer", "navigation.top", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
