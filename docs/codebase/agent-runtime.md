@@ -756,7 +756,10 @@ persisted definition (T2 `AgentDefinitionService`), and the durable run row
 - **`stream_events(operator, name, inputs)`** — drives the seam's
   `stream_events` inline (one connection = one run's lifetime), yielding
   `(run_id, AgentRunEvent)` and recording the terminal outcome on the run
-  row so a streamed run is still poll-able afterward.
+  row so a streamed run is still poll-able afterward. An error that ends the
+  loop and is not an event of the run (for example a runtime that fails at
+  the start of its stream) is stored as the run's error: the run ends as
+  failed, and the error goes on to the caller.
 
 ### Whose identity a direct run uses (#4237)
 
@@ -809,10 +812,11 @@ without the role note of the person's request
 whatever role the person has. The audit row of the person's own request
 keeps the note.
 
-A streamed run runs in the caller's own context, so one rule covers both
-bindings. Only inside a step of the run (getting the next event and saving
-it, and the close of the stream) is the agent bound as the actor and the
-note cleared. At every event the caller gets, and after the stream, the
+A streamed run runs in the caller's own context. Only inside a step of the
+run (getting the next event and saving it) is the agent bound as the actor
+and the note cleared. The close of the stream (the heartbeat stop and the
+final run state) binds the agent as the actor, but the caller's note stays
+bound there. At every event the caller gets, and after the stream, the
 caller has its own actor and its own note. So the audit row of the person's
 request names the person and keeps the note, also when the client goes away
 while an event is sent. The tool calls run inside a step, so their rows
