@@ -181,12 +181,13 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   row keeps the reason "policy model of release 0.50: make it again". Agent
   grants stay. Requests that wait for approval end at the first start of
   0.50. A request made on 0.49 does not run after the upgrade, also when a
-  person approves it then. With your own PostgreSQL, Helm runs the database
-  step while the 0.49 server keeps serving, so a grant or run approval made
-  in that time stays live. The upgrade table gives the steps. MEHO makes no
-  sandbox delete grant: for a delete that is not `destructive`, use an agent
-  rule, or a standing grant if the operation declares all its facts (#7954,
-  #8072, #8089, #8093, #8104).
+  person approves it then. With your own PostgreSQL, or with a rolling
+  update, the 0.49 server serves while the database step runs: make no
+  standing grant, no run approval and no per-operation edit while a 0.49 pod
+  runs. The upgrade table gives the steps. MEHO makes no sandbox delete
+  grant: for a delete that is not `destructive`, use an agent rule, or a
+  standing grant if the operation declares all its facts (#7954, #8072,
+  #8089, #8093, #8104).
 - **Removed settings stop the upgrade.** Helm refuses a values file that
   still holds a removed chart key ("additional properties ... not allowed"),
   and the upgrade does not run. MEHO does not start while `CUSTOM_POLICY`,
