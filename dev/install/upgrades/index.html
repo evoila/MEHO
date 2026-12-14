@@ -5309,6 +5309,11 @@ Rows of the next release are in this table at once.</p>
 <td>When a call waits for approval and its params hold a value under a secret name (for example a <code>password</code> or a <code>licenseKey</code>, at any depth), MEHO keeps the params only in the encrypted one-time store. The stored request keeps no params, and the parent of a step of a multi-step operation keeps only its operation name. The approved run sends the real values once. A number counts only when the last word of the name names the secret: <code>password_max_age_days: 90</code> stays in the stored request. A call with no such value is stored and runs the same way. When the one-time store has no valid key, MEHO refuses such a call, and every other call that keeps its params only there, with the text "MEHO cannot keep this call while it waits: the encrypted one-time store has no valid key (APPROVAL_HANDOFF_ENCRYPTION_KEY)." A connector that brings its own refusal text for such a call gives that text instead.</td>
 <td>A re-run of a failed run of such a call (<code>POST /api/v1/approvals/{id}/rerun</code>) needs its params sent again. On an install without <code>APPROVAL_HANDOFF_ENCRYPTION_KEY</code>, such a call is refused instead of waiting for approval: set the key as in the approvals guide. A script that matched the old refusal text reads the new text.</td>
 </tr>
+<tr>
+<td><strong>v0.50.1</strong></td>
+<td>Every start makes the same three changes as the database step of 0.50, ahead of the first request: a per-operation edit with "approval on" becomes the risk level <code>destructive</code>, an "approval off" flag is cleared and the risk level stays, and a live sandbox delete grant ends. So an edit or a grant that 0.49 stores after the database step (with your own PostgreSQL, or with a rolling update) is converted at the next start. A start and a policy edit of the same operation take turns, and the start waits at most 60 seconds for a lock. When it cannot make the changes, MEHO stops its start with a message and serves nothing.</td>
+<td>Make no per-operation edit while a pod of an older release runs. If a start stops with this message, check the database for a session that holds a lock, then start MEHO once more.</td>
+</tr>
 </tbody>
 </table>
 <p>New rows come from one small file per row in
