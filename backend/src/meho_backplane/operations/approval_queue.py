@@ -4928,7 +4928,7 @@ async def _dispatch_resume_with_bound_context(
         with (
             structlog.contextvars.bound_contextvars(**_run_audit_context(request, rerun_attempt)),
             bind_approved_requester(request),
-            bind_approved_run(request, parent=resume_parent),
+            bind_approved_run(request, parent=resume_parent, step_params=effective_params),
             restored_connector_limit(request.allowed_connectors),
             # The run reads targets with the view the request saved.
             asker_view(request),

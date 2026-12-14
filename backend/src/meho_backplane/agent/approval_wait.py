@@ -695,6 +695,7 @@ async def _resume_approved_or_already_resumed(
         call_arguments=call_arguments,
         resume_parent=resume_parent,
         resolved_target=targets.run,
+        step_params=own_params,
     )
     # #3486: store the outcome, as the operator resume does, so the list and
     # show views move the request from ``started`` to ``executed`` or
@@ -715,6 +716,7 @@ async def _redispatch_approved(
     call_arguments: dict[str, Any],
     resume_parent: dict[str, Any] | None,
     resolved_target: Any,
+    step_params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the approved call once more on the agent's task and return its envelope.
 
@@ -750,7 +752,7 @@ async def _redispatch_approved(
                 request.principal_sub, request.tenant_id, asker_agent_name(request)
             ),
             # The rights of who asked are checked again for the run.
-            bind_approved_run(request, parent=resume_parent),
+            bind_approved_run(request, parent=resume_parent, step_params=step_params),
             composite_resume_binding(
                 subop_op_id=request.op_id,
                 subop_params_hash=request.params_hash,

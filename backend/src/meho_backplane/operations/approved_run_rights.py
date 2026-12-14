@@ -70,7 +70,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import structlog
@@ -192,6 +192,8 @@ class ApprovedRun:
     #: its check value matched): its operation, the hash of its params, and
     #: the record of its own target. ``None`` when the run re-enters no parent.
     parent: tuple[str, str, TargetShape] | None = None
+    #: The params of the saved step a re-entered parent runs for, or ``None``.
+    step_params: dict[str, Any] | None = field(default=None, compare=False, repr=False)
     #: Holds ``True`` once the approved call itself went ahead in this run (:func:`_claim`).
     spent: list[bool] = field(default_factory=list, compare=False, repr=False)
 
@@ -253,14 +255,21 @@ def _approved_run_of(request: ApprovalRequest, parent: dict[str, Any] | None) ->
 
 @contextmanager
 def bind_approved_run(
-    request: ApprovalRequest, *, parent: dict[str, Any] | None = None
+    request: ApprovalRequest,
+    *,
+    parent: dict[str, Any] | None = None,
+    step_params: dict[str, Any] | None = None,
 ) -> Iterator[None]:
     """Bind *request* while its approved call runs, for :func:`approved_run_refusal`.
 
     *parent* is the parent the resume re-enters, after its check against the
     value stored with the request; ``None`` when the run re-enters none.
+    *step_params* are the params of the saved step: it is checked before the parent enters.
     """
-    token = _approved_run_var.set(_approved_run_of(request, parent))
+    run = _approved_run_of(request, parent)
+    if run.parent is not None:
+        run = replace(run, step_params=step_params)
+    token = _approved_run_var.set(run)
     try:
         yield
     finally:
@@ -726,6 +735,12 @@ async def approved_run_refusal(
                 f"by the policy now (rule {answer[1]})"
             )
             return _refusal(run, why, new_approval=True, code=APPROVER_MAY_NOT_APPROVE_NOW)
+        # Nothing of the run is sent when the approval does not cover the saved step now.
+        saved = await _saved_step_stop(run, target)
+        if saved is not None:
+            _log.info("approved_step_needs_new_approval", op_id=run.op_id, code=saved.code)
+            text = _step_refusal_text(f"{POLICY_DENIED}: {saved.text}", run.parent[0])
+            return RightsRefusal(saved.text, text, True, saved.code)
         return None
     stop = await may_go_ahead(call)
     if stop is None:
@@ -834,14 +849,66 @@ async def approved_call_refusal_on(
     return _refusal(run, stop.text, new_approval=True, code=stop.code)
 
 
-def _step_refusal_text(reason: str) -> str:
+def _step_refusal_text(reason: str, parent_op: str | None = None) -> str:
     """The answer to a refused approved step: a step cannot run again on its own."""
-    parent = composite_dispatch_var.get()
+    parent = (parent_op,) if parent_op is not None else composite_dispatch_var.get()
     operation = "the multi-step operation" if parent is None else repr(parent[0])
     return (
         f"{reason} (the approved step did not run. A step of a multi-step operation "
         f"cannot run again on its own: start a new run of {operation}.)"
     )
+
+
+async def _saved_step_stop(run: ApprovedRun, parent_target: Any) -> Stop | None:
+    """Why the approval does not cover the saved step now, before the parent enters.
+
+    The rule of the step's own check (:func:`approved_step_refusal_now`),
+    without taking the one use of the approval. ``None`` with no params of
+    the step or no stored row of it: then the step is checked when it runs.
+    """
+    from meho_backplane.operations.step_level import step_check
+
+    if run.step_params is None or run.connector_id is None or not _card_has_levels(run):
+        return None
+    target = await _saved_step_target(run, parent_target)
+    # The step's row as the gate built it at the park: the card's registered level.
+    declared = (cast(str, run.approved_level), True)
+    check = await step_check(
+        run.tenant_id,
+        run.connector_id,
+        run.op_id,
+        target,
+        machine=run.machine,
+        declared=declared,
+        params=run.step_params,
+    )
+    if not check.stored:
+        return None
+    registered = check.row.safety_level
+    call = CallUnderApproval(
+        connector_id=run.connector_id,
+        op_id=run.op_id,
+        target=target,
+        params=run.step_params,
+        row_level=registered,
+        level=await _call_level_now(run, check.row, target, run.step_params, registered),
+        approved_call=True,
+    )
+    return await _rise_stop(run, call, exact=True) or await _approver_stop(run, call, exact=True)
+
+
+async def _saved_step_target(run: ApprovedRun, parent_target: Any) -> Any:
+    """The saved step's target: the parent's target when it is the same, else read by id."""
+    from meho_backplane.db.engine import get_sessionmaker
+    from meho_backplane.targets.resolver import resolve_target_by_id
+
+    record = run.target
+    if not isinstance(record, RecordedTarget):
+        return None
+    if getattr(parent_target, "id", None) == record.id:
+        return parent_target
+    async with get_sessionmaker()() as session:
+        return await resolve_target_by_id(session, run.tenant_id, record.id)
 
 
 async def approved_step_refusal_now(

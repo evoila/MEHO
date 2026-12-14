@@ -1313,6 +1313,16 @@ it is above the `safety_level` on the step's approval card, the step stops
 rise to `destructive` always, a rise to `dangerous` when the person who
 approved may not approve that level.
 
+The saved step is checked with this same rule before the parent operation
+enters again (`_saved_step_stop` in `operations/approved_run_rights.py`,
+called from `approved_run_refusal`). Its row is the one the step gate builds,
+with the card's `registered_level` as the declared level, and the level in
+force of the step with its target's "high risk" mark. When the approval
+does not cover the step, the run stops with the step's refusal before the
+parent enters, so no step of the run is sent again, also not a credential
+read that a resume may repeat. Both resume paths pass the step's params for
+this check. A step with no stored row is checked when it runs, as above.
+
 On both resume paths (the agent's own wait and the requester's re-run)
 and before an approved step clears, the person who approved is checked
 again by the policy now (`may_go_ahead` in
