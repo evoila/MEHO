@@ -184,15 +184,20 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
 - **A run approval is stored only inside its deadline.** An approve that
   arrives after the deadline answers 409 and stores nothing (#8112).
 - **All standing grants, run approvals and sandbox delete grants end at the
-  first start of 0.50.** Each ended row keeps the reason "policy model of
-  release 0.50: make it again". Agent grants stay. Requests that wait for
-  approval end too. A request made on 0.49 does not run after the upgrade,
-  also when a person approves it then. What to do: write down the grants and
-  run approvals before the upgrade, make again the ones you still need after
-  it, and ask again with a new request. MEHO makes no sandbox delete grant:
-  for a delete that is not `destructive`, use an agent rule, or a standing
-  grant if the operation declares all its facts (#7954, #8072, #8089,
-  #8093, #8104).
+  upgrade.** They end when the upgrade runs its database step. Each ended
+  row keeps the reason "policy model of release 0.50: make it again". Agent
+  grants stay. Requests that wait for approval end at the first start of
+  0.50. A request made on 0.49 does not run after the upgrade, also when a
+  person approves it then. With your own PostgreSQL, Helm runs the database
+  step while the 0.49 server keeps serving, so a grant or run approval made
+  in that time stays live. What to do: write down the grants and run
+  approvals before the upgrade, and make no grant or run approval during the
+  upgrade. After it, list the live standing grants (`meho service-principals
+  grants list`) and run approvals, end each one that was made on 0.49, make
+  again the ones you still need, and ask again with a new request. MEHO
+  makes no sandbox delete grant: for a delete that is not `destructive`, use
+  an agent rule, or a standing grant if the operation declares all its facts
+  (#7954, #8072, #8089, #8093, #8104).
 - **Removed settings stop the upgrade.** Helm refuses a values file that
   still holds a removed chart key ("additional properties ... not allowed"),
   and the upgrade does not run. MEHO does not start while `CUSTOM_POLICY`,
@@ -311,21 +316,25 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   edit becomes a raise to `destructive`, and a new "approval on" edit does
   the same. A `destructive` call needs a preview that shows what else is
   affected, so MEHO refuses every call of an operation without one. Where
-  this is too strict, set the level you want, or name the operation under
-  `approvals.operations`: then every call of it waits for a person at its
-  own level. A change of an operation's level or approval over REST or the
-  command line waits for an Admin's approval in the web console (REST
-  answers `202`). An Admin's change on the connector page of the web console
-  is stored at once. The MCP edit tool `meho_connector_edit_op` only makes
-  an operation stricter, and such a change waits the same way. The tool
-  refuses a change that turns approval off or lowers a level with
-  `edit_tool_cannot_loosen`, and nothing waits. An import stores the
-  `limits` and `agents` parts as the file has them, so a file without such a
-  part removes the stored part. While a stored `approvals` part cannot be
-  read, every call waits for a person, and only a Platform Admin decides.
-  Checks, satellite runner work and scheduled agent runs do not start for
-  that install or tenant. What to do: export the stored policy on 0.50
-  before the first import, and start from that file (#7954, #8067, #8088).
+  this is too strict, a platform admin first ends the raise: set the level
+  you want, not lower than the operation's own level, or turn approval off.
+  Then, if every call must wait for a person, name the operation under
+  `approvals.operations`: every call of it waits for a person at its own
+  level. A name under `approvals.operations` alone does not end the raise:
+  MEHO checks the `destructive` level first. A change of an operation's
+  level or approval over REST or the command line waits for an Admin's
+  approval in the web console (REST answers `202`). An Admin's change on the
+  connector page of the web console is stored at once. The MCP edit tool
+  `meho_connector_edit_op` only makes an operation stricter, and such a
+  change waits the same way. The tool refuses a change that turns approval
+  off or lowers a level with `edit_tool_cannot_loosen`, and nothing waits.
+  An import stores the `limits` and `agents` parts as the file has them, so
+  a file without such a part removes the stored part. While a stored
+  `approvals` part cannot be read, every call waits for a person, and only a
+  Platform Admin decides. Checks, satellite runner work and scheduled agent
+  runs do not start for that install or tenant. What to do: export the
+  stored policy on 0.50 before the first import, and start from that file
+  (#7954, #8067, #8088).
 - **A secret value is shown only in the web console.** A call with
   `reveal_secret: true` from the command line, REST or MCP does not run and
   answers `reveal_console_only` (an agent gets `agent_reveal_refused`). Its
@@ -612,11 +621,12 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   `RETRIEVAL_IVFFLAT_PROBES` (0 by default) lets the meaning search fill its
   list (#6791). The runner enrollment route has a request limit,
   `RUNNER_ENROLL_RATE_PER_MINUTE` (60 by default) (#6913). A new MCP session
-  writes one audit row, `mcp.session_open` (#8012). The `meho doctor` line
-  "second admin" counts the platform admins of the tenant, from the new
-  route `GET /api/v1/tenants/platform-admins` (#7461, #7511). A connector
-  package can mark its generic operations for its own connector only
-  (#7666).
+  that has a chosen tenant writes one audit row, `mcp.session_open`. A login
+  with several tenants can start a session with no chosen tenant; such a
+  session writes no row (#8012). The `meho doctor` line "second admin"
+  counts the platform admins of the tenant, from the new route `GET
+  /api/v1/tenants/platform-admins` (#7461, #7511). A connector package can
+  mark its generic operations for its own connector only (#7666).
 
 ### Changed
 - **The parts of the policy model.** The rule table that turns nine facts
@@ -760,12 +770,13 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
   answer is the step's refusal with the step's `op_id`, and the `denied`
   audit row is on the parent operation. The approval card of a waiting step
   has the new field `step_declared` (#8137).
-- A run approval covers a call only while the person who approved it may
-  approve that call, at the level and under the policy files that decide
-  the call. Else the call waits for a person, and its wait reason names
-  the run approval. The approve stores the approver's role and their
-  relation to the one who asked; a run approval without them covers no
-  call (#8124).
+- A run approval covers a call only while the role that the approver had at
+  the approve may approve that call, at the level and under the policy files
+  that decide the call. Else the call waits for a person, and its wait
+  reason names the run approval. The approve stores the approver's role and
+  their relation to the one who asked; a run approval without them covers no
+  call. A later change of the approver's role does not end the cover: revoke
+  the run approval to end it (#8124).
 - A waiting call that has a value under a secret name keeps its params only
   in the encrypted one-time store (#7418). A number under a secret name is
   hidden on the approval card and in the stored params (#7466). Each reader
@@ -818,9 +829,9 @@ upgrade runs 15 database migrations (`0195` to `0209`). The new head is
 - The settings preview checks who may set the Vault login role (#7529). The
   GitHub read operations check the owner and repository names (#7245). The
   Kubernetes probe checks a pinned CA. `rke2.etcd-snapshot.save` writes all
-  cluster data, Secrets too, so it is `caution`: an agent or a service login
-  runs it only under the agent rules, a standing grant or a run approval
-  (#7246).
+  cluster data, Secrets too, so it is `caution`: a call of an agent or a
+  service login runs under the agent rules, a standing grant or a run
+  approval, and otherwise waits for a person (#7246).
 - An imported operation runs only when it was imported under a product and
   connector name that the connector of its target registers, in the view of
   the target's tenant. MEHO applies the safety rules of an imported

@@ -63,12 +63,14 @@ notes.
   true. Make a grant for each agent, and write down your standing grants
   and run approvals.
 - **After the upgrade.** All standing grants, run approvals and sandbox
-  delete grants end at the first start. Recreate the standing grants and
-  run approvals that you need. MEHO makes no sandbox delete grant: for a
-  delete that is not `destructive`, use an agent rule, or a standing grant
-  if the operation declares all its facts. Import your API files again,
-  confirm their groups, and switch on the imported operations you use. The
-  upgrade runs 15 database migrations, new head `0209`.
+  delete grants end when the upgrade runs its database step. With your own
+  PostgreSQL, one made on 0.49 during the upgrade stays live: list the live
+  ones and end it. Recreate the standing grants and run approvals that you
+  need. MEHO makes no sandbox delete grant: for a delete that is not
+  `destructive`, use an agent rule, or a standing grant if the operation
+  declares all its facts. Import your API files again, confirm their groups,
+  and switch on the imported operations you use. The upgrade runs 15
+  database migrations, new head `0209`.
 - **Update the command line too.** Update `meho` together with the server.
   A 0.49 `meho` leaves new fields out of its `--json` output, and its
   `meho policy explain` shows no one who may approve.
