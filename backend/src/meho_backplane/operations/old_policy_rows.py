@@ -7,7 +7,8 @@ Migration ``0206`` makes these changes when the upgrade runs its database
 step. With your own PostgreSQL, or with a rolling update, a 0.49 server
 can serve after that step and store such a row. MEHO makes the same changes
 at every start, ahead of the first request. An edit that a 0.49 pod stores
-after a 0.50 pod has started is converted at the next start of a 0.50 pod.
+after a pod with this change has started is converted at the next start of
+a release with this change.
 
 * A per-operation edit with "approval on" becomes the risk level
   ``destructive``, and its flag is cleared. "Approval off" only clears the
@@ -29,7 +30,10 @@ edit of the same operation takes
 operation it converts. So an edit on a serving pod and the step take turns,
 and each one reads what the other stored. An update changes only a row
 that holds its flag when the update runs: the step never writes over an
-edit that a 0.50 pod has just stored. The step waits at most
+edit that a pod of 0.50 or later has just stored. The updates take the
+ids in batches of :data:`_BATCH`, in the same transaction. The step holds
+one lock per operation it converts, in the database's shared lock table
+(``max_locks_per_transaction``). The step waits at most
 :data:`_LOCK_WAIT` for a lock. A failure, also a wait that runs out, stops
 the start (:class:`OldPolicyRowsError`): MEHO serves only after the edits
 of an older release are converted.
@@ -59,6 +63,9 @@ _ENDED_REASON: Final = "policy model of release 0.50: make it again"
 _LOCK_KEY: Final[int] = 0x4D45_484F_504F_4C30  # "MEHOPOL0"
 # How long the step waits for a lock (PostgreSQL lock_timeout).
 _LOCK_WAIT: Final = "60s"
+# The most row ids in one update. The PostgreSQL driver takes at most 32,767
+# parameters in one statement.
+_BATCH: Final = 10_000
 
 
 class OldPolicyRowsError(RuntimeError):
@@ -82,39 +89,42 @@ async def convert_old_policy_rows() -> None:
                 await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
             ids = await _lock_flagged_edits(session)
             flag = OperationPolicyOverride.requires_approval
-            mine = OperationPolicyOverride.id.in_(ids)
-            counts = [
-                await _changed(session, statement, column)
-                for statement, column in (
-                    (
-                        update(OperationPolicyOverride)
-                        .where(mine, flag.is_(True))
-                        .values(safety_level="destructive", requires_approval=None),
-                        OperationPolicyOverride.id,
-                    ),
-                    (
-                        update(OperationPolicyOverride)
-                        .where(mine, flag.is_(False))
-                        .values(requires_approval=None),
-                        OperationPolicyOverride.id,
-                    ),
-                    (
-                        update(SandboxDeleteGrant)
-                        .where(SandboxDeleteGrant.revoked_at.is_(None))
-                        .values(
-                            revoked_at=datetime.now(UTC),
-                            revoked_by_sub=_ENDED_BY,
-                            revoked_reason=_ENDED_REASON,
-                        ),
-                        SandboxDeleteGrant.id,
-                    ),
+            counts = [0, 0]
+            for start in range(0, len(ids), _BATCH):
+                mine = OperationPolicyOverride.id.in_(ids[start : start + _BATCH])
+                counts[0] += await _changed(
+                    session,
+                    update(OperationPolicyOverride)
+                    .where(mine, flag.is_(True))
+                    .values(safety_level="destructive", requires_approval=None),
+                    OperationPolicyOverride.id,
                 )
-            ]
+                counts[1] += await _changed(
+                    session,
+                    update(OperationPolicyOverride)
+                    .where(mine, flag.is_(False))
+                    .values(requires_approval=None),
+                    OperationPolicyOverride.id,
+                )
+            ended = await _changed(
+                session,
+                update(SandboxDeleteGrant)
+                .where(SandboxDeleteGrant.revoked_at.is_(None))
+                .values(
+                    revoked_at=datetime.now(UTC),
+                    revoked_by_sub=_ENDED_BY,
+                    revoked_reason=_ENDED_REASON,
+                ),
+                SandboxDeleteGrant.id,
+            )
+            counts.append(ended)
     except Exception as exc:
         raise OldPolicyRowsError(
             "MEHO stops its start: it could not convert the per-operation edits "
             "and end the delete grants of an older release. Check the database, "
-            "also for a session that holds a lock, then start MEHO once more."
+            "also for a session that holds a lock, then start MEHO once more. If the "
+            "database answers 'out of shared memory', raise max_locks_per_transaction "
+            "and start MEHO once more."
         ) from exc
     if any(counts):
         structlog.get_logger().info(

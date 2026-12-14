@@ -12,7 +12,9 @@ lets several pods start at once exists only on PostgreSQL, so here:
 * a start that finds the lock taken for longer than its time limit stops;
 * a start and a live edit of the same operation take turns: when the edit
   read the row first, the edit wins and keeps the level the admin set;
-  when the start converted the row first, the edit reads ``destructive``.
+  when the start converted the row first, the edit reads ``destructive``;
+* a start converts more flagged edits than one statement of the
+  PostgreSQL driver can name (32,767 parameters).
 
 Without Docker the ``async_pg_url`` fixture skips the tests; CI runs them.
 """
@@ -26,7 +28,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, insert, select, text
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_engine, get_sessionmaker
@@ -265,3 +267,45 @@ async def test_an_edit_during_the_start_reads_the_converted_row(
 
     assert result.changes["safety_level"] == {"old": "destructive", "new": "caution"}
     assert await _edited_row() == ("caution", None)
+
+
+#: More flagged edits than one statement can name: 2 operations in 16,400 tenants.
+_MANY_TENANTS = 16_400
+
+
+@pytest.fixture
+async def _many_edits(pg_engine: None) -> AsyncIterator[None]:
+    edit = {**_FIX, "product": "oldrowsbig", "requires_approval": True, "set_by_sub": "admin-a"}
+    rows = [
+        {**edit, "op_id": op_id, "tenant_id": uuid.uuid4()}
+        for op_id in ("oldrowsbig.vm.on", "oldrowsbig.vm.reset")
+        for _ in range(_MANY_TENANTS)
+    ]
+    async with get_sessionmaker()() as session, session.begin():
+        await session.execute(insert(OperationPolicyOverride), rows)
+    yield
+    async with get_sessionmaker()() as session, session.begin():
+        await session.execute(
+            delete(OperationPolicyOverride).where(OperationPolicyOverride.product == "oldrowsbig")
+        )
+
+
+@pytest.mark.usefixtures("_many_edits")
+async def test_a_start_converts_more_edits_than_one_statement_can_name() -> None:
+    await convert_old_policy_rows()
+
+    async with get_sessionmaker()() as session:
+        found = (
+            await session.execute(
+                select(
+                    OperationPolicyOverride.safety_level,
+                    OperationPolicyOverride.requires_approval,
+                    func.count(),
+                )
+                .where(OperationPolicyOverride.product == "oldrowsbig")
+                .group_by(
+                    OperationPolicyOverride.safety_level, OperationPolicyOverride.requires_approval
+                )
+            )
+        ).all()
+    assert [tuple(row) for row in found] == [("destructive", None, 2 * _MANY_TENANTS)]
