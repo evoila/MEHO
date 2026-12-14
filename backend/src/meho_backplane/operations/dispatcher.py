@@ -4098,11 +4098,14 @@ async def _audit_denied_and_return(
     params_hash: str,
     duration_ms: float,
     result_status: str = "denied",
+    require_audit: bool = False,
 ) -> OperationResult:
     """Write the ``denied`` audit row for a refused park, then return the result.
 
     *result_status* is the status of the row. A refusal because MEHO cannot
-    read the block list passes ``error``, like a call that runs.
+    read the block list passes ``error``, like a call that runs. With
+    *require_audit* the row must commit: when it does not, the answer is
+    ``audit_commit_failed``.
 
     The one audit path for every refusal that stops a park before an approval
     row exists: the destructive-tier binding checks (#3197, #4647), a
@@ -4127,17 +4130,21 @@ async def _audit_denied_and_return(
     like an error result does. The parent operation's own row replaces it on
     the caller's answer for a sub-op (:func:`_audit_returned_result`).
     """
-    receipt = await audit_safe(
-        audit_id=uuid.uuid4(),
-        event_class=AuditEventClass.POLICY_DECISION,
-        operator=operator,
-        descriptor=descriptor,
-        target=target,
-        params_hash=params_hash,
-        result_status=result_status,
-        duration_ms=duration_ms,
-        error_extras=_error_extras_for_audit(result),
-    )
+    try:
+        receipt = await audit_safe(
+            audit_id=uuid.uuid4(),
+            event_class=AuditEventClass.POLICY_DECISION,
+            operator=operator,
+            descriptor=descriptor,
+            target=target,
+            params_hash=params_hash,
+            result_status=result_status,
+            duration_ms=duration_ms,
+            error_extras=_error_extras_for_audit(result),
+            require_audit=require_audit,
+        )
+    except AuditCommitError:
+        return result_audit_commit_failed(descriptor.op_id, duration_ms)
     return with_audit_receipt(result, receipt)
 
 
@@ -5277,9 +5284,14 @@ async def _dispatch_now(
             if rights_refusal is not None:
                 policy_decision_var.set(PermissionVerdict.DENY.value)
                 duration_ms = _elapsed_ms(started)
+                # A refusal of the saved step names the step; the parent's row must commit.
+                step_op_id = rights_refusal.step_op_id
                 return await _audit_denied_and_return(
                     result_denied(
-                        op_id, rights_refusal.text, duration_ms, reason_code=rights_refusal.code
+                        step_op_id or op_id,
+                        rights_refusal.text,
+                        duration_ms,
+                        reason_code=rights_refusal.code,
                     ),
                     operator=operator,
                     descriptor=descriptor,
@@ -5287,6 +5299,7 @@ async def _dispatch_now(
                     params=params,
                     params_hash=params_hash,
                     duration_ms=duration_ms,
+                    require_audit=step_op_id is not None,
                 )
             # #6298, #6314: an agent's grants may have changed while the
             # call waited. Check its steps again before the first one runs,

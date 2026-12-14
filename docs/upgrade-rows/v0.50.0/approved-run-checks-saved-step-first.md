@@ -1,0 +1,5 @@
+## Note
+At the resume of an approved multi-step run, MEHO checks the saved step that waited for the approval first, before the run enters again. It checks the step with the level and the approval flag that the step declared and with the step's own target. When the approval does not cover that step (for example its level rose since the approval), nothing of the run is sent, also not a credential read that a resume may send a second time. The answer is the step's refusal (rule `level_rose_since_approval`), with the step's `op_id`. The refusal row in the audit is a `denied` policy decision row on the parent operation, not on the step. When that row does not commit, the answer is `audit_commit_failed`. The approval card of a step that waits holds a new field, `step_declared`: the level and the approval flag that the step declared, as `[level, flag]`. MEHO writes it when the step waits, and reads it for this check. A request that waited before the upgrade is checked at its step, as before.
+
+## Action
+Nothing to do. A script that looks for the step's denied audit row finds it on the parent operation.

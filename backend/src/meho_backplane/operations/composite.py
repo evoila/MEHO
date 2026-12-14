@@ -1199,6 +1199,7 @@ async def _gate_subop(
     )
     from meho_backplane.operations.approved_run_rights import (
         REQUESTER_RECORD_MISSING,
+        STEP_DECLARED_KEY,
         approved_step_refusal_now,
     )
     from meho_backplane.operations.decide_call import machine_call
@@ -1437,6 +1438,8 @@ async def _gate_subop(
                 highest_level((descriptor, *rule_rows)),
                 step_rule.level if step_rule is not None else None,
             )
+            # The run checks the step with what its handler declared before the parent enters.
+            proposed_effect[STEP_DECLARED_KEY] = [safety_level, requires_approval]
 
             # #294: a ``destructive``-tier sub-op must fail closed rather than park
             # with only the identifier-only envelope -- the same binding the
