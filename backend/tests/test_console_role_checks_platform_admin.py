@@ -189,15 +189,16 @@ CHECKS: Final[tuple[Check, ...]] = (
         None,
         shows='hx-get="/ui/agents/principals/register"',
     ),
-    # Row 5: the start of an agent run. The agent is not there, so the run
-    # form answers 422 after the role check.
+    # Row 5: the start of an agent run. The form names no input, so it
+    # answers 422 after the role check. A run that starts is in
+    # tests/test_ui_agent_run_console.py.
     Check(
         "5-agent-run",
         "/ui/agents/no-such-agent/run",
         422,
         _NO_READER_FORM,
         None,
-        form={"prompt": "say hello"},
+        form={},
     ),
     # Row 6: the grants of the agents.
     _admin_only("6-agent-grants", "/ui/agents/grants", "agent_grants_require_tenant_admin"),
