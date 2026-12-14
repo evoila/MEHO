@@ -22,6 +22,7 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
@@ -1717,3 +1718,35 @@ async def test_revoked_runner_delivery_skips_remote_write_keeps_safe() -> None:
         )
         await session.commit()
     assert row is not None and row.id == write_cmd
+
+
+async def test_a_block_between_the_mints_read_and_its_claim_mints_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The mint reads "not blocked", the block is written, the mint's claim refuses."""
+    approval_id = await _seed_committed_approval()
+    await _seed_write_allowlist()
+    read = gc._asker_block_refusal
+
+    async def blocked_right_after_the_read(*args: Any, **kwargs: Any) -> Any:
+        answer = await read(*args, **kwargs)
+        admin = _caller("admin-person", PrincipalKind.USER, TenantRole.TENANT_ADMIN)
+        await _block_written_after_the_end_step(admin, _MINTER_SUB)
+        return answer
+
+    from meho_backplane.auth.principal_block import reset_block_cache
+
+    monkeypatch.setattr(gc, "_asker_block_refusal", blocked_right_after_the_read)
+
+    try:
+        result = await _mint_caution(monkeypatch, approval_id=approval_id)
+    finally:
+        reset_block_cache()
+
+    assert not result.minted
+    assert result.refusal_code is MintRefusalCode.ASKER_BLOCKED
+    rows = await _mint_refusal_rows()
+    assert [row.id for row in rows] == [result.refusal_audit_id]
+    assert rows[0].payload["result_status"] == MintRefusalCode.ASKER_BLOCKED.value
+    assert await _count(GatewayCommand) == 0
+    assert await _approval_resumed_at(approval_id) is None

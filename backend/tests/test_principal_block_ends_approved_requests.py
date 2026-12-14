@@ -35,7 +35,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from structlog.testing import capture_logs
 
-from meho_backplane.agent.approval_wait import resume_or_surface_awaiting_approval
+from meho_backplane.agent.approval_wait import (
+    _resume_approved_or_already_resumed,
+    resume_or_surface_awaiting_approval,
+)
 from meho_backplane.auth import principal_block
 from meho_backplane.auth.jwt import verify_jwt
 from meho_backplane.auth.principal_block import is_principal_blocked
@@ -479,3 +482,256 @@ async def test_an_approve_that_read_no_block_ends_the_request_after_its_commit(
 
     assert (result.extras or {}).get("error_code") == "principal_blocked", result
     await _assert_refused_for_good(ac, key, request_id, blocked)
+
+
+# ---------------------------------------------------------------------------
+# The run claim asks for the block in the same statement
+# ---------------------------------------------------------------------------
+
+
+def _block_right_after_the_read(monkeypatch: pytest.MonkeyPatch, blocked: str) -> None:
+    """Another process writes the block right after a run's own read of the block list."""
+    read = approval_queue.refuse_resume_if_asker_blocked
+
+    async def blocked_right_after(*args: Any, **kwargs: Any) -> Any:
+        answer = await read(*args, **kwargs)
+        await _blocked_by_another_process(blocked)
+        return answer
+
+    monkeypatch.setattr(approval_queue, "refuse_resume_if_asker_blocked", blocked_right_after)
+
+
+@pytest.mark.parametrize("blocked", _STOPPING)
+async def test_a_block_between_the_read_and_the_claim_of_the_asker_fetch_ends_it(
+    world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    """The fetch reads "not blocked", the block is written, the claim refuses."""
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    await _approve(request_id)
+    _block_right_after_the_read(monkeypatch, blocked)
+
+    fetched = await _run_handoff(ac, key, request_id)
+
+    assert fetched.json()["status"] == "denied", fetched.text
+    assert fetched.json()["extras"]["error_code"] == "principal_blocked", fetched.text
+    # The row of the asker's try is written once, with the refusal as its outcome.
+    assert [row.get("outcome") for row in await _rows(request_id, "approval.requester_run")] == [
+        "principal_blocked"
+    ]
+    monkeypatch.undo()
+    await _assert_refused_for_good(ac, key, request_id, blocked)
+
+
+@pytest.mark.parametrize("blocked", _STOPPING)
+async def test_a_block_between_the_read_and_the_claim_of_the_agents_wait_ends_it(
+    world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    agent = await verify_jwt(authorization=f"Bearer {p.agent_token(key)}")
+    await _approve(request_id)
+    _block_right_after_the_read(monkeypatch, blocked)
+
+    answer = await _agents_wait(agent, request_id)
+
+    assert (answer["status"], answer["extras"]["error_code"]) == ("denied", "principal_blocked")
+    monkeypatch.undo()
+    await _assert_refused_for_good(ac, key, request_id, blocked)
+
+
+@pytest.mark.parametrize("blocked", _STOPPING)
+async def test_an_unblock_after_the_end_steps_lookup_leaves_no_claim_to_a_fetch(
+    world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    """The end step took the claim; an unblock and the asker's fetch come before its record."""
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    await _approve(request_id)
+    record = approval_queue._end_for_block
+    fetched: list[dict[str, Any]] = []
+
+    async def unblocked_and_fetched_first(*args: Any, **kwargs: Any) -> None:
+        await _unblock(blocked)
+        fetched.append((await _run_handoff(ac, key, request_id)).json())
+        await record(*args, **kwargs)
+
+    monkeypatch.setattr(approval_queue, "_end_for_block", unblocked_and_fetched_first)
+
+    await _block(ac, key, blocked)
+
+    assert [answer["status"] for answer in fetched] == ["denied"], fetched
+    assert fetched[0]["error"].startswith("already_used:"), fetched
+    assert p.ran == []
+    stored = await _stored(request_id)
+    assert (stored.resume_result or {})["extras"]["error_code"] == "principal_blocked"
+
+
+async def test_the_agents_wait_at_the_first_stop_exit_ends_a_late_approve(
+    world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The approve reads "not blocked", another process blocks; the stop comes first."""
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    agent = await verify_jwt(authorization=f"Bearer {p.agent_token(key)}")
+    assert not await is_principal_blocked(p.AGENT_SUB, p.TENANT_A)
+    read_of_the_approve = approval_queue._refuse_if_asker_blocked
+
+    async def blocked_elsewhere_after_the_read(*args: Any, **kwargs: Any) -> None:
+        await read_of_the_approve(*args, **kwargs)
+        await _blocked_by_another_process(p.AGENT_SUB)
+
+    monkeypatch.setattr(
+        approval_queue, "_refuse_if_asker_blocked", blocked_elsewhere_after_the_read
+    )
+    await _approve(request_id)
+    monkeypatch.undo()
+    assert not await is_principal_blocked(p.AGENT_SUB, p.TENANT_A)
+    shutdown_drain.begin_drain()
+    try:
+        answer = await _agents_wait(agent, request_id)
+    finally:
+        shutdown_drain.reset_drain_state()
+
+    assert (answer["status"], answer["extras"]["error_code"]) == ("denied", "principal_blocked")
+    await _assert_refused_for_good(ac, key, request_id, p.AGENT_SUB)
+
+
+@pytest.mark.parametrize("blocked", _STOPPING)
+async def test_the_agents_wait_at_the_second_stop_exit_ends_the_request_of_a_blocked_asker(
+    world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    """The wait reads "not blocked", the block is written, the stop comes during the lookups."""
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    agent = await verify_jwt(authorization=f"Bearer {p.agent_token(key)}")
+    await _approve(request_id)
+    _block_right_after_the_read(monkeypatch, blocked)
+    target_check = approval_queue.refuse_resume_if_target_changed
+
+    async def stop_during_the_lookups(*args: Any, **kwargs: Any) -> Any:
+        targets = await target_check(*args, **kwargs)
+        shutdown_drain.begin_drain()
+        return targets
+
+    monkeypatch.setattr(approval_queue, "refuse_resume_if_target_changed", stop_during_the_lookups)
+    try:
+        answer = await _agents_wait(agent, request_id)
+    finally:
+        shutdown_drain.reset_drain_state()
+        monkeypatch.undo()
+
+    assert (answer["status"], answer["extras"]["error_code"]) == ("denied", "principal_blocked")
+    await _assert_refused_for_good(ac, key, request_id, blocked)
+
+
+async def test_the_agents_wait_at_the_first_stop_exit_gives_the_stored_end_of_a_block(
+    world: tuple[httpx.AsyncClient, Any],
+) -> None:
+    """The block's end step took the claim; the stop comes first: the wait gives that end."""
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    agent = await verify_jwt(authorization=f"Bearer {p.agent_token(key)}")
+    await _approve(request_id)
+    await _block(ac, key, p.AGENT)
+    shutdown_drain.begin_drain()
+    try:
+        answer = await _agents_wait(agent, request_id)
+    finally:
+        shutdown_drain.reset_drain_state()
+
+    assert (answer["status"], answer["extras"]["error_code"]) == ("denied", "principal_blocked")
+    assert p.ran == []
+
+
+async def test_the_agents_wait_at_the_second_stop_exit_gives_the_stored_end_of_a_block(
+    world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait reads "not blocked", the block and its end step run, the stop comes."""
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    agent = await verify_jwt(authorization=f"Bearer {p.agent_token(key)}")
+    await _approve(request_id)
+    read = approval_queue.refuse_resume_if_asker_blocked
+
+    async def blocked_by_the_route_after_the_read(*args: Any, **kwargs: Any) -> Any:
+        answer = await read(*args, **kwargs)
+        await _block(ac, key, p.AGENT)
+        return answer
+
+    monkeypatch.setattr(
+        approval_queue, "refuse_resume_if_asker_blocked", blocked_by_the_route_after_the_read
+    )
+    target_check = approval_queue.refuse_resume_if_target_changed
+
+    async def stop_during_the_lookups(*args: Any, **kwargs: Any) -> Any:
+        targets = await target_check(*args, **kwargs)
+        monkeypatch.setattr(approval_queue, "refuse_resume_if_asker_blocked", read)
+        shutdown_drain.begin_drain()
+        return targets
+
+    monkeypatch.setattr(approval_queue, "refuse_resume_if_target_changed", stop_during_the_lookups)
+    try:
+        answer = await _agents_wait(agent, request_id)
+    finally:
+        shutdown_drain.reset_drain_state()
+        monkeypatch.undo()
+
+    assert (answer["status"], answer["extras"]["error_code"]) == ("denied", "principal_blocked")
+    assert p.ran == []
+
+
+async def test_a_failed_read_at_the_first_stop_exit_leaves_the_claim_free(
+    world: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ac, key = world
+    request_id = await _ask_handoff(ac, key)
+    agent = await verify_jwt(authorization=f"Bearer {p.agent_token(key)}")
+    await _approve(request_id)
+
+    async def _read_fails(*_args: Any, **_kwargs: Any) -> None:
+        raise OperationalError("SELECT approval_request", {}, Exception(_REFUSED_CONNECTION))
+
+    monkeypatch.setattr(approval_queue, "get_request", _read_fails)
+    shutdown_drain.begin_drain()
+    try:
+        with capture_logs() as logs:
+            # The step of the wait that runs the approved call, right after the poll.
+            answer = await _resume_approved_or_already_resumed(
+                operator=agent,
+                call_arguments={
+                    "connector_id": p.CONNECTOR_ID,
+                    "op_id": _HANDOFF_OP,
+                    "params": {"name": "one"},
+                    "target": None,
+                },
+                awaiting_envelope={"op_id": _HANDOFF_OP, "extras": {}},
+                approval_request_id=request_id,
+            )
+    finally:
+        shutdown_drain.reset_drain_state()
+        monkeypatch.undo()
+
+    assert answer["extras"]["error_code"] == shutdown_drain.SHUTTING_DOWN_ERROR_CODE, answer
+    failed = [e for e in logs if e["event"] == "approval_wait_stop_read_failed"]
+    assert [e["error_type"] for e in failed] == ["OperationalError"]
+    _assert_no_error_text(logs)
+    assert (await _stored(request_id)).resumed_at is None
+
+
+async def _agents_wait(agent: Any, request_id: Any) -> dict[str, Any]:
+    return await resume_or_surface_awaiting_approval(
+        operator=agent,
+        call_arguments={
+            "connector_id": p.CONNECTOR_ID,
+            "op_id": _HANDOFF_OP,
+            "params": {"name": "one"},
+            "target": None,
+        },
+        awaiting_envelope={
+            "status": "awaiting_approval",
+            "op_id": _HANDOFF_OP,
+            "extras": {"approval_request_id": str(request_id)},
+        },
+        timeout_seconds=2.0,
+    )
