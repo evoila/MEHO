@@ -21630,7 +21630,8 @@
 <li><code>--json</code> — emit raw JSON instead of the human summary</li>
 </ul>
 <h3 id="meho-principal-unblock"><code>meho principal unblock</code><a class="headerlink" href="#meho-principal-unblock" title="Permanent link">&para;</a></h3>
-<p>Unblock a person in MEHO (tenant_admin; a platform admin for their own block)</p>
+<p>Unblock a person in MEHO (tenant_admin; a platform admin in every tenant)</p>
+<p>On another person's login, a tenant admin removes the block of their own tenant. A platform admin removes every block of that login, the block of the current tenant and a block in every tenant, whatever their role group in the current tenant is. On the Blocked people page of the web console this needs tenant_admin in the current tenant. On your own login (a platform admin whom a tenant admin blocked), the command removes only the block of the current tenant, with --reason and a fresh sign-in in the browser.</p>
 <div class="highlight"><pre><span></span><code>meho principal unblock &lt;sub&gt; [flags]
 </code></pre></div>
 <ul>
