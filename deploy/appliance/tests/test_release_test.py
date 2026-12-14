@@ -745,6 +745,28 @@ class ReleaseTestScriptTests(unittest.TestCase):
         oscap = [line for line in self.logged() if line.startswith("oscap ")]
         self.assertIn("--profile xccdf_com.evoila.meho_profile_appliance /opt/meho/appliance/cis/ssg-ubuntu2404-ds.xml", oscap[0])
 
+    def test_cis_with_a_second_address_scans_with_its_files(self) -> None:
+        # The stand-in ssh runs every command here, so "both appliances" are
+        # this machine: only the copy and the scanned folder are checked.
+        scan = "Rule\r\txccdf_org.ssgproject.content_rule_a\nResult\r\tpass\n"
+        self.stub_remote(json.dumps({
+            "oscap": f"echo \"oscap $*\" >> \"$LOG\"\nprintf %b {scan!r}\n",
+            "cat": 'echo "cat $*" >> "$LOG"\n',
+            "mkdir": 'echo "mkdir $*" >> "$LOG"\n',
+        }))
+        result = self.run_script("cis", "192.0.2.11", "192.0.2.10")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("pass a\n", result.stdout)
+        log = self.logged()
+        self.assertIn("cat /opt/meho/appliance/cis/tailoring.xml", log)
+        self.assertIn("cat /opt/meho/appliance/cis/ssg-ubuntu2404-ds.xml", log)
+        copies = [line for line in log if line.startswith("scp ") and "admin@192.0.2.11:/home/admin/cis-candidate/" in line]
+        self.assertEqual(2, len(copies))
+        oscap = next(line for line in log if line.startswith("oscap "))
+        self.assertIn("/home/admin/cis-candidate/tailoring.xml", oscap)
+        self.assertIn("/home/admin/cis-candidate/ssg-ubuntu2404-ds.xml", oscap)
+
     def test_cis_stops_when_oscap_cannot_scan(self) -> None:
         self.stub_remote(json.dumps({"oscap": "exit 1\n"}))
         result = self.run_script("cis", "192.0.2.10")
@@ -802,7 +824,10 @@ class ReleaseTestScriptTests(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("did not keep these Secrets: b (other data) c (gone)", result.stderr)
 
-    def stub_update(self, *, install_rc: int = 0, reboot: bool = True, check_ok_after: int = 0) -> None:
+    def stub_update(
+        self, *, install_rc: int = 0, reboot: bool = True, check_ok_after: int = 0,
+        meho: str = "0.50.0", keyring: str = "0.50.0",
+    ) -> None:
         boots = self.tmp / "boots"
         boots.write_text("0")
         checks = self.tmp / "checks"
@@ -822,6 +847,8 @@ class ReleaseTestScriptTests(unittest.TestCase):
                 *boot_id*) echo "boot-$(<{boots})" ;;
                 *"systemctl reboot"*) echo 1 > {boots}; exit 255 ;;
                 *"meho-host check"*) n=$(( $(<{checks}) + 1 )); echo $n > {checks}; (( n > {check_ok_after} )) ;;
+                *"cat /etc/meho/install.json"*) printf '{{\n  "meho_version": "%s"\n}}\n' {meho} ;;
+                *dpkg-query*meho-os-packages-keyring*) printf %s {keyring} ;;
                 *) exit 3 ;;
             esac
             """)
@@ -829,7 +856,7 @@ class ReleaseTestScriptTests(unittest.TestCase):
     def test_update_follows_the_guide_and_restarts_when_asked(self) -> None:
         self.stub_update(check_ok_after=1)
         self.env["MEHO_TEST_UPDATE_WAIT"] = "10"
-        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/meho-appliance-0.50.0-os-packages.tar")
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/meho-appliance-0.50.0-os-packages.tar", "0.50.0")
 
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         log = "\n".join(self.logged())
@@ -843,11 +870,28 @@ class ReleaseTestScriptTests(unittest.TestCase):
         self.assertNotIn("10.20.30.40", result.stdout + result.stderr)
         self.assertIn("restarted 192.0.2.10, as the new packages ask", result.stdout)
         self.assertIn("has no red line after the update", result.stdout)
+        self.assertIn("has MEHO 0.50.0 and the OS packages of 0.50.0", result.stdout)
         self.assertNotIn(NEW_PASSWORD, log)
+
+    def test_an_update_that_leaves_the_old_versions_stops(self) -> None:
+        for meho, keyring, message in (
+            ("0.49.0", "0.50.0~rc.1", "has MEHO '0.49.0' after the update, not 0.50.0-rc.1"),
+            ("0.50.0-rc.1", "0.49.0", "has meho-os-packages-keyring '0.49.0' after the update, not 0.50.0~rc.1"),
+        ):
+            with self.subTest(meho=meho, keyring=keyring):
+                self.stub_update(reboot=False, meho=meho, keyring=keyring)
+                result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-rc.1-amd64.tar", "/dl/p.tar", "0.50.0-rc.1")
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn(message, result.stderr)
+
+    def test_an_update_to_a_pre_release_checks_the_package_version_with_a_tilde(self) -> None:
+        self.stub_update(reboot=False, meho="0.50.0-rc.1", keyring="0.50.0~rc.1")
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-rc.1-amd64.tar", "/dl/p.tar", "0.50.0-rc.1")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_update_without_a_restart_request_does_not_restart(self) -> None:
         self.stub_update(reboot=False)
-        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar")
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar", "0.50.0")
 
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse(any("systemctl reboot" in line for line in self.logged()))
@@ -858,7 +902,7 @@ class ReleaseTestScriptTests(unittest.TestCase):
         before = ssh.read_text()
         ssh.write_text(before.replace('reboot-required"*) exit 0', 'reboot-required"*) exit 255'))
         self.assertNotEqual(before, ssh.read_text())
-        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar")
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar", "0.50.0")
 
         self.assertEqual(1, result.returncode)
         self.assertIn("could not check whether 192.0.2.10 asks for a restart", result.stderr)
@@ -866,7 +910,7 @@ class ReleaseTestScriptTests(unittest.TestCase):
 
     def test_a_failed_update_stops(self) -> None:
         self.stub_update(install_rc=1)
-        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar")
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar", "0.50.0")
 
         self.assertEqual(1, result.returncode)
         self.assertIn("install.sh --os-packages failed on 192.0.2.10", result.stderr)
@@ -874,7 +918,7 @@ class ReleaseTestScriptTests(unittest.TestCase):
 
     def test_an_update_that_never_gets_healthy_stops(self) -> None:
         self.stub_update(reboot=False, check_ok_after=1000)
-        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar")
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar", "0.50.0")
 
         self.assertEqual(1, result.returncode)
         self.assertIn("still has a red line", result.stderr)
@@ -1004,7 +1048,17 @@ class PreviousReleaseTests(unittest.TestCase):
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("", result.stdout)
-        self.assertEqual(previous.MAX_TRIES, len(asked))
+        self.assertEqual(20, len(asked))
+
+    def test_an_old_release_behind_many_unpublished_tags_is_found(self) -> None:
+        # Eleven newer tags have no appliance files; the eleventh is found.
+        url, asked = self.bucket({"/bucket/0.39.0/SHA256SUMS"})
+        tags = "".join(f"v0.{n}.0\n" for n in range(30, 50))
+        result = self.find("0.50.0", tags, url)
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("0.39.0\n", result.stdout)
+        self.assertEqual(11, len(asked))
 
     def test_another_answer_of_the_bucket_stops(self) -> None:
         url, _ = self.bucket(set(), broken=True)

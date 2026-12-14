@@ -342,8 +342,14 @@ previous OVA's cosign signature (`appliance-build.yml` at that tag) and
 checksum, and the form-2 download of this version as the build does. A
 third appliance C (`MEHO_TEST_ADDRESS_C`, same admin network as A) is
 imported from it at the same time as A and B; the lab pool has room for
-three. The CIS result of the updated C is compared with the fresh A's.
-The first login to MEHO on C is made after the update.
+three. C's host name (`MEHO_TEST_HOSTNAME_C`) needs an A record in the
+lab DNS: an update checks the name through DNS, a fresh install from the
+disk does not. After the update, `release-test.sh update` checks that C
+runs this version: `meho_version` in `/etc/meho/install.json` and the
+version of the package `meho-os-packages-keyring`. C is scanned with A's
+CIS files (the candidate's rules), because the update does not replace
+the files in `/opt/meho/appliance/cis`, and that result is compared with
+the fresh A's. The first login to MEHO on C is made after the update.
 
 The test VMs are deleted when the test passed or was stopped. After a
 failure they stay for a look at the console, and the job log names the

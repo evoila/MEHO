@@ -27,9 +27,12 @@
 #       Scan every TCP port from here. Only 80 and 443 may answer, and 22
 #       only when it is open for this address; then 22 must refuse a
 #       password.
-#   cis <address>
+#   cis <address> [<address of the appliance with the CIS files>]
 #       Scan the appliance with OpenSCAP and the MEHO tailoring, as the build
-#       does. Prints one line per rule: "<result> <rule>".
+#       does. Prints one line per rule: "<result> <rule>". With a second
+#       address, the scan uses that appliance's CIS files, copied first: an
+#       update does not replace them, so an updated appliance has the old
+#       release's rules.
 #   not-worse <fresh list> <updated list>
 #       Compare two cis lists. Fails when a rule passes on the fresh
 #       appliance and not on the updated one.
@@ -39,7 +42,7 @@
 #       the appliance: only the hash leaves it.
 #   secrets-kept <before> <after>
 #       Fails when a Secret of the before list is gone or has other data.
-#   update <address> <form-2 download> <OS-package file>
+#   update <address> <form-2 download> <OS-package file> <version>
 #       Update the appliance as the guide says: copy both files, unpack the
 #       download, run install.sh --os-packages --confirm-backup. Restart
 #       when the new packages ask for it, then wait until meho-host check
@@ -73,11 +76,15 @@ readonly DONE_FILE=/var/lib/meho/firststart.done
 readonly FAILED_FILE=/var/lib/meho/firststart/failed
 readonly CIS_DIR=/opt/meho/appliance/cis
 readonly CIS_PROFILE=xccdf_com.evoila.meho_profile_appliance
+readonly CIS_DATA_STREAM=ssg-ubuntu2404-ds.xml
 readonly RULE_PREFIX=xccdf_org.ssgproject.content_rule_
 # Tests put a stand-in here.
 readonly KUBECTL=${MEHO_TEST_KUBECTL:-/var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml}
 readonly REBOOT_REQUIRED_FILE=/run/reboot-required
 readonly BOOT_ID_FILE=/proc/sys/kernel/random/boot_id
+readonly INSTALL_RECORD=/etc/meho/install.json
+# Its version is the release's version, as os-packages-keyring.sh writes it.
+readonly KEYRING_PACKAGE=meho-os-packages-keyring
 
 ok() { printf '[ok]   %s\n' "$*"; }
 fail() {
@@ -218,12 +225,23 @@ command_ports() {
 }
 
 command_cis() {
-    (($# == 1)) || usage
-    local scan lines
+    (($# == 1 || $# == 2)) || usage
+    local scan lines dir=$CIS_DIR file
+    if (($# == 2)); then
+        dir=/home/admin/cis-candidate
+        # work is global: the trap runs after this function has returned.
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        ssh_admin "$1" "mkdir -p $dir" || fail "could not make $dir on $1."
+        for file in tailoring.xml "$CIS_DATA_STREAM"; do
+            command_root "$2" cat "$CIS_DIR/$file" >"$work/$file" || fail "could not read $CIS_DIR/$file on $2."
+            scp_admin "$work/$file" "admin@$1:$dir/" || fail "could not copy $file to $1."
+        done
+    fi
     # oscap exits 2 when a rule fails: that is a result, not an error.
-    # shellcheck disable=SC2016 # $1 and $2 are the remote sh's arguments
-    scan=$(command_root "$1" sh -c 'oscap xccdf eval --tailoring-file "$1/tailoring.xml" --profile "$2" "$1/ssg-ubuntu2404-ds.xml" || [ $? -eq 2 ]' \
-        sh "$CIS_DIR" "$CIS_PROFILE") || fail "oscap could not scan $1."
+    # shellcheck disable=SC2016 # $1, $2 and $3 are the remote sh's arguments
+    scan=$(command_root "$1" sh -c 'oscap xccdf eval --tailoring-file "$1/tailoring.xml" --profile "$2" "$1/$3" || [ $? -eq 2 ]' \
+        sh "$dir" "$CIS_PROFILE" "$CIS_DATA_STREAM") || fail "oscap could not scan $1."
     # oscap prints "Rule<CR><TAB><id>" and "Result<CR><TAB><result>" per rule.
     lines=$(tr -d '\r' <<<"$scan" | awk -F'\t' -v prefix="$RULE_PREFIX" '
         $1 == "Rule" { rule = $2; sub("^" prefix, "", rule) }
@@ -270,8 +288,8 @@ command_secrets_kept() {
 }
 
 command_update() {
-    (($# == 3)) || usage
-    local address=$1 download=$2 packages=$3 folder deadline boot now rc=0
+    (($# == 4)) || usage
+    local address=$1 download=$2 packages=$3 version=$4 folder deadline boot now rc=0 record installed deb
     folder=$(basename "$download" .tar)
     scp_admin "$download" "$packages" "admin@$address:" || fail "could not copy the two files to $address."
     ssh_admin "$address" tar -xf "$(basename "$download")" || fail "could not unpack $(basename "$download") on $address."
@@ -304,6 +322,20 @@ command_update() {
         sleep "$POLL"
     done
     ok "meho-host check on $address has no red line after the update"
+    # install.sh's exit code alone does not show that the update happened.
+    record=$(command_root "$address" cat "$INSTALL_RECORD") || fail "could not read $INSTALL_RECORD on $address."
+    installed=$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("meho_version", ""))' <<<"$record") ||
+        fail "$INSTALL_RECORD on $address is not JSON."
+    [[ $installed == "$version" ]] || fail "$address has MEHO '$installed' after the update, not $version."
+    # shellcheck disable=SC2016 # ${Version} is dpkg-query's field
+    installed=$(command_root "$address" dpkg-query -W -f '${Version}' "$KEYRING_PACKAGE") ||
+        fail "could not read the version of $KEYRING_PACKAGE on $address."
+    # os-packages-keyring.sh: "~" for the first "-" and "." for any other.
+    deb=${version/-/\~}
+    deb=${deb//-/.}
+    [[ $installed == "$deb" ]] ||
+        fail "$address has $KEYRING_PACKAGE '$installed' after the update, not $deb: the OS packages of $version are not installed."
+    ok "$address has MEHO $version and the OS packages of $version"
 }
 
 command_no_old_vms() {

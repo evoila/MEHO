@@ -197,11 +197,17 @@ copies this release's form-2 download and OS-package file to it and runs
 packages ask for a restart, it restarts the appliance and waits until
 `meho-host check` has no red line. After the update it checks:
 
+- the appliance runs this release: the MEHO version of the install record
+  and the version of the package `meho-os-packages-keyring`;
 - every Secret of the `meho` namespace has the same data as before (only
-  a hash of the data leaves the appliance);
+  a hash of the data leaves the appliance). Helm's release records (type
+  `helm.sh/release.v1`) are left out: Helm writes a new one at every
+  update;
 - `meho-host check` has no red line, and the firewall and CIS profile
   lines are ok;
-- no CIS rule that passes on the fresh appliance fails on the updated one;
+- no CIS rule that passes on the fresh appliance fails on the updated one.
+  Both scans use this release's CIS files: the update does not replace
+  the files on the appliance, so the test copies them from the fresh one;
 - the port scan, and the first login to MEHO.
 
 A run without a signed OS-package file (any run that is not a release
@@ -222,12 +228,17 @@ release run:
 gh workflow run release-test-appliance.yml --repo evoila/meho -f build_run_id=<run-id>
 ```
 
-It needs four more repository secrets than the build:
+It needs five more repository secrets than the build:
 
 - `MEHO_TEST_ADDRESS_A`, `MEHO_TEST_ADDRESS_B` and `MEHO_TEST_ADDRESS_C`:
   three free addresses with prefix (for example `10.0.0.21/24`) in the
   network of the build VM. Only the update part uses the third; a release
   run that updates stops without it;
+- `MEHO_TEST_HOSTNAME_C`: a host name for the third address, with an A
+  record for that address in the lab DNS (the DNS servers of the build
+  VM). An update checks the host name through DNS, as the appliance guide
+  asks. Only the update part uses it; a release run that updates stops
+  without it;
 - `MEHO_TEST_ADMIN_NETWORK`: the address range (for example `10.0.0.0/24`)
   that the runners' SSH comes from, as the test VMs see it. When the
   runners reach the lab through address translation, this is the

@@ -8,7 +8,8 @@ Reads the repository's release tags (v0.50.0, v0.50.0-rc.1, ...) on
 standard input, one per line. Prints the newest version below <version>
 whose SHA256SUMS is in the bucket (<bucket URL>/<version>/SHA256SUMS), or
 nothing when none is. The bucket cannot be listed, so each candidate is
-asked for by its address; only the newest MAX_TRIES are asked.
+asked for by its address, newest first, until one is there. Every older
+tag is asked: "nothing" must mean that no older release is published.
 
 Exit codes: 0 done (a version or nothing printed); 1 the bucket gave an
 answer other than "there" or "not there"; 2 wrong usage.
@@ -23,7 +24,6 @@ import urllib.request
 
 # The version part of build.sh's VERSION_PATTERN.
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
-MAX_TRIES = 10
 
 
 def order(version: str) -> tuple[object, ...]:
@@ -62,7 +62,7 @@ def main(argv: list[str]) -> int:
     older = sorted(
         (v for v in versions if order(v) < order(current)), key=order, reverse=True
     )
-    for version in older[:MAX_TRIES]:
+    for version in older:
         try:
             if published(f"{bucket}/{version}/SHA256SUMS"):
                 print(version)

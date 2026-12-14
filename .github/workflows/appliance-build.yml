@@ -386,6 +386,7 @@ jobs:
       MEHO_TEST_ADDRESS_A: ${{ secrets.MEHO_TEST_ADDRESS_A }}
       MEHO_TEST_ADDRESS_B: ${{ secrets.MEHO_TEST_ADDRESS_B }}
       MEHO_TEST_ADDRESS_C: ${{ secrets.MEHO_TEST_ADDRESS_C }}
+      MEHO_TEST_HOSTNAME_C: ${{ secrets.MEHO_TEST_HOSTNAME_C }}
       MEHO_TEST_ADMIN_NETWORK: ${{ secrets.MEHO_TEST_ADMIN_NETWORK }}
 
   upload:
