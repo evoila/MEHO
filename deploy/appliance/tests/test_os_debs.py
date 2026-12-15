@@ -14,8 +14,9 @@ that a release run of appliance-build.yml makes the OS-package file from.
   VM's files in a folder: the packages come to the folder of --os-debs.
 - The workflow and docs/RELEASING.md: the build fills the folder that the
   upload step reads, and the artifact has the name the release run reads.
-  The build job and the job of these tests close the home folder of the
-  runner user first.
+  The build job closes the home folder of the runner user as its first
+  step, makes the folder of the packages below it, and removes it at its
+  end. The job of these tests closes the home folder before the tests.
 """
 
 from __future__ import annotations
@@ -948,13 +949,14 @@ exec {shutil.which("mkdir")} "$@"
         )
 
     def test_the_build_takes_the_folder_that_the_workflow_names_on_this_runner(self) -> None:
-        """The workflow gives the build a folder in the temporary folder of
-        the runner. In CI these tests run on the runners of the build job,
-        so this shows that the build takes a folder there."""
-        runner_temp = os.environ.get("RUNNER_TEMP")
-        if not runner_temp:
-            self.skipTest("RUNNER_TEMP is not set: this is not a runner of the workflow")
-        work = Path(tempfile.mkdtemp(prefix="meho-os-debs-test-", dir=runner_temp))
+        """The build job makes the folder of the packages new, below the
+        home folder of the runner user, after its first step closed the
+        home folder for other users. The job of these tests closes the home
+        folder too, so this test makes its folder the same way, and the
+        build takes a folder inside it."""
+        if os.environ.get("GITHUB_ACTIONS") != "true":
+            self.skipTest("GITHUB_ACTIONS is not set: this is not a runner of the workflow")
+        work = Path(tempfile.mkdtemp(prefix="meho-os-debs.", dir=Path.home()))
         self.addCleanup(shutil.rmtree, work)
 
         result = self.run_build("--from-step", "3", "--os-debs", str(work / "os-debs"))
@@ -1018,12 +1020,14 @@ class OsDebsArtifactTests(unittest.TestCase):
             if line.startswith("deploy/appliance/build.sh ")
         ]
 
-        match = re.search(r' --os-debs "([^"]+)" ', build)
+        # The folder of --os-debs and the path of the upload step come from
+        # the same value of the job's environment.
+        match = re.search(r' --os-debs "\$\{(\w+)\}(/[^"]+)" ', build)
 
         self.assertIsNotNone(match, build)
         assert match is not None
-        folder = match.group(1).replace("${RUNNER_TEMP}", "${{ runner.temp }}")
-        self.assertEqual(f"{folder}/*.deb", step_value(keep, "path"))
+        value, folder = match.groups()
+        self.assertEqual(f"${{{{ env.{value} }}}}{folder}/*.deb", step_value(keep, "path"))
 
     def test_the_artifact_is_kept_under_the_name_the_release_run_reads(self) -> None:
         keep = artifact_step("upload-artifact", "/os-debs/*.deb")
@@ -1038,29 +1042,94 @@ class OsDebsArtifactTests(unittest.TestCase):
 
 
 CLOSE_HOME = 'run: chmod go-w "${HOME}"'
+BUILD_SH = "deploy/appliance/build.sh "
+# The step that makes a new folder below the home folder and puts its path
+# into the environment of the job, under the name in the first group.
+MAKE_FOLDER = re.compile(r'echo "(\w+)=\$\(mktemp -d "\$\{HOME\}/[^"/]+"\)" >> "\$\{GITHUB_ENV\}"')
+
+
+def step_number(steps: list[list[str]], start: str) -> int:
+    """The number of the one step that has a line with this start."""
+    [number] = [
+        number for number, step in enumerate(steps) if any(line.startswith(start) for line in step)
+    ]
+    return number
 
 
 class RunnerHomeFolderTests(unittest.TestCase):
-    """On the runners of the build, everyone can write the home folder of
-    the runner user, and the folder of --os-debs is below it. build.sh
-    refuses such a path, so the job closes the home folder first."""
+    """build.sh takes the folder of --os-debs only when no other user can
+    change a folder of the path to it. So the build job closes the home
+    folder of the runner user for other users as its first step: every
+    file that the job puts below the home folder is made after that. The
+    job of these tests closes it before the tests."""
 
-    def assert_closed_before(self, workflow: Path, job: str, start: str) -> None:
-        steps = workflow_steps(workflow, job)
-        [close] = [number for number, step in enumerate(steps) if CLOSE_HOME in step]
-        [run] = [
-            number
-            for number, step in enumerate(steps)
-            if any(line.startswith(start) for line in step)
-        ]
-        self.assertLess(close, run)
+    def test_the_first_step_of_the_build_job_closes_the_home_folder(self) -> None:
+        steps = workflow_steps(WORKFLOW, "build")
 
-    def test_the_build_job_closes_the_home_folder_before_the_build(self) -> None:
-        self.assert_closed_before(WORKFLOW, "build", "deploy/appliance/build.sh ")
+        self.assertIn(CLOSE_HOME, steps[0])
+        self.assertEqual(1, sum(CLOSE_HOME in step for step in steps))
 
     def test_the_job_of_these_tests_closes_the_home_folder_before_them(self) -> None:
-        self.assert_closed_before(
-            TEST_WORKFLOW, "test", "run: python -m unittest discover -s deploy/appliance/tests "
+        steps = workflow_steps(TEST_WORKFLOW, "test")
+        [close] = [number for number, step in enumerate(steps) if CLOSE_HOME in step]
+
+        self.assertLess(
+            close, step_number(steps, "run: python -m unittest discover -s deploy/appliance/tests ")
+        )
+
+
+class PackageFolderOfTheBuildJobTests(unittest.TestCase):
+    """The build job makes the folder of the packages new, below the home
+    folder that its first step closed, and removes it at its end."""
+
+    def setUp(self) -> None:
+        self.steps = workflow_steps(WORKFLOW, "build")
+        made = [
+            (number, match.group(1))
+            for number, step in enumerate(self.steps)
+            for match in map(MAKE_FOLDER.fullmatch, step)
+            if match
+        ]
+        self.assertEqual(1, len(made), self.steps)
+        [(self.made_in, self.value)] = made
+
+    def test_the_folder_is_made_new_below_the_closed_home_folder_before_the_build(self) -> None:
+        build = step_number(self.steps, BUILD_SH)
+
+        self.assertIn(CLOSE_HOME, self.steps[0])
+        self.assertLess(0, self.made_in)
+        self.assertLess(self.made_in, build)
+        [call] = [line for line in self.steps[build] if line.startswith(BUILD_SH)]
+        self.assertIn(f' --os-debs "${{{self.value}}}/', call)
+
+    def test_no_step_of_the_build_job_names_a_package_folder_in_the_temporary_folder(
+        self,
+    ) -> None:
+        lines = [line for step in self.steps for line in step if "os-debs" in line]
+
+        self.assertTrue(lines)
+        # A path that starts at the temporary folder and goes to os-debs.
+        below_temp = re.compile(r'(\$\{RUNNER_TEMP\}|\$\{\{ runner\.temp \}\})[^\s"]*os-debs')
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertIsNone(below_temp.search(line))
+
+    def test_the_last_step_removes_the_folder_also_after_a_failed_step(self) -> None:
+        last = self.steps[-1]
+
+        self.assertIn("if: always()", last)
+        # It removes the folder that the job made, and only that folder.
+        self.assertEqual(
+            [f'[[ -z "${{{self.value}:-}}" ]] || rm -rf -- "${{{self.value}}}"'],
+            [line for line in last if re.search(r"\brm\b", line)],
+        )
+        self.assertEqual(
+            len(self.steps) - 1,
+            max(
+                number
+                for number, step in enumerate(self.steps)
+                if any(self.value in line for line in step)
+            ),
         )
 
 

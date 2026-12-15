@@ -80,6 +80,10 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
     steps:
+      - name: Close the home folder of the runner user for other users
+        # First, so every file the job puts below the home folder is made after it is closed.
+        run: chmod go-w "${HOME}"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -158,9 +162,14 @@ jobs:
           ssh-keygen -q -t ed25519 -N '' -C "meho-appliance-build-${GITHUB_RUN_ID}" -f "${RUNNER_TEMP}/build-key"
           echo "MEHO_BUILD_SSH_KEY=${RUNNER_TEMP}/build-key" >> "${GITHUB_ENV}"
 
-      - name: Close the home folder of the runner user for other users
-        # build.sh takes the folder of --os-debs only when no other user can write a folder above it.
-        run: chmod go-w "${HOME}"
+      - name: Make the folder for the OS update packages
+        # build.sh takes the folder of --os-debs only when no other user can
+        # change a folder of the path to it. So the folder is new, for the
+        # runner user alone, and below the home folder that the first step
+        # closed. The last step of the job removes it.
+        run: |
+          set -euo pipefail
+          echo "MEHO_OS_DEBS_WORK=$(mktemp -d "${HOME}/meho-os-debs.XXXXXX")" >> "${GITHUB_ENV}"
 
       - name: Build the OVA
         env:
@@ -195,7 +204,7 @@ jobs:
           # A lab vCenter with its own certificate: set the variable to 1.
           [[ -z "${MEHO_LAB_GOVC_INSECURE}" ]] || export GOVC_INSECURE="${MEHO_LAB_GOVC_INSECURE}"
           mkdir -p "${RUNNER_TEMP}/ova"
-          deploy/appliance/build.sh --os-debs "${RUNNER_TEMP}/os-debs" "${TAG#v}" "${RUNNER_TEMP}/ova"
+          deploy/appliance/build.sh --os-debs "${MEHO_OS_DEBS_WORK}/os-debs" "${TAG#v}" "${RUNNER_TEMP}/ova"
 
       - name: Write the OVA checksum for the sign job
         # Not signed: the sign job checks it after the download, then
@@ -246,9 +255,17 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: meho-appliance-os-debs
-          path: ${{ runner.temp }}/os-debs/*.deb
+          path: ${{ env.MEHO_OS_DEBS_WORK }}/os-debs/*.deb
           if-no-files-found: warn
           retention-days: 3
+
+      - name: Remove the folder of the OS update packages
+        # Only the folder that this job made, so no package of this build
+        # stays below the home folder after the job.
+        if: always()
+        run: |
+          set -euo pipefail
+          [[ -z "${MEHO_OS_DEBS_WORK:-}" ]] || rm -rf -- "${MEHO_OS_DEBS_WORK}"
 
   sign:
     name: Make the OS-package file and sign the checksums
