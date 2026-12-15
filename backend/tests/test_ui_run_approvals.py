@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy import select
 
 from meho_backplane.auth.operator import TenantRole
+from meho_backplane.auth.sign_in_use import SignInUse, earlier_sign_in_uses
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditLog, RunApproval
 from tests.test_ui_connectors_registry_review import (  # noqa: F401 -- the autouse fixture applies by import
@@ -200,3 +201,146 @@ def test_pages_have_no_inline_script(
     assert "<script" not in content
     assert not re.search(r"\son[a-z]+=", content)
     assert 'hx-post="/ui/run-approvals/' in content
+    assert "No target" in content
+    assert ">any<" not in content
+
+
+def test_console_approve_is_seen_by_earlier_sign_in_uses_and_refused_is_ignored(
+    monkeypatch: pytest.MonkeyPatch, two_tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    """A committed console approve consumes the sign-in; a refused attempt does not."""
+    own, _other = two_tenants
+    with _signed_in(monkeypatch, TenantRole.TENANT_ADMIN, sub=_OP_ADMIN) as (client, csrf):
+        ok = client.post(f"/ui/run-approvals/{own}/approve", headers=_edit_headers(csrf))
+    assert ok.status_code == 200, ok.text
+    assert 'data-run-approval-done="approved"' in ok.text
+
+    async def _check_committed() -> tuple[list[SignInUse], str, int]:
+        async with get_sessionmaker()() as session:
+            rows = (await session.scalars(select(AuditLog))).all()
+            approve_rows = [
+                r
+                for r in rows
+                if r.path == f"/ui/run-approvals/{own}/approve"
+                and isinstance(r.payload, dict)
+                and r.payload.get("op_id") == "run_approval.approve"
+            ]
+            assert len(approve_rows) == 1
+            auth = approve_rows[0].payload["approval_auth"]
+            uses = await earlier_sign_in_uses(
+                session,
+                sub=_OP_ADMIN,
+                sign_in_key=auth["sign_in_key"],
+                auth_time=auth["auth_time"],
+            )
+            return uses, auth["sign_in_key"], auth["auth_time"]
+
+    uses, _committed_key, _auth_time = asyncio.run(_check_committed())
+    assert uses == [SignInUse("approval")]
+
+
+def test_refused_console_approve_does_not_consume_sign_in(
+    monkeypatch: pytest.MonkeyPatch, two_tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    """A refused console approve (HTTP 200) must never poison the sign-in use ledger."""
+    own, _other = two_tenants
+
+    # Mark the run approval revoked first so the console approve is refused with HTTP 200.
+    async def _revoke_first() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            row = await session.get(RunApproval, own)
+            assert row is not None
+            row.revoked_at = datetime.now(UTC)
+            row.revoked_by_sub = _OP_ADMIN
+
+    asyncio.run(_revoke_first())
+
+    with _signed_in(monkeypatch, TenantRole.TENANT_ADMIN, sub=_OP_ADMIN) as (client, csrf):
+        refused = client.post(f"/ui/run-approvals/{own}/approve", headers=_edit_headers(csrf))
+    assert refused.status_code == 200, refused.text
+    assert "data-run-approval-error" in refused.text
+
+    async def _check_refused_rows() -> None:
+        async with get_sessionmaker()() as session:
+            rows = (await session.scalars(select(AuditLog))).all()
+            refused_rows = [
+                r
+                for r in rows
+                if r.path == f"/ui/run-approvals/{own}/approve"
+                and isinstance(r.payload, dict)
+                and r.payload.get("outcome") == "refused"
+            ]
+            assert len(refused_rows) == 1
+            assert "approval_auth" not in refused_rows[0].payload
+            # Even if an older refused row carried a sign_in_key, earlier_sign_in_uses ignores it.
+            refused_rows[0].payload = {
+                **refused_rows[0].payload,
+                "approval_auth": {"sign_in_key": "refused-key-123"},
+            }
+            await session.flush()
+            uses = await earlier_sign_in_uses(
+                session,
+                sub=_OP_ADMIN,
+                sign_in_key="refused-key-123",
+                auth_time=int(datetime.now(UTC).timestamp()),
+            )
+            assert uses == []
+
+    asyncio.run(_check_refused_rows())
+
+
+def test_list_paginates_past_200_run_approvals_with_status_filter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """201 matching approvals expose Next/Previous links without dropping row 201."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_connector(tenant_id=_TENANT_A, safety_level="caution", enabled=True)
+    now = datetime.now(UTC)
+
+    async def _seed_many() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            for idx in range(201):
+                session.add(
+                    RunApproval(
+                        tenant_id=_TENANT_A,
+                        principal_sub=_SERVICE,
+                        work_ref=f"run-page-{idx:03d}",
+                        entries=[{"connector_id": _CONNECTOR_ID, "op_id": _OP_ID}],
+                        reason="batch run",
+                        requested_at=now - timedelta(seconds=idx),
+                        expires_at=now + timedelta(hours=1),
+                    )
+                )
+            session.add(
+                RunApproval(
+                    tenant_id=_TENANT_A,
+                    principal_sub=_SERVICE,
+                    work_ref="run-revoked-other",
+                    entries=[{"connector_id": _CONNECTOR_ID, "op_id": _OP_ID}],
+                    reason="revoked",
+                    requested_at=now + timedelta(seconds=5),
+                    expires_at=now + timedelta(hours=1),
+                    revoked_at=now,
+                    revoked_by_sub=_OP_ADMIN,
+                )
+            )
+
+    asyncio.run(_seed_many())
+
+    with _signed_in(monkeypatch, TenantRole.OPERATOR, sub=_OP_OPERATOR) as (client, _csrf):
+        page1 = client.get("/ui/run-approvals?status=pending")
+        page2 = client.get("/ui/run-approvals?status=pending&offset=200")
+
+    assert page1.status_code == 200, page1.text
+    assert page1.text.count("data-run-approval-row=") == 200
+    assert "run-revoked-other" not in page1.text
+    assert "data-run-approvals-next" in page1.text
+    assert "status=pending&amp;offset=200" in page1.text
+    assert "data-run-approvals-prev" not in page1.text
+
+    assert page2.status_code == 200, page2.text
+    assert page2.text.count("data-run-approval-row=") == 1
+    assert "run-page-200" in page2.text
+    assert "data-run-approvals-prev" in page2.text
+    assert "status=pending&amp;offset=0" in page2.text
+    assert "data-run-approvals-next" not in page2.text

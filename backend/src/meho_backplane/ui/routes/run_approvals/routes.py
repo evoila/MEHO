@@ -55,6 +55,9 @@ __all__ = ["build_run_approvals_router"]
 
 _require_operator_dep = Depends(require_ui_operator)
 
+#: Page size for ``GET /ui/run-approvals``; probes ``limit + 1`` for pagination.
+_PAGE_SIZE: Final[int] = 200
+
 #: The op ids of the REST routes, so the audit rows read the same.
 _OP_IDS: Final[dict[str, str]] = {
     "list": "run_approval.list",
@@ -111,14 +114,31 @@ def _refused(error: str) -> str:
 async def _list_page(
     request: Request,
     status: RunApprovalStatus | None = Query(default=None),
+    offset: int = Query(default=0, ge=0),
     session_ctx: UISessionContext = _require_operator_dep,
 ) -> HTMLResponse:
     """The run approvals of the tenant, newest first; ``status`` filters."""
     operator = await _reader(session_ctx)
     _bind("list", "read")
-    rows = await RunApprovalService().list_(operator.tenant_id, status=status, limit=200)
+    fetched = await RunApprovalService().list_(
+        operator.tenant_id, status=status, limit=_PAGE_SIZE + 1, offset=offset
+    )
+    has_more = len(fetched) > _PAGE_SIZE
+    rows = fetched[:_PAGE_SIZE]
+    prev_offset = max(0, offset - _PAGE_SIZE) if offset > 0 else None
+    next_offset = offset + _PAGE_SIZE if has_more else None
     return _render(
-        request, session_ctx, "run_approvals/index.html", {"rows": rows, "status": status}
+        request,
+        session_ctx,
+        "run_approvals/index.html",
+        {
+            "rows": rows,
+            "status": status,
+            "offset": offset,
+            "has_more": has_more,
+            "prev_offset": prev_offset,
+            "next_offset": next_offset,
+        },
     )
 
 
@@ -145,17 +165,22 @@ async def _approve(
     _bind("approve", "write", run_approval_id)
     context: dict[str, Any] = {}
     auth = await console_run_auth(operator)
+    approved_read: RunApprovalRead | None = None
     if auth is None:
         context["sign_in_url"] = fresh_sign_in_url(f"/ui/run-approvals/{run_approval_id}")
         context["error"] = _refused("Approving a run needs a fresh sign-in. Sign in again.")
     else:
-        structlog.contextvars.bind_contextvars(audit_approval_auth=auth.audit_payload(operator.sub))
 
         async def _commit(session: AsyncSession) -> None:
+            # Bind approval_auth only when the approve actually commits so a refused
+            # console attempt never poisons the one-use sign-in check.
+            structlog.contextvars.bind_contextvars(
+                audit_approval_auth=auth.audit_payload(operator.sub)
+            )
             await commit_with_request_audit_row(session, request.scope, uuid.uuid4())
 
         try:
-            await RunApprovalService().approve(
+            approved_read = await RunApprovalService().approve(
                 operator,
                 run_approval_id,
                 sign_in_key=auth.sign_in_key(operator.sub),
@@ -168,7 +193,7 @@ async def _approve(
             context["error"] = _refused(exc.message)
         except PrincipalBlockUnavailableError:
             context["error"] = _refused("MEHO cannot read the list of blocked people. Try again.")
-    context["ra"] = await _get(operator, run_approval_id)
+    context["ra"] = approved_read if approved_read is not None else await _get(operator, run_approval_id)
     return _render(request, session_ctx, "run_approvals/_card.html", context)
 
 
@@ -182,10 +207,11 @@ async def _revoke(
     operator = await _reader(session_ctx)
     ensure_ui_human(operator)
     _bind("revoke", "write", run_approval_id)
-    structlog.contextvars.bind_contextvars(audit_reason=reason or None)
+    clean_reason = reason.strip() or None
+    structlog.contextvars.bind_contextvars(audit_reason=clean_reason)
     context: dict[str, Any] = {}
     try:
-        await RunApprovalService().revoke(operator, run_approval_id, reason.strip() or None)
+        await RunApprovalService().revoke(operator, run_approval_id, clean_reason)
         context["done"] = "revoked"
     except RunApprovalNotFoundError as exc:
         raise HTTPException(status_code=404, detail="run_approval_not_found") from exc

@@ -6,8 +6,12 @@
   the tenant, newest first.
 
   Context contract:
-    * ``rows``   -- list[RunApprovalRead]: the run approvals.
-    * ``status`` -- str | None: the status filter in force.
+    * ``rows``        -- list[RunApprovalRead]: the run approvals on this page.
+    * ``status``      -- str | None: the status filter in force.
+    * ``offset``      -- int: zero-based start index of this page.
+    * ``has_more``    -- bool: True when more rows follow this page.
+    * ``prev_offset`` -- int | None: offset for the previous page, or None.
+    * ``next_offset`` -- int | None: offset for the next page, or None.
 -#}
 {% extends "base.html" %}
 
@@ -51,6 +55,21 @@
         </tbody>
       </table>
     </div>
+    {% if prev_offset is not none or next_offset is not none %}
+      <nav class="flex items-center justify-between text-sm" aria-label="Pagination" data-run-approvals-pagination>
+        <span class="text-muted">Showing {{ offset + 1 }}–{{ offset + (rows | length) }}{% if has_more %} (more available){% endif %}</span>
+        <div class="flex gap-2">
+          {% if prev_offset is not none %}
+            <a class="btn btn-xs" data-run-approvals-prev
+               href="/ui/run-approvals?{{ ('status=' ~ status ~ '&') if status else '' }}offset={{ prev_offset }}">Previous</a>
+          {% endif %}
+          {% if next_offset is not none %}
+            <a class="btn btn-xs" data-run-approvals-next
+               href="/ui/run-approvals?{{ ('status=' ~ status ~ '&') if status else '' }}offset={{ next_offset }}">Next</a>
+          {% endif %}
+        </div>
+      </nav>
+    {% endif %}
   {% else %}
     <p class="text-sm text-muted" data-run-approvals-empty>No run approvals.</p>
   {% endif %}

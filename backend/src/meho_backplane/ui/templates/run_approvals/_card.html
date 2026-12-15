@@ -44,7 +44,7 @@
           <tr>
             <td class="font-mono text-xs">{{ entry.connector_id }}</td>
             <td class="font-mono text-xs">{{ entry.op_id }}</td>
-            <td class="font-mono text-xs">{{ entry.target_id or entry.target_product or "any" }}</td>
+            <td class="font-mono text-xs">{% if entry.target_id %}{{ entry.target_id }}{% elif entry.target_product %}All {{ entry.target_product }} targets{% else %}No target{% endif %}</td>
           </tr>
         {% endfor %}
       </tbody>

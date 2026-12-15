@@ -20,6 +20,7 @@
     * ``grid_levels`` -- the levels of the grid's cells (caution, dangerous).
     * ``stricter_levels`` -- dict: risk level to the lowest role that approves.
     * ``agent_rules`` -- list[AgentRule]: the rules of the tenant's file.
+    * ``agent_rules_error`` -- str: explicit error when stored ``agents`` cannot be read.
     * ``history`` -- list[dict]: the imported files, newest first.
     * ``csrf_token`` -- str: the token each form sends.
 -#}
@@ -148,7 +149,11 @@
 
   <section class="space-y-2" data-policy-agent-rules>
     <h2 class="text-lg font-semibold">Rules for agents</h2>
-    {% if agent_rules %}
+    {% if agent_rules_error %}
+      <div role="alert" class="alert alert-error text-sm" data-policy-agent-rules-error>
+        <p>{{ agent_rules_error }}</p>
+      </div>
+    {% elif agent_rules %}
       <table class="table table-sm">
         <thead><tr><th>Name</th><th>Who calls</th><th>Roles</th><th>Runs up to</th><th>Connectors</th></tr></thead>
         <tbody>

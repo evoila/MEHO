@@ -275,3 +275,16 @@ def test_a_form_without_the_csrf_token_is_refused(monkeypatch: pytest.MonkeyPatc
     assert answer.status_code == 403, answer.text
     assert "csrf_token_invalid" in answer.text
     assert _approval_requests() == []
+
+
+def test_corrupt_stored_agent_rules_render_an_error_not_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Malformed stored ``agents`` must fail closed with an explicit error, never 'no rules'."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _store_tenant_policy(_TENANT_A, {"policy": "v1", "agents": "invalid"})
+    with _signed_in(monkeypatch, TenantRole.TENANT_ADMIN) as (client, _csrf):
+        page = client.get("/ui/policy")
+    assert page.status_code == 200, page.text
+    assert "data-policy-agent-rules-error" in page.text
+    assert "data-policy-agent-rules-empty" not in page.text

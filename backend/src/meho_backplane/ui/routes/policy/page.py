@@ -50,7 +50,7 @@ from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.operations.approval_queue import load_approve_policy
 from meho_backplane.policy import fixed_rules
-from meho_backplane.policy.agent_rules import rules_from_document
+from meho_backplane.policy.agent_rules import read_rules_from_document
 from meho_backplane.policy.model import AGENT_COLUMNS, CELL_LEVELS, cells_of
 from meho_backplane.policy.service import KEEP_REVISIONS, builtin_install_document, list_history
 from meho_backplane.policy.store import _documents
@@ -110,6 +110,9 @@ async def _stored_policy(operator: Operator) -> dict[str, Any]:
     install_document = install.document if install is not None else builtin_install_document()
     tenant_document = tenant.document if tenant is not None else None
     cells, limits, stricter = cells_of(install_document, tenant_document)
+    agent_rules, agent_rules_mistakes = read_rules_from_document(tenant_document)
+    if stricter.not_readable:
+        cells, _, _ = cells_of(builtin_install_document(), None)
     return {
         "grid": [
             (column, [cells.cell(column, level) for level in CELL_LEVELS], getattr(limits, column))
@@ -117,7 +120,13 @@ async def _stored_policy(operator: Operator) -> dict[str, Any]:
         ],
         "grid_levels": CELL_LEVELS,
         "stricter_levels": dict(stricter.levels),
-        "agent_rules": rules_from_document(tenant_document),
+        "agent_rules": agent_rules,
+        "agent_rules_error": (
+            "The stored rules for agents cannot be read, so no agent rule applies. "
+            "Import a readable tenant policy file again."
+            if agent_rules_mistakes
+            else ""
+        ),
         "history": history,
     }
 
