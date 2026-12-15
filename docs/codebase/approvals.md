@@ -3164,7 +3164,9 @@ for the person who asked, not a run. The code is in
   class `security_event`). Its payload says `shown_in: "web_console"`,
   with or without `AUDIT_CLIENT_IDENTITY`, and names `op_id`,
   `connector_id`, the target, `approval_request_id` (`null` for a direct
-  run). It never holds a value or a field name.
+  run), and the person who tried (`principal_name`, the same key as on
+  the `approval.request` and `approval.reveal` rows). It never holds a
+  value or a field name.
   `outcome` is `released`, `refused` or `failed`. `released` means that MEHO built the answer with the secret values put back and let it go to the browser; the row is written before the answer leaves, so it does not say that the browser got it.
   `reason` says why no value was released; the list of reasons is in [`ui.md`](ui.md). On the
   value page each try writes exactly one row, after the outcome is known

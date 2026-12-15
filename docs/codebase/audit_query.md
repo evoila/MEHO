@@ -27,7 +27,7 @@ class it knows. Nothing is guessed from `method` / `path`.
 | `policy_decision` | Dispatch rows a gate refused (`denied`, rate limit, unqualified target version), a call of an ingested licence read that MEHO keeps off (`denied`, `payload["error"]["error_code"] = license_read_off`, #5791), the `approval.request` park row, the `approval.reuse` row (a call that gets an existing request writes it instead of a second `approval.request` row: the call that gets the waiting request of the same call with `APPROVAL_SAME_CALL_REUSE` on, and a retry with the same key with `APPROVAL_RETRY_OWN_AUDIT_ROW` on; both are off by default; its payload names `approval_request_id` and `params_hash`, and for a retry also `request_state`), the `denied` row of a step inside a multi-step operation, and the `approval.status` row: the row of a refused read of your own approval request over MCP. That row has `method = APPROVAL`, a payload `outcome` of `approval_request_not_found`, `connector_not_allowed`, `request_wrong_operation` or `approval_result_unreadable`, and status code 404, 409 or 422. The `approval_request_not_found` row is in the caller's tenant, holds only the id the caller sent (`asked_request_id`), and is linked to no request. The other rows carry `approval_request_id`, `op_id` and `connector_id`, and their parent is the request's `approval.request` row. |
 | `config_change` | Two settings rows (`method = SERVICE`). The `meho_connector_edit_op` row: an operator turned one operation on or off, or changed or removed its risk level, approval rule, description or guidance (#5791). The `meho_connector_tenant_setting` row: a tenant turned one built-in operation or a whole group on or off for itself, or set it back to the install default (#5864). `payload["op_id"]` names the edited operation (a group switch names `payload["group_key"]`), so a search by op id finds the edit. No operation ran, so a filter on `operation_execution` does not return these rows. The other connector review rows (enable, disable, group edits) stay `operation_execution`. Edit rows written before migration `0137` keep `operation_execution`; no row is changed. |
 | `approval_decision` | `approval.decision` rows (approve, reject, expire; an approve row's payload names the `approval_rule` that allowed it), the `approval.withdraw` row (the sender took its request back, #5717), and the standing-grant auto-approval row. |
-| `security_event` | Refresh-token replay, broken satellite effect chain, un-reported gateway mint alarm, and the `mcp.session_open` row of a new MCP session (with `AUDIT_CLIENT_IDENTITY` on). A filter on `security_event` therefore also returns session starts. |
+| `security_event` | Refresh-token replay, broken satellite effect chain, un-reported gateway mint alarm, the `mcp.session_open` row of a new MCP session (with `AUDIT_CLIENT_IDENTITY` on), and the `secret_value.web_console` row of each try to show a secret value in the web console (see "The row of a secret value in the web console" below). A filter on `security_event` therefore also returns session starts and these tries. |
 | `legacy_request` | Every row written before `0106` (server default; old rows are not reclassified), the REST and MCP request wrapper rows, and the `approval.result` read row. |
 
 An import also writes a `config_change` row: the
@@ -79,6 +79,71 @@ agent run that a person started, `agent_grant_denied` means the agent's
 own grant refused the call, and `role_insufficient` means the role did.
 The text names operations, grant patterns, roles and logins only, never a
 secret or the call's arguments.
+
+### The row of a secret value in the web console
+
+Each try to show a secret value in the web console writes one
+`secret_value.web_console` row (`ui/routes/secret_values/audit.py`). The
+row says what MEHO did. It never holds a value or a field name.
+
+**When it is written**
+
+- On the value page (`/ui/secret-values/<id>`): when the person presses
+  "Show value". Opening the page writes no such row.
+- On the Vault page and the Operations page: for a read or a call that
+  asks for a secret value (`reveal_secret`). A try refused for the
+  sign-in writes one row. A run writes one row when it ends: `released`
+  when MEHO put the secret values into the answer, else the reason why
+  not, for example `run_awaiting_approval` for a call that waits for
+  approval.
+- One try writes one row. There is one case with two rows: the sign-in
+  gets too old after the `released` row is stored. Then a second row
+  with the same `try_id` says `sign_in_too_old_after_write`.
+
+**Columns**
+
+| Column | Value |
+|---|---|
+| `event_class` | `security_event` |
+| `method` | `UI` |
+| `path` | `secret_value.web_console` |
+| `operator_sub` | The user id of the person who tried. |
+| `target_id` | The target of the try, when it has one. |
+| `status_code` | `200` for `released`, else the code of the reason (`REASONS`), for example `401` for a sign-in that is too old. |
+
+**Payload fields**
+
+| Field | Value |
+|---|---|
+| `shown_in` | Always `web_console`. |
+| `outcome` | `released`, `refused` or `failed`. |
+| `reason` | Why no value was released; `null` on a `released` row. |
+| `principal_name` | The name of the person who tried, as on the approval rows of the same request (`principal_display_name`). An agent gets its registered name, else its client id. A service login gets its client id. The key is left out when the login has no name. When the name cannot be read, MEHO stores no row and shows no value. |
+| `op_id`, `connector_id` | The operation and the connector of the try. |
+| `target`, `target_id` | The name and the id of the target, or `null`. |
+| `approval_request_id` | The approval request of the value, or `null` for a direct run on the Vault or Operations page. |
+| `try_id` | One id for each try. The two rows of one try share it. |
+| `client` | The login client block, with `AUDIT_CLIENT_IDENTITY` on (see "The `client` block" below). |
+
+**Outcomes**
+
+- `released`: MEHO built the answer with the secret values put back and
+  let it go to the browser. The row is stored before the answer leaves,
+  so it does not say that the browser got it.
+- `refused`: MEHO showed no value, for example because the sign-in is
+  too old or another person asked for the value.
+- `failed`: the try ended with no value to show, for example a run that
+  ended with an error.
+
+The list of every `reason` with its outcome is in [`ui.md`](ui.md).
+
+**How to find it**
+
+The `principal` filter matches a part of the user id or of the name, so a
+search by the person's name returns these rows next to the approval rows
+of the same request. Add `event_class = security_event` to leave out the
+other rows of the person. Test:
+`backend/tests/test_ui_secret_values_person_name.py`.
 
 ### Text the table cannot store, and the short row (#6452)
 
