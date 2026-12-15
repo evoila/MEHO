@@ -22,7 +22,9 @@ lets a person approve the whole list of one run once:
    ``run_approval_id`` too. Every call still goes through the policy gate
    and the audit log.
 4. It ends when the add-on ends the run (:meth:`RunApprovalService.end`),
-   when a person revokes it, or at ``expires_at``.
+   when a person revokes it, or at ``expires_at``. A block of the person
+   who approved it revokes it too (:func:`end_for_blocked_approver`), and
+   a run approval whose approver is blocked covers no call.
 
 Rules that never change:
 
@@ -89,11 +91,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.operator import Operator, PrincipalKind
+from meho_backplane.auth.principal_block import PRINCIPAL_BLOCKED_MESSAGE, is_principal_blocked
 from meho_backplane.auth.sign_in_use import SIGN_IN_LOCK_SCOPE
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, RunApproval, Tenant
 from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
 from meho_backplane.op_classes import is_root_shell, needs_per_call_approval
+from meho_backplane.operations._audit import resolve_audit_session_id
 from meho_backplane.operations.attribute_rules import leaves_out_a_fact
 from meho_backplane.operations.grant_approval import is_rights_change_op
 from meho_backplane.operations.people_behind import (
@@ -117,11 +121,13 @@ from meho_backplane.operations.service_grants import (
     delete_grant_reason,
 )
 from meho_backplane.policy.approve_rule import Relation, may_approve
+from meho_backplane.session_store.audit import add_audit_row
 
 __all__ = [
     "DEFAULT_RUN_APPROVAL_HOURS",
     "MAX_RUN_APPROVAL_DAYS",
     "ROOT_SHELL_REFUSAL",
+    "RunApprovalApproverBlockedError",
     "RunApprovalConflictError",
     "RunApprovalError",
     "RunApprovalGroupError",
@@ -130,6 +136,7 @@ __all__ = [
     "RunApprovalService",
     "RunApprovalValidationError",
     "as_utc",
+    "end_for_blocked_approver",
     "target_kinds_enabled",
 ]
 
@@ -151,6 +158,15 @@ RIGHTS_CHANGE_TURN_DOWN = (
     "approves or turns down this list. It covers no call, and it ends when the "
     "add-on ends its run or when it expires."
 )
+
+#: Why a block revoked a run approval. It names no admin and no block reason.
+BLOCKED_APPROVER_REASON = "The person who approved it was blocked."
+
+#: The lock that an approve and a block of the same person take in turn
+#: (:func:`_approve_if_still_pending`, :func:`end_for_blocked_approver`).
+#: Its key is the person's login id, in every tenant.
+# Lock order of every path: sign-in lock, block rows, this lock, run approval rows.
+APPROVER_LOCK_SCOPE = "run-approval-approver"
 
 #: How long a run approval lasts when the request names no ``expires_at``.
 DEFAULT_RUN_APPROVAL_HOURS = 24
@@ -184,6 +200,10 @@ class RunApprovalRoleFloorError(RunApprovalError):
 
 class RunApprovalGroupError(RunApprovalError):
     """The approve rule does not let the person approve an entry of the list (HTTP 403)."""
+
+
+class RunApprovalApproverBlockedError(RunApprovalError):
+    """The person who approves is blocked in the tenant of the run approval (HTTP 403)."""
 
 
 def as_utc(value: datetime) -> datetime:
@@ -540,7 +560,24 @@ async def _approve_if_still_pending(
     The row is locked first, and the time of the write is read after the
     lock. So an approve that waited for the row, while another write held
     it and rolled back, compares the deadline with the time after the wait.
+
+    Before the row, the approve takes the lock of the person
+    (:data:`APPROVER_LOCK_SCOPE`), which a block of that person takes too
+    (:func:`end_for_blocked_approver`). Then it reads the block list from
+    the database, with no copy. So an approve and a block of the same
+    person take turns: a block that comes first is seen here, and the
+    person gets :exc:`RunApprovalApproverBlockedError` with nothing stored;
+    an approve that comes first is committed when the block looks for the
+    run approvals to revoke. A block list that cannot be read raises
+    :class:`~meho_backplane.auth.principal_block.PrincipalBlockUnavailableError`.
+    The turn-taking uses a PostgreSQL lock. An install runs on PostgreSQL;
+    SQLite is the database of development and tests, and takes no such lock.
     """
+    from meho_backplane.operations.approval_queue import take_approval_lock
+
+    await take_approval_lock(session, APPROVER_LOCK_SCOPE, approver_sub)
+    if await is_principal_blocked(approver_sub, row.tenant_id, max_age=0.0):
+        raise RunApprovalApproverBlockedError(f"principal_blocked: {PRINCIPAL_BLOCKED_MESSAGE}")
     await session.execute(select(RunApproval.id).where(RunApproval.id == row.id).with_for_update())
     written_at = datetime.now(UTC)
     stored = await session.execute(
@@ -641,6 +678,95 @@ async def _insert_one_open(session: AsyncSession, row: RunApproval, now: datetim
         if not winners:
             raise
         raise _still_open(winners[0], now) from exc
+
+
+async def end_for_blocked_approver(
+    session: AsyncSession,
+    operator: Operator,
+    sub: str,
+    tenant_id: uuid.UUID | None,
+    route: tuple[str, str],
+) -> int:
+    """Revoke every live run approval that *sub* approved, and return how many.
+
+    The block (:func:`~meho_backplane.auth.principal_block.block_principal`)
+    calls it in the transaction that writes the block, so the block and
+    these revokes commit together. *tenant_id* is the tenant of the block,
+    ``None`` for a block in every tenant. A run approval that is pending,
+    revoked, ended or expired is left alone. *operator* (the admin) is the
+    one who revoked, and each revoke gets one ``run_approval.revoke`` audit
+    row in the tenant of the run approval, with the method and path of
+    *route*, and the session id of the request
+    (:func:`~meho_backplane.operations._audit.resolve_audit_session_id`). A
+    run approval that a revoke or an end changes at the same moment is
+    counted only by the step that changed it.
+
+    It first takes the lock of the person (:data:`APPROVER_LOCK_SCOPE`),
+    which an approve of that person takes too
+    (:func:`_approve_if_still_pending`). So an approve that has not committed
+    is waited for, and its run approval is revoked here.
+    """
+    from meho_backplane.operations.approval_queue import take_approval_lock
+
+    await take_approval_lock(session, APPROVER_LOCK_SCOPE, sub)
+    now = datetime.now(UTC)
+    query = select(RunApproval).where(
+        RunApproval.approved_by_sub == sub,
+        RunApproval.approved_at.is_not(None),
+        RunApproval.revoked_at.is_(None),
+        RunApproval.ended_at.is_(None),
+    )
+    if tenant_id is not None:
+        query = query.where(RunApproval.tenant_id == tenant_id)
+    rows = [row for row in (await session.scalars(query)).all() if _status(row, now) == "approved"]
+    if not rows:
+        return 0
+    revoked = set(
+        (
+            await session.scalars(
+                update(RunApproval)
+                .where(
+                    RunApproval.id.in_([row.id for row in rows]),
+                    RunApproval.revoked_at.is_(None),
+                    RunApproval.ended_at.is_(None),
+                )
+                .values(
+                    revoked_at=now,
+                    revoked_by_sub=operator.sub,
+                    revoked_reason=BLOCKED_APPROVER_REASON,
+                )
+                .returning(RunApproval.id)
+                .execution_options(synchronize_session=False)
+            )
+        ).all()
+    )
+    for row in rows:
+        if row.id not in revoked:
+            continue
+        add_audit_row(
+            session,
+            # The row goes into the run approval's tenant; the admin who blocked acted.
+            operator.model_copy(update={"tenant_id": row.tenant_id}),
+            op_id="run_approval.revoke",
+            method=route[0],
+            path=route[1],
+            agent_session_id=resolve_audit_session_id(),
+            payload={
+                "run_approval_id": str(row.id),
+                "principal_sub": row.principal_sub,
+                "work_ref": row.work_ref,
+                "approved_by_sub": sub,
+                "reason": BLOCKED_APPROVER_REASON,
+            },
+        )
+        _log.info(
+            "run_approval_revoked",
+            tenant_id=str(row.tenant_id),
+            run_approval_id=str(row.id),
+            revoked_by_sub=operator.sub,
+            approver_blocked=True,
+        )
+    return len(revoked)
 
 
 class RunApprovalService:
@@ -801,9 +927,25 @@ class RunApprovalService:
                 raise RunApprovalConflictError(f"run approval {row.id} is already {status}")
             if status == "pending":
                 await _check_may_decide(session, operator, row, decision="turn down")
-            row.revoked_at = now
-            row.revoked_by_sub = operator.sub
-            row.revoked_reason = reason
+            # Written only while the row is still open: a block or an end at
+            # the same moment keeps its own values, and this revoke gets 409.
+            stored = await session.execute(
+                update(RunApproval)
+                .where(
+                    RunApproval.id == row.id,
+                    RunApproval.revoked_at.is_(None),
+                    RunApproval.ended_at.is_(None),
+                )
+                .values(revoked_at=now, revoked_by_sub=operator.sub, revoked_reason=reason)
+                .returning(RunApproval.id)
+                .execution_options(synchronize_session=False)
+            )
+            revoked = stored.scalar_one_or_none() is not None
+            await session.refresh(row)
+            if not revoked:
+                raise RunApprovalConflictError(
+                    f"run approval {row.id} is already {_status(row, now)}"
+                )
             await session.commit()
             read = _read(row, now)
         _log.info(

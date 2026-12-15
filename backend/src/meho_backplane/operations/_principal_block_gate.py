@@ -58,6 +58,7 @@ __all__ = [
     "refusal_for_blocked_step",
     "refuse_if_principal_blocked",
     "refuse_step_if_blocked",
+    "unavailable_refusal",
 ]
 
 BLOCKED_ERROR_CODE = "principal_blocked"
@@ -128,6 +129,11 @@ def _blocked(op_id: str, *, earlier_sent: bool = False) -> OperationResult:
 def blocked_refusal(op_id: str, *, earlier_sent: bool = False) -> OperationResult:
     """The refusal of a call whose login is blocked (*earlier_sent* as for the check)."""
     return _blocked(op_id, earlier_sent=earlier_sent)
+
+
+def unavailable_refusal(op_id: str) -> OperationResult:
+    """The refusal of a call that did not start because the block list cannot be read."""
+    return _unavailable(op_id)
 
 
 async def refuse_if_principal_blocked(

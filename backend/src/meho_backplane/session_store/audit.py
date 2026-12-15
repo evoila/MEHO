@@ -42,8 +42,13 @@ def add_audit_row(
     status_code: int = 200,
     event_class: AuditEventClass = AuditEventClass.OPERATION_EXECUTION,
     payload: dict[str, Any] | None = None,
+    agent_session_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
-    """Add one audit row to *session*; the caller commits it."""
+    """Add one audit row to *session*; the caller commits it.
+
+    *agent_session_id* is the session id of the row, for a writer that
+    keeps the session of its request on a row of its own.
+    """
     audit_id = uuid.uuid4()
     session.add(
         AuditLog(
@@ -58,6 +63,7 @@ def add_audit_row(
             status_code=status_code,
             duration_ms=Decimal("0"),
             payload={"op_id": op_id, **(payload or {})},
+            agent_session_id=agent_session_id,
         )
     )
     return audit_id
