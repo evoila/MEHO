@@ -32,10 +32,10 @@ notes.
   before removing installed connector packages unless explicitly confirmed,
   console secret-value reveal audit rows name the viewer, and hosted-agent
   tool rows carry no platform-admin role note.
-- **Before the upgrade.** No database migration (schema head stays `0209`).
-  Review the upgrade table for `pfsense`/`rke2` config reads, `confirm-group`
-  when two copies exist, and removing obsolete `rights_changes` keys from
-  policy files.
+- **Before the upgrade.** Back up the database first: the upgrade runs 1
+  database migration (schema head becomes `0210`). Review the upgrade table
+  for `pfsense`/`rke2` config reads, `confirm-group` when two copies exist,
+  and removing obsolete `rights_changes` keys from policy files.
 
 ## [v0.50.0](https://github.com/evoila/meho/releases/tag/v0.50.0) — 2026-12-14
 

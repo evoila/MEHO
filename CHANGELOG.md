@@ -103,14 +103,16 @@ across web console pages in every tenant, and adds per-person rate limits
 on approval steps. **Action needed on upgrade** for `pfsense`/`rke2` config
 reads, `confirm-group` with multiple copies, and removing obsolete
 `rights_changes` from policy files — see the upgrade table in
-`docs/deploying.md`. No database migration (`0209` stays head) and no
-connector-kit version change.
+`docs/deploying.md`. The upgrade runs 1 database migration (`0210`). The
+new head is `0210`. No connector-kit version change.
 
 ### Added
 - **Per-person approval rate limits:** Limit approve, reject, and decide
   calls (default 60/min) and passkey touch starts (default 10/min) per
   person per tenant over REST and the web console, returning HTTP 429 with
-  `Retry-After` and writing an `approval.rate_limited` audit row (#8147).
+  `Retry-After` and writing an `approval.rate_limited` audit row;
+  migration `0210` widens the `approval_presence_failed_start` reason
+  check to include rate-limit and counter-unavailable starts (#8147).
 - **Platform Admin rights across web console pages:** Web console pages and
   tenant import group confirmation now treat a Platform Admin as an Admin
   in every tenant regardless of their tenant role group (#8140).
