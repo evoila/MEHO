@@ -1523,9 +1523,11 @@ touch in the console".
 The console counts each click on Approve, Deny and "Approve group in
 order" for the person, whatever the setting says, and each touch start
 that is ready to go to Keycloak (`ui/routes/approvals/step_limit.py`). A
-step over its limit changes nothing: the approval window comes back with
-one sentence, HTTP 429 and `Retry-After`. The script
-`approval-step-refused.js` puts that answer into the page. See
+click is counted before its form is read. A step over its limit changes
+nothing: the window of the step comes back with one sentence, HTTP 429
+and `Retry-After`, and shows again what the person typed. The script
+`approval-step-refused.js` puts that answer into the page. A plain form
+post gets a full page with the sentence. See
 [`approvals.md`](approvals.md), "Limits on approval steps per person".
 
 All touch routes need the `operator` role (`require_ui_operator`). A

@@ -5124,6 +5124,8 @@ on or off.
   browser to Keycloak only while `APPROVAL_PRESENCE_TOUCH` is not `off`,
   so the limit has no check of that setting of its own.
 - A limit of `0` turns that one limit off.
+- A value that is no whole number, also an empty one, stops the start of
+  MEHO with a message that names the setting.
 
 **Who shares a counter.** Nobody. A counter belongs to one kind of step,
 one tenant and one person. Two people never share one, and a person with
@@ -5133,7 +5135,9 @@ one person use the same decision counter.
 
 **What counts as a decision call.** Every call of a signed-in person on a
 decision route, whatever its answer: also a call for an unknown request, a
-call with a bad body, and a call that is refused for another reason. A
+call with a bad body, and a call that is refused for another reason. In
+the console that includes a click with a reason that is too long, and a
+start of "Approve group in order" with a ticket id that MEHO refuses. A
 call without a login, and a call of an agent or a service (refused
 before), is not counted. One click on "Approve group in order" counts
 once, however many steps it approves. The step that saves the decision
@@ -5148,8 +5152,13 @@ looked up and before the body is read. A person over the limit gets the
   routes use a route class of their own (`CountedFirstRoute`). It runs the
   checks that say who the caller is, counts the call, and only then lets
   FastAPI read the body.
-- In the console, also for an id that names no request of the tenant. The
-  answer is then a small window with the same sentence, and not a 404.
+- In the console, also for a form that MEHO would refuse, and for an id
+  that names no request of the tenant. The three decision routes (Approve,
+  Deny, the in-order run) use a route class of their own
+  (`CountedClickRoute`). It runs after the CSRF check, checks the
+  session, counts the click, and only then lets FastAPI read the form. For
+  an id that names no request, and for a ticket id that MEHO refuses, the
+  answer is a small window with the same sentence, and not a 404 or 422.
 
 **What counts as a started touch.** A start that is ready to send the
 browser to Keycloak. A start that sends no prompt uses up no touch: a
@@ -5157,12 +5166,38 @@ card whose challenge has ended (the person gets a new card with a new
 match code), and a start for which MEHO cannot build the request to
 Keycloak.
 
+**A refused touch stores no pending sign-in.** The start first builds the
+redirect to Keycloak (`prepare_authorization_request`), then counts the
+touch, and stores the pending sign-in only when the count allows the
+touch. The store of pending sign-ins has a size limit and drops its
+oldest entry when it is full. A refused start adds nothing to it, so it
+never pushes out a sign-in of another person.
+
 **The answer over a limit.**
 
 | Where | Answer |
 |---|---|
 | REST `approve`, `reject`, `decide` | `429` with `{"detail": "Too many approval steps in a short time. Wait a minute."}` and a `Retry-After` header (seconds until the window ends). The body is not read, and the request stays pending. |
-| Console (Approve, Deny, the in-order run, the touch start) | The approval window (or the in-order list) with the sentence, HTTP `429`, a `Retry-After` header and the header `Meho-Approval-Step-Refused: 1`. Nothing is decided and no touch starts. |
+| Console (Approve, Deny, the in-order run, the touch start) | The window of the step with the sentence, HTTP `429`, a `Retry-After` header and the header `Meho-Approval-Step-Refused: 1`. Nothing is decided and no touch starts. |
+
+**The window keeps what the person typed.** A second try sends the same
+fields as the first:
+
+- Approve and Deny: the approval window, with the typed reason in the
+  reason field.
+- The in-order run: the list, with the typed reason. When the click was
+  the yes to a dangerous or destructive step, the window asks about that
+  step again, and its form holds the same yes and the same reason.
+- The touch start: the same touch card, with the same match code. Both
+  of its forms ("Touch to approve" and "Approve without a passkey") hold
+  the typed reason.
+- A small window without a form (an unknown id, a refused ticket id)
+  shows the typed reason as text.
+
+**A plain form post gets a page.** A form post without htmx replaces the
+whole page, and no script opens a window there. Its answer is a full page
+(`approvals/step_refused.html`) with the sentence, the typed reason and a
+link back to the approvals, with the same status and headers.
 
 htmx does not put a 4xx or 5xx answer into the page by itself. The console
 script `static/src/app/approval-step-refused.js` listens for
@@ -5181,9 +5216,13 @@ the other audit writers use). So a refused call of the command line, which
 sends `Meho-Session-Id`, is in the replay of that login session. Each
 refused call is also counted in the metric
 `approval_rate_limited_total{kind=...}` and logged as
-`approval_rate_limited`. When the audit row cannot be written, the call is
-still refused and the failure is logged
-(`approval_rate_limited_audit_failed`).
+`approval_rate_limited`.
+
+**When the audit row cannot be written.** The step stays refused: nothing
+is decided and no touch starts. The answer is HTTP `500` with
+`audit_write_failed`, the answer of every failed audit write, over REST
+and in the console. MEHO never answers 429 for a refusal that has no
+audit row. The failure is logged (`approval_rate_limited_audit_failed`).
 
 **The counter.** A fixed window on the shared Valkey, the same store and
 the same `INCR` + `EXPIRE` transaction as the announce limit
@@ -5195,11 +5234,14 @@ starts at zero, and the old key ends by itself.
 **When Valkey cannot be reached.** Both cases are logged as
 `approval_rate_limit_unavailable`.
 
-- A touch **does not start**. The approval window comes back with "MEHO
+- A touch **does not start**. The touch card comes back with "MEHO
   could not count this passkey touch, so it did not start. Try again in a
   moment.", HTTP `503` and the `Meho-Approval-Step-Refused` header. No
   prompt goes out that MEHO could not count. With `observe`, the person
-  can still approve with the sign-in check.
+  can still approve with the sign-in check. MEHO keeps this start like a
+  start that could not reach Keycloak
+  (`not_started_keycloak_unavailable`), so the audit row of that approve
+  says that a touch was tried.
 - A decision call **goes on**, without a count. The reason: an approval
   must stay possible while the counter store is away. The limit only
   slows a person down. It is not what decides who may approve: the
@@ -5211,17 +5253,24 @@ starts at zero, and the old key ends by itself.
 
 Code: `operations/approval_rate_limit.py` (`count_touch_start`,
 `count_decision`), `api/v1/_approval_step_limit.py` (the REST route class
-and its check), `ui/routes/approvals/step_limit.py` (the console),
+and its check), `ui/routes/approvals/step_limit.py` (the console: the
+route class, the refusal answers), `ui/auth/flow.py`
+(`prepare_authorization_request`),
 `ui/static/src/app/approval-step-refused.js` (the console script).
 
 Tests: `tests/test_approval_rate_limit.py` (under, at and over each
 limit; two people; two tenants; a new window; one audit row for every
-refusal, with the session id; Valkey down; the passkey setting off and
-on; the three REST routes, also with a body that is not JSON),
+refusal, with the session id; an audit row that cannot be written; Valkey
+down; the passkey setting off and on; a setting that is no whole number;
+the three REST routes, also with a body that is not JSON),
 `tests/test_ui_approvals_step_limit.py` (Approve, Deny, the in-order run
 and the touch start in the console, with the passkey setting off and on;
-an unknown id; a challenge that ended; the console script), and
-`tests/test_chart_dispatch_limits.py` (the two chart values).
+an unknown id; a reason that is too long; a refused ticket id; the typed
+fields in the refused window; a plain form post; the store of pending
+sign-ins; a challenge that ended; the console script), and
+`tests/test_chart_dispatch_limits.py` (the two chart values). The tests
+set the clock of the counter (`approval_rate_limit._now`), so a test
+never runs across the end of a window.
 
 ## Catalog `safety_level` on every envelope (#1855)
 
