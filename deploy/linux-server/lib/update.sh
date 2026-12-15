@@ -283,14 +283,23 @@ removed_connector_packages() {
 # not read, and the check would see no packages. For example: a line break
 # or another space around the colon, a second line with the key, the key in
 # "options", a record of MEHO 0.50.0 or newer without the line, a value
-# that is not in the form of CONNECTOR_PACKAGES_RE, or a record that grep
-# cannot read.
+# that is not in the form of CONNECTOR_PACKAGES_RE, or a record that cannot
+# be read. The same word as the value of another key, for example the admin
+# user connector_packages, does not count as the key.
 check_connector_removal() {
     local record="${HOST_ROOT}${MEHO_INSTALL_RECORD}" named exact version
     local installed="" removed readable=0
     REMOVED_CONNECTOR_PACKAGES=""
-    # grep -c exits 1 when it counts 0 lines, and 2 when it cannot read.
-    named=$(grep -c connector_packages "$record" 2>/dev/null) || (($? == 1)) || named=-1
+    # named: the lines that have "connector_packages" as a key. A value has
+    # no quote in it, so the same word as a value always comes right after
+    # a colon, for example "admin_user": "connector_packages"; it does not
+    # count. A key in another layout, for example with a line break before
+    # the colon, counts. awk exits 2 when it cannot read the record; grep -c
+    # exits 1 when it counts 0 lines, and 2 when it cannot read.
+    named=$(awk '
+        { gsub(/:[[:space:]]*"connector_packages"/, "") }
+        index($0, "\"connector_packages\"") { n++ }
+        END { print n + 0 }' "$record" 2>/dev/null) || named=-1
     exact=$(grep -cE "$CONNECTOR_PACKAGES_LINE_RE" "$record" 2>/dev/null) || (($? == 1)) || exact=-1
     version=$(record_value meho_version)
     if ((named == 1 && exact == 1)); then

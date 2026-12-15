@@ -15,6 +15,7 @@ to its VERSION file to make it a download with an overlay image.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import unittest
 
@@ -117,6 +118,31 @@ class KeptPackagesTests(ConnectorPackagesTestCase):
         self.assert_succeeds(result)
         self.assertIn("this download has every connector package of the install.", result.stdout)
         self.assertNotIn(RESULT_LINE, result.stdout)
+
+    def test_the_key_name_as_a_value_of_another_key_runs(self) -> None:
+        # USER_NAME_RE accepts these admin users. Only the key counts, not
+        # the same word in a value.
+        record = self.machine.host_path(INSTALL_RECORD)
+        original = record.read_text()
+        for user in ("connector_packages", "connector_packages@example.com"):
+            with self.subTest(user=user):
+                text, count = re.subn(
+                    r'^    "admin_user": "[^"]*",$',
+                    f'    "admin_user": "{user}",',
+                    original,
+                    flags=re.MULTILINE,
+                )
+                self.assertEqual(1, count)
+                record.write_text(text)
+
+                result = self.machine.run("--confirm-backup")
+
+                self.assert_succeeds(result)
+                self.assertIn(
+                    "no connector packages are installed, so the update removes none",
+                    result.stdout,
+                )
+                record.write_text(original)
 
     def test_a_record_of_an_older_install_sh_without_the_line_runs(self) -> None:
         record = self.machine.host_path(INSTALL_RECORD)

@@ -549,8 +549,11 @@ of the new download's `VERSION` file:
   no packages. Examples: a line break or another space around the colon,
   a second line with the key, the key in `options`, a record of MEHO
   0.50.0 or newer without the line, a value that does not have the form
-  of `CONNECTOR_PACKAGES_RE` (`lib/core.sh`), or a record that `grep`
-  cannot read.
+  of `CONNECTOR_PACKAGES_RE` (`lib/core.sh`), or a record that cannot be
+  read.
+- Only the key counts. The same word as the value of another key, for
+  example the admin user `connector_packages` (`USER_NAME_RE` accepts it),
+  comes right after a colon and does not count.
 
 A second run after a failed step reads the old record again, so it stops
 again without the option.
@@ -1312,7 +1315,8 @@ before the backup question, and run with `--confirm-connector-removal`;
 a record of MEHO older than 0.50.0 without the key passes with a note;
 a record of 0.50.0 or newer without the line, the key in another layout
 (also across a line break), a second line with the key, the key in
-`options`, and a record that `grep` cannot read stop; and the name rule
+`options`, and a record that cannot be read stop; an admin user named
+`connector_packages` passes; and the name rule
 of `removed_connector_packages`.
 `tests/update_harness.py` gives them a fake machine with MEHO 0.36.0
 installed and the download of 0.37.0. `FakeMachine.mark_installed()` makes
