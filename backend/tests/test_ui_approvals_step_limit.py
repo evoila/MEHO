@@ -100,6 +100,7 @@ from tests.test_ui_approvals_touch import (
     _set_challenge,
     _Touch,
 )
+from tests.test_ui_approvals_touch_failed_start import _rows as _kept_starts
 from tests.test_ui_auth_flow import _mock_oidc_metadata
 
 __all__ = ["_bff_env", "_observe", "console_app_guard"]
@@ -995,8 +996,10 @@ def test_a_start_that_works_after_a_refused_one_drops_the_note_of_the_refused_st
     touch = _Touch()
     assert _start(touch).status_code == 204
     _assert_refused(_start(touch))
+    assert [kept.reason for kept in _kept_starts(touch.rid)] == ["not_started_rate_limited"]
     monkeypatch.setattr(limits, "_now", lambda: _NOW + 60)
     assert _start(touch).status_code == 204
+    assert _kept_starts(touch.rid) == []
 
     _click(touch, "approve")
 
