@@ -19489,6 +19489,7 @@
 <li><code>--backplane</code> — backplane URL to query (defaults to the URL recorded by the most recent <code>meho login</code>)</li>
 <li><code>--file</code> — JSON file with one answer per imported operation of the group</li>
 <li><code>--json</code> — emit machine-readable JSON to stdout instead of the human summary</li>
+<li><code>--prefer</code> — which connector to use when the id matches both a built-in connector and one in your tenant: tenant, builtin, or legacy (your tenant's old copy stored under a former product name; the copy delete removes first) (default: stop with an error that asks you to pick one)</li>
 </ul>
 <h3 id="meho-connector-delete"><code>meho connector delete</code><a class="headerlink" href="#meho-connector-delete" title="Permanent link">&para;</a></h3>
 <p>Remove a connector from your tenant (its operations and groups; the built-in copy stays)</p>
