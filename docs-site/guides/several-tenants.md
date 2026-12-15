@@ -436,6 +436,8 @@ role that MEHO's role checks use then comes from the platform admin group.
 The field says where that role comes from. The checks inside the web
 console pages use the same role: there a platform admin gets the answer of
 an Admin in every tenant, whatever their role group is.
+The tool calls of a hosted agent run are not such requests:
+the agent acts with its own login, so their audit rows carry no note.
 
 ## When a change takes effect
 
