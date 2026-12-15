@@ -3,7 +3,10 @@
 
 """Every module of ``policy/`` is used by the running app.
 
-The guard starts at ``meho_backplane/main.py`` and follows every import of
+The guard starts at ``meho_backplane/main.py`` and at the modules that the
+app loads by name at the start (every connector package, see
+``connectors/registry.py``, and every module of ``mcp/tools/`` and
+``mcp/resources/``, see ``mcp/registry.py``). It follows every import of
 ``meho_backplane`` code, also an import inside a function. Each module of
 ``src/meho_backplane/policy/`` must be found on that walk. A module that
 only tests or other unused modules import is dead code, and the guard fails.
@@ -62,10 +65,16 @@ def _imported_files(source: str, package: list[str]) -> set[Path]:
     return found
 
 
+def _loaded_by_name() -> list[Path]:
+    """The modules that the app loads by name at the start, not with an import line."""
+    connectors = sorted(_SRC.glob("connectors/*/__init__.py"))
+    mcp = sorted(path for part in ("tools", "resources") for path in _SRC.glob(f"mcp/{part}/*.py"))
+    return [*connectors, *mcp]
+
+
 def _used_by_the_app() -> set[Path]:
-    start = _SRC / "main.py"
-    seen = {start}
-    waiting = [start]
+    waiting = [_SRC / "main.py", *_loaded_by_name()]
+    seen = set(waiting)
     while waiting:
         path = waiting.pop()
         package = list(path.relative_to(_SRC.parent).with_suffix("").parts[:-1])
@@ -85,6 +94,14 @@ def test_every_policy_module_is_used_by_the_app() -> None:
         f"policy modules that the app never imports: {unused}. "
         "Remove them, or import them from the code that needs them."
     )
+
+
+def test_the_walk_starts_at_the_modules_loaded_by_name() -> None:
+    """A connector package and an MCP tool module count, though no import line names them."""
+    used = _used_by_the_app()
+    assert set(_loaded_by_name()) <= used
+    assert _SRC / "connectors" / "policy" / "__init__.py" in used
+    assert any(path.parent == _SRC / "mcp" / "tools" for path in used)
 
 
 def test_the_walk_finds_a_relative_import_inside_a_function() -> None:
