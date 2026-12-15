@@ -417,7 +417,8 @@ def _referenced_refusal(
     When the list is longer than :data:`_REFERRERS_TEXT_BUDGET`, it names the
     referrers that fit, says how many more there are, and points to
     ``pfsense.config.show``: every referrer names *name* in the config it
-    returns.
+    returns. The text says that this read waits for a person with the shipped
+    policy.
     """
     labels = [
         f"{r['kind']}({r.get('id') or '?'}{': ' + r['descr'] if r.get('descr') else ''})"
@@ -434,7 +435,8 @@ def _referenced_refusal(
     if len(shown) < len(labels):
         listing += (
             f", and {len(labels) - len(shown)} more: run pfsense.config.show and "
-            f"search its config_xml for {name!r} to find every one"
+            f"search its config_xml for {name!r} to find every one (with the "
+            "shipped policy this read waits for a person)"
         )
     return PfSenseRefusedError(
         op_id,
