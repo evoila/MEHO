@@ -12,8 +12,13 @@
 # SHA256SUMS.cosign.bundle. The bucket name is in MEHO_RELEASE_BUCKET.
 # With "enterprise" (the appliance with evoila's connectors, built in a
 # private repository into a private bucket), <dir> holds
-# meho-appliance-enterprise-<version>.ova instead of the two files: the
-# OS-package file is the same for both and stays in the public bucket.
+# meho-appliance-enterprise-<version>.ova and meho-linux-<version>-amd64.tar,
+# the Linux server download that OVA was built from, instead of the two
+# files: the OS-package file is the same for both and stays in the public
+# bucket.
+#
+# SHA256SUMS must list each file the script uploads, and nothing else:
+# the folder then holds every file its SHA256SUMS names.
 #
 # The script never creates a bucket and never changes who can read it.
 # It never overwrites a file. A second run of the same release with the
@@ -84,7 +89,8 @@ main() {
     command -v gcloud >/dev/null || fail "gcloud is not installed." "install the Google Cloud CLI on the runner."
 
     local files=("meho-appliance-$version.ova" "meho-appliance-$version-os-packages.tar" SHA256SUMS.cosign.bundle)
-    [[ $edition != enterprise ]] || files=("meho-appliance-enterprise-$version.ova" SHA256SUMS.cosign.bundle)
+    [[ $edition != enterprise ]] ||
+        files=("meho-appliance-enterprise-$version.ova" "meho-linux-$version-amd64.tar" SHA256SUMS.cosign.bundle)
     local file
     for file in "${files[@]}" SHA256SUMS; do
         [[ -f $dir/$file ]] || fail "$dir/$file is missing." "run the build and the signing steps first."
@@ -99,6 +105,15 @@ main() {
     done
     (cd "$dir" && sha256sum --check --strict --quiet SHA256SUMS) ||
         fail "A file does not match SHA256SUMS." "make the checksums again from the files you upload."
+    # The other way round: SHA256SUMS is published, so a file it lists but
+    # this upload leaves out would be named in the folder without being in
+    # it. --strict above has checked the form of every line.
+    local extra
+    extra=$(awk -v names="${files[*]}" '
+        BEGIN { count = split(names, list, " "); for (i = 1; i <= count; i++) upload[list[i]] = 1 }
+        NF { name = $2; sub(/^\*/, "", name); if (!(name in upload)) { print name; exit } }' "$dir/SHA256SUMS")
+    [[ -z $extra ]] ||
+        fail "SHA256SUMS lists $extra, which this upload does not take." "make the checksums from the files you upload only."
 
     local dest=gs://$bucket/$version
     # Not local: the EXIT trap runs after main returns.
