@@ -154,10 +154,17 @@ The workflow has four jobs:
    file marks it as an appliance release for the update test of the next
    release: the bucket answers 403 both for a missing file and for one it
    refuses to show, so the bucket alone cannot say which releases are
-   there. When the upload fails after the marker, run the `upload` job
-   again: until the files are in the bucket, the next release's update
-   test fails, so no release ships without testing the update from this
-   one.
+   there. A second run of `upload` keeps the marker. Until the files are
+   in the bucket, the next release's update test fails, so no release
+   ships without testing the update from this one. When the upload fails
+   after the marker:
+   - If the log says an earlier upload stopped half way, the release
+     owner deletes the files of that release's folder in the bucket
+     (`<version>/`) by hand first. The upload never replaces a file, so
+     it stops until the folder is empty again.
+   - Then run the `upload` job again.
+   - Never delete the marker on the GitHub release: without it, the next
+     release would skip its update test.
 
 Only `sign` and `upload` may get a GitHub sign-in token.
 

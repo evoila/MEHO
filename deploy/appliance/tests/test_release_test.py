@@ -1160,8 +1160,7 @@ class PreviousReleaseTests(unittest.TestCase):
     def test_the_upload_job_writes_the_marker_the_finder_reads(self) -> None:
         build = (APPLIANCE.parent.parent / ".github" / "workflows" / "appliance-build.yml").read_text()
         self.assertEqual("meho-appliance-{version}-published.txt", previous.MARKER)
-        self.assertIn('marker="${RUNNER_TEMP}/meho-appliance-${TAG#v}-published.txt"', build)
-        self.assertIn('gh release upload "${TAG}" "${marker}"', build)
+        self.assertIn('name="meho-appliance-${TAG#v}-published.txt"', build)
         # The marker comes before the bucket upload, so an upload that fails
         # after it blocks the next release (see the test above) instead of
         # letting it skip the update test.
@@ -1172,6 +1171,60 @@ class PreviousReleaseTests(unittest.TestCase):
 
     def test_wrong_usage_is_exit_2(self) -> None:
         self.assertEqual(2, self.find("latest", "", "http://x").returncode)
+
+    def run_marker_step(self, assets: str, view_fails: bool = False) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
+        """The marker step of appliance-build.yml's upload job, run with a
+        stand-in gh."""
+        build = (APPLIANCE.parent.parent / ".github" / "workflows" / "appliance-build.yml").read_text()
+        step = build[build.index("- name: Mark the GitHub release as an appliance release"):
+                     build.index("- name: Upload the files to the release bucket")]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / "bin").mkdir()
+        log = tmp / "log"
+        log.write_text("")
+        write_program(tmp / "bin" / "gh", """\
+            echo "gh $*" >> "$LOG"
+            case "$1 $2" in
+                "release view") [[ -z $VIEW_FAILS ]] || exit 1; printf '%s\\n' $ASSETS ;;
+                "release upload") cp "$4" "$RUNNER_TEMP/uploaded" ;;
+                *) exit 3 ;;
+            esac
+            """)
+        env = {
+            **os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LOG": str(log),
+            "TAG": "v0.50.0", "RUNNER_TEMP": str(tmp), "GITHUB_REPOSITORY": "evoila/meho",
+            "ASSETS": assets, "VIEW_FAILS": "1" if view_fails else "",
+        }
+        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False, timeout=30)
+        return result, log.read_text().splitlines(), tmp
+
+    def test_the_marker_step_adds_a_missing_marker(self) -> None:
+        result, log, tmp = self.run_marker_step("meho-linux-0.50.0-amd64.tar")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        upload = [line for line in log if line.startswith("gh release upload ")]
+        self.assertEqual(1, len(upload))
+        self.assertIn("meho-appliance-0.50.0-published.txt", upload[0])
+        self.assertNotIn("--clobber", upload[0])
+        self.assertIn("folder 0.50.0/", (tmp / "uploaded").read_text())
+
+    def test_a_second_run_keeps_the_marker(self) -> None:
+        # gh --clobber deletes the old file first: a failed upload after
+        # that would leave no marker, and the next release would skip its
+        # update test.
+        result, log, _ = self.run_marker_step("meho-linux-0.50.0-amd64.tar meho-appliance-0.50.0-published.txt")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("already has the marker", result.stdout)
+        self.assertFalse(any(line.startswith("gh release upload ") for line in log))
+
+    def test_the_marker_step_stops_when_it_cannot_read_the_release(self) -> None:
+        result, log, _ = self.run_marker_step("", view_fails=True)
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertFalse(any(line.startswith("gh release upload ") for line in log))
 
 
 @unittest.skipUnless(shutil.which("expect"), "expect is not installed")

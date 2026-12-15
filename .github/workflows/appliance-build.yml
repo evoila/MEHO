@@ -464,15 +464,21 @@ jobs:
         # that this release goes to the bucket (previous_release.py). It
         # comes before the upload: when the upload then fails, the next
         # release's update test fails until the files are there, instead of
-        # skipping a release users may already have. Same content on a
-        # second run, so --clobber is safe.
+        # skipping a release users may already have. A second run keeps the
+        # marker: gh's --clobber would delete it first, and an upload that
+        # then failed would leave none.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          marker="${RUNNER_TEMP}/meho-appliance-${TAG#v}-published.txt"
-          echo "The appliance files of ${TAG} go to the release bucket, folder ${TAG#v}/." > "${marker}"
-          gh release upload "${TAG}" "${marker}" --clobber --repo "${GITHUB_REPOSITORY}"
+          name="meho-appliance-${TAG#v}-published.txt"
+          names=$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')
+          if grep -xF "${name}" <<<"${names}" >/dev/null; then
+            echo "[ok]   ${TAG} already has the marker ${name}; it stays."
+          else
+            echo "The appliance files of ${TAG} go to the release bucket, folder ${TAG#v}/." > "${RUNNER_TEMP}/${name}"
+            gh release upload "${TAG}" "${RUNNER_TEMP}/${name}" --repo "${GITHUB_REPOSITORY}"
+          fi
 
       - name: Upload the files to the release bucket
         # The script stops with a plain message when the bucket is not set
