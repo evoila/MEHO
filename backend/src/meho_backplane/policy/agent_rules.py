@@ -65,6 +65,7 @@ __all__ = [
     "AgentRule",
     "agent_rules_mistakes",
     "agents_diff",
+    "read_rules_from_document",
     "rule_for",
     "rule_ref",
     "rules_above_limit",
@@ -297,13 +298,30 @@ def _readable(rule: PolicyAgentRule) -> AgentRule:
     )
 
 
-def rules_from_document(document: Any, *, place: str = "tenant:agents") -> list[AgentRule]:
-    """The rules of a stored tenant *document*. A part MEHO cannot read gives no rule.
+def read_rules_from_document(
+    document: Any, *, place: str = "tenant:agents"
+) -> tuple[list[AgentRule], list[str]]:
+    """Return ``(rules, mistakes)`` for a stored tenant *document*.
 
-    Such a part gets one warning that names *place*. The outer limit is
-    not applied here: :func:`allowed_level` applies it.
+    When the stored ``agents`` part (or the document itself) cannot be read,
+    returns ``([], mistakes)`` and logs one warning naming *place* so callers
+    can fail closed and surface an explicit error instead of treating corrupt
+    data as "no rules configured".
     """
-    raw = document.get("agents") if isinstance(document, Mapping) else None
+    if document is None:
+        return [], []
+    if not isinstance(document, Mapping):
+        mistakes = ["Stored tenant policy document is not a mapping."]
+        _log.warning(
+            "policy_agent_rules_not_readable",
+            place=place,
+            message=(
+                f"MEHO cannot read the stored rules at {place}, so no rule counts. "
+                "Import the tenant's policy file again."
+            ),
+        )
+        return [], mistakes
+    raw = document.get("agents")
     rules, mistakes = _parse(raw)
     if mistakes:
         _log.warning(
@@ -314,8 +332,18 @@ def rules_from_document(document: Any, *, place: str = "tenant:agents") -> list[
                 "Import the tenant's policy file again."
             ),
         )
-        return []
-    return [_readable(rule) for rule in rules]
+        return [], mistakes
+    return [_readable(rule) for rule in rules], []
+
+
+def rules_from_document(document: Any, *, place: str = "tenant:agents") -> list[AgentRule]:
+    """The rules of a stored tenant *document*. A part MEHO cannot read gives no rule.
+
+    Such a part gets one warning that names *place*. The outer limit is
+    not applied here: :func:`allowed_level` applies it.
+    """
+    rules, _mistakes = read_rules_from_document(document, place=place)
+    return rules
 
 
 def _strictness(rule: AgentRule) -> tuple[int, bool]:

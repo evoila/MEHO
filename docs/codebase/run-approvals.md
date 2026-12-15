@@ -537,10 +537,28 @@ See [The people behind a request](approvals.md#the-people-behind-a-request).
 There is no MCP tool. Approving is a person's decision (v0.1-spec §7).
 `test_run_approvals_rest_plane_has_cli_parity` checks the CLI verbs.
 
+## Web console
+
+`/ui/run-approvals` (`ui/routes/run_approvals/routes.py`) lists the run
+approvals of the tenant (filter by status), shows one with its operation
+list, and has Approve and Revoke. The pages call `RunApprovalService` with
+the checks of the REST routes:
+
+- a Reader gets 403 `operator_required`, like on every console page; the
+  person then needs approvals access (`operator` role or `approver`);
+- approve and revoke need a person (403 `human_principal_required`);
+- approve also needs a fresh sign-in (`console_run_auth`, at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old), because it lets the listed
+  calls run without a wait. Without one the card shows a link to sign in
+  again and nothing is stored. The approve commits its audit row
+  (`run_approval.approve`) with the approve, like the REST route;
+- a row of another tenant is 404.
+
+A refused approve or revoke answers 200 with the card and the reason, and
+the audit row says `refused`.
+
 ## Known limits
 
-- No web console page yet. The add-on can show the request id and the
-  CLI command.
 - No push to the add-on when the decision is made; the add-on polls the
   show route.
 
@@ -594,3 +612,4 @@ refusals at create time), `tests/test_api_v1_run_approvals.py`
 `tests/migrations/test_migration_0209_add_run_approval_approver_role.py`
 (the approver's role and relation),
 `cli/internal/cmd/approvals/runs_test.go`.
+`tests/test_ui_run_approvals.py` covers the web console pages.

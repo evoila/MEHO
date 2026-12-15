@@ -1,0 +1,19 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  One run approval (``GET /ui/run-approvals/{id}``). The card holds the
+  Approve and Revoke forms; their answer replaces the card.
+
+  Context contract: ``ra`` (RunApprovalRead), ``csrf_token``.
+-#}
+{% extends "base.html" %}
+
+{% block page_title %}Run approval &middot; MEHO Operator Console{% endblock %}
+
+{% block content %}
+<section class="space-y-4" data-run-approval-page>
+  <a class="link text-sm" href="/ui/run-approvals">&larr; All run approvals</a>
+  {% include "run_approvals/_card.html" %}
+</section>
+{% endblock %}

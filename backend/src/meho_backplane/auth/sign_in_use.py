@@ -51,6 +51,7 @@ _UNBLOCK_OP_ID: Final[str] = "principal.unblock"
 _UNBLOCK_PATH_PREFIX: Final[str] = "/api/v1/principals/blocked/"
 _RUN_APPROVAL_OP_ID: Final[str] = "run_approval.approve"
 _RUN_APPROVAL_PATH_PREFIX: Final[str] = "/api/v1/service-principals/run-approvals/"
+_UI_RUN_APPROVAL_PATH_PREFIX: Final[str] = "/ui/run-approvals/"
 
 
 @dataclass(frozen=True)
@@ -69,9 +70,13 @@ def _use_of(path: str, status_code: int, payload: Any, sign_in_key: str) -> Sign
         return None
     if path == _APPROVAL_PATH:
         approved = payload.get("decision") != "rejected"
-    elif path.startswith(_RUN_APPROVAL_PATH_PREFIX):
-        # The row of the request: only an approve that MEHO answered with 2xx.
-        approved = payload.get("op_id") == _RUN_APPROVAL_OP_ID and 200 <= status_code < 300
+    elif path.startswith((_RUN_APPROVAL_PATH_PREFIX, _UI_RUN_APPROVAL_PATH_PREFIX)):
+        # The row of the request: only a committed approve that MEHO answered with 2xx.
+        approved = (
+            payload.get("op_id") == _RUN_APPROVAL_OP_ID
+            and 200 <= status_code < 300
+            and payload.get("outcome") != "refused"
+        )
     else:
         return _unblock_use(payload, sign_in_key)
     return _approval_use(payload, sign_in_key) if approved else None
@@ -117,6 +122,7 @@ async def earlier_sign_in_uses(
             or_(
                 AuditLog.path == _APPROVAL_PATH,
                 AuditLog.path.startswith(_RUN_APPROVAL_PATH_PREFIX),
+                AuditLog.path.startswith(_UI_RUN_APPROVAL_PATH_PREFIX),
                 AuditLog.path.startswith(_UNBLOCK_PATH_PREFIX),
             ),
         )

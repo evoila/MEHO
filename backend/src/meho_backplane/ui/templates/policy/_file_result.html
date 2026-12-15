@@ -1,0 +1,60 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  Result of the policy file form (``POST /ui/policy/file/preview`` and
+  ``.../import``). One of:
+
+    * ``error``     -- str: MEHO refused the file or the import; nothing is stored.
+                       ``sign_in_url`` links to a fresh sign-in when that is why.
+    * ``requested`` -- the id of the approval request: the import waits.
+    * ``plan``      -- PolicyPlan: the mistakes, warnings and diff. With
+                       ``file_b64`` (a preview with no mistake and a change)
+                       it carries the form that asks for the import.
+                       ``message`` is "No change." when the file changes nothing.
+-#}
+{% if error %}
+  <p class="alert alert-error text-sm" data-policy-file-error>{{ error }}
+    {% if sign_in_url %}<a class="link" href="{{ sign_in_url }}" data-policy-file-sign-in>Sign in again</a>{% endif %}
+  </p>
+{% elif requested %}
+  <p class="alert alert-info text-sm" data-policy-file-requested="{{ requested }}">
+    The import waits for approval. Nothing changed yet.
+    <a class="link" href="/ui/approvals">Open the approvals page</a>
+  </p>
+{% elif plan %}
+  <div class="space-y-2" data-policy-file-plan>
+    {% for mistake in plan.mistakes %}
+      <p class="alert alert-error text-sm" data-policy-file-mistake>{{ mistake }}</p>
+    {% endfor %}
+    {% for warning in plan.warnings %}
+      <p class="alert alert-warning text-sm" data-policy-file-warning>{{ warning }}</p>
+    {% endfor %}
+    {% if message or plan.no_change %}
+      <p class="text-sm" data-policy-file-no-change>No change. The file holds the stored policy.</p>
+    {% elif plan.diff %}
+      <ul class="space-y-1 text-sm" data-policy-file-diff>
+        {% for section, change in plan.diff.items() %}
+          {% if change is mapping %}
+            {% for kind in ("added", "changed", "removed") %}
+              {% for item in change.get(kind) or [] %}
+                <li data-policy-diff="{{ section }}:{{ kind }}">
+                  <span class="font-semibold">{{ section }}, {{ kind }}:</span>
+                  <code class="text-xs [overflow-wrap:anywhere]">{{ item | tojson }}</code>
+                </li>
+              {% endfor %}
+            {% endfor %}
+          {% endif %}
+        {% endfor %}
+      </ul>
+      {% if not plan.mistakes and file_b64 %}
+        <form hx-post="/ui/policy/file/import" hx-encoding="multipart/form-data"
+              hx-target="#policy-file-result" hx-swap="innerHTML"
+              hx-confirm="Ask to import this file? It replaces the whole policy of this tenant.">
+          <input type="hidden" name="file_b64" value="{{ file_b64 }}" />
+          <button type="submit" class="btn btn-sm btn-warning" data-policy-file-import>Ask to import</button>
+        </form>
+      {% endif %}
+    {% endif %}
+  </div>
+{% endif %}

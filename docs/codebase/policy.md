@@ -1182,6 +1182,34 @@ text as the import refusal. The entries are data: no call reads them
 - The install's policy (`scope: install`) can only be imported by a
   platform admin, and runs only when a platform admin approves it.
 
+## The web console page
+
+`/ui/policy` (`ui/routes/policy/page.py`) is for a tenant admin (a Platform
+Admin counts as one); anyone else gets 403. Besides the fixed rules and the
+risk-level edits it shows:
+
+- the agent grid: for personal agents and service agents, whether a
+  `caution` and a `dangerous` call runs or waits (`cells_of`), the outer
+  limit of the install, and the stricter approvals by level;
+- the agent rules of the tenant's file (`rules_from_document`);
+- the imported files of the tenant (`list_history`).
+
+The forms (`ui/routes/policy/edit.py`) post with htmx and need the CSRF
+token, like every console form:
+
+- `POST /ui/policy/file/preview` shows the mistakes and the diff of an
+  uploaded tenant file (`build_plan`). It writes nothing.
+- `POST /ui/policy/file/import` asks for the import of the same file, like
+  the REST import: it needs a person, and the request waits for approval.
+  A file can loosen the policy, so the console asks for
+  a fresh sign-in before it makes the request (`console_run_auth`, at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old). Without one, nothing is asked.
+- `POST /ui/policy/explain` answers why one call runs, waits or is denied,
+  for yourself or for login groups (`explain_call`). It runs nothing.
+
+The console works on the tenant's file only. The install's file stays on
+the command line and REST (`scope=install`).
+
 ## Risk level and approval edits
 
 This is the normal way on every install; there is no switch. An edit of

@@ -436,7 +436,9 @@ def test_only_the_decision_of_a_call_imports_the_new_model() -> None:
     approve of a request, of a run approval and in the shadow and explain rule,
     and in the check of the person who approved, when the run goes on after an
     approval. The list of who may decide a request (``approval_deciders``),
-    which explain and the web console show, asks it too.
+    which explain and the web console show, asks it too. The policy page of
+    the web console shows the cells of the model (``cells_of``); it decides
+    no call.
     """
     users = sorted(
         str(path.relative_to(_SRC))
@@ -452,4 +454,5 @@ def test_only_the_decision_of_a_call_imports_the_new_model() -> None:
         "operations/decide_call.py",
         "operations/run_approvals.py",
         "policy/approve.py",
+        "ui/routes/policy/page.py",
     ]
