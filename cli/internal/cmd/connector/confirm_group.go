@@ -24,7 +24,7 @@ import (
 // CLI shape:
 //
 //	meho connector confirm-group <connector_id> <group_key> \
-//	  (--as-suggested | --file <answers.json>) [--json] [--backplane <url>]
+//	  (--as-suggested | --file <answers.json>) [--prefer <copy>] [--json] [--backplane <url>]
 //
 // Hits POST /api/v1/connectors/<connector_id>/groups/<group_key>/confirm-attributes.
 // A person confirms the nine attributes of every imported operation of
@@ -34,6 +34,7 @@ func newConfirmGroupCmd() *cobra.Command {
 	var (
 		asSuggested       bool
 		filePath          string
+		prefer            string
 		jsonOut           bool
 		backplaneOverride string
 	)
@@ -62,6 +63,9 @@ func newConfirmGroupCmd() *cobra.Command {
 			"cannot_be_undone, runs_caller_code, turns_off_safeguard,\n" +
 			"interrupts_service, deletes). A missing operation or attribute refuses\n" +
 			"the whole request, and nothing is stored.\n\n" +
+			"If the id matches both a built-in connector and a connector in\n" +
+			"your tenant, the command stops with an error that names both, and\n" +
+			"confirms nothing. Pass --prefer tenant or --prefer builtin to pick one.\n\n" +
 			"Only a person may confirm (a machine login is refused).\n\n" +
 			"Role: tenant_admin (platform_admin for a built-in connector).",
 		Args:          cobra.ExactArgs(2),
@@ -73,6 +77,7 @@ func newConfirmGroupCmd() *cobra.Command {
 				GroupKey:          args[1],
 				AsSuggested:       asSuggested,
 				FilePath:          filePath,
+				Prefer:            prefer,
 				JSONOut:           jsonOut,
 				BackplaneOverride: backplaneOverride,
 			})
@@ -82,6 +87,7 @@ func newConfirmGroupCmd() *cobra.Command {
 		"confirm MEHO's suggestion for every imported operation of the group")
 	cmd.Flags().StringVar(&filePath, "file", "",
 		"JSON file with one answer per imported operation of the group")
+	cmd.Flags().StringVar(&prefer, "prefer", "", preferFlagUsage)
 	cmd.Flags().BoolVar(&jsonOut, "json", false,
 		"emit machine-readable JSON to stdout instead of the human summary")
 	cmd.Flags().StringVar(&backplaneOverride, "backplane", "",
@@ -94,6 +100,7 @@ type confirmGroupOptions struct {
 	GroupKey          string
 	AsSuggested       bool
 	FilePath          string
+	Prefer            string
 	JSONOut           bool
 	BackplaneOverride string
 }
@@ -119,6 +126,9 @@ func confirmGroupBody(opts confirmGroupOptions) ([]byte, error) {
 }
 
 func runConfirmGroup(cmd *cobra.Command, opts confirmGroupOptions) error {
+	if err := checkPreferFlag(cmd, opts.Prefer, opts.JSONOut); err != nil {
+		return err
+	}
 	body, err := confirmGroupBody(opts)
 	if err != nil {
 		return output.RenderError(cmd.ErrOrStderr(), output.Unexpected(err.Error()), opts.JSONOut)
@@ -127,7 +137,7 @@ func runConfirmGroup(cmd *cobra.Command, opts confirmGroupOptions) error {
 	if err != nil {
 		return output.RenderError(cmd.ErrOrStderr(), classifyBackplaneError(err), opts.JSONOut)
 	}
-	result, err := postConfirmGroup(cmd.Context(), backplaneURL, opts.ConnectorID, opts.GroupKey, body)
+	result, err := postConfirmGroup(cmd.Context(), backplaneURL, opts.ConnectorID, opts.GroupKey, opts.Prefer, body)
 	if err != nil {
 		var he *httpResponseError
 		if errors.As(err, &he) {
@@ -142,14 +152,21 @@ func runConfirmGroup(cmd *cobra.Command, opts confirmGroupOptions) error {
 	return nil
 }
 
+// postConfirmGroup sends the confirm. A non-empty prefer ("tenant",
+// "builtin" or "legacy") is sent as ?prefer=.
 func postConfirmGroup(
 	ctx context.Context,
-	backplaneURL, connectorID, groupKey string,
+	backplaneURL, connectorID, groupKey, prefer string,
 	body []byte,
 ) (*api.ConfirmGroupAttributesResponse, error) {
 	authed, err := newAuthedClient(ctx, backplaneURL)
 	if err != nil {
 		return nil, err
+	}
+	params := &api.ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParams{}
+	if prefer != "" {
+		p := api.ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPrefer(prefer)
+		params.Prefer = &p
 	}
 	resp, err := retryOn401(ctx, authed,
 		func(ctx context.Context) (*api.ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostResponse, error) {
@@ -157,7 +174,7 @@ func postConfirmGroup(
 				ctx,
 				connectorID,
 				groupKey,
-				&api.ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParams{},
+				params,
 				"application/json",
 				bytes.NewReader(body),
 			)

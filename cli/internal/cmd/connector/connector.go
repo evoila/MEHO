@@ -506,8 +506,8 @@ func connectorInUseDetail(body []byte) (detail string, ok bool) {
 }
 
 // preferFlagUsage is the shared help text for the --prefer flag on
-// the verb whose route can answer 409 connector_scope_ambiguous
-// (`review`).
+// the verbs whose route can answer 409 connector_scope_ambiguous
+// (`review` and `confirm-group`).
 const preferFlagUsage = "which connector to use when the id matches both a built-in connector " +
 	"and one in your tenant: tenant, builtin, or legacy (your tenant's old copy stored under a " +
 	"former product name; the copy delete removes first) (default: stop with an error that asks " +

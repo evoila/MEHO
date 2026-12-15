@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import status as http_status
 from pydantic import BaseModel, ConfigDict, ValidationError, WithJsonSchema, model_validator
 
@@ -56,6 +56,18 @@ router = APIRouter(prefix="/api/v1/connectors", tags=["connectors"])
 
 #: The role is checked against the resolved scope, in the service.
 _require_signed_in = Depends(require_role(TenantRole.READ_ONLY))
+
+#: The copy to confirm, when the connector id matches more than one copy:
+#: the same value as the ``prefer`` of the review and of the console.
+_PREFER_QUERY = Query(
+    default=None,
+    description=(
+        "The copy to confirm when the connector id matches two copies: 'tenant' "
+        "(your tenant's copy), 'builtin' (the install-wide copy) or 'legacy' (your "
+        "tenant's old copy under a former product name, which is refused). Without "
+        "it, two matching copies give 409 connector_scope_ambiguous, which names both."
+    ),
+)
 
 #: The text of a refused machine login.
 PERSON_ONLY_CONFIRM = (
@@ -161,6 +173,7 @@ async def confirm_group_attributes_endpoint(
     group_key: str,
     body: ConfirmGroupAttributesBody,
     operator: Operator = _require_signed_in,
+    prefer: CopyName | None = _PREFER_QUERY,
 ) -> ConfirmGroupAttributesResponse:
     """Confirm the nine attributes of every imported operation of one group.
 
@@ -177,9 +190,13 @@ async def confirm_group_attributes_endpoint(
     install import, and for a person who is not an Admin of the tenant on a
     tenant import. ``404`` for
     an unknown connector or group. ``409`` when the tenant holds the
-    connector only under a former product name.
+    connector only under a former product name. ``409
+    connector_scope_ambiguous`` names both copies when the id matches two
+    copies and *prefer* names none, as in the console.
     """
-    return await confirm_group_attributes(connector_id, group_key, body, operator)
+    return await confirm_group_attributes(
+        connector_id, group_key, body, operator, prefer=prefer, one_copy_only=True
+    )
 
 
 async def confirm_group_attributes(
@@ -193,12 +210,12 @@ async def confirm_group_attributes(
 ) -> ConfirmGroupAttributesResponse:
     """Run one group confirmation and map the service errors to HTTP errors.
 
-    Shared by the REST route and the console review drawer, which names the
-    copy the person picked with *prefer* (``tenant``, ``builtin`` or
-    ``legacy``, as on the review read). A copy under a former product name
-    is refused with the ``409`` of the route. *one_copy_only* (the console)
-    refuses a confirm that names no copy of an id stored in more than one
-    copy with ``409 connector_scope_ambiguous``.
+    Shared by the REST route and the console review drawer. Both name the
+    copy with *prefer* (``tenant``, ``builtin`` or ``legacy``, as on the
+    review read). A copy under a former product name is refused with the
+    ``409`` of the route. *one_copy_only* (both doors) refuses a confirm
+    that names no copy of an id stored in more than one copy with ``409
+    connector_scope_ambiguous``.
     """
     ensure_human_principal(operator, remediation=PERSON_ONLY_CONFIRM)
     try:

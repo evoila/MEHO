@@ -188,3 +188,104 @@ func TestConfirmGroupHelpSaysTheDeleteRuleFirst(t *testing.T) {
 		t.Errorf("confirm-group help does not say the delete rule before the methods:\n%s", help)
 	}
 }
+
+// confirmGroupTwinBackplane fakes a backplane where the connector id
+// matches both a built-in copy and a tenant copy: no ?prefer= gives the
+// 409 that names both, and a named copy is confirmed. It keeps every
+// prefer value it saw, so a test can also prove that no request went out.
+func confirmGroupTwinBackplane(t *testing.T, seen *[]string) string {
+	t.Helper()
+	srv := mockBackplane(t, map[string]mockHandler{
+		confirmGroupPath: func(w http.ResponseWriter, r *http.Request) {
+			prefer := r.URL.Query().Get("prefer")
+			*seen = append(*seen, prefer)
+			if prefer == "" {
+				writeJSON(t, w, 409, scopeAmbiguousBody())
+				return
+			}
+			writeJSON(t, w, 200, api.ConfirmGroupAttributesResponse{
+				ConnectorId:           preferTestConnector,
+				GroupKey:              "vm",
+				OperationsConfirmed:   3,
+				AttributesConfirmedBy: "person-1",
+				AttributesConfirmedAt: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC),
+			})
+		},
+	})
+	t.Cleanup(srv.Close)
+	primeToken(t, srv.URL)
+	return srv.URL
+}
+
+func TestRunConfirmGroupSendsPrefer(t *testing.T) {
+	for _, prefer := range []string{"tenant", "builtin", "legacy"} {
+		t.Run(prefer, func(t *testing.T) {
+			var seen []string
+			url := confirmGroupTwinBackplane(t, &seen)
+			cmd, out, _ := newConfirmGroupTestCmd()
+
+			err := runConfirmGroup(cmd, confirmGroupOptions{
+				ConnectorID: preferTestConnector, GroupKey: "vm", AsSuggested: true,
+				Prefer: prefer, BackplaneOverride: url,
+			})
+			if err != nil {
+				t.Fatalf("runConfirmGroup --prefer %s: %v", prefer, err)
+			}
+			if len(seen) != 1 || seen[0] != prefer {
+				t.Fatalf("prefer sent to backplane: got %v, want [%s]", seen, prefer)
+			}
+			if !strings.Contains(out.String(), "confirmed 3 operation(s)") {
+				t.Fatalf("output: %q", out.String())
+			}
+		})
+	}
+}
+
+// Without --prefer the command sends no prefer, and the 409 of two
+// matching copies tells the operator to run it again with --prefer.
+func TestRunConfirmGroupWithoutPreferShowsTheTwoCopies(t *testing.T) {
+	var seen []string
+	url := confirmGroupTwinBackplane(t, &seen)
+	cmd, out, errBuf := newConfirmGroupTestCmd()
+
+	err := runConfirmGroup(cmd, confirmGroupOptions{
+		ConnectorID: preferTestConnector, GroupKey: "vm", AsSuggested: true, BackplaneOverride: url,
+	})
+	if err == nil {
+		t.Fatal("expected an error for the 409 of two matching copies")
+	}
+	if len(seen) != 1 || seen[0] != "" {
+		t.Fatalf("prefer sent to backplane: got %v, want none", seen)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("stdout should stay empty on error: %q", out.String())
+	}
+	assertNamesPreferRetry(t, errBuf.String())
+}
+
+// A bad --prefer value fails before any request goes out.
+func TestRunConfirmGroupRefusesAnUnknownPrefer(t *testing.T) {
+	var seen []string
+	url := confirmGroupTwinBackplane(t, &seen)
+	cmd, _, errBuf := newConfirmGroupTestCmd()
+
+	err := runConfirmGroup(cmd, confirmGroupOptions{
+		ConnectorID: preferTestConnector, GroupKey: "vm", AsSuggested: true,
+		Prefer: "global", BackplaneOverride: url,
+	})
+	if err == nil {
+		t.Fatal("expected an error for --prefer global")
+	}
+	if !strings.Contains(errBuf.String(), "--prefer must be one of: tenant, builtin, legacy") {
+		t.Fatalf("stderr: %q", errBuf.String())
+	}
+	if len(seen) != 0 {
+		t.Fatalf("no request should reach the backplane; got %v", seen)
+	}
+}
+
+func TestConfirmGroupRegistersPrefer(t *testing.T) {
+	if newConfirmGroupCmd().Flags().Lookup("prefer") == nil {
+		t.Fatal("confirm-group: --prefer flag not registered")
+	}
+}

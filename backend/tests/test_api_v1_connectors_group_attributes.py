@@ -585,6 +585,75 @@ async def test_confirm_of_another_tenants_group_is_not_found(client: TestClient)
     assert all(row.effect is None for row in (await _rows()).values())
 
 
+async def _rows_of(*, tenant_id: uuid.UUID | None) -> list[EndpointDescriptor]:
+    async with get_sessionmaker()() as session:
+        tenant_clause = (
+            EndpointDescriptor.tenant_id.is_(None)
+            if tenant_id is None
+            else EndpointDescriptor.tenant_id == tenant_id
+        )
+        result = await session.execute(
+            select(EndpointDescriptor).where(EndpointDescriptor.product == _PRODUCT, tenant_clause)
+        )
+        return list(result.scalars())
+
+
+async def _confirmed_by(tenant_id: uuid.UUID | None) -> str | None:
+    """Who confirmed the group of the tenant copy, or of the install-wide copy for ``None``."""
+    async with get_sessionmaker()() as session:
+        tenant_clause = (
+            OperationGroup.tenant_id.is_(None)
+            if tenant_id is None
+            else OperationGroup.tenant_id == tenant_id
+        )
+        result = await session.execute(
+            select(OperationGroup.attributes_confirmed_by).where(
+                OperationGroup.product == _PRODUCT, tenant_clause
+            )
+        )
+        return result.scalar_one()
+
+
+@pytest.mark.asyncio
+async def test_confirm_with_two_copies_and_no_copy_named_is_refused_with_both(
+    client: TestClient,
+) -> None:
+    tenant = uuid.uuid4()
+    await _seed_rows(tenant_id=tenant)
+    await _seed_rows(tenant_id=None)
+    key, token = _token(tenant_id=tenant, platform_admin=True)
+
+    response = _post(client, key, token, _CONFIRM, {"as_suggested": True})
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["detail"] == "connector_scope_ambiguous"
+    assert detail["connector_id"] == _CONNECTOR_ID
+    # The error class lists the install-wide copy first.
+    assert [c["tenant_id"] for c in detail["candidates"]] == [None, str(tenant)]
+    for copy in (tenant, None):
+        assert all(row.effect is None for row in await _rows_of(tenant_id=copy))
+    assert await _confirmed_by(tenant) is None
+    assert await _confirmed_by(None) is None
+
+
+@pytest.mark.asyncio
+async def test_confirm_with_two_copies_confirms_only_the_named_copy(client: TestClient) -> None:
+    tenant = uuid.uuid4()
+    await _seed_rows(tenant_id=tenant)
+    await _seed_rows(tenant_id=None)
+    key, token = _token(tenant_id=tenant, platform_admin=True)
+
+    response = _post(client, key, token, f"{_CONFIRM}?prefer=builtin", {"as_suggested": True})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["operations_confirmed"] == 3
+    assert await _confirmed_by(None) == "op-tenant_admin"
+    assert await _confirmed_by(tenant) is None
+    assert all(row.effect is not None for row in await _rows_of(tenant_id=None))
+    assert all(row.effect is None for row in await _rows_of(tenant_id=tenant))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "body",
