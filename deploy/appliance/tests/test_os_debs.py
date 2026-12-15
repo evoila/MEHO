@@ -5,7 +5,9 @@
 that a release run of appliance-build.yml makes the OS-package file from.
 
 - cis/os-debs.sh against stand-ins for dpkg-query, apt-cache and apt-get,
-  and once against the real dpkg-query and apt-cache of this machine.
+  and once against the real dpkg-query and apt-cache of this machine. The
+  temporary folder of a test is the root folder of its fake build VM
+  (MEHO_TEST_ROOT): the script checks every folder from there down.
 - cis/harden.sh --os-debs on the fake build VM of test_harden.py: the
   download runs before the firewall closes.
 - Step 3 of build.sh against a stand-in ssh and scp that keep the build
@@ -122,6 +124,16 @@ def write_stub(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
+def first_open_folder(path: Path) -> Path | None:
+    """The first folder on the way from the root of this machine to path
+    that a user other than root and the user of the tests can change."""
+    for folder in [*reversed(path.parents), path]:
+        state = folder.stat()
+        if state.st_uid not in (0, os.geteuid()) or state.st_mode & 0o022:
+            return folder
+    return None
+
+
 def write_answers(fake: Path) -> None:
     """The answers of the three stand-ins for a build VM with four packages."""
     fake.mkdir(parents=True, exist_ok=True)
@@ -138,8 +150,13 @@ def write_answers(fake: Path) -> None:
 
 class OsDebsScriptTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.work = Path(tempfile.mkdtemp(prefix="meho-os-debs-test-"))
+        # The folders of a test are closed for other users, like the build
+        # VM's own, whatever umask the tests run with.
+        self.addCleanup(os.umask, os.umask(0o022))
+        self.work = Path(tempfile.mkdtemp(prefix="meho-os-debs-test-")).resolve()
         self.addCleanup(shutil.rmtree, self.work)
+        # The root folder of the fake build VM. None: a real machine.
+        self.machine_root: Path | None = self.work
         self.fake = self.work / "fake"
         self.out = self.work / "out"
         write_answers(self.fake)
@@ -160,6 +177,8 @@ class OsDebsScriptTests(unittest.TestCase):
             "MEHO_FAKE": str(self.fake),
             "LC_ALL": "C",
         }
+        if self.machine_root is not None:
+            env["MEHO_TEST_ROOT"] = str(self.machine_root)
         return subprocess.run(
             ["bash", str(OS_DEBS_SH), *(arguments or (str(self.out),))],
             env=env,
@@ -291,6 +310,89 @@ class OsDebsScriptTests(unittest.TestCase):
                 self.assertEqual([], list(parent.iterdir()))
                 self.assertEqual([], self.calls("apt-get"))
 
+    def test_a_folder_higher_up_that_other_users_can_change_stops(self) -> None:
+        # The folder that holds the packages folder is closed. A folder
+        # above it is not: another user could rename what is in it.
+        for mode in (0o775, 0o757, 0o1777):
+            with self.subTest(mode=oct(mode)):
+                shared = self.work / f"shared-{mode:o}"
+                build = shared / "build" / "deeper"
+                build.mkdir(parents=True)
+                shared.chmod(mode)
+
+                result = self.run_script(str(build / "packages"))
+
+                self.assert_fails(result, f"Other users can change {shared} ")
+                self.assertIn(f"not safe in {build / 'packages'}", result.stderr)
+                self.assertEqual([], list(build.iterdir()))
+                self.assertEqual([], self.calls("apt-get"))
+
+    def test_a_folder_above_of_another_user_stops(self) -> None:
+        # The script takes only folders of root and of the user who runs
+        # it. The tests cannot make a folder of another user, so a stand-in
+        # for stat answers with another owner for one folder.
+        foreign = self.work / "foreign"
+        (foreign / "build").mkdir(parents=True)
+        write_stub(
+            self.work / "bin" / "stat",
+            "#!/bin/sh\n"
+            'for last in "$@"; do :; done\n'
+            f'[ "$last" = "{foreign}" ] && [ "$2" = "%u %a" ] && echo "4242 755" && exit 0\n'
+            f'exec {shutil.which("stat")} "$@"\n',
+        )
+
+        result = self.run_script(str(foreign / "build" / "packages"))
+
+        self.assert_fails(result, f"Other users can change {foreign} (owner 4242, mode 755)")
+        self.assertEqual([], self.calls("apt-get"))
+
+    def test_a_link_on_the_way_is_followed_and_the_real_folders_are_checked(self) -> None:
+        shared = self.work / "shared"
+        (shared / "build").mkdir(parents=True)
+        shared.chmod(0o777)
+        (self.work / "to-shared").symlink_to(shared / "build")
+        closed = self.work / "closed"
+        (closed / "build").mkdir(parents=True)
+        (self.work / "to-closed").symlink_to(Path("closed") / "build")
+
+        refused = self.run_script(str(self.work / "to-shared" / "packages"))
+
+        self.assert_fails(refused, f"Other users can change {shared} ")
+        self.assertEqual([], list((shared / "build").iterdir()))
+        self.assertEqual([], self.calls("apt-get"))
+
+        taken = self.run_script(str(self.work / "to-closed" / "packages"))
+
+        self.assertEqual(0, taken.returncode, taken.stderr)
+        real = closed / "build" / "packages"
+        self.assertEqual(FILES, sorted(path.name for path in real.iterdir()))
+        self.assertIn(f"to {real}\n", taken.stdout)
+
+    def test_a_link_that_leaves_the_machine_root_stops(self) -> None:
+        outside = Path(tempfile.mkdtemp(prefix="meho-os-debs-outside-"))
+        self.addCleanup(shutil.rmtree, outside)
+        (self.work / "out-of-here").symlink_to(outside)
+
+        result = self.run_script(str(self.work / "out-of-here" / "packages"))
+
+        self.assert_fails(result, f"is not in {self.work}.")
+        self.assertEqual([], list(outside.iterdir()))
+        self.assertEqual([], self.calls("apt-get"))
+
+    def test_on_a_real_machine_the_check_starts_at_the_root_folder(self) -> None:
+        # Without a fake machine root, the temporary folder of this test is
+        # below a folder like /tmp, which everyone can write.
+        open_folder = first_open_folder(self.work)
+        if open_folder is None:
+            self.skipTest("no folder above the temporary folder is open for other users")
+        self.machine_root = None
+
+        result = self.run_script()
+
+        self.assert_fails(result, f"Other users can change {open_folder} ")
+        self.assertFalse(self.out.exists())
+        self.assertEqual([], self.calls("apt-get"))
+
     def test_a_missing_folder_above_stops(self) -> None:
         result = self.run_script(str(self.work / "missing" / "os-debs"))
 
@@ -388,6 +490,8 @@ class HardenWithOsDebsTests(unittest.TestCase):
     """harden.sh --os-debs on the fake build VM of test_harden.py."""
 
     def setUp(self) -> None:
+        # The folders of the fake build VM are closed for other users.
+        self.addCleanup(os.umask, os.umask(0o022))
         self.vm = test_harden.FakeBuildVM()
         self.addCleanup(self.vm.close)
         write_answers(self.vm.fake)
@@ -405,7 +509,7 @@ class HardenWithOsDebsTests(unittest.TestCase):
         self.debs = self.vm.host_path(VM_OS_DEBS)
         self.debs.parent.mkdir(parents=True, exist_ok=True)
         self.debs.parent.chmod(0o755)
-        for tool in ("stat", "find"):
+        for tool in ("stat", "find", "readlink"):
             (self.vm.tools / tool).symlink_to(str(shutil.which(tool)))
 
     def run_harden(self, *options: str) -> subprocess.CompletedProcess[str]:
@@ -454,6 +558,22 @@ class HardenWithOsDebsTests(unittest.TestCase):
         self.assertEqual([], [call for call in self.vm.calls("nft") if call.startswith("nft -f")])
         # Only the fixes ran, not the scan.
         self.assertEqual(1, len(self.vm.calls("oscap")))
+
+    def test_a_folder_above_that_others_can_change_stops_before_the_firewall_closes(
+        self,
+    ) -> None:
+        # /var of the fake build VM, two folders above the packages folder.
+        self.debs.parent.parent.chmod(0o777)
+
+        result = self.run_harden("--os-debs", VM_OS_DEBS)
+
+        self.assertEqual(1, result.returncode, result.stdout)
+        fail_lines = [line for line in result.stderr.splitlines() if line.startswith("[FAIL]")]
+        self.assertEqual(1, len(fail_lines), result.stderr)
+        self.assertIn(f"Other users can change {self.vm.host_path('/var')} ", fail_lines[0])
+        self.assertFalse(self.debs.exists())
+        self.assertEqual([], [call for call in self.vm.calls() if " download " in call])
+        self.assertEqual([], [call for call in self.vm.calls("nft") if call.startswith("nft -f")])
 
     def test_without_the_option_nothing_is_downloaded(self) -> None:
         result = self.vm.run()
@@ -513,7 +633,11 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
     run_build = test_build.BuildWithoutVmInfoTest.run_build
 
     def setUp(self) -> None:
+        # The folders of a test are closed for other users, whatever umask
+        # the tests run with.
+        self.addCleanup(os.umask, os.umask(0o022))
         self.build_setup()
+        self.root = self.root.resolve()
         for name, body in BUILD_STUBS.items():
             write_stub(self.root / "bin" / name, body)
         self.vm_debs = self.root / "vm" / VM_OS_DEBS.lstrip("/")
@@ -558,6 +682,10 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         log = self.ssh_lines()
         [harden] = [line for line in log if "harden.sh" in line]
         self.assertIn(f"--os-debs {VM_OS_DEBS}", harden)
+        # The copy lands inside the folder of the packages, and the build
+        # compares the checksums there.
+        [copy] = [line for line in log if line.startswith("scp ") and VM_OS_DEBS in line]
+        self.assertTrue(copy.endswith(f":{VM_OS_DEBS} {self.out_debs}/.from-build-vm"), copy)
         # Gone from the build VM before the clean, so not in the OVA.
         self.assertFalse(self.vm_debs.exists())
         removed = next(i for i, line in enumerate(log) if f"sudo rm -rf {VM_OS_DEBS}" in line)
@@ -638,8 +766,115 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         result = self.run_build("--from-step", "3")
 
         self.assert_stopped_in_step_3(result, "the checksums differ")
-        # The packages stay on the build VM for a look.
+        # The packages stay on the build VM for a look. Nothing of the copy
+        # stays on the runner.
         self.assertTrue(self.vm_debs.exists())
+        self.assertEqual([], list(self.out_debs.iterdir()))
+
+    def assert_refused_before_step_1(
+        self, result: subprocess.CompletedProcess[str], words: str
+    ) -> None:
+        self.assertEqual(1, result.returncode, result.stdout)
+        fail_lines = [line for line in result.stderr.splitlines() if line.startswith("[FAIL]")]
+        self.assertEqual(1, len(fail_lines), result.stderr)
+        self.assertIn(words, fail_lines[0])
+        self.assertIn(" Fix: ", fail_lines[0])
+        # Nothing ran: no step, no call to vCenter, no call to the build VM.
+        self.assertNotIn("== Step", result.stdout)
+        self.assertFalse(self.log.exists())
+        self.assertFalse(self.ssh_log.exists())
+
+    def test_a_folder_in_a_shared_folder_is_refused_before_the_build_starts(self) -> None:
+        # The group may write, or everyone may write, and no sticky bit:
+        # another user could rename the packages folder and put another
+        # folder in its place.
+        for mode in (0o775, 0o777):
+            with self.subTest(mode=oct(mode)):
+                shared = self.root / f"shared-{mode:o}"
+                shared.mkdir()
+                shared.chmod(mode)
+
+                result = self.run_build("--os-debs", str(shared / "os-debs"))
+
+                self.assert_refused_before_step_1(result, f"Other users can change {shared} ")
+                self.assertEqual([], list(shared.iterdir()))
+
+    def test_a_shared_folder_higher_up_is_refused_too(self) -> None:
+        shared = self.root / "shared"
+        (shared / "mine").mkdir(parents=True)
+        shared.chmod(0o777)
+
+        # The folder that holds the packages folder exists, or the build
+        # would have to make it.
+        for folder in (shared / "mine" / "os-debs", shared / "mine" / "new" / "os-debs"):
+            with self.subTest(folder=folder):
+                result = self.run_build("--os-debs", str(folder))
+
+                self.assert_refused_before_step_1(result, f"Other users can change {shared} ")
+                self.assertEqual([], list((shared / "mine").iterdir()))
+
+    def test_a_link_to_a_folder_in_a_shared_folder_is_refused(self) -> None:
+        shared = self.root / "shared"
+        (shared / "mine").mkdir(parents=True)
+        shared.chmod(0o777)
+        (self.root / "link").symlink_to(shared / "mine")
+
+        result = self.run_build("--os-debs", str(self.root / "link" / "os-debs"))
+
+        self.assert_refused_before_step_1(result, f"Other users can change {shared} ")
+        self.assertEqual([], list((shared / "mine").iterdir()))
+
+    def test_a_link_in_place_of_the_folder_is_refused(self) -> None:
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (self.root / "out").mkdir()
+        self.out_debs.symlink_to(elsewhere)
+
+        result = self.run_build()
+
+        self.assert_refused_before_step_1(result, f"{self.out_debs} is a link")
+
+    def test_a_folder_below_a_folder_like_tmp_is_taken(self) -> None:
+        # Everyone can write a folder with the sticky bit, but only the
+        # owner renames or removes what is in it.
+        sticky = self.root / "sticky"
+        sticky.mkdir()
+        sticky.chmod(0o1777)
+
+        result = self.run_build("--from-step", "3", "--os-debs", str(sticky / "os-debs"))
+
+        self.assertIn("== Step 4: clean for copying", result.stdout)
+        self.assertEqual(FILES, sorted(path.name for path in (sticky / "os-debs").iterdir()))
+
+    def test_the_build_names_the_real_path_of_a_folder_behind_a_link(self) -> None:
+        real = self.root / "real"
+        real.mkdir()
+        (self.root / "link").symlink_to(real)
+
+        result = self.run_build(
+            "--from-step", "3", "--os-debs", str(self.root / "link" / "os-debs")
+        )
+
+        self.assertIn("== Step 4: clean for copying", result.stdout)
+        self.assertEqual(FILES, sorted(path.name for path in (real / "os-debs").iterdir()))
+        self.assertIn(
+            f"[ok]   the 4 OS packages of this build are in {real / 'os-debs'},", result.stdout
+        )
+
+    def test_the_build_takes_the_folder_that_the_workflow_names_on_this_runner(self) -> None:
+        """The workflow gives the build a folder in the temporary folder of
+        the runner. In CI these tests run on the runners of the build job,
+        so this shows that the build takes a folder there."""
+        runner_temp = os.environ.get("RUNNER_TEMP")
+        if not runner_temp:
+            self.skipTest("RUNNER_TEMP is not set: this is not a runner of the workflow")
+        work = Path(tempfile.mkdtemp(prefix="meho-os-debs-test-", dir=runner_temp))
+        self.addCleanup(shutil.rmtree, work)
+
+        result = self.run_build("--from-step", "3", "--os-debs", str(work / "os-debs"))
+
+        self.assertIn("== Step 4: clean for copying", result.stdout, result.stderr)
+        self.assertEqual(FILES, sorted(path.name for path in (work / "os-debs").iterdir()))
 
 
 def workflow_steps() -> list[list[str]]:

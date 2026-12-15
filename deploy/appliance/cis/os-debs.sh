@@ -14,7 +14,10 @@
 # Ubuntu archive.
 #
 # The release signs these files. So only root ever writes <dir>:
-#   - the folder that holds <dir> must be one that only root can change;
+#   - only root can change the way to <dir>: every folder from the root of
+#     the machine down to the folder that holds <dir> belongs to root, and
+#     the group and others cannot write it (closed-path.sh). A folder like
+#     /tmp is refused. The check follows links and runs before the download;
 #   - <dir> is made new for each run, for root only. A folder of an earlier
 #     run goes first, when it holds nothing but .deb files;
 #   - apt downloads as root, not as its own user _apt;
@@ -38,6 +41,14 @@
 #   2  wrong usage
 
 set -Eeuo pipefail
+
+# Tests set MEHO_TEST_ROOT to the root folder of their fake build VM, like
+# harden.sh. The check of the way to <dir> then starts at that folder. On a
+# real machine it is not set.
+HOST_ROOT="${MEHO_TEST_ROOT:-}"
+
+# shellcheck source=/dev/null
+source "$(dirname -- "${BASH_SOURCE[0]}")/closed-path.sh"
 
 ok() { printf '[ok]   %s\n' "$*"; }
 
@@ -81,23 +92,16 @@ offered_versions() {
     awk -F'[|]' '$3 ~ / Packages *$/ { gsub(/ /, "", $1); gsub(/ /, "", $2); print $1 "=" $2 }' <<<"$table"
 }
 
-# new_folder <dir>: make <dir> new, for root only, in a folder that only
-# root can change, and put its full path into FOLDER. Without root (the
+# new_folder <dir>: make <dir> new, for root only, at the end of a way that
+# only root can change, and put its real path into FOLDER. Without root (the
 # tests), the user who runs the script counts like root.
 FOLDER=""
 new_folder() {
-    local dir=${1%/} parent state owner mode other
-    parent=$(cd -P -- "$(dirname -- "$dir")" 2>/dev/null && pwd -P) ||
-        fail "The folder that holds $dir does not exist." "use a folder under /var/lib on the build VM."
-    dir=${parent%/}/${dir##*/}
-    state=$(stat -c '%u %a' -- "$parent")
-    owner=${state% *}
-    mode=${state#* }
-    # 022: the group or everyone may write.
-    if [[ $owner != 0 && $owner != "$EUID" ]] || ((8#$mode & 8#022)); then
-        fail "Other users can change $parent (owner $owner, mode $mode), so the OS packages are not safe in $dir." \
-            "use a folder under /var/lib on the build VM, which only root can change."
-    fi
+    local dir=${1%/} other
+    closed_path "$(dirname -- "$dir")" "${HOST_ROOT:-/}" no ||
+        fail "$CLOSED_PATH_WHY So the OS packages are not safe in $dir." \
+            "use a folder under /var/lib on the build VM, where only root can change every folder of the path."
+    dir=${CLOSED_PATH%/}/${dir##*/}
     if [[ -e $dir || -L $dir ]]; then
         [[ -d $dir && ! -L $dir ]] ||
             fail "$dir exists and is not a folder." "look at it on the build VM and remove it, then run the build again from step 3."

@@ -40,6 +40,11 @@ set -Eeuo pipefail
 APPLIANCE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 readonly APPLIANCE_DIR
 
+# closed_path: only root and the user of the build can change the way to a
+# folder.
+# shellcheck source=/dev/null
+source "$APPLIANCE_DIR/cis/closed-path.sh"
+
 # The Ubuntu 24.04 cloud image OVA, one fixed serial, and the sha256 from
 # the SHA256SUMS file next to it. To move to a newer serial, change both.
 readonly DEFAULT_BASE_IMAGE_URL=https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-amd64.ova
@@ -95,6 +100,8 @@ Usage:
                  The folder for the OS packages of the build, one .deb file
                  for every OS package in the OVA. Default: <out-dir>/os-debs.
                  Its .deb files of an earlier build go; other files stay.
+                 Every folder of the path to it must belong to you or to
+                 root, and no other user may be able to write one of them.
   --from-step N  Go on from step N with the build VM that exists: 2 the
                  form-2 install, 3 the appliance pieces and the hardening,
                  4 the clean,
@@ -541,45 +548,82 @@ harden_os() {
     ok "the OS is hardened to CIS Ubuntu 24.04 Level 1 - Server; the scan's result list is $OUT_DIR/$results"
 }
 
+# os_debs_path_closed <folder>: stop when another user can change the way to
+# <folder>. Every folder on it, from the root down to <folder>, belongs to
+# the user of the build or to root, and no other user can write, rename or
+# replace one of them (cis/closed-path.sh). A folder like /tmp counts as
+# closed: there only the owner renames or removes a file. CLOSED_PATH holds
+# the real path.
+os_debs_path_closed() {
+    closed_path "$1" / yes ||
+        fail "$CLOSED_PATH_WHY So the OS packages are not safe in $OS_DEBS_DIR." \
+            "take the write right of the group and of others from that folder with 'chmod go-w', or name a folder with --os-debs that only you can change. Every folder of the path must belong to you or to root."
+}
+
 # prepare_os_debs_dir: the folder of --os-debs, before the build VM is
 # touched. The release signs the files in it, so only the user of the build
-# writes it. Its .deb files of an earlier build go now, so none is left
-# also when this build stops; every other file stays.
+# can change the folder and the way to it. Its .deb files of an earlier
+# build go now, so none is left also when this build stops; every other
+# file stays.
 prepare_os_debs_dir() {
-    mkdir -p "$OS_DEBS_DIR"
+    local parent name there
+    parent=$(dirname -- "$OS_DEBS_DIR")
+    name=$(basename -- "$OS_DEBS_DIR")
+    # First the part of the way that exists, so no folder is made in a
+    # place that another user can change.
+    there=$parent
+    while [[ ! -e $there && ! -L $there ]]; do
+        there=$(dirname -- "$there")
+    done
+    os_debs_path_closed "$there"
+    mkdir -p -- "$parent"
+    os_debs_path_closed "$parent"
+    OS_DEBS_DIR=${CLOSED_PATH%/}/$name
+    [[ ! -L $OS_DEBS_DIR ]] ||
+        fail "$OS_DEBS_DIR is a link, so the OS packages are not safe in it." \
+            "name the folder itself with --os-debs."
+    mkdir -p -- "$OS_DEBS_DIR"
     [[ -O $OS_DEBS_DIR ]] ||
         fail "The folder $OS_DEBS_DIR belongs to another user, so the OS packages are not safe in it." \
             "name a folder of your own with --os-debs."
-    chmod go-w "$OS_DEBS_DIR"
-    rm -f "$OS_DEBS_DIR"/*.deb
+    chmod go-w -- "$OS_DEBS_DIR"
+    rm -f -- "$OS_DEBS_DIR"/*.deb
 }
 
 # collect_os_debs: the OS packages that the hardening downloaded on the
 # build VM (cis/os-debs.sh) go to the folder of --os-debs. The release makes
-# the OS-package file from them. The build reads them back: the files here
-# have the checksums of the files on the build VM. The folder on the build
-# VM goes, so it is not in the OVA. Without packages the build stops here.
+# the OS-package file from them. The copy lands in a folder inside the
+# folder of --os-debs, which only the user of the build can change, and the
+# build reads it back there: the files have the checksums of the files on
+# the build VM. The folder on the build VM goes, so it is not in the OVA.
+# Without packages the build stops here.
 #
 # The hardening has closed the firewall by now, so the build VM no longer
 # reaches the Ubuntu archive and step 3 cannot run again on it. After a
 # failure here, only a new build helps.
 collect_os_debs() {
     local build_host=$BUILD_USER@${MEHO_BUILD_ADDRESS%/*} want got count
+    local incoming=$OS_DEBS_DIR/.from-build-vm
     local new_build="the build VM is hardened and no longer reaches the Ubuntu archive, so step 3 cannot run again on it. Destroy it with 'govc vm.destroy $VM' and run the build again from step 1."
-    rm -rf "$WORK/os-debs"
-    scp_build -r "$build_host:$BUILD_VM_OS_DEBS" "$WORK/os-debs" ||
+    rm -rf -- "$incoming"
+    if ! scp_build -r "$build_host:$BUILD_VM_OS_DEBS" "$incoming"; then
+        rm -rf -- "$incoming"
         fail "The OS packages did not come back from the build VM." \
-            "check the free space in $OUT_DIR and the connection to the build VM. Then: $new_build"
+            "check the free space in $OS_DEBS_DIR and the connection to the build VM. Then: $new_build"
+    fi
     want=$(ssh_build "cd $BUILD_VM_OS_DEBS && sha256sum -- *.deb | LC_ALL=C sort") || want=""
-    got=$(cd "$WORK/os-debs" && sha256sum -- *.deb 2>/dev/null | LC_ALL=C sort) || got=""
-    [[ -n $want ]] ||
-        fail "The build VM has no OS package in $BUILD_VM_OS_DEBS, so this build has no OS update packages." \
-            "read the lines of cis/os-debs.sh above. Then: $new_build"
-    [[ $got == "$want" ]] ||
+    got=$(cd "$incoming" && sha256sum -- *.deb 2>/dev/null | LC_ALL=C sort) || got=""
+    if [[ -z $want || $got != "$want" ]]; then
+        rm -rf -- "$incoming"
+        [[ -n $want ]] ||
+            fail "The build VM has no OS package in $BUILD_VM_OS_DEBS, so this build has no OS update packages." \
+                "read the lines of cis/os-debs.sh above. Then: $new_build"
         fail "The OS packages on the runner are not the files of the build VM: the checksums differ." \
-            "check the free space in $OUT_DIR. Then: $new_build"
+            "check the free space in $OS_DEBS_DIR. Then: $new_build"
+    fi
     ssh_build "sudo rm -rf $BUILD_VM_OS_DEBS"
-    mv "$WORK/os-debs"/*.deb "$OS_DEBS_DIR/"
+    mv -- "$incoming"/*.deb "$OS_DEBS_DIR/"
+    rm -rf -- "$incoming"
     count=$(wc -l <<<"$got")
     ok "the $count OS packages of this build are in $OS_DEBS_DIR, for the OS-package file of the release"
 }
@@ -645,12 +689,18 @@ export_ova() {
 
 main() {
     parse_options "$@"
+    # Only the user of the build writes what the build makes.
+    umask 022
     mkdir -p "$OUT_DIR"
     WORK=$(mktemp -d "$OUT_DIR/.build.XXXXXX")
     trap 'rm -rf "$WORK"' EXIT
     check_settings
     trap 'on_error "$?" "$LINENO"' ERR
     prepare_os_packages_key
+    # Before step 1, so a folder that is not safe stops the build at once.
+    if ((FROM_STEP <= 3)); then
+        prepare_os_debs_dir
+    fi
 
     if ((FROM_STEP <= 1)); then
         step "Step 1: the base image"
@@ -666,7 +716,6 @@ main() {
     fi
     if ((FROM_STEP <= 3)); then
         step "Step 3: the appliance pieces and the OS hardening"
-        prepare_os_debs_dir
         add_appliance_pieces
         install_os_packages_key
         harden_os

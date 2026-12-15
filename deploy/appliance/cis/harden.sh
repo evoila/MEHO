@@ -137,8 +137,8 @@ Usage:
   --results <file>  Where the scan's result list goes, one line per rule.
   --os-debs <dir>   Download every installed OS package into this folder,
                     before the firewall blocks the way to the Ubuntu archive
-                    (os-debs.sh). The folder is made new, in a folder that
-                    only root can change.
+                    (os-debs.sh). The folder is made new, at the end of a
+                    path that only root can change.
   -h, --help        Show this help and stop.
 HELP
 }
