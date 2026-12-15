@@ -100,8 +100,9 @@ from typing import Any, Final
 from urllib.parse import quote
 
 import structlog
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
+from starlette.datastructures import FormData
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
@@ -146,7 +147,14 @@ from meho_backplane.ui.routes.approvals.render import (
     set_csrf_cookie,
 )
 from meho_backplane.ui.routes.approvals.sign_in import fresh_sign_in_url
-from meho_backplane.ui.routes.approvals.step_limit import mark_refused, refuse_decision
+from meho_backplane.ui.routes.approvals.step_limit import (
+    StepRefusal,
+    counted_click,
+    mark_refused,
+    refused_step_page,
+    refused_step_window,
+    typed,
+)
 from meho_backplane.ui.routes.approvals.touch_attempts import failed_start_note
 from meho_backplane.ui.routes.work_ref_form import (
     filter_work_ref,
@@ -258,7 +266,7 @@ def build_in_order_router() -> APIRouter:
         run.warnings = group_warnings([s.row for s in run.steps])
         return await _render(request, session, ref, run, reason="", started=False)
 
-    @router.post("/ui/approvals/in-order", response_class=HTMLResponse)
+    @counted_click(router, "/ui/approvals/in-order", _InOrderRunRoute)
     async def approvals_in_order_run(
         request: Request,
         session: UISessionContext = _require_session,
@@ -272,13 +280,6 @@ def build_in_order_router() -> APIRouter:
         if refused is not None:
             return _render_refused(request, refused)
         operator = await _routes._resolve_operator(session)
-        # A person over the limit of decision clicks gets the list back
-        # with one sentence; the run approves nothing (#6218).
-        refusal = await refuse_decision(operator)
-        if refusal is not None:
-            run = _Run(steps=await _load_steps(operator, ref), warnings=[refusal.text])
-            answer = await _render(request, session, ref, run, reason=reason, started=False)
-            return mark_refused(answer, refusal)
         confirmed = _parse_confirm_id(confirm_id)
         shown = {_parse_request_id(raw, "step_id") for raw in step_id}
         run = _Run(steps=await _load_steps(operator, ref))
@@ -303,6 +304,58 @@ def build_in_order_router() -> APIRouter:
         return response
 
     return router
+
+
+class _InOrderRunRoute(_routes.DecisionClickRoute):
+    """The start of "Approve group in order": the click is counted first.
+
+    A person over the limit of decision clicks gets the list back with one
+    sentence. The run approves nothing. The form of the list holds again
+    what the person sent: the ticket, the reason, and the step they said
+    yes to. A ticket id that MEHO refuses has no list to show, so its
+    answer is the small window with the same sentence.
+    """
+
+    async def refused_answer(
+        self,
+        request: Request,
+        session: UISessionContext,
+        operator: Operator,
+        refusal: StepRefusal,
+        form: FormData,
+    ) -> Response:
+        reason = typed(form, "reason")
+        if not _routes._is_htmx(request):
+            return refused_step_page(request, refusal, reason=reason)
+        ref, ticket_refused = _ticket(typed(form, "work_ref"))
+        if ticket_refused is not None:
+            return refused_step_window(request, refusal, reason=reason)
+        run = _Run(steps=await _load_steps(operator, ref), warnings=[refusal.text])
+        run.waiting = _asked_about(run.steps, typed(form, "confirm_id"))
+        answer = await _render(request, session, ref, run, reason=reason, started=False)
+        return mark_refused(answer, refusal)
+
+
+def _asked_about(steps: list[_Step], raw_confirm_id: str) -> _Step | None:
+    """The pending step the person said yes to in a click that was refused.
+
+    The window asks about that step again, so a second try sends the same
+    yes. ``None`` when the form named no such step.
+    """
+    try:
+        confirmed = uuid.UUID(raw_confirm_id)
+    except ValueError:
+        return None
+    pending = ApprovalRequestStatus.PENDING.value
+    for step in steps:
+        if (
+            step.row.id == confirmed
+            and step.row.status == pending
+            and step.safety_level in _CONFIRM_LEVELS
+        ):
+            step.outcome = "waiting"
+            return step
+    return None
 
 
 def _ticket(raw: str) -> tuple[str, str | None]:

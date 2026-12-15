@@ -8,9 +8,16 @@
   ``Retry-After``, also for an id that names no request.
 * A start of "Approve group in order" over the limit approves nothing.
 * The decision limit counts whatever ``APPROVAL_PRESENCE_TOUCH`` says.
+* Every decision click of a signed-in person counts, also one with a
+  reason that is too long or a ticket id that MEHO refuses.
 * A touch start over the touch limit starts no touch. A start that sends
-  no prompt uses up no touch.
+  no prompt uses up no touch. A refused start stores no pending sign-in.
 * When Valkey is down, a touch does not start, and an approve still works.
+  The audit row of that approve says that a touch was tried.
+* A refused step shows again what the person typed. A plain form post
+  gets a page with the sentence.
+* A refusal whose audit row cannot be written answers 500
+  ``audit_write_failed``, and the step stays refused.
 * The console script ``approval-step-refused.js`` puts the refused answer
   into the page.
 """
@@ -19,8 +26,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import html
 import json
 import os
+import re
 import shutil
 import subprocess
 import uuid
@@ -32,17 +41,21 @@ import httpx
 import pytest
 import respx
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequestStatus, AuditLog
+from meho_backplane.operations import approval_rate_limit as limits
+from meho_backplane.operations.approval_queue import MAX_REASON_LENGTH
 from meho_backplane.operations.approval_rate_limit import (
     RATE_LIMITED_PATH,
     TOO_MANY_APPROVAL_STEPS,
     TOUCH_LIMIT_UNAVAILABLE,
 )
 from meho_backplane.settings import get_settings
-from meho_backplane.ui.csrf import CSRF_HEADER_NAME
+from meho_backplane.ui.auth import verifier_store
+from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
 from meho_backplane.ui.paths import static_src_dir, templates_dir
 from meho_backplane.ui.routes.approvals.step_limit import STEP_REFUSED_HEADER
 from tests._console_app import console_app_guard
@@ -50,9 +63,11 @@ from tests._runner_enroll_fakes import BrokenValkey
 from tests.conftest import public_jwks
 from tests.test_ui_approvals import (
     _HX_HEADERS,
+    _RESOLVE_OPERATOR,
     _RESUME_DISPATCH,
     _REVIEWER_SUB,
     _TENANT_A,
+    _authenticated_client,
     _bff_env,
     _csrf_token,
     _dispatch_result,
@@ -60,7 +75,14 @@ from tests.test_ui_approvals import (
     _request_status,
     _seed_session_sync,
 )
-from tests.test_ui_approvals_in_order import _fake_resume, _seed, _session
+from tests.test_ui_approvals_in_order import (
+    _REF,
+    _RESUME,
+    _fake_resume,
+    _seed,
+    _session,
+    _ticket_ids,
+)
 from tests.test_ui_approvals_in_order import _post as _post_in_order
 from tests.test_ui_approvals_touch import (
     _challenges,
@@ -81,6 +103,15 @@ _REJECTED = ApprovalRequestStatus.REJECTED.value
 _GET_CLIENT = "meho_backplane.operations.approval_rate_limit.get_broadcast_client"
 _UNKNOWN = uuid.UUID("99999999-9999-9999-9999-999999999999")
 _SECOND_SUB = "reviewer-2"
+_NOW = 1_800_000_030  # 30 seconds into a 60 second window
+_TYPED = 'the change window of <team A> & "team B"'
+_APPROVAL_WINDOW = '<dialog id="meho-approvals-modal"'
+
+
+@pytest.fixture(autouse=True)
+def _one_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clock of the counter stands still: every test counts in one window."""
+    monkeypatch.setattr(limits, "_now", lambda: _NOW)
 
 
 def _set(monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
@@ -92,9 +123,10 @@ def _set(monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
 def _click(
     touch: _Touch,
     verb: str,
-    request_id: uuid.UUID | None = None,
+    request_id: object = None,
     *,
     htmx: bool = True,
+    reason: str = "checked",
 ) -> Any:
     """Click Approve (``approve``) or Deny (``reject``) in the approval window."""
     headers = {CSRF_HEADER_NAME: touch.csrf}
@@ -107,17 +139,17 @@ def _click(
     ):
         return touch.client.post(
             f"/ui/approvals/{request_id or touch.rid}/{verb}",
-            data={"reason": "checked"},
+            data={"reason": reason},
             headers=headers,
         )
 
 
-def _start(touch: _Touch, *, htmx: bool = True) -> Any:
+def _start(touch: _Touch, *, htmx: bool = True, reason: str = "checked") -> Any:
     """Open the touch card and click "Touch to approve"."""
     assert touch.card().status_code == 200
     challenge = _challenges()[-1]
     if htmx:
-        return touch.start(challenge.id)
+        return touch.start(challenge.id, reason)
     with (
         respx.mock(assert_all_called=False) as router,
         touch.signed_in(),
@@ -127,10 +159,36 @@ def _start(touch: _Touch, *, htmx: bool = True) -> Any:
             f"/ui/approvals/{touch.rid}/touch/start",
             data={
                 "challenge_id": str(challenge.id),
+                "reason": reason,
                 "csrf_token": touch.csrf,
                 "meho_tenant": str(_TENANT_A),
             },
         )
+
+
+def _in_order(session_id: uuid.UUID, resume: AsyncMock, **form: str) -> Any:
+    """Click "Start: approve in order" in the window of the change ticket, with htmx."""
+    csrf = _csrf_token(session_id)
+    reviewer = _operator(
+        tenant_id=_TENANT_A, sub=_REVIEWER_SUB, role=TenantRole.TENANT_ADMIN, sign_in_age=0
+    )
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        client.cookies.set(CSRF_COOKIE_NAME, csrf)
+        with (
+            patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=reviewer),
+            patch(_RESUME, resume),
+        ):
+            return client.post(
+                "/ui/approvals/in-order",
+                data={
+                    "work_ref": _REF,
+                    "reason": "change window",
+                    "step_id": _ticket_ids(),
+                    **form,
+                },
+                headers={**_HX_HEADERS, CSRF_HEADER_NAME: csrf},
+            )
 
 
 def _limit_rows() -> list[AuditLog]:
@@ -140,6 +198,37 @@ def _limit_rows() -> list[AuditLog]:
             return list(rows.scalars().all())
 
     return asyncio.run(_do())
+
+
+def _no_database() -> Any:
+    raise OperationalError("INSERT", {}, Exception("the database is away"))
+
+
+def _reason_field(text: str) -> str:
+    """The text in the reason field of the window."""
+    found = re.search(r'<textarea[^>]*name="reason"[^>]*>(.*?)</textarea>', text, re.DOTALL)
+    assert found is not None, text
+    return html.unescape(found.group(1))
+
+
+def _hidden(text: str, name: str) -> list[str]:
+    """The values of the hidden form fields *name* of the window."""
+    values = re.findall(rf'<input type="hidden" name="{name}" value="([^"]*)"', text)
+    return [html.unescape(value) for value in values]
+
+
+def _refused_page(response: Any) -> str:
+    """The part of a full page that shows a refused step. It is in no window."""
+    assert _APPROVAL_WINDOW not in response.text
+    assert "<!doctype html>" in response.text.lower()
+    found = re.search(
+        r"<section[^>]*data-approval-step-refused-page[^>]*>(.*?)</section>",
+        response.text,
+        re.DOTALL,
+    )
+    assert found is not None, response.text
+    assert "<dialog" not in found.group(1)
+    return html.unescape(found.group(1))
 
 
 # ---------------------------------------------------------------------------
@@ -278,11 +367,129 @@ def test_with_valkey_down_an_approve_click_still_approves(
     """An approval must stay possible while the counter store is away."""
     _set(monkeypatch, APPROVAL_PRESENCE_TOUCH=touch_setting, APPROVAL_DECIDE_LIMIT="1")
     touch = _Touch(level="caution")
-    with patch(_GET_CLIENT, lambda: BrokenValkey()):
+    with patch(_GET_CLIENT, BrokenValkey):
         assert _click(touch, "approve", _UNKNOWN).status_code == 404
         response = _click(touch, "approve")
     assert response.status_code == 200, response.text
     assert _request_status(touch.rid) == _APPROVED
+
+
+@pytest.mark.parametrize("verb", ["approve", "reject"])
+def test_a_click_with_a_reason_that_is_too_long_is_counted(
+    monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    """The click is counted before the fields of the decision are checked."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    touch = _Touch(level="caution")
+    too_long = "x" * (MAX_REASON_LENGTH + 1)
+    # At the limit the click answers as it does without a limit.
+    assert _click(touch, verb, reason=too_long).status_code == 422
+
+    over = _click(touch, verb)
+    over_and_too_long = _click(touch, verb, reason=too_long)
+
+    _assert_refused(over)
+    _assert_refused(over_and_too_long)
+    assert _request_status(touch.rid) == _PENDING
+    touch.resume.assert_not_awaited()
+    assert len(_limit_rows()) == 2
+
+
+@pytest.mark.parametrize("verb", ["approve", "reject"])
+def test_a_click_for_an_id_that_is_no_id_is_counted(
+    monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    touch = _Touch(level="caution")
+    assert _click(touch, verb, "no-id").status_code == 422
+
+    over = _click(touch, verb)
+    over_and_no_id = _click(touch, verb, "no-id", reason=_TYPED)
+
+    _assert_refused(over)
+    _assert_refused(over_and_no_id)
+    assert "data-approval-step-refused" in over_and_no_id.text
+    assert _request_status(touch.rid) == _PENDING
+
+
+@pytest.mark.parametrize("verb", ["approve", "reject"])
+def test_a_refused_click_shows_the_typed_reason_again(
+    monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    """A second try sends the same reason: the reason field is not empty."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    touch = _Touch(level="caution")
+    assert _click(touch, verb, _UNKNOWN).status_code == 404
+
+    response = _click(touch, verb, reason=_TYPED)
+
+    _assert_refused(response)
+    assert _APPROVAL_WINDOW in response.text
+    assert _reason_field(response.text) == _TYPED
+    assert f'hx-post="/ui/approvals/{touch.rid}/{verb}"' in response.text
+    assert _request_status(touch.rid) == _PENDING
+
+
+def test_a_refused_click_for_an_unknown_request_shows_the_typed_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The small window has no form. It still shows the text, so it is not lost."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    touch = _Touch(level="caution")
+    assert _click(touch, "approve", _UNKNOWN).status_code == 404
+
+    response = _click(touch, "approve", _UNKNOWN, reason=_TYPED)
+
+    _assert_refused(response)
+    assert '<form method="post"' not in response.text
+    found = re.search(r"data-approval-step-refused-reason>(.*?)</p>", response.text, re.DOTALL)
+    assert found is not None, response.text
+    assert html.unescape(found.group(1)) == _TYPED
+
+
+@pytest.mark.parametrize("verb", ["approve", "reject"])
+def test_a_refused_plain_form_post_shows_the_sentence_in_the_page(
+    monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    """Without htmx no script opens a window, so the answer is a page, not a closed window."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    touch = _Touch(level="caution")
+    assert _click(touch, verb, _UNKNOWN, htmx=False).status_code == 404
+
+    plain = _click(touch, verb, htmx=False, reason=_TYPED)
+    with_htmx = _click(touch, verb, reason=_TYPED)
+
+    _assert_refused(plain)
+    shown = _refused_page(plain)
+    assert "Could not complete (429)" in shown
+    assert TOO_MANY_APPROVAL_STEPS in shown
+    assert _TYPED in shown
+    # htmx keeps the window: the console script opens it after the swap.
+    _assert_refused(with_htmx)
+    assert _APPROVAL_WINDOW in with_htmx.text
+    assert _request_status(touch.rid) == _PENDING
+
+
+@pytest.mark.parametrize("verb", ["approve", "reject"])
+def test_a_refused_click_whose_audit_row_cannot_be_written_answers_the_audit_failure(
+    monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    """Never 429 for a refusal that has no audit row. The request stays pending."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    touch = _Touch(level="caution")
+    assert _click(touch, verb, _UNKNOWN).status_code == 404
+
+    with patch.object(limits, "get_sessionmaker", _no_database):
+        response = _click(touch, verb)
+
+    assert response.status_code == 500, response.text
+    assert "audit_write_failed" in response.text
+    assert TOO_MANY_APPROVAL_STEPS not in response.text
+    assert STEP_REFUSED_HEADER not in response.headers
+    assert "Retry-After" not in response.headers
+    assert _request_status(touch.rid) == _PENDING
+    touch.resume.assert_not_awaited()
+    assert _limit_rows() == []
 
 
 # ---------------------------------------------------------------------------
@@ -310,6 +517,107 @@ def test_an_in_order_run_over_the_limit_approves_nothing(
     assert "Approved 1 step in order" not in response.text
     assert _request_status(second) == _PENDING
     assert resume.await_count == 1
+
+
+def test_an_in_order_run_with_a_ticket_that_meho_refuses_is_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The click is counted before the ticket id of the form is checked."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    session_id = _session()
+    step = _seed(1, "caution")
+    resume = _fake_resume(failing_ops=set())
+    # At the limit the click answers as it does without a limit.
+    assert _in_order(session_id, resume, work_ref="").status_code == 422
+
+    over = _in_order(session_id, resume)
+    over_and_refused_ticket = _in_order(session_id, resume, work_ref="")
+
+    _assert_refused(over)
+    _assert_refused(over_and_refused_ticket)
+    assert "data-approval-step-refused" in over_and_refused_ticket.text
+    assert _request_status(step) == _PENDING
+    resume.assert_not_awaited()
+    assert len(_limit_rows()) == 2
+
+
+def test_an_in_order_run_with_a_reason_that_is_too_long_is_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    session_id = _session()
+    step = _seed(1, "caution")
+    resume = _fake_resume(failing_ops=set())
+    too_long = "x" * (MAX_REASON_LENGTH + 1)
+    assert _in_order(session_id, resume, reason=too_long).status_code == 422
+
+    over = _in_order(session_id, resume)
+
+    _assert_refused(over)
+    assert _request_status(step) == _PENDING
+    resume.assert_not_awaited()
+
+
+def test_a_refused_in_order_start_shows_the_typed_reason_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    session_id = _session()
+    resume = _fake_resume(failing_ops=set())
+    assert _in_order(session_id, resume, work_ref="").status_code == 422
+    step = _seed(1, "caution")
+
+    response = _in_order(session_id, resume, reason=_TYPED)
+
+    _assert_refused(response)
+    assert _reason_field(response.text) == _TYPED
+    assert _hidden(response.text, "work_ref") == [_REF]
+    assert _hidden(response.text, "step_id") == [str(step)]
+    assert _hidden(response.text, "confirm_id") == []
+    assert _request_status(step) == _PENDING
+
+
+def test_a_refused_yes_to_a_dangerous_step_asks_about_that_step_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The form holds the same yes and the same reason, so a second try decides the same."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    session_id = _session()
+    step = _seed(1, "dangerous")
+    resume = _fake_resume(failing_ops=set())
+    # At the limit: the run stops at the dangerous step and asks.
+    asked = _in_order(session_id, resume, reason=_TYPED)
+    assert asked.status_code == 200, asked.text
+    assert _hidden(asked.text, "confirm_id") == [str(step)]
+
+    response = _in_order(session_id, resume, reason=_TYPED, confirm_id=str(step))
+
+    _assert_refused(response)
+    assert _hidden(response.text, "confirm_id") == [str(step)]
+    assert _hidden(response.text, "reason") == [_TYPED]
+    assert _hidden(response.text, "work_ref") == [_REF]
+    assert _hidden(response.text, "step_id") == [str(step)]
+    assert _request_status(step) == _PENDING
+    resume.assert_not_awaited()
+
+
+def test_a_refused_plain_in_order_post_shows_the_sentence_in_the_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    session_id = _session()
+    resume = _fake_resume(failing_ops=set())
+    assert _post_in_order(session_id, resume, work_ref="").status_code == 422
+    step = _seed(1, "caution")
+
+    # The helper sends no ``HX-Request`` header: a plain form post.
+    response = _post_in_order(session_id, resume, reason=_TYPED)
+
+    _assert_refused(response)
+    shown = _refused_page(response)
+    assert TOO_MANY_APPROVAL_STEPS in shown
+    assert _TYPED in shown
+    assert _request_status(step) == _PENDING
 
 
 # ---------------------------------------------------------------------------
@@ -377,7 +685,7 @@ def test_a_start_that_cannot_reach_keycloak_uses_up_no_touch(
     touch = _Touch()
     assert touch.card().status_code == 200
     with patch(
-        "meho_backplane.ui.routes.approvals.touch.build_authorization_request",
+        "meho_backplane.ui.routes.approvals.touch.prepare_authorization_request",
         side_effect=httpx.ConnectError("no answer"),
     ):
         not_started = touch.start(_challenges()[-1].id)
@@ -424,7 +732,7 @@ def test_with_valkey_down_a_touch_does_not_start_and_the_person_can_still_approv
     htmx: bool,
 ) -> None:
     touch = _Touch()
-    with patch(_GET_CLIENT, lambda: BrokenValkey()):
+    with patch(_GET_CLIENT, BrokenValkey):
         response = _start(touch, htmx=htmx)
 
         _assert_refused(response, 503)
@@ -439,12 +747,150 @@ def test_with_valkey_down_a_touch_does_not_start_and_the_person_can_still_approv
     assert _request_status(touch.rid) == _APPROVED
 
 
+def _pending_sign_ins() -> list[str]:
+    """The pending sign-ins in the store, oldest first."""
+    return list(verifier_store.get_verifier_store()._flows)
+
+
+def _full_store_of_other_people(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A store of pending sign-ins that is full: one more would drop the oldest."""
+    monkeypatch.setattr(verifier_store, "MAX_PENDING_FLOWS", 2)
+    verifier_store.reset_verifier_store_for_testing()
+    store = verifier_store.get_verifier_store()
+    for state in ("sign-in-of-person-b", "sign-in-of-person-c"):
+        asyncio.run(
+            store.put(state, code_verifier="v", return_to="/ui/", browser_binding=f"b-{state}")
+        )
+    return _pending_sign_ins()
+
+
+@pytest.fixture
+def _own_store_of_pending_sign_ins() -> Any:
+    yield
+    verifier_store.reset_verifier_store_for_testing()
+
+
+@pytest.mark.usefixtures("_own_store_of_pending_sign_ins")
+def test_a_touch_start_over_the_limit_takes_no_place_in_the_store_of_pending_sign_ins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused touch cannot finish, so it must not push out a sign-in that can."""
+    _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1")
+    touch = _Touch()
+    others = _full_store_of_other_people(monkeypatch)
+    # The start that is allowed stores its pending sign-in, in the place of the oldest.
+    assert _start(touch).status_code == 204
+    (allowed,) = touch.query["state"]
+    assert _pending_sign_ins() == [others[1], allowed]
+
+    response = _start(touch)
+
+    _assert_refused(response)
+    assert _pending_sign_ins() == [others[1], allowed]
+
+
+@pytest.mark.usefixtures("_own_store_of_pending_sign_ins")
+def test_a_touch_start_that_cannot_be_counted_takes_no_place_in_the_store_of_pending_sign_ins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    touch = _Touch()
+    others = _full_store_of_other_people(monkeypatch)
+
+    with patch(_GET_CLIENT, BrokenValkey):
+        response = _start(touch)
+
+    _assert_refused(response, 503)
+    assert _pending_sign_ins() == others
+
+
+@pytest.mark.parametrize("status_code", [429, 503])
+def test_a_refused_touch_start_shows_the_same_card_with_the_typed_reason(
+    monkeypatch: pytest.MonkeyPatch, status_code: int
+) -> None:
+    """A second try sends the same challenge and the same reason, from both forms of the card."""
+    _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1")
+    touch = _Touch()
+    if status_code == 429:
+        assert _start(touch).status_code == 204
+    card = touch.card(_TYPED)
+    challenge = _challenges()[-1]
+
+    with patch(_GET_CLIENT, BrokenValkey if status_code == 503 else limits.get_broadcast_client):
+        response = touch.start(challenge.id, _TYPED)
+
+    _assert_refused(response, status_code)
+    assert 'data-testid="approval-touch-card"' in response.text
+    assert f"Could not complete ({status_code})" in response.text
+    assert _match_code(response.text) == _match_code(card.text)
+    assert _hidden(response.text, "challenge_id") == [str(challenge.id)]
+    # "Touch to approve" and "Approve without a passkey" both send the reason.
+    assert _hidden(response.text, "reason") == [_TYPED, _TYPED]
+    assert len(_challenges()) == (2 if status_code == 429 else 1)
+    assert _request_status(touch.rid) == _PENDING
+
+
+@pytest.mark.parametrize("status_code", [429, 503])
+def test_a_refused_plain_touch_start_shows_the_sentence_in_the_page(
+    monkeypatch: pytest.MonkeyPatch, status_code: int
+) -> None:
+    _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1")
+    touch = _Touch()
+    if status_code == 429:
+        assert _start(touch, htmx=False).status_code == 303
+
+    with patch(_GET_CLIENT, BrokenValkey if status_code == 503 else limits.get_broadcast_client):
+        response = _start(touch, htmx=False, reason=_TYPED)
+
+    _assert_refused(response, status_code)
+    shown = _refused_page(response)
+    assert f"Could not complete ({status_code})" in shown
+    assert (TOO_MANY_APPROVAL_STEPS if status_code == 429 else TOUCH_LIMIT_UNAVAILABLE) in shown
+    assert _TYPED in shown
+    assert "location" not in response.headers
+
+
+@pytest.mark.parametrize("htmx", [True, False], ids=["htmx", "plain"])
+def test_a_touch_that_could_not_be_counted_is_on_the_audit_row_of_the_approve(htmx: bool) -> None:
+    """The same note as a start that cannot reach Keycloak: a touch was tried."""
+    touch = _Touch()
+    with patch(_GET_CLIENT, BrokenValkey):
+        _assert_refused(_start(touch, htmx=htmx), 503)
+    challenge = _challenges()[-1]
+
+    _click(touch, "approve")
+
+    assert _request_status(touch.rid) == _APPROVED
+    assert touch.recorded() == {
+        "result": "not_started_keycloak_unavailable",
+        "challenge_id": str(challenge.id),
+    }
+
+
+def test_a_refused_touch_start_whose_audit_row_cannot_be_written_answers_the_audit_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Never 429 for a refusal that has no audit row. No touch starts."""
+    _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1")
+    touch = _Touch()
+    assert _start(touch).status_code == 204
+
+    with patch.object(limits, "get_sessionmaker", _no_database):
+        response = _start(touch)
+
+    assert response.status_code == 500, response.text
+    assert "audit_write_failed" in response.text
+    assert "HX-Redirect" not in response.headers
+    assert STEP_REFUSED_HEADER not in response.headers
+    assert _request_status(touch.rid) == _PENDING
+    assert _limit_rows() == []
+
+
 def test_with_the_touch_limit_off_every_start_goes_to_keycloak(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="0")
     touch = _Touch()
-    with patch(_GET_CLIENT, lambda: BrokenValkey()):
+    with patch(_GET_CLIENT, BrokenValkey):
         for _ in range(3):
             assert _start(touch).status_code == 204
 

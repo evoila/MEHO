@@ -29,8 +29,12 @@ The steps:
   it says so on its audit row, also after a restart of MEHO.
   Each start that is about to send the browser to Keycloak is counted
   for the person (:mod:`.step_limit`). Over the limit, or when the count
-  cannot be made, no touch starts and the approval window comes back
-  with one sentence. A start that sends no prompt uses up no touch.
+  cannot be made, no touch starts and the touch card comes back with one
+  sentence, the same match code and the reason the person typed. A start
+  that sends no prompt uses up no touch. The pending sign-in of a touch
+  is stored only after the count allows the touch, so a refused start
+  takes no place in the store of pending sign-ins. A start that could not
+  be counted is kept like a start that could not reach Keycloak.
 * Keycloak sends the browser back to ``/ui/auth/callback``, the one return
   address the console client has. That request checks the touch and saves
   nothing. ``GET /ui/approvals/{id}/touch/finish`` then saves the
@@ -64,7 +68,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from meho_backplane.auth.approval_sign_in import TOUCH_LEVEL_ACR
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalPresenceChallenge
+from meho_backplane.db.models import ApprovalPresenceChallenge, ApprovalRequest
 from meho_backplane.operations.approval_presence import open_touch, start_touch, touch_applies
 from meho_backplane.operations.approval_queue import (
     MAX_REASON_LENGTH,
@@ -76,7 +80,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.approval_rights import approve_right
 from meho_backplane.operations.approved_reveal import runs_when_called_again, waits_for_requester
 from meho_backplane.settings import get_settings
-from meho_backplane.ui.auth.flow import OAuthFlowConfigurationError, build_authorization_request
+from meho_backplane.ui.auth.flow import OAuthFlowConfigurationError, prepare_authorization_request
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
 from meho_backplane.ui.auth.routes import compute_redirect_uri, set_login_binding_cookie
 from meho_backplane.ui.auth.session_ref import session_ref
@@ -85,7 +89,12 @@ from meho_backplane.ui.csrf import mint_csrf_token
 from meho_backplane.ui.routes.approvals import routes as _routes
 from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
 from meho_backplane.ui.routes.approvals.sign_in import approve_sign_in_state
-from meho_backplane.ui.routes.approvals.step_limit import refuse_touch_start
+from meho_backplane.ui.routes.approvals.step_limit import (
+    StepRefusal,
+    mark_refused,
+    refuse_touch_start,
+    refused_step_page,
+)
 from meho_backplane.ui.routes.approvals.touch_attempts import (
     NOT_STARTED_NOT_CONFIGURED,
     NOT_STARTED_UNAVAILABLE,
@@ -183,16 +192,44 @@ async def _render_card(
     challenge = await _make_challenge(operator, request_id)
     if challenge is None:
         return await _routes._render_detail_modal(request, session, request_id)
+    return _card(
+        request,
+        session,
+        approval,
+        challenge,
+        target_name=reviewer_context.target_name,
+        reason=reason,
+        notice=notice,
+    )
+
+
+def _card(
+    request: Request,
+    session: UISessionContext,
+    approval: ApprovalRequest,
+    challenge: ApprovalPresenceChallenge,
+    *,
+    target_name: str | None,
+    reason: str,
+    notice: str | None = None,
+    refused: StepRefusal | None = None,
+) -> HTMLResponse:
+    """The touch card of *challenge*, with the reason the person typed in both forms.
+
+    *refused* is the refusal of a start that was not allowed: the card
+    shows its sentence.
+    """
     csrf_token = mint_csrf_token(str(session.session_id))
     context: dict[str, object] = {
         "approval": approval,
         "risk_level": approval_risk_level(approval),
-        "target_name": reviewer_context.target_name,
+        "target_name": target_name,
         "match_code": challenge.match_code,
         "challenge_id": str(challenge.id),
         "valid_seconds": get_settings().approval_presence_touch_valid_seconds,
         "reason": reason,
         "notice": notice,
+        "refused": refused,
         # Approving such a request runs nothing: the one who asked runs it once.
         "waits_for_requester": waits_for_requester(approval),
         # Of those, a call whose answer has a field only the caller gets:
@@ -242,8 +279,9 @@ async def _start(
     audit row of that approve says that a touch was tried and why it did
     not start. Neither of the two sends a prompt, so neither is counted.
     A start that is ready to go to Keycloak is counted for the person. Over
-    the limit, or when MEHO cannot count, the person gets the approval
-    window with one sentence, and no touch starts.
+    the limit, or when MEHO cannot count, the person gets the touch card
+    back with one sentence, and no touch starts (:func:`_refused_start`).
+    The pending sign-in is stored only after the count allows the touch.
     """
     if get_settings().approval_presence_touch == "off":
         return await _routes._render_detail_modal(request, session, request_id)
@@ -261,7 +299,7 @@ async def _start(
             notice="That took too long. Here is a new match code.",
         )
     try:
-        url, state, browser_binding = await build_authorization_request(
+        prepared = await prepare_authorization_request(
             redirect_uri=compute_redirect_uri(),
             return_to=touch_page(request_id),
             acr_values=TOUCH_LEVEL_ACR,
@@ -299,19 +337,74 @@ async def _start(
         )
     # The prompt is ready to go out: count this start for the person. Over
     # the limit, or when MEHO cannot count, the browser is not sent to
-    # Keycloak (#6218).
+    # Keycloak (#6218), and the pending sign-in is not stored.
     refusal = await refuse_touch_start(operator)
     if refusal is not None:
-        return await _routes._refused_step_window(request, session, request_id, refusal)
+        return await _refused_start(request, session, request_id, challenge, refusal, reason=reason)
+    await prepared.register()
     await forget_failed_start(session.session_id, request_id, tenant_id=session.tenant_id)
     log.info(
         "ui_approval_touch_redirect",
-        state_ref=_state_ref(state),
+        state_ref=_state_ref(prepared.state),
         challenge_id=str(challenge.id),
         approval_request_id=str(request_id),
         session_ref=session_ref(session.session_id),
     )
-    return _to_keycloak(request, url, state, browser_binding)
+    return _to_keycloak(request, prepared.url, prepared.state, prepared.browser_binding)
+
+
+async def _refused_start(
+    request: Request,
+    session: UISessionContext,
+    request_id: uuid.UUID,
+    challenge: ApprovalPresenceChallenge,
+    refusal: StepRefusal,
+    *,
+    reason: str,
+) -> Response:
+    """The answer of a touch start that was not allowed.
+
+    The touch card comes back as it was: the same match code, and the
+    reason the person typed in both of its forms. A plain form post gets a
+    full page with the sentence.
+
+    A start that MEHO could not count is kept like a start that could not
+    reach Keycloak. So an approve without a passkey after it says on its
+    audit row that a touch was tried.
+    """
+    if refusal.not_counted:
+        log.warning(
+            "ui_approval_touch_start_failed",
+            error_class="ApprovalRateLimitUnavailableError",
+            touch_result=NOT_STARTED_UNAVAILABLE,
+            challenge_id=str(challenge.id),
+        )
+        await note_failed_start(
+            session.session_id,
+            request_id,
+            tenant_id=session.tenant_id,
+            challenge_id=challenge.id,
+            reason=NOT_STARTED_UNAVAILABLE,
+        )
+    if not _routes._is_htmx(request):
+        return refused_step_page(request, refusal, reason=reason)
+    (
+        approval,
+        reviewer_context,
+        _delegation,
+        _chain,
+        _blocked,
+    ) = await _routes._get_request_with_context_or_404(session, request_id)
+    card = _card(
+        request,
+        session,
+        approval,
+        challenge,
+        target_name=reviewer_context.target_name,
+        reason=reason,
+        refused=refusal,
+    )
+    return mark_refused(card, refusal)
 
 
 def build_touch_router() -> APIRouter:
