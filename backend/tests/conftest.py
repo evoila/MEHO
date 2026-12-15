@@ -388,11 +388,12 @@ def _default_approval_handoff_encryption_key(
 def approval_step_counter(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Count approval steps in memory, one new counter store for each test.
 
-    With ``APPROVAL_PRESENCE_TOUCH`` on, a touch start and a decision call
-    count on the shared Valkey (``operations/approval_rate_limit.py``). A
-    test has no Valkey, and a touch start that cannot be counted does not
-    start. A test that needs a Valkey that is down replaces
-    ``get_broadcast_client`` of that module itself. Returns the store.
+    A touch start and a decision call always count on the shared Valkey
+    (``operations/approval_rate_limit.py``), whatever
+    ``APPROVAL_PRESENCE_TOUCH`` says. A test has no Valkey, and a touch
+    start that cannot be counted does not start. A test that needs a
+    Valkey that is down replaces ``get_broadcast_client`` of that module
+    itself. Returns the store.
     """
     from tests._runner_enroll_fakes import FakeValkey
 

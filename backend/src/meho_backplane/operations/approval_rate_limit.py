@@ -20,6 +20,11 @@ Over a limit the caller answers HTTP 429 with
 counted in :data:`APPROVAL_RATE_LIMITED_TOTAL` and is logged. The row
 carries the session id of the request, as the other audit rows do.
 
+When that row cannot be written, the step stays refused and the error
+is :class:`ApprovalRateLimitAuditError`. The caller answers HTTP 500 with
+:data:`AUDIT_WRITE_FAILED`, the answer of every failed audit write. MEHO
+never answers 429 for a refusal that has no audit row.
+
 Both limits count on every install. No other setting turns them on or
 off: the decision limit counts whatever ``APPROVAL_PRESENCE_TOUCH`` says,
 and the touch limit counts wherever a touch starts. A limit of ``0`` turns
@@ -77,10 +82,12 @@ from meho_backplane.settings import get_settings
 
 __all__ = [
     "APPROVAL_RATE_LIMITED_TOTAL",
+    "AUDIT_WRITE_FAILED",
     "DECIDE_WINDOW_SECONDS",
     "RATE_LIMITED_PATH",
     "TOO_MANY_APPROVAL_STEPS",
     "TOUCH_LIMIT_UNAVAILABLE",
+    "ApprovalRateLimitAuditError",
     "ApprovalRateLimitError",
     "ApprovalRateLimitUnavailableError",
     "ApprovalStepKind",
@@ -100,6 +107,11 @@ TOO_MANY_APPROVAL_STEPS: Final[str] = "Too many approval steps in a short time. 
 TOUCH_LIMIT_UNAVAILABLE: Final[str] = (
     "MEHO could not count this passkey touch, so it did not start. Try again in a moment."
 )
+
+#: The ``detail`` of the HTTP 500 answer when the audit row of a refused
+#: call cannot be written. The audit middleware answers a failed audit
+#: write the same way.
+AUDIT_WRITE_FAILED: Final[str] = "audit_write_failed"
 
 #: The ``path`` of the audit row of a refused call (``method='APPROVAL'``).
 RATE_LIMITED_PATH: Final[str] = "approval.rate_limited"
@@ -141,6 +153,23 @@ class ApprovalRateLimitUnavailableError(Exception):
         super().__init__(TOUCH_LIMIT_UNAVAILABLE)
 
 
+class ApprovalRateLimitAuditError(Exception):
+    """The person is over a limit, and the audit row of the refusal was not written.
+
+    The step is refused: nothing runs. The caller answers with
+    :data:`AUDIT_WRITE_FAILED`, not with the 429 of a recorded refusal.
+    """
+
+    def __init__(self, *, kind: ApprovalStepKind) -> None:
+        super().__init__(AUDIT_WRITE_FAILED)
+        self.kind: ApprovalStepKind = kind
+
+
+def _now() -> int:
+    """The clock of the windows, in whole seconds. A test sets its own."""
+    return int(time.time())
+
+
 def _counter_key(kind: ApprovalStepKind, tenant_id: uuid.UUID, sub: str, bucket: int) -> str:
     """The counter key of one kind, tenant, person and window.
 
@@ -164,8 +193,9 @@ async def _count(key: str, window_seconds: int) -> int:
 async def _write_audit_row(operator: Operator, error: ApprovalRateLimitError) -> None:
     """Write the ``approval.rate_limited`` audit row in its own transaction.
 
-    A failed write is logged and does not change the answer: the call is
-    refused either way, and nothing ran.
+    A failed write is logged and raises
+    :class:`ApprovalRateLimitAuditError`: the call stays refused, and the
+    caller does not answer as if the row existed.
     """
     payload: dict[str, Any] = {
         "kind": error.kind,
@@ -198,8 +228,9 @@ async def _write_audit_row(operator: Operator, error: ApprovalRateLimitError) ->
                 )
             )
             await session.commit()
-    except (SQLAlchemyError, OSError):
+    except (SQLAlchemyError, OSError) as exc:
         _log.exception("approval_rate_limited_audit_failed", kind=error.kind)
+        raise ApprovalRateLimitAuditError(kind=error.kind) from exc
 
 
 async def _enforce(
@@ -213,7 +244,7 @@ async def _enforce(
     """Count one step of *kind* for *operator*; raise when it is over *limit*."""
     if limit <= 0:
         return
-    now = int(time.time())
+    now = _now()
     key = _counter_key(kind, operator.tenant_id, operator.sub, now // window_seconds)
     try:
         count = await _count(key, window_seconds)
@@ -259,6 +290,9 @@ async def count_touch_start(operator: Operator) -> None:
         in this window.
     ApprovalRateLimitUnavailableError
         Valkey could not be reached. The touch must not start.
+    ApprovalRateLimitAuditError
+        The person is over the limit and the audit row of the refusal
+        could not be written. The touch must not start.
     """
     settings = get_settings()
     await _enforce(
@@ -278,6 +312,9 @@ async def count_decision(operator: Operator) -> None:
     ApprovalRateLimitError
         The person sent more decision calls than ``APPROVAL_DECIDE_LIMIT``
         in this window. When Valkey cannot be reached the call goes on.
+    ApprovalRateLimitAuditError
+        The person is over the limit and the audit row of the refusal
+        could not be written. The call must not go on.
     """
     await _enforce(
         operator,

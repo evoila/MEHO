@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -43,6 +44,7 @@ from meho_backplane.operations.approval_rate_limit import (
     APPROVAL_RATE_LIMITED_TOTAL,
     RATE_LIMITED_PATH,
     TOO_MANY_APPROVAL_STEPS,
+    ApprovalRateLimitAuditError,
     ApprovalRateLimitError,
     ApprovalRateLimitUnavailableError,
     count_decision,
@@ -59,7 +61,9 @@ from .test_api_v1_approvals import _request_status, _seed_pending_request
 _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _TENANT_B = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 _GET_CLIENT = "meho_backplane.operations.approval_rate_limit.get_broadcast_client"
-_NOW = 1_800_000_030.0  # 30 seconds into a 60 second window
+_NOW = 1_800_000_030  # 30 seconds into a 60 second window
+_CLOCK = "meho_backplane.operations.approval_rate_limit._now"
+_REAL_CLOCK = limits._now
 
 
 @pytest.fixture(autouse=True)
@@ -68,6 +72,9 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", _AUDIENCE)
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.delenv("APPROVAL_PRESENCE_TOUCH", raising=False)
+    # Every test counts in one window: the clock of the counter stands
+    # still. A test of a new window sets its own time.
+    monkeypatch.setattr(limits, "_now", lambda: _NOW)
     get_settings.cache_clear()
     clear_jwks_cache()
     yield
@@ -111,7 +118,7 @@ async def test_a_person_may_start_touches_up_to_the_limit_and_the_next_one_is_re
 ) -> None:
     _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="3", APPROVAL_TOUCH_WINDOW_SECONDS="120")
     person = _person()
-    with patch("time.time", return_value=_NOW):
+    with patch(_CLOCK, return_value=_NOW):
         await count_touch_start(person)  # under the limit
         await count_touch_start(person)
         await count_touch_start(person)  # at the limit
@@ -131,7 +138,7 @@ async def test_a_person_may_send_decision_calls_up_to_the_limit_and_the_next_one
 ) -> None:
     _set(monkeypatch, APPROVAL_DECIDE_LIMIT="2")
     person = _person()
-    with patch("time.time", return_value=_NOW):
+    with patch(_CLOCK, return_value=_NOW):
         await count_decision(person)
         await count_decision(person)
         with pytest.raises(ApprovalRateLimitError) as refused:
@@ -158,14 +165,14 @@ async def test_the_defaults_are_ten_touch_starts_and_sixty_decision_calls() -> N
 async def test_a_new_window_starts_at_zero(monkeypatch: pytest.MonkeyPatch) -> None:
     _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1", APPROVAL_DECIDE_LIMIT="1")
     person = _person()
-    with patch("time.time", return_value=_NOW):
+    with patch(_CLOCK, return_value=_NOW):
         await count_touch_start(person)
         await count_decision(person)
         with pytest.raises(ApprovalRateLimitError):
             await count_touch_start(person)
         with pytest.raises(ApprovalRateLimitError):
             await count_decision(person)
-    with patch("time.time", return_value=_NOW + 30):  # the next 60 second window
+    with patch(_CLOCK, return_value=_NOW + 30):  # the next 60 second window
         await count_touch_start(person)
         await count_decision(person)
 
@@ -225,7 +232,8 @@ async def test_the_counter_key_holds_no_person_id_and_ends_with_its_window(
     monkeypatch: pytest.MonkeyPatch, approval_step_counter: FakeValkey
 ) -> None:
     _set(monkeypatch, APPROVAL_TOUCH_WINDOW_SECONDS="120")
-    with patch("time.time", return_value=_NOW):
+    # The counter store of the test reads ``time.time()`` for the end of a key.
+    with patch(_CLOCK, return_value=_NOW), patch("time.time", return_value=float(_NOW)):
         await count_touch_start(_person("anna@example.org"))
         await count_decision(_person("anna@example.org"))
     keys = sorted(approval_step_counter.store)
@@ -301,6 +309,27 @@ def test_a_limit_that_is_not_a_number_stops_the_start(monkeypatch: pytest.Monkey
         get_settings()
 
 
+@pytest.mark.parametrize("value", ["", " ", "many", "1.5"])
+@pytest.mark.parametrize(
+    "name",
+    ["APPROVAL_TOUCH_START_LIMIT", "APPROVAL_TOUCH_WINDOW_SECONDS", "APPROVAL_DECIDE_LIMIT"],
+)
+def test_a_limit_value_that_is_no_whole_number_stops_the_start_and_names_the_setting(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    _set(monkeypatch, **{name: value})
+    with pytest.raises(ValueError, match=f"{name} must be a whole number") as stopped:
+        get_settings()
+    assert repr(value) in str(stopped.value)
+
+
+def test_the_clock_of_the_counter_is_the_time_of_the_server() -> None:
+    now = _REAL_CLOCK()
+
+    assert isinstance(now, int)
+    assert abs(now - time.time()) <= 2
+
+
 # ---------------------------------------------------------------------------
 # The audit row
 # ---------------------------------------------------------------------------
@@ -313,7 +342,7 @@ async def test_every_refused_call_writes_one_audit_row(
     _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1", APPROVAL_TOUCH_WINDOW_SECONDS="120")
     person = _person("person-audit")
     before = _refused("touch_start")
-    with patch("time.time", return_value=_NOW):
+    with patch(_CLOCK, return_value=_NOW):
         await count_touch_start(person)
         assert await _rows() == []
         for _ in range(3):
@@ -345,7 +374,7 @@ async def test_each_kind_and_each_window_gets_its_own_audit_row(
     _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1", APPROVAL_DECIDE_LIMIT="1")
     person = _person()
     for now in (_NOW, _NOW + 60):
-        with patch("time.time", return_value=now):
+        with patch(_CLOCK, return_value=now):
             await count_touch_start(person)
             await count_decision(person)
             with pytest.raises(ApprovalRateLimitError):
@@ -372,23 +401,28 @@ async def test_a_refused_call_is_logged_with_the_person_and_the_tenant(
     assert (line["limit"], line["count"]) == (1, 2)
 
 
+def _no_database() -> Any:
+    raise OperationalError("INSERT", {}, Exception("the database is away"))
+
+
+@pytest.mark.parametrize("count", [count_decision, count_touch_start])
 @pytest.mark.asyncio
 async def test_a_call_is_still_refused_when_the_audit_row_cannot_be_written(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, count: Any
 ) -> None:
-    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    """The step stays refused, and the error is the failed audit write, not the 429."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1", APPROVAL_TOUCH_START_LIMIT="1")
     person = _person()
 
-    def _no_database() -> Any:
-        raise OperationalError("INSERT", {}, Exception("the database is away"))
-
-    await count_decision(person)
+    await count(person)
     with (
         patch.object(limits, "get_sessionmaker", _no_database),
         capture_logs() as logs,
-        pytest.raises(ApprovalRateLimitError),
+        pytest.raises(ApprovalRateLimitAuditError) as refused,
     ):
-        await count_decision(person)
+        await count(person)
+    assert str(refused.value) == "audit_write_failed"
+    assert not isinstance(refused.value, ApprovalRateLimitError)
     assert [entry["event"] for entry in logs if entry["log_level"] == "error"] == [
         "approval_rate_limited_audit_failed"
     ]
@@ -533,6 +567,27 @@ def test_a_rest_decision_call_over_the_limit_answers_429_and_decides_nothing(
     assert over.status_code == 429, over.text
     assert over.json() == {"detail": "Too many approval steps in a short time. Wait a minute."}
     assert 1 <= int(over.headers["Retry-After"]) <= 60
+    assert _request_status(request_id) == "pending"
+
+
+@pytest.mark.parametrize(("verb", "body"), _DECISION_CALLS)
+def test_a_refused_rest_call_whose_audit_row_cannot_be_written_answers_the_audit_failure(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, verb: str, body: dict[str, Any]
+) -> None:
+    """Never 429 for a refusal that has no audit row. The request stays pending."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    request_id = _seed_pending_request()
+    key = make_rsa_keypair("kid-step-limit-no-audit")
+    with respx.mock as router:
+        mock_discovery_and_jwks(router, public_jwks(key))
+        headers = _headers(key)
+        at = client.post(f"/api/v1/approvals/{_UNKNOWN}/{verb}", headers=headers, json=body)
+        with patch.object(limits, "get_sessionmaker", _no_database):
+            over = client.post(f"/api/v1/approvals/{request_id}/{verb}", headers=headers, json=body)
+    assert at.status_code == 404, at.text
+    assert over.status_code == 500, over.text
+    assert over.json() == {"detail": "audit_write_failed"}
+    assert "Retry-After" not in over.headers
     assert _request_status(request_id) == "pending"
 
 
@@ -687,7 +742,7 @@ def test_with_valkey_down_a_rest_decision_call_answers_as_before(
     _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
     key = make_rsa_keypair("kid-step-limit-down")
     url = f"/api/v1/approvals/{_UNKNOWN}/reject"
-    with respx.mock as router, patch(_GET_CLIENT, lambda: BrokenValkey()):
+    with respx.mock as router, patch(_GET_CLIENT, BrokenValkey):
         mock_discovery_and_jwks(router, public_jwks(key))
         headers = _headers(key)
         answers = [client.post(url, headers=headers, json={}) for _ in range(3)]
@@ -701,7 +756,7 @@ def test_with_valkey_down_a_person_can_still_decide_a_request_over_rest(
     _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
     first, second = _seed_pending_request(), _seed_pending_request()
     key = make_rsa_keypair("kid-step-limit-down-decide")
-    with respx.mock as router, patch(_GET_CLIENT, lambda: BrokenValkey()), capture_logs() as logs:
+    with respx.mock as router, patch(_GET_CLIENT, BrokenValkey), capture_logs() as logs:
         mock_discovery_and_jwks(router, public_jwks(key))
         headers = _headers(key)
         answers = [

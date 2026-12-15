@@ -139,6 +139,21 @@ _DEFAULT_JWT_ROLE_GROUPS: tuple[str, ...] = (
 )
 
 
+def _whole_number_env(name: str, default: int) -> int:
+    """The whole number in the environment variable *name*; *default* when it is not set.
+
+    A value that is no whole number, also an empty one, stops the start
+    with a message that names the setting.
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a whole number. Got: {raw!r}") from exc
+
+
 def _parse_jwt_role_groups(raw: str) -> tuple[str, ...]:
     """Parse the comma-separated override, falling back to the five default groups.
 
@@ -3615,11 +3630,9 @@ def get_settings() -> Settings:
         approval_presence_touch=os.environ.get("APPROVAL_PRESENCE_TOUCH", "").strip().lower()
         or "off",
         # #6218 -- per-person limits on approval steps.
-        approval_touch_start_limit=int(os.environ.get("APPROVAL_TOUCH_START_LIMIT", "10")),
-        approval_touch_window_seconds=int(
-            os.environ.get("APPROVAL_TOUCH_WINDOW_SECONDS", "60"),
-        ),
-        approval_decide_limit=int(os.environ.get("APPROVAL_DECIDE_LIMIT", "60")),
+        approval_touch_start_limit=_whole_number_env("APPROVAL_TOUCH_START_LIMIT", 10),
+        approval_touch_window_seconds=_whole_number_env("APPROVAL_TOUCH_WINDOW_SECONDS", 60),
+        approval_decide_limit=_whole_number_env("APPROVAL_DECIDE_LIMIT", 60),
         # #3979 -- which acr values mean a one-time code step.
         approval_one_time_code_acr_values=tuple(
             chunk.strip()

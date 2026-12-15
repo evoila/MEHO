@@ -30,8 +30,10 @@ from fastapi.routing import APIRoute
 from meho_backplane.auth.operator import Operator
 from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.operations.approval_rate_limit import (
+    AUDIT_WRITE_FAILED,
     RATE_LIMITED_PATH,
     TOO_MANY_APPROVAL_STEPS,
+    ApprovalRateLimitAuditError,
     ApprovalRateLimitError,
     count_decision,
 )
@@ -44,17 +46,25 @@ _Handler = Callable[[Request], Coroutine[Any, Any, Response]]
 async def limit_decision_calls(operator: Operator = Depends(verify_jwt_and_bind)) -> None:
     """Count this decision call; answer 429 when the person is over the limit.
 
+    When the audit row of the refusal cannot be written, the call is
+    refused with 500 ``audit_write_failed``, not with 429.
+
     An ``async def``, so the audit keys reach the audit row of the request.
     """
     try:
         await count_decision(operator)
-    except ApprovalRateLimitError as exc:
+    except (ApprovalRateLimitError, ApprovalRateLimitAuditError) as exc:
         structlog.contextvars.bind_contextvars(
             audit_op_id=RATE_LIMITED_PATH,
             audit_op_class="write",
             audit_outcome="refused",
             audit_error={"exception_class": type(exc).__name__},
         )
+        if isinstance(exc, ApprovalRateLimitAuditError):
+            raise HTTPException(
+                status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=AUDIT_WRITE_FAILED,
+            ) from exc
         raise HTTPException(
             status_code=http_status.HTTP_429_TOO_MANY_REQUESTS,
             detail=TOO_MANY_APPROVAL_STEPS,
