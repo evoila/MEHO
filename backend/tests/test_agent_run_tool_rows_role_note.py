@@ -240,9 +240,10 @@ async def test_request_row_keeps_the_note_when_the_first_frame_cannot_be_sent() 
 
     The real app gets the request as an ASGI server with spec version 2.4
     gives it, and the server's send fails on the first body frame. The
-    stored audit row of the person's request carries the note and names
-    the person: no agent as actor, and the caller kind of a person's REST
-    login.
+    request runs in a task of its own, as a server runs it, and the test
+    waits for that task to end before it reads the rows. The stored audit
+    row of the person's request carries the note and names the person: no
+    agent as actor, and the caller kind of a person's REST login.
     """
     await _seed_definition(name=_AGENT)
     reset_agent_invoker_for_testing(
@@ -284,8 +285,9 @@ async def test_request_row_keeps_the_note_when_the_first_frame_cannot_be_sent() 
 
     with respx.mock as mock:
         mock_discovery_and_jwks(mock, public_jwks(key))
+        request = asyncio.create_task(app(scope, receive, send))
         with pytest.raises(ClientDisconnect):
-            await app(scope, receive, send)
+            await request
 
     request_rows = [row for row in await _rows() if row.path == path]
     assert request_rows
