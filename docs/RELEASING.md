@@ -124,7 +124,7 @@ The files go to Google Cloud Storage, one folder per release:
 publish run. The backup acts only when the release owner is away. This
 public repository names no people: the team keeps the two names outside
 the repository, and both are required reviewers of the
-environment `release` (below).
+environments `release` and `release-upload` (below).
 
 **When and how to start the publish run.** After the tag is pushed and
 `linux-download.yml` has put the form-2 download on the GitHub release,
@@ -134,27 +134,50 @@ the release owner starts `appliance-build.yml` by hand:
 - input `tag`: `vX.Y.Z`;
 - input `publish`: on.
 
-The workflow has three jobs:
+The workflow has four jobs:
 
 1. `build` runs on the lab's runner with read rights only. It builds the
    OVA and keeps it, its checksum and the OS update packages as workflow
    artifacts.
-2. `release-test` is the release test of the appliance, a release gate
-   (see "The appliance release test" below). It imports this OVA on the
-   lab cluster and checks it. When it fails, `publish` does not run, and
-   the release does not ship.
-3. `publish` runs on a GitHub-hosted runner. It checks the OVA checksum,
+2. `sign` runs on a GitHub-hosted runner. It checks the OVA checksum,
    makes and signs the OS-package file, writes `SHA256SUMS`, signs it with
-   cosign and checks the signature, signs in to Google Cloud and uploads
-   the files. Only this job may get a GitHub sign-in token.
+   cosign and checks the signature.
+3. `release-test` is the release test of the appliance, a release gate
+   (see "The appliance release test" below). It imports this OVA on the
+   lab cluster and checks it, and updates an appliance of the previous
+   release with the signed OS-package file. When it fails, `upload` does
+   not run, and the release does not ship.
+4. `upload` runs on a GitHub-hosted runner. It checks the signature and
+   the checksums again, signs in to Google Cloud and uploads the files.
+   Just before the upload, it adds the file
+   `meho-appliance-<version>-published.txt` to the GitHub release. That
+   file marks it as an appliance release for the update test of the next
+   release: the bucket answers 403 both for a missing file and for one it
+   refuses to show, so the bucket alone cannot say which releases are
+   there. A second run of `upload` keeps the marker. Until the files are
+   in the bucket, the next release's update test fails, so no release
+   ships without testing the update from this one. When the upload fails
+   after the marker:
+   - If the log says an earlier upload stopped half way, the release
+     owner deletes the files of that release's folder in the bucket
+     (`<version>/`) by hand first. The upload never replaces a file, so
+     it stops until the folder is empty again.
+   - Then run the `upload` job again.
+   - Never delete the marker on the GitHub release: without it, the next
+     release would skip its update test.
 
-A release run is a run with `publish` on that started from the tag. Only a
-release run uses the GitHub environment `release`, so the job waits until
-the release owner approves it. Any other run (for example from a branch)
-signs `SHA256SUMS` with cosign and checks it, but never reads the signing
-key and never uploads.
+Only `sign` and `upload` may get a GitHub sign-in token.
 
-Before the release owner approves the publish job, they:
+A release run is a run with `publish` on that started from the tag. In a
+release run, `sign` uses the GitHub environment `release` and `upload`
+uses the environment `release-upload`. So the run waits twice for the
+release owner's approval: first "sign this build" (before the test, so
+the test can use the signed OS-package file), then "publish after green
+tests". Any other run (for example from a branch) signs `SHA256SUMS` with
+cosign and checks it, but never reads the signing key, never runs the
+update part of the test and never uploads.
+
+Before the release owner approves the upload job, they:
 
 1. start the appliance test on VCF 9 in our internal lab by hand, with the
    OVA of this run, following the internal steps, and wait until it passes;
@@ -177,26 +200,64 @@ start, and checks:
 - `meho-host check` has no red line, and the firewall and CIS profile
   lines are ok;
 - from the runner, only ports 80 and 443 answer, and 22 only from the
-  admin network; SSH refuses a password.
+  admin network; SSH refuses a password;
+- the CIS scan of the first appliance, with the OpenSCAP content and the
+  tailoring of the build.
 
-It deletes both test VMs at the end when the test passed or was stopped.
+**The update part.** In a release run, the test also takes the newest
+appliance release below this one: the newest GitHub release with the
+marker file of `upload`. It downloads it from the release bucket; when the
+bucket does not give its files, the test fails. It checks its
+signature and checksum, imports it as a third appliance and makes its
+first login. Then it updates it in place the way the guide says: it
+copies this release's form-2 download and OS-package file to it and runs
+`sudo ./install.sh --os-packages <file> --confirm-backup`. When the new
+packages ask for a restart, it restarts the appliance and waits until
+`meho-host check` has no red line. After the update it checks:
+
+- the appliance runs this release: the MEHO version of the install record
+  and the version of the package `meho-os-packages-keyring`;
+- every Secret of the `meho` namespace has the same data as before (only
+  a hash of the data leaves the appliance). Helm's release records (type
+  `helm.sh/release.v1`) are left out: Helm writes a new one at every
+  update;
+- `meho-host check` has no red line, and the firewall and CIS profile
+  lines are ok;
+- no CIS rule that passes on the fresh appliance fails on the updated one.
+  Both scans use this release's CIS files: the update does not replace
+  the files on the appliance, so the test copies them from the fresh one;
+- the port scan, and the first login to MEHO.
+
+A run without a signed OS-package file (any run that is not a release
+run) skips the update part and says so in the log. So does the first
+appliance release, which has no earlier release in the bucket.
+
+It deletes every test VM at the end when the test passed or was stopped.
 After a failure they stay, so someone can read the console in vCenter;
 the job log names them, and someone deletes them by hand. While they are
 there, the next test run stops at its start (they hold the test
 addresses), and so does the next `appliance-build` run. When the whole
-job runs out of time, GitHub stops it, and the VMs are deleted. The update
-from the previous release (with the OS-package file) is not part of it
-yet. Run it by hand on the OVA of an `appliance-build` run, within the
-3 days its artifacts are kept:
+job runs out of time, GitHub stops it, and the VMs are deleted. Run the
+test by hand on the OVA of an `appliance-build` run, within the 3 days
+its artifacts are kept. The update part runs only when that run was a
+release run:
 
 ```bash
 gh workflow run release-test-appliance.yml --repo evoila/meho -f build_run_id=<run-id>
 ```
 
-It needs three more repository secrets than the build:
+It needs five more repository secrets than the build:
 
-- `MEHO_TEST_ADDRESS_A` and `MEHO_TEST_ADDRESS_B`: two free addresses with
-  prefix (for example `10.0.0.21/24`) in the network of the build VM;
+- `MEHO_TEST_ADDRESS_A`, `MEHO_TEST_ADDRESS_B` and `MEHO_TEST_ADDRESS_C`:
+  three free addresses with prefix (for example `10.0.0.21/24`) in the
+  network of the build VM. Only the update part uses the third; a release
+  run that updates stops without it;
+- `MEHO_TEST_HOSTNAME_C`: a host name for the third address, with an A
+  record for that address in the lab DNS (the DNS servers of the build
+  VM). The name must not hold an IPv4 address: the log hides addresses,
+  which would show the rest of the name. An update checks the host name through DNS, as the appliance guide
+  asks. Only the update part uses it; a release run that updates stops
+  without it;
 - `MEHO_TEST_ADMIN_NETWORK`: the address range (for example `10.0.0.0/24`)
   that the runners' SSH comes from, as the test VMs see it. When the
   runners reach the lab through address translation, this is the
@@ -205,8 +266,11 @@ It needs three more repository secrets than the build:
   VM is deleted after a good build): it shows the address the build job
   logged in from. The range must hold every address the runners can get.
 
-Without them the test, and so every `appliance-build` run, stops at its
-first step.
+Without `MEHO_TEST_ADDRESS_A`, `MEHO_TEST_ADDRESS_B` or
+`MEHO_TEST_ADMIN_NETWORK`, the test, and so every `appliance-build` run,
+stops at its first step. `MEHO_TEST_ADDRESS_C` and `MEHO_TEST_HOSTNAME_C`
+are needed only when a release run has a release to update from. The test also reads the repository variable
+`MEHO_RELEASE_BUCKET` to find the previous release.
 
 **The environment `release`.** Set it up once in the repository settings:
 
@@ -215,21 +279,29 @@ first step.
 - the secret `MEHO_OS_PACKAGES_SIGNING_KEY`: the signing key, an armored
   secret key without a passphrase. It is an environment secret, not a
   repository secret, so no other run can read it.
+
+**The environment `release-upload`.** Set it up once, the same way:
+
+- deployment rule: tags `v*` only;
+- required reviewer: the release owner (and the backup person);
 - the secrets `MEHO_RELEASE_GCP_WIF_PROVIDER` and
   `MEHO_RELEASE_GCP_SERVICE_ACCOUNT` for the Google Cloud sign-in (see
-  below).
+  below), and nothing else.
 
-Both the tag rule and the required reviewers are needed. The workflow
-cannot set or enforce them; only the repository settings can.
+Both the tag rule and the required reviewers are needed on both
+environments. The workflow cannot set or enforce them; only the
+repository settings can.
 
 - Without the tag rule, a run from a branch can use the environment and
-  read the signing key.
+  read its secrets.
 - Without a required reviewer, anyone with write access can start a
   release run from an existing tag.
 
-So the first step of a release run, "Check the settings of the
-environment release", reads the environment through the GitHub API. It
-stops the run, before the key is read, when the environment has no
+So each job that uses one of them first runs
+`deploy/appliance/check-environment.sh` for its environment ("Check the
+settings of the environment release" and "... release-upload"). It
+reads the environment through the GitHub API and stops the run, before
+any secret of the environment is used, when the environment has no
 required reviewer, or when its deployment rule is not "tags `v*` only".
 
 **Signing the OS-package file.** A release run (`MEHO_RELEASE=1`) reads the
@@ -349,9 +421,10 @@ secret store. The release owner:
    file is the first OVA that can take an OS update. For a new key later,
    see "Change the key".
 
-**Google Cloud sign-in.** The publish job signs in with workload identity
+**Google Cloud sign-in.** The upload job signs in with workload identity
 federation (`google-github-actions/auth`): GitHub's sign-in token, no
-stored key file. Two secrets of the environment `release` name them:
+stored key file. Two secrets of the environment `release-upload` name
+them:
 `MEHO_RELEASE_GCP_WIF_PROVIDER` (the workload identity provider) and
 `MEHO_RELEASE_GCP_SERVICE_ACCOUNT` (the service account). They are
 secrets, not variables: the job log is public and shows the inputs of
@@ -361,10 +434,10 @@ only create and read objects in the release bucket (for example the role
 only), nothing else.
 
 Set the condition of the workload identity provider to this repository
-and the environment `release`, for example:
+and the environment `release-upload`, for example:
 
 ```text
-assertion.repository == 'evoila/meho' && assertion.environment == 'release'
+assertion.repository == 'evoila/meho' && assertion.environment == 'release-upload'
 ```
 
 Without this condition, any workflow run of this repository could sign in
@@ -428,7 +501,8 @@ OS-package file are the whole point:
 **The release owner sets up** the signing key (made once in the release
 owner's own terminal, with the backup of the secret key in the release
 owner's own secret store; see "Set up the signing key once") and its
-fingerprint variable, the environment `release`, the bucket and its
+fingerprint variable, the environments `release` and `release-upload`,
+the bucket and its
 public read access, and the workload identity provider and service
 account. No secret key, no bucket name and no account name is in the
 repository; only the public key is (`deploy/appliance/os-packages-key.asc`).
