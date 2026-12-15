@@ -10,6 +10,13 @@ before its pattern rules.
 from meho_backplane.op_classes import declare_op_classes, declare_root_shell
 
 declare_op_classes(
+    # The config read replaces the join tokens, the etcd S3 credentials and
+    # the login part of the datastore address. The free lists of the file
+    # (``*-arg``, ``*-extra-env``, ``*-extra-mount``) and its other addresses
+    # are returned as they are and can hold a secret that a person typed in.
+    # No field name tells that, so the answer counts as one that can hold a
+    # secret value: a person approves each call.
+    credential_read=("rke2.node.config.get",),
     # G-Node/RKE2-T2 #2429 -- the server-token rotate mints a new join token
     # server-side. The handler never returns the token value (only a Vault
     # pointer), but ``.rotate`` would otherwise classify ``other`` and

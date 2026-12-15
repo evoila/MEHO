@@ -1,0 +1,5 @@
+## Note
+**Action needed.** `pfsense.config.show`, `pfsense.config.history` and `rke2.node.config.get` are at risk level `dangerous` and in the class `credential_read`: a person approves each call, and no standing grant, agent grant or run approval covers it. They hide the secret fields they know by name; free text of the file (a description, a note, a command, an entry of a free list such as `kube-apiserver-extra-env`) is returned as it is, so the answer counts as one that can hold a secret value. The flight recorder stores no body for these calls. `rke2.node.config.get` hides `token`, `agent-token` and the etcd S3 keys also when the key is written with a trailing `+`.
+
+## Action
+Tell the teams whose agents call one of these three operations that each call waits for a person. For users, static routes and gateways use `pfsense.user.list`, `pfsense.route.static.list` and `pfsense.gateway.list`; for file modes and whether the join token exists use `rke2.posture.show`. These run at once. A sensor runs only `safe` operations: give a sensor that uses one of the three another operation.

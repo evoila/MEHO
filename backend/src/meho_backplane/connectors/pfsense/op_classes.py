@@ -14,6 +14,12 @@ from meho_backplane.op_classes import (
 )
 
 declare_op_classes(
+    # The two reads return config text. Known secret fields and shapes are
+    # replaced, but a free-text field (a description, a note, a cron or shell
+    # command, custom config text, a URL) is returned as it is and can hold a
+    # secret that a person typed in. No field name tells that, so the answer
+    # counts as one that can hold a secret value: a person approves each call.
+    credential_read=("pfsense.config.show", "pfsense.config.history"),
     # VPN onboarding (#3993). ``.sync`` is not a write suffix. ``user.create``
     # makes a password on the firewall and sends it to Vault: the answer holds
     # none, but the op mints a secret.

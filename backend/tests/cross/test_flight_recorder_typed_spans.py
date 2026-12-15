@@ -388,8 +388,8 @@ async def test_ssh_command_emits_typed_span_with_omitted_bodies() -> None:
 async def test_ssh_span_never_keeps_raw_pfsense_config_stdout() -> None:
     """``pfsense.config.show`` reads ``config.xml`` over SSH *before* its handler
     removes the secrets, so the SSH transport span sees the raw file. That raw
-    stdout must never land in a trace: the plain-text body is dropped
-    fail-closed, and the handler's own result carries no secret either.
+    stdout must never land in a trace: the operation is a credential read, so
+    no body is recorded, and the handler's own result carries no secret either.
     Synthetic values only (a fake bcrypt-shaped hash).
     """
     from meho_backplane.connectors.pfsense.connector import PfSenseConnector
@@ -414,10 +414,11 @@ async def test_ssh_span_never_keeps_raw_pfsense_config_stdout() -> None:
     assert fake.commands == ["cat /cf/conf/config.xml"]
     (span,) = _typed_spans(scope)
     assert span.attributes["transport"] == "ssh"
-    assert span.attributes["request_body"] == BODY_OMITTED_MARKER
-    assert span.attributes["response_body"] == BODY_OMITTED_MARKER
+    assert span.attributes["body_recorded"] is False
+    assert span.attributes["request_body"] == SECRET_FAMILY_OMITTED_MARKER
+    assert span.attributes["response_body"] == SECRET_FAMILY_OMITTED_MARKER
     assert fake_hash not in repr(span.attributes)
-    assert scope.redaction_uncertain is True
+    assert scope.redaction_uncertain is False
     # The handler removed the hash before returning.
     assert fake_hash not in repr(result)
     assert result["redacted_count"] == 1

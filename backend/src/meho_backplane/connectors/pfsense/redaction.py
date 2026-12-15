@@ -12,7 +12,8 @@ rules, interfaces and routes, that file holds the firewall's secrets:
 * IPsec pre-shared keys, RADIUS / LDAP passwords, HA sync passwords,
   notification API tokens, dynamic DNS passwords, package secrets.
 
-``pfsense.config.show`` is a ``safe`` read with no approval step.
+A person approves each call of ``pfsense.config.show`` (it is declared as a
+read whose answer can hold a secret value).
 :func:`redact_config_xml` replaces the values of **known secret fields** and
 values with a **known secret shape** with :data:`REDACTED`, **inside the
 handler**, before the result leaves it. Every later step (the audit row's

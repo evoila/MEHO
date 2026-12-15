@@ -1125,7 +1125,8 @@ _WHEN_TO_USE_CONFIG = (
     f"passwords, API keys) come back as ``{REDACTED}``, so the output is "
     "not a restorable backup. Free-text fields (descriptions, notes, cron "
     "or shell commands, custom config text, URLs) can still hold secrets "
-    "that someone typed in, so treat the output as sensitive. To check "
+    "that someone typed in, so a person approves each call of "
+    "``pfsense.config.show``. To check "
     "local users or static routes, do not read the whole file: call "
     "``pfsense.user.list`` or ``pfsense.route.static.list``, which return "
     "only a short list of fields and never read secret fields. Call "
@@ -1538,8 +1539,9 @@ READ_OPS: tuple[PfSenseOp, ...] = (
             "prefer ``pfsense.gateway.list``. To check local users or "
             "static routes, use ``pfsense.user.list`` or "
             "``pfsense.route.static.list`` instead: they return only a short "
-            "list of fields and never read secret fields. No params; safe to "
-            "call on any healthy pfSense target."
+            "list of fields and never read secret fields. Because free text "
+            "can hold a secret, the answer counts as one that can hold a "
+            "secret value: a person approves each call. No params."
         ),
         parameter_schema=_EMPTY_PARAMS,
         response_schema={
@@ -1554,10 +1556,16 @@ READ_OPS: tuple[PfSenseOp, ...] = (
         },
         group_key="config",
         tags=("read-only", "config", "pfsense"),
-        safety_level="safe",
-        requires_approval=False,
+        safety_level="dangerous",
+        requires_approval=True,
         llm_instructions={
             "when_to_use": _WHEN_TO_USE_CONFIG,
+            "preconditions": (
+                "A person approves each call. Ask for it only when a smaller read "
+                "cannot answer the question: ``pfsense.user.list``, "
+                "``pfsense.route.static.list`` and ``pfsense.gateway.list`` return a "
+                "short list of fields."
+            ),
             "parameter_hints": {},
             "output_shape": (
                 "``{config_xml: '<string>', length: N, redacted_count: N}``. "
@@ -1581,7 +1589,7 @@ READ_OPS: tuple[PfSenseOp, ...] = (
         runs_caller_code=False,
         turns_off_safeguard=False,
         interrupts_service=False,
-        credential="none",
+        credential="read",
         changes_rights=False,
         caller_address=False,
     ),

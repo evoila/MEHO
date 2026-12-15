@@ -39,7 +39,9 @@ A later read op (#2854) reads config **content** rather than modes:
   credentials (`etcd-s3-access-key` / `etcd-s3-secret-key` /
   `etcd-s3-session-token`) become `***redacted***`, and `datastore-endpoint`
   keeps its host/port/db while masking only the `user:pass@` DSN userinfo. The
-  masked key **names** are surfaced in `redacted_keys`. The `path` is confined
+  masked key **names** are surfaced in `redacted_keys`. A key written with a
+  trailing `+` (`token+`, which RKE2 reads as the same flag and adds to its
+  value) is masked the same way and listed as it is written. The `path` is confined
   by `bound_read_config_path` to the server config's flat schema — `config.yaml`
   and its `config.yaml.d/*.yaml` drop-ins — so sibling files whose secrets live
   in nested keys the flat redaction set cannot mask (the admin kubeconfig
@@ -72,9 +74,30 @@ A later read op (#2854) reads config **content** rather than modes:
   message. It never quotes the parser's message or a line of the file, because
   the file can hold the join token. See [Redaction guarantee](#redaction-guarantee).
 
-All three `safety_level="safe"` / `requires_approval=false`. `rke2.about` and
-`rke2.posture.show` take no params; `rke2.node.config.get` takes one optional
-path-bounded `path`.
+`rke2.about` and `rke2.posture.show` are `safety_level="safe"` /
+`requires_approval=false` and take no params. `rke2.node.config.get` takes one
+optional path-bounded `path`, and is `safety_level="dangerous"` /
+`requires_approval=True`.
+
+**Why the config read waits for a person.** The handler hides the keys above
+by name. Every other key is returned as it is. The free lists of the file
+(`*-arg`, `*-extra-env`, `*-extra-mount`), `node-label`, `node-taint` and the
+other addresses (`etcd-s3-proxy`, `etcd-s3-endpoint`, `server`) can hold a
+secret that a person typed in, and no field name tells MEHO that. So the op
+declares the credential fact `credential="read"` (it gives `dangerous` in the
+rule table) and the class `credential_read` (`op_classes.py` of the
+connector), with no `declare_no_secret_value` mark. A person approves each
+call, and no standing grant, agent grant or run approval covers it. The flight
+recorder stores no body for the call, and the broadcast and the approval
+request show no detail of it. For file modes and whether the join token
+exists, use `rke2.posture.show`: it runs at once.
+
+A large answer stays complete. For a credential read, a reduced answer keeps
+only the fields the op names. So the op names `path` and `error`
+(`result_scalars`) and `content` (`result_objects`): when the answer is
+reduced, `content` is stored whole with the rows, where `result_query` reads
+it, and `server`, `tls-san`, `node-taint`, `cni` and `datastore-endpoint`
+ride inline.
 
 T2 (#2429) adds the **first approval-gated write op** (in the
 `rke2-token-write` group):

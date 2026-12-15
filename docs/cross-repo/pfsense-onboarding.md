@@ -35,7 +35,7 @@ local users and VPN access:
 | --- | --- | --- |
 | `identity` | `pfsense.about` | read-only fingerprint |
 | `config` | `pfsense.version` | read-only version summary |
-| `config` | `pfsense.config.show` | read-only XML dump, known secrets removed |
+| `config` | `pfsense.config.show` | read-only XML dump, known secrets removed; a person approves each call |
 | `firewall` | `pfsense.firewall.rules`, `pfsense.firewall.state`, `pfsense.mgmt_flow.summary` | read-only |
 | `firewall` | `pfsense.filter.rule.add` (`dangerous`), `pfsense.filter.rule.delete` (`destructive`) | writes; wait for a second person to approve |
 | `nat` | `pfsense.nat.rules` | read-only |
@@ -258,6 +258,9 @@ private keys, user password hashes, pre-shared keys and service passwords.
 secret shapes replaced by `***REDACTED***`, and reports how many values it
 replaced in `redacted_count`. Everything else is unchanged. If the secrets
 cannot be removed safely, the op returns no XML and an error instead.
+Free-text fields (descriptions, notes, cron or shell commands, custom config
+text, URLs) are returned as they are and can hold a secret that someone typed
+in. So `pfsense.config.show` is `dangerous`: a person approves each call.
 Because the secrets are gone, the output is **not** a restorable backup —
 use the pfSense backup page for that. The CLI's human render caps at 40
 lines; `--json` returns the full (cleaned) content.
@@ -339,6 +342,9 @@ $ meho pfsense network gateway --target fw-01 --json \
 
 ### Config — `meho pfsense config show`
 
+A person approves each call. The first command answers `awaiting_approval`
+with the id of the approval request; the read runs after the approval.
+
 ```console
 # Print first 40 lines of config.xml with length summary
 $ meho pfsense config show --target fw-01
@@ -395,7 +401,7 @@ eight reads:
 | `pfsense.nat.rules` | Inspect active NAT ruleset from `pfctl -sn` |
 | `pfsense.interface.list` | Get IP/MAC/MTU/status for each interface |
 | `pfsense.gateway.list` | Get routing gateway config from `config.xml` |
-| `pfsense.config.show` | Export or inspect the full `config.xml` |
+| `pfsense.config.show` | Export or inspect the full `config.xml` (a person approves each call) |
 
 ## Wrapper-flip recipe — retiring `scripts/pfsense.sh`
 

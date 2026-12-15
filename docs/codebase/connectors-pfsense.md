@@ -315,11 +315,11 @@ Two-phase registration, identical to the bind9 pattern:
 | `pfsense.nat.rules` | `pfctl -sn` | `nat` | `safe` |
 | `pfsense.interface.list` | `ifconfig -a` | `network` | `safe` |
 | `pfsense.gateway.list` | `cat /cf/conf/config.xml` (gateways block) + `pfSsh.php playback gatewaystatus` (live dpinger status) | `network` | `safe` |
-| `pfsense.config.show` | `cat /cf/conf/config.xml` (full file, known secret fields and shapes replaced) | `config` | `safe` |
+| `pfsense.config.show` | `cat /cf/conf/config.xml` (full file, known secret fields and shapes replaced) | `config` | `dangerous` |
 | `pfsense.dhcp.leases` | `cat /var/dhcpd/var/db/dhcpd.leases` (ISC dhcpd lease DB) | `dhcp` | `safe` |
 | `pfsense.user.list` | `cat /cf/conf/config.xml` (`<system><user>` + `<system><group>`, allow-listed fields only) | `users` | `safe` |
 | `pfsense.route.static.list` | `cat /cf/conf/config.xml` (`<staticroutes><route>`, allow-listed fields only) | `routing` | `safe` |
-| `pfsense.config.history` | one `sh` loop that reads only the `<revision>` block of `/cf/conf/config.xml` and each `/cf/conf/backup/config-<time>.xml`; with `revision`: `cat` of two revision files | `config` | `safe` |
+| `pfsense.config.history` | one `sh` loop that reads only the `<revision>` block of `/cf/conf/config.xml` and each `/cf/conf/backup/config-<time>.xml`; with `revision`: `cat` of two revision files | `config` | `dangerous` |
 | `pfsense.gateway.add` | `cat /cf/conf/config.xml` guard + `pfSsh.php playback` fragment (append `gateway_item` + `write_config()`) | `routing` | `caution` |
 | `pfsense.route.static.add` | `cat /cf/conf/config.xml` guard + `pfSsh.php playback` fragment (append `staticroutes/route` + `write_config()` + `system_routing_configure()`) | `routing` | `dangerous` |
 | `pfsense.nat.delete` | `cat /cf/conf/config.xml` guard (match one `<nat><rule>` by `<tracker>`) + `pfSsh.php playback` fragment (delete-by-tracker + `write_config()` + `filter_configure()`) + read-back verify | `nat` | `destructive` |
@@ -335,8 +335,11 @@ Two-phase registration, identical to the bind9 pattern:
 | `pfsense.openvpn.clients` | for each `/var/etc/openvpn/server*` with a socket: `grep` of `proto` / `port` in `config.ovpn` + `nc -U` to the management socket (`status 3`) | `openvpn` | `safe` |
 | `pfsense.openvpn.log` | `date` + `{ grep -E <whole common_name> /var/log/openvpn.log; echo <grep status>; } \| tail -n 5001` | `openvpn` | `safe` |
 
-The 11 read / identity ops plus the `pfsense.mgmt_flow.summary` classifier
-are `safety_level="safe"`. `pfsense.diag.ping` is `safety_level="dangerous"` /
+Ten read / identity ops plus the `pfsense.mgmt_flow.summary` classifier
+are `safety_level="safe"`. The two reads of config text,
+`pfsense.config.show` and `pfsense.config.history`, are
+`safety_level="dangerous"` / `requires_approval=True`, see "The reads of
+config text wait for a person" below. `pfsense.diag.ping` is `safety_level="dangerous"` /
 `requires_approval=True`, see "Diagnostics" below.
 `gateway.add` is `safety_level="caution"` / `requires_approval=False`, and
 it can be undone. A person's call made with a token (MCP, the command line,
@@ -412,7 +415,7 @@ fields `null`; a failure of the status command degrades the whole set to
 `config.xml` holds the firewall's secrets next to its normal settings: user
 password hashes, certificate and CA private keys (`<prv>`), OpenVPN shared and
 TLS keys, IPsec pre-shared keys, RADIUS / LDAP / sync passwords, notification
-tokens and package secrets. The op is `safe` with no approval, so the handler
+tokens and package secrets. The handler
 replaces **known secret fields and known secret shapes** **before** the result
 leaves it (`redaction.redact_config_xml`). The audit row's `raw_payload`, the
 flight-recorder trace, a stored result and the broadcast feed therefore only
@@ -590,6 +593,41 @@ Two `safe` reads, with no approval. Each reads `config.xml` once and returns
   exception is not chained. The call then fails with `connector_error`, so a
   broken read never looks like "no users".
 - **CLI.** `meho pfsense user list` and `meho pfsense route list`.
+
+### The reads of config text wait for a person
+
+`pfsense.config.show` and `pfsense.config.history` return text of
+`config.xml`. What each one returns and hides:
+
+| Op | Returns | Hides |
+|---|---|---|
+| `pfsense.config.show` | the whole live file as text, its length and `redacted_count` | every value of a known secret field name, every value with a known secret shape, every attribute value and every comment (the rules under "`pfsense.config.show` — secret removal") |
+| `pfsense.config.history` | without `revision`: time, user, description and size of each kept revision; with `revision`: the changed sections and a diff of two revision files | in the two files of a diff: the same as `pfsense.config.show`; in a description: a value with a known secret shape |
+
+Free text is returned as it is: a description, a note, a cron or shell
+command, custom config text, a URL, and the description of a revision. A
+person can type a secret into such a field, and no field name tells MEHO
+that. So both ops declare what their answer can hold:
+
+- the credential fact `credential="read"`, which gives `dangerous` in the
+  rule table (`operations/attribute_rules.py`);
+- the class `credential_read` (`op_classes.py` of the connector), with no
+  `declare_no_secret_value` mark.
+
+What follows from the two declarations: a person approves each call, and no
+standing grant, agent grant or run approval covers it. The flight recorder
+stores no body for the call, and the broadcast and the approval request show
+no detail of it. A sensor runs only `safe` ops, so it cannot use these two.
+
+A large answer stays complete. For a credential read, a reduced answer keeps
+only the fields the op names. `pfsense.config.history` names every field next
+to its list (`result_scalars`): the counts of the list and the fields of a
+diff ride inline, and a long `diff` is stored with the rows, where
+`result_query` reads it. `pfsense.config.show` has no list, so its answer
+comes back whole and is not stored.
+For a question about users, routes or gateways, use `pfsense.user.list`,
+`pfsense.route.static.list` or `pfsense.gateway.list`: they return a short
+list of fields and run at once.
 
 ### `pfsense.config.history` — who changed the configuration, and what (#4989)
 

@@ -30,7 +30,7 @@ func newConfigCmd() *cobra.Command {
 // over SSH and returns the XML content with known secret fields and known
 // secret shapes replaced by ***REDACTED***, its character length and
 // redacted_count. Free-text fields can still hold secrets that someone
-// typed in.
+// typed in, so a person approves each call.
 // For structured gateway data, prefer `meho pfsense network gateway`.
 func newConfigShowCmd() *cobra.Command {
 	var (
@@ -48,7 +48,9 @@ func newConfigShowCmd() *cobra.Command {
 			"are replaced by ***REDACTED***, so the output is not a\n" +
 			"restorable backup. Free-text fields (descriptions, notes,\n" +
 			"cron or shell commands, custom config text, URLs) can still\n" +
-			"hold secrets that someone typed in.\n" +
+			"hold secrets that someone typed in. So a person approves\n" +
+			"each call: the command answers awaiting_approval with the id\n" +
+			"of the approval request, and the read runs after approval.\n" +
 			"Use when the operator needs to inspect the pfSense\n" +
 			"configuration. For structured gateway data, prefer:\n" +
 			"  meho pfsense network gateway\n\n" +
