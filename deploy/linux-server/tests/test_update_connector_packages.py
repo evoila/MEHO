@@ -229,6 +229,48 @@ class RemovedPackagesTests(ConnectorPackagesTestCase):
                 )
                 record.write_text(original)
 
+    def test_a_record_line_in_another_layout_stops(self) -> None:
+        # Valid JSON, but not the layout that read_install_record reads. It
+        # is no record of an older install.sh, so the check must not pass.
+        lines = (
+            '  "connector_packages":"vmware-connectors 0.3.0",\n',
+            '  "connector_packages" : "vmware-connectors 0.3.0",\n',
+            '  "connector_packages":\t"vmware-connectors 0.3.0",\n',
+        )
+        record = self.machine.host_path(INSTALL_RECORD)
+        original = record.read_text()
+        for line in lines:
+            for args in (("--confirm-backup",), ("--confirm-backup", FLAG)):
+                with self.subTest(line=line, args=args):
+                    record.write_text(original.replace(EMPTY_RECORD_LINE, line))
+                    before = self.snapshot()
+
+                    result = self.machine.run(*args)
+
+                    self.assert_stopped_before_any_change(
+                        result,
+                        before,
+                        "The install record /etc/meho/install.json has a connector_packages value"
+                        " that install.sh cannot read",
+                    )
+                    self.assertNotIn("an older install.sh wrote it", result.stdout)
+                    record.write_text(original)
+
+
+class RecordReadTests(InstallTestCase):
+    """check_connector_removal on its own, with no install."""
+
+    def test_a_record_that_grep_cannot_read_stops(self) -> None:
+        # RECORD has no key, and the record file is not there: grep exits 2.
+        result = run_update_lib(self.machine, "RECORD=()\ncheck_connector_removal 1\n")
+
+        self.assert_fails_once(
+            result,
+            "The install record /etc/meho/install.json has a connector_packages value that"
+            " install.sh cannot read",
+        )
+        self.assertNotIn("[note]", result.stdout)
+
 
 class FlagUsageTests(InstallTestCase):
     """The flag on a machine without MEHO."""

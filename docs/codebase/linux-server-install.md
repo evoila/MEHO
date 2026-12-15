@@ -534,11 +534,15 @@ of the new download's `VERSION` file:
   record lists the packages of the new download, so the appliance's
   console banner (`refresh_console_banner`) and the `connector-packages`
   line of `meho-host check` show the new state.
-- A record without `connector_packages` (written by an `install.sh` older
-  than MEHO 0.50.0) cannot be checked. The update then goes on with a
-  `[note]` line. A value that does not have the form of
+- A record without the key `connector_packages` (written by an
+  `install.sh` older than MEHO 0.50.0) cannot be checked. The update then
+  goes on with a `[note]` line. A value that does not have the form of
   `CONNECTOR_PACKAGES_RE` (`lib/core.sh`) stops the update, also with the
-  option: the record was changed by hand.
+  option: the record was changed by hand. So does a key that
+  `read_install_record` cannot read, because it is not in the layout
+  `install.sh` writes (for example `"connector_packages":"..."`, with no
+  space after the colon): `grep` finds the key in the file, so the record
+  is not one of an older `install.sh`.
 
 A second run after a failed step reads the old record again, so it stops
 again without the option.
@@ -1297,7 +1301,8 @@ the public download on a public install, the same packages, newer
 versions and more packages pass; the public download on an overlay
 install and a download with fewer packages stop before any change and
 before the backup question, and run with `--confirm-connector-removal`;
-a record without the line passes with a note; and the name rule of
+a record without the key passes with a note, and a key in another
+layout or a record that `grep` cannot read stops; and the name rule of
 `removed_connector_packages`.
 `tests/update_harness.py` gives them a fake machine with MEHO 0.36.0
 installed and the download of 0.37.0. `FakeMachine.mark_installed()` makes
