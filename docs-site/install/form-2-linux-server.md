@@ -708,6 +708,20 @@ shows the installed versions.
 The script also refuses a MEHO version that is older than the installed
 one, because the database changes of an update cannot be undone.
 
+**Connector packages.** The update installs the MEHO of the new download,
+with the connector packages of that download. When your MEHO has
+evoila's connector packages, `sudo meho-host check` lists them in the
+line `connector-packages`. When the new download does not have one of
+them, the script stops before it changes anything. Its `[FAIL]` line
+names the packages. Use the download that has them. A new version of the
+same package is a normal update. To update without the packages, run the
+script again with `--confirm-connector-removal`. Their connectors then
+show `no-package`, and their operations are hidden until the packages
+are installed again. The result of such an update names the removed
+packages. The first update of an install made before v0.50.0 cannot
+check the packages, because its install record does not list them. It
+says so in a `[note]` line.
+
 When a step fails, the script stops with one `[FAIL]` line. The install
 record still names the old version. So you can fix the problem and run
 the update again, or go back to the snapshot.

@@ -382,7 +382,8 @@ because RKE2's own files stay on the disk. Steps 4 to 6 run as above, and `insta
 `"from_disk": true`. The DNS check does not run, so `--public-address` is
 refused as wrong usage. The firewall is not touched (form-2 design,
 section 5). `--from-disk` does not look for an install, and it refuses
-`--confirm-backup` and `--os-packages` as wrong usage. It writes the
+`--confirm-backup`, `--confirm-connector-removal` and `--os-packages` as
+wrong usage. It writes the
 target networks it is given with `--target-networks`, and without the
 option an empty list: unlike the tenant id, it does not keep a list from
 an earlier `values-place.yaml`. The appliance's first start runs it once,
@@ -417,8 +418,8 @@ does not run and no record exists counts as new. When RKE2 runs but its API
 does not answer, the script stops and asks the admin to wait and try again.
 `--from-disk` does not look.
 
-`--confirm-backup` and `--os-packages` are only for an update. A first
-install with one of them stops.
+`--confirm-backup`, `--confirm-connector-removal` and `--os-packages` are
+only for an update. A first install with one of them stops.
 
 ### The answers
 
@@ -446,12 +447,12 @@ the install (`check_dns <name> <public address> 1`).
 
 | Step | What runs |
 | --- | --- |
-| 1. check the machine and the versions | the OS, processors, memory, disk, clock, the host name and its DNS record. Not the free ports, "no other Kubernetes", the ranges, nftables or the admin network: an installed MEHO fails them on purpose. With `--os-packages`, also the key and the format of the file. Then the version step (below). |
+| 1. check the machine and the versions | the OS, processors, memory, disk, clock, the host name and its DNS record. Not the free ports, "no other Kubernetes", the ranges, nftables or the admin network: an installed MEHO fails them on purpose. With `--os-packages`, also the key and the format of the file. Then the version step and the connector packages (below). |
 | 2. confirm a backup | `confirm_backup` (below) |
 | 3. install the OS packages of the appliance | only with `--os-packages` (below) |
 | 4. update RKE2 | RKE2's settings and the pod security file again from the stored answers, the MEHO image archive, the storage manifest and the Traefik setting again, RKE2's installer again (it replaces RKE2's own image archive), the CIS host steps again, then `systemctl restart --no-block rke2-server.service` and the wait |
 | 5. update the MEHO core | `values-place.yaml` again from the stored answers, then the same `helm upgrade --install` as the install |
-| 6. the commands, the record and the list | the new `meho` and `meho-host`, the console CA again, `install.json` with the new versions and the date of the update, on the appliance the `banner.sh` of the download and the console banner again (`systemctl start meho-banner.service`, so it shows the connector packages of the new record without a restart; a failure is only a warning), then the result: what the update kept, the target networks line of the install (`print_target_networks_line`, with the list of the record; #6859), and the line that names where to read the first-start list |
+| 6. the commands, the record and the list | the new `meho` and `meho-host`, the console CA again, `install.json` with the new versions and the date of the update, on the appliance the `banner.sh` of the download and the console banner again (`systemctl start meho-banner.service`, so it shows the connector packages of the new record without a restart; a failure is only a warning), then the result: what the update kept, the removed connector packages when `--confirm-connector-removal` let the update remove some, the target networks line of the install (`print_target_networks_line`, with the list of the record; #6859), and the line that names where to read the first-start list |
 
 Without `--os-packages` the steps after step 2 move up by one, so the
 headers always count from 1 without a gap.
@@ -506,6 +507,42 @@ three numbers first, then a pre-release such as `-rc.1` is older than the
 release. A build of `main` is `0.1.<date>-<commit>`, so two builds of
 different days compare by the date.
 
+### The connector packages
+
+The update installs the MEHO image of the new download: `install_core`
+passes only the new download's chart values to Helm. So when the install
+runs an overlay image with evoila's connector packages and the new
+download has the public image, or an overlay image with fewer packages,
+the update removes packages. Their connectors then show `no-package`, and
+their operations are hidden until the package is installed again
+([connector-packages.md](connector-packages.md#when-a-package-is-removed)).
+
+`check_connector_removal` stops such an update before any change (#8160).
+It compares `connector_packages` of `install.json` with `CONNECTOR_PACKAGES`
+of the new download's `VERSION` file:
+
+- Only the package names count. A new version of the same package passes.
+  `removed_connector_packages` compares the names as Python does (PEP 503,
+  and `canonical_name` in `deploy/connector-overlay/overlay_check.py`):
+  in lower case, with each run of `-`, `_` and `.` as one `-`.
+- A package of the install that the download does not have stops the
+  update with one `[FAIL]` line. The line names the packages and the fix:
+  use the download that has them, or run again with
+  `--confirm-connector-removal`.
+- With `--confirm-connector-removal` the update goes on, and its result
+  has the line `Connector packages: removed <name> <version>, ...`. The new
+  record lists the packages of the new download, so the appliance's
+  console banner (`refresh_console_banner`) and the `connector-packages`
+  line of `meho-host check` show the new state.
+- A record without `connector_packages` (written by an `install.sh` older
+  than MEHO 0.50.0) cannot be checked. The update then goes on with a
+  `[note]` line. A value that does not have the form of
+  `CONNECTOR_PACKAGES_RE` (`lib/core.sh`) stops the update, also with the
+  option: the record was changed by hand.
+
+A second run after a failed step reads the old record again, so it stops
+again without the option.
+
 ### The backup question
 
 `confirm_backup` asks "Did you take a VM snapshot or a backup of this
@@ -514,8 +551,8 @@ spaces around the word do not matter. Any other answer stops the update.
 Without a terminal on standard input (`[ -t 0 ]` is false) it stops and
 names `--confirm-backup`. With `--confirm-backup` it does not ask. Runs
 without a person, such as the release test (#4742), pass the option. The
-question comes after the checks and the version step, so a refused version
-never asks.
+question comes after the checks, the version step and the connector
+packages, so a refused version or a removed package never asks.
 
 ### The OS packages of the appliance (`--os-packages <file>`)
 
@@ -1255,6 +1292,13 @@ one-time files and a volume keep their checksums, and no `nft`, firewall or
 Secret command runs. `tests/test_update_checks.py` covers the backup
 question on a pseudo-terminal and without one, the version step, and
 `version_order` against the examples of Semantic Versioning, section 11.
+`tests/test_update_connector_packages.py` covers the connector packages:
+the public download on a public install, the same packages, newer
+versions and more packages pass; the public download on an overlay
+install and a download with fewer packages stop before any change and
+before the backup question, and run with `--confirm-connector-removal`;
+a record without the line passes with a note; and the name rule of
+`removed_connector_packages`.
 `tests/update_harness.py` gives them a fake machine with MEHO 0.36.0
 installed and the download of 0.37.0. `FakeMachine.mark_installed()` makes
 the fake RKE2 run and the fake Helm list the release.

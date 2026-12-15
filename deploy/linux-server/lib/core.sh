@@ -19,6 +19,10 @@ readonly FIRST_LOGIN_TEMPLATE='{{range $key, $value := .data}}{{$key}}={{base64d
 readonly UNSEAL_KEY_TEMPLATE='{{base64decode .data.key}}{{"\n"}}'
 # Only the CA of the console's TLS Secret. The template never reads tls.key.
 readonly CONSOLE_CA_TEMPLATE='{{index .data "ca.crt" | base64decode}}'
+# The form of CONNECTOR_PACKAGES, "<name> <version>, <name> <version>"
+# (read_connector_packages in packaging/parts.sh). The list goes into the
+# install record without escaping, so only these signs pass.
+readonly CONNECTOR_PACKAGES_RE='^[A-Za-z0-9._+!-]+ [A-Za-z0-9._+!-]+(, [A-Za-z0-9._+!-]+ [A-Za-z0-9._+!-]+)*$'
 
 # Set by read_download_version.
 MEHO_VERSION=""
@@ -46,8 +50,7 @@ read_download_version() {
     [[ -n $MEHO_VERSION && -n $MEHO_IMAGE_TAG && -n $CHART_VERSION && -n $RKE2_VERSION ]] ||
         fail "The VERSION file of the download is not complete." \
             "unpack the whole download again, and run install.sh from its folder."
-    # It goes into the install record without escaping.
-    [[ -z $CONNECTOR_PACKAGES || $CONNECTOR_PACKAGES =~ ^[A-Za-z0-9._+!-]+\ [A-Za-z0-9._+!-]+(,\ [A-Za-z0-9._+!-]+\ [A-Za-z0-9._+!-]+)*$ ]] ||
+    [[ -z $CONNECTOR_PACKAGES || $CONNECTOR_PACKAGES =~ $CONNECTOR_PACKAGES_RE ]] ||
         fail "The VERSION file of the download has a CONNECTOR_PACKAGES line that install.sh cannot read." \
             "unpack the whole download again, and run install.sh from its folder."
     CHART_FILE=chart/meho-$CHART_VERSION.tgz

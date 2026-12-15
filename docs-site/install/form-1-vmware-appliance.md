@@ -424,6 +424,12 @@ script may stop and name the RKE2 version that must come first. The
 release notes name the RKE2 version of each MEHO release. See
 [Update in the form-2 chapter](form-2-linux-server.md#update).
 
+**Connector packages.** When the `Connectors:` line of the console screen
+lists evoila's connector packages, update with the download that has
+these packages. With a download that does not have one of them, the
+script stops before it changes anything and names the packages. See
+[Update in the form-2 chapter](form-2-linux-server.md#update).
+
 **When an update cannot be repaired:** go back to the snapshot. Without a
 snapshot, import the OVA of the new release as a new appliance and
 restore your backup. See

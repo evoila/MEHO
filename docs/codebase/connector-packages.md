@@ -696,6 +696,11 @@ MEHO (ingested ops are `NULL` too).
 share one database: each one hides only the rows of the packages it does
 not have.
 
+On a Linux server and the appliance, an update with a download that does
+not have an installed package stops before it changes anything, unless
+the person runs it with `--confirm-connector-removal`
+([linux-server-install.md](linux-server-install.md#the-connector-packages)).
+
 ### Rows with no package name
 
 A row written by an image that had a connector built in has no package

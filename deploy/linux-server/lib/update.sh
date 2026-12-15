@@ -4,9 +4,10 @@
 #
 # The update (form-2 design, section 7): a run of install.sh on a machine
 # where MEHO is installed updates it. This file finds the install, reads its
-# record, checks the version step, asks for the backup and installs the OS
-# packages of the appliance. install.sh runs the rest of the update with the
-# functions of the other files. This file is sourced, not run.
+# record, checks the version step and the connector packages, asks for the
+# backup and installs the OS packages of the appliance. install.sh runs the
+# rest of the update with the functions of the other files. This file is
+# sourced, not run.
 #
 # install.sh reads UPDATE, so shellcheck cannot see its use from this file
 # alone.
@@ -31,6 +32,9 @@ readonly MEHO_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 UPDATE=0
 declare -A RECORD=()
 OS_PACKAGES_WORK=""
+# Set by check_connector_removal: the connector packages of the install that
+# this update removes, "<name> <version>, ...", or "".
+REMOVED_CONNECTOR_PACKAGES=""
 
 # read_install_record: read /etc/meho/install.json into RECORD. install.sh
 # writes the file itself, one key per line (render_install_record in
@@ -127,7 +131,7 @@ find_install() {
     fi
     if ((!record && !rke2_runs)); then
         ((!update_options)) ||
-            fail "MEHO is not installed on this machine, so there is nothing to update. --confirm-backup and --os-packages are only for an update." \
+            fail "MEHO is not installed on this machine, so there is nothing to update. --confirm-backup, --confirm-connector-removal and --os-packages are only for an update." \
                 "for a first install, leave them out. For an update, run install.sh on the machine where MEHO is installed."
         ok "MEHO is not installed on this machine. This run installs MEHO $MEHO_VERSION."
         return 0
@@ -226,6 +230,72 @@ check_meho_step() {
             "use the download of MEHO $installed or newer. To go back to MEHO $new, revert the VM snapshot or restore the backup that you made before the update."
     fi
     ok "MEHO $new is not older than the installed MEHO $installed"
+}
+
+# removed_connector_packages <installed list> <list of the download>: the
+# entries "<name> <version>" of the installed list whose package the list
+# of the download does not have, one per line. Both lists have the form of
+# CONNECTOR_PACKAGES or are empty. Only the names count: a new version of
+# the same package is a normal update. The names are compared as Python
+# compares package names (PEP 503, and canonical_name in
+# deploy/connector-overlay/overlay_check.py): in lower case, with each run
+# of -, _ and . as one -.
+removed_connector_packages() {
+    LC_ALL=C awk -v installed="$1" -v kept="$2" '
+        function key(entry,    name) {
+            name = tolower(substr(entry, 1, index(entry, " ") - 1))
+            gsub(/[-_.]+/, "-", name)
+            return name
+        }
+        BEGIN {
+            if (kept != "") {
+                count = split(kept, entries, ", ")
+                for (i = 1; i <= count; i++) have[key(entries[i])] = 1
+            }
+            if (installed == "") exit
+            count = split(installed, entries, ", ")
+            for (i = 1; i <= count; i++) {
+                if (!(key(entries[i]) in have)) print entries[i]
+            }
+        }'
+}
+
+# check_connector_removal <confirmed 0|1>: the update installs the MEHO
+# image of this download (install_core in lib/core.sh). So a connector
+# package of the install that the download does not have goes away: its
+# connectors show no-package, and their operations are hidden until the
+# package is installed again (docs/codebase/connector-packages.md). The
+# update stops here, before any change, unless the person confirmed the
+# removal with --confirm-connector-removal. A record of an install.sh older
+# than MEHO 0.50.0 has no connector_packages line; the check then has
+# nothing to compare and only says so. The update writes the line.
+check_connector_removal() {
+    local installed removed
+    REMOVED_CONNECTOR_PACKAGES=""
+    if [[ -z ${RECORD[connector_packages]+set} ]]; then
+        note "the install record does not list the connector packages, because an older install.sh wrote it. So install.sh cannot check whether this download has the connector packages of the install. When this MEHO has evoila's connector packages, use the download that has them."
+        return 0
+    fi
+    installed=$(record_value connector_packages)
+    [[ -z $installed || $installed =~ $CONNECTOR_PACKAGES_RE ]] ||
+        fail "The install record $MEHO_INSTALL_RECORD has a connector_packages value that install.sh cannot read, so it cannot check whether this download has the connector packages of the install. Nothing was changed." \
+            "run 'meho-host support-bundle' and send the file to support."
+    if [[ -z $installed ]]; then
+        ok "no connector packages are installed, so the update removes none"
+        return 0
+    fi
+    removed=$(removed_connector_packages "$installed" "$CONNECTOR_PACKAGES")
+    if [[ -z $removed ]]; then
+        ok "this download has every connector package of the install. Installed: $installed. In this download: $CONNECTOR_PACKAGES."
+        return 0
+    fi
+    REMOVED_CONNECTOR_PACKAGES=${removed//$'\n'/, }
+    if (($1)); then
+        ok "--confirm-connector-removal: the update removes the connector packages $REMOVED_CONNECTOR_PACKAGES"
+        return 0
+    fi
+    fail "This download does not have these connector packages of the install: $REMOVED_CONNECTOR_PACKAGES. The update would remove them from MEHO, and their operations would be hidden until the packages are installed again. Nothing was changed." \
+        "use the download that has these connector packages. To update without them, run install.sh again with --confirm-connector-removal."
 }
 
 # confirm_backup <confirmed 0|1>: the update starts only after a VM snapshot
@@ -401,10 +471,6 @@ install_os_packages() {
     fi
 }
 
-# print_update_result <hostname> <MEHO version before the update>: the
-# target networks line is the one of the install (print_target_networks_line
-# in lib/core.sh), with the list that use_install_answers read from the
-# record.
 # refresh_console_banner <download folder>: the banner shows the connector
 # packages of the install record, but meho-banner.service writes it only at
 # boot. An update that needs no restart writes the record, so it installs
@@ -427,11 +493,19 @@ refresh_console_banner() {
     fi
 }
 
+# print_update_result <hostname> <MEHO version before the update>: the target
+# networks line is the one of the install (print_target_networks_line
+# in lib/core.sh), with the list that use_install_answers read from the
+# record. The connector packages line is there only when the update removed
+# packages (check_connector_removal).
 print_update_result() {
     printf '\ninstall.sh: MEHO %s is installed on %s. Before this run: MEHO %s.\n' "$MEHO_VERSION" "$1" "$2"
     printf '  Console:               https://%s/ui/\n' "$1"
     print_console_ca_line
     printf '  Kept as they were:     the firewall, the data, the passwords and the keys\n'
+    if [[ -n $REMOVED_CONNECTOR_PACKAGES ]]; then
+        printf '  Connector packages:    removed %s (--confirm-connector-removal). Their operations are hidden until the packages are installed again.\n' "$REMOVED_CONNECTOR_PACKAGES"
+    fi
     print_target_networks_line
     print_first_start_list "$1"
 }
