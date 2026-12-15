@@ -12,8 +12,7 @@
 * An Admin approves their own change at every risk level. An Operator
   approves their own token ``caution`` change only with a console click.
 * A policy file with an old group kind loads. A binding reads it as the
-  new kind. A routing entry keeps it: it matches only the members of that
-  old login group (``test_policy_routing_old_kinds.py``).
+  new kind. A routing entry keeps it as written.
 * The ``approver`` claim gives no approval right and no approvals pages in
   any token form. Such a login reads like a Reader.
 """
@@ -31,15 +30,13 @@ from fastapi import HTTPException
 from meho_backplane.auth.jwt import _operator_from_claims
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import require_approvals_access
-from meho_backplane.operations.approval_queue import may_approve_high_risk
+from meho_backplane.operations.approval_queue import ApprovePolicy, approver_role
 from meho_backplane.operations.approval_rights import ApproveRightReason, approve_right
-from meho_backplane.policy.bindings import bind, shipped_bindings
 from meho_backplane.policy.document import document_of, parse_policy_file
-from meho_backplane.policy.routing import DEFAULT_RULE, kind_of, today_kinds
 from meho_backplane.settings import get_settings
 from meho_backplane.web_push.recipients import login_facts_for
 from tests.test_approval_group_rules import _OTHER, _REQUESTER, _person
-from tests.test_approval_rights import _row, _token_call_row
+from tests.test_approval_rights import _row
 
 _TENANT = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 
@@ -53,7 +50,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "JWT_SELF_APPROVER_GROUP",
         "JWT_TENANTS_CLAIM_NAME",
         "JWT_ROLE_GROUPS",
-        "POLICY_APPROVER_ROUTING",
     ):
         monkeypatch.delenv(name, raising=False)
     get_settings.cache_clear()
@@ -99,16 +95,19 @@ def test_a_person_in_sa_operators_is_an_operator(form: str) -> None:
     assert operator.self_approver is False
     assert operator.approver is False
     assert operator.may_self_approve is False
-    assert may_approve_high_risk(operator) is False
+    assert approver_role(operator) == "Operator"
 
 
 @pytest.mark.parametrize("form", _FORMS)
-@pytest.mark.parametrize("level", ["dangerous", "destructive"])
+# They are Operators: an Operator approves dangerous, never destructive.
+@pytest.mark.parametrize("level", ["destructive"])
 def test_sa_operators_approve_no_high_risk_change(form: str, level: str) -> None:
     operator = _sa_operator(form).model_copy(update={"sub": _OTHER})
 
-    own = approve_right(operator.model_copy(update={"sub": _REQUESTER}), _row(level))
-    other = approve_right(operator, _row(level))
+    own = approve_right(
+        operator.model_copy(update={"sub": _REQUESTER}), _row(level), policy=ApprovePolicy()
+    )
+    other = approve_right(operator, _row(level), policy=ApprovePolicy())
 
     assert own.may_approve is False
     assert own.reason == ApproveRightReason.OWN_CHANGE
@@ -120,7 +119,7 @@ def test_sa_operators_approve_no_high_risk_change(form: str, level: str) -> None
 def test_sa_operators_approve_another_persons_low_risk_change(form: str) -> None:
     operator = _sa_operator(form)
 
-    assert approve_right(operator, _row("caution")).may_approve is True
+    assert approve_right(operator, _row("caution"), policy=ApprovePolicy()).may_approve is True
 
 
 @pytest.mark.parametrize("form", _FORMS)
@@ -130,7 +129,7 @@ def test_a_person_in_approvers_is_a_reader(form: str) -> None:
     assert operator.tenant_role is TenantRole.READ_ONLY
     assert operator.approver is False
     assert operator.self_approver is False
-    assert approve_right(operator, _row("safe")).may_approve is False
+    assert approve_right(operator, _row("safe"), policy=ApprovePolicy()).may_approve is False
     with pytest.raises(HTTPException) as refused:
         require_approvals_access(operator)
     assert refused.value.status_code == 403
@@ -171,7 +170,7 @@ def test_the_approver_claim_gives_no_right_in_any_token_form(form: str) -> None:
 
     assert operator.tenant_role is TenantRole.READ_ONLY
     assert operator.approver is False
-    assert approve_right(operator, _row("safe")).may_approve is False
+    assert approve_right(operator, _row("safe"), policy=ApprovePolicy()).may_approve is False
     with pytest.raises(HTTPException) as refused:
         require_approvals_access(operator)
     assert refused.value.status_code == 403
@@ -180,43 +179,6 @@ def test_the_approver_claim_gives_no_right_in_any_token_form(form: str) -> None:
 @pytest.mark.parametrize("form", list(_APPROVER_CLAIM_FORMS))
 def test_the_approver_claim_stores_no_push_flag(form: str) -> None:
     assert login_facts_for(_claim_approver(form)).approver is False
-
-
-@pytest.mark.parametrize("form", list(_APPROVER_CLAIM_FORMS))
-def test_with_routing_on_the_approver_claim_gives_no_right(
-    form: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Also with routing on and the shipped bindings of a directory-group setup."""
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "true")
-    get_settings.cache_clear()
-    claims = {"sub": _OTHER, "approver": True, **_APPROVER_CLAIM_FORMS[form]}
-    operator = bind(_login(claims), claims, shipped_bindings(get_settings()))
-
-    assert operator.approver is False
-    assert kind_of(operator) == "Readers"
-    caution = approve_right(operator, _routed("caution", today_kinds("caution", "")))
-    assert caution.may_approve is False
-
-
-def _routed(level: str, kinds: tuple[str, ...]) -> Any:
-    """A waiting request with stored routing *kinds* and the default rule."""
-    row = _row(level)
-    row.approver_roles = list(kinds)
-    row.approver_rule = DEFAULT_RULE
-    return row
-
-
-@pytest.mark.parametrize("form", _FORMS)
-def test_with_routing_on_a_person_in_approvers_approves_nothing(
-    form: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "true")
-    get_settings.cache_clear()
-    reader = _approver(form).model_copy(update={"sub": _OTHER})
-
-    right = approve_right(reader, _routed("caution", today_kinds("caution", "")))
-
-    assert right.may_approve is False
 
 
 @pytest.mark.parametrize("form", _FORMS)
@@ -231,25 +193,9 @@ def test_an_admin_approves_their_own_change_at_every_risk_level() -> None:
     admin = _person(_REQUESTER, role=TenantRole.TENANT_ADMIN)
 
     for level in ("safe", "caution", "dangerous", "destructive"):
-        right = approve_right(admin, _row(level))
+        right = approve_right(admin, _row(level), policy=ApprovePolicy())
         assert right.may_approve is True, level
         assert right.self_approval is True, level
-
-
-def test_an_operator_approves_their_own_token_caution_change_only_with_a_click() -> None:
-    operator = _sa_operator("list").model_copy(update={"sub": _REQUESTER})
-
-    on_the_console = approve_right(
-        operator.model_copy(update={"web_session": True}), _token_call_row()
-    )
-    with_a_token = approve_right(operator, _token_call_row())
-    own_without_token_wait = approve_right(
-        operator.model_copy(update={"web_session": True}), _row("caution")
-    )
-
-    assert on_the_console.may_approve is True
-    assert with_a_token.may_approve is False
-    assert own_without_token_wait.may_approve is False
 
 
 @pytest.mark.parametrize("form", _FORMS)

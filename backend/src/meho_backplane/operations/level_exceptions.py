@@ -17,8 +17,10 @@ same operation id gets no exception from an entry.
 * :data:`NO_BLAST_RADIUS_PREVIEW_YET` lets an operation that is not pinned
   register at ``dangerous`` with ``requires_approval=True`` where the table
   gives ``destructive``.
-* :data:`MOVES_WITH_SWITCH` names pinned operations without an approval
-  mark whose higher level would make calls wait.
+* :data:`MOVES_WITH_SWITCH` named pinned operations without an approval
+  mark whose higher level would make calls wait. It is empty since the
+  switch to the new policy model: those operations now register at the
+  table's level.
 
 Each list only loses entries. ``backend/tests/snapshots/level_exceptions.json``
 lists every member (:func:`render_members`), and the CI judge
@@ -79,13 +81,6 @@ _PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {
         "gcloud.iam.workload_identity_pools.delete": ("dangerous", True),
         "gcloud.iam.workload_identity_pools.providers.update_keys": ("dangerous", True),
     },
-    "gh-rest-3": {
-        "gh.composite.issue_comment": ("safe", False),
-        "gh.composite.issue_create": ("safe", False),
-        "gh.composite.project_item_add": ("safe", False),
-        "gh.composite.project_item_set_field": ("safe", False),
-        "gh.composite.sub_issue_add": ("safe", False),
-    },
     "hyperv-ssh-2022.x": {
         "hyperv.checkpoints.delete": ("dangerous", True),
         "hyperv.checkpoints.revert": ("dangerous", True),
@@ -133,9 +128,6 @@ _PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {
     "proxmox-api-8.x": {
         "proxmox.api.write": ("dangerous", True),
     },
-    "rabbitmq-management-3.x": {
-        "rabbitmq.request": ("safe", False),
-    },
     "rke2-ssh-1.x": {
         "rke2.node.config.update": ("dangerous", True),
         "rke2.token.rotate": ("dangerous", True),
@@ -145,7 +137,6 @@ _PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {
         "secret.move": ("dangerous", True),
     },
     "targets-registry-1.x": {
-        "targets.probe": ("safe", False),
         "targets.remove": ("dangerous", True),
     },
     "vault-1.x": {
@@ -163,7 +154,6 @@ _PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {
         "vault.identity.oidc.role.delete": ("dangerous", True),
         "vault.kv.delete": ("dangerous", True),
         "vault.kv.folder.delete": ("dangerous", True),
-        "vault.kv.read": ("safe", False),
         "vault.sys.policy.delete": ("dangerous", True),
         "vault.sys.policy.write": ("dangerous", True),
         "vault.token.create_and_store": ("dangerous", True),
@@ -392,32 +382,7 @@ _NO_PREVIEW: Final[dict[str, frozenset[str]]] = {
     ),
 }
 
-_MOVES_WITH_SWITCH: Final[dict[str, frozenset[str]]] = {
-    "gh-rest-3": frozenset(
-        {
-            "gh.composite.issue_comment",
-            "gh.composite.issue_create",
-            "gh.composite.project_item_add",
-            "gh.composite.project_item_set_field",
-            "gh.composite.sub_issue_add",
-        }
-    ),
-    "rabbitmq-management-3.x": frozenset(
-        {
-            "rabbitmq.request",
-        }
-    ),
-    "targets-registry-1.x": frozenset(
-        {
-            "targets.probe",
-        }
-    ),
-    "vault-1.x": frozenset(
-        {
-            "vault.kv.read",
-        }
-    ),
-}
+_MOVES_WITH_SWITCH: Final[dict[str, frozenset[str]]] = {}
 
 #: Each pinned operation with the one level and approval mark it registers
 #: with: ``(connector id, operation id) -> (level, requires_approval)``. The
@@ -437,8 +402,9 @@ NO_BLAST_RADIUS_PREVIEW_YET: Final[frozenset[ExceptionKey]] = frozenset(
 )
 
 #: Operations without an approval mark whose higher level from the table
-#: would make calls wait. Each one is in :data:`AS_ON_MAIN`, so it keeps
-#: exactly its pinned level and mark.
+#: would make calls wait. Empty since the switch to the new policy model:
+#: those operations now register at the table's level. The list only loses
+#: entries, so it stays empty.
 MOVES_WITH_SWITCH: Final[frozenset[ExceptionKey]] = frozenset(
     (connector, op_id) for connector, ops in _MOVES_WITH_SWITCH.items() for op_id in ops
 )

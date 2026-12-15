@@ -6,8 +6,17 @@ first people log in.
 
 !!! warning "Each step waits for approval"
 
-    Every step that changes a Keycloak group or user runs at the
-    **dangerous** risk level, so each one waits for approval.
+    Every step that changes a Keycloak group or user is registered at
+    the **dangerous** risk level, so each one waits for approval.
+
+    A Keycloak target and a Vault target are **high risk** in MEHO: they
+    are, or can be, MEHO's own login system and secret store. On a
+    high-risk target MEHO raises a change of rights and a credential
+    write to the **destructive** risk level. So the Keycloak steps and the
+    Vault steps of this guide wait for a person, and only an **Admin**
+    (`tenant_admin`) or a **Platform Admin** approves them. An Operator
+    cannot approve them. The approval request says why:
+    "Raised: the target is high risk".
 
     Two kinds of step get different approvers:
 
@@ -34,9 +43,10 @@ first people log in.
       interface.
     - **A second person** in your current tenant (an admin) approves it.
 
-    The group operations stay at the dangerous risk level (decision
-    record:
+    The group operations stay registered at the dangerous risk level
+    (decision record:
     [tenant groups stay at the dangerous risk level](https://github.com/evoila/meho/blob/main/docs/decisions/2026-10-28-tenant-groups-stay-dangerous.md)).
+    The raise comes from the target, not from the operation.
 
 ## How a person gets a tenant
 
@@ -78,7 +88,8 @@ each change is approved and stored in the audit log.
 - For the group step: a second person who can approve, unless you
   approve it yourself as in the box above. For the user and group
   member steps: an admin who is not the person who asked (in MEHO's own
-  login realm, a platform admin). Step 8 needs
+  login realm, a platform admin). For the Vault steps (Step 6): an
+  admin. Step 8 needs
   a `tenant_admin` approver in the new tenant too, because an approval
   belongs to one tenant. Step 8 explains the choices.
 - This guide gives each person one tenant. For a person who works in
@@ -177,7 +188,8 @@ meho keycloak user create --target keycloak-main -f alice.json \
   --password-secret-ref <vault-path-of-the-password> --temporary
 ```
 
-This step waits for approval too (risk level `dangerous`). Creating a
+This step waits for approval too (registered at `dangerous`, raised to
+`destructive` on the Keycloak target). Creating a
 user is a change of rights, so an admin (a tenant admin or a platform
 admin) approves it with a click in the web console. In MEHO's own login
 realm only a platform admin approves it. See
@@ -216,8 +228,11 @@ The policy bodies and the full recipe are in the runbook
 [per-tenant Vault policies](https://github.com/evoila/meho/blob/main/docs/cross-repo/connector-vault-tenant-policy.md).
 The steps below run that recipe through MEHO's Vault operations, so each
 write is approved and stored in the audit log. `vault-main` is your
-Vault target. Every identity write runs at the **dangerous** risk level,
-so the second person approves each one.
+Vault target. Every identity write and every policy write is registered
+at the **dangerous** risk level. A Vault target is MEHO's own secret
+store, so it is high risk, and MEHO raises each of these writes to
+**destructive**: an Admin or a Platform Admin approves each one. An
+Operator cannot.
 
 1. **Check that the three shared policies exist.** They are written
    once per site and shared by every tenant:
@@ -355,8 +370,8 @@ meho targets add vault-main --product vault --host vault.example.com --no-secret
 meho approvals approve <approval-id-from-targets-add>
 ```
 
-Then write one test secret, let the approver approve it, and read it
-back:
+Then write one test secret, let the approver approve it, and read its
+key names back:
 
 ```bash
 meho vault kv put --target vault-main secret tenants/<tenant-uuid>/smoke-test --data '{"ok": "yes"}'
@@ -364,14 +379,21 @@ meho vault kv put --target vault-main secret tenants/<tenant-uuid>/smoke-test --
 meho approvals list
 meho approvals approve <approval-id>
 # Back as the first person:
-meho vault kv read --target vault-main secret tenants/<tenant-uuid>/smoke-test
+meho operation call vault-1.x vault.kv.read_hidden --target vault-main \
+  --params '{"mount": "secret", "path": "tenants/<tenant-uuid>/smoke-test"}'
 ```
 
-The read must return `{"ok": "yes"}`. A `permission denied` from Vault
+The read must return the key name `ok`. It never returns the value:
+MEHO shows a secret value only in the web console
+([Secret values stay hidden](../can-do/hidden-secrets.md#where-meho-shows-a-secret-value)).
+A `permission denied` from Vault
 on the write means the identity metadata or the group from Step 6 is
 missing for the approver, or the approver is not a `tenant_admin`. The
 same error on the read means the identity or group is missing for the
 reader.
+
+The test write stores a value in MEHO's own secret store, so MEHO
+raises it to `destructive` and only an Admin approves it.
 
 Delete the test secret afterwards. The delete runs at the `dangerous`
 risk level, so the same `tenant_admin` approver is needed again:

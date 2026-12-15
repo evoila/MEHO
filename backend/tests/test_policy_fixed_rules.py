@@ -23,7 +23,7 @@ from collections.abc import Iterator
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
@@ -44,7 +44,7 @@ from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.caller_address import CALLER_ADDRESS_MARKER
 from meho_backplane.operations.typed_register import clear_typed_op_snapshot
 from meho_backplane.policy import fixed_rules
-from meho_backplane.policy.fixed_rules import FIXED_RULES, fixed_rule_for
+from meho_backplane.policy.fixed_rules import FIXED_RULES, FixedRuleId, fixed_rule_for
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
 from tests.approval_table import register_all_descriptors
@@ -64,10 +64,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
-    monkeypatch.setenv("POLICY_ENGINE_SHADOW", "false")
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "off")
-    monkeypatch.setenv("SANDBOX_MODE", "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -191,34 +187,23 @@ _GATE_BY_CASE: dict[str, dict[str, PermissionVerdict]] = {
         "service": _DENY,
         "hosted_run": _DENY,
     },
-    "rights_change": dict.fromkeys(_CALLERS, _WAIT),
-    "credential_write": {
-        "person_web": _RUN,
-        "person_token": _WAIT,
-        "agent": _WAIT,
-        "service": _WAIT,
-        "hosted_run": _WAIT,
+    # Since release 0.50 the level in force decides. Every other row here is
+    # an imported operation whose facts nobody confirmed and which has no
+    # preview: every call waits for a person, for every caller.
+    **{
+        case: dict.fromkeys(_CALLERS, _WAIT)
+        for case in (
+            "rights_change",
+            "credential_write",
+            "credential_read",
+            "credential_hidden_read",
+            "caller_address",
+            "destructive",
+            "delete",
+            "plain_write",
+            "plain_read",
+        )
     },
-    "credential_read": {
-        "person_web": _RUN,
-        "person_token": _RUN,
-        "agent": _WAIT,
-        "service": _WAIT,
-        "hosted_run": _WAIT,
-    },
-    # A person's own read of a hidden-value list runs at once, as today.
-    "credential_hidden_read": dict.fromkeys(_CALLERS, _RUN),
-    "caller_address": dict.fromkeys(_CALLERS, _WAIT),
-    "destructive": dict.fromkeys(_CALLERS, _WAIT),
-    "delete": dict.fromkeys(_CALLERS, _WAIT),
-    "plain_write": {
-        "person_web": _RUN,
-        "person_token": _WAIT,
-        "agent": _WAIT,
-        "service": _RUN,
-        "hosted_run": _WAIT,
-    },
-    "plain_read": dict.fromkeys(_CALLERS, _RUN),
 }
 
 
@@ -287,6 +272,8 @@ async def _seed_grants() -> None:
             expires_at=now + timedelta(hours=1),
             approved_at=now,
             approved_by_sub="test-approver",
+            approver_role="Platform Admin",
+            approver_relation="any_agent",
         )
     )
     async with get_sessionmaker()() as session, session.begin():
@@ -325,16 +312,9 @@ def test_fixed_rule_for_names_the_rule(case: str, caller: str) -> None:
 
 def test_every_named_rule_is_in_the_list() -> None:
     named = {rule for by_caller in _RULE_BY_CASE.values() for rule in by_caller.values()}
-    assert named - {None} <= set(FIXED_RULES)
-    # An agent never approves: a rule of the approve path, never of a call.
-    # A standing grant may cover a root shell call, so its rule is not the
-    # answer either. A change of rights in a target system counts only with
-    # the switch on (test_fixed_rules_second_part.py).
-    assert set(FIXED_RULES) - named == {
-        "agent_never_approves",
-        "root_shell_waits",
-        "target_rights_waits",
-    }
+    assert named - {None} <= set(get_args(FixedRuleId))
+    # Since release 0.50 two fixed rules remain; the other ids name step reasons.
+    assert set(FIXED_RULES) == {"destructive_waits", "agent_never_approves"}
 
 
 def test_each_rule_has_one_plain_sentence() -> None:
@@ -420,20 +400,6 @@ async def test_a_standing_grant_never_clears_a_change_of_rights() -> None:
     )
     assert verdict is _WAIT
     assert "auto-granted" not in (reason or "")
-
-
-@pytest.mark.asyncio
-async def test_in_sandbox_mode_a_delete_grant_may_still_cover_a_delete(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Sandbox mode keeps its delete exception: the gate reads the grant tables."""
-    from meho_backplane.operations import _validate
-
-    monkeypatch.setattr(_validate, "sandbox_mode_active", lambda: True)
-    assert not _validate._fixed_rule_blocks_grants(_operator("service"), _OPS["delete"])
-    monkeypatch.setattr(_validate, "sandbox_mode_active", lambda: False)
-    assert _validate._fixed_rule_blocks_grants(_operator("service"), _OPS["delete"])
-    assert not _validate._fixed_rule_blocks_grants(_operator("service"), _OPS["plain_write"])
 
 
 def test_the_policy_change_ops_are_the_policy_operations() -> None:

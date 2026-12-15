@@ -139,7 +139,7 @@ async def _submit(
             expires_at=expires_at,
             idempotency_key=_KEY,
             reveal_secret=reveal_secret,
-            proposed_effect={"safety_level": "caution"},
+            proposed_effect={"safety_level": "caution", "registered_level": "caution"},
         )
         await session.commit()
     return request

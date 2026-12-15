@@ -749,7 +749,7 @@ async def ingest_kb(
 
 def _require_importer(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
     """Admit a ``tenant_admin`` or a ``kb_import_only`` login; 403 for anyone else."""
-    if operator.kb_import_only or operator.tenant_role is TenantRole.TENANT_ADMIN:
+    if operator.kb_import_only or operator.effective_tenant_role is TenantRole.TENANT_ADMIN:
         return operator
     structlog.get_logger(__name__).warning(
         "insufficient_role",
@@ -796,7 +796,7 @@ async def import_kb_pages(
 
 def _require_exporter(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
     """Admit an ``operator`` or higher, or a ``kb_export_only`` login; 403 for anyone else."""
-    if operator.kb_export_only or operator.tenant_role in (
+    if operator.kb_export_only or operator.effective_tenant_role in (
         TenantRole.OPERATOR,
         TenantRole.TENANT_ADMIN,
     ):

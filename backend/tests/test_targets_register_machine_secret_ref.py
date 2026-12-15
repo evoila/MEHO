@@ -223,15 +223,16 @@ async def test_own_path_of_another_target_is_refused(
     assert await _stored_ref("new-vc") == []
 
 
-async def test_granted_service_call_waits_and_stores_nothing(
+async def test_granted_service_call_is_refused_for_a_path_that_is_not_its_own(
     _service_client: TestClient, _seeded: None
 ) -> None:
+    """The standing grant covers the call, so no person approved it: only the own path passes."""
     body = _register(
         _service_client,
         {"name": "new-vc", "product": "vault", "host": "vault-c.example", "secret_ref": _OTHER_REF},
     )
 
-    assert body["result"]["structuredContent"]["status"] == "awaiting_approval", body
+    assert "secret_ref_not_own" in body["error"]["message"], body
     assert await _stored_ref("new-vc") == []
 
 

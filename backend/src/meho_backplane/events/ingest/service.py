@@ -352,7 +352,7 @@ def _build_audit_row(
             "event_id": event_id,
             "dedupe_key": dedupe_key,
         },
-        # MEHO's own intake, the kind of its login (CUSTOM_POLICY).
+        # MEHO's own intake, the kind of its login.
         **system_columns(),
     )
 

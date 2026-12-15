@@ -12,9 +12,8 @@ before the wait is sent again then.
   again with no new wait, and the run ends ``ok``.
 * Case 2: the read's own policy made it wait, and a person approved it. A
   later step waits. The answer is the refusal
-  ``composite_resume_read_not_sent``, as with ``CUSTOM_POLICY`` off.
+  ``composite_resume_read_not_sent``.
 
-Each case runs with ``CUSTOM_POLICY`` on and off; the answer is the same.
 All names and values are made up.
 """
 
@@ -51,7 +50,6 @@ _LIST_THEN_WRITE = "probe.composite.list_then_write"
 _APPROVED_READ_RUN = "probe.composite.approved_read_then_wait"
 _LATER_WAIT = "probe.things.delete"
 _STARTER_SUB = "person-probe-2"
-_BOTH_STATES = pytest.mark.parametrize("on", [True, False], ids=["switch-on", "switch-off"])
 
 #: The steps that reached the target, in order.
 sent: list[str] = []
@@ -153,7 +151,7 @@ async def _start_and_resume(op_id: str) -> Any:
     """``person-probe-2`` starts *op_id*; ``person-probe-3`` approves its wait; the run goes on."""
     first = await h.run(op_id, h.operator(sub=_STARTER_SUB))
     assert first.status == "awaiting_approval", first.error
-    # The first wait has the plain mark, so with the switch on only an Admin approves it.
+    # A tenant Admin approves the first wait.
     request = await h.approve(
         UUID(first.extras["approval_request_id"]),
         sub=c.APPROVER_SUB,
@@ -166,14 +164,10 @@ async def _start_and_resume(op_id: str) -> Any:
     )
 
 
-@_BOTH_STATES
 async def test_a_read_sent_at_once_before_the_wait_is_sent_again_and_the_run_ends(
-    monkeypatch: pytest.MonkeyPatch,
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
-    on: bool,
 ) -> None:
-    c.switch(monkeypatch, on=on)
     await h.register_child(stub_embedding_service)
     await register_typed_operation(
         product="vault",
@@ -198,14 +192,10 @@ async def test_a_read_sent_at_once_before_the_wait_is_sent_again_and_the_run_end
     assert sent == [_NAMES_READ, _NAMES_READ, h.STEP_A]
 
 
-@_BOTH_STATES
 async def test_a_read_a_person_approved_is_not_sent_again_when_a_later_step_waits(
-    monkeypatch: pytest.MonkeyPatch,
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
-    on: bool,
 ) -> None:
-    c.switch(monkeypatch, on=on)
     await h.register_child(stub_embedding_service)
     await h.register_composite(
         session, _APPROVED_READ_RUN, "approved_read_then_wait", module=__name__

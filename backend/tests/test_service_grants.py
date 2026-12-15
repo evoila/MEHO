@@ -48,7 +48,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -246,13 +245,8 @@ async def test_create_allows_names_that_only_look_like_a_delete(op_id: str) -> N
 
 
 @pytest.mark.asyncio
-async def test_create_refuses_vendor_delete_action_name_without_pattern_setting(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The action-name sign does not depend on SERVICE_GRANT_DELETE_SHAPED_PATTERNS."""
-    monkeypatch.setenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", "acme.custom.nuke")
-    get_settings.cache_clear()
-    assert get_settings().service_grant_delete_shaped_patterns == ("acme.custom.nuke",)
+async def test_create_refuses_vendor_delete_action_name_that_no_pattern_lists() -> None:
+    """The action-name sign works without a list of delete names."""
     svc = ServicePrincipalGrantService()
     with pytest.raises(GrantValidationError) as exc:
         await svc.create(
@@ -296,141 +290,6 @@ async def _grant_use_audit_rows() -> int:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "descriptor_kwargs",
-    [
-        pytest.param(
-            {"source_kind": "ingested", "method": "POST", "tags": ["write"]},
-            id="ingested-style-record",
-        ),
-        pytest.param({"source_kind": "composite"}, id="inner-step-record"),
-    ],
-)
-async def test_existing_grant_row_never_lets_a_vendor_delete_run(
-    descriptor_kwargs: dict[str, object],
-) -> None:
-    """A stored grant on a VI-JSON delete is inert at dispatch (#4632).
-
-    The inner step of a multi-step operation arrives as an in-memory record
-    with only its declared level: no method, no tags. The op id is the only
-    sign, and it is enough.
-    """
-    op_id = "POST:/VirtualMachine/{moId}/Destroy_Task"
-    await _seed_grant_row(op_id)
-    descriptor = EndpointDescriptor(
-        product="vmware",
-        version="9.0",
-        impl_id="vmware-rest",
-        op_id=op_id,
-        safety_level="dangerous",
-        requires_approval=True,
-        parameter_schema={},
-        **descriptor_kwargs,
-    )
-
-    grant_id = await consult_and_record_grant(
-        operator=_service_operator(),
-        descriptor=descriptor,
-        target=None,
-        connector_id=_CONNECTOR,
-    )
-
-    assert grant_id is None
-    assert await _grant_use_audit_rows() == 0
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("op_id", "descriptor_kwargs"),
-    [
-        pytest.param(
-            "POST:/vswitch/{vswitch-id}",
-            {"source_kind": "ingested", "method": "POST", "tags": ["write"]},
-            id="ingested-post-on-the-default-list",
-        ),
-        pytest.param(
-            "msad.group.delete",
-            {"source_kind": "typed", "tags": ["write", "group", "delete"]},
-            id="typed-op-named-delete",
-        ),
-        pytest.param(
-            "DELETE:/vcenter/vm/{vm}",
-            {"source_kind": "composite"},
-            id="inner-step-with-delete-verb-in-the-id",
-        ),
-    ],
-)
-async def test_existing_grant_row_never_lets_a_pattern_match_run(
-    op_id: str, descriptor_kwargs: dict[str, object]
-) -> None:
-    """A stored grant on an op id that matches the pattern list is inert at dispatch.
-
-    These records carry no delete sign of their own: the method is ``POST``
-    or missing, the level is below ``destructive`` and no tag says
-    ``destructive``. The op id matches a default pattern, and that is enough
-    at call time too, so a row written before the pattern was on the list
-    never clears the call.
-    """
-    await _seed_grant_row(op_id)
-    descriptor = EndpointDescriptor(
-        product="vmware",
-        version="9.0",
-        impl_id="vmware-rest",
-        op_id=op_id,
-        safety_level="dangerous",
-        requires_approval=True,
-        parameter_schema={},
-        **descriptor_kwargs,
-    )
-
-    grant_id = await consult_and_record_grant(
-        operator=_service_operator(),
-        descriptor=descriptor,
-        target=None,
-        connector_id=_CONNECTOR,
-    )
-
-    assert grant_id is None
-    assert await _grant_use_audit_rows() == 0
-
-
-@pytest.mark.asyncio
-async def test_existing_grant_row_never_lets_a_later_pattern_match_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A pattern added to the setting after the grant was made applies at call time."""
-    op_id = "POST:/PropertyCollector/{moId}/RetrievePropertiesEx"
-    await _seed_grant_row(op_id)
-    descriptor = EndpointDescriptor(
-        product="vmware",
-        version="9.0",
-        impl_id="vmware-rest",
-        op_id=op_id,
-        source_kind="ingested",
-        method="POST",
-        safety_level="caution",
-        requires_approval=False,
-        parameter_schema={},
-    )
-    operator = _service_operator()
-
-    before = await consult_and_record_grant(
-        operator=operator, descriptor=descriptor, target=None, connector_id=_CONNECTOR
-    )
-    assert before is not None
-    assert await _grant_use_audit_rows() == 1
-
-    monkeypatch.setenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", "POST:/PropertyCollector/*")
-    get_settings.cache_clear()
-
-    after = await consult_and_record_grant(
-        operator=operator, descriptor=descriptor, target=None, connector_id=_CONNECTOR
-    )
-    assert after is None
-    assert await _grant_use_audit_rows() == 1
-
-
-@pytest.mark.asyncio
 async def test_existing_grant_row_still_clears_an_ordinary_write() -> None:
     """Control: the same seeded-row path auto-approves a non-delete inner step."""
     op_id = "POST:/PropertyCollector/{moId}/RetrievePropertiesEx"
@@ -462,41 +321,6 @@ def test_a_stored_secret_read_class_cannot_be_granted() -> None:
     assert credential_grant_reason("GET:/clients") is None
     assert credential_grant_reason("GET:/clients", "credential_read") is not None
     assert credential_grant_reason("GET:/clients", "write") is None
-
-
-@pytest.mark.asyncio
-async def test_existing_grant_row_never_clears_an_op_with_a_stored_secret_read_class() -> None:
-    """A grant row never runs an ingested op whose row stores ``credential_read``.
-
-    The op id alone says ``read``. The stored class makes a person approve
-    each call, also when a grant row for the op is already there.
-    """
-    op_id = "GET:/clients"
-    await _seed_grant_row(op_id)
-    descriptor = EndpointDescriptor(
-        product="vmware",
-        version="9.0",
-        impl_id="vmware-rest",
-        op_id=op_id,
-        source_kind="ingested",
-        method="GET",
-        safety_level="caution",
-        requires_approval=True,
-        parameter_schema={},
-    )
-    operator = _service_operator()
-    control = await consult_and_record_grant(
-        operator=operator, descriptor=descriptor, target=None, connector_id=_CONNECTOR, record=False
-    )
-    assert control is not None
-
-    descriptor.op_class = "credential_read"
-    grant_id = await consult_and_record_grant(
-        operator=operator, descriptor=descriptor, target=None, connector_id=_CONNECTOR
-    )
-
-    assert grant_id is None
-    assert await _grant_use_audit_rows() == 0
 
 
 @pytest.mark.asyncio

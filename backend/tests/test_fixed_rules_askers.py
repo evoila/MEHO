@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Whole-path tests of the fixed rules on who asks and who approves.
+"""Whole-path tests of the fixed rule on who approves.
 
-* In sandbox mode the gate itself holds a change of rights: a standing
-  grant alone and a run approval alone do not run a service login's change
-  of rights, also for an operation with no per-call approval mark.
-* The approve path names the rule ``floor:agent_never_approves`` when an
-  agent, a service login or a runner tries to approve.
+The approve path names the rule ``floor:agent_never_approves`` when an
+agent, a service login or a runner tries to approve.
 
 The calls go over ``POST /api/v1/operations/call`` and
 ``POST /api/v1/approvals/{id}/approve`` with signed tokens. The
@@ -28,7 +25,6 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     ApprovalRequest,
     ApprovalRequestStatus,
-    ServicePrincipalGrant,
     Target,
 )
 from meho_backplane.op_classes import _PER_CALL_APPROVAL, needs_per_call_approval
@@ -36,7 +32,6 @@ from meho_backplane.operations.approval_queue import NonHumanApprovalError, _che
 from meho_backplane.operations.grant_approval import _RIGHTS_CHANGE_OPS, is_rights_change_op
 from meho_backplane.operations.role_floors import has_requester_check
 from tests._fixed_rules_helpers import (
-    CONNECTOR,
     PRODUCT,
     RUNS,
     TARGET,
@@ -47,22 +42,12 @@ from tests._hard_to_undo_helpers import (
     SERVICE,
     TENANT,
     add_connector,
-    custom_policy,
     finish,
-    request_op_ids,
-    run_approval_uses,
-    seed_run_approval,
     seed_target,
     service_client,
     start,
 )
 from tests._oidc_jwt_helpers import mint_token
-from tests._sandbox_mode_helpers import (
-    grant_use_rows,
-    seed_grant_row,
-    turn_sandbox_mode_off,
-    turn_sandbox_mode_on,
-)
 
 #: A change of rights with no check of who may ask and no per-call mark.
 _STAND_IN = "rulebox.role.give"
@@ -79,7 +64,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
     _RIGHTS_CHANGE_OPS.discard(_STAND_IN)
     _PER_CALL_APPROVAL.discard(_STAND_IN)
-    turn_sandbox_mode_off(monkeypatch)
     RUNS.clear()
     finish()
 
@@ -103,50 +87,6 @@ def test_the_stand_in_brings_no_check_of_its_own() -> None:
     assert is_rights_change_op(_STAND_IN)
     assert not has_requester_check(_STAND_IN)
     assert not needs_per_call_approval(_STAND_IN)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("on", [True, False], ids=["switch_on", "switch_off"])
-async def test_in_sandbox_mode_no_grant_and_no_run_approval_runs_a_change_of_rights(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any], on: bool
-) -> None:
-    custom_policy(monkeypatch, on=on)
-    turn_sandbox_mode_on(monkeypatch)
-    target = await _seed()
-    grant_id = await seed_grant_row(
-        model=ServicePrincipalGrant,
-        tenant_id=TENANT,
-        principal_sub=SERVICE,
-        op_id=_STAND_IN,
-        connector_id=CONNECTOR,
-        target_product="rulebox",
-    )
-    with_grant = await call_as(client, _STAND_IN, kind="service", sub=SERVICE)
-    other = "svc:rule-other"
-    approval_id = await _run_approval_for(other, target.id)
-    with_run_approval = await call_as(
-        client, _STAND_IN, kind="service", sub=other, work_ref="run-rights"
-    )
-
-    assert with_grant["status"] == "awaiting_approval", with_grant
-    assert with_run_approval["status"] == "awaiting_approval", with_run_approval
-    assert RUNS == []
-    assert await request_op_ids() == [_STAND_IN, _STAND_IN]
-    assert await grant_use_rows(grant_id) == []
-    assert await run_approval_uses(approval_id) == 0
-
-
-async def _run_approval_for(sub: str, target_id: uuid.UUID) -> uuid.UUID:
-    approval_id = await seed_run_approval(
-        target_id, work_ref="run-rights", connector_id=CONNECTOR, op_ids=(_STAND_IN,)
-    )
-    async with get_sessionmaker()() as session, session.begin():
-        from meho_backplane.db.models import RunApproval
-
-        row = await session.get(RunApproval, approval_id)
-        assert row is not None
-        row.principal_sub = sub
-    return approval_id
 
 
 @pytest.mark.asyncio

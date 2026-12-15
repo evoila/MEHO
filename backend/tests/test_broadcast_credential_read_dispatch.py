@@ -242,6 +242,7 @@ async def test_vault_kv_read_secret_not_in_audit_row(
         op_id="vault.kv.read",
         target=target,
         params={"mount": _SENTINEL_MOUNT, "path": _SENTINEL_PATH},
+        _approved=True,  # the run after the approval: the read is dangerous
     )
 
     assert result.status == "ok", result.error
@@ -283,6 +284,7 @@ async def test_vault_kv_list_secret_not_in_audit_row(
         op_id="vault.kv.list",
         target=target,
         params={"mount": _SENTINEL_MOUNT, "path": _SENTINEL_PATH},
+        _approved=True,  # the run after the approval: the read is dangerous
     )
 
     assert result.status == "ok", result.error
@@ -370,6 +372,7 @@ async def test_credential_read_and_contrast_diverge_on_same_dispatch_path(
         op_id="vault.kv.read",
         target=target,
         params={"mount": _SENTINEL_MOUNT, "path": _SENTINEL_PATH},
+        _approved=True,  # the run after the approval: the read is dangerous
     )
     health_result = await dispatch(
         operator=operator,

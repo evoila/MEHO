@@ -5,7 +5,14 @@
 
 No policy file, no tenant admin and no platform admin can lower a fixed
 rule (``docs/decisions/2026-11-25-custom-policy-model.md``, decision 5).
-Each rule has a short id and one plain sentence (:data:`FIXED_RULES`).
+Since the policy model of release 0.50 there are two
+(:data:`FIXED_RULES`, shown on the Policy page): "a destructive operation
+always waits" and "an agent never approves". The policy gate decides by
+the level in force (``operations/decide_call.py``) and reads no other
+fixed rule.
+
+The other rule ids below still name a reason why a step of a multi-step
+operation waits. That check runs after the gate.
 
 :func:`fixed_rule_for` names the fixed rule that holds for one call. It
 does not decide the call by itself: today's checks still decide whether
@@ -25,10 +32,7 @@ The function wraps today's checks and does not copy them:
 * the ``destructive`` level, on the row or in the code
   (``code_safety_level``), so a lowered level still counts;
 * a delete sign:
-  :func:`~meho_backplane.operations.service_grants.delete_grant_reason`;
-* with the switch ``CUSTOM_POLICY`` on, a change of rights in a target
-  system (the field ``changes_rights`` of the operation, read by
-  :func:`changes_rights_in_force`).
+  :func:`~meho_backplane.operations.service_grants.delete_grant_reason`.
 
 These are the kinds of :func:`~meho_backplane.operations.service_grants.never_covered_reason`
 that are fixed rules. Per-call approval and "always wait" stay their own
@@ -41,10 +45,6 @@ Two fixed rules are never the answer of :func:`fixed_rule_for`:
 standing grant made for the operation cover a call; only a run approval
 never covers it.
 
-Sandbox mode keeps its delete exception (``docs/decisions/sandbox-mode.md``):
-a delete grant may still cover a ``destructive`` or delete call of a
-service login. The grant lookup checks that case.
-
 Pure functions; no database. The checks of ``operations`` are imported
 inside the functions, because the call gate imports this module.
 """
@@ -56,8 +56,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.operator import is_human_principal
-from meho_backplane.policy.switches import custom_policy_on
-from meho_backplane.settings import get_settings
+from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -76,11 +75,8 @@ __all__ = [
     "POLICY_CHANGE_WAITS",
     "RIGHTS_CHANGE_WAITS",
     "ROOT_SHELL_WAITS",
-    "TARGET_RIGHTS_WAITS",
     "FixedRuleId",
-    "changes_rights_in_force",
     "fixed_rule_for",
-    "fixed_rule_of_operation",
     "root_shell_rule",
 ]
 
@@ -93,7 +89,6 @@ FixedRuleId = Literal[
     "delete_waits",
     "caller_address_waits",
     "root_shell_waits",
-    "target_rights_waits",
 ]
 
 CREDENTIAL_WAITS: Final = "credential_waits"
@@ -104,44 +99,18 @@ DESTRUCTIVE_WAITS: Final = "destructive_waits"
 DELETE_WAITS: Final = "delete_waits"
 CALLER_ADDRESS_WAITS: Final = "caller_address_waits"
 ROOT_SHELL_WAITS: Final = "root_shell_waits"
-TARGET_RIGHTS_WAITS: Final = "target_rights_waits"
 
-#: Each fixed rule, with one plain sentence.
+#: The two fixed rules of the policy model, with one plain sentence each.
 FIXED_RULES: Final[Mapping[FixedRuleId, str]] = MappingProxyType(
     {
-        CREDENTIAL_WAITS: "A call that reads, writes or makes a credential waits for a person.",
-        RIGHTS_CHANGE_WAITS: (
-            "A change of rights waits for a person, except an Admin's own change in the web "
-            "console after a fresh sign-in (a tenant Admin outside MEHO's own login realm, or a "
-            "platform admin) that is not destructive and writes no credential."
-        ),
-        POLICY_CHANGE_WAITS: (
-            "A change of the policy waits for a person, except an Admin's own change in the "
-            "web console after a fresh sign-in."
+        DESTRUCTIVE_WAITS: (
+            "A destructive operation always waits for a person's approval: no agent rule, "
+            "no standing grant and no run approval covers it."
         ),
         AGENT_NEVER_APPROVES: "An agent, a service login and a runner never approve.",
-        DESTRUCTIVE_WAITS: "A destructive operation always waits for approval.",
-        DELETE_WAITS: (
-            "A delete waits for approval, except an Admin's own change of rights in the web "
-            "console that is not destructive, after a fresh sign-in (a tenant Admin outside "
-            "MEHO's own login realm, or a platform admin); in sandbox mode a delete grant may "
-            "cover a delete."
-        ),
-        CALLER_ADDRESS_WAITS: (
-            "A call to an address that the caller gives always waits for approval."
-        ),
-        ROOT_SHELL_WAITS: (
-            "A command that runs as root on a host always waits for approval. No run "
-            "approval covers it; a standing grant made for the operation may."
-        ),
-        TARGET_RIGHTS_WAITS: (
-            "With the switch CUSTOM_POLICY on, a change of rights in a target system, or a "
-            "change or removal of a target inside MEHO, waits for approval, and no standing "
-            "grant and no run approval covers it; in sandbox mode a delete grant may cover "
-            "the removal of a target."
-        ),
     }
 )
+
 
 #: The operations that change the policy. They are changes of rights too.
 POLICY_CHANGE_OPS: Final[frozenset[str]] = frozenset(
@@ -158,9 +127,7 @@ def _rights_rule(op_id: str, caller: Operator) -> FixedRuleId | None:
     """The rule for a change of the policy or of rights, or ``None``.
 
     A person's own click in the web console gets ``None``: there the
-    console check (:mod:`meho_backplane.operations.rights_change_console`)
-    lets only an Admin's own change run at once, and every other change
-    waits by its level, as today.
+    change waits by its level, like every other call.
     """
     # Imported here: the operations package imports the call gate, which imports this module.
     from meho_backplane.operations.grant_approval import is_rights_change_op
@@ -168,18 +135,6 @@ def _rights_rule(op_id: str, caller: Operator) -> FixedRuleId | None:
     if not is_rights_change_op(op_id) or _own_console_click(caller):
         return None
     return POLICY_CHANGE_WAITS if op_id in POLICY_CHANGE_OPS else RIGHTS_CHANGE_WAITS
-
-
-def changes_rights_in_force(descriptor: object) -> bool:
-    """True when a decision counts *descriptor* as a change of rights in a target system.
-
-    Only the code of a typed operation sets this today. The answer a person
-    or a pack confirmed for an imported operation is stored, but no decision
-    reads it yet, so an imported row counts as no change of rights.
-    """
-    if getattr(descriptor, "source_kind", None) == "ingested":
-        return False
-    return bool(getattr(descriptor, "changes_rights", None))
 
 
 def _operation_rule(descriptor: EndpointDescriptor) -> FixedRuleId | None:
@@ -190,35 +145,16 @@ def _operation_rule(descriptor: EndpointDescriptor) -> FixedRuleId | None:
         descriptor_credential_reason,
     )
 
-    settings = get_settings()
-    if custom_policy_on(settings) and changes_rights_in_force(descriptor):
-        return TARGET_RIGHTS_WAITS
     if descriptor_credential_reason(descriptor) is not None:
         return CREDENTIAL_WAITS
     if caller_address_grant_reason(descriptor) is not None:
         return CALLER_ADDRESS_WAITS
     if "destructive" in (descriptor.safety_level, getattr(descriptor, "code_safety_level", None)):
         return DESTRUCTIVE_WAITS
-    patterns = settings.service_grant_delete_shaped_patterns
+    patterns = STANDING_GRANT_DELETE_PATTERNS
     if delete_grant_reason(descriptor.op_id, patterns, descriptor) is not None:
         return DELETE_WAITS
     return None
-
-
-def fixed_rule_of_operation(descriptor: EndpointDescriptor) -> FixedRuleId | None:
-    """The fixed rule that holds for *descriptor* for some caller, or ``None``.
-
-    The edit checks of an operation's policy ask this: they do not know who
-    will call. It is :func:`fixed_rule_for` without the one exception for a
-    caller (a person's own click in the web console on a change of rights),
-    and with the root shell mark (:func:`root_shell_rule`).
-    """
-    from meho_backplane.operations.grant_approval import is_rights_change_op
-
-    op_id = descriptor.op_id
-    if is_rights_change_op(op_id):
-        return POLICY_CHANGE_WAITS if op_id in POLICY_CHANGE_OPS else RIGHTS_CHANGE_WAITS
-    return _operation_rule(descriptor) or root_shell_rule(op_id)
 
 
 def root_shell_rule(op_id: str) -> FixedRuleId | None:
@@ -236,8 +172,7 @@ def fixed_rule_for(descriptor: EndpointDescriptor, caller: Operator) -> FixedRul
     """The fixed rule that holds when *caller* calls *descriptor*, or ``None``.
 
     When more than one rule holds, the first of this order is named: a
-    change of the policy, a change of rights, with the switch
-    ``CUSTOM_POLICY`` on a change of rights in a target system, a
+    change of the policy, a change of rights, a
     credential, an address the caller gives, ``destructive`` (on the row or
     in the code), a delete. Every kind of caller gets the
     same rule, except a person's own click in the web console on a change

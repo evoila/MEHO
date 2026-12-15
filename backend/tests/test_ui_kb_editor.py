@@ -244,20 +244,20 @@ def _csrf_token(session_id: uuid.UUID) -> str:
 
 
 def _make_fake_admin_operator(tenant_id: uuid.UUID) -> Operator:
-    """Return a fake :class:`Operator` with ``TENANT_ADMIN`` role."""
-    return MagicMock(
-        spec=Operator,
+    """Return an :class:`Operator` with the ``TENANT_ADMIN`` role."""
+    return Operator(
         sub="op-admin",
+        raw_jwt="",
         tenant_id=tenant_id,
         tenant_role=TenantRole.TENANT_ADMIN,
     )
 
 
 def _make_fake_operator_operator(tenant_id: uuid.UUID) -> Operator:
-    """Return a fake :class:`Operator` with plain ``OPERATOR`` role."""
-    return MagicMock(
-        spec=Operator,
+    """Return an :class:`Operator` with the plain ``OPERATOR`` role."""
+    return Operator(
         sub="op-regular",
+        raw_jwt="",
         tenant_id=tenant_id,
         tenant_role=TenantRole.OPERATOR,
     )

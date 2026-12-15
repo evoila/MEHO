@@ -13,8 +13,8 @@ then reads the stored rows: the tenant's policy and the waiting requests.
 * A stored rule that MEHO cannot read (its ``name`` is a list or a mapping)
   never blocks an import: the plan shows it as removed, and a valid file
   replaces it after the click.
-* With ``CUSTOM_POLICY`` off, every refusal of a file that holds ``agents``
-  names ``agents``. The other sentences are the ones a file with one of the
+* A file that holds ``agents`` and another mistake gets only the other
+  refusals. The other sentences are the ones a file with one of the
   five other reserved keys gets: the checks after the parse do not run.
 
 Drives the production ``meho_backplane.main:app``. DB is the autouse
@@ -40,7 +40,6 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import TenantPolicy
 from meho_backplane.policy.limits import not_read_mistake
 from meho_backplane.policy.service import build_plan
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME
 from meho_backplane.ui.auth.session_store import create_session
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, mint_csrf_token
@@ -161,7 +160,7 @@ async def test_a_stored_rule_with_a_name_that_is_not_text_never_blocks_an_import
 
 
 # ---------------------------------------------------------------------------
-# The switch off: ``agents`` is no mistake, the other refusals stay
+# ``agents`` is no mistake, the other refusals stay
 # ---------------------------------------------------------------------------
 
 _RULE_LINE = "agents:\n  - {name: helper, caller: personal_agent, roles: [Admin], up_to: safe}\n"
@@ -173,12 +172,9 @@ _OFF_CASES = {
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", list(_OFF_CASES))
-async def test_with_the_switch_off_only_the_other_refusals_show(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch, case: str
+async def test_only_the_other_refusals_show(
+    client: TestClient, embedding: AsyncMock, case: str
 ) -> None:
-    monkeypatch.delenv("CUSTOM_POLICY", raising=False)
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    get_settings.cache_clear()
     await h.setup_ops(embedding)
     extra, others = _OFF_CASES[case]
     expected = others
@@ -239,7 +235,7 @@ async def _console_run(client: TestClient, params: dict[str, Any], *, sub: str) 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("switch_on")
-async def test_an_admin_import_in_the_web_console_run_window_runs_at_once(
+async def test_an_admin_import_in_the_web_console_run_window_waits_for_approval(
     client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The Run window answers when the background run ends, however slow the
@@ -265,7 +261,7 @@ async def test_an_admin_import_in_the_web_console_run_window_runs_at_once(
         mock_discovery_and_jwks(r, public_jwks(_KEYPAIR))
         page = await _console_run(client, params, sub="tenant-admin-a")
     assert page.status_code == 200, page.text
-    stored = await a.stored_tenant()
-    assert stored is not None, page.text
-    assert [rule["name"] for rule in stored["agents"]] == ["helper"]
-    assert await h.requests() == []
+    assert 'data-run-status="awaiting_approval"' in page.text
+    assert await a.stored_tenant() is None
+    (request,) = await h.requests()
+    assert (request.status, request.principal_sub) == ("pending", "tenant-admin-a")

@@ -84,6 +84,8 @@ async def _register(op_id: str) -> None:
         safety_level="caution",
         requires_approval=True,
         embedding_service=embedding,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 
@@ -130,18 +132,6 @@ async def test_an_override_does_not_turn_off_approval_of_a_credential_write_or_m
 
     assert result.status == "awaiting_approval", result.error
     assert ran == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("scope", ["install", "tenant"])
-async def test_the_same_override_still_turns_off_approval_of_a_plain_write(scope: str) -> None:
-    await _register(_PLAIN)
-    await _turn_approval_off(_PLAIN, None if scope == "install" else h.TENANT_ID)
-
-    result = await _console_call(_PLAIN)
-
-    assert result.status == "ok", result.error
-    assert ran == ["ran"]
 
 
 def test_effective_policy_alone_still_follows_the_override() -> None:

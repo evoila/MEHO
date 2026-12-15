@@ -65,13 +65,11 @@ from meho_backplane.mcp.schemas import INVALID_PARAMS
 from meho_backplane.topology.schemas import TopologyEdge, TopologyEdgeEndpoint
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
+    approve_and_run,
     client_with_operator,  # noqa: F401 — pytest-discovered fixture
     isolated_registry,  # noqa: F401 — pytest-discovered autouse fixture
     required_settings_env,  # noqa: F401 — pytest-discovered autouse fixture
 )
-
-# MCP calls come with a token; these tests check executed writes (#3980).
-pytestmark = pytest.mark.usefixtures("marked_writes_run_at_once")
 
 # Patch sites — `from meho_backplane.topology... import <symbol>` rebinds
 # the symbol into ``mcp.tools.topology``'s module dict, so the local
@@ -164,6 +162,25 @@ def _annotate_call(client: TestClient, call_id: int, arguments: dict[str, Any]) 
             "params": {"name": "meho_topology_annotate", "arguments": arguments},
         },
     )
+
+
+async def _approved_run(response: Any) -> Any:
+    """Check that the write waits for approval, approve it, and return the result of the run.
+
+    Every call of a topology write waits for a person, so a second admin
+    approves the stored request, as in the console.
+    """
+    body = response.json()
+    assert body["result"]["isError"] is False, body
+    return await approve_and_run(json.loads(body["result"]["content"][0]["text"]))
+
+
+async def _approved(response: Any) -> dict[str, Any]:
+    """The answer of a topology write that ran after its approval."""
+    result = await _approved_run(response)
+    assert result.status == "ok", result
+    assert isinstance(result.result, dict)
+    return result.result
 
 
 def _unannotate_call(client: TestClient, call_id: int, arguments: dict[str, Any]) -> Any:
@@ -421,9 +438,7 @@ async def test_annotate_creates_curated_edge_and_emits_audit(
         },
     )
 
-    body = response.json()
-    assert body["result"]["isError"] is False
-    payload = json.loads(body["result"]["content"][0]["text"])
+    payload = await _approved(response)
     assert payload["from"]["name"] == "k8s-sa-foo"
     assert payload["to"]["name"] == "vault-role-bar"
     assert payload["kind"] == "authenticates-via"
@@ -498,9 +513,7 @@ async def test_annotate_return_superseded_matches_audit_payload(
         {"from_name": "svc-a", "kind": "depends-on", "to_name": "db-c"},
     )
 
-    body = response.json()
-    assert body["result"]["isError"] is False, body
-    payload = json.loads(body["result"]["content"][0]["text"])
+    payload = await _approved(response)
     # The curated assertion displaced exactly the seeded auto edge.
     assert payload["superseded"] == [str(auto_edge_id)]
 
@@ -562,10 +575,8 @@ async def test_annotate_is_idempotent_on_repeat(
         },
     )
 
-    assert first.json().get("result"), f"first failed: {first.json()}"
-    assert second.json().get("result"), f"second failed: {second.json()}"
-    first_id = json.loads(first.json()["result"]["content"][0]["text"])["edge_id"]
-    second_id = json.loads(second.json()["result"]["content"][0]["text"])["edge_id"]
+    first_id = (await _approved(first))["edge_id"]
+    second_id = (await _approved(second))["edge_id"]
     assert first_id == second_id
 
     sessionmaker = get_sessionmaker()
@@ -629,9 +640,7 @@ async def test_annotate_accepts_novel_kind(
         },
     )
 
-    body = response.json()
-    assert body["result"]["isError"] is False
-    payload = json.loads(body["result"]["content"][0]["text"])
+    payload = await _approved(response)
     assert payload["kind"] == "resolves-to"
     assert payload["source"] == "curated"
 
@@ -665,7 +674,7 @@ async def test_unannotate_auto_edge_returns_structured_error(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
     _seeded_tenant: None,
 ) -> None:
-    """Unannotate on an `source='auto'` row → -32602 with auto-discovered message."""
+    """Unannotate of an `source='auto'` row: the approved run fails and says why."""
     client, _op = client_with_operator
     fid = await _seed_node(kind="vm", name="vm-a")
     tid = await _seed_node(kind="host", name="host-x")
@@ -682,9 +691,10 @@ async def test_unannotate_auto_edge_returns_structured_error(
             "to_node_kind": "host",
         },
     )
-    body = response.json()
-    assert body["error"]["code"] == INVALID_PARAMS
-    assert "auto-discovered" in body["error"]["message"]
+    result = await _approved_run(response)
+    assert result.status == "error", result
+    assert result.extras["exception_class"] == "AutoEdgeDeletionError"
+    assert "auto-discovered" in result.extras["exception_message"]
 
 
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
@@ -708,7 +718,7 @@ async def test_unannotate_curated_edge_via_triple(
             "to_node_kind": "pod",
         },
     )
-    edge_id = json.loads(created.json()["result"]["content"][0]["text"])["edge_id"]
+    edge_id = (await _approved(created))["edge_id"]
     removed = _unannotate_call(
         client,
         51,
@@ -721,9 +731,7 @@ async def test_unannotate_curated_edge_via_triple(
         },
     )
 
-    body = removed.json()
-    assert body["result"]["isError"] is False
-    payload = json.loads(body["result"]["content"][0]["text"])
+    payload = await _approved(removed)
     assert payload["edge_id"] == edge_id
 
     sessionmaker = get_sessionmaker()
@@ -840,21 +848,22 @@ def test_unannotate_rejects_empty_string_selector_at_schema_layer(
 
 
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
-def test_unannotate_rejects_malformed_edge_id(
+async def test_unannotate_rejects_malformed_edge_id(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
+    _seeded_tenant: None,
 ) -> None:
-    """A non-UUID edge_id is caught at the front before service dispatch.
+    """A non-UUID edge_id fails the approved run before the service is asked.
 
     The inputSchema doesn't constrain the UUID *format* — the handler
-    still owns the ``uuid.UUID(...)`` parse and surfaces -32602 with a
-    pointed "not a valid UUID" message. The schema's ``minLength: 1``
-    is satisfied by the non-empty garbage string.
+    still owns the ``uuid.UUID(...)`` parse and answers with a pointed
+    "not a valid UUID" message. The schema's ``minLength: 1`` is
+    satisfied by the non-empty garbage string.
     """
     client, _op = client_with_operator
     response = _unannotate_call(client, 61, {"edge_id": "not-a-uuid"})
-    body = response.json()
-    assert body["error"]["code"] == INVALID_PARAMS
-    assert "valid UUID" in body["error"]["message"]
+    result = await _approved_run(response)
+    assert result.status == "error", result
+    assert "valid UUID" in result.extras["exception_message"]
 
 
 # ---------------------------------------------------------------------------

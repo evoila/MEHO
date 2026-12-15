@@ -12,6 +12,12 @@
 # <deb-dir>, an uncompressed Packages file, and InRelease, which lists
 # Packages with its checksum and is signed with the key.
 #
+# The file also holds the package meho-os-packages-keyring, made by
+# os-packages-keyring.sh from evoila's public key: MEHO_OS_PACKAGES_PUBLIC_KEY_FILE,
+# default os-packages-key.asc next to this script. The keyring must hold the
+# key that signs this file. install.sh upgrades the installed keyring
+# package from the file, so a key change reaches installed appliances.
+#
 # Each .deb file gets the name <package>_<version>_<architecture>.deb, read
 # from the package itself, with the version's epoch ("1:") left out, as in
 # the Debian archive. apt download writes the epoch as "%3a" in the name,
@@ -28,7 +34,9 @@
 #   - reads the key only from MEHO_OS_PACKAGES_SIGNING_KEY, never from a file;
 #   - refuses a test key: a key whose user id holds "TEST KEY";
 #   - needs MEHO_OS_PACKAGES_KEY_FINGERPRINT, the fingerprint of the real
-#     key, and refuses any key with another fingerprint.
+#     key, and refuses any key with another fingerprint;
+#   - refuses a public key file with a test key or a key with an expiry
+#     date.
 #
 # Exit codes:
 #   0  the file is made
@@ -36,6 +44,10 @@
 #   2  wrong usage
 
 set -Eeuo pipefail
+
+APPLIANCE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+readonly APPLIANCE_DIR
+readonly KEYRING_PACKAGE=meho-os-packages-keyring
 
 fail() {
     printf '[FAIL] %s\n' "$1" >&2
@@ -123,16 +135,24 @@ main() {
         fail "This is a test key. A release is never signed with a test key." \
             "put the real signing key into the secret MEHO_OS_PACKAGES_SIGNING_KEY."
     fi
+    local fingerprints
+    # The fingerprint of each primary key (the "fpr" line right after
+    # "sec"), not of its subkeys.
+    fingerprints=$(gpg --batch --list-secret-keys --with-colons |
+        awk -F: '$1 == "sec" { primary = 1; next } primary && $1 == "fpr" { print $10; primary = 0 }')
     if [[ -n $release ]]; then
-        local fingerprints
-        # The fingerprint of each primary key (the "fpr" line right after
-        # "sec"), not of its subkeys.
-        fingerprints=$(gpg --batch --list-secret-keys --with-colons |
-            awk -F: '$1 == "sec" { primary = 1; next } primary && $1 == "fpr" { print $10; primary = 0 }')
         [[ $fingerprints == "$want_fingerprint" ]] ||
             fail "The signing key is not the real key: its fingerprint is not MEHO_OS_PACKAGES_KEY_FINGERPRINT." \
                 "put the real signing key, and only that key, into the secret MEHO_OS_PACKAGES_SIGNING_KEY."
     fi
+    [[ $fingerprints =~ ^[0-9A-F]{40}$ ]] ||
+        fail "The signing key holds more than one key." "give only the signing key."
+
+    # The keyring must hold the signing key, so an appliance that takes
+    # this file still accepts the next file signed with the same key.
+    MEHO_OS_PACKAGES_KEY_FINGERPRINT=$fingerprints "$APPLIANCE_DIR/os-packages-keyring.sh" "$version" \
+        "${MEHO_OS_PACKAGES_PUBLIC_KEY_FILE:-$APPLIANCE_DIR/os-packages-key.asc}" "$work/keyring" || exit 1
+    debs+=("$work"/keyring/"$KEYRING_PACKAGE"_*_all.deb)
 
     local repo=$work/repo
     mkdir "$repo"
@@ -140,6 +160,9 @@ main() {
     local deb deb_file
     for deb in "${debs[@]}"; do
         deb_file=$(deb_name "$deb")
+        [[ $deb == "$work"/keyring/* || $deb_file != "${KEYRING_PACKAGE}"_* ]] ||
+            fail "$deb_dir holds a package $KEYRING_PACKAGE. This script makes that package itself." \
+                "remove ${deb##*/} from the folder."
         [[ ! -e $repo/$deb_file ]] ||
             fail "Two .deb files in $deb_dir are the same package version: $deb_file." "keep only one of them."
         cp -- "$deb" "$repo/$deb_file"

@@ -3,14 +3,13 @@
 
 """The answer of the operation PATCH and override DELETE routes when an edit waits.
 
-With the ``CUSTOM_POLICY`` switch on, a PATCH that sets ``safety_level``
-or ``requires_approval``, and the DELETE of an override, ask for the
-edit with ``policy.op_edit`` / ``policy.op_remove_override``
+A PATCH that sets ``safety_level`` or ``requires_approval``, and the
+DELETE of an override, ask for the edit with ``policy.op_edit`` / ``policy.op_remove_override``
 (:mod:`meho_backplane.connectors.policy.op_edit`). The route answers
 ``202`` with :class:`ClassificationRequestResponse`, the one answer shape
 of the PATCH route, while the request waits
 for an admin's click in the web console, and ``403`` when the call is
-refused. With the switch off, nothing here runs.
+refused.
 """
 
 from __future__ import annotations
@@ -23,12 +22,9 @@ from meho_backplane.api.v1.policy_classification import ClassificationRequestRes
 from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors.policy.op_edit import POLICY_FIELDS, approver_sentence
 from meho_backplane.operations.ingest.api_schemas import EditOpBody
-from meho_backplane.policy.switches import custom_policy_on
-from meho_backplane.settings import get_settings
 
 __all__ = [
     "OP_PATCH_RESPONSES",
-    "POLICY_EDIT_RESPONSES",
     "edit_waits",
     "op_edit_params",
     "policy_edit_answer",
@@ -36,25 +32,15 @@ __all__ = [
 ]
 
 
-#: The extra answer of the DELETE route of an override.
-POLICY_EDIT_RESPONSES: dict[int | str, dict[str, Any]] = {
-    202: {
-        "model": ClassificationRequestResponse,
-        "description": (
-            "With CUSTOM_POLICY on: the change waits until an admin approves it in the web console."
-        ),
-    },
-}
-
 #: The extra answer of the operation PATCH route: a category / labels change,
-#: or with CUSTOM_POLICY on a risk level / approval edit. One body shape.
+#: or a risk level / approval edit. One body shape.
 OP_PATCH_RESPONSES: dict[int | str, dict[str, Any]] = {
     202: {
         "model": ClassificationRequestResponse,
         "description": (
             "category / labels were sent: the change waits until a tenant admin approves "
-            "it in the web console. With CUSTOM_POLICY on, safety_level / requires_approval "
-            "were sent: the change waits until an admin approves it in the web console."
+            "it in the web console. safety_level / requires_approval were sent: the change "
+            "waits until an admin approves it in the web console."
         ),
     },
 }
@@ -63,10 +49,8 @@ _STATUS_CODES = {"awaiting_approval": 202, "ok": 200, "denied": 403}
 
 
 def edit_waits(body: EditOpBody) -> bool:
-    """True when the PATCH *body* waits: the switch is on and it sets a policy field."""
-    return custom_policy_on(get_settings()) and any(
-        getattr(body, name) is not None for name in POLICY_FIELDS
-    )
+    """True when the PATCH *body* waits: it sets a policy field."""
+    return any(getattr(body, name) is not None for name in POLICY_FIELDS)
 
 
 def op_edit_params(

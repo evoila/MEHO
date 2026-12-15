@@ -107,25 +107,30 @@ func TestRequestErrorPrintsTheChoicesWhenPickIsMissing(t *testing.T) {
 	}
 }
 
-// The limits of none and read-targets hold only with AGENT_GRANT_REQUIRED=on.
-// The CLI cannot see the server's setting, so both texts say so.
-func TestTextsSayTheLimitsNeedTheSwitchOn(t *testing.T) {
+// The texts say what each pick does: an agent with no grant runs nothing,
+// the policy decides which calls wait, and a pick only adds grants. They
+// name no server setting.
+func TestTextsSayWhatEachPickDoes(t *testing.T) {
 	cmd := &cobra.Command{Use: "x"}
 	AddFlags(cmd, &Flags{})
 	texts := map[string]string{"choices": Choices, "--grants help": cmd.Flags().Lookup("grants").Usage}
 	for name, text := range texts {
 		for _, want := range []string{
-			"with AGENT_GRANT_REQUIRED=on the agent runs nothing until an admin adds a grant",
-			"with AGENT_GRANT_REQUIRED=on, only there",
-			"with AGENT_GRANT_REQUIRED off (the default) or observe, the agent can also run safe operations that no grant covers",
+			"no grant; an agent with no grant runs nothing until an admin adds one",
+			"one grant for every operation on every target",
+			"the policy decides if caution and dangerous calls wait",
+			"destructive calls always wait",
+			"one such grant for each target you name",
+			"a pick adds grants and never takes one away",
+			"meho agent grant revoke",
 		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s %q does not contain %q", name, text, want)
 			}
 		}
-		for _, promise := range []string{"none: the agent runs nothing", "none                      the agent runs nothing", "the same, only on the targets"} {
-			if strings.Contains(text, promise) {
-				t.Errorf("%s still promises %q without the switch", name, promise)
+		for _, gone := range []string{"AGENT_GRANT", "observe", "that no grant covers", "everything else waits", "only there"} {
+			if strings.Contains(text, gone) {
+				t.Errorf("%s still says %q", name, gone)
 			}
 		}
 	}

@@ -838,27 +838,27 @@ async def test_a_second_admin_approves_the_first_admins_credential_write(
             request_id = asked.json()["extras"]["approval_request_id"]
             assert _WRITES == []
 
-            # A password-grant token is a plain API token: it shows no sign-in
-            # time, so it never approves over REST (#3979).
+            # A password-grant token is a plain API token: it is not made for
+            # the approval client, so it never approves over REST (#3979).
             plain = await api.post(
                 f"/api/v1/approvals/{request_id}/decide",
                 headers=as_approver,
                 json={"decision": "approved"},
             )
             assert plain.status_code == 401, plain.text
-            assert plain.json()["detail"].startswith("fresh_sign_in_required:")
+            assert plain.json()["detail"].startswith("approval_sign_in_required:")
             assert "insufficient_user_authentication" in plain.headers["www-authenticate"]
             assert _WRITES == []
 
-            # From here on the people sign in fresh in the browser, which a
-            # test cannot do. Stand in for that proof; the group rules below
-            # are the real Keycloak tokens.
+            # From here on the people sign in with the approval client in the
+            # browser, which a test cannot do. Stand in for that proof; the
+            # group rules below are the real Keycloak tokens.
             monkeypatch.setattr(
                 approvals_module,
-                "check_fresh_approval_sign_in",
-                lambda operator, settings, **_kwargs: ApprovalAuth(
+                "approval_sign_in_auth",
+                lambda operator, settings: ApprovalAuth(
                     channel="rest",
-                    method="fresh_sign_in",
+                    method="approval_sign_in",
                     auth_time=int(time.time()),
                     sid=secrets.token_hex(8),
                 ),

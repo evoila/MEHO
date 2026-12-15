@@ -475,28 +475,24 @@ async def _register_op(
         when_to_use=None,
         embedding_service=stub_embedding_service,
         safety_level=safety_level,  # type: ignore[arg-type]
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 
-@pytest.mark.parametrize("custom_policy", [False, True], ids=["switch-off", "switch-on"])
 @pytest.mark.parametrize("session", [_SESSION, None], ids=["mcp-session", "cli-no-session"])
 async def test_dispatch_rejected_when_gate_enabled_and_no_claim(
     session: UUID | None,
-    custom_policy: bool,
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Agent + enabled tenant + caution write + no claim -> denied, both surfaces.
 
     Parametrised over an MCP session and a session-less CLI dispatch: the
     gate keys on announce-state, not on the surface, so both are rejected
     identically -- the shared-dispatch parity the acceptance criteria
-    require. With ``CUSTOM_POLICY`` on, the row names ``gate:deny`` and
-    keeps the evaluator's rule, which let the call run, as its shadow.
+    require. The row names ``gate:deny`` and keeps the rule of the policy
+    model, which let the call run, as its shadow.
     """
-    monkeypatch.setenv("CUSTOM_POLICY", "true" if custom_policy else "false")
-    monkeypatch.setenv("POLICY_ENGINE_SHADOW", "true")
-    get_settings.cache_clear()
     await _seed_tenant(enabled=True)
     await _register_op("vault.kv.delete", stub_embedding_service)
     with (
@@ -527,9 +523,10 @@ async def test_dispatch_rejected_when_gate_enabled_and_no_claim(
     assert len(rows) == 1
     assert rows[0].payload["result_status"] == "denied"
     assert result.audit_id == rows[0].id
+    # The row of a refused call never names a rule that allows: the rule of the
+    # policy model that let the call run is kept as the shadow, with no switch.
     rule = (rows[0].policy_rule, rows[0].payload.get("policy_rule_shadow"))
-    allow = "default:person.web.caution (shadow)"
-    assert rule == (("gate:deny", allow) if custom_policy else (allow, None))
+    assert rule == ("gate:deny", "model:person_runs_caution (shadow)")
 
 
 async def test_dispatch_rejects_a_write_whose_last_word_is_unknown(

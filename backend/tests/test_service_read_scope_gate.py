@@ -43,6 +43,7 @@ from meho_backplane.operations.service_read_scope_schemas import (
 )
 from meho_backplane.operations.service_read_scopes import ServiceReadScopeService
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirmed_facts
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000049f2")
 _CONNECTOR = "vmware-rest-9.0"
@@ -90,6 +91,8 @@ def _descriptor(
         safety_level=safety_level,
         requires_approval=requires_approval,
         parameter_schema={},
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts(method),
     )
 
 
@@ -162,8 +165,10 @@ async def _denied_audit_rows(op_id: str) -> list[AuditLog]:
     [
         ("safe", False, "GET", True, PermissionVerdict.AUTO_EXECUTE),
         ("safe", False, "GET", False, PermissionVerdict.AUTO_EXECUTE),
-        ("caution", False, "GET", True, PermissionVerdict.AUTO_EXECUTE),
-        ("safe", True, "GET", True, PermissionVerdict.NEEDS_APPROVAL),
+        # A ``caution`` call waits for a service login, also a read.
+        ("caution", False, "GET", True, PermissionVerdict.NEEDS_APPROVAL),
+        # A confirmed ``safe`` read runs: the approval flag of its row decides nothing.
+        ("safe", True, "GET", True, PermissionVerdict.AUTO_EXECUTE),
         ("caution", False, None, True, PermissionVerdict.NEEDS_APPROVAL),
         ("dangerous", False, "POST", True, PermissionVerdict.NEEDS_APPROVAL),
         ("destructive", False, "DELETE", True, PermissionVerdict.NEEDS_APPROVAL),
@@ -176,7 +181,7 @@ async def test_without_scope_every_verdict_is_unchanged(
     with_target: bool,
     expected: PermissionVerdict,
 ) -> None:
-    """A service principal without a read scope gets today's verdict table."""
+    """A service principal without a read scope gets the answer of the policy model."""
     target = await _register_target("vc-a") if with_target else None
     verdict, reason = await _verdict(
         target,
@@ -273,15 +278,15 @@ async def test_change_outside_scope_still_parks_not_denied() -> None:
 
 
 @pytest.mark.asyncio
-async def test_read_only_caution_op_is_limited_too() -> None:
-    """A read-only ``caution`` op runs at once today, so the scope limits it as well."""
+async def test_a_caution_read_waits_on_every_target_and_the_scope_refuses_none() -> None:
+    """A ``caution`` read waits for a person; the read scope limits only calls that run at once."""
     target_a = await _register_target("vc-a")
     target_b = await _register_target("vc-b")
     await _set_scope(ReadScopeEntry(target_id=target_a.id))
     read = _descriptor(op_id="GET:/vcenter/host", safety_level="caution", method="GET")
 
-    assert (await _verdict(target_a, descriptor=read))[0] is PermissionVerdict.AUTO_EXECUTE
-    assert (await _verdict(target_b, descriptor=read))[0] is PermissionVerdict.DENY
+    assert (await _verdict(target_a, descriptor=read))[0] is PermissionVerdict.NEEDS_APPROVAL
+    assert (await _verdict(target_b, descriptor=read))[0] is PermissionVerdict.NEEDS_APPROVAL
 
 
 # ---------------------------------------------------------------------------

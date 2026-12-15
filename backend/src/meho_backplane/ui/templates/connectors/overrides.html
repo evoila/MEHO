@@ -14,10 +14,8 @@
                   ``safety_level`` / ``requires_approval`` are the values that
                   apply in the row's scope, with the classification and the
                   floors (#6038). ``rule_ref`` names the classification entry
-                  that decided them; it is empty with the switch off.
+                  that decided them.
     * ``show`` -- "reduced" | "all".
-    * ``classification`` -- bool: the POLICY_CLASSIFICATION switch. The
-                  "Category" column shows only while it is on.
 -#}
 
 {% from "_components.html" import badge %}
@@ -59,7 +57,7 @@
             <th>Operation</th>
             <th>Risk level</th>
             <th>Approval</th>
-            {% if classification %}<th>Category</th>{% endif %}
+            <th>Category</th>
             <th>Scope</th>
             <th>Who</th>
             <th>When</th>
@@ -86,14 +84,12 @@
                   <span class="badge badge-info badge-sm" data-override-always-wait>always waits</span>
                 {% endif %}
               </td>
-              {% if classification %}
-                <td class="text-xs" data-override-category>
-                  {{ row.category or "" }}
-                  {% if row.rule_ref %}
-                    <span class="block text-muted font-mono" data-override-rule-ref>{{ row.rule_ref }}</span>
-                  {% endif %}
-                </td>
-              {% endif %}
+              <td class="text-xs" data-override-category>
+                {{ row.category or "" }}
+                {% if row.rule_ref %}
+                  <span class="block text-muted font-mono" data-override-rule-ref>{{ row.rule_ref }}</span>
+                {% endif %}
+              </td>
               <td>{{ "whole install" if row.scope == "install" else "tenant " ~ row.tenant_id }}</td>
               <td class="text-xs">{{ row.set_by_sub }}</td>
               <td class="text-xs">{{ row.set_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>

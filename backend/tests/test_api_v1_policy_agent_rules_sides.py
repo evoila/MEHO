@@ -1,21 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The import plan reads the stored rules with the stored classifications.
+"""The import plan asks the policy gate with the stored file and with the new file.
 
-``runs_at_once`` lists, for each role, each operation that waits under the
-tenant's stored policy (its rules and its classifications) and runs at
-once under the file (its rules and its classifications). So an import
-that drops an "always wait" lists the operation, also when the rules stay
-the same. An edit that changes neither the rules nor what waits lists
-none.
+``runs_at_once`` lists, for each role, each operation that does not run at
+once with the tenant's stored policy file and runs at once with the file.
+So an import that drops an ``approvals.operations`` entry lists the
+operation, also when the rules stay the same. An edit that changes neither
+the rules nor what waits lists none.
 
 Each case asks for the plan with a tenant admin's token
 (``POST /api/v1/policy/import?preview=true``), then asks for the import,
 and reads the approval card in the web console
-(``GET /ui/approvals/{request_id}``). ``CUSTOM_POLICY`` is on and the
+(``GET /ui/approvals/{request_id}``). The
 install's outer limit is ``dangerous``. ``inslim.vm.restart`` is
-``caution`` and ``inslim.vm.list`` is ``safe``.
+``caution`` and ``inslim.vm.list`` is ``safe``; both declare all their facts.
 """
 
 from __future__ import annotations
@@ -47,15 +46,15 @@ from ._targets_helpers import (
 
 _KEYPAIR = make_rsa_keypair("kid-agents-sides")
 
-_WAITS = "classifications:\n  - {match: {op: inslim.vm.restart}, always_wait: true}\n"
-_NO_ENTRY = "classifications: []\n"
+_WAITS = "approvals:\n  operations:\n    - {op_id: inslim.vm.restart, approver: Admin}\n"
+_NO_ENTRY = ""
 
 
 def _file(classifications: str, up_to: str, description: str = "") -> str:
     head = f"policy: v1\n{description}"
     rule = (
         "agents:\n  - name: helper\n    caller: personal_agent\n"
-        f"    roles: [Admin]\n    up_to: {up_to}\n"
+        f"    roles: [Admin, Operator]\n    up_to: {up_to}\n"
     )
     return head + classifications + rule
 
@@ -105,7 +104,7 @@ async def test_the_plan_lists_what_waits_under_the_stored_policy_and_runs_under_
     expected = ["inslim.vm.restart"] if listed else []
     assert {role: a.inslim(items) for role, items in lists.items()} == {
         "Reader": [],
-        "Operator": [],
+        "Operator": expected,
         "Admin": expected,
     }
     (request,) = await h.pending_requests()

@@ -36,9 +36,9 @@ An add-on becomes a governed peer over a **versioned pairing contract**.
 Four things follow from a successful pairing:
 
 - **Identity.** The add-on gets its own scoped service principal from
-  Keycloak. Everything it does is authorized as that identity — it starts
-  with no blanket access, and every plane below attributes work back to
-  the one pairing.
+  Keycloak. Everything it does is authorized as that identity, and every
+  plane below attributes work back to the one pairing. See
+  [Operations access](#operations-access) for what the login may do.
 - **A negotiated version.** Contract versions are monotonic integers. At
   pair time both directions are pinned — the backplane refuses an add-on
   too old for it, and an add-on refuses a backplane too old for it — and
@@ -66,6 +66,79 @@ Four things follow from a successful pairing:
 Pairing and unpairing are reversible and audited, and a paired add-on's
 health shows in the `pairings` field of `GET /api/v1/health` and of
 `meho_status`.
+
+## Operations access
+
+When you pair an add-on, you choose whether it may use operations.
+
+- **No operations** (the default):
+  `meho addon pair <name> --contract-version <v> --min-backplane-version <v>`.
+  The add-on login has the Reader role. The add-on can send its heartbeat,
+  declare what it offers, read its own events and call
+  `GET /api/v1/health/live`. Nothing else.
+- **Operations**:
+  `meho addon pair <name> --operations --contract-version <v> --min-backplane-version <v>`.
+  The add-on login has the Operator role. The add-on can also search,
+  preview and call operations, read stored results, read targets and
+  topology, call `GET /api/v1/health`, and ask for a run approval. A read
+  runs inside its read scope. Every change waits for a person unless a
+  standing grant or a run approval covers it. The add-on can never approve,
+  reject or make a grant.
+
+A paired add-on reaches only a short list of routes. Every other route
+answers 403, also with operations access. `meho addon list` shows the
+choice. MEHO knows a paired add-on by the login id (sub) of its current
+pairing: a login with an add-on client id (`addon:<name>`) that is not the
+login of a current pairing reaches no route. This also holds for the old
+login after the same name is paired anew.
+
+There is no change of the choice in place. To change it, follow these
+steps in this order. Steps 1 to 3 run on the release you have; when you
+change the choice as part of an upgrade, they run ahead of the upgrade, and
+steps 4 to 8 after it.
+
+1. Read the pairing: `meho addon show <name> --json`. Write down
+   `owner_sub`, `addon_contract_version` and `addon_min_backplane_version`.
+2. Read the sub of the add-on's login in Keycloak: client `addon:<name>`,
+   the id of its service-account user. Then keep the answer of
+   `meho service-principals read-scope show <old-sub> --json`: each scope
+   entry, or `"status": "not_set"` when the login has no read limit. Keep
+   the standing grants too. One call gives one page of at most 100 grants:
+   `meho service-principals grants list --principal <old-sub> --json --limit 100 --offset 0`.
+   Then run it with `--offset 100`, `--offset 200` and so on, and keep
+   every page; the last page is the first one with fewer than 100 grants.
+   For each grant keep
+   its operation, connector, reason, target limits and end time.
+3. Let the add-on finish its open work and read its results.
+4. Unpair it: `meho addon unpair <name>`. From here the old login reaches
+   no route.
+5. Pair it with the other choice, with the three values of step 1:
+   `meho addon pair <name> --operations --contract-version <v> --min-backplane-version <v> --owner-sub <owner-sub>`
+   (leave out `--operations` for the choice with no operations). Without
+   `--owner-sub`, the person who pairs becomes the owner.
+6. Read the sub of the new login in Keycloak the same way.
+7. Set the read limits for the new sub, with one `--target` for each target
+   entry, one `--selector` for each selector entry, and `--no-target` when
+   the old scope has it:
+   `meho service-principals read-scope set <new-sub> --target <target-id> --selector 'product=<product>,name=<name-pattern>' --no-target`.
+   When step 2 showed `not_set`, skip this command: the new login has the
+   same default (it reads every target of its tenant), and a
+   `read-scope set` with no entry is refused.
+   Then make each standing grant for the new sub, with its own limits. Put
+   each value in single quotes as shown, so the shell keeps a `*` of a name
+   pattern as it is. A grant for calls with no target limit:
+   `meho service-principals grants create --principal <new-sub> --op-id <op-id> --connector-id <connector-id> --reason '<reason>' --expires <expires-at>`.
+   A grant on one target:
+   `meho service-principals grants create --principal <new-sub> --op-id <op-id> --connector-id <connector-id> --reason '<reason>' --target <target-id> --expires <expires-at>`.
+   A grant with selectors:
+   `meho service-principals grants create --principal <new-sub> --op-id <op-id> --connector-id <connector-id> --reason '<reason>' --target-product '<product>' --target-name-pattern '<name-pattern>' --expires <expires-at>`.
+   Leave out `--expires` for a grant with no end time.
+8. Give the add-on its new client secret. The client id stays
+   `addon:<name>`.
+
+To go back to an older MEHO release, first unpair every add-on that has
+operations access. An older release does not know the short list: it gives
+an add-on login with the Operator role every route of that role.
 
 ## The two add-ons
 

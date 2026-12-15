@@ -87,6 +87,20 @@ Examples in current use:
   Message: `ingested_ops_not_accepted: connector <class> runs only its
   own hand-written operations; ...` — see `docs/codebase/spec-ingestion.md`,
   "Which connector class ingested operations run on")
+- `imported_under_another_name` (`call_operation` and `preview_operation`:
+  an ingested op whose product and connector name are not one of the
+  names the connector class of its target registers, in the view of the
+  target's tenant. The name check passes for every version label of the
+  own name; the version label is checked by the class's version range, as
+  before.
+  Refused at the same places as `ingested_ops_not_accepted`, with the same
+  audit row; nothing reaches the vendor. Message:
+  `imported_under_another_name: this operation was imported under the name
+  <product>/<connector name>; connector <class> runs an imported operation
+  only under a name it registers (<names>). Import the description under a name the connector
+  registers` — see
+  `docs/codebase/spec-ingestion.md`, "Which connector class ingested
+  operations run on")
 - `target_connector_mismatch` (`call_operation` and `preview_operation`:
   a typed or multi-step operation whose handler is a method of one
   connector class, called on a target whose connector does not have that
@@ -323,6 +337,19 @@ One module builds every refusal of an input: `input_refusal.py`.
   (`$.extras.<key 2>`, `undeclared property: <key 2>`). Only a top-level
   name that the schema declares keeps its text. The answer to a new call
   keeps the cut key.
+- One rule comes before the schema check, for every operation of every
+  connector: a text param with a NUL character (the character with code 0)
+  is bad input (`operations/param_text_rule.py`; `validate_params` runs it
+  first). PostgreSQL cannot store that character, and a call that waits for
+  approval is stored with its params. The call gets `invalid_params` before
+  anything of it is stored: nothing waits for approval and nothing runs.
+  Each entry has the `validator` `nul_character` and names the param by its
+  `path` (`$.name`, `$.labels[1]`). A key name that holds the character is
+  refused too, and is named by its place (`$.spec.<key 2>`). No entry holds
+  the text. The entries of this rule are then the whole list, at most 10:
+  the schema and the op's own check do not run. An operation without a
+  schema gets the rule too. A newline, a tab and every other control
+  character pass as before.
 - The target operations name the field and the kind for a `target_id`
   that is not a UUID (`target_id: the value is not a UUID (uuid_parsing)`)
   and for a machine login's credential path that is not the new target's

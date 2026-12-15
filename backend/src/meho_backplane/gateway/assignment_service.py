@@ -64,6 +64,7 @@ from meho_backplane.runner import wire
 from meho_backplane.runner.package_set import local_package_set, package_set_mismatch_message
 from meho_backplane.runner.satellite_tier import SatelliteMintTier, classify_satellite_tier
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.host_name import TARGET_HOST_INVALID, is_plain_host_name
 from meho_backplane.targets.resolver import (
     AmbiguousTargetError,
     TargetNotFoundError,
@@ -238,10 +239,15 @@ async def materialize_assignment(
     An older runner would run them on every poll, so it gets none of them
     and a warning is logged.
 
+    While a stored policy part of the tenant cannot be read, the assignment
+    is empty (:func:`_stored_policy_not_readable`).
+
     When *left_off* is given, it gets one entry for each bound Sensor that is
     not in the assignment: the Sensor id and the reason. The caller records
     the reason on the Sensor (:func:`~meho_backplane.gateway.runner_checks.mark_left_off_sensors`).
     """
+    if await _stored_policy_not_readable(session, tenant_id, runner_name, left_off):
+        return wire.RunnerAssignment(assignment_version=compute_assignment_version([]), items=[])
     row = await repository.get_assignment_row(session, tenant_id=tenant_id, runner_name=runner_name)
     raw_items: list[dict[str, Any]] = list(row.items) if row is not None else []
 
@@ -284,6 +290,27 @@ async def materialize_assignment(
         assignment_version=compute_assignment_version(work_items),
         items=work_items,
     )
+
+
+async def _stored_policy_not_readable(
+    session: AsyncSession, tenant_id: UUID, runner_name: str, left_off: dict[UUID, str] | None
+) -> bool:
+    """True when a stored policy part of *tenant_id* cannot be read: the runner gets no work.
+
+    Every call of the tenant waits for a person then, so MEHO issues no
+    recurring work. Each bound Sensor is left off with the reason
+    ``stored_policy_not_readable``.
+    """
+    from meho_backplane.checks.runner import STORED_POLICY_NOT_READABLE
+    from meho_backplane.operations.approval_queue import load_approve_policy
+
+    if not (await load_approve_policy(tenant_id, session)).not_readable_in():
+        return False
+    _log.warning("assignment_withheld", reason=STORED_POLICY_NOT_READABLE, runner=runner_name)
+    if left_off is not None and get_settings().runner_checks_enabled:
+        sensors = await _active_runner_sensors(session, tenant_id, runner_name)
+        left_off.update({sensor.id: STORED_POLICY_NOT_READABLE for sensor in sensors})
+    return True
 
 
 async def _active_runner_sensors(
@@ -413,6 +440,14 @@ async def _materialize_sensor(
     """
     target: TargetORM | None = None
     target_name = _sensor_target_name(sensor)
+    # The same host rule as a central check run: a per-call host that is not
+    # a plain host name never reaches a runner.
+    if isinstance(sensor.target, dict) and not is_plain_host_name(sensor.target.get("fqdn")):
+        dropped[sensor.id] = TARGET_HOST_INVALID
+        _log.warning(
+            "assignment_item_dropped", reason=TARGET_HOST_INVALID, sensor_id=str(sensor.id)
+        )
+        return None
     if sensor.target is not None:
         if target_name is None:
             dropped[sensor.id] = "sensor_target_unreadable"
@@ -463,6 +498,13 @@ async def _materialize_sensor(
         descriptor=descriptor,
         principal=principal,
     )
+    # The per-call host the check names (a plain host name, checked above)
+    # goes onto the assignment, as a central check run applies it to the target.
+    host = sensor.target.get("fqdn") if isinstance(sensor.target, dict) else None
+    if item.target_descriptor is not None and isinstance(host, str) and host:
+        item = item.model_copy(
+            update={"target_descriptor": item.target_descriptor.model_copy(update={"fqdn": host})}
+        )
     return item.model_copy(update=_sensor_schedule(sensor))
 
 

@@ -396,6 +396,8 @@ async def test_the_caller_answer_and_the_audit_row_are_the_same_inside_and_outsi
         safety_level="safe",
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     inside = _DispatchTarget(name="inside-t", secret_ref=tenant_secret_ref(_TENANT, "inside-t"))
     inside_result, inside_row, inside_warnings = await _dispatch_and_audit(monkeypatch, inside)
@@ -545,7 +547,10 @@ _THIRD_TENANT = UUID("00000000-0000-0000-0000-00000000c0c0")
 
 @pytest.mark.asyncio
 async def test_the_list_keeps_the_role_of_each_member_tenant() -> None:
-    """A platform admin who reads only in a member tenant does not get that tenant's list."""
+    """A platform admin gets a member tenant's list, also where their group is Readers.
+
+    A platform admin counts as an Admin in every tenant.
+    """
     from meho_backplane.api.v1.targets_outside_tenant_folder import router
 
     await _seed()
@@ -582,14 +587,52 @@ async def test_the_list_keeps_the_role_of_each_member_tenant() -> None:
     assert every.json()["all_tenants"] is True
     assert {(i["tenant_id"], i["name"]) for i in every.json()["items"]} == {
         (DEFAULT_TENANT_ID, "outside"),
+        (str(_OTHER_TENANT), "other"),
         (str(_THIRD_TENANT), "third"),
     }
     assert read_only.status_code == 403
     assert read_only.json()["detail"].startswith("tenant_select_with_header:")
     assert not_member.status_code == 200, not_member.text
     assert [i["name"] for i in not_member.json()["items"]] == ["third"]
-    assert chosen.status_code == 403
-    assert chosen.json()["detail"] == "insufficient_role"
+    assert chosen.status_code == 200, chosen.text
+    assert [i["name"] for i in chosen.json()["items"]] == ["outside", "other", "third"]
+
+
+@pytest.mark.asyncio
+async def test_a_person_who_is_not_a_platform_admin_keeps_the_role_of_each_member_tenant() -> None:
+    """Admins in one tenant and Readers in the other: no list of the other tenant."""
+    from meho_backplane.api.v1.targets_outside_tenant_folder import router
+
+    await _seed()
+    app = _app_with(router)
+    key = make_rsa_keypair("kid-A")
+    member_of = {
+        "meho_tenants": [
+            f"{_TENANT}:lab-a:Admins",
+            f"{_OTHER_TENANT}:lab-b:Readers",
+        ]
+    }
+    with respx.mock as mock:
+        mock_discovery_and_jwks(mock, public_jwks(key))
+        with TestClient(app) as client:
+            own = _get(
+                client,
+                key,
+                tenant_role=TenantRole.TENANT_ADMIN.value,
+                extra_claims=member_of,
+                headers={"Meho-Tenant": str(_TENANT)},
+            )
+            other = _get(
+                client,
+                key,
+                tenant_role=TenantRole.TENANT_ADMIN.value,
+                extra_claims=member_of,
+                headers={"Meho-Tenant": str(_OTHER_TENANT)},
+            )
+    assert own.status_code == 200, own.text
+    assert all(i["tenant_id"] != str(_OTHER_TENANT) for i in own.json()["items"])
+    assert other.status_code == 403
+    assert other.json()["detail"] == "insufficient_role"
 
 
 @pytest.mark.asyncio
@@ -626,8 +669,11 @@ async def test_a_machine_login_with_the_platform_admin_claim_lists_only_its_own_
 
 
 @pytest.mark.asyncio
-async def test_the_list_of_every_tenant_leaves_out_an_operator_member_tenant() -> None:
-    """A member tenant where the admin is only an operator is not in the list of every tenant."""
+async def test_a_platform_admins_every_tenant_list_has_their_operator_tenant() -> None:
+    """A platform admin's list of every tenant has a member tenant where their group is Operators.
+
+    A platform admin counts as an Admin in every tenant.
+    """
     from meho_backplane.api.v1.targets_outside_tenant_folder import router
 
     await _seed()
@@ -653,6 +699,7 @@ async def test_the_list_of_every_tenant_leaves_out_an_operator_member_tenant() -
     assert every.json()["all_tenants"] is True
     assert {(i["tenant_id"], i["name"]) for i in every.json()["items"]} == {
         (DEFAULT_TENANT_ID, "outside"),
+        (str(_OTHER_TENANT), "other"),
     }
 
 
@@ -663,8 +710,12 @@ async def _seed_tenant_row(tenant_id: UUID, slug: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_token_without_a_tenant_list_keeps_the_role_of_its_own_tenant() -> None:
-    """Read-only in the token's tenant, then working in another tenant: no rows of the first."""
+async def test_a_platform_admin_reader_in_the_token_tenant_sees_both_tenants() -> None:
+    """A platform admin, Reader in the token's tenant, in another tenant: both tenants' rows.
+
+    A platform admin counts as an Admin in every tenant. The token's tenant is
+    chosen with the header, not with ``tenant_id``.
+    """
     from meho_backplane.api.v1.targets_outside_tenant_folder import router
 
     await _seed()
@@ -684,6 +735,7 @@ async def test_a_token_without_a_tenant_list_keeps_the_role_of_its_own_tenant() 
     assert every.status_code == 200, every.text
     assert every.json()["all_tenants"] is True
     assert {(i["tenant_id"], i["name"]) for i in every.json()["items"]} == {
+        (DEFAULT_TENANT_ID, "outside"),
         (str(_OTHER_TENANT), "other"),
     }
     assert token_tenant.status_code == 403

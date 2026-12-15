@@ -15,8 +15,10 @@ from sqlalchemy import select
 
 import tests.test_ui_agent_grants as agent_grants_test
 from meho_backplane.agents.grants import AgentGrantService
+from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AgentPermission, ServicePrincipalGrant, Target
+from tests._oidc_jwt_helpers import mint_token
 from tests.test_ui_agent_grants import (
     _OP_A,
     _TENANT_A,
@@ -194,6 +196,29 @@ def test_write_routes_require_admin_before_create_or_revoke() -> None:
     finally:
         mock.stop()
     assert create.status_code == revoke.status_code == 403
+
+
+def test_a_platform_admin_with_the_operator_group_may_write_grants() -> None:
+    """A platform admin counts as an Admin in every tenant, also with the Operator group."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    keypair, jwks = _make_keypair_and_jwks()
+    token = mint_token(
+        keypair,
+        sub=_OP_A,
+        tenant_id=str(_TENANT_A),
+        tenant_role=TenantRole.OPERATOR.value,
+        platform_admin=True,
+    )
+    session_id = _seed_session_sync(tenant_id=_TENANT_A, access_token=token, operator_sub=_OP_A)
+    client, mock, _ = _authenticated_client(session_id=session_id, jwks=jwks)
+    try:
+        page = client.get("/ui/grants")
+        form = client.get("/ui/grants/create")
+    finally:
+        mock.stop()
+    assert page.status_code == 200, page.text
+    assert "Issue grant" in page.text
+    assert form.status_code == 200, form.text
 
 
 def test_create_service_and_agent_use_real_scope_validation() -> None:

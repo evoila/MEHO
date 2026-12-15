@@ -44,6 +44,13 @@ class PairAddonRequest(BaseModel):
     owner_sub: str | None = None
     addon_contract_version: int = Field(ge=1)
     addon_min_backplane_version: int = Field(ge=1)
+    operations_access: bool = Field(
+        default=False,
+        description=(
+            "True: the add-on may use operations (its login gets the Operator role). "
+            "False (default): no operations; it sends its heartbeat and reads its events."
+        ),
+    )
 
 
 class PairedAddonRead(BaseModel):
@@ -60,6 +67,7 @@ class PairedAddonRead(BaseModel):
     addon_contract_version: int
     addon_min_backplane_version: int
     created_by_sub: str
+    operations_access: bool
     paired_at: datetime
     last_seen_at: datetime | None
     updated_at: datetime
@@ -80,6 +88,7 @@ class PairAddonResult(BaseModel):
     client_secret: str = Field(repr=False)
     backplane_contract_version: int
     negotiated_contract_version: int
+    access: str = Field(description="One plain line: what the operations choice means.")
 
 
 class PairedAddonListResponse(BaseModel):

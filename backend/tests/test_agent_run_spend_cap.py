@@ -43,6 +43,7 @@ from sqlalchemy import select
 
 from meho_backplane.agent.invocation import AgentInvoker
 from meho_backplane.agent.run import BudgetExceededError, PydanticAgentRun
+from meho_backplane.agents.grant_sets import StartingGrants, StartingGrantSet
 from meho_backplane.agents.schemas import AgentDefinitionCreate, AgentModelTier
 from meho_backplane.agents.service import AgentDefinitionService
 from meho_backplane.auth.operator import Operator, TenantRole
@@ -130,6 +131,7 @@ async def _seed() -> None:
         tenant_id=_TENANT,
         created_by_sub="seed-admin",
         payload=AgentDefinitionCreate(
+            starting_grants=StartingGrants(set=StartingGrantSet.READ_EVERYTHING),
             name=_AGENT,
             identity_ref=f"agent:{_AGENT}",
             model_tier=AgentModelTier.STANDARD,

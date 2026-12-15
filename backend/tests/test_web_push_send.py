@@ -54,7 +54,6 @@ from meho_backplane.db.models import (
     ApprovalRequestStatus,
     AuditLog,
     Tenant,
-    TenantPolicy,
 )
 from meho_backplane.operations import approval_queue, reset_dispatcher_caches
 from meho_backplane.operations._preview import _PREVIEW_BUILDERS, register_preview_builder
@@ -303,7 +302,7 @@ def _request(
         target_id=None,
         params_hash="0" * 64,
         params=params or {"vm": "vm-made-up-name"},
-        proposed_effect={"op_id": op_id, "safety_level": level},
+        proposed_effect={"op_id": op_id, "safety_level": level, "registered_level": level},
         status=status,
         rights_change=rights_change,
     )
@@ -378,43 +377,6 @@ async def test_a_high_risk_request_goes_only_to_admins(
     assert push_service.to(approver) == []
 
 
-async def test_own_request_reaches_only_an_admin_who_may_approve_their_own(
-    push_service: _FakePushService,
-) -> None:
-    admin, operator, approver = _browser("admin"), _browser("op"), _browser("approver")
-    await _subscribe(admin, sub="admin", login="admin")
-    await _subscribe(operator, sub="operator", login="operator")
-    await _subscribe(approver, sub="approver", login="approver")
-
-    by_admin = _request(requester="admin", level="dangerous")
-    by_operator = _request(requester="operator", level="dangerous")
-    await _step(by_admin)
-    send_module.reset_for_testing()
-    await _step(by_operator)
-
-    # The admin gets both, also their own. Nobody else may approve a
-    # dangerous change.
-    assert len(push_service.to(admin)) == 2
-    assert push_service.to(operator) == []
-    assert push_service.to(approver) == []
-
-
-async def test_a_stored_approver_flag_gets_the_push_of_a_lower_risk_change(
-    push_service: _FakePushService,
-) -> None:
-    """A row with the approver flag, stored at a sign-in, gets the message of a caution change."""
-    approver = _browser("approver")
-    by_other, by_approver = _request(), _request(requester="approver")
-    await _subscribe(approver, sub="approver", login="approver")
-
-    await _step(by_other)
-    send_module.reset_for_testing()
-    await _step(by_approver)
-
-    # Only the other person's request, never their own.
-    assert [m["tag"] for m in push_service.to(approver)] == [f"approval-{by_other.id}"]
-
-
 async def test_nothing_is_sent_with_the_setting_off(
     push_service: _FakePushService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -457,65 +419,6 @@ async def test_a_rights_change_reaches_only_the_admins(
 
     assert [m["title"] for m in push_service.to(requester)] == ["An approval waits"]
     assert [m["title"] for m in push_service.to(other_admin)] == ["An approval waits"]
-    assert push_service.to(sa_operator) == []
-
-
-async def test_a_routed_request_reaches_only_the_routed_groups(
-    push_service: _FakePushService, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With approver routing on, a person outside the stored group kinds gets no push."""
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "true")
-    get_settings.cache_clear()
-    admin, approver, sa_operator = _browser("admin"), _browser("approver"), _browser("sa")
-    reader = _browser("reader")
-    await _subscribe(admin, sub="admin", login="admin")
-    await _subscribe(approver, sub="approver", login="approver")
-    await _subscribe(sa_operator, sub="sa-op", login="sa")
-    await _subscribe(reader, sub="reader", login="read_only")
-    request = _request(level="caution")
-    request.approver_roles = ["SA-Operators", "Admins"]
-    request.approver_rule = "install:routing[0]"
-
-    await _step(request)
-
-    # The old kind SA-Operators matches only the members of the old group,
-    # by the group in the token. A push row stores no login group, so the
-    # message goes to the Admins only, never to every Operator.
-    assert [m["title"] for m in push_service.to(admin)] == ["An approval waits"]
-    assert push_service.to(sa_operator) == []
-    assert push_service.to(approver) == []
-    assert push_service.to(reader) == []
-
-
-async def test_a_routed_request_reaches_only_the_groups_of_the_install_routing_now(
-    push_service: _FakePushService, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The install's routing as it is now counts, as at the approve click."""
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "true")
-    get_settings.cache_clear()
-    async with get_sessionmaker()() as session:
-        session.add(
-            TenantPolicy(
-                tenant_id=None,
-                document={
-                    "classifications": [],
-                    "routing": [{"match": {"risk": "caution"}, "approvers": ["Admins"]}],
-                },
-                set_by_sub="fixture",
-            )
-        )
-        await session.commit()
-    admin, sa_operator = _browser("admin"), _browser("sa")
-    await _subscribe(admin, sub="admin", login="admin")
-    await _subscribe(sa_operator, sub="sa-op", login="sa")
-    request = _request(level="caution")
-    # Stored before the install's routing was made narrower.
-    request.approver_roles = ["SA-Operators", "Admins"]
-    request.approver_rule = "install:routing[0]"
-
-    await _step(request)
-
-    assert [m["title"] for m in push_service.to(admin)] == ["An approval waits"]
     assert push_service.to(sa_operator) == []
 
 

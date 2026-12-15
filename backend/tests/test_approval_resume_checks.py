@@ -45,8 +45,10 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_handoff import ApprovalExecutionPayload
 from meho_backplane.operations.approval_queue import (
+    IdempotencyKeyConflictError,
     claim_resume,
     create_pending_request,
+    rehydrate_run_target,
     resume_dispatch_after_approval,
 )
 from meho_backplane.operations.approval_resume_checks import (
@@ -127,6 +129,14 @@ async def _update_target(target_id: uuid.UUID, **fields: Any) -> None:
         await s.commit()
 
 
+def _named(target: SimpleNamespace, fqdn: str | None) -> SimpleNamespace:
+    """*target* as the name lookup gives it when the call named *fqdn* (none for ``None``)."""
+    from meho_backplane.operations.approval_resume_checks import apply_recorded_host
+
+    apply_recorded_host(target, fqdn)
+    return target
+
+
 async def _park_approved(
     target_id: uuid.UUID | None,
     *,
@@ -139,7 +149,9 @@ async def _park_approved(
 
     The queue gets an in-memory target that may carry a per-call *fqdn*.
     """
-    target = SimpleNamespace(id=target_id, fqdn=fqdn) if target_id is not None else None
+    target = (
+        _named(SimpleNamespace(id=target_id, fqdn=fqdn), fqdn) if target_id is not None else None
+    )
     params = dict(_PARAMS) if params is None else params
     async with get_sessionmaker()() as s:
         request = await create_pending_request(
@@ -273,13 +285,130 @@ async def test_target_hash_covers_connection_fields_only() -> None:
 async def test_request_stores_the_hash_of_the_stored_target_row() -> None:
     target_id = await _persist_target("vc-hash")
 
-    request = await _park_approved(target_id, fqdn="per-call.invalid")
+    request = await _park_approved(target_id)
 
     async with get_sessionmaker()() as s:
         stored = await s.get(TargetORM, target_id)
         assert stored is not None
         expected = compute_target_hash({f: getattr(stored, f) for f in TARGET_HASH_FIELDS})
-    assert request.target_hash == expected, "the per-call fqdn must not count"
+    assert request.target_hash == expected
+    assert (request.proposed_effect or {})["call_target"] == {"fqdn": None}
+
+
+async def test_request_records_the_per_call_host_in_its_hash_and_on_its_card() -> None:
+    target_id = await _persist_target("vc-host")
+
+    request = await _park_approved(target_id, fqdn="per-call.invalid")
+
+    async with get_sessionmaker()() as s:
+        stored = await s.get(TargetORM, target_id)
+        assert stored is not None
+        values = {f: getattr(stored, f) for f in TARGET_HASH_FIELDS}
+    assert request.target_hash == compute_target_hash({**values, "fqdn": "per-call.invalid"})
+    assert (request.proposed_effect or {})["call_target"] == {"fqdn": "per-call.invalid"}
+
+
+async def test_request_records_a_named_host_that_is_the_stored_one() -> None:
+    target_id = await _persist_target("vc-own-host")
+    await _update_target(target_id, fqdn="own.invalid")
+
+    request = await _park_approved(target_id, fqdn="own.invalid")
+
+    assert (request.proposed_effect or {})["call_target"] == {"fqdn": "own.invalid"}
+
+
+async def _keyed_park(target_id: uuid.UUID, fqdn: str | None) -> ApprovalRequest:
+    async with get_sessionmaker()() as s:
+        request = await create_pending_request(
+            s,
+            operator=_operator(),
+            connector_id=_CONNECTOR_ID,
+            op_id=_OP_ID,
+            target=_named(SimpleNamespace(id=target_id, fqdn=fqdn), fqdn),
+            params=dict(_PARAMS),
+            params_hash=compute_params_hash(dict(_PARAMS)),
+            idempotency_key="same-key",
+        )
+        await s.commit()
+    return request
+
+
+async def test_a_retry_key_gives_back_a_request_only_for_the_same_host() -> None:
+    target_id = await _persist_target("vc-retry-host")
+    first = await _keyed_park(target_id, "one.invalid")
+
+    again = await _keyed_park(target_id, "one.invalid")
+    assert again.id == first.id
+    with pytest.raises(IdempotencyKeyConflictError):
+        await _keyed_park(target_id, "two.invalid")
+    with pytest.raises(IdempotencyKeyConflictError):
+        await _keyed_park(target_id, None)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [{}, {"fqdn": 5}, {"fqdn": ""}, {"fqdn": None, "extra": 1}, None, "one.invalid"],
+)
+async def test_a_record_of_the_wrong_shape_does_not_run(record: Any) -> None:
+    target_id = await _persist_target("vc-bad-record")
+    request = await _park_approved(target_id)
+    async with get_sessionmaker()() as s:
+        row = await s.get(ApprovalRequest, request.id)
+        assert row is not None
+        row.proposed_effect = {**(row.proposed_effect or {}), "call_target": record}
+        await s.commit()
+        await s.refresh(row)
+
+    targets, refusal = await rehydrate_run_target(_operator(), row)
+
+    assert targets is None
+    assert refusal is not None and refusal.extras["error_code"] == "target_not_recorded"
+
+
+def test_the_card_shows_the_host_the_call_named_also_the_stored_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The console card of a call that names its target's own stored host has the Host line."""
+    import asyncio
+
+    from tests._approve_rule_helpers import TENANT, Approver, approve_env
+
+    async def _park() -> uuid.UUID:
+        target_id = uuid.uuid4()
+        async with get_sessionmaker()() as s:
+            s.add(
+                TargetORM(
+                    id=target_id,
+                    tenant_id=TENANT,
+                    name="vc-card-host",
+                    product="resumecheck",
+                    host="first.invalid",
+                    fqdn="own.invalid",
+                    aliases=[],
+                )
+            )
+            await s.commit()
+        async with get_sessionmaker()() as s:
+            request = await create_pending_request(
+                s,
+                operator=_operator().model_copy(update={"tenant_id": TENANT}),
+                connector_id=_CONNECTOR_ID,
+                op_id=_OP_ID,
+                target=_named(SimpleNamespace(id=target_id, fqdn="own.invalid"), "own.invalid"),
+                params=dict(_PARAMS),
+                params_hash=compute_params_hash(dict(_PARAMS)),
+            )
+            await s.commit()
+            return request.id
+
+    with approve_env(monkeypatch):
+        request_id = asyncio.run(_park())
+        window = Approver("Admin").open(request_id)
+
+    assert window.status_code == 200, window.text
+    host_row = window.text.split("data-call-host", 1)[1].split("</div>", 1)[0]
+    assert ">Host</dt>" in host_row
+    assert "own.invalid" in host_row
 
 
 async def test_request_without_target_stores_no_hash() -> None:
@@ -433,7 +562,7 @@ async def test_operator_resume_runs_when_only_the_name_changed(
     assert calls[0]["target"].id == target_id
 
 
-async def test_operator_resume_of_row_without_hash_runs_as_before(
+async def test_operator_resume_of_a_row_without_a_target_hash_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     target_id = await _persist_target("vc-old-row")
@@ -450,8 +579,9 @@ async def test_operator_resume_of_row_without_hash_runs_as_before(
         operator=_operator("op-approver"), request=await _row(request.id)
     )
 
-    assert result.status == "ok"
-    assert len(calls) == 1
+    assert result.status == "denied"
+    assert (result.extras or {})["error_code"] == "target_not_recorded"
+    assert calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -584,6 +714,235 @@ async def test_agent_resume_of_tenant_wide_request_has_no_target(
     assert resumed == {"status": "ok"}
     assert seen[0]["target_id"] is None
     assert seen[0]["arguments"]["target"] is None
+
+
+# ---------------------------------------------------------------------------
+# The two shapes of a target record
+# ---------------------------------------------------------------------------
+
+#: Records of neither allowed shape, as a row changed outside MEHO holds them.
+_BROKEN_RECORDS = ["id-without-hash", "hash-without-id", "host-without-target", "list-card"]
+
+
+async def _write_row(request_id: uuid.UUID, **fields: Any) -> ApprovalRequest:
+    """Write *fields* straight into the stored request; return it as stored."""
+    async with get_sessionmaker()() as s:
+        row = await s.get(ApprovalRequest, request_id)
+        assert row is not None
+        for key, value in fields.items():
+            setattr(row, key, value)
+        await s.commit()
+    return await _row(request_id)
+
+
+async def _broken_record(case: str) -> ApprovalRequest:
+    """An approved request whose target record is the broken *case*."""
+    if case == "host-without-target":
+        request = await _park_approved(None)
+        effect = {**(request.proposed_effect or {}), "call_target": {"fqdn": "one.invalid"}}
+        return await _write_row(request.id, proposed_effect=effect)
+    if case == "list-card":
+        request = await _park_approved(None)
+        return await _write_row(request.id, proposed_effect=[request.proposed_effect])
+    request = await _park_approved(await _persist_target(f"vc-{case}"))
+    if case == "id-without-hash":
+        return await _write_row(request.id, target_hash=None)
+    return await _write_row(request.id, target_id=None)
+
+
+@pytest.mark.parametrize("case", _BROKEN_RECORDS)
+async def test_operator_resume_of_a_broken_target_record_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    request = await _broken_record(case)
+    calls = _spy_dispatch(monkeypatch)
+
+    result = await resume_dispatch_after_approval(
+        operator=_operator("op-approver"), request=request
+    )
+
+    assert calls == [], "the vendor must get no call"
+    assert result.status == "denied"
+    assert (result.extras or {})["error_code"] == "target_not_recorded"
+    stored = await _row(request.id)
+    assert stored.resumed_at is not None, "the request can never run later"
+    assert stored.resume_result is not None
+    assert stored.resume_result["extras"]["error_code"] == "target_not_recorded"
+    # The audit row names the recorded id, and a record with no id names none.
+    (audit,) = await _resume_audit_rows(request.id)
+    assert audit.payload["result_status"] == "target_not_recorded"
+    recorded_id = None if stored.target_id is None else str(stored.target_id)
+    assert audit.payload.get("target_id") == recorded_id
+    assert "None" not in audit.payload.values()
+
+
+@pytest.mark.parametrize("case", _BROKEN_RECORDS)
+async def test_agent_wait_on_a_broken_target_record_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    request = await _broken_record(case)
+    seen = _spy_agent_dispatch(monkeypatch)
+
+    resumed = await _agent_resume(request, f"vc-{case}")
+
+    assert seen == [], "the vendor must get no call"
+    assert resumed["status"] == "denied"
+    assert resumed["extras"]["error_code"] == "target_not_recorded"
+
+
+async def _with_levels(request: ApprovalRequest) -> ApprovalRequest:
+    """*request* with the levels of its card, so the final check reaches the target."""
+    levels = {"safety_level": "caution", "registered_level": "caution"}
+    return await _write_row(
+        request.id, proposed_effect={**(request.proposed_effect or {}), **levels}
+    )
+
+
+async def _final_check(request: ApprovalRequest, target: Any) -> str | None:
+    """The code of the final check of the approved call on *target*; ``None``: it goes ahead."""
+    from meho_backplane.operations.approved_run_rights import (
+        CallUnderApproval,
+        bind_approved_run,
+        may_go_ahead,
+    )
+
+    call = CallUnderApproval(
+        connector_id=_CONNECTOR_ID,
+        op_id=_OP_ID,
+        target=target,
+        params=dict(_PARAMS),
+        row_level="caution",
+        level="caution",
+        approved_call=True,
+    )
+    with bind_approved_run(request):
+        stop = await may_go_ahead(call)
+    return None if stop is None else stop.code
+
+
+async def _stored_target(target_id: uuid.UUID) -> TargetORM:
+    async with get_sessionmaker()() as s:
+        target = await s.get(TargetORM, target_id)
+        assert target is not None
+        return target
+
+
+async def test_the_final_check_refuses_a_call_of_the_other_shape() -> None:
+    """A call with a target against no target, and a call with none against a target."""
+    target_id = await _persist_target("vc-final-check")
+    target = await _stored_target(target_id)
+    on_target = await _with_levels(await _park_approved(target_id))
+    no_target = await _with_levels(await _park_approved(None))
+
+    assert await _final_check(no_target, target) == "not_the_approved_call"
+    assert await _final_check(on_target, None) == "not_the_approved_call"
+    # The call of each record's own shape passes the target compare.
+    assert await _final_check(no_target, None) != "not_the_approved_call"
+    assert await _final_check(on_target, target) != "not_the_approved_call"
+
+
+async def test_the_final_check_refuses_a_hash_without_an_id() -> None:
+    """A record with its id cleared and its hash kept covers no call, with or without a target."""
+    target_id = await _persist_target("vc-final-cleared")
+    target = await _stored_target(target_id)
+    request = await _with_levels(await _park_approved(target_id))
+    cleared = await _write_row(request.id, target_id=None)
+
+    assert await _final_check(cleared, None) == "not_the_approved_call"
+    assert await _final_check(cleared, target) == "not_the_approved_call"
+
+
+async def test_the_final_check_refuses_any_target_object_on_a_record_with_none() -> None:
+    """A rebuilt target whose id is the text of a UUID is a target, not "no target"."""
+    request = await _with_levels(await _park_approved(None))
+    text_id = SimpleNamespace(id=str(uuid.uuid4()), fqdn=None)
+
+    assert await _final_check(request, text_id) == "not_the_approved_call"
+    assert await _final_check(request, SimpleNamespace(id=None)) == "not_the_approved_call"
+
+
+async def test_a_host_with_a_port_in_the_record_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored host with a port, copied into the record, gives the same hash: it is refused."""
+    target_id = await _persist_target("vc-port-host")
+    await _update_target(target_id, fqdn="first.invalid:8443")
+    request = await _park_approved(target_id)
+    effect = {**(request.proposed_effect or {}), "call_target": {"fqdn": "first.invalid:8443"}}
+    changed = await _write_row(request.id, proposed_effect=effect)
+    calls = _spy_dispatch(monkeypatch)
+
+    approver = _operator("op-approver")
+    result = await resume_dispatch_after_approval(operator=approver, request=changed)
+
+    assert calls == [], "the vendor must get no call"
+    assert result.status == "denied"
+    assert (result.extras or {})["error_code"] == "target_not_recorded"
+
+
+async def test_a_waiting_request_with_a_list_card_is_not_given_to_a_new_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same call gets a new request; the lookup reads the broken card and does not fail."""
+    monkeypatch.setenv("APPROVAL_SAME_CALL_REUSE", "true")
+    get_settings.cache_clear()
+
+    async def _park() -> ApprovalRequest:
+        async with get_sessionmaker()() as s:
+            request = await create_pending_request(
+                s,
+                operator=_operator(),
+                connector_id=_CONNECTOR_ID,
+                op_id=_OP_ID,
+                target=None,
+                params=dict(_PARAMS),
+                params_hash=compute_params_hash(_PARAMS),
+            )
+            await s.commit()
+        return request
+
+    first = await _park()
+    assert (await _park()).id == first.id, "a waiting request of the same call is given back"
+    await _write_row(first.id, proposed_effect=[{"call_target": {"fqdn": None}}])
+
+    fresh = await _park()
+
+    assert fresh.id != first.id
+
+
+async def test_the_same_call_gets_a_fresh_request_after_a_port_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a change of the target's port, the same call gets a new request that can run."""
+    monkeypatch.setenv("APPROVAL_SAME_CALL_REUSE", "true")
+    get_settings.cache_clear()
+    target_id = await _persist_target("vc-port-change")
+
+    async def _park() -> ApprovalRequest:
+        async with get_sessionmaker()() as s:
+            # Read for each call, as the dispatcher reads the target.
+            target = await s.get(TargetORM, target_id)
+            request = await create_pending_request(
+                s,
+                operator=_operator(),
+                connector_id=_CONNECTOR_ID,
+                op_id=_OP_ID,
+                target=target,
+                params=dict(_PARAMS),
+                params_hash=compute_params_hash(_PARAMS),
+            )
+            await s.commit()
+        return request
+
+    first = await _park()
+    assert (await _park()).id == first.id, "a waiting request of the same call is given back"
+
+    await _update_target(target_id, port=8443)
+    fresh = await _park()
+
+    assert fresh.id != first.id
+    assert fresh.target_hash != first.target_hash
+    assert (await _park()).id == fresh.id, "the new request is the one given back now"
 
 
 # ---------------------------------------------------------------------------

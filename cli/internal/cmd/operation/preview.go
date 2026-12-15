@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 
 	"github.com/spf13/cobra"
 
@@ -127,16 +128,21 @@ func newPreviewCmd() *cobra.Command {
 			"op with no single literal HTTP request to preview comes back " +
 			"`status=\"unavailable\"` (a destructive or approval-gated " +
 			"typed/composite op is the exception — it previews a param-bound " +
-			"request tuple). An approval-gated typed/composite op that writes a " +
-			"credential and is not destructive (for example `vault.kv.put`) " +
-			"is not previewable and stays " +
+			"request tuple). An approval-gated typed/composite op that writes, " +
+			"makes, reads or uses a credential and is not destructive (for " +
+			"example `vault.kv.put`) is not previewable and stays " +
 			"`status=\"unavailable\"`, so its secret params never surface. " +
+			"`targets.register` at its built-in risk level stays " +
+			"`status=\"unavailable\"` too. " +
 			"With the backplane switch `PREVIEW_TYPED_WRITES` on (off by " +
 			"default), every typed/composite write previews, also one that " +
-			"waits for approval only for some callers. The exception is a " +
-			"typed/composite credential write that is not destructive and has " +
-			"no safe preview of its own: it stays `status=\"unavailable\"` and " +
-			"gives no hash. A typed/composite credential write with its own safe " +
+			"waits for approval only for some callers. Two kinds stay " +
+			"`status=\"unavailable\"` and give no hash. One is a " +
+			"typed/composite op that writes, makes, reads or uses a credential, " +
+			"is not destructive and has no safe preview of its own. The other " +
+			"is a typed op marked `safe` that needs no approval, also when it " +
+			"writes. A typed/composite op that writes, makes, reads or uses a " +
+			"credential and has its own safe " +
 			"preview gives a hash and never the params; it shows its plan only " +
 			"when that preview builds one.\n\n" +
 			"When the real call would be refused because the target's version " +
@@ -355,11 +361,21 @@ func printPreviewResult(w io.Writer, connectorID, opID string, r *PreviewResult)
 // backplane sent no risk level (the op did not resolve, or an older
 // backplane). Without a policy_verdict (an older backplane that only sent
 // requires_approval, #3973) the line falls back to the approval flag.
+//
+// The level in the line is the level in force of this call, when the
+// reason of the policy gate names one. An operation can be registered at
+// one level and count at a higher one for this call, for example a
+// multi-step operation with a write step. The approval card shows the
+// level in force, so the line shows it too, and names the registered
+// level next to it when the two differ.
 func policyLine(r *PreviewResult) string {
 	if r.SafetyLevel == "" {
 		return ""
 	}
 	line := "Risk level: " + r.SafetyLevel + "."
+	if inForce := levelInForce(r.PolicyReason); inForce != "" && inForce != r.SafetyLevel {
+		line = "Risk level: " + inForce + " (registered at " + r.SafetyLevel + ")."
+	}
 	switch r.PolicyVerdict {
 	case "auto-execute":
 		return line + " This call runs at once."
@@ -375,6 +391,24 @@ func policyLine(r *PreviewResult) string {
 		return line + waitsForApproval
 	}
 	return line
+}
+
+// levelInForcePattern finds the level in force in the reason text of the
+// policy gate: "... (level in force: dangerous; code_level; rule ...)".
+var levelInForcePattern = regexp.MustCompile(`\(level in force: (safe|caution|dangerous|destructive); `)
+
+// levelInForce is the level in force that the policy reason names, or ""
+// when there is no reason or it names none (a call that runs at once, or
+// an older backplane).
+func levelInForce(reason *string) string {
+	if reason == nil {
+		return ""
+	}
+	found := levelInForcePattern.FindStringSubmatch(*reason)
+	if found == nil {
+		return ""
+	}
+	return found[1]
 }
 
 // waitsForApproval says only that the call waits. Who may approve depends

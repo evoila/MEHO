@@ -239,7 +239,7 @@ async def _require_topology_admin(
     ``human_principal_required``, the same as on the REST graph writes.
     """
     operator = await lift_operator_from_session(session_ctx)
-    if operator.tenant_role != TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="curated-edge writes require tenant_admin",

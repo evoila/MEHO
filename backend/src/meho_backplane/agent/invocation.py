@@ -111,6 +111,7 @@ from meho_backplane.agent.toolset import toolset_admits_runbook_execution
 from meho_backplane.agents.schemas import AgentDefinitionRead
 from meho_backplane.agents.service import AgentDefinitionService
 from meho_backplane.auth.agent_token import get_client_credentials_token
+from meho_backplane.auth.current_tenant import without_tenant_role_source
 from meho_backplane.auth.delegation import (
     actor_delegation,
     delegated_operator,
@@ -489,6 +490,21 @@ def _log_decision(
             tenant_id=str(operator.tenant_id),
             tier=decision.tier.value if decision.tier is not None else None,
         )
+
+
+#: The error class of a scheduled run MEHO does not start (see :func:`_stored_policy_not_readable`).
+SCHEDULED_RUN_POLICY_NOT_READABLE: Final = "policy_not_readable"
+_NOT_READABLE_RUN_TEXT: Final = (
+    "a stored policy part cannot be read, so MEHO started no scheduled run; the next "
+    "scheduled start runs once a Platform Admin has stored a readable policy"
+)
+
+
+async def _stored_policy_not_readable(operator: Operator) -> bool:
+    """True when a stored policy part of the tenant of *operator* cannot be read."""
+    from meho_backplane.operations.approval_queue import load_approve_policy
+
+    return bool((await load_approve_policy(operator.tenant_id)).not_readable_in())
 
 
 def _unexecutable_runbook_instruction(
@@ -1437,6 +1453,16 @@ class AgentInvoker:
         finally:
             work_ref_var.reset(work_ref_token)
 
+    async def _refuse_scheduled_not_readable(
+        self, run_id: uuid.UUID, name: str, operator: Operator
+    ) -> AgentRunOutcome:
+        """Finalise a created scheduled run ``failed`` with ``policy_not_readable``; no loop."""
+        error = f"{SCHEDULED_RUN_POLICY_NOT_READABLE}: {_NOT_READABLE_RUN_TEXT}"
+        _log.warning("agent_scheduled_policy_not_readable", run_id=str(run_id), agent=name)
+        await RunEventLog(run_id, operator.tenant_id).save("error", {"error": error})
+        await self._finalize_run(run_id, output=None, error=error)
+        return AgentRunOutcome(run_id=run_id, status=AgentRunStatus.FAILED, error=error)
+
     async def _refuse_scheduled_no_input(
         self,
         run_id: uuid.UUID,
@@ -1546,6 +1572,10 @@ class AgentInvoker:
         # the run typed *before* launching the doomed loop. The row is
         # created first so the refusal is visible in the runs table the
         # same as any other terminal scheduled run.
+        # While a stored policy part of the tenant cannot be read, every call
+        # waits for a person: MEHO does not start the scheduled run.
+        if await _stored_policy_not_readable(operator):
+            return await self._refuse_scheduled_not_readable(run_id, name, operator)
         if prompt_is_effectively_empty(inputs):
             return await self._refuse_scheduled_no_input(run_id, name, operator)
         # Unexecutable-runbook guard (#2077) — same shape as the direct
@@ -1608,19 +1638,24 @@ class AgentInvoker:
         per-process stamp :meth:`_create_run_row` wrote with the lease;
         the loop's heartbeat sidecar reuses it (#1501). *model* is the
         model :meth:`_choose_model` built, named by *meta*.
+
+        The task copies the log context without the role note of the
+        person's request (:func:`without_tenant_role_source`): the run acts
+        with the agent's narrowed login, so its audit rows carry no note.
         """
-        task = asyncio.create_task(
-            self._run_loop_to_completion(
-                run_id,
-                definition,
-                operator,
-                inputs,
-                meta=meta,
-                lease_owner=lease_owner,
-                model=model,
-            ),
-            name=f"agent-invoke-{run_id}",
-        )
+        with without_tenant_role_source():
+            task = asyncio.create_task(
+                self._run_loop_to_completion(
+                    run_id,
+                    definition,
+                    operator,
+                    inputs,
+                    meta=meta,
+                    lease_owner=lease_owner,
+                    model=model,
+                ),
+                name=f"agent-invoke-{run_id}",
+            )
         self._store[run_id] = _RunState(
             task=task,
             operator_sub=operator.sub,
@@ -1805,14 +1840,26 @@ class AgentInvoker:
         """
         entry = await self._load_definition(operator, name)
         # Same delegation binding as :meth:`run`: the person stays the
-        # subject and the definition's agent is the actor (#4237).
-        # ``aclosing`` runs the inner stream's cleanup (heartbeat stop, final
-        # run state) at once when the client goes away.
+        # subject and the definition's agent is the actor (#4237). The
+        # binding holds only inside a step of the run (the next event, and
+        # the close of the inner stream: heartbeat stop, final run state).
+        # The caller gets each event with its own actor, so the row of the
+        # person's request names the person, also when the client goes
+        # away while an event is sent. The first binding fails closed on an
+        # empty actor before the run starts.
         with actor_delegation(entry.identity_ref):
             stream = self._stream_delegated_run(operator, entry, name, inputs)
-            async with contextlib.aclosing(stream):
-                async for item in stream:
-                    yield item
+        try:
+            while True:
+                with actor_delegation(entry.identity_ref):
+                    try:
+                        item = await anext(stream)
+                    except StopAsyncIteration:
+                        break
+                yield item
+        finally:
+            with actor_delegation(entry.identity_ref):
+                await stream.aclose()
 
     async def _stream_delegated_run(
         self,
@@ -1879,24 +1926,40 @@ class AgentInvoker:
         # so a run that ends by an error or a closed stream is still charged.
         usage_sink: list[TokenUsage] = []
         try:
-            async for event in self._runtime.stream_events(
-                definition,
-                delegated_operator(operator),
-                inputs,
-                run_id,
-                usage_sink=usage_sink,
-                model=chosen,
-            ):
-                if event.kind is AgentRunEventKind.FINAL:
-                    terminal_output = _project_output(event.data.get("output"))
-                    usage = event.usage
-                    request_usages = event.request_usages
-                elif event.kind is AgentRunEventKind.ERROR:
-                    terminal_error = str(event.data.get("error"))
-                elif event.kind is AgentRunEventKind.TURN:
-                    turns += 1
-                await events.save_event(event)
+            with without_tenant_role_source():
+                stream = self._runtime.stream_events(
+                    definition,
+                    delegated_operator(operator),
+                    inputs,
+                    run_id,
+                    usage_sink=usage_sink,
+                    model=chosen,
+                )
+            while True:
+                # The run acts with the agent's narrowed login: each step of
+                # the run (the next event and its save) runs without the role
+                # note of the person's request, so the run's audit rows carry
+                # none. The caller has the note at every yield: its request
+                # row keeps it, also when the client goes away during a send.
+                with without_tenant_role_source():
+                    try:
+                        event = await anext(stream)
+                    except StopAsyncIteration:
+                        break
+                    if event.kind is AgentRunEventKind.FINAL:
+                        terminal_output = _project_output(event.data.get("output"))
+                        usage = event.usage
+                        request_usages = event.request_usages
+                    elif event.kind is AgentRunEventKind.ERROR:
+                        terminal_error = str(event.data.get("error"))
+                    elif event.kind is AgentRunEventKind.TURN:
+                        turns += 1
+                    await events.save_event(event)
                 yield run_id, event
+        except Exception as exc:
+            # The runtime failed, also at its start: the run ends as failed.
+            terminal_error = str(exc)
+            raise
         finally:
             await heartbeat.close()
             agent_run_audit_meta_var.reset(meta_token)

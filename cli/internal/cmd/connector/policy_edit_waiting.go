@@ -14,7 +14,7 @@ import (
 )
 
 // decodePolicyEditWaiting reads the 202 body of a risk level / approval
-// edit or of an override removal. With CUSTOM_POLICY on, the backplane
+// edit or of an override removal. The backplane
 // answers 202 and the change waits until an admin approves it in the web
 // console. Returns nil when the body is not that answer.
 func decodePolicyEditWaiting(body []byte) *api.ClassificationRequestResponse {

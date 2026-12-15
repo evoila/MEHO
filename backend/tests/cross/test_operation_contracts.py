@@ -28,12 +28,13 @@ registers at start-up, of every connector, against fourteen rules:
 8. ``group`` -- the operation's group exists and has a text.
 9. ``preview_builder`` -- every ``destructive`` operation has a preview
    builder (``register_preview_builder``).
-10. ``write_name`` -- a ``safe`` operation has no write word in its id
+10. ``write_name`` -- a ``safe`` operation is no write. It passes only when
+    its row has the effect ``read`` and its id has no write word
     (``create``, ``delete``, ``set``, ``start``, ...; the list is
-    :data:`meho_backplane.delete_names.WRITE_WORDS`). The real reads whose
+    ``WRITE_WORDS`` in ``tests/_write_words.py``). The real reads whose
     id holds such a word are in :data:`READS_WITH_A_WRITE_WORD`, each with
-    a reason. The few writes that are ``safe`` on purpose are in
-    :data:`SAFE_WRITES_ON_PURPOSE`, each with its decision record.
+    a reason. The rule has no exception for a write: it reads the row and
+    nothing else, so a ``safe`` row with another effect always fails.
 11. ``example_placeholders`` -- no example value looks real: no IP address
     outside the documentation ranges, no host name with a real top-level
     domain, no vendor-shaped id such as ``vm-42``, and no UUID other than the
@@ -88,8 +89,6 @@ from sqlalchemy import select
 
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationGroup
-from meho_backplane.delete_names import write_word_in_op_id
-from meho_backplane.op_classes import is_safe_write
 from meho_backplane.operations._param_errors import describe_violation
 from meho_backplane.operations._preview import _PREVIEW_BUILDERS
 from meho_backplane.operations.op_policy import SAFETY_RANK
@@ -103,6 +102,7 @@ from tests._operation_contract_addresses import (
     unmarked_address_fields,
 )
 from tests._operation_contract_placeholders import PLACEHOLDER, example_value_problems
+from tests._write_words import write_word_in_op_id
 
 GAPS_FILE: Final[Path] = Path(__file__).parents[1] / "data" / "operation_contract_gaps.yaml"
 
@@ -152,22 +152,9 @@ NOT_OPERATION_IDS: Final[Mapping[str, str]] = {
     "token.redacted": "a field in the answer of the RKE2 posture read",
 }
 
-#: Writes that are ``safe`` on purpose: they need no approval. Each names the
-#: decision record that says why. Their connector marks them as safe writes
-#: (``meho_backplane.op_classes``), so no health check and no satellite runner
-#: takes them as reads. The live test fails when an entry is no longer a
-#: registered ``safe`` operation or is not marked as a safe write.
-_TICKET_WRITES_DECISION: Final[str] = (
-    "a GitHub ticket write inside the target's repository and board; "
-    "docs/decisions/2026-11-02-github-ticket-writes-are-safe.md"
+_SAFE_ROW_HINT: Final[str] = (
+    "a 'safe' operation passes only when its row has the effect 'read' and its id has no write word"
 )
-SAFE_WRITES_ON_PURPOSE: Final[Mapping[str, str]] = {
-    "gh.composite.issue_create": _TICKET_WRITES_DECISION,
-    "gh.composite.issue_comment": _TICKET_WRITES_DECISION,
-    "gh.composite.sub_issue_add": _TICKET_WRITES_DECISION,
-    "gh.composite.project_item_add": _TICKET_WRITES_DECISION,
-    "gh.composite.project_item_set_field": _TICKET_WRITES_DECISION,
-}
 
 SUMMARY_MAX: Final[int] = 120
 DESCRIPTION_MAX: Final[int] = 300
@@ -196,6 +183,7 @@ class OperationContract:
     requires_approval: bool = False
     group_text: str | None = None
     has_preview_builder: bool = False
+    effect: str | None = "read"
 
 
 # ---------------------------------------------------------------------------
@@ -367,17 +355,21 @@ def check_preview_builder(op: OperationContract) -> list[str]:
 
 
 def check_write_name(op: OperationContract) -> list[str]:
-    if op.safety_level != "safe" or op.op_id in READS_WITH_A_WRITE_WORD:
+    if op.safety_level != "safe":
         return []
-    if op.op_id in SAFE_WRITES_ON_PURPOSE:
-        return []
-    word = write_word_in_op_id(op.op_id)
-    if word is None:
-        return []
-    return [
-        f"the id says it writes ({word!r}) but the operation is 'safe'; make it a change, "
-        "or add a real read to READS_WITH_A_WRITE_WORD with a reason"
-    ]
+    problems: list[str] = []
+    word = None if op.op_id in READS_WITH_A_WRITE_WORD else write_word_in_op_id(op.op_id)
+    if word is not None:
+        problems.append(
+            f"the id says it writes ({word!r}) but the operation is 'safe'; make it a change, "
+            f"or add a real read to READS_WITH_A_WRITE_WORD with a reason; {_SAFE_ROW_HINT}"
+        )
+    if op.effect != "read":
+        problems.append(
+            f"the row has the effect {op.effect!r}, not 'read', but the operation is 'safe'; "
+            f"make it a change; {_SAFE_ROW_HINT}"
+        )
+    return problems
 
 
 def check_example_placeholders(op: OperationContract) -> list[str]:
@@ -571,6 +563,24 @@ def _stub_embedding_service() -> AsyncMock:
     return service
 
 
+def contract_of(row: EndpointDescriptor, group: OperationGroup | None) -> OperationContract:
+    """What the stored *row* tells the AI."""
+    return OperationContract(
+        connector=row.impl_id,
+        op_id=row.op_id,
+        summary=row.summary,
+        description=row.description,
+        parameter_schema=row.parameter_schema or {},
+        response_schema=row.response_schema,
+        llm_instructions=row.llm_instructions,
+        safety_level=row.safety_level,
+        requires_approval=row.requires_approval,
+        group_text=group.when_to_use if group is not None else None,
+        has_preview_builder=row.op_id in _PREVIEW_BUILDERS,
+        effect=row.effect,
+    )
+
+
 async def _registered_operations() -> list[OperationContract]:
     await run_typed_op_registrars(embedding_service=_stub_embedding_service())
     async with get_sessionmaker()() as session:
@@ -587,25 +597,7 @@ async def _registered_operations() -> list[OperationContract]:
             .all()
         )
         groups = {g.id: g for g in (await session.execute(select(OperationGroup))).scalars()}
-    ops: list[OperationContract] = []
-    for row in rows:
-        group = groups.get(row.group_id) if row.group_id else None
-        ops.append(
-            OperationContract(
-                connector=row.impl_id,
-                op_id=row.op_id,
-                summary=row.summary,
-                description=row.description,
-                parameter_schema=row.parameter_schema or {},
-                response_schema=row.response_schema,
-                llm_instructions=row.llm_instructions,
-                safety_level=row.safety_level,
-                requires_approval=row.requires_approval,
-                group_text=group.when_to_use if group is not None else None,
-                has_preview_builder=row.op_id in _PREVIEW_BUILDERS,
-            )
-        )
-    return ops
+    return [contract_of(row, groups.get(row.group_id) if row.group_id else None) for row in rows]
 
 
 @pytest.mark.asyncio
@@ -649,18 +641,6 @@ async def test_not_operation_ids_are_named_and_not_registered() -> None:
     named = set().union(*(named_operation_ids(op) for op in ops))
     unused = sorted(set(NOT_OPERATION_IDS) - named)
     assert not unused, f"no guidance names these any more; remove from NOT_OPERATION_IDS: {unused}"
-
-
-@pytest.mark.asyncio
-async def test_safe_writes_on_purpose_are_registered_safe_and_marked() -> None:
-    """Each safe write is a registered 'safe' operation that its connector marks as a safe write."""
-    safe_ops = {op.op_id for op in await _registered_operations() if op.safety_level == "safe"}
-    stale = sorted(set(SAFE_WRITES_ON_PURPOSE) - safe_ops)
-    assert not stale, f"not registered as a 'safe' operation; remove from the list: {stale}"
-    undeclared = sorted(op_id for op_id in SAFE_WRITES_ON_PURPOSE if not is_safe_write(op_id))
-    assert not undeclared, (
-        f"mark these with declare_safe_writes in the connector's op_classes: {undeclared}"
-    )
 
 
 @pytest.mark.asyncio

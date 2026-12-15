@@ -20,6 +20,7 @@ from typing import Any, cast
 import pytest
 
 from meho_backplane.operations.approved_reveal import (
+    SHOW_VALUE_STEP,
     _is_a_reveal_text,
     result_waiting_for_requester,
 )
@@ -41,14 +42,7 @@ def _reveal_request(op_id: str) -> Any:
 
 
 @pytest.mark.parametrize("op_id", ["vault.kv.read", "secret.handoff.export"])
-@pytest.mark.parametrize("mcp_fetch", [False, True])
-def test_texts_of_an_approved_reveal_name_only_the_value_page(
-    monkeypatch: pytest.MonkeyPatch,
-    op_id: str,
-    mcp_fetch: bool,
-) -> None:
-    monkeypatch.setenv("MCP_REVEAL_FETCH", "true" if mcp_fetch else "false")
-    get_settings.cache_clear()
+def test_texts_of_an_approved_reveal_name_only_the_value_page(op_id: str) -> None:
     request = _reveal_request(op_id)
 
     step = result_waiting_for_requester(request).extras["next_step"]
@@ -63,4 +57,5 @@ def test_texts_of_an_approved_reveal_name_only_the_value_page(
         assert "call_operation" not in text
         assert "button" not in text
     assert step.startswith("Approved. The operation did not run. It runs once, ")
+    assert SHOW_VALUE_STEP in step
     assert "`run_approved_request`. Nothing ran, and this call used up nothing." in refusal

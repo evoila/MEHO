@@ -41,7 +41,6 @@ from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
 
 import httpx
 import pytest
@@ -69,6 +68,7 @@ from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 from meho_backplane.operations._preview import (
     PreviewContext,
+    approved_preview_var,
     blast_radius_missing_reason,
     build_proposed_effect,
 )
@@ -81,6 +81,7 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 _OP = "keycloak.realm.delete"
@@ -169,23 +170,22 @@ async def kc() -> AsyncIterator[KeycloakConnector]:
 
 async def _target() -> Any:
     async with get_sessionmaker()() as session:
-        return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
 
 
 async def _run(params: dict[str, Any], *, shown_id: str | None = _REALM_ID) -> dict[str, Any]:
     """Run the op as an already-approved call (the handler path).
 
-    *shown_id* is the realm id on the preview bound to the call; ``None`` binds none.
+    *shown_id* is the realm id on the approval card bound to the call; ``None`` binds none.
     """
-    preview = (
+    card = (
         None
         if shown_id is None
-        else {"blast_radius": {"object": {"id": shown_id, "kind": "keycloak_realm"}}}
+        else (_OP, {"blast_radius": {"object": {"id": shown_id, "kind": "keycloak_realm"}}})
     )
-    with patch(
-        "meho_backplane.connectors.keycloak.ops_write_realm_delete.grant_preview",
-        return_value=preview,
-    ):
+    bound = approved_preview_var.set(card)
+    try:
         result = await dispatch(
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
@@ -194,6 +194,8 @@ async def _run(params: dict[str, Any], *, shown_id: str | None = _REALM_ID) -> d
             params=params,
             _approved=True,
         )
+    finally:
+        approved_preview_var.reset(bound)
     dumped: dict[str, Any] = result.model_dump(mode="json")
     return dumped
 
@@ -433,7 +435,8 @@ async def test_an_answer_that_is_not_the_managed_realm_gets_no_approval_request(
 async def test_realm_name_is_encoded_in_the_path(kc: KeycloakConnector) -> None:
     """A dot in a realm name stays inside its one path segment."""
     async with get_sessionmaker()() as session:
-        row = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            row = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
         row.extras = {"managed_realm": "a.b", "admin_realm": _ADMIN_REALM}
         await session.commit()
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:

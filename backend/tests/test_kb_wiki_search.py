@@ -116,6 +116,27 @@ def stub_embedding() -> Iterator[AsyncMock]:
         yield fake.encode_one
 
 
+@pytest.fixture(autouse=True)
+def _search_switches_off(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Every test of this file starts with the four knowledge search switches off.
+
+    They are on by default. A test turns on the switch it checks. The store
+    search is faked at the retriever, and the test database (SQLite) cannot
+    run the word search of ``KB_SEARCH_PLAIN_SENTENCES``, so that one stays
+    off in the whole file.
+    """
+    for name in (
+        "KB_WIKI_FILTERED_SEARCH",
+        "KB_WIKI_INTERLEAVE",
+        "KB_SEARCH_WORD_HINT",
+        "KB_SEARCH_PLAIN_SENTENCES",
+    ):
+        monkeypatch.setenv(name, "false")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 async def _seed_tenant(tenant_id: uuid.UUID, wiki: str | None) -> None:
     async with get_sessionmaker()() as session, session.begin():
         session.add(
@@ -685,8 +706,8 @@ async def _limit_for(interleave: bool, places: int) -> int:
     raise AssertionError("no limit found")
 
 
-def test_the_switch_is_off_by_default() -> None:
-    assert Settings.model_fields["kb_wiki_interleave"].default is False
+def test_the_switch_is_on_by_default() -> None:
+    assert Settings.model_fields["kb_wiki_interleave"].default is True
 
 
 @pytest.mark.asyncio
@@ -1110,14 +1131,14 @@ def _audit_fields() -> dict[str, Any]:
     }
 
 
-def test_the_filtered_search_switch_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("KB_WIKI_FILTERED_SEARCH", raising=False)
+def test_the_filtered_search_switch_is_on_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KB_WIKI_FILTERED_SEARCH")
     get_settings.cache_clear()
-    assert get_settings().kb_wiki_filtered_search is False
+    assert get_settings().kb_wiki_filtered_search is True
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("env", [None, "false"])
+@pytest.mark.parametrize("env", ["false", "0"])
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -1129,15 +1150,12 @@ def test_the_filtered_search_switch_is_off_by_default(monkeypatch: pytest.Monkey
     ],
 )
 async def test_switch_off_a_filter_skips_the_wiki_as_before_over_mcp(
-    monkeypatch: pytest.MonkeyPatch, env: str | None, arguments: dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch, env: str, arguments: dict[str, Any]
 ) -> None:
-    """Off (unset or false): the answer and the audit fields are the ones of the old code."""
+    """Off: the answer and the audit fields are the ones of the old code."""
     import structlog
 
-    if env is None:
-        monkeypatch.delenv("KB_WIKI_FILTERED_SEARCH", raising=False)
-    else:
-        monkeypatch.setenv("KB_WIKI_FILTERED_SEARCH", env)
+    monkeypatch.setenv("KB_WIKI_FILTERED_SEARCH", env)
     get_settings.cache_clear()
     await _seed_wiki_with(_EXACT_ON)
     structlog.contextvars.clear_contextvars()

@@ -54,6 +54,7 @@ from meho_backplane.policy.explain_checks import (
     refusal_after_gate,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 _TENANT = UUID("00000000-0000-0000-0000-000000006536")
 _WRITE_CONNECTOR = "vault-1.x"
@@ -278,6 +279,15 @@ async def _seed_ingested_delete(
                 },
                 safety_level=safety_level,
                 requires_approval=safety_level != "safe",
+                # A person confirmed its facts, so the gate does not refuse it on
+                # the high-risk Keycloak target before the connector's own check.
+                effect="read" if method == "GET" else "change",
+                deletes=method == "DELETE",
+                changes_rights=False,
+                cannot_be_undone=False,
+                runs_caller_code=False,
+                turns_off_safeguard=False,
+                interrupts_service=False,
                 is_enabled=True,
                 embedding=[0.1] * 384,
                 created_at=now,
@@ -290,15 +300,16 @@ async def _seed_ingested_delete(
 async def test_an_ingested_op_on_a_connector_that_refuses_them_is_denied() -> None:
     await _seed_ingested_delete()
     asker = _person(web=False, role=TenantRole.TENANT_ADMIN)
-    answer = await explain_call(
-        CallQuestion(
-            asker=asker,
-            me=True,
-            connector_id=_KC_CONNECTOR,
-            op_id=_INGESTED_OP,
-            target=_TARGET_NAME,
+    with bound_target_view(WHOLE_TENANT):
+        answer = await explain_call(
+            CallQuestion(
+                asker=asker,
+                me=True,
+                connector_id=_KC_CONNECTOR,
+                op_id=_INGESTED_OP,
+                target=_TARGET_NAME,
+            )
         )
-    )
     call = await call_operation(
         asker,
         {
@@ -329,15 +340,16 @@ async def test_an_ingested_op_on_a_connector_that_refuses_them_is_denied() -> No
 async def test_an_ingested_op_that_runs_at_once_is_asked_too() -> None:
     await _seed_ingested_delete(op_id=_INGESTED_READ, method="GET", safety_level="safe")
     asker = _person(web=False)
-    answer = await explain_call(
-        CallQuestion(
-            asker=asker,
-            me=True,
-            connector_id=_KC_CONNECTOR,
-            op_id=_INGESTED_READ,
-            target=_TARGET_NAME,
+    with bound_target_view(WHOLE_TENANT):
+        answer = await explain_call(
+            CallQuestion(
+                asker=asker,
+                me=True,
+                connector_id=_KC_CONNECTOR,
+                op_id=_INGESTED_READ,
+                target=_TARGET_NAME,
+            )
         )
-    )
     call = await call_operation(
         asker,
         {

@@ -62,6 +62,7 @@ from meho_backplane.targets.ssrf_guard import (
     assert_public_destination,
 )
 from meho_backplane.ui.error_pages import web_http_exception_handler, web_server_error_handler
+from tests._confirmed_facts import confirmed_facts
 from tests._log_marker import SYSTEM_TEXT, as_uvicorn_serves, marker_check, system_text_error
 from tests.test_ui_operations import (  # noqa: F401  (_bff_env is an autouse fixture)
     _OP_ADMIN,
@@ -163,6 +164,8 @@ def _op_row(
         safety_level=safety_level,
         requires_approval=requires_approval,
         is_enabled=is_enabled,
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("GET"),
     )
 
 
@@ -953,6 +956,31 @@ def test_a_host_name_that_does_not_resolve_says_so(
     assert _PING not in _audit_op_ids()
 
 
+class _MovesHost(_WithTestRead):
+    """A probe during which another login changes the target's host."""
+
+    async def fingerprint(self, target: Any, operator: Any = None) -> FingerprintResult:
+        async with get_sessionmaker()() as session, session.begin():
+            stored = await session.get(TargetORM, target.id)
+            assert stored is not None
+            stored.host = "other-host.example.test"
+        return _fingerprint()
+
+
+def test_a_host_change_during_the_probe_asks_to_probe_again() -> None:
+    """The probe's answer is for the old host: nothing is stored, and the card says why."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _register(_MovesHost)
+    _seed_target()
+    response = _post()
+    assert _states(response.text) == ["ok", "failed", "not_run"]
+    assert "The target changed while MEHO probed it. Nothing was stored. Probe it again." in (
+        response.text
+    )
+    assert "More than one connector" not in response.text
+    assert _load_target().fingerprint is None
+
+
 def test_no_connector_for_the_product_stops_at_step_two(monkeypatch: pytest.MonkeyPatch) -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_target(product="noprod", secret_ref=f"tenants/{_TENANT_A}/tc-1")
@@ -968,7 +996,7 @@ def test_no_connector_for_the_product_stops_at_step_two(monkeypatch: pytest.Monk
     [
         ("connector_auth_failed", "refused the login"),
         ("connector_timeout", "did not answer in time"),
-        ("awaiting_approval", "waits for a second person"),
+        ("awaiting_approval", "This read waits for approval, so it did not run."),
         ("something_new", "error code something_new"),
     ],
 )
@@ -1310,6 +1338,26 @@ def test_a_declared_test_read_that_is_a_write_does_not_run(
     assert f'value="{_LIST}"' in offered.text
     assert f'value="{_ROTATE}"' not in offered.text
     assert _ROTATE not in _audit_op_ids()
+
+
+#: A made-up ``GET`` at ``safe`` whose stored row declares a change.
+_DECLARED_CHANGE = "GET:/declared-change"
+
+
+def test_the_picker_never_lists_or_runs_a_read_that_declares_a_change() -> None:
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _register(_WithoutTestRead)
+    _seed_op(_LIST)
+    declared_change = _op_row(_DECLARED_CHANGE)
+    declared_change.effect = "change"
+    _add(declared_change)
+    _seed_target()
+    listed = _post()
+    assert f'value="{_LIST}"' in listed.text
+    assert f'value="{_DECLARED_CHANGE}"' not in listed.text
+    refused = _post(data={"op_id": _DECLARED_CHANGE})
+    assert _states(refused.text) == ["ok", "ok", "not_run"]
+    assert _DECLARED_CHANGE not in _audit_op_ids()
 
 
 def _approval_off(*op_ids: str) -> None:

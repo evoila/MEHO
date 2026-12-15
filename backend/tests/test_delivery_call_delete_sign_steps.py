@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""A step that deletes keeps its own approval in an approved run, with the switch on.
+"""A sync step keeps its own approval in an approved run.
 
 The whole path: a service login starts the multi-step operation
 ``probe.composite.remote_steps`` (connector ``probehub-1.x``). Its first
@@ -10,10 +10,10 @@ The step under test is ``argocd.app.sync`` (level ``dangerous``, approval
 flag on), checked under connector ``probe-1.x``: through the step gate, and
 as a child call (``probe.composite.remote_child``).
 
-With ``CUSTOM_POLICY`` on, a sync with ``prune`` ``true`` has a delete sign
-of its own, so it waits for its own approval, and its approval card has the
-delete line. A sync without ``prune`` goes ahead under the run's approval.
-With the switch off, both forms wait for their own approval, as on main,
+A sync has no delete sign, with ``prune`` ``true`` or without it. The
+person approved the first step's own request, and the sync is not on that
+card, so it waits for its own approval at its own level (``dangerous``),
+with no delete line. Both forms wait for their own approval, as on main,
 because the step's approval flag is on.
 
 All names and values are made up.
@@ -29,8 +29,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.operator import TenantRole
-from meho_backplane.connectors.argocd.op_classes import SYNC_PRUNE_LINE
 from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.policy.fixed_rules import DELETE_WAITS
 from tests import _composite_wait_audit_helpers as h
 from tests import _custom_policy_remote_steps_helpers as r
 from tests import _custom_policy_run_steps_helpers as c
@@ -42,7 +42,7 @@ _SYNC = Step("argocd.app.sync", "dangerous", True)
 _PRUNE: dict[str, Any] = {"name": "web", "prune": True}
 _PLAIN: dict[str, Any] = {"name": "web"}
 _TYPED = {"typed": True}
-#: A tenant Admin may approve a dangerous run, so only the delete sign can make the step wait.
+#: A tenant Admin may approve a dangerous run, so the approver's role never makes the step wait.
 _ADMIN = TenantRole.TENANT_ADMIN
 _CHILD = pytest.mark.parametrize("child", [False, True], ids=["step-gate", "child-call"])
 
@@ -72,36 +72,12 @@ def _run_op(child: bool) -> str:
 
 
 @_CHILD
-async def test_on_a_step_that_prunes_waits_with_the_delete_line(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_step_without_prune_waits_at_its_own_level_not_as_a_delete(
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     child: bool,
 ) -> None:
-    c.switch(monkeypatch, on=True)
-    result = await r.run_remote(
-        session,
-        stub_embedding_service,
-        _SYNC,
-        _TYPED,
-        None,
-        child=child,
-        params=_PRUNE,
-        approver_role=_ADMIN,
-    )
-    assert result.status == "awaiting_approval", result.error
-    own = await c.assert_waits(_SYNC, child=child, run_op_id=_run_op(child))
-    assert (own.proposed_effect or {}).get("delete_wait") == SYNC_PRUNE_LINE
-
-
-@_CHILD
-async def test_on_a_step_without_prune_goes_ahead(
-    monkeypatch: pytest.MonkeyPatch,
-    stub_embedding_service: AsyncMock,
-    session: AsyncSession,
-    child: bool,
-) -> None:
-    c.switch(monkeypatch, on=True)
+    """The person approved the first step's own request; the sync is not on that card."""
     result = await r.run_remote(
         session,
         stub_embedding_service,
@@ -112,21 +88,28 @@ async def test_on_a_step_without_prune_goes_ahead(
         params=_PLAIN,
         approver_role=_ADMIN,
     )
-    assert result.status == "ok", result.error
-    await c.assert_went_ahead(_SYNC, child=child, run_op_id=_run_op(child))
+    assert result.status == "awaiting_approval", result.error
+    own = await c.assert_waits(
+        _SYNC,
+        child=child,
+        run_op_id=_run_op(child),
+    )
+    card = own.proposed_effect or {}
+    assert card["safety_level"] == "dangerous"
+    assert card["safety_level"] != "destructive"
+    assert "delete_wait" not in card
+    assert DELETE_WAITS not in (await c.own_request_row(own)).payload["wait_reason"]
 
 
 @_CHILD
 @pytest.mark.parametrize("params", [_PRUNE, _PLAIN], ids=["prune", "no-prune"])
-async def test_off_both_forms_wait_as_on_main(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_both_forms_wait_as_on_main(
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     child: bool,
     params: dict[str, Any],
 ) -> None:
     """As on main: the step's approval flag makes it wait, and no card has a delete line."""
-    c.switch(monkeypatch, on=False)
     result = await r.run_remote(
         session,
         stub_embedding_service,

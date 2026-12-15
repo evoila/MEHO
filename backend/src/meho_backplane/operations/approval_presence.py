@@ -28,7 +28,11 @@ differs and the touch is refused.
 
 Nothing calls these functions while the ``APPROVAL_PRESENCE_TOUCH`` switch
 is off. A daily clean-up (:func:`start_presence_challenge_cleanup`) deletes
-rows that were never used and are older than 14 days.
+rows that were never used and are older than 14 days. While the switch is
+not ``off``, the same clean-up deletes the kept failed starts
+(:class:`~meho_backplane.db.models.ApprovalPresenceFailedStart`) of every
+request that no longer waits. With the switch off it does not touch that
+table.
 """
 
 from __future__ import annotations
@@ -45,7 +49,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, NoReturn
 
 import structlog
-from sqlalchemy import CursorResult, delete, select, update
+from sqlalchemy import CursorResult, delete, not_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.approval_sign_in import TouchBinding
@@ -54,6 +58,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     APPROVAL_PRESENCE_CHANNELS,
     ApprovalPresenceChallenge,
+    ApprovalPresenceFailedStart,
     ApprovalRequest,
     ApprovalRequestStatus,
 )
@@ -62,6 +67,8 @@ from meho_backplane.metrics import note_loop_tick
 from meho_backplane.operations.approval_queue import (
     ApprovalNotFoundError,
     ApprovalRequestAlreadyDecidedError,
+    _deadline_passed_clause,
+    _resolve_default_ttl,
     approval_risk_level,
     take_approval_lock,
 )
@@ -461,8 +468,16 @@ async def use_touch(
 
 
 async def delete_unused_challenges(*, now: datetime | None = None) -> int:
-    """Delete rows never used and older than 14 days; return how many went."""
-    cutoff = (now or datetime.now(UTC)) - timedelta(days=UNUSED_CHALLENGE_RETENTION_DAYS)
+    """Delete rows never used and older than 14 days; return how many went.
+
+    While the ``APPROVAL_PRESENCE_TOUCH`` switch is not ``off``, the same
+    run deletes the kept failed starts of every request that no longer
+    waits (:func:`_delete_failed_starts_of_ended_requests`). With the
+    switch off, the run does not touch the table of the failed starts.
+    """
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(days=UNUSED_CHALLENGE_RETENTION_DAYS)
+    dropped_failed_starts = 0
     async with get_sessionmaker()() as session:
         result = await session.execute(
             delete(ApprovalPresenceChallenge).where(
@@ -470,10 +485,38 @@ async def delete_unused_challenges(*, now: datetime | None = None) -> int:
                 ApprovalPresenceChallenge.created_at < cutoff,
             )
         )
+        if get_settings().approval_presence_touch != "off":
+            dropped_failed_starts = await _delete_failed_starts_of_ended_requests(session, now)
         await session.commit()
     dropped = result.rowcount if isinstance(result, CursorResult) else 0
-    _log().info("approval_touch_cleanup_done", dropped_rows=dropped)
+    _log().info(
+        "approval_touch_cleanup_done",
+        dropped_rows=dropped,
+        dropped_failed_starts=dropped_failed_starts,
+    )
     return dropped
+
+
+async def _delete_failed_starts_of_ended_requests(session: AsyncSession, now: datetime) -> int:
+    """Delete the kept failed starts of every request that no longer waits.
+
+    A request waits while its status is ``pending`` and its deadline has
+    not passed. This is the rule of the approve path: it refuses a request
+    past its deadline also while the status still says ``pending`` (the
+    expiry run is late, or ``APPROVAL_EXPIRY_ENABLED`` is off). Every
+    other request was approved, rejected or withdrawn, it ended, or it is
+    gone. Returns how many rows went.
+    """
+    still_waits = select(ApprovalRequest.id).where(
+        ApprovalRequest.status == ApprovalRequestStatus.PENDING.value,
+        not_(_deadline_passed_clause(now, _resolve_default_ttl())),
+    )
+    result = await session.execute(
+        delete(ApprovalPresenceFailedStart).where(
+            ApprovalPresenceFailedStart.request_id.not_in(still_waits)
+        )
+    )
+    return result.rowcount if isinstance(result, CursorResult) else 0
 
 
 async def _cleanup_loop() -> None:

@@ -117,6 +117,8 @@ async def stand_ins(stub_embedding_service: AsyncMock) -> AsyncIterator[Any]:
             requires_approval=False,
             when_to_use=None,
             embedding_service=stub_embedding_service,
+            # A high-risk target: the made-up operation declares no change of rights.
+            changes_rights=False,
         )
     yield await _seed_vault_target()
     op_classes._CREDENTIAL_CHECKS.pop(PARAMS_READ, None)

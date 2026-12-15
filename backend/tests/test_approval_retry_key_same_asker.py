@@ -33,6 +33,7 @@ from meho_backplane.operations import dispatch, register_typed_operation, reset_
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests.test_destructive_preview_binding import _operator
 
 from . import _reveal_fetch_helpers as reveal_helpers
@@ -48,7 +49,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", _ISSUER)
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", _AUDIENCE)
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("APPROVAL_ALLOW_SELF_APPROVAL", raising=False)
     get_settings.cache_clear()
     reset_dispatcher_caches()
     clear_registry()
@@ -115,6 +115,8 @@ def _in_console(operator: Operator) -> Operator:
 
 async def _call(operator: Operator, *, key: str | None = _KEY, **params: Any) -> uuid.UUID:
     """Call the dangerous operation; the call waits for approval."""
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(operator.tenant_id, operator.sub)
     parked = await dispatch(
         operator=operator,
         connector_id=reveal_helpers.CONNECTOR_ID,
@@ -160,9 +162,8 @@ async def test_a_retry_after_the_people_behind_changed_gets_its_own_request(
     assert rows[0].idempotency_key == _KEY
     assert rows[1].people_behind == _people("person-b")
 
-    with pytest.raises(approval_queue_module.SelfApprovalForbiddenError):
-        await _approve(retry, _person("person-b"))
-    await _approve(retry, _person("person-c", TenantRole.TENANT_ADMIN))
+    # The person behind the agent approves its dangerous request (Operator / own_agent = yes).
+    await _approve(retry, _person("person-b"))
     assert [row.status for row in await _rows()] == ["pending", "approved"]
 
 
@@ -222,8 +223,8 @@ async def test_two_logins_with_one_login_name_get_two_requests(
     rows = await _rows()
     assert [row.people_behind for row in rows] == [_people("person-a"), _people("person-b")]
     assert {row.principal_sub for row in rows} == {_LOGIN}
-    with pytest.raises(approval_queue_module.SelfApprovalForbiddenError):
-        await _approve(two, _person("person-b"))
+    await _approve(two, _person("person-b"))
+    assert [row.status for row in await _rows()] == ["pending", "approved"]
 
 
 @pytest.mark.asyncio
@@ -286,7 +287,7 @@ async def test_an_empty_short_or_long_key_follows_the_same_rule(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("vault_ops")
-async def test_a_persons_own_retry_gets_one_request_they_cannot_approve() -> None:
+async def test_a_persons_own_retry_gets_one_request_they_may_approve() -> None:
     requester = _person("requester")
     first = await _call(requester)
     assert await _call(requester) == first
@@ -294,8 +295,9 @@ async def test_a_persons_own_retry_gets_one_request_they_cannot_approve() -> Non
     rows = await _rows()
     assert len(rows) == 1
     assert rows[0].people_behind is None
-    with pytest.raises(approval_queue_module.SelfApprovalForbiddenError):
-        await _approve(first, requester)
+    # An Operator approves their own dangerous request (Operator / own = yes).
+    await _approve(first, requester)
+    assert [row.status for row in await _rows()] == ["approved"]
 
 
 @pytest.mark.asyncio
@@ -385,7 +387,9 @@ async def test_a_request_with_a_linked_key_refuses_another_call(
     second = await _park(_agent())
     assert second.id != first.id
     async with get_sessionmaker()() as session:
-        await approval_queue_module.reject_request(session, first.id, operator=_person("reviewer"))
+        # The stored test request has no level on its card, so only an Admin may reject it.
+        admin = _person("reviewer", TenantRole.TENANT_ADMIN)
+        await approval_queue_module.reject_request(session, first.id, operator=admin)
         await session.commit()
 
     _behind(monkeypatch, {"agent:nightly": ["person-c"]})

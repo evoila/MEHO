@@ -803,6 +803,8 @@ async def _register_op(
         when_to_use=None,
         embedding_service=stub_embedding_service,
         safety_level=safety_level,  # type: ignore[arg-type]
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 

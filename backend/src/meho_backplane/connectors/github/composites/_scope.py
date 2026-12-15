@@ -4,9 +4,8 @@
 """Keep the five GitHub ticket writes inside the target's repository and board.
 
 The ticket writes (file an issue, comment on an issue, link a sub-issue, add
-an item to a board, set a board field) are ``safe``: they run at once, with
-no approval. That is true only while each write stays inside the one
-repository and the one board its target names
+an item to a board, set a board field) are ``caution``. Each write stays
+inside the one repository and the one board its target names
 (``docs/decisions/2026-11-02-github-ticket-writes-are-safe.md``).
 
 * The **repository** comes from the target's ``host``:

@@ -9,10 +9,15 @@
   declares. A missing fact, or a level below the table with all nine facts
   declared, gives one warning that names it. A level above the table stays,
   with a warning.
+* A built-in operation above the table is left out when it gives no
+  ``level_reason``. A package operation above the table needs none.
 * ``level_reason`` is one line of text.
 
-The fake handler lives in this test module, so it counts as a package
-operation; a test that needs a built-in one patches ``is_built_in``.
+No test changes ``is_built_in``. A plain test registers made-up handlers of
+the test code, which MEHO counts as code outside it. A test of a built-in
+operation (the fixture ``built_in``) registers two real handlers of the core.
+A test of a connector package (the fixture ``package_owned``) registers the
+same two, with their connector folder recorded as installed by a package.
 """
 
 from __future__ import annotations
@@ -26,10 +31,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
+from meho_backplane import connector_packages
+from meho_backplane.connector_packages import record_installed_connector_packages
+from meho_backplane.connectors.inventory.ops import inventory_export
+from meho_backplane.connectors.inventory.source_hosts import linux_migration_inventory
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations import _left_out, level_exceptions, level_fit
 from meho_backplane.operations.typed_register import (
+    derive_handler_ref,
     register_composite_operation,
     register_typed_operation,
 )
@@ -72,13 +82,39 @@ async def session() -> AsyncIterator[AsyncSession]:
         yield s
 
 
-@pytest.fixture
-def built_in(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(level_fit, "is_built_in", lambda handler_ref: True)
-
-
 async def widget_handler(target: Any, params: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True}
+
+
+#: The handlers ``_register`` uses. These two are made up and live in test
+#: code, so MEHO counts them as code outside it.
+_HANDLERS: dict[str, Any] = {
+    "typed": widget_handler,
+    "multi-step": composite_dispatch_child_handler,
+}
+#: Two real handlers of the core. Both are in the connector folder ``inventory``.
+_CORE_HANDLERS: dict[str, Any] = {
+    "typed": inventory_export,
+    "multi-step": linux_migration_inventory,
+}
+_CORE_FOLDER = "inventory"
+_PACKAGE = "example-connectors"
+
+
+@pytest.fixture
+def built_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``_register`` uses the real handlers of the core, so MEHO sees a built-in operation."""
+    for kind, handler in _CORE_HANDLERS.items():
+        monkeypatch.setitem(_HANDLERS, kind, handler)
+
+
+@pytest.fixture
+def package_owned(built_in: None) -> Iterator[None]:
+    """The same handlers, with their folder recorded as installed by a connector package."""
+    before = dict(connector_packages._installed_folders)
+    record_installed_connector_packages({**before, _CORE_FOLDER: _PACKAGE})
+    yield
+    record_installed_connector_packages(before)
 
 
 async def _register(
@@ -100,9 +136,9 @@ async def _register(
         **fields,
     }
     if kind == "typed":
-        await register_typed_operation(handler=widget_handler, **common)
+        await register_typed_operation(handler=_HANDLERS[kind], **common)
     else:
-        await register_composite_operation(handler=composite_dispatch_child_handler, **common)
+        await register_composite_operation(handler=_HANDLERS[kind], **common)
     await session.commit()
     session.expire_all()
     return (
@@ -133,7 +169,7 @@ _CHECKS = [
     (
         "read says yes",
         {**_CAUTION, **_READ, "interrupts_service": True},
-        {**_CAUTION, **_READ},
+        {"safety_level": "safe", "requires_approval": False, **_READ},
         "says yes to interrupts_service",
     ),
     (
@@ -473,6 +509,110 @@ async def test_a_level_above_the_table_stays_with_a_warning_that_carries_the_rea
     assert above[0]["table_level"] == "caution"
     assert above[0]["level_reason"] == "The vendor sends no undo for this call."
     assert not _events(logs, "operation_facts_warning")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("built_in")
+@pytest.mark.parametrize("kind", ["typed", "multi-step"])
+async def test_a_built_in_operation_above_the_table_needs_a_level_reason(
+    session: AsyncSession, kind: str
+) -> None:
+    above = {"safety_level": "dangerous", "requires_approval": True, **_CHANGE}
+    with capture_logs() as logs:
+        assert await _register(session, kind, **above) is None
+    left_out = _events(logs, "operation_left_out")
+    assert [line["op_id"] for line in left_out] == [_OP]
+    assert "is above the level of the rule table: 'caution' (rule change)" in left_out[0]["reason"]
+    assert "level_reason" in left_out[0]["reason"]
+
+    with capture_logs() as logs:
+        row = await _register(session, kind, level_reason="A made-up reason.", **above)
+    assert not _events(logs, "operation_left_out")
+    assert row is not None
+    assert (row.safety_level, row.requires_approval) == ("dangerous", True)
+    assert (row.handler_ref, row.owner_package) == (
+        derive_handler_ref(_CORE_HANDLERS[kind]),
+        None,
+    )
+    assert [w["level_reason"] for w in _events(logs, "operation_level_above_table")] == [
+        "A made-up reason."
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("built_in")
+async def test_a_built_in_operation_at_the_table_needs_no_level_reason(
+    session: AsyncSession,
+) -> None:
+    with capture_logs() as logs:
+        row = await _register(session, safety_level="caution", requires_approval=True, **_CHANGE)
+    assert not _events(logs, "operation_left_out")
+    assert row is not None
+    assert row.safety_level == "caution"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("built_in")
+async def test_a_pin_above_the_table_does_not_stand_in_for_the_level_reason(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(level_fit, "AS_ON_MAIN", {_KEY: ("dangerous", True)})
+    above = {"safety_level": "dangerous", "requires_approval": True, **_CHANGE}
+    with capture_logs() as logs:
+        assert await _register(session, **above) is None
+    assert "above the level of the rule table" in _events(logs, "operation_left_out")[0]["reason"]
+    row = await _register(session, level_reason="A made-up reason.", **above)
+    assert row is not None
+    assert (row.safety_level, row.requires_approval) == ("dangerous", True)
+
+
+def test_built_in_means_a_core_handler_in_no_package_folder(
+    request: pytest.FixtureRequest,
+) -> None:
+    core = [derive_handler_ref(handler) for handler in _CORE_HANDLERS.values()]
+    outside = [derive_handler_ref(handler) for handler in _HANDLERS.values()]
+    assert [level_fit.is_built_in(ref) for ref in core] == [True, True]
+    assert [level_fit.is_built_in(ref) for ref in outside] == [False, False]
+    request.getfixturevalue("package_owned")
+    assert [level_fit.is_built_in(ref) for ref in core] == [False, False]
+
+
+async def _registers_above_the_table_without_a_reason(
+    session: AsyncSession, kind: str
+) -> EndpointDescriptor:
+    with capture_logs() as logs:
+        row = await _register(
+            session, kind, safety_level="dangerous", requires_approval=True, **_CHANGE
+        )
+    assert not _events(logs, "operation_left_out")
+    assert row is not None
+    assert (row.safety_level, row.requires_approval) == ("dangerous", True)
+    above = _events(logs, "operation_level_above_table")
+    assert [(w["op_id"], w["table_level"], w["level_reason"]) for w in above] == [
+        (_OP, "caution", None)
+    ]
+    return row
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("package_owned")
+@pytest.mark.parametrize("kind", ["typed", "multi-step"])
+async def test_a_package_operation_above_the_table_registers_without_a_level_reason(
+    session: AsyncSession, kind: str
+) -> None:
+    """The handler is in the core's connector folders, and a package owns its folder."""
+    row = await _registers_above_the_table_without_a_reason(session, kind)
+    assert row.owner_package == _PACKAGE
+    assert row.handler_ref == derive_handler_ref(_CORE_HANDLERS[kind])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["typed", "multi-step"])
+async def test_an_operation_outside_the_core_above_the_table_registers_without_a_level_reason(
+    session: AsyncSession, kind: str
+) -> None:
+    row = await _registers_above_the_table_without_a_reason(session, kind)
+    assert row.owner_package is None
 
 
 @pytest.mark.asyncio

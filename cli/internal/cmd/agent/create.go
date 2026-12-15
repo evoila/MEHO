@@ -53,8 +53,14 @@ func newCreateCmd() *cobra.Command {
 			"agent_already_exists.\n\n" +
 			"--grants picks the first grants of the agent that --identity-ref " +
 			"names: none, read-everything, or read-targets with one --target " +
-			"<name> per target. Only safe operations run at once; everything " +
-			"else waits for a person's approval. MEHO needs the pick when that " +
+			"<name> per target. read-everything writes one grant for every " +
+			"operation on every target; read-targets writes one such grant for " +
+			"each target you name. Safe calls run at once by default. The policy " +
+			"decides if caution and dangerous calls wait; with the default policy " +
+			"they wait for a person. Destructive calls always wait. A pick adds " +
+			"grants and never takes one away: to narrow an agent that already " +
+			"has a wider grant, revoke that grant (meho agent grant revoke). " +
+			"MEHO needs the pick when that " +
 			"agent has no grant yet. The CLI never picks for you: when MEHO " +
 			"needs a pick and --grants is missing, it prints the three choices " +
 			"and creates nothing. With --grants, the CLI shows the agent's " +

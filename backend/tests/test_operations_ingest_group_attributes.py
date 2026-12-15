@@ -66,7 +66,7 @@ from meho_backplane.operations.ingest.register_ingested import register_ingested
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 from meho_backplane.operations.ingest.service import ReviewService
 from meho_backplane.operations.op_policy import OpKey, effective_policy_map
-from meho_backplane.policy.fixed_rules import fixed_rule_of_operation
+from meho_backplane.policy.fixed_rules import fixed_rule_for
 from meho_backplane.policy.level import level_in_force
 from meho_backplane.settings import get_settings
 
@@ -634,8 +634,6 @@ async def test_confirm_does_not_change_the_level_or_approval_in_force(
 async def test_confirmed_rights_change_does_not_change_the_approval_decision(
     monkeypatch: pytest.MonkeyPatch, embedding: AsyncMock
 ) -> None:
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
-    get_settings.cache_clear()
     _serve_catalog(monkeypatch, _CATALOG_HEAD)
     await _import(embedding, _spec())
 
@@ -652,7 +650,7 @@ async def test_confirmed_rights_change_does_not_change_the_approval_decision(
             policy = (await effective_policy_map(session, tenant_id=_TENANT, rows=[row]))[
                 OpKey.of(row)
             ]
-            return policy.safety_level, policy.requires_approval, fixed_rule_of_operation(row)
+            return policy.safety_level, policy.requires_approval, fixed_rule_for(row, _operator())
 
     before = await decision()
     answers = {

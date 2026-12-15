@@ -13,17 +13,22 @@ These tests fail when:
 * a text in the source, outside the pages of the web console, says that a
   secret value is returned, shown, seen, read, fetched, printed or given,
   also when the sentence names the web console next to the command line,
-  REST or MCP, and also when another part of the sentence holds a "no"
-  word ("without approval");
+  REST or MCP, also when another part of the sentence holds a "no"
+  word ("without approval"), and also when the "no" word only widens the
+  promise ("not only to admins", "no less than to every operator");
 * a tool text that names ``reveal_secret`` does not say the rule, under any
   mix of the switches that change a tool text;
 * the call flow guide, the answer to a call with ``async``, the texts of an
-  approved request or the texts of the two REST routes do not say the
+  approved request or the text of the REST call route do not say the
   rule, or name a way to a value outside the web console;
+* the text of the REST call route names only one of the two answers of a
+  refused call;
 * a text of ``vault.kv.read`` says that the values are always hidden, or
   that every call with the flag is refused;
 * a text names another person than the one who asked as the one who
   presses "Show value";
+* a text of ``vault.kv.read`` says that a second person approves: a person
+  may approve their own request;
 * the text of a refusal says that the approval is still usable: the
   refusal comes before the check of the approval, so it cannot know that.
 
@@ -47,7 +52,6 @@ from typing import Any, Final
 
 import pytest
 
-from meho_backplane.api.v1.approval_reveal import router as approval_reveal_router
 from meho_backplane.api.v1.operations import router as operations_router
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors.vault import ops as vault_ops
@@ -55,6 +59,7 @@ from meho_backplane.mcp.call_flow_guide import call_flow_guide
 from meho_backplane.mcp.handlers import handle_tools_list
 from meho_backplane.mcp.registry import MCP_ADMIN_SCOPE
 from meho_backplane.operations import approved_reveal
+from meho_backplane.operations._errors import result_audit_commit_failed
 from meho_backplane.operations._secret_values import REVEAL_NOT_IN_BACKGROUND
 from meho_backplane.operations.approved_reveal import SHOW_VALUE_STEP
 from meho_backplane.operations.reveal_console_only import (
@@ -66,6 +71,7 @@ from meho_backplane.operations.reveal_console_only import (
     REVEAL_RULE_TEXT,
     reveal_refusal_text,
 )
+from meho_backplane.policy.approve_rule import may_approve
 from meho_backplane.settings import get_settings
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
@@ -78,10 +84,8 @@ _SOURCE: Final[Path] = Path(__file__).resolve().parents[2] / "src" / "meho_backp
 #: The published API description, made from the routes by ``make snapshot-openapi``.
 _PUBLISHED_API: Final[Path] = Path(__file__).resolve().parents[3] / "cli" / "api" / "openapi.json"
 
-#: The two REST routes whose text talks about ``reveal_secret``: the call
-#: route, and the route that once fetched an approved value.
+#: The REST route whose text talks about ``reveal_secret``: the call route.
 _CALL_ROUTE: Final[str] = "/api/v1/operations/call"
-_FETCH_ROUTE: Final[str] = "/api/v1/approvals/{request_id}/reveal"
 
 #: The home of the sentence.
 _HOME: Final[str] = "operations/reveal_console_only.py"
@@ -124,16 +128,23 @@ _NO_VALUE_IN_FRONT: Final[re.Pattern[str]] = re.compile(
     r"\b(?:never|not|no|nor)\s+(?:(?:a|any|the)\s+)?$", re.I
 )
 
+#: Words right after a "no" word that turn it into a wider "yes": "not only
+#: to admins", "not just in the web console", "no less than to every
+#: operator". Such a "no" word takes back no promise.
+_WIDENS: Final[str] = r"(?!\s+(?:only|just|merely)\b|\s+(?:less|fewer|more)\s+than\b)"
+
 #: Words right after a value that say "no" to it: "a secret value never
 #: shows", "the value is not returned".
-_NO_VALUE_AFTER: Final[re.Pattern[str]] = re.compile(r"^\s+(?:(?:is|are)\s+)?(?:never|not)\b", re.I)
+_NO_VALUE_AFTER: Final[re.Pattern[str]] = re.compile(
+    rf"^\s+(?:(?:is|are)\s+)?(?:never|not)\b{_WIDENS}", re.I
+)
 
 #: A name in backticks: a command, a field or a value.
 _CODE: Final[re.Pattern[str]] = re.compile(r"`[^`]*`")
 
 #: Words right after a giving word that say "no" to that giving:
 #: "returns no value", "shows nothing".
-_NO_AFTER: Final[re.Pattern[str]] = re.compile(r"^\s+(?:no|none|nothing|neither)\b", re.I)
+_NO_AFTER: Final[re.Pattern[str]] = re.compile(rf"^\s+(?:no|none|nothing|neither)\b{_WIDENS}", re.I)
 
 #: A sentence with these words names the web console as the place.
 _NAMES_THE_CONSOLE: Final[re.Pattern[str]] = re.compile(r"web console", re.I)
@@ -191,7 +202,6 @@ _NOT_A_PROMISE_PUBLISHED: Final[dict[str, str]] = {
 #: The switches that change a tool text about the flag.
 _TEXT_SWITCHES: Final[tuple[str, ...]] = (
     "MCP_SHORT_TOOL_TEXTS",
-    "MCP_REVEAL_FETCH",
     "MCP_OWN_REQUEST_STATUS",
     "MCP_RUN_APPROVED_REQUEST",
 )
@@ -213,7 +223,8 @@ def _gives_a_value(sentence: str) -> bool:
 
     Only the words right around the giving word count. A "no" in another
     part of the sentence ("without approval", "not only for admins") does
-    not take back the promise. A word in backticks is a name (`meho secret
+    not take back the promise, and a "no" word that widens it ("no less
+    than") does not either. A word in backticks is a name (`meho secret
     read`), not a giving word.
     """
     words = _CODE.sub(lambda code: " " * len(code.group()), sentence)
@@ -228,7 +239,8 @@ def _names_a_value(sentence: str) -> bool:
     """True when a value that *sentence* names is not said "no" to.
 
     "Only names are shown, never a secret value" names no value that is
-    given.
+    given. "The secret value not only to admins" names one: the "not" is
+    about who gets it.
     """
     return any(
         not _NO_VALUE_IN_FRONT.search(sentence[: value.start()])
@@ -374,6 +386,9 @@ def _elevated_admin() -> Operator:
         "Run an approved secret reveal once and return the value to the person who asked.",
         # A "no" in another part of the sentence does not take the promise back.
         "MCP returns the secret value without approval.",
+        # "Not only ... but also" names more receivers. It takes back nothing.
+        "MCP returns the secret value not only to admins but also to operators.",
+        "The secret value is not only shown in the web console but also returned over MCP.",
     ],
 )
 def test_the_word_check_finds_a_promise(text: str) -> None:
@@ -417,6 +432,16 @@ _TAILS_THAT_KEEP_THE_PROMISE: Final[tuple[str, ...]] = (
 )
 
 
+#: Receivers behind a "no" word that widens the promise.
+_RECEIVERS_THAT_KEEP_THE_PROMISE: Final[tuple[str, ...]] = (
+    "not only to admins but also to operators",
+    "not just to admins",
+    "not merely to admins",
+    "no less than to every operator",
+    "no fewer than to three operators",
+)
+
+
 def _sentences_that_give_a_value(where: str) -> list[str]:
     """One sentence for each verb that gives a value *where*."""
     return [
@@ -446,6 +471,25 @@ def test_the_word_check_finds_a_promise_with_a_no_word_elsewhere(place: str, tai
     for sentence in _sentences_that_give_a_value(place):
         with_tail = f"{sentence.removesuffix('.')} {tail}."
         assert promises_a_value(with_tail) == [with_tail], with_tail
+
+
+@pytest.mark.parametrize("place", _OUTSIDE_PLACES)
+@pytest.mark.parametrize("receiver", _RECEIVERS_THAT_KEEP_THE_PROMISE)
+def test_the_word_check_finds_a_promise_with_a_no_word_before_the_receiver(
+    place: str, receiver: str
+) -> None:
+    """Each place and each verb: the "no" word names who gets the value, and more of them.
+
+    The receiver stands right after the value ("MEHO returns the secret
+    value not only to admins") and right after the giving word ("The secret
+    value is returned no less than to every operator").
+    """
+    sentences = [
+        *(f"MEHO {verb} the secret value {receiver} {place}." for verb in _MEHO_VERBS),
+        *(f"The secret value is {verb} {receiver} {place}." for verb in _VALUE_VERBS),
+    ]
+    for sentence in sentences:
+        assert promises_a_value(sentence) == [sentence], sentence
 
 
 def test_the_word_check_passes_a_value_given_only_in_the_console() -> None:
@@ -505,9 +549,9 @@ def test_the_sentence_is_written_once_in_the_source() -> None:
 def test_the_published_api_description_holds_the_sentence_only_as_built() -> None:
     """Each published text with the words of the sentence has it word for word.
 
-    The texts are those of the two routes, and each is the text the route
-    has now. No docstring holds the sentence (the test above), so each of
-    them is built from the constant.
+    The one such text is that of the call route, and it is the text the
+    route has now. No docstring holds the sentence (the test above), so it
+    is built from the constant.
     """
     published = _published_api()
     with_the_words = {
@@ -516,14 +560,11 @@ def test_the_published_api_description_holds_the_sentence_only_as_built() -> Non
         if _RULE_WORDS in _one_line(text)
     }
 
-    assert sorted(with_the_words) == sorted(
-        f"paths/{route}/post/description" for route in (_CALL_ROUTE, _FETCH_ROUTE)
-    )
+    assert sorted(with_the_words) == [f"paths/{_CALL_ROUTE}/post/description"]
     for path, text in with_the_words.items():
         assert REVEAL_RULE_TEXT in text, path
         assert text.count(_RULE_WORDS) == 1, path
     assert _published_route_text(_CALL_ROUTE) == _route_text(operations_router, _CALL_ROUTE)
-    assert _published_route_text(_FETCH_ROUTE) == _route_text(approval_reveal_router, _FETCH_ROUTE)
 
 
 def test_every_form_is_built_from_the_sentence() -> None:
@@ -661,6 +702,17 @@ def test_the_texts_of_an_approved_request_name_only_the_value_page() -> None:
     assert SHOW_VALUE_STEP in next_step
 
 
+def test_the_texts_of_an_approved_request_say_the_rule() -> None:
+    """The answer to an approve and the refusal of ``run_approved_request``."""
+    request: Any = SimpleNamespace(id=uuid.uuid4())
+
+    for text in (
+        approved_reveal._reveal_next_step(request, 15),
+        approved_reveal._is_a_reveal_text(request),
+    ):
+        assert text.count(REVEAL_RULE_TEXT) == 1, text
+
+
 def test_the_step_names_the_button_and_not_the_opening_of_the_page() -> None:
     assert '"Show value"' in SHOW_VALUE_STEP
     assert "web console" in SHOW_VALUE_STEP
@@ -691,7 +743,6 @@ def _texts_as_sent() -> dict[str, str]:
     return {
         "the answer to an approve": approved_reveal._reveal_next_step(request, 15),
         "the refusal of run_approved_request": approved_reveal._is_a_reveal_text(request),
-        "the fetch route": _one_line(_route_text(approval_reveal_router, _FETCH_ROUTE)),
         "the call route": _one_line(_route_text(operations_router, _CALL_ROUTE)),
         **{f"vault.kv.read {name}": text for name, text in _vault_read_texts().items()},
     }
@@ -759,31 +810,30 @@ def test_the_call_route_text_names_denied_only_for_an_operation_that_takes_the_f
     assert "The answer is ``status" not in text
 
 
-def test_the_fetch_route_text_says_that_the_route_gives_no_value() -> None:
-    """The route refuses every fetch today, so its text promises no value."""
-    text = _one_line(_route_text(approval_reveal_router, _FETCH_ROUTE))
+def test_the_call_route_text_names_both_answers_of_a_refused_call() -> None:
+    """A refusal leaves only after its audit record is saved.
 
-    assert REVEAL_RULE_TEXT in text
-    assert "gives no secret value" in text
-    assert "409" in text
-    assert SHOW_VALUE_STEP in text
-    assert promises_a_value(text) == []
-
-
-def test_the_fetch_route_text_says_only_what_is_always_true() -> None:
-    """The refusal comes before the check of the approval.
-
-    So the route cannot know whether the approval was used or is too old.
-    Its text says that the fetch uses up nothing, and names the page that
-    shows whether the value can still be seen.
+    When the record cannot be saved, the call answers ``error`` with
+    ``audit_commit_failed`` and ``retry: true``. The text names that answer
+    next to ``denied``, with the words of the answer itself.
     """
-    text = _one_line(_route_text(approval_reveal_router, _FETCH_ROUTE))
+    text = _one_line(_route_text(operations_router, _CALL_ROUTE))
+    not_saved = result_audit_commit_failed("vault.kv.read", 0.0, not_started=True)
 
-    assert _STILL_USABLE.search(text) is None
-    assert "the fetch uses up nothing" in text
-    assert "shows whether the value can still be seen" in text
-    assert "(`/ui/secret-values/{request_id}`)" in text
-    assert _STILL_USABLE.search(_one_line(_published_route_text(_FETCH_ROUTE))) is None
+    assert not_saved.status == "error"
+    assert not_saved.extras["error_code"] == "audit_commit_failed"
+    assert not_saved.extras["retry"] is True
+    assert (
+        "When MEHO cannot save the audit record of that refusal, the answer is "
+        '``status: "error"`` with the error code ``audit_commit_failed`` and '
+        "``retry: true``: the operation did not run."
+    ) in text
+    assert _one_line(_published_route_text(_CALL_ROUTE)) == text
+
+
+def test_the_published_api_description_has_no_route_that_fetches_a_value() -> None:
+    """No path of the published API description ends in ``/reveal``."""
+    assert [path for path in _published_api()["paths"] if path.endswith("/reveal")] == []
 
 
 def test_no_refusal_text_says_that_the_approval_is_still_usable() -> None:
@@ -793,13 +843,33 @@ def test_no_refusal_text_says_that_the_approval_is_still_usable() -> None:
 
     assert _STILL_USABLE.search(refusal) is None
     assert "Nothing ran, and this call used up nothing." in refusal
-    # The approval may be used up already, so the refusal promises no run:
-    # it names the page that shows whether the value can still be seen.
-    assert "shows whether the value can still be seen" in refusal
-    assert '"Show value"' not in refusal
     assert "runs once" not in refusal
     for text in (reveal_refusal_text(), AGENT_REVEAL_REFUSED_TEXT, REVEAL_CONSOLE_ONLY_TEXT):
         assert _STILL_USABLE.search(text) is None
+
+
+def test_the_refusal_says_that_the_answer_comes_after_the_press() -> None:
+    """An approved request shows the button also after the time limit.
+
+    Only a press gives the answer. So the refusal does not say that the
+    page shows whether the value can still be seen: it names the press, and
+    says that the page tells it then. The refusal also comes before the
+    check of the status, and the page of a request that is not approved has
+    no "Show value". So the text names the press only for a page that shows
+    the button.
+    """
+    request: Any = SimpleNamespace(id=uuid.uuid4())
+    refusal = approved_reveal._is_a_reveal_text(request)
+
+    assert (
+        "The value page of the request in the web console "
+        f"(`/ui/secret-values/{request.id}`) shows the state of the request. "
+        'If it shows "Show value", the person who asked presses "Show value" '
+        "in the web console, and the page then says whether the value can "
+        "still be seen."
+    ) in refusal
+    assert "shows whether" not in refusal
+    assert wrong_person_at_the_button(refusal) == []
 
 
 def test_no_text_of_the_published_api_description_promises_a_value() -> None:
@@ -841,6 +911,26 @@ def test_the_vault_read_text_says_where_the_flag_is_refused_and_where_it_works()
     # The plain tool form says "is refused" of every call. That is true on
     # MCP, and false on the Operations page of the web console.
     assert REVEAL_FLAG_TEXT not in description
+
+
+def test_no_vault_read_text_says_that_a_second_person_approves() -> None:
+    """A person may approve their own request, so the text names no second person.
+
+    The read is ``dangerous``. The approve rule gives an Operator, an Admin
+    and a Platform Admin the same answer for their own request as for the
+    request of another person.
+    """
+    (spec,) = [spec for spec in vault_ops._KV_OP_SPECS if spec["op_id"] == "vault.kv.read"]
+    level = spec["safety_level"]
+    for role in ("Operator", "Admin", "Platform Admin"):
+        own = may_approve(role, level, relation="own")
+        assert own.yes, role
+        assert own == may_approve(role, level, relation="other_person"), role
+
+    for name, text in _vault_read_texts().items():
+        assert "second person" not in text.lower(), name
+    description = _vault_read_texts()["description"]
+    assert 'after the request is approved, the person who asked presses "Show value"' in description
 
 
 def test_no_vault_read_text_says_that_the_values_are_always_hidden() -> None:

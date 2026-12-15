@@ -427,13 +427,11 @@ class Operator(BaseModel):
     #: ``self_approver`` stays off in every tenant (#3327).
     tenants_claim_malformed: bool = False
     #: The old login group (SA-Operators or Approvers) the token names for the
-    #: current tenant, or ``None``. It gives no right. A routing entry that
-    #: names an old kind matches only the members of that group
-    #: (:func:`~meho_backplane.policy.routing.routing_refusal`).
+    #: current tenant, or ``None``. It gives no right.
     old_group: RoleGroup | None = None
     #: The group kind the bindings of the policy file give this login in the
-    #: current tenant (:mod:`meho_backplane.policy.bindings`). ``None`` when
-    #: the ``POLICY_APPROVER_ROUTING`` switch is off or no binding matched.
+    #: current tenant (:mod:`meho_backplane.policy.bindings`). ``None``: the
+    #: login path does not ask the bindings.
     bound_kind: RoleGroup | None = None
     #: The categories of the bindings that matched. ``"*"`` means every
     #: category. Empty when :attr:`bound_kind` is ``None``.
@@ -441,8 +439,8 @@ class Operator(BaseModel):
     #: How the person signed in, from the ``acr`` claim. ``None`` when absent.
     acr: str | None = None
     #: The Keycloak sign-in session id, from the ``sid`` claim. ``None`` when
-    #: absent. With ``auth_time`` it names one sign-in; the ``destructive``
-    #: approval rule uses it (#3979, #5515).
+    #: absent. With ``auth_time`` it names one sign-in; the removal of a
+    #: person's own block uses it (#3979, #5515).
     sid: str | None = None
     #: The ``azp`` claim (authorized party): the OAuth client the token was
     #: made for, for every principal kind. ``None`` when absent. An approve
@@ -540,13 +538,50 @@ class Operator(BaseModel):
         in_a_self_approval_group = self.self_approver or self.tenant_role == TenantRole.TENANT_ADMIN
         return in_a_self_approval_group and self.tenant_chosen and is_human_principal(self)
 
+    @property
+    def effective_tenant_role(self) -> TenantRole:
+        """The role every tenant role check reads for this caller.
+
+        A platform admin counts as the highest role, ``tenant_admin``, in
+        every tenant, whatever their role group there is. Every other
+        caller has :attr:`tenant_role`. The one place of this rule: the
+        shared role check of the REST routes
+        (:func:`~meho_backplane.auth.rbac.require_role`), the role check of
+        the web console, the approve and the reject of a waiting request,
+        the run after an approval, the check that refuses a Reader who
+        asks for a change
+        (:func:`~meho_backplane.operations.role_floors.reader_change_denial`),
+        the role floor of an operation for the person who asks
+        (:func:`~meho_backplane.operations.role_floors.asker_floor_denial`),
+        the role checks of the MCP door
+        (:func:`~meho_backplane.mcp.registry.tool_role_gate_met`), the
+        role checks of the shared code behind these doors (the memory
+        scopes, the session store, the previews, the stop of a run, the
+        read of a built-in connector in the connector review,
+        ``targets.probe`` and ``targets.remove``), and the role checks
+        inside the REST routes (the ingest job of a built-in connector,
+        the credential check and the role of the status answer,
+        ``policy explain`` for one's own call, the unblock of a login, the
+        runbook runs and templates, the role floor of a standing grant,
+        and the admin checks of the settings, policy and tenant routes),
+        the role checks inside the pages of the web console (the write
+        pages and forms, the Admin buttons of the read pages, the menu
+        entry "Blocked people", the copies of the connector review, the
+        runbook runs and the role on the account page), and the confirm of
+        the groups of a tenant import all read it. A person's own request
+        still follows the approve rule for one's own request.
+        A guard test names every other read of :attr:`tenant_role`
+        (``tests/cross/test_role_checks_read_the_helper.py``).
+        """
+        if self.platform_admin and self.tenant_chosen and is_human_principal(self):
+            return TenantRole.TENANT_ADMIN
+        return self.tenant_role
+
     def may_approve_rights_change(self) -> bool:
         """Return ``True`` when this person is an admin who may make a change of rights.
 
         The one place that decides who is an admin for a change of rights,
-        for every path: the approve, the "may I approve?" sign, and a
-        change of rights that runs at once in the web console
-        (:mod:`~meho_backplane.operations.rights_change_console`). True
+        for every path: the approve and the "may I approve?" sign. True
         only for a person in a chosen current tenant who is an admin there
         (the ``tenant_admin`` role or a platform admin). The admin may be
         the person who asked, or a person behind the agent, service or
@@ -556,7 +591,7 @@ class Operator(BaseModel):
         console
         (:func:`~meho_backplane.operations.grant_approval.check_rights_change_approval`).
         """
-        is_admin = self.tenant_role == TenantRole.TENANT_ADMIN or self.platform_admin
+        is_admin = self.effective_tenant_role == TenantRole.TENANT_ADMIN
         return is_admin and self.tenant_chosen and is_human_principal(self)
 
 
@@ -612,5 +647,5 @@ def may_stop_run(operator: Operator, owner_sub: str) -> bool:
     """
     if operator.sub == owner_sub:
         return True
-    is_admin = operator.tenant_role is TenantRole.TENANT_ADMIN or operator.platform_admin
+    is_admin = operator.effective_tenant_role is TenantRole.TENANT_ADMIN
     return is_admin and operator.tenant_chosen and is_human_principal(operator)

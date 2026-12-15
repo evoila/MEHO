@@ -48,7 +48,7 @@ func newExplainCmd() *cobra.Command {
 			"service. Such a login has no grants. --via web asks for a person " +
 			"in the web interface. --file asks with a policy file that is not " +
 			"imported. --request ID shows the rule stored on an approval request, " +
-			"and the groups that may approve it.\n\n" +
+			"and the roles that may approve it.\n\n" +
 			"explain asks about a call with no parameters. For an operation " +
 			"whose answer depends on its parameters, the answer is the one of " +
 			"a call without parameters. It asks the checks after the policy " +
@@ -56,21 +56,21 @@ func newExplainCmd() *cobra.Command {
 			"whether the target's connector takes ingested operations. The " +
 			"last line names each check after the policy rules that explain " +
 			"does not ask and that can still refuse the call.\n\n" +
-			"explain works with CUSTOM_POLICY and POLICY_ENGINE_SHADOW off: it then " +
-			"shows today's answer only. Today's checks decide while the policy " +
-			"evaluator is off or in shadow mode. With CUSTOM_POLICY or " +
-			"POLICY_ENGINE_SHADOW on, the answer also lists every rule the " +
-			"evaluator matched, in order, and the floor that decided. Each older " +
-			"switch (POLICY_CLASSIFICATION, POLICY_ENGINE_SHADOW, " +
-			"POLICY_APPROVER_ROUTING) still turns on its own part alone.\n\n" +
-			"Who may approve is a list of MEHO group kinds (MEHO-<kind>), not " +
-			"the names of the login groups of your install.\n\n" +
+			"The answer comes from the policy gate, the code that decides the " +
+			"call itself. With --file the gate decides with that file in the " +
+			"place of the stored policy.\n\n" +
+			"Who may approve is a list of roles, the lowest first: Operator, " +
+			"Admin, Platform Admin. It comes from the one approve rule and the " +
+			"stricter entries of the stored policy files, at the level in " +
+			"force of the call. The web console shows the same list on the " +
+			"request. Where the answer depends on the values of the call, " +
+			"explain says so and names no role.\n\n" +
 			"Only a tenant admin or a platform admin sees the entries of the " +
 			"policy and their places in it. Everyone else gets the answer, the " +
 			"reason, the risk level and who may approve.",
 		Annotations: map[string]string{
-			"docs-reference-note": "Who may approve is a list of MEHO group kinds " +
-				"(MEHO-<kind>), not the names of the login groups of your install.",
+			"docs-reference-note": "Who may approve is a list of roles (Operator, " +
+				"Admin, Platform Admin), the same list the web console shows on the request.",
 		},
 		Example: "  meho policy explain <connector-id> <op-id> --me\n" +
 			"  meho policy explain <connector-id> <op-id> --groups Operators --target <target-name>\n" +
@@ -235,11 +235,6 @@ func printExplain(w io.Writer, a api.PolicyExplainResponse) {
 		}
 		fmt.Fprintf(w, "Today: %s\n", sanitize(line))
 	}
-	if a.Evaluator == nil {
-		fmt.Fprintln(w, "Policy evaluator: off (CUSTOM_POLICY and POLICY_ENGINE_SHADOW are off)")
-	} else {
-		printEvaluator(w, *a.Evaluator)
-	}
 	if a.Classification != nil {
 		printClassification(w, *a.Classification)
 	}
@@ -252,25 +247,30 @@ func printExplain(w io.Writer, a api.PolicyExplainResponse) {
 	}
 }
 
+// printApprovers prints the roles that may approve, the lowest first, and
+// the rule that sets the lowest role. With no role it prints the server's
+// reason: the refusal the approve gives every person, or that the answer
+// depends on the values of the call.
 func printApprovers(w io.Writer, a api.ExplainApprovers) {
-	groups := "nobody"
-	if len(a.Groups) > 0 {
-		groups = strings.Join(a.Groups, ", ")
+	if len(a.Roles) == 0 {
+		reason := deref(a.Reason)
+		if reason == "" {
+			reason = "nobody"
+		}
+		fmt.Fprintf(w, "Who may approve: %s\n", sanitize(reason))
+		return
 	}
-	// Only a tenant admin or a platform admin gets the rule and the floor.
+	roles := strings.Join(a.Roles, ", ")
 	if rule := deref(a.Rule); rule != "" {
-		fmt.Fprintf(w, "Who may approve: %s (rule: %s)\n", sanitize(groups), sanitize(rule))
+		fmt.Fprintf(w, "Who may approve: %s (rule: %s)\n", sanitize(roles), sanitize(rule))
 	} else {
-		fmt.Fprintf(w, "Who may approve: %s\n", sanitize(groups))
-	}
-	if floor := deref(a.Floor); floor != "" {
-		fmt.Fprintf(w, "Install's floor: %s (a tenant's routing can only narrow it)\n", sanitize(floor))
+		fmt.Fprintf(w, "Who may approve: %s\n", sanitize(roles))
 	}
 }
 
 // printOwnApproval says whether the person who asked may approve their own
-// request, for each way to approve. Only with CUSTOM_POLICY on. A null value
-// means the answer depends on the values of the call.
+// request, for each way to approve. The backplane sends it for a call that
+// waits. A null value means the answer depends on the values of the call.
 func printOwnApproval(w io.Writer, o api.ExplainOwnApproval) {
 	fmt.Fprintln(w, "May you approve your own request:")
 	fmt.Fprintf(w, "  in the web console: %s (%s)\n", yesNo(o.Web), sanitize(o.WebReason))
@@ -285,36 +285,6 @@ func yesNo(b *bool) string {
 		return "yes"
 	default:
 		return "no"
-	}
-}
-
-func ruleLine(r api.ExplainRule) string {
-	line := fmt.Sprintf("%s %s", r.Source, r.RuleId)
-	if r.Verdict != nil {
-		line += ": " + string(*r.Verdict)
-	}
-	if r.Text != "" {
-		line += " (" + r.Text + ")"
-	}
-	if p := deref(r.Path); p != "" {
-		line += " at " + p
-	}
-	return sanitize(line)
-}
-
-func printEvaluator(w io.Writer, e api.ExplainEvaluator) {
-	same := "same as today"
-	if !e.SameAsToday {
-		same = "differs from today"
-	}
-	fmt.Fprintf(w, "Policy evaluator (shadow): %s, %s\n", e.Verdict, same)
-	fmt.Fprintf(w, "Decided by: %s\n", ruleLine(e.Rule))
-	if e.Floor != nil {
-		fmt.Fprintf(w, "Floor: %s\n", ruleLine(*e.Floor))
-	}
-	fmt.Fprintln(w, "Rules in order:")
-	for i, r := range e.Rules {
-		fmt.Fprintf(w, "  %d. %s\n", i+1, ruleLine(r))
 	}
 }
 

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-import types
 import uuid
 from typing import Any
 
@@ -43,7 +42,9 @@ def second_sign_in_token(
         tenant_id=str(tenant_id),
         tenant_role=tenant_role,
         extra_claims={
-            "auth_time": int(time.time()) - age_seconds,
+            # The clock of the sign-in check: on the stopped clock of the test
+            # (sign_in_clock_stopped), the token is made on that clock.
+            "auth_time": int(fresh_sign_in.time.time()) - age_seconds,
             "azp": CONSOLE_APPROVAL_CLIENT,
             "acr": "1",
             "sid": str(uuid.uuid4()),
@@ -61,6 +62,46 @@ def keep_second_sign_in(session_id: uuid.UUID, token: str) -> None:
     asyncio.run(_do())
 
 
+class _StoppedClock:
+    """The clock of the sign-in check, stopped at a whole second.
+
+    It moves only by ``passed["seconds"]``. A token stores whole seconds, so
+    a sign-in made *n* seconds before the stop is exactly *n* seconds old.
+    """
+
+    def __init__(self, at: int) -> None:
+        self.at = at
+        self.passed = {"seconds": 0.0}
+
+    def time(self) -> float:
+        return self.at + self.passed["seconds"]
+
+
+def _stopped_clock(monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
+    """Stop the clock of the sign-in check, or take the one that is stopped already.
+
+    Returns its ``["seconds"]``: the time that passed for the check. The real
+    seconds a test takes, also under the load of a whole run, do not count:
+    the sign-in is exactly as old as the test says.
+    """
+    if isinstance(fresh_sign_in.time, _StoppedClock):
+        return fresh_sign_in.time.passed
+    clock = _StoppedClock(int(time.time()))
+    monkeypatch.setattr(fresh_sign_in, "time", clock)
+    return clock.passed
+
+
+@pytest.fixture(autouse=True)
+def sign_in_clock_stopped(monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
+    """The clock of the sign-in check is stopped before a test makes anything.
+
+    A module that imports this fixture makes every second sign-in on the
+    stopped clock, also one made before the test says that time passes: the
+    order of the steps cannot make a sign-in older than the test says.
+    """
+    return _stopped_clock(monkeypatch)
+
+
 def time_passes_during(
     monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, seconds: float
 ) -> dict[str, float]:
@@ -68,12 +109,7 @@ def time_passes_during(
 
     Returns the shift; set ``["seconds"]`` back to ``0`` to stop it.
     """
-    passed = {"seconds": 0.0}
-    monkeypatch.setattr(
-        fresh_sign_in,
-        "time",
-        types.SimpleNamespace(time=lambda: time.time() + passed["seconds"]),
-    )
+    passed = _stopped_clock(monkeypatch)
     run = getattr(owner, name)
 
     async def _slow(*args: Any, **kwargs: Any) -> Any:
@@ -90,12 +126,7 @@ def audit_write_takes(monkeypatch: pytest.MonkeyPatch, seconds: float, step: str
 
     The seconds pass for the sign-in check, once, from the first such step on.
     """
-    passed = {"seconds": 0.0}
-    monkeypatch.setattr(
-        fresh_sign_in,
-        "time",
-        types.SimpleNamespace(time=lambda: time.time() + passed["seconds"]),
-    )
+    passed = _stopped_clock(monkeypatch)
     maker = audit.get_sessionmaker
 
     def _slow_maker() -> Any:

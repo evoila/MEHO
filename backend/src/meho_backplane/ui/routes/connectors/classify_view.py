@@ -3,16 +3,16 @@
 
 """``/ui/policy/classify`` -- edit the classification of operations in the console.
 
-A tenant admin sets the category, labels or "always wait" mark of one
-operation, one group, one connector, or many operations by pattern. The
+A tenant admin sets the category or labels of one operation, one group,
+one connector, or many operations by pattern. The stored "always wait"
+mark decides nothing: the form takes it off, and a new one is refused. The
 page works in two steps, like every other surface
 (:mod:`meho_backplane.policy.bulk`):
 
 * ``POST /ui/policy/classify/preview`` -- the dry run: every operation the
   match finds, with its values before and after. Nothing is written.
-* ``POST /ui/policy/classify/request`` -- make the change. It is a
-  change of rights that a tenant admin makes in the console, so it runs at
-  once (:mod:`~meho_backplane.operations.rights_change_console`).
+* ``POST /ui/policy/classify/request`` -- ask for the change. It is a
+  change of rights, so it waits for approval.
 
 The review drawer links here with the match filled in (``?connector=``,
 ``&group=`` or ``&op=``). Gated to ``tenant_admin``; the POSTs pass the
@@ -30,15 +30,10 @@ from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.policy.bulk import (
     ClassificationEditError,
-    ClassificationOffError,
     preview_classification_edit,
     request_classification_edit,
 )
-from meho_backplane.policy.store import (
-    ClassificationEdit,
-    classification_enabled,
-    load_classification,
-)
+from meho_backplane.policy.store import ClassificationEdit, load_classification
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
 from meho_backplane.ui.csrf import mint_csrf_token
 from meho_backplane.ui.routes.connectors.operator import resolve_operator_or_403
@@ -117,18 +112,14 @@ async def _classify_page(
     operator: Operator = _require_admin_dep,
 ) -> HTMLResponse:
     """Render the edit form, with the match from the query filled in."""
-    enabled = classification_enabled()
-    categories: list[str] = []
-    if enabled:
-        async with get_sessionmaker()() as session:
-            taxonomy, _ = await load_classification(session, operator.tenant_id)
-        categories = list(taxonomy.categories)
+    async with get_sessionmaker()() as session:
+        taxonomy, _ = await load_classification(session, operator.tenant_id)
+    categories = list(taxonomy.categories)
     csrf_token = mint_csrf_token(str(session_ctx.session_id))
     response = get_templates().TemplateResponse(
         request,
         "policy/classify.html",
         {
-            "enabled": enabled,
             "categories": categories,
             "match": {"connector": connector, "group": group, "op": op},
             "csrf_token": csrf_token,
@@ -161,7 +152,7 @@ async def _preview(
         preview = await preview_classification_edit(
             operator, _edit(connector, group, op, category, labels, always_wait)
         )
-    except (ClassificationOffError, ClassificationEditError) as exc:
+    except ClassificationEditError as exc:
         return _fragment(request, {"error": str(exc)})
     return _fragment(request, {"preview": preview.to_dict(), "form": form})
 
@@ -176,12 +167,12 @@ async def _request(
     always_wait: str | None = Form(default=None, max_length=5),
     operator: Operator = _require_admin_dep,
 ) -> HTMLResponse:
-    """Make the change. A tenant admin's change of rights in the console runs at once."""
+    """Ask for the change. It is a change of rights, so it waits for approval."""
     try:
         result = await request_classification_edit(
             operator, _edit(connector, group, op, category, labels, always_wait)
         )
-    except (ClassificationOffError, ClassificationEditError) as exc:
+    except ClassificationEditError as exc:
         return _fragment(request, {"error": str(exc)})
     extras = result.get("extras") or {}
     return _fragment(

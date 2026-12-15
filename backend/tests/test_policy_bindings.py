@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Bindings in the policy file (``POLICY_APPROVER_ROUTING``).
+"""Bindings in the policy file.
 
 A binding gives a login group, matched by its full path or its group
 attribute, one of the five group kinds and a set of categories. A short
-group name never matches. See :mod:`meho_backplane.policy.bindings`.
+group name never matches. The import checks the bindings and stores them
+as data; the login path applies none. See
+:mod:`meho_backplane.policy.bindings`.
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import delete
 from structlog.testing import capture_logs
 
@@ -23,12 +24,10 @@ from meho_backplane.auth import jwt as jwt_module
 from meho_backplane.auth.operator import Operator, PrincipalKind, RoleGroup, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import TenantPolicy
-from meho_backplane.policy import bindings as bindings_module
 from meho_backplane.policy.bindings import (
     BindingEntry,
     BoundKindConflictError,
     bind,
-    bind_current_tenant,
     bindings_from_document,
     shipped_binding_documents,
     shipped_bindings,
@@ -49,14 +48,8 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.delenv("JWT_ROLE_GROUPS", raising=False)
     monkeypatch.delenv("JWT_SELF_APPROVER_GROUP", raising=False)
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "true")
     get_settings.cache_clear()
     yield
-    get_settings.cache_clear()
-
-
-def _switch_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "false")
     get_settings.cache_clear()
 
 
@@ -502,7 +495,7 @@ def test_stored_bindings_of_another_kind_and_sa_operators_refuse_the_login(
 def test_a_shipped_group_of_another_base_level_next_to_the_self_approval_group_changes_nothing(
     monkeypatch: pytest.MonkeyPatch, group: str
 ) -> None:
-    """With the switch off bind does not run, so the login stays as it came."""
+    """The shipped group of the other base level is left out, so the login stays as it came."""
     monkeypatch.setenv("JWT_SELF_APPROVER_GROUP", "Ops-Self-Approve")
     get_settings.cache_clear()
     claims = {"groups": [group, "/Ops-Self-Approve"]}
@@ -549,23 +542,7 @@ _STORED = {
 }
 
 
-@pytest.mark.asyncio
-async def test_with_the_switch_off_nothing_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch_off(monkeypatch)
-
-    async def _no_read(operator: Operator) -> Any:
-        raise AssertionError("read the database with the switch off")
-
-    monkeypatch.setattr(bindings_module, "_tenant_document", _no_read)
-    operator = _operator()
-    assert await bind_current_tenant(operator, {"groups": ["/MEHO-Operators/Network"]}) is operator
-
-
-def test_the_token_parser_reads_no_database(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _no_read(operator: Operator) -> Any:
-        raise AssertionError("the token parser read the database")
-
-    monkeypatch.setattr(bindings_module, "_tenant_document", _no_read)
+def test_the_token_parser_gives_no_bound_kind() -> None:
     claims = {
         "sub": "person-1",
         "tenant_id": str(_TENANT),
@@ -577,49 +554,10 @@ def test_the_token_parser_reads_no_database(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.mark.asyncio
-async def test_the_stored_bindings_of_the_tenant_count() -> None:
-    await _store(_STORED)
-    try:
-        hit = await bind_current_tenant(_operator(), {"groups": ["/MEHO-Operators/Network"]})
-        assert hit.bound_kind is RoleGroup.OPERATORS
-        assert hit.bound_categories == frozenset({"network"})
-        miss = await bind_current_tenant(_operator(), {"groups": ["Network"]})
-        assert miss.bound_kind is None
-        other_tenant = _operator(tenant_id=uuid.uuid4())
-        assert (
-            await bind_current_tenant(other_tenant, {"groups": ["/MEHO-Operators/Network"]})
-        ).bound_kind is None
-    finally:
-        await _store(None)
-
-
-@pytest.mark.asyncio
-async def test_without_stored_bindings_the_shipped_ones_count() -> None:
-    await _store(None)
-    claims = {"groups": ["/MEHO-SA-Operators"]}
-    hit = await bind_current_tenant(_operator(), claims)
-    assert hit.bound_kind is RoleGroup.OPERATORS
-    assert hit.bound_categories == frozenset({"*"})
-    assert hit.self_approver is False
-    short = await bind_current_tenant(_operator(), {"groups": ["MEHO-SA-Operators"]})
-    assert short.bound_kind is None
-
-
-@pytest.mark.asyncio
-async def test_unreadable_bindings_give_the_lowest_kind() -> None:
-    await _store({"bindings": [{"match": {"group": "Short"}, "kind": "X", "categories": []}]})
-    try:
-        operator = _operator(self_approver=True)
-        after = await bind_current_tenant(operator, {"groups": ["/MEHO-SA-Operators"]})
-        assert after.bound_kind is RoleGroup.OPERATORS
-        assert after.bound_categories == frozenset()
-        assert after.self_approver is False
-    finally:
-        await _store(None)
-
-
-@pytest.mark.asyncio
-async def test_two_kinds_give_a_401(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_stored_bindings_of_two_kinds_change_no_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The login path applies no binding, so two kinds give no 401 and no kind."""
     await _store(
         {
             "bindings": [
@@ -641,53 +579,8 @@ async def test_two_kinds_give_a_401(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(jwt_module, "_decode_with_kid_rotation", _decoded)
     try:
-        with pytest.raises(HTTPException) as caught:
-            await jwt_module.verify_jwt_for_audience("Bearer a.b.c", expected_audience="meho")
-        assert caught.value.status_code == 401
-        assert str(caught.value.detail).startswith("multiple_bound_kinds:")
-        _switch_off(monkeypatch)
         operator = await jwt_module.verify_jwt_for_audience("Bearer a.b.c", expected_audience="m")
         assert operator.bound_kind is None
-    finally:
-        await _store(None)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("role", ["read_only", "operator"])
-async def test_subgroups_of_two_base_levels_give_a_401(
-    monkeypatch: pytest.MonkeyPatch, role: str
-) -> None:
-    await _store(
-        {
-            "bindings": [
-                *_STORED["bindings"],
-                {
-                    "match": {"group": "/MEHO-Readers/Storage"},
-                    "kind": "Readers",
-                    "categories": ["*"],
-                },
-            ]
-        }
-    )
-    claims = {
-        "sub": "person-1",
-        "tenant_id": str(_TENANT),
-        "tenant_role": role,
-        "groups": ["/MEHO-Operators/Network", "/MEHO-Readers/Storage"],
-    }
-
-    async def _decoded(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return claims
-
-    monkeypatch.setattr(jwt_module, "_decode_with_kid_rotation", _decoded)
-    try:
-        with pytest.raises(HTTPException) as caught:
-            await jwt_module.verify_jwt_for_audience("Bearer a.b.c", expected_audience="meho")
-        assert caught.value.status_code == 401
-        assert str(caught.value.detail).startswith(
-            "multiple_bound_kinds: this login matches bindings with 2 group kinds "
-            "(Readers, Operators)"
-        )
     finally:
         await _store(None)
 
@@ -710,20 +603,12 @@ def test_the_diff_names_added_changed_and_removed_bindings() -> None:
 
 
 @pytest.mark.asyncio
-async def test_export_shows_the_bindings_in_effect(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_export_shows_the_stored_bindings() -> None:
     await _store(None)
     async with get_sessionmaker()() as session:
-        shipped = await export_policy(session, scope="tenant", tenant_id=_TENANT)
         install = await export_policy(session, scope="install", tenant_id=None)
-    assert "# No bindings are stored for this tenant" in shipped
-    assert "#     group: /MEHO-SA-Operators\n" in shipped
-    assert "bindings" not in install
-    reimported = parse_policy_file(shipped.encode())
-    assert reimported.mistakes == [] and reimported.model is not None
-    assert "bindings" not in document_of(reimported.model)
-    _switch_off(monkeypatch)
-    async with get_sessionmaker()() as session:
         assert "bindings" not in await export_policy(session, scope="tenant", tenant_id=_TENANT)
+    assert "bindings" not in install
     await _store(_STORED)
     try:
         async with get_sessionmaker()() as session:

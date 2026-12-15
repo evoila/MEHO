@@ -70,6 +70,7 @@ from meho_backplane.operations.ingest import (
 )
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirm_imported_rows
 
 #: The shipped minimal spec, loaded as package data (survives into the wheel).
 _SPEC_RESOURCE = "hetzner_robot_minimal.yaml"
@@ -415,6 +416,8 @@ async def test_ingested_read_op_returns_non_empty_via_call_operation(
 
     instance = HetznerRobotConnector(credentials_loader=_stub_loader)
     _CONNECTOR_INSTANCE_CACHE[HetznerRobotConnector] = instance
+    # A person confirmed the imported facts, so the read does not wait for that.
+    await confirm_imported_rows()
 
     servers = [
         {"server": {"server_ip": "1.2.3.1", "server_number": 100001, "dc": "FSN1-DC14"}},

@@ -22,6 +22,8 @@ from scripts.write_policy_plan_tables import (
     HIGH_RISK,
     IMPORTED_LEVEL,
     IMPORTED_NO_PREVIEW,
+    MISSING_ATTRIBUTE,
+    STEP_NO_STORED_ROW,
     WHO_APPROVES,
     PlanTablesError,
     load_plan,
@@ -49,25 +51,50 @@ _ATTRIBUTES = [
     "interrupts_service",
     "deletes",
 ]
-#: The rule table (operations/attribute_rules.py): rule name to level, in table order.
+#: The rule table (operations/attribute_rules.py), in table order: rule name to level.
+#: A ``_not_declared`` rule has no level in the plan (``None``): it has the sentence
+#: :data:`_MISSING_FACT`, and ``missing_attribute`` has its cells.
 _RULES = {
     "read": "safe",
     "change": "caution",
-    "effect_not_declared": "destructive",
+    "effect_not_declared": None,
     "credential": "dangerous",
     "changes_rights": "dangerous",
     "caller_address": "dangerous",
     "runs_caller_code": "dangerous",
-    "runs_caller_code_not_declared": "destructive",
+    "runs_caller_code_not_declared": None,
     "turns_off_safeguard": "dangerous",
-    "turns_off_safeguard_not_declared": "destructive",
+    "turns_off_safeguard_not_declared": None,
     "interrupts_service": "dangerous",
-    "interrupts_service_not_declared": "destructive",
+    "interrupts_service_not_declared": None,
     "deletes": "dangerous",
-    "deletes_not_declared": "destructive",
+    "deletes_not_declared": None,
     "cannot_be_undone": "destructive",
-    "cannot_be_undone_not_declared": "destructive",
+    "cannot_be_undone_not_declared": None,
 }
+#: The six rules of a fact that is not declared.
+_NOT_DECLARED = [rule for rule, level in _RULES.items() if level is None]
+#: What holds for an operation that leaves out a fact, in release 0.50: the
+#: project owner's sentence (his decisions of 8 and 9 December 2026), word for word.
+_MISSING_FACT = (
+    "A connector package operation with a missing fact keeps its registered level. "
+    "When it carries the approval mark, or takes an address from the caller, it counts "
+    "as at least `dangerous`: a call waits for a person. A standing grant or a run "
+    "approval can cover a call with the approval mark, as for any `dangerous` call. "
+    "No standing grant and no run approval covers a call that takes an address from "
+    "the caller: a person approves each such call. Without the mark and the address, "
+    "MEHO decides the call at the registered level. An imported operation with a "
+    "missing fact that is stored below `destructive` is `destructive` when it has a "
+    "preview; with no preview it is `dangerous`, and every call waits for a person."
+)
+#: The rows of ``missing_attribute``, in file order.
+_MISSING_ROWS = [
+    "package_caution_marked",
+    "package_caution",
+    "package_safe",
+    "import_with_preview",
+    "import_no_preview",
+]
 _ROLE_RULES = ["change_of_rights_in_meho", "keycloak_write_in_login_realm"]
 _KNOWLEDGE_RULES = ["knowledge_write", "memory_and_broadcast"]
 #: The high-risk rules: the reasons that policy/level.py gives.
@@ -79,6 +106,8 @@ _KEY_COLUMNS = {
     HIGH_RISK: 1,
     IMPORTED_LEVEL: 1,
     IMPORTED_NO_PREVIEW: 2,
+    MISSING_ATTRIBUTE: 1,
+    STEP_NO_STORED_ROW: 1,
 }
 
 
@@ -296,7 +325,13 @@ def _check_shape(plan: dict[str, Any]) -> None:
     rules = [row["rule"] for row in plan["rule_table"]]
     _assert_once(rules, list(_RULES), "rule table rows")
     assert rules == list(_RULES), "the rule table is out of order"
-    assert {row["rule"]: row["level"] for row in plan["rule_table"]} == _RULES
+    assert {row["rule"]: row.get("level") for row in plan["rule_table"]} == _RULES
+    for row in plan["rule_table"]:
+        if row["rule"] in _NOT_DECLARED:
+            assert set(row) == {"rule", "fits", "text"}, row["rule"]
+            assert row["text"] == _MISSING_FACT, f"{row['rule']}: not the owner's sentence"
+        else:
+            assert set(row) == {"rule", "level", "fits"}, row["rule"]
     _assert_once([a["name"] for a in plan["attributes"]], _ATTRIBUTES, "attributes")
     assert all(a["coder_test"].strip() for a in plan["attributes"])
     numbers = [rule["number"] for rule in plan["attribute_rules"]]
@@ -340,12 +375,93 @@ def _check_shape(plan: dict[str, Any]) -> None:
 
     _check_imported_no_preview(plan["imported_no_preview"]["rows"])
 
+    _check_step_no_stored_row(plan["step_no_stored_row"])
+
+    _check_missing_attribute(plan)
+
+
+def _check_step_no_stored_row(part: dict[str, Any]) -> None:
+    """One row for each kind of operation and each registered level; the owner's decision.
+
+    A package row is at least ``dangerous``, an imported row is
+    ``destructive``, and no row is below its registered level. A row names
+    the reason of the step exactly when the step sets the level.
+    """
+    assert set(part) == {"source", "rows", "text"}, sorted(part)
+    assert part["source"] == "The project owner's decision of 9 December 2026."
+    assert part["text"].strip()
+    rows = part["rows"]
+    keys = [f"{row['kind']}, {row['registered']}" for row in rows]
+    expected = [f"{kind}, {level}" for kind in ("package", "import") for level in _LEVELS]
+    _assert_once(keys, expected, "step with no stored row rows")
+    floor = {"package": "dangerous", "import": "destructive"}
+    for row in rows:
+        name = f"step with no stored row, {row['kind']}, {row['registered']}"
+        assert set(row) == {"kind", "registered", "level", "reason"}, name
+        highest = max(row["registered"], floor[row["kind"]], key=_LEVELS.index)
+        assert row["level"] == highest, f"{name}: not the highest of the row and the step"
+        if row["kind"] == "package":
+            named = row["level"] == "dangerous"
+            wanted = "step_row_missing_in_package" if named else "none"
+        else:
+            named = row["registered"] != "destructive"
+            wanted = "unknown_is_destructive" if named else "none"
+        assert row["reason"] == wanted, f"{name}: the reason is not {wanted}"
+
+
+def _check_missing_attribute(plan: dict[str, Any]) -> None:
+    """The sentence, and one row for each case of an operation that leaves out a fact.
+
+    A package row with the approval mark is ``dangerous`` and waits for every
+    caller. A package row without it has its registered level, and the
+    answers of the default policy at that level. An imported row has the
+    level, the answer and the rule of its row of ``imported_no_preview``.
+    """
     missing = plan["missing_attribute"]
+    assert set(missing) == {"own_code", "text", "rows"}, sorted(missing)
     assert missing["own_code"] == "refused"
-    assert missing["package_or_import"] == "destructive"
-    for row in plan["rule_table"]:
-        if row["rule"].endswith("_not_declared"):
-            assert row["level"] == "destructive", row["rule"]
+    assert missing["text"] == _MISSING_FACT, "missing_attribute: not the owner's sentence"
+    rows = missing["rows"]
+    _assert_once([row["id"] for row in rows], _MISSING_ROWS, "missing attribute rows")
+    default = {row["level"]: row for row in plan["default_policy"]}
+    no_preview = {
+        row["preview"]: row
+        for row in plan["imported_no_preview"]["rows"]
+        if row["stored"] == "below destructive"
+    }
+    for row in rows:
+        name = f"missing attribute, {row['id']}"
+        assert row["operation"].strip(), name
+        assert row["level"] in _LEVELS, name
+        answers = {caller: row[caller]["answer"] for caller in _CALLERS}
+        for caller in _CALLERS:
+            assert set(row[caller]) == {"answer", "rule"}, (name, caller)
+            assert row[caller]["rule"].startswith("model:"), (name, caller)
+        if row["kind"] == "package":
+            assert set(row) == {
+                "id",
+                "operation",
+                "kind",
+                "registered",
+                "approval_mark",
+                "level",
+                *_CALLERS,
+            }, name
+            if row["approval_mark"]:
+                assert row["level"] == "dangerous", f"{name}: the mark gives dangerous"
+                assert set(answers.values()) == {"wait"}, f"{name}: a call runs"
+            else:
+                assert row["level"] == row["registered"], f"{name}: not the registered level"
+                planned = {c: default[row["level"]][c]["answer"] for c in _CALLERS}
+                assert answers == planned, f"{name}: not the default policy at its level"
+        else:
+            assert row["kind"] == "import", name
+            assert set(row) == {"id", "operation", "kind", "preview", "level", *_CALLERS}, name
+            same = no_preview[row["preview"]]
+            assert row["level"] == same["level"], f"{name}: not the level of imported_no_preview"
+            for caller in _CALLERS:
+                found = (row[caller]["answer"], row[caller]["rule"])
+                assert found == (same["answer"], same["rule"]), (name, caller)
 
 
 def _check_imported_no_preview(rows: list[dict[str, Any]]) -> None:
@@ -402,26 +518,164 @@ def test_the_knowledge_write_rule_is_in_the_plan() -> None:
     assert memory["secret_check"] is True
 
 
-_NOT_DECLARED = [
-    "effect_not_declared",
-    "runs_caller_code_not_declared",
-    "turns_off_safeguard_not_declared",
-    "interrupts_service_not_declared",
-    "deletes_not_declared",
-    "cannot_be_undone_not_declared",
-]
-
-
-def test_a_missing_attribute_is_the_strictest_case() -> None:
+def test_a_missing_attribute_says_the_owner_s_sentence() -> None:
+    """The six rules and ``missing_attribute`` say the same sentence, and no level."""
     plan = load_plan()
     _check_imported_no_preview(plan["imported_no_preview"]["rows"])
+    _check_missing_attribute(plan)
 
+    rules = {row["rule"]: row for row in plan["rule_table"]}
+    assert [rule for rule in rules if rule.endswith("_not_declared")] == _NOT_DECLARED
+    assert len(_NOT_DECLARED) == 6
+    texts = [rules[rule]["text"] for rule in _NOT_DECLARED]
+    assert [*texts, plan["missing_attribute"]["text"]] == [_MISSING_FACT] * 7
+    assert not any("level" in rules[rule] for rule in _NOT_DECLARED)
+
+
+def test_one_comment_line_of_the_plan_file_names_the_owner_s_decisions() -> None:
+    lines = write_policy_plan_tables.PLAN_FILE.read_text(encoding="utf-8").splitlines()
+    named = [line for line in lines if line.startswith("#") and "December 2026" in line]
+    about = [line for line in named if "8 and 9 December 2026" in line]
+    assert len(about) == 1, about
+    assert "release 0.50" in about[0]
+    assert lines[lines.index(about[0]) + 1] == "missing_attribute:"
+
+
+@pytest.mark.parametrize("rule", _NOT_DECLARED)
+def test_the_shape_check_fails_on_a_level_or_another_sentence_for_a_missing_fact(
+    rule: str,
+) -> None:
+    plan = load_plan()
+    (row,) = [r for r in plan["rule_table"] if r["rule"] == rule]
+    row["level"] = "destructive"
+    with pytest.raises(AssertionError):
+        _check_shape(plan)
+
+    plan = load_plan()
+    (row,) = [r for r in plan["rule_table"] if r["rule"] == rule]
+    row["text"] = row["text"].replace("registered level", "level")
+    with pytest.raises(AssertionError, match=f"{rule}: not the owner's sentence"):
+        _check_shape(plan)
+
+
+@pytest.mark.parametrize(
+    ("row_id", "key", "value", "message"),
+    [
+        ("package_caution_marked", "level", "caution", "the mark gives dangerous"),
+        ("package_caution_marked", "person", {"answer": "run", "rule": "model:x"}, "a call runs"),
+        ("package_caution", "level", "dangerous", "not the registered level"),
+        (
+            "package_caution",
+            "person",
+            {"answer": "wait", "rule": "model:waits_for_person"},
+            "not the default policy at its level",
+        ),
+        ("package_safe", "level", "caution", "not the registered level"),
+        ("import_with_preview", "level", "dangerous", "not the level of imported_no_preview"),
+        ("import_no_preview", "level", "destructive", "not the level of imported_no_preview"),
+    ],
+)
+def test_the_shape_check_fails_on_a_wrong_cell_of_a_missing_attribute_row(
+    row_id: str, key: str, value: Any, message: str
+) -> None:
+    plan = load_plan()
+    (row,) = [r for r in plan["missing_attribute"]["rows"] if r["id"] == row_id]
+    row[key] = value
+    with pytest.raises(AssertionError, match=f"missing attribute, {row_id}: {message}"):
+        _check_shape(plan)
+
+
+@pytest.mark.parametrize("change", ["remove", "double", "other_sentence", "old_key"])
+def test_the_shape_check_fails_on_a_changed_missing_attribute_part(change: str) -> None:
+    plan = load_plan()
     missing = plan["missing_attribute"]
-    assert missing["own_code"] == "refused"
-    assert missing["package_or_import"] == "destructive"
-    levels = {row["rule"]: row["level"] for row in plan["rule_table"]}
-    assert [rule for rule in levels if rule.endswith("_not_declared")] == _NOT_DECLARED
-    assert all(levels[rule] == "destructive" for rule in _NOT_DECLARED)
+    rows = missing["rows"]
+    if change == "remove":
+        missing["rows"] = rows[1:]
+    elif change == "double":
+        missing["rows"] = [*rows, rows[0]]
+    elif change == "other_sentence":
+        missing["text"] = "For a connector package or an import, the operation is `destructive`."
+    else:
+        missing["package_or_import"] = "destructive"
+    with pytest.raises(AssertionError):
+        _check_shape(plan)
+
+
+def test_a_changed_missing_attribute_docs_cell_is_named() -> None:
+    docs = DOCS_FILE.read_text(encoding="utf-8")
+    cell = "with no approval mark | `caution` | `run` (`model:person_runs_caution`) |"
+    assert docs.count(cell) == 1
+    changed = docs.replace(cell, "with no approval mark | `dangerous` | `wait` |")
+
+    key = "a connector package operation registered at `caution`, with no approval mark"
+    assert _docs_differences(changed) == [
+        f"table 'missing-attribute', row {key!r}, cell 'Level in force': "
+        "the docs say '`dangerous`', the plan file says '`caution`'",
+        f"table 'missing-attribute', row {key!r}, cell 'A person in the web console': "
+        "the docs say '`wait`', the plan file says '`run` (`model:person_runs_caution`)'",
+    ]
+
+
+def test_another_sentence_below_the_missing_attribute_docs_table_is_named() -> None:
+    docs = DOCS_FILE.read_text(encoding="utf-8")
+    assert docs.count(_MISSING_FACT) == 1
+    changed = docs.replace(_MISSING_FACT, "The operation is `destructive`.")
+
+    (found,) = _docs_differences(changed)
+    assert found.startswith("table 'missing-attribute': the text below the table is ")
+
+
+@pytest.mark.parametrize(
+    ("index", "key", "value"),
+    [
+        (1, "level", "caution"),
+        (1, "level", "destructive"),
+        (1, "reason", "none"),
+        (3, "reason", "step_row_missing_in_package"),
+        (6, "level", "dangerous"),
+        (6, "reason", "step_row_missing_in_package"),
+        (7, "reason", "unknown_is_destructive"),
+    ],
+)
+def test_the_shape_check_fails_on_a_wrong_cell_of_a_step_with_no_stored_row(
+    index: int, key: str, value: str
+) -> None:
+    plan = load_plan()
+    plan["step_no_stored_row"]["rows"][index][key] = value
+    with pytest.raises(AssertionError):
+        _check_shape(plan)
+
+
+@pytest.mark.parametrize("change", ["removed_row", "doubled_row", "other_source", "new_key"])
+def test_the_shape_check_fails_on_a_changed_step_with_no_stored_row_part(change: str) -> None:
+    plan = load_plan()
+    part = plan["step_no_stored_row"]
+    if change == "removed_row":
+        del part["rows"][0]
+    elif change == "doubled_row":
+        part["rows"].append(dict(part["rows"][0]))
+    elif change == "other_source":
+        part["source"] = "A guess."
+    else:
+        part["package_or_import"] = "dangerous"
+    with pytest.raises(AssertionError):
+        _check_shape(plan)
+
+
+def test_a_changed_docs_cell_of_a_step_with_no_stored_row_is_named() -> None:
+    docs = DOCS_FILE.read_text(encoding="utf-8")
+    cell = "registered at `caution` | `dangerous` | `step_row_missing_in_package` |"
+    assert docs.count(cell) == 1
+    changed = docs.replace(cell, "registered at `caution` | `destructive` | none |")
+
+    key = "a multi-step operation of a connector package, registered at `caution`"
+    assert _docs_differences(changed) == [
+        f"table 'step-no-stored-row', row {key!r}, cell 'Level in force': "
+        "the docs say '`destructive`', the plan file says '`dangerous`'",
+        f"table 'step-no-stored-row', row {key!r}, cell 'Reason': "
+        "the docs say 'none', the plan file says '`step_row_missing_in_package`'",
+    ]
 
 
 def test_destructive_waits_for_every_caller_and_unknown_requester_counts_as_destructive() -> None:

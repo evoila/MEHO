@@ -7,7 +7,7 @@ With ``AUDIT_CLIENT_IDENTITY`` on, a successful ``initialize`` that gets
 a new session id writes one row with the client name and version the
 tool sent, and the ``User-Agent`` header. A failed ``initialize``, a
 notification, or a resumed session (the client sent its own id) writes
-no row. With the switch off, nothing changes.
+no row. With the switch off, the row keeps only the client name.
 """
 
 from __future__ import annotations
@@ -222,18 +222,6 @@ async def test_session_without_a_chosen_tenant_writes_no_row(
         assert list(result.scalars().all()) == []
 
 
-@pytest.mark.asyncio
-async def test_switch_off_writes_no_row(
-    client_with_operator: tuple[TestClient, Operator],  # noqa: F811
-) -> None:
-    client, _op = client_with_operator
-    response = post_mcp(client, _initialize({"name": "claude-code", "version": "2.1.0"}))
-
-    assert response.status_code == 200
-    assert response.headers.get("mcp-session-id")
-    assert await _session_open_rows() == []
-
-
 @pytest.fixture
 def mail_client() -> Iterator[TestClient]:
     """A login with an e-mail address."""
@@ -245,12 +233,11 @@ def mail_client() -> Iterator[TestClient]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("identity", [False, True])
-async def test_custom_policy_alone_keeps_only_the_client_name(
+async def test_the_row_keeps_the_rest_only_with_client_identity(
     mail_client: TestClient, monkeypatch: pytest.MonkeyPatch, identity: bool
 ) -> None:
-    """``CUSTOM_POLICY`` writes the row for the tool name; the rest stays with
+    """Every new session writes the row with the tool name; the rest stays with
     ``AUDIT_CLIENT_IDENTITY``."""
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
     monkeypatch.setenv("AUDIT_CLIENT_IDENTITY", "true" if identity else "false")
     get_settings.cache_clear()
 

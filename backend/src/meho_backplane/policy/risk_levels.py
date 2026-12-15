@@ -23,7 +23,7 @@ labels are no risk-level edit.
   :func:`represent_exact_text` writes such a text so that every
   character reads back as stored (U+0085 in double quotes).
 
-Both run only while the ``CUSTOM_POLICY`` switch is on; the caller decides
+The caller decides when both run
 (:mod:`meho_backplane.policy.service`). This module never reads a setting
 and writes nothing.
 """

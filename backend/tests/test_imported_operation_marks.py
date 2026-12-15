@@ -30,6 +30,7 @@ from sqlalchemy import inspect, select, update
 
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor
+from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
 from meho_backplane.operations import typed_register
 from meho_backplane.operations.ingest import parse_openapi, register_ingested_operations
 from meho_backplane.operations.service_grants import delete_grant_reason
@@ -102,8 +103,6 @@ def _settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -159,8 +158,10 @@ def _marks(rows: list[EndpointDescriptor]) -> dict[str, Marks]:
 
 
 def _delete_signs(rows: list[EndpointDescriptor]) -> dict[str, str | None]:
-    patterns = get_settings().service_grant_delete_shaped_patterns
-    return {row.op_id: delete_grant_reason(row.op_id, patterns, row) for row in rows}
+    return {
+        row.op_id: delete_grant_reason(row.op_id, STANDING_GRANT_DELETE_PATTERNS, row)
+        for row in rows
+    }
 
 
 @pytest.mark.asyncio
@@ -198,8 +199,6 @@ async def test_an_import_writes_no_mark_and_a_re_import_clears_only_hard_to_undo
     assert changed.rowcount == 3
     marked = await _rows(**imported)
     assert set(_marks(marked).values()) == {("overwrites", True, "change", True) + (True,) * 4}
-    # With the switch on, the delete-sign check reads the stored value.
-    assert _delete_signs(marked)["GET:/widgets"] is not None
     assert fresh_signs["GET:/widgets"] is None
 
     await _import(text, embedding, tenant_id=tenant_id, connector=_CONNECTOR)

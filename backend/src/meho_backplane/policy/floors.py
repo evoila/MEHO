@@ -5,10 +5,7 @@
 
 The policy evaluator (:mod:`meho_backplane.policy.evaluate`) checks the
 floors first. A floor sets the least strict answer a call can get. A later
-step can make the answer stricter, never looser. The one exception is
-named on the floor itself: a delete grant made in the web console may run
-a ``destructive`` call of a service login while the instance is in
-sandbox mode (#4622).
+step can make the answer stricter, never looser.
 
 The floors come from the code, never from a file. The two floors that are
 fixed rules take their rule ids from :mod:`meho_backplane.policy.fixed_rules`
@@ -30,15 +27,9 @@ fixed rules take their rule ids from :mod:`meho_backplane.policy.fixed_rules`
   and no run approval clears them. These are an operation that reads,
   writes or makes a credential, one that connects to an address the caller gives, one marked
   for per-call approval, and one a classification makes always wait.
-  :func:`grant_may_clear` and :func:`run_approval_may_clear` say this. In
-  sandbox mode a delete grant still clears an operation with the mark
-  ``sandbox_delete_grant`` (today only ``k8s.delete``).
+  :func:`grant_may_clear` and :func:`run_approval_may_clear` say this.
 
-Pure functions; no database and no settings. One exception: with
-``CUSTOM_POLICY`` on, :func:`call_floors` puts the token floor before the
-fixed rules, so a fixed rule names a wait that both make (the rule on the
-audit row, see ``docs/codebase/policy-evaluator.md``). With the switch off
-the order is as before. The verdict is the same in both orders.
+Pure functions; no database and no settings.
 """
 
 from __future__ import annotations
@@ -53,7 +44,6 @@ from meho_backplane.operations.role_floors import (
     role_floor_denial,
 )
 from meho_backplane.policy.fixed_rules import CREDENTIAL_WAITS, DESTRUCTIVE_WAITS
-from meho_backplane.policy.switches import custom_policy_on_in_environment
 
 if TYPE_CHECKING:
     from meho_backplane.policy.evaluate import Asked, Asker
@@ -85,17 +75,13 @@ class FloorHit:
     """One floor that holds for a call: the least strict verdict and its rule.
 
     ``source`` is ``"role_floor"`` for the role floor and ``"floor"`` for
-    the others. ``sandbox_delete_grant_clears`` is ``True`` only on the
-    destructive floor of a service login, and on the credential floor of a
-    service login's call of an op with the mark ``sandbox_delete_grant``:
-    there a sandbox delete grant may still run the call.
+    the others.
     """
 
     verdict: Literal["wait", "deny"]
     rule_id: str
     text: str
     source: Literal["floor", "role_floor"] = "floor"
-    sandbox_delete_grant_clears: bool = False
 
 
 def _token_call(asker: Asker) -> bool:
@@ -133,19 +119,14 @@ def call_floors(asker: Asker, asked: Asked) -> list[FloorHit]:
     """Return every floor that holds for *asker* calling *asked*, in order.
 
     A role floor denial comes first: nothing after it can change a deny.
-    On a tie the later floor names the answer. With ``CUSTOM_POLICY`` on the
-    token floor comes before the fixed rules, so the fixed rule names it.
+    On a tie the later floor names the answer.
     """
     hits: list[FloorHit] = []
     if asker.kind == "person":
         denial = role_floor_denial(asked.op_id, asker.tenant_role)
         if denial is not None:
             hits.append(FloorHit("deny", "role_floor", denial, source="role_floor"))
-    fixed = _fixed_rule_floors(asker, asked)
-    token = _token_floor(asker, asked)
-    if custom_policy_on_in_environment():
-        return [*hits, *token, *fixed]
-    return [*hits, *fixed, *token]
+    return [*hits, *_fixed_rule_floors(asker, asked), *_token_floor(asker, asked)]
 
 
 def _fixed_rule_floors(asker: Asker, asked: Asked) -> list[FloorHit]:
@@ -157,7 +138,6 @@ def _fixed_rule_floors(asker: Asker, asked: Asked) -> list[FloorHit]:
                 "wait",
                 DESTRUCTIVE_WAITS,
                 "a destructive call always waits for a person",
-                sandbox_delete_grant_clears=asker.kind == "service",
             )
         )
     if asker.kind in ("agent", "service") and CREDENTIAL_WAITS in asked.op_class:
@@ -166,9 +146,6 @@ def _fixed_rule_floors(asker: Asker, asked: Asked) -> list[FloorHit]:
                 "wait",
                 CREDENTIAL_WAITS,
                 "the operation reads, writes or makes a credential, so a person approves each call",
-                sandbox_delete_grant_clears=(
-                    asker.kind == "service" and "sandbox_delete_grant" in asked.op_class
-                ),
             )
         )
     return hits
@@ -182,19 +159,14 @@ def _token_floor(asker: Asker, asked: Asked) -> list[FloorHit]:
     return [FloorHit("wait", "token_runs_only_safe", text)]
 
 
-def grant_may_clear(asked: Asked, *, sandbox: bool) -> bool:
+def grant_may_clear(asked: Asked) -> bool:
     """True when a standing grant may clear a service login's wait on *asked*.
 
-    A delete-shaped operation can only be cleared by a sandbox delete grant.
-    In sandbox mode that grant also clears a credential operation with the
-    mark ``sandbox_delete_grant``.
+    No standing grant clears a delete-shaped operation.
     """
-    marks = asked.op_class & NO_GRANT_MARKS
-    if sandbox and "sandbox_delete_grant" in asked.op_class:
-        marks -= {"credential"}
-    if asked.caller_address or marks:
+    if asked.caller_address or asked.op_class & NO_GRANT_MARKS:
         return False
-    return sandbox or "delete_shaped" not in asked.op_class
+    return "delete_shaped" not in asked.op_class
 
 
 def run_approval_may_clear(asked: Asked) -> bool:

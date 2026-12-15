@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -33,7 +32,6 @@ from meho_backplane.db.models import (
     ServicePrincipalGrant,
     Tenant,
 )
-from meho_backplane.operations import _validate
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.settings import get_settings
 
@@ -73,13 +71,21 @@ def _agent_caller(sub: str = "agent:caller") -> Operator:
 
 
 def _descriptor(
-    op_id: str = "vault.kv.read",
+    op_id: str = "notes.item.read",
     *,
     safety_level: str = "safe",
     requires_approval: bool = False,
 ) -> Any:
-    return SimpleNamespace(
-        op_id=op_id, safety_level=safety_level, requires_approval=requires_approval
+    """A made-up typed operation with no class and no mark: only its level decides."""
+    return EndpointDescriptor(
+        product="notes",
+        version="1.x",
+        impl_id="notes",
+        op_id=op_id,
+        source_kind="typed",
+        safety_level=safety_level,
+        requires_approval=requires_approval,
+        parameter_schema={},
     )
 
 
@@ -124,8 +130,21 @@ async def test_agent_deny_grant_denies_an_op_the_person_may_run() -> None:
     assert "agent agent:reader acting for alice" in reason
 
 
-async def test_agent_safety_default_applies_without_a_grant() -> None:
-    """With no grant, a caution op waits for approval, as for the agent alone."""
+@pytest.mark.parametrize("level", ["safe", "caution"])
+async def test_an_agent_without_a_grant_is_refused(level: str) -> None:
+    """With no grant, the run's agent is refused, as the agent alone is."""
+    with actor_delegation(_AGENT):
+        verdict, reason = await policy_gate(
+            operator=_person(), descriptor=_descriptor(safety_level=level), target=None
+        )
+    assert verdict is PermissionVerdict.DENY
+    assert reason is not None
+    assert "agent agent:reader acting for alice: agent_no_grant:" in reason
+
+
+async def test_a_caution_op_waits_with_an_auto_execute_grant() -> None:
+    """A grant lets the agent ask; a caution op then waits for approval."""
+    await _seed_grant("notes.item.*", "auto-execute")
     with actor_delegation(_AGENT):
         verdict, _reason = await policy_gate(
             operator=_person(), descriptor=_descriptor(safety_level="caution"), target=None
@@ -135,7 +154,7 @@ async def test_agent_safety_default_applies_without_a_grant() -> None:
 
 async def test_agent_auto_execute_grant_runs_a_safe_op() -> None:
     """When both may run the op, it runs."""
-    await _seed_grant("vault.kv.*", "auto-execute")
+    await _seed_grant("notes.item.*", "auto-execute")
     with actor_delegation(_AGENT):
         verdict, reason = await policy_gate(
             operator=_person(), descriptor=_descriptor(), target=None
@@ -146,7 +165,7 @@ async def test_agent_auto_execute_grant_runs_a_safe_op() -> None:
 
 async def test_person_requires_approval_still_applies_when_the_agent_may_run() -> None:
     """The person's own approval rule still holds inside a direct run."""
-    await _seed_grant("vault.kv.*", "auto-execute")
+    await _seed_grant("notes.item.*", "auto-execute")
     with actor_delegation(_AGENT):
         verdict, reason = await policy_gate(
             operator=_person(),
@@ -155,11 +174,12 @@ async def test_person_requires_approval_still_applies_when_the_agent_may_run() -
         )
     assert verdict is PermissionVerdict.NEEDS_APPROVAL
     assert reason is not None
-    assert "requires_approval" in reason
+    assert "open_row_floor" in reason  # the approval mark of an operation that leaves out a fact
 
 
 async def test_grant_for_another_agent_does_not_apply() -> None:
     """Only the run's own agent grants count."""
+    await _seed_grant("*", "auto-execute")
     await _seed_grant("*", "deny", principal_sub="agent:other")
     with actor_delegation(_AGENT):
         verdict, _reason = await policy_gate(
@@ -207,46 +227,62 @@ async def test_agent_caller_deny_wins_when_the_hosted_agent_needs_approval() -> 
     assert "acting for" not in reason
 
 
-async def test_agent_needs_approval_skips_the_person_verdict(
-    monkeypatch: pytest.MonkeyPatch,
+async def _decision_rows() -> list[AuditLog]:
+    async with get_sessionmaker()() as session:
+        rows = await session.execute(
+            select(AuditLog).where(
+                AuditLog.method == "APPROVAL", AuditLog.path == "approval.decision"
+            )
+        )
+        return list(rows.scalars())
+
+
+@pytest.mark.parametrize(
+    ("agent_grant", "level", "expected"),
+    [
+        ("needs-approval", "safe", PermissionVerdict.NEEDS_APPROVAL),
+        ("deny", "caution", PermissionVerdict.DENY),
+    ],
+    ids=["the-agent-waits", "the-agent-is-refused"],
+)
+async def test_a_wait_or_a_refusal_of_the_agent_uses_no_standing_grant_of_the_caller(
+    agent_grant: str, level: str, expected: PermissionVerdict
 ) -> None:
-    """A person or service caller cannot be denied, so its gate is not reached."""
-    await _seed_grant("*", "needs-approval")
+    """The run's agent waits or is refused: the caller's live standing grant is not used.
 
-    async def _must_not_run(**_kwargs: Any) -> Any:
-        raise AssertionError("the person's verdict must not be worked out before approval")
+    The caller is a service login that holds a live standing grant for the
+    operation. The answer of the run's agent stands, and no grant use is
+    recorded.
+    """
+    await _seed_grant("*", agent_grant)
+    async with get_sessionmaker()() as session:
+        session.add(
+            ServicePrincipalGrant(
+                tenant_id=_TENANT,
+                principal_sub="alice",
+                op_id="notes.item.read",
+                connector_id="notes-1.x",
+                reason="unattended reads",
+                created_by_sub="op-admin",
+            )
+        )
+        await session.commit()
 
-    monkeypatch.setattr(_validate, "_non_agent_verdict", _must_not_run)
     with actor_delegation(_AGENT):
         verdict, _reason = await policy_gate(
             operator=_person(principal_kind=PrincipalKind.SERVICE),
-            descriptor=_descriptor(),
+            descriptor=_descriptor(safety_level=level),
             target=None,
-            connector_id="vault-1.x",
+            connector_id="notes-1.x",
         )
-    assert verdict is PermissionVerdict.NEEDS_APPROVAL
 
-
-async def test_agent_denial_skips_the_person_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A denied call never reaches the person's gate, so no standing grant is used."""
-    await _seed_grant("*", "deny")
-
-    async def _must_not_run(**_kwargs: Any) -> Any:
-        raise AssertionError("the person's verdict must not be worked out after a denial")
-
-    monkeypatch.setattr(_validate, "_non_agent_verdict", _must_not_run)
-    with actor_delegation(_AGENT):
-        verdict, _reason = await policy_gate(
-            operator=_person(principal_kind=PrincipalKind.SERVICE),
-            descriptor=_descriptor(safety_level="caution"),
-            target=None,
-            connector_id="vault-1.x",
-        )
-    assert verdict is PermissionVerdict.DENY
+    assert verdict is expected
+    assert await _decision_rows() == []
 
 
 async def test_agent_needs_approval_does_not_use_the_person_standing_grant() -> None:
     """A call that waits for approval does not record a standing grant as used."""
+    await _seed_grant("*", "auto-execute")
     async with get_sessionmaker()() as session:
         if await session.get(Tenant, _TENANT) is None:
             session.add(Tenant(id=_TENANT, slug="t-4237", name="Tenant 4237"))

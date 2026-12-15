@@ -2,16 +2,15 @@
   SPDX-License-Identifier: Apache-2.0
   Copyright (c) 2026 evoila Group
 
-  Classify operations (#6038). A tenant admin sets the category, labels or
-  "always wait" mark of one operation, one group, one connector, or many
-  operations by pattern. Step 1 is the dry run (``Show what changes``):
+  Classify operations (#6038). A tenant admin sets the category or labels
+  of one operation, one group, one connector, or many operations by
+  pattern. The stored "always wait" mark decides nothing: the form takes
+  it off, and a new one is refused. Step 1 is the dry run (``Show what changes``):
   every matched operation with its values before and after; nothing is
-  written. Step 2 (in the dry-run result) makes the change: a change of
-  rights that a tenant admin makes in the console runs at once.
+  written. Step 2 (in the dry-run result) asks for the change. It is a
+  change of rights, so it waits for approval.
 
   Context contract:
-    * ``enabled``    -- bool: classification is on (POLICY_CLASSIFICATION
-                        or CUSTOM_POLICY).
     * ``categories`` -- list[str]: the taxonomy of the admin's tenant.
     * ``match``      -- dict: {connector, group, op}, filled in from the
                         query string (the review drawer links here).
@@ -27,80 +26,78 @@
     <h1 class="text-2xl font-semibold">Classify operations</h1>
     <p class="text-sm text-muted">
       Give one operation, one group, one connector, or many operations by
-      pattern a category, labels or the "always wait" mark. A category
-      decides who may approve, so every change waits until another tenant
-      admin approves it. In a pattern, <code>*</code> is any text and
+      pattern a category or labels. A category and labels are stored as
+      data. Who may approve a call comes from the one approve rule and the
+      entries under <code>approvals</code> of the policy file. Every change
+      here waits for approval. In a pattern, <code>*</code> is any text and
       <code>?</code> is one character.
+    </p>
+    <p class="text-sm text-muted" data-classify-always-wait-note>
+      The "always wait" mark of an entry decides nothing: no call waits
+      because of it, and a new mark is refused. To make every direct call
+      of an operation wait, name the operation under
+      <code>approvals.operations</code> of the policy file.
     </p>
   </header>
 
-  {% if not enabled %}
-    <p class="alert alert-info text-sm" data-classify-off>
-      Classification is off on this MEHO. An admin can turn it on in one of two
-      ways. The POLICY_CLASSIFICATION setting turns on classification only. The
-      CUSTOM_POLICY setting turns on all three policy parts: classification, the
-      policy evaluator and approver routing.
-    </p>
-  {% else %}
-    <form
-      class="grid gap-3 max-w-2xl"
-      hx-post="/ui/policy/classify/preview"
-      hx-target="#classify-result"
-      hx-swap="innerHTML"
-      hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
-      data-classify-form
-    >
-      <fieldset class="grid gap-2 sm:grid-cols-3">
-        <legend class="text-sm font-semibold mb-1">What it matches (give at least one)</legend>
-        <label class="form-control">
-          <span class="label-text text-xs">Connector id</span>
-          <input name="connector" class="input input-bordered input-sm" maxlength="200"
-                 value="{{ match.connector }}" placeholder="<connector-id>" autocomplete="off" />
-        </label>
-        <label class="form-control">
-          <span class="label-text text-xs">Group key</span>
-          <input name="group" class="input input-bordered input-sm" maxlength="200"
-                 value="{{ match.group }}" placeholder="<group-key>" autocomplete="off" />
-        </label>
-        <label class="form-control">
-          <span class="label-text text-xs">Operation id</span>
-          <input name="op" class="input input-bordered input-sm" maxlength="200"
-                 value="{{ match.op }}" placeholder="<op-id-pattern>" autocomplete="off" />
-        </label>
-      </fieldset>
+  <form
+    class="grid gap-3 max-w-2xl"
+    hx-post="/ui/policy/classify/preview"
+    hx-target="#classify-result"
+    hx-swap="innerHTML"
+    hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
+    data-classify-form
+  >
+    <fieldset class="grid gap-2 sm:grid-cols-3">
+      <legend class="text-sm font-semibold mb-1">What it matches (give at least one)</legend>
+      <label class="form-control">
+        <span class="label-text text-xs">Connector id</span>
+        <input name="connector" class="input input-bordered input-sm" maxlength="200"
+               value="{{ match.connector }}" placeholder="<connector-id>" autocomplete="off" />
+      </label>
+      <label class="form-control">
+        <span class="label-text text-xs">Group key</span>
+        <input name="group" class="input input-bordered input-sm" maxlength="200"
+               value="{{ match.group }}" placeholder="<group-key>" autocomplete="off" />
+      </label>
+      <label class="form-control">
+        <span class="label-text text-xs">Operation id</span>
+        <input name="op" class="input input-bordered input-sm" maxlength="200"
+               value="{{ match.op }}" placeholder="<op-id-pattern>" autocomplete="off" />
+      </label>
+    </fieldset>
 
-      <fieldset class="grid gap-2 sm:grid-cols-3">
-        <legend class="text-sm font-semibold mb-1">What it sets (empty means no change)</legend>
-        <label class="form-control">
-          <span class="label-text text-xs">Category</span>
-          <select name="category" class="select select-bordered select-sm" data-classify-category>
-            <option value="">(no change)</option>
-            {% for category in categories %}
-              <option value="{{ category }}">{{ category }}</option>
-            {% endfor %}
-          </select>
-        </label>
-        <label class="form-control">
-          <span class="label-text text-xs">Always wait</span>
-          <select name="always_wait" class="select select-bordered select-sm">
-            <option value="">(no change)</option>
-            <option value="true">yes: every call waits</option>
-            <option value="false">no: back to the operation's own value</option>
-          </select>
-        </label>
-        <label class="form-control">
-          <span class="label-text text-xs">Labels, one key=value per line</span>
-          <textarea name="labels" class="textarea textarea-bordered textarea-sm" rows="2"
-                    placeholder="team=<team-name>"></textarea>
-        </label>
-      </fieldset>
+    <fieldset class="grid gap-2 sm:grid-cols-3">
+      <legend class="text-sm font-semibold mb-1">What it sets (empty means no change)</legend>
+      <label class="form-control">
+        <span class="label-text text-xs">Category</span>
+        <select name="category" class="select select-bordered select-sm" data-classify-category>
+          <option value="">(no change)</option>
+          {% for category in categories %}
+            <option value="{{ category }}">{{ category }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="form-control">
+        <span class="label-text text-xs">Stored "always wait" mark</span>
+        <select name="always_wait" class="select select-bordered select-sm">
+          <option value="">(no change)</option>
+          <option value="true">keep it (a new mark is refused)</option>
+          <option value="false">take it off</option>
+        </select>
+      </label>
+      <label class="form-control">
+        <span class="label-text text-xs">Labels, one key=value per line</span>
+        <textarea name="labels" class="textarea textarea-bordered textarea-sm" rows="2"
+                  placeholder="team=<team-name>"></textarea>
+      </label>
+    </fieldset>
 
-      <div>
-        <button type="submit" class="btn btn-sm btn-primary" data-classify-preview>Show what changes</button>
-      </div>
-    </form>
+    <div>
+      <button type="submit" class="btn btn-sm btn-primary" data-classify-preview>Show what changes</button>
+    </div>
+  </form>
 
-    <div id="classify-result" aria-live="polite"></div>
-  {% endif %}
+  <div id="classify-result" aria-live="polite"></div>
 </section>
 {% endblock %}

@@ -1,17 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Category, labels and "always wait" with inheritance (``POLICY_CLASSIFICATION``).
+"""Category, labels and "always wait" with inheritance.
 
 * A table test of :func:`~meho_backplane.policy.classification.classify`:
   level, prefix length, scope, and the tie rules.
 * The stored document: taxonomy and entries.
 * :func:`~meho_backplane.operations.op_policy.effective_policy_map` and the
-  lookup with the switch off (nothing read) and on (applied, floors last).
-* With the switch off, every registered operation keeps today's values; with
-  it on and nothing stored, only the default category is added.
-* The ``policy.classify`` change: checks, storage, the rights-change mark,
-  and nothing while the switch is off.
+  lookup read no stored entry: a classification is data.
+* Every registered operation keeps its values and has no classification field.
+* The ``policy.classify`` change: checks, storage and the rights-change mark.
 """
 
 from __future__ import annotations
@@ -27,6 +25,7 @@ from sqlalchemy import select
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.policy.classify import (
+    CLASSIFY_NEEDS_APPROVAL,
     POLICY_CLASSIFY_OP_ID,
     policy_classify,
     register_policy_classify_operation,
@@ -35,11 +34,11 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     ApprovalRequest,
     EndpointDescriptor,
-    OperationPolicyOverride,
     TenantPolicy,
 )
 from meho_backplane.operations._lookup import lookup_descriptor
 from meho_backplane.operations.approval_queue import (
+    ApprovePolicy,
     RightsChangeApprovalError,
     approve_request,
     resume_dispatch_after_approval,
@@ -72,11 +71,10 @@ from meho_backplane.policy.classification import (
     label_text_ok,
     taxonomy_from_documents,
 )
-from meho_backplane.policy.store import ClassificationEdit, set_classification
+from meho_backplane.policy.store import NO_NEW_RISK_OR_WAIT, ClassificationEdit, set_classification
 from meho_backplane.settings import get_settings
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-000000006037")
-_OTHER_TENANT = uuid.UUID("00000000-0000-0000-0000-000000006038")
 _FIX = {"product": "clsfix", "version": "1.x", "impl_id": "clsfix"}
 _CONNECTOR = "clsfix-1.x"
 _COORDS = OpCoordinates("k8s-1.x", "workload", "k8s.deployment.scale")
@@ -88,14 +86,8 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("POLICY_CLASSIFICATION", raising=False)
     get_settings.cache_clear()
     yield
-    get_settings.cache_clear()
-
-
-def _switch(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true" if on else "false")
     get_settings.cache_clear()
 
 
@@ -413,7 +405,7 @@ def test_entries_from_document_refuses_a_bad_entry(raw: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Effective policy: switch off and on
+# Effective policy: a stored entry is data
 # ---------------------------------------------------------------------------
 
 
@@ -483,10 +475,7 @@ _DOC = {
 
 
 @pytest.mark.asyncio
-async def test_switch_off_reads_nothing(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switch(monkeypatch, False)
+async def test_effective_policy_reads_no_stored_entry(embedding: AsyncMock) -> None:
     await _register(embedding, "clsfix.vm.list")
     await _store_policy(None, _DOC)
     policy = (await _policies(_TENANT))["clsfix.vm.list"]
@@ -495,219 +484,19 @@ async def test_switch_off_reads_nothing(
 
 
 @pytest.mark.asyncio
-async def test_switch_on_applies_the_classification(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switch(monkeypatch, True)
-    await _register(embedding, "clsfix.vm.list")
-    await _register(embedding, "clsfix.vm.delete", group_key=None)
-    await _register(
-        embedding, "clsfix.vm.restart", safety_level="dangerous", requires_approval=True
-    )
-    await _store_policy(None, _DOC)
-    policies = await _policies(_TENANT)
-
-    listed = policies["clsfix.vm.list"]
-    assert (listed.safety_level, listed.requires_approval) == ("safe", True)
-    assert (listed.category, dict(listed.labels)) == ("compute", {"team": "ops"})
-    assert listed.rule_ref == "install:classifications[1]"
-
-    deleted = policies["clsfix.vm.delete"]
-    # A raise to destructive always waits; no group, so the group wait does not apply.
-    assert (deleted.safety_level, deleted.requires_approval) == ("destructive", True)
-
-    # risk "safe" and always_wait false never go below the code's values.
-    restart = policies["clsfix.vm.restart"]
-    assert (restart.safety_level, restart.requires_approval) == ("dangerous", True)
-
-
-@pytest.mark.asyncio
-async def test_tenant_entry_applies_to_its_tenant_only(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switch(monkeypatch, True)
-    await _register(embedding, "clsfix.vm.list")
-    await _store_policy(
-        _TENANT,
-        {
-            "taxonomy": {"categories": ["fleet"]},
-            "classifications": [{"match": {"op": "clsfix.*"}, "category": "fleet"}],
-        },
-    )
-    assert (await _policies(_TENANT))["clsfix.vm.list"].category == "fleet"
-    assert (await _policies(_OTHER_TENANT))["clsfix.vm.list"].category == "other"
-
-
-@pytest.mark.asyncio
-async def test_override_category_and_labels_are_an_operation_entry(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switch(monkeypatch, True)
-    await _register(embedding, "clsfix.vm.list")
-    await _store_policy(None, _DOC)
-    async with get_sessionmaker()() as session:
-        session.add(
-            OperationPolicyOverride(
-                tenant_id=_TENANT,
-                **_FIX,
-                op_id="clsfix.vm.list",
-                category="storage",
-                labels={"zone": "b"},
-                set_by_sub="fixture",
-            )
-        )
-        await session.commit()
-    policy = (await _policies(_TENANT))["clsfix.vm.list"]
-    assert policy.category == "storage"
-    assert dict(policy.labels) == {"team": "ops", "zone": "b"}
-    assert policy.rule_ref == "tenant:override"
-
-
-@pytest.mark.asyncio
-async def test_override_label_that_breaks_the_rule_is_not_shown(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switch(monkeypatch, True)
-    await _register(embedding, "clsfix.vm.list")
-    async with get_sessionmaker()() as session:
-        session.add(
-            OperationPolicyOverride(
-                tenant_id=_TENANT,
-                **_FIX,
-                op_id="clsfix.vm.list",
-                labels={"zone": "b", "note": "two\nlines", "bad key": "x", "long": "x" * 256},
-                set_by_sub="fixture",
-            )
-        )
-        await session.commit()
-    assert dict((await _policies(_TENANT))["clsfix.vm.list"].labels) == {"zone": "b"}
-
-
-@pytest.mark.asyncio
-async def test_install_and_tenant_override_rows_are_no_label_tie(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The tenant row is more specific than the install row, so the two never tie.
-
-    The tenant row's value is too long, so it is not shown; the install
-    row's good value for the same key is shown instead.
-    """
-    _switch(monkeypatch, True)
-    await _register(embedding, "clsfix.vm.list")
-    async with get_sessionmaker()() as session:
-        for tenant_id, note in ((None, "short"), (_TENANT, "x" * 256)):
-            session.add(
-                OperationPolicyOverride(
-                    tenant_id=tenant_id,
-                    **_FIX,
-                    op_id="clsfix.vm.list",
-                    labels={"note": note},
-                    set_by_sub="fixture",
-                )
-            )
-        await session.commit()
-    policy = (await _policies(_TENANT))["clsfix.vm.list"]
-    assert dict(policy.labels) == {"note": "short"}
-    assert policy.rule_ref == "tenant:override"
-    # A tie with two values for "note" would be a conflict, and the call would wait.
-    assert policy.always_wait is False
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("file_note", "override_note"),
-    [
-        pytest.param("x" * 256, "short", id="file-label-not-shown"),
-        pytest.param("short", "two\nlines", id="override-label-not-shown"),
-    ],
-)
-async def test_tenant_override_and_file_entry_tie_on_a_label_that_is_not_shown(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch, file_note: str, override_note: str
-) -> None:
-    """A tenant file entry for the exact op ties with the tenant's override row.
-
-    The two give "note" different values, and one value breaks the label
-    rule. The conflict is found on the labels as stored, so the call
-    waits. The shown value is the one that passes the rule.
-    """
-    _switch(monkeypatch, True)
-    await _register(embedding, "clsfix.vm.list")
-    await _store_policy(
-        _TENANT,
-        {
-            "classifications": [
-                {
-                    "match": {"connector": _CONNECTOR, "op": "clsfix.vm.list"},
-                    "labels": {"note": file_note},
-                }
-            ]
-        },
-    )
-    async with get_sessionmaker()() as session:
-        session.add(
-            OperationPolicyOverride(
-                tenant_id=_TENANT,
-                **_FIX,
-                op_id="clsfix.vm.list",
-                labels={"note": override_note},
-                set_by_sub="fixture",
-            )
-        )
-        await session.commit()
-    policy = (await _policies(_TENANT))["clsfix.vm.list"]
-    assert policy.always_wait is True
-    assert policy.requires_approval is True
-    assert dict(policy.labels) == {"note": "short"}
-
-
-@pytest.mark.asyncio
-async def test_a_conflict_makes_the_operation_wait(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switch(monkeypatch, True)
-    await _register(embedding, "clsfix.vm.list")
-    await _store_policy(
-        None,
-        {
-            "classifications": [
-                {"match": {"op": "clsfix.vm.*"}, "category": "compute"},
-                {"match": {"op": "clsfix.vm.?ist"}, "category": "storage"},
-            ]
-        },
-    )
-    policy = (await _policies(_TENANT))["clsfix.vm.list"]
-    assert (policy.category, policy.requires_approval) == (None, True)
-
-
-@pytest.mark.asyncio
-async def test_lookup_matches_the_joined_group(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_lookup_does_not_read_a_group_entry(embedding: AsyncMock) -> None:
     await _register(embedding, "clsfix.vm.list")
     await _store_policy(
         None, {"classifications": [{"match": {"group": "comp*"}, "always_wait": True}]}
     )
 
-    _switch(monkeypatch, False)
     row = await lookup_descriptor(tenant_id=_TENANT, op_id="clsfix.vm.list", **_FIX)
     assert row is not None
     assert row.requires_approval is False
 
-    _switch(monkeypatch, True)
-    row = await lookup_descriptor(tenant_id=_TENANT, op_id="clsfix.vm.list", **_FIX)
-    assert row is not None
-    assert row.requires_approval is True
-    async with get_sessionmaker()() as session:
-        stored = (
-            await session.execute(
-                select(EndpointDescriptor).where(EndpointDescriptor.op_id == "clsfix.vm.list")
-            )
-        ).scalar_one()
-    assert stored.requires_approval is False
-
 
 # ---------------------------------------------------------------------------
-# Every registered operation: switch off keeps today's values
+# Every registered operation keeps its values
 # ---------------------------------------------------------------------------
 
 
@@ -718,26 +507,15 @@ async def _all_policies(tenant_id: uuid.UUID) -> dict[OpKey, EffectivePolicy]:
 
 
 @pytest.mark.asyncio
-async def test_every_registered_operation_keeps_its_values(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+async def test_every_registered_operation_has_no_classification_field(
+    embedding: AsyncMock,
 ) -> None:
-    """Switch off: no classification field; switch on with nothing stored: same levels."""
-    _switch(monkeypatch, False)
     await run_typed_op_registrars(embedding_service=embedding)
-    off = await _all_policies(_TENANT)
-    assert len(off) > 100
-    assert all(p.category is None and not p.labels and p.rule_ref is None for p in off.values())
-
-    _switch(monkeypatch, True)
-    on = await _all_policies(_TENANT)
-    assert on.keys() == off.keys()
-    for key, policy in on.items():
-        before = off[key]
-        assert (policy.safety_level, policy.requires_approval) == (
-            before.safety_level,
-            before.requires_approval,
-        ), key.op_id
-        assert (policy.category, policy.rule_ref) == ("other", "taxonomy.default"), key.op_id
+    policies = await _all_policies(_TENANT)
+    assert len(policies) > 100
+    assert all(
+        p.category is None and not p.labels and p.rule_ref is None for p in policies.values()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -758,10 +536,7 @@ def _admin(sub: str = "admin-a", *, web: bool = False) -> Operator:
 
 
 @pytest.mark.asyncio
-async def test_set_classification_stores_and_merges(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switch(monkeypatch, True)
+async def test_set_classification_stores_and_merges(embedding: AsyncMock) -> None:
     await _register(embedding, "clsfix.vm.list")
     await _register(embedding, "clsfix.vm.stop")
     match = {"connector": _CONNECTOR, "op": "clsfix.vm.*"}
@@ -778,7 +553,7 @@ async def test_set_classification_stores_and_merges(
             tenant_id=_TENANT,
             set_by_sub="admin-b",
             edit=ClassificationEdit(
-                match=match, category=None, labels={"t": "x"}, always_wait=True
+                match=match, category=None, labels={"t": "x"}, always_wait=None
             ),
         )
     assert first["rule_ref"] == second["rule_ref"] == "tenant:classifications[0]"
@@ -787,11 +562,7 @@ async def test_set_classification_stores_and_merges(
         "match": match,
         "category": "network",
         "labels": {"t": "x"},
-        "always_wait": True,
     }
-    policy = (await _policies(_TENANT))["clsfix.vm.stop"]
-    assert (policy.category, policy.requires_approval) == ("network", True)
-    assert (await _policies(_OTHER_TENANT))["clsfix.vm.stop"].category == "other"
 
 
 @pytest.mark.parametrize(
@@ -827,6 +598,22 @@ async def test_set_classification_stores_and_merges(
             ),
             "Label 'k': a key may use only letters, digits and . _ / -",
         ),
+        (
+            ClassificationEdit(match={"op": "a"}, category=None, labels=None, always_wait=True),
+            NO_NEW_RISK_OR_WAIT,
+        ),
+        (
+            ClassificationEdit(
+                match={"op": "a"}, category=None, labels=None, always_wait=None, risk="dangerous"
+            ),
+            NO_NEW_RISK_OR_WAIT,
+        ),
+        (
+            ClassificationEdit(
+                match={"op": "a"}, category="network", labels=None, always_wait=None, risk="safe"
+            ),
+            NO_NEW_RISK_OR_WAIT,
+        ),
     ],
 )
 @pytest.mark.asyncio
@@ -840,10 +627,7 @@ async def test_set_classification_refuses_a_bad_edit(
 
 
 @pytest.mark.asyncio
-async def test_set_classification_refuses_a_conflict(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switch(monkeypatch, True)
+async def test_set_classification_refuses_a_conflict(embedding: AsyncMock) -> None:
     await _register(embedding, "clsfix.vm.list")
     await _store_policy(
         _TENANT, {"classifications": [{"match": {"op": "clsfix.vm.*"}, "category": "compute"}]}
@@ -860,10 +644,9 @@ async def test_set_classification_refuses_a_conflict(
 
 
 @pytest.mark.asyncio
-async def test_policy_classify_with_the_switch_off(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+async def test_policy_classify_registers_and_runs_nothing_unapproved(
+    embedding: AsyncMock,
 ) -> None:
-    _switch(monkeypatch, False)
     await register_policy_classify_operation(embedding_service=embedding)
     async with get_sessionmaker()() as session:
         rows = (
@@ -871,22 +654,15 @@ async def test_policy_classify_with_the_switch_off(
                 select(EndpointDescriptor).where(EndpointDescriptor.op_id == POLICY_CLASSIFY_OP_ID)
             )
         ).all()
-    assert rows == []
+    assert len(rows) == 1
+    # A run that no admin approved in the web console still writes nothing.
     with pytest.raises(ValueError) as refused:
         await policy_classify(_admin(), None, {"match": {"op": "a"}, "category": "network"})
-    assert str(refused.value) == (
-        "Classification is off on this MEHO. An admin can turn it on in one of two ways. "
-        "The POLICY_CLASSIFICATION setting turns on classification only. The CUSTOM_POLICY "
-        "setting turns on all three policy parts: classification, the policy evaluator and "
-        "approver routing."
-    )
+    assert str(refused.value) == CLASSIFY_NEEDS_APPROVAL
 
 
 @pytest.mark.asyncio
-async def test_policy_classify_registers_as_a_waiting_rights_change(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switch(monkeypatch, True)
+async def test_policy_classify_registers_as_a_waiting_rights_change(embedding: AsyncMock) -> None:
     await register_policy_classify_operation(embedding_service=embedding)
     row = await lookup_descriptor(
         tenant_id=_TENANT,
@@ -917,12 +693,13 @@ def test_a_classify_request_needs_an_admin_in_the_console() -> None:
         params={},
     )
     assert is_rights_change(request)
+    policy = ApprovePolicy()
     with pytest.raises(RightsChangeApprovalError):
-        check_rights_change_approval(_admin("admin-a"), request)
+        check_rights_change_approval(_admin("admin-a"), request, policy)
     with pytest.raises(RightsChangeApprovalError):
-        check_rights_change_approval(_admin("admin-b"), request)
-    check_rights_change_approval(_admin("admin-a", web=True), request)
-    check_rights_change_approval(_admin("admin-b", web=True), request)
+        check_rights_change_approval(_admin("admin-b"), request, policy)
+    check_rights_change_approval(_admin("admin-a", web=True), request, policy)
+    check_rights_change_approval(_admin("admin-b", web=True), request, policy)
     operator_b = Operator(
         sub="operator-b",
         tenant_id=_TENANT,
@@ -932,14 +709,13 @@ def test_a_classify_request_needs_an_admin_in_the_console() -> None:
         web_session=True,
     )
     with pytest.raises(RightsChangeApprovalError):
-        check_rights_change_approval(operator_b, request)
+        check_rights_change_approval(operator_b, request, policy)
 
 
 async def test_a_classify_call_with_a_token_waits_and_an_admin_in_the_console_approves_it(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+    embedding: AsyncMock,
 ) -> None:
     """End to end: the call waits with the mark; no token approves it; the console does."""
-    _switch(monkeypatch, True)
     await register_policy_classify_operation(embedding_service=embedding)
     asker, approver = _admin("admin-a"), _admin("admin-b", web=True)
     call = await call_operation(

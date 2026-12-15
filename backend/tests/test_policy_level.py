@@ -118,8 +118,11 @@ def test_a_multi_step_operation_takes_its_highest_step() -> None:
         _row("caution", "lvl.flow.run"),
         high_risk=False,
         steps=[
-            ("lvl.widget.delete", Step(_row("dangerous", "lvl.widget.delete"), high_risk=False)),
-            ("lvl.widget.get", Step(_row("safe"), high_risk=False)),
+            (
+                "lvl.widget.delete",
+                Step(_row("dangerous", "lvl.widget.delete"), high_risk=False, has_preview=True),
+            ),
+            ("lvl.widget.get", Step(_row("safe"), high_risk=False, has_preview=True)),
         ],
     )
     assert answer == LevelInForce("dangerous", ("code_level", "highest_step:lvl.widget.delete"))
@@ -129,6 +132,7 @@ def test_a_step_is_worked_out_with_its_own_overrides() -> None:
     step = Step(
         _row("caution", "lvl.widget.set"),
         high_risk=False,
+        has_preview=True,
         overrides=[_Override(_TENANT, "dangerous")],
     )
     answer = level_in_force(
@@ -141,7 +145,13 @@ def test_a_step_of_a_step_counts() -> None:
     disk_list = Step(
         _row("safe", "lvl.disk.list"),
         high_risk=False,
-        steps=[("lvl.disk.wipe", Step(_row("destructive", "lvl.disk.wipe"), high_risk=False))],
+        has_preview=True,
+        steps=[
+            (
+                "lvl.disk.wipe",
+                Step(_row("destructive", "lvl.disk.wipe"), high_risk=False, has_preview=True),
+            )
+        ],
     )
     answer = level_in_force(
         _row("safe", "lvl.flow.run"), high_risk=False, steps=[("lvl.disk.list", disk_list)]
@@ -158,7 +168,9 @@ _KV_PUT = "lvl.kv.put"
 
 def _kv_put(high_risk: bool) -> Step:
     """A credential write into a store, on a target with the mark *high_risk*."""
-    return Step(_no_facts("caution", _KV_PUT, credential="write"), high_risk=high_risk)
+    return Step(
+        _no_facts("caution", _KV_PUT, credential="write"), high_risk=high_risk, has_preview=True
+    )
 
 
 def test_a_step_on_another_high_risk_target_is_destructive() -> None:
@@ -207,7 +219,7 @@ def test_a_high_risk_parent_takes_its_raise_and_the_step_keeps_its_level() -> No
     answer = level_in_force(
         _no_facts("caution", "lvl.flow.run", credential="write"),
         high_risk=True,
-        steps=[("lvl.widget.set", Step(step_row, high_risk=False))],
+        steps=[("lvl.widget.set", Step(step_row, high_risk=False, has_preview=True))],
     )
     assert answer == LevelInForce("destructive", ("code_level", "high_risk_target"))
     assert level_in_force(step_row, high_risk=False) == LevelInForce("caution", ("code_level",))
@@ -232,6 +244,7 @@ def test_a_step_of_a_step_takes_the_mark_of_its_own_target() -> None:
     inner = Step(
         _no_facts("safe", "lvl.flow.inner", effect="read"),
         high_risk=True,
+        has_preview=True,
         steps=[(_KV_PUT, _kv_put(True))],
     )
     answer = level_in_force(
@@ -485,8 +498,8 @@ def test_the_raise_never_lowers_and_names_no_rule_when_it_changes_nothing() -> N
 def test_a_step_is_worked_out_with_the_same_high_risk() -> None:
     flow = _row("caution", "lvl.flow.run", changes_rights=False)
     reset = _op("keycloak.user.reset_password")
-    high = [("keycloak.user.reset_password", Step(reset, high_risk=True))]
-    normal = [("keycloak.user.reset_password", Step(reset, high_risk=False))]
+    high = [("keycloak.user.reset_password", Step(reset, high_risk=True, has_preview=True))]
+    normal = [("keycloak.user.reset_password", Step(reset, high_risk=False, has_preview=True))]
     assert level_in_force(flow, high_risk=True, steps=high) == LevelInForce(
         "destructive", ("code_level", "highest_step:keycloak.user.reset_password")
     )
@@ -495,7 +508,7 @@ def test_a_step_is_worked_out_with_the_same_high_risk() -> None:
 
 def test_a_step_on_a_meho_connector_counts_as_inside_meho() -> None:
     flow = _row("caution", "lvl.flow.run", changes_rights=False)
-    steps = [("secret.move", Step(_op("secret.move"), high_risk=False))]
+    steps = [("secret.move", Step(_op("secret.move"), high_risk=False, has_preview=True))]
     assert level_in_force(flow, high_risk=False, steps=steps) == LevelInForce(
         "destructive", ("code_level", "highest_step:secret.move")
     )
@@ -523,6 +536,8 @@ def test_on_the_built_in_operations_only_rights_and_credential_writes_move(
         assert moved == {
             "policy.apply",
             "policy.classify",
+            "policy.op_edit",
+            "policy.op_remove_override",
             "secret.handoff.export",
             "secret.handoff.import",
             "secret.move",
@@ -626,7 +641,7 @@ def test_an_imported_row_stored_as_destructive_stays_destructive_with_no_preview
 
 
 def test_without_the_preview_argument_both_imported_rows_keep_their_level() -> None:
-    """A caller that does not pass *has_preview* (no caller does yet) gets the answer of main."""
+    """Without the preview argument the level code keeps the stored or the table level."""
     stored_destructive = level_in_force(_imported_row("destructive", "safe"), high_risk=False)
     assert stored_destructive == LevelInForce("destructive", ("imported_stored_level",))
     for stored in _LEVELS[:3]:
@@ -660,7 +675,7 @@ def test_a_raise_to_destructive_still_counts_for_an_imported_row_with_no_preview
 
 
 def test_an_imported_step_with_no_preview_keeps_destructive() -> None:
-    step = Step(_imported_row("dangerous", "destructive"), high_risk=False)
+    step = Step(_imported_row("dangerous", "destructive"), high_risk=False, has_preview=True)
     answer = level_in_force(
         _row("caution", "lvl.flow.run"),
         high_risk=False,

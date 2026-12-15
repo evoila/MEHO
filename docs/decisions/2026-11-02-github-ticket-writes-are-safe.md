@@ -1,5 +1,7 @@
 # GitHub ticket writes are safe (decision)
 
+**Status on 9 December 2026: replaced.** The policy model of 29 November 2026 (`docs/decisions/2026-11-29-policy-model.md`) gives every operation its level from its declared facts. The GitHub ticket writes of this record register at `caution` since then. The list `SAFE_WRITES_ON_PURPOSE` that this record names is gone from the tests. The text below is kept as it was written on 2 November 2026.
+
 **Status:** decided by the product owner on 25 October 2026; this record
 needs the project owner's approval of its pull request
 **Shipped:** in 0.44.0.

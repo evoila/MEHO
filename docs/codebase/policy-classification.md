@@ -2,21 +2,44 @@
 
 Each connector, operation group and operation can carry:
 
-- a **category**, for example `network` or `storage`;
+- a **category**: a name for the area of work of the operation, for
+  example `network` or `storage`;
 - **labels**: free `key=value` text;
-- a **risk level** that is higher than the one in the code;
-- an **"always wait"** mark: every call waits for approval.
+- a **risk level** (`risk`);
+- an **"always wait"** mark (`always_wait`).
 
 An operation takes the values of its group, and a group the values of its
 connector, unless they are set lower down.
 
-All of this is behind the switch `POLICY_CLASSIFICATION` (Helm
-`config.policy.classification`). It is **off by default**. When it is off,
-MEHO reads none of it: every operation keeps the risk level and the
-approval it has today, and `category`, `labels` and `rule_ref` stay empty.
-`/ready` shows the switch under `features.policy.classification`.
-The switch changes what the agent sees (the category and labels in search
-results and in the call contract), so `GET /version` lists it too.
+These values are stored as data and decide nothing: no call reads them.
+A category never raises or lowers a risk level, and no entry makes a call
+wait. A `search_operations` hit and the call contract leave `category` and
+`labels` out (the MCP layer adds `category: null` and `labels: {}`), and a
+new approval request carries neither.
+
+The level in force decides whether a call runs or waits ("The floors come
+last" below). It starts from the level the operation was registered with
+and the stored raises. Two more things can raise it further:
+
+- the target, for example a target marked high risk;
+- the steps of a multi-step operation.
+
+To make every direct call of an operation wait, raise the operation's
+level, or name the operation under `approvals.operations` of the policy
+file. As a step of a multi-step operation that a person approved, the
+operation can go ahead under that approval ([policy.md](policy.md),
+"Stricter approvals").
+
+A new entry that sets `risk` or `always_wait: true` is refused, in a
+policy file import and in a classification edit. The sentence
+(`NO_NEW_RISK_OR_WAIT` in `policy/store.py`) says to use a raise of the
+operation's level. An entry that is already stored with the same `match`
+and the same values stays: an import keeps old data.
+
+The classify page, the routes and the fields `category` and `labels` are
+there on every install. MEHO does not read the install variable
+`POLICY_CLASSIFICATION` ([policy.md](policy.md), "Install variables that
+MEHO no longer reads").
 
 Label text can reach the agent, so it has a character rule
 (`label_text_ok` in `policy/classification.py`). A key uses only letters,
@@ -74,7 +97,9 @@ classifications:
 
 ## How one operation is classified
 
-The rules are in `policy/classification.py` (`classify`, no database):
+The rules are in `policy/classification.py` (`classify`, no database).
+The result is data: no call reads it. The import, the classification edit
+and its dry run use it to check entries and to show what an edit changes.
 
 1. **Level.** An entry with `op` beats one with `group`, which beats one
    with only `connector`.
@@ -137,19 +162,15 @@ entry with a wildcard connector covers it, for example
 
 **A conflict** is refused when an entry is written (one sentence that
 names both entries). If a reader still meets one (for example a new
-operation that two old entries match), the operation has no category and
-always waits.
+operation that two old entries match), `classify` gives the operation no
+category.
 
 ## The floors come last
 
 `effective_policy_map` in `operations/op_policy.py` works in this order:
 
 1. the value in the code, then the operator overrides (`effective_policy`);
-2. the classification (`_with_classification`): the risk level becomes the
-   higher of the two, and `always_wait` can only add a wait. A raise to
-   `destructive` always waits. So a level never goes below the code's
-   value, and `always_wait: false` only goes back to the code's value;
-3. the floors: an operation that connects to an address the caller gives
+2. the floors: an operation that connects to an address the caller gives
    is at least `caution` and always waits. An operation that writes or
    makes a credential (class `credential_write` or `credential_mint`)
    always waits: also when its connector registered it without the
@@ -162,35 +183,41 @@ always waits.
 
 Dispatch (`lookup_descriptor`, which joins the group key), preview, search,
 the call contract and the console all read `effective_policy_map`, so they
-show the same values. The returned `EffectivePolicy` carries `category`,
-`labels`, `rule_ref` and `always_wait`.
+show the same values. The returned `EffectivePolicy` has the fields
+`category`, `labels`, `rule_ref` and `always_wait`, and they keep their
+empty values: no call reads the classification.
+
+This is the level MEHO shows, for example in a search hit and in the call
+contract. It is not the level that decides a call. Since release 0.50 the
+call decision (`decide_call` in `operations/decide_call.py`) reads the
+level in force (`call_level` in `operations/call_level.py`). It starts
+from the level the operation was registered with and adds the stored
+raises of the install and the tenant (`meho connector edit-op`). The
+declared steps of a multi-step operation and the high-risk mark of the
+target can raise it further. It never counts the `risk` of a
+classification entry as a level. See [policy.md](policy.md),
+"The level in force" and "The decision of a call".
 
 ## Where a person and an agent see it
 
-While the switch is on:
+A `search_operations` hit and the call contract (exact-op mode) leave
+`category` and `labels` out; on MCP they are `null` and `{}`
+([mcp.md](mcp.md)). A new approval request carries no `category`,
+`labels` or `classification_rule`. A request that an older release stored
+with these keys keeps them, and the approvals console and
+`meho approvals show` show them ([approvals.md](approvals.md)).
 
-- a `search_operations` hit and the call contract (exact-op mode) carry
-  `category` and `labels` ([mcp.md](mcp.md));
-- an approval request carries `category`, `labels` and
-  `classification_rule` (the `rule_ref`), and the approvals console and
-  `meho approvals show` show them ([approvals.md](approvals.md)).
+## A call that always waits
 
-With the switch off, none of these keys is in an answer.
+No classification entry makes a call always wait. A call that sets a
+parameter marked "wait when set" does: the dispatcher sets
+`policy_always_wait` on the looked-up row (not a column,
+`operations/wait_when_set.py`). Then `always_wait_grant_reason` in
+`operations/service_grants.py` refuses a standing grant and a run
+approval for that call.
 
-## "Always wait" means a person approves each call
-
-When a classification entry makes an operation always wait, or two entries
-conflict, `EffectivePolicy.always_wait` is `true`. `apply_effective_policy`
-copies it to the looked-up row as `policy_always_wait` (not a column). Then
-`always_wait_grant_reason` in `operations/service_grants.py` refuses:
-
-- a standing grant at call time, also a grant made before the entry;
-- a new standing grant for the operation;
-- a run approval list that names the operation, and a run approval at call
-  time.
-
-So a service login can never run such an operation without a person
-approving that call.
+So a service login can never run such a call without a person approving
+it.
 
 **Steps of a multi-step operation.** A multi-step operation checks each
 write step against a row built in memory from the step's declared risk
@@ -198,22 +225,15 @@ level (`enforce_subop_policy` in `operations/composite.py`), and the
 preview checks the same steps (`operations/_preview_steps.py`). Both call
 `apply_step_policy` in `operations/op_policy.py` first. It reads the
 override rows of the step's operation (install-wide and the caller's
-tenant) like a direct call, with the switch on or off: the highest risk
-level wins, and an override that sets the approval flag makes the step
-wait. An override only makes a step stricter; one that turns approval off
-leaves the step's own flag as it is. With the switch on, it then
-classifies the step (`classify_step` in `policy/store.py`), raises its
-level and sets `policy_always_wait`. So a marked step waits for a person
-also when a standing grant or a run approval covers it, and also when a
-person approved the whole multi-step operation. Entries by connector and
-by operation always match a step. The step's group key comes from its
-stored row when there is one; a step without a stored row still runs, but
-then entries by group do not match it.
+tenant) like a direct call: the highest risk level wins, and an override
+that sets the approval flag makes the step wait. An override only makes a
+step stricter; one that turns approval off leaves the step's own flag as
+it is. No classification entry is read for a step.
 
 ## Changing a classification is a change of rights
 
-A category decides who may approve. So a change of a category, labels or
-the "always wait" mark is a change of rights.
+A change of a category, labels or the "always wait" mark counts as a
+change of rights. The values are data: no call reads them.
 
 The change is the operation `policy.classify` on the connector
 `policy-registry-1.x` (`connectors/policy/`):
@@ -242,14 +262,13 @@ The change is the operation `policy.classify` on the connector
   names one connector and one operation, with no wildcard.
 - It changes one entry of the caller's tenant document: the entry with the
   same `match` is updated, or a new one is added. It refuses an unknown
-  category, bad labels, a conflict, and an edit that sets
-  `always_wait: false` on an operation the install's policy makes always
-  wait. Nothing is written then.
-- It exists only while the switch is on. With the switch off, the
-  registrar deletes the operation and its group if an earlier start wrote
-  them (`remove_built_in_connector_rows`). So after a restart with the
-  switch off, nobody finds or calls it, and no new request waits for it.
-  The handler also refuses a call when the switch is off.
+  category, bad labels, a conflict, an edit that sends `risk` or newly
+  sets `always_wait: true` (`NO_NEW_RISK_OR_WAIT`: use a raise of the
+  operation's level), and an edit that sets `always_wait: false` on an
+  operation the install's policy makes always wait. Nothing is written
+  then.
+- It is registered on every install. Its registrar and its handler read
+  no switch.
 
 ## Edit one at a time or by pattern
 
@@ -269,13 +288,18 @@ two steps. Both are in `policy/bulk.py`:
    level and whether a call waits, with the code's value, the overrides
    and the floors (`policy_in_force` in `operations/op_policy.py`). So
    when "always wait" goes from yes to no but a floor keeps the wait, the
-   dry run still shows "waits". The console table and the CLI show it in
+   dry run still shows "waits". An entry changes neither the level nor
+   the wait, so `before.in_force` and `after.in_force` are equal. The
+   console table and the CLI show it in
    the "In force" column. `plan_edit` in `policy/store.py` does the work; the change
    itself (`set_classification`) uses the same function.
 2. **Request** (`request_classification_edit`). It runs the dry run again
    and refuses, before any request, an edit that is not valid, that
-   matches no operation, that would make a conflict, or that sets back an
-   install-wide "always wait". Otherwise it calls
+   matches no operation, that would make a conflict, that sends `risk`
+   or newly sets "always wait" (`NO_NEW_RISK_OR_WAIT`), or that sets back
+   an install-wide "always wait". The REST routes (the dry run, the edit
+   and the connector `PATCH`) take the field `risk` only to refuse it
+   with that sentence: HTTP 400 `classification_refused`. Otherwise it calls
    `policy.classify` through `call_operation`, so the role check, the
    approval and the audit row are those of any other call. On the console
    page the change runs at once (a tenant admin in the web console). On
@@ -311,28 +335,22 @@ Rules every surface keeps:
   takes the id as plain text. An id with `*`, `?` or `[` is refused
   (`400` / `-32602`, `classification_wildcard`): that door never makes a
   pattern. A pattern goes through the dry run and the request above.
-- While the switch is off, REST answers `409` (`classification_off`), the
-  list says `enabled: false`, the console page says so, and the two MCP
-  edit tools do not show the fields (`classification_for_settings`), so
-  `tools/list` is as before. The answer of `meho_connector_review` has no
-  `category` / `labels` on its ops (`drop_classification_fields`), so it
-  is as before too. The dry-run operation is not registered.
+- The list, the classify page, the fields of the two MCP edit tools and
+  `category` / `labels` in the answer of `meho_connector_review` are
+  there on every install, and an edit works on every install.
 
 `policy.classify_preview` is `safe` and runs at once (no approval). Like
-`policy.classify` it needs the `tenant_admin` role and is registered only
-while the switch is on.
+`policy.classify` it needs the `tenant_admin` role and is registered on
+every install.
 
 ## The override report shows the value in force
 
 The override report (`list_overrides` in `operations/op_policy.py`, REST
 `GET /api/v1/connectors/operation-overrides`, `meho connector overrides`,
 `/ui/connectors/overrides`) works out each row with
-`effective_policy_map`, like dispatch. So with the switch on it never shows
-"approval off" for an operation that a classification entry still makes
-wait. Each row also has `category`, `labels`, `always_wait` and `rule_ref`
-(the entry that decided the values). With the switch off these stay empty
-and the report is as before; the console page then has no "Category"
-column. A row with the scope "whole install" holds for every tenant and
+`effective_policy_map`, like dispatch. Each row also has `category`,
+`labels`, `always_wait` and `rule_ref`; they stay empty, because no call
+reads the classification. A row with the scope "whole install" holds for every tenant and
 shows the install's values; a tenant's own rules can make the operation
 stricter for that tenant. The page says so.
 
@@ -376,8 +394,9 @@ and `cannot_be_undone=True`; `overwrites` means `cannot_be_undone=True`;
 
 All nine facts are optional for a connector package. A built-in operation
 must declare all nine; registration leaves it out otherwise (see
-"Registration checks the level" below). A missing fact counts as the
-strictest case. The op id never decides a fact: the lists of op ids in
+"Registration checks the level" below). What a missing fact gives depends
+on where the operation comes from (see "The rule table" below). The op id
+never decides a fact: the lists of op ids in
 `broadcast/events.py` and the classes of `op_classes.py` still give the op
 class, which decides what the feed, the preview and the audit row hide and
 whether a grant can cover a call, but the rule table does not read them.
@@ -455,7 +474,7 @@ count.
 - MEHO leaves an operation that sets `changes_rights` at the risk level
   `safe` out at registration, and the log line names it. Every other
   operation registers. This holds for a typed and for a multi-step
-  operation, with the switch `CUSTOM_POLICY` off and on.
+  operation.
 - MEHO leaves an operation with `deletes=True` and no `cannot_be_undone`
   answer out at registration. The log line names the operation and says
   "a delete must answer cannot_be_undone with True or False".
@@ -502,15 +521,7 @@ count.
   stores the values of the code for every built-in operation, also on an
   upgraded database. It reads the values from the definitions in code, so
   it fails when a connector's register call does not pass the two fields on.
-- With the switch `CUSTOM_POLICY` on, an operation with `hard_to_undo` has
-  a delete sign, the same as a `DELETE` call. So a standing grant of a
-  service login and a run approval do not cover a direct call of it: the
-  call waits for a person. In sandbox mode a delete grant covers it, as for
-  an operation with another delete sign, except for an operation that
-  waits on every call because it can read, write or make a credential. The one
-  read site is `_delete_shaped_reason_by_descriptor` in
-  `operations/service_grants.py`. With the switch off, `hard_to_undo`
-  changes no answer.
+- `hard_to_undo` is no delete sign. It changes no answer of a call.
 - Registration reads `changes_rights` through the rule table to check the
   level (see "Registration checks the level" below). No other rule of MEHO
   reads it: no call waits, runs or is refused because of it.
@@ -518,29 +529,9 @@ count.
   runs a workload) carries no `hard_to_undo` on the whole operation. Its
   `changes_rights` stays as it is. `tests/test_delivery_calls_marks.py`
   names these calls and checks their stored rows.
-- With the switch `CUSTOM_POLICY` on, such a call can have a delete sign
-  of its own, read from its params. A connector registers a delete check
-  with `declare_delete_check` (`op_classes.py`). The check gets the params
-  of one call and returns one plain sentence that says what the call
-  deletes, or `None`. A check that fails counts as a call that deletes.
-  `raise_descriptor_for_params` (`operations/wait_when_set.py`) asks the
-  check only with the switch on. It sets `requires_approval` and
-  `delete_call_reason` on the row of that one call; the stored row does
-  not change. The dispatcher and the preview both run it before the
-  policy gate, so the preview shows the same wait as the call.
-  `_delete_shaped_reason_by_descriptor` reads `delete_call_reason` as a
-  delete sign: a standing grant and a run approval do not cover the call,
-  and the fixed rule `floor:delete_waits` names it. The approval card
-  shows the sentence (`proposed_effect.delete_wait`).
-  - `argocd.app.sync` and `argocd.app.rollback`: a call with `prune`
-    `true` waits for a person. A call with `prune` `false` or without
-    `prune` keeps the rules of its operation.
-  - `argocd.app.refresh` has no check: none of its params deletes.
-  - `argocd.app.set`, `k8s.apply`, `k8s.job.create` and `k8s.exec` have no
-    check: each of their calls waits for a person already, with the switch
-    on or off.
-  - `tests/test_delivery_call_delete_sign.py` sends each call through
-    `call_operation` and `preview_operation`, with the switch on and off.
+- MEHO has no delete check of a call's params. A call with `prune` `true`
+  of `argocd.app.sync` or `argocd.app.rollback` keeps the rules of its
+  operation, as every other call does.
 
 ## The rule table
 
@@ -581,16 +572,45 @@ so no level changes because of it.
 | `deletes` | deletes | `dangerous` |
 | `cannot_be_undone` | cannot be undone | `destructive` |
 
-| `<attribute>_not_declared` | the attribute is not declared | `destructive` |
+| `<attribute>_not_declared` | the attribute is not declared | the table itself gives `destructive`; what MEHO does with it depends on where the operation comes from, see below |
 
-A fact that is not declared counts as the strictest case. When at least one
-of `effect`, `credential`, `changes_rights`, `caller_address`, `deletes`,
-`cannot_be_undone`, `runs_caller_code`, `turns_off_safeguard` or
-`interrupts_service` is not declared, the level is `destructive`, and the
-rule has the name of the attribute with `_not_declared` at the end (for
-example `deletes_not_declared`). These rules come after the rules above, in
-the order of this list. An operation that declares every fact is not
-touched by them. The credential kind `none` is a declared "no credential";
+When at least one of `effect`, `credential`, `changes_rights`,
+`caller_address`, `deletes`, `cannot_be_undone`, `runs_caller_code`,
+`turns_off_safeguard` or `interrupts_service` is not declared, the table
+(`lowest_level`) gives `destructive`, and the rule has the name of the
+attribute with `_not_declared` at the end (for example
+`deletes_not_declared`). These rules come after the rules above, in the
+order of this list. An operation that declares every fact is not touched by
+them.
+
+What MEHO does with a fact that is not declared, in release 0.50 (the
+project owner's decisions of 8 and 9 December 2026):
+
+- **An operation in MEHO's own code** is not registered ("Registration
+  checks the level" below).
+- **A connector package operation** keeps its registered level. The table's
+  `destructive` is not used for its level. When it carries the approval
+  mark, or takes an address from the caller, it counts as at least
+  `dangerous`: a call waits for a person. A standing grant or a run approval
+  can cover a call with the approval mark, as for any `dangerous` call. No
+  standing grant and no run approval covers a call that takes an address
+  from the caller: a person approves each such call. Without the mark and
+  the address, MEHO decides the call at the registered level: a read at
+  `safe` runs, and a change at `caution` runs at once for a person in the
+  web console and waits for an agent or a service login. A package
+  operation that declares all its facts gets its level checked against the
+  table.
+- **An imported operation** that is stored below `destructive` gets the
+  table's level: it is `destructive` when it has a preview. With no preview
+  it is `dangerous`, and every call waits for a person. An imported
+  operation stored as `destructive` keeps that level; with no preview MEHO
+  refuses its call (`preview_binding_required`).
+
+The plan's data file has one row for each of these cases
+(`missing_attribute` in `backend/tests/policy_plan/plan_tables.yaml`), and
+[policy.md](policy.md) shows them as a table ("An operation that leaves out
+a fact"). `backend/tests/test_policy_doors_missing_fact.py` runs each row
+through every way in. The credential kind `none` is a declared "no credential";
 an empty one is "not declared". A declared credential kind is never
 lowered by a name: an op id that starts with `audit.`, or one that a list
 marks as a read with no secret value, still gets `dangerous` when it
@@ -635,6 +655,8 @@ operation and the reason, when:
   `changes_rights`;
 - its level is below the table. The line names the table's level and its
   rule;
+- its level is above the table and it gives no `level_reason`. The line
+  names the table's level and its rule;
 - it has a pin in `AS_ON_MAIN` (below) and declares another level or
   approval mark, below, at or above the table. The line names the pin.
 
@@ -696,41 +718,27 @@ opens like the preview of every other operation that needs approval, also
 while the switch `PREVIEW_TYPED_WRITES` is off (the default). The preview
 sends nothing to the target and shows the params through the secret rule.
 
-The preview answer itself names the row in force.
-`tests/test_level_fit_exceptions.py` compares the whole agent preview answer
-of every built-in operation, with the switch off, with the answers of main
-before the move (`tests/data/agent_preview_answers_on_main.json`). An
-operation that did not move gives main's answer. A moved operation differs
-in exactly four fields: `safety_level` and `requires_approval` are those of
-the row in force, `policy_verdict` is the verdict that row gives, and
-`policy_reason` is main's text with the new level and verdict. The 16
-operations that got the approval mark differ in the fields of the preview
-too (`status`, `error`, `extras`, `method`, `resolved_path`,
-`redacted_body`, `plan_shown`, `plan_note`): main answered `unavailable`,
-and they preview. Only one
-verdict changes: `gh.composite.sub_issue_move` was `safe` and ran at once
-for an agent, and it is `dangerous` and waits. The test runs once more
-with `POLICY_ENGINE_SHADOW` on. That switch adds two fields, and for a
-moved operation both name the row in force too: `approvers` lists who may
-approve at the level in force, and `policy_rule` is main's rule with the
-new level word. For `gh.composite.sub_issue_move` the rule is the one for a
-call made with a token at `dangerous`. The keyed fields
-`preview_hash` and `params_digest` are not compared: their key is new in
-every process. The same test file compares whether the preview opens for
-every operation: for no stored override, for an approval override set to
-true or false for the tenant or for the install, and for all four pairs of
-`CUSTOM_POLICY` and `PREVIEW_TYPED_WRITES`. Each difference opens a preview
-where main gave none. With the switch on, one operation differs:
-`gh.composite.sub_issue_move`. With the switch off, only the 16 operations
-that got the approval mark differ; the test names each operation and each
-case. They preview like every waiting operation; the preview sends nothing
-to the target.
+The preview answer itself names the row in force. Before release 0.50 a
+test compared every agent preview answer with the answers of main before the
+level move. The policy model of release 0.50 changes the answers on purpose
+(the level in force decides), so that comparison was taken out with it; the
+cell tests of the model (`tests/test_policy_switch_cells.py`) and the
+approval table (`answer` and `rule` columns) pin the answers now.
 
 A level **above** the table registers as it is, with one
-`operation_level_above_table` warning. The optional keyword `level_reason`
-of `register_typed_operation` (one line of text, in the connector kit from
-kit 1.15) says why; the warning carries it. It is not stored and not
-required.
+`operation_level_above_table` warning. The keyword `level_reason` of
+`register_typed_operation` and `register_composite_operation` (one line of
+text, in the connector kit from kit 1.15) says why; the warning carries it.
+It is not stored.
+
+- A built-in operation above the table must give a `level_reason`. Without
+  one it is left out, like an operation below the table. A pin in
+  `AS_ON_MAIN` does not stand in for the reason.
+- For any other operation the reason is optional: it registers above the
+  table with the warning.
+- `tests/test_attribute_rules.py::test_every_built_in_operation_above_the_table_gives_its_reason`
+  registers every built-in operation and fails when one is left out, or
+  when one above the table has no reason.
 
 ## The blast-radius mark of a preview
 
@@ -780,8 +788,8 @@ On the built-in operations this gives exactly the members of
 `NO_BLAST_RADIUS_PREVIEW_YET`: each is `dangerous` (or `destructive` inside
 MEHO) and every call waits. No other built-in row gets "every call waits".
 
-No decision of MEHO reads the mark or the level in force in this version, so
-no answer changes. The approval table snapshot shows both: see "The approval
+Since release 0.50 the decision of every call reads the level in force
+(`decide_call`). The approval table snapshot shows both: see "The approval
 table" in [approvals.md](approvals.md).
 
 ## Known limits
@@ -793,5 +801,5 @@ table" in [approvals.md](approvals.md).
   page, `policy.classify`) a connector id, group key or operation id that
   holds `*`, `?` or `[` is read as a pattern. The dry run shows what it
   matches.
-- The flight-recorder check (`test_flight_recorder_typed_spans.py`) runs
-  with the switch off, so it does not list `policy-registry`.
+- The flight-recorder check (`test_flight_recorder_typed_spans.py`)
+  lists `policy-registry`: the policy operations are always registered.

@@ -1,26 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""An admin's change of rights in the web console runs at once.
+"""An admin's change of rights in the web console waits like every other call.
 
 ``keycloak.group.member.add`` goes through the full dispatch stack against
 a respx-mocked Keycloak Admin REST API:
 
 * an admin in the web console (a tenant admin outside MEHO's own login
-  realm, a platform admin in it): it runs at
-  once, no request waits, and the audit row says it ran at once from the
-  web console;
+  realm, a platform admin in it), with a fresh or an old sign-in: the call
+  waits for approval, nothing is written, and the request carries the
+  rights-change mark;
 * the same admin with a token, an operator in the console, an agent, and a
-  hosted agent run: the call waits;
-* in MEHO's own login realm only a platform admin runs it at once; a
-  tenant admin who is not a platform admin waits, nothing written, also
-  for the platform admin group and a group MEHO cannot read.
+  hosted agent run: the call waits too.
 
-The gate keeps the wait for a change of rights that reads, writes or makes
-a credential, for one whose params carry a credential (a client secret, a
-user's credentials, a password), for a ``destructive`` one, for one with the "always wait"
-mark, and for a ``secret.move`` with a
-Keycloak side. The policy evaluator gives the same answers.
+The gate also makes the call wait for a change of rights that reads, writes
+or makes a credential, for one whose params carry a credential (a client
+secret, a user's credentials, a password), and for one with the "always
+wait" mark.
 
 Fixture values are made up.
 """
@@ -31,7 +27,6 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
-from unittest.mock import AsyncMock, patch
 
 import pytest
 import respx
@@ -48,20 +43,18 @@ from meho_backplane.connectors.keycloak.session import (
     KeycloakTargetLike,
 )
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
+from meho_backplane.db.models import ApprovalRequest, AuditLog
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._lookup import lookup_descriptor
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
-from meho_backplane.operations.rights_change_console import (
-    CONSOLE_RUN_AUDIT_VALUE,
-    runs_at_once_in_console,
-)
-from meho_backplane.policy.evaluate import Asked, Asker, Lookups, Verdict, evaluate
+from meho_backplane.operations.rights_change_console import params_write_credential
 from meho_backplane.policy.shadow import asked_of
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 
 _CONNECTOR_ID = "keycloak-admin-26.x"
 _TARGET_NAME = "keycloak-console-rights"
@@ -147,6 +140,12 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_required_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, "console-rights-admin", "agent:helper")
+
+
 @pytest.fixture
 async def keycloak() -> AsyncIterator[KeycloakConnector]:
     set_default_reducer(PassThroughReducer())
@@ -185,7 +184,8 @@ _PLATFORM_GROUP = {"name": "MEHO-Platform-Admins", "path": "/MEHO-Platform-Admin
 
 async def _add(operator: Operator) -> dict[str, Any]:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=operator, connector_id=_CONNECTOR_ID, op_id=_ADD, target=target, params=_PARAMS
     )
@@ -219,45 +219,43 @@ async def _run_rows() -> list[dict[str, Any]]:
     return [dict(row) for row in rows if row.get("rights_change_run") is not None]
 
 
-# -- runs at once ---------------------------------------------------------
+# -- an admin in the web console waits ------------------------------------------
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("operator", "login_realm"),
-    [(_person(), False), (_person(platform_admin=True), True)],
-    ids=["tenant-admin-outside-the-login-realm", "platform-admin-in-the-login-realm"],
+    ("operator", "login_realm", "group"),
+    [
+        (_person(), False, _PLAIN_GROUP),
+        (_person(platform_admin=True), True, _PLAIN_GROUP),
+        (_person(platform_admin=True), True, _PLATFORM_GROUP),
+        (_person(platform_admin=True, sign_in_age=_OLD_SIGN_IN_AGE), True, _PLAIN_GROUP),
+    ],
+    ids=[
+        "tenant-admin-outside-the-login-realm",
+        "platform-admin-in-the-login-realm",
+        "platform-admin-group",
+        "platform-admin-with-an-old-sign-in",
+    ],
 )
-async def test_an_admin_in_the_console_adds_a_member_at_once(
+async def test_an_admin_s_own_change_in_the_console_waits_for_approval(
     keycloak: KeycloakConnector,
     monkeypatch: pytest.MonkeyPatch,
     operator: Operator,
     login_realm: bool,
+    group: dict[str, Any],
 ) -> None:
     if not login_realm:
         monkeypatch.setattr(_LOGIN_REALMS, lambda: {"another-login-realm"})
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
-        put = _mount(mock, group=_PLAIN_GROUP)
+        put = _mount(mock, group=group)
         result = await _add(operator)
 
-    assert result["status"] == "ok", result
-    assert put.called
-    assert await _requests() == []
-    (row,) = await _run_rows()
-    assert row["rights_change_run"] == CONSOLE_RUN_AUDIT_VALUE == "admin_in_web_console"
-
-
-@pytest.mark.asyncio
-async def test_a_platform_admin_adds_a_member_to_the_platform_admin_group_at_once(
-    keycloak: KeycloakConnector,
-) -> None:
-    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
-        put = _mount(mock, group=_PLATFORM_GROUP)
-        result = await _add(_person(platform_admin=True))
-
-    assert result["status"] == "ok", result
-    assert put.called
-    assert await _requests() == []
+    assert result["status"] == "awaiting_approval", result
+    assert not put.called
+    (request,) = await _requests()
+    assert request.rights_change is True
+    assert await _run_rows() == []
 
 
 # -- waits ----------------------------------------------------------------
@@ -320,93 +318,6 @@ async def test_a_tenant_admin_s_change_in_the_login_realm_waits(
     assert await _run_rows() == []
 
 
-# -- the console session needs the sign-in of a console approve -----------------
-
-
-@pytest.mark.asyncio
-async def test_a_console_session_with_an_old_sign_in_waits(keycloak: KeycloakConnector) -> None:
-    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
-        put = _mount(mock, group=_PLAIN_GROUP)
-        result = await _add(_person(platform_admin=True, sign_in_age=_OLD_SIGN_IN_AGE))
-
-    assert result["status"] == "awaiting_approval", result
-    assert not put.called
-    (request,) = await _requests()
-    assert request.rights_change is True
-    assert await _run_rows() == []
-
-
-@pytest.mark.asyncio
-async def test_a_console_session_with_a_fresh_sign_in_runs_at_once(
-    keycloak: KeycloakConnector,
-) -> None:
-    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
-        put = _mount(mock, group=_PLAIN_GROUP)
-        result = await _add(_person(platform_admin=True, sign_in_age=5))
-
-    assert result["status"] == "ok", result
-    assert put.called
-    assert await _requests() == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("approval_window", "per_action", "status"),
-    [(120, 600, "awaiting_approval"), (600, 120, "ok")],
-    ids=["approval-window-shorter", "approval-window-longer"],
-)
-async def test_a_direct_run_uses_the_sign_in_limit_of_the_approve(
-    keycloak: KeycloakConnector,
-    monkeypatch: pytest.MonkeyPatch,
-    approval_window: int,
-    per_action: int,
-    status: str,
-) -> None:
-    from meho_backplane.settings import get_settings
-
-    monkeypatch.setenv("FRESH_SIGN_IN_MAX_AGE_SECONDS", str(approval_window))
-    monkeypatch.setenv("PER_ACTION_SIGN_IN_MAX_AGE_SECONDS", str(per_action))
-    get_settings.cache_clear()
-    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
-        put = _mount(mock, group=_PLAIN_GROUP)
-        result = await _add(_person(platform_admin=True, sign_in_age=300))
-
-    assert result["status"] == status, result
-    assert put.called is (status == "ok")
-
-
-@pytest.mark.asyncio
-async def test_the_audit_row_of_a_direct_run_records_the_sign_in(
-    keycloak: KeycloakConnector,
-) -> None:
-    operator = _person(platform_admin=True, sign_in_age=5)
-    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
-        _mount(mock, group=_PLAIN_GROUP)
-        result = await _add(operator)
-
-    assert result["status"] == "ok", result
-    (row,) = await _run_rows()
-    proof = row["approval_auth"]
-    assert proof["channel"] == "web"
-    assert proof["acr"] == operator.acr == "1"
-    assert proof["auth_time"] == operator.auth_time
-    assert proof["level_in_force"] == "observe"
-
-
-@pytest.mark.asyncio
-async def test_the_main_columns_of_the_audit_row_say_an_admin_ran_it_alone(
-    keycloak: KeycloakConnector,
-) -> None:
-    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
-        _mount(mock, group=_PLAIN_GROUP)
-        result = await _add(_person(platform_admin=True))
-
-    assert result["status"] == "ok", result
-    assert await _run_main_columns() == [
-        ("auto-execute", "default:rights_change.admin_in_web_console")
-    ]
-
-
 def _approval_sign_in(*, acr: str) -> Operator:
     """The person's console approval sign-in, as the session row gives it back."""
     return Operator(
@@ -418,38 +329,6 @@ def _approval_sign_in(*, acr: str) -> Operator:
         acr=acr,
         auth_time=int(time.time()) - 5,
     )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("approval", "status"),
-    [
-        (None, "awaiting_approval"),
-        (_approval_sign_in(acr="1"), "awaiting_approval"),
-        (_approval_sign_in(acr="meho-approve"), "ok"),
-    ],
-    ids=["no-approval-sign-in", "approval-sign-in-without-the-level", "approval-sign-in"],
-)
-async def test_the_approval_sign_in_level_is_asked_where_it_is_required(
-    keycloak: KeycloakConnector,
-    monkeypatch: pytest.MonkeyPatch,
-    approval: Operator | None,
-    status: str,
-) -> None:
-    from meho_backplane.settings import get_settings
-
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "required")
-    get_settings.cache_clear()
-    operator = _person(platform_admin=True).model_copy(update={"web_session_id": uuid.uuid4()})
-    with (
-        patch(_APPROVAL_OPERATOR, new_callable=AsyncMock, return_value=approval),
-        respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock,
-    ):
-        put = _mount(mock, group=_PLAIN_GROUP)
-        result = await _add(operator)
-
-    assert result["status"] == status, result
-    assert put.called is (status == "ok")
 
 
 # -- no card, no run ------------------------------------------------------------
@@ -469,7 +348,8 @@ async def test_a_keycloak_write_that_is_not_a_change_of_one_login_or_group_waits
     )
     assert descriptor is not None
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
 
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
@@ -482,22 +362,6 @@ async def test_a_keycloak_write_that_is_not_a_change_of_one_login_or_group_waits
         )
 
     assert verdict.value == "needs-approval"
-
-
-@pytest.mark.asyncio
-async def test_a_change_whose_card_does_not_build_waits(
-    keycloak: KeycloakConnector, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        "meho_backplane.operations.approval_object_check.live_card",
-        AsyncMock(return_value=None),
-    )
-    with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
-        put = _mount(mock, group=_PLAIN_GROUP)
-        result = await _add(_person(platform_admin=True))
-
-    assert result["status"] == "awaiting_approval", result
-    assert not put.called
 
 
 # -- the gate keeps the wait ----------------------------------------------------
@@ -524,7 +388,6 @@ async def test_a_change_of_rights_that_writes_a_credential_waits(
     )
 
     assert verdict.value == "needs-approval"
-    assert runs_at_once_in_console(_person(), descriptor, params={}) is False
 
 
 @pytest.mark.asyncio
@@ -546,90 +409,6 @@ async def test_an_always_wait_change_of_rights_waits_for_an_admin_in_the_console
     )
 
     assert verdict.value == "needs-approval"
-    assert runs_at_once_in_console(_person(), descriptor, params={}) is False
-
-
-def test_a_destructive_or_always_wait_change_of_rights_and_a_secret_move_wait() -> None:
-    destructive = EndpointDescriptor(op_id=_ADD, safety_level="destructive", parameter_schema={})
-    move = EndpointDescriptor(op_id="secret.move", safety_level="dangerous", parameter_schema={})
-    plain = EndpointDescriptor(op_id=_ADD, safety_level="dangerous", parameter_schema={})
-    marked = EndpointDescriptor(op_id=_ADD, safety_level="dangerous", parameter_schema={})
-    marked.policy_always_wait = True
-
-    assert runs_at_once_in_console(_person(), destructive, params=_PARAMS) is False
-    assert runs_at_once_in_console(_person(), marked, params=_PARAMS) is False
-    assert runs_at_once_in_console(_person(), move, params=_PARAMS) is False
-    assert runs_at_once_in_console(_person(), plain, params=_PARAMS) is True
-    assert runs_at_once_in_console(_person(web=False), plain, params=_PARAMS) is False
-
-
-# -- the policy evaluator gives the same answers ---------------------------------
-
-
-def _asker(*, via: str = "web", kind: str = "person", roles: set[str] | None = None) -> Asker:
-    return Asker(
-        kind=kind,  # type: ignore[arg-type]
-        sub="console-rights-admin",
-        tenant_id=_TENANT_ID,
-        roles=frozenset(roles if roles is not None else {"tenant_admin"}),
-        via=via,  # type: ignore[arg-type]
-    )
-
-
-def _asked(*marks: str, risk: str = "dangerous") -> Asked:
-    return Asked(
-        connector_id=_CONNECTOR_ID,
-        op_id=_ADD,
-        risk=risk,
-        always_wait=True,
-        mutating=True,
-        op_class=frozenset({"per_call_approval", *marks}),
-    )
-
-
-@pytest.mark.parametrize(
-    ("asker", "asked", "found", "verdict"),
-    [
-        (_asker(), _asked("rights_change"), Lookups(), Verdict.RUN),
-        (
-            _asker(),
-            _asked("rights_change"),
-            Lookups(rights_change_refusal="Only a platform admin may make this change."),
-            Verdict.DENY,
-        ),
-        (_asker(), _asked("rights_change"), Lookups(rights_change_waits=True), Verdict.WAIT),
-        (_asker(via="token"), _asked("rights_change"), Lookups(), Verdict.WAIT),
-        (_asker(roles={"operator"}), _asked("rights_change"), Lookups(), Verdict.WAIT),
-        (
-            _asker(roles={"operator", "platform_admin"}),
-            _asked("rights_change"),
-            Lookups(),
-            Verdict.RUN,
-        ),
-        (_asker(kind="agent", via="token"), _asked("rights_change"), Lookups(), Verdict.WAIT),
-        (_asker(), _asked("rights_change", "credential_waits"), Lookups(), Verdict.WAIT),
-        (_asker(), _asked("rights_change", risk="destructive"), Lookups(), Verdict.WAIT),
-        (_asker(), _asked("rights_change", "classified_always_wait"), Lookups(), Verdict.WAIT),
-        (_asker(), _asked(), Lookups(), Verdict.WAIT),
-    ],
-    ids=[
-        "admin-web",
-        "admin-web-refused",
-        "admin-web-waits",
-        "admin-token",
-        "operator-web",
-        "platform-admin-web",
-        "agent",
-        "credential",
-        "destructive",
-        "always-wait",
-        "not-a-rights-change",
-    ],
-)
-def test_the_evaluator_gives_the_same_answer(
-    asker: Asker, asked: Asked, found: Lookups, verdict: Verdict
-) -> None:
-    assert evaluate(asker, asked, found).verdict is verdict
 
 
 _CLIENT_SECRET = {"representation": {"clientId": "console-client", "secret": "<made-up>"}}
@@ -676,10 +455,9 @@ async def test_a_change_of_rights_whose_params_carry_a_credential_waits(
     )
 
     assert verdict.value == "needs-approval"
-    assert runs_at_once_in_console(_person(), descriptor, params=params) is False
+    assert params_write_credential(op_id, params) is True
     asked = asked_of(descriptor, connector_id=_CONNECTOR_ID, target=None, params=params)
     assert "credential_waits" in asked.op_class
-    assert evaluate(_asker(), asked, Lookups()).verdict is Verdict.WAIT
 
 
 @pytest.mark.asyncio
@@ -696,10 +474,9 @@ async def test_a_client_update_without_a_credential_is_not_a_credential_write(
     assert descriptor is not None
     params = {"client_id": "console-client", "representation": {"redirectUris": []}}
 
-    assert runs_at_once_in_console(_person(), descriptor, params=params) is True
+    assert params_write_credential("keycloak.client.update", params) is False
     asked = asked_of(descriptor, connector_id=_CONNECTOR_ID, target=None, params=params)
     assert "credential_waits" not in asked.op_class
-    assert evaluate(_asker(), asked, Lookups()).verdict is Verdict.RUN
 
 
 # -- a tenant admin's protocol mapper in the login realm ------------------------
@@ -731,7 +508,8 @@ async def _create_mapper(operator: Operator) -> tuple[dict[str, Any], respx.Rout
         },
     }
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
         mock.get(f"/admin/realms/{_REALM}/clients/{_CLIENT_UUID}").respond(
@@ -755,26 +533,16 @@ async def _create_mapper(operator: Operator) -> tuple[dict[str, Any], respx.Rout
 
 
 @pytest.mark.asyncio
-async def test_a_platform_admin_s_protocol_mapper_in_the_login_realm_runs_at_once(
-    keycloak: KeycloakConnector,
+@pytest.mark.parametrize("sign_in_age", [5, _OLD_SIGN_IN_AGE], ids=["fresh-sign-in", "old-sign-in"])
+async def test_a_platform_admin_s_protocol_mapper_in_the_login_realm_waits(
+    keycloak: KeycloakConnector, sign_in_age: int
 ) -> None:
-    dumped, post = await _create_mapper(_person(platform_admin=True))
-
-    assert dumped["status"] == "ok", dumped
-    assert post.called
-    assert await _requests() == []
-    (row,) = await _run_rows()
-    assert row["rights_change_run"] == CONSOLE_RUN_AUDIT_VALUE
-
-
-@pytest.mark.asyncio
-async def test_a_platform_admin_s_protocol_mapper_with_an_old_sign_in_waits(
-    keycloak: KeycloakConnector,
-) -> None:
-    dumped, post = await _create_mapper(_person(platform_admin=True, sign_in_age=_OLD_SIGN_IN_AGE))
+    dumped, post = await _create_mapper(_person(platform_admin=True, sign_in_age=sign_in_age))
 
     assert dumped["status"] == "awaiting_approval", dumped
     assert not post.called
+    (request,) = await _requests()
+    assert request.rights_change is True
     assert await _run_rows() == []
 
 

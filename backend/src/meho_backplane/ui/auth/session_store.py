@@ -300,7 +300,7 @@ def _get_fernet() -> Fernet:
         already operator-actionable.
     """
     global _FERNET_CACHE
-    key = get_settings().ui_session_encryption_key
+    key = get_settings().ui_session_encryption_key.get_secret_value()
     if not key:
         raise EncryptionKeyMissingError(
             "UI_SESSION_ENCRYPTION_KEY is not set; the operator-console "
@@ -463,7 +463,11 @@ async def create_session(
     session.add(row)
     await session.flush()
     mark_session_validated(
-        row.id, tenant_id=tenant_id, tenant_admin=tenant_admin, access_token=access_token
+        row.id,
+        tenant_id=tenant_id,
+        tenant_admin=tenant_admin,
+        access_token=access_token,
+        tenant_chosen=tenant_chosen,
     )
     return DecryptedSession(
         id=row.id,

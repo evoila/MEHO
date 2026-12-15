@@ -1263,9 +1263,11 @@ def test_kv_op_ids_classify_per_decision_3(op_id: str, expected_class: str) -> N
 # ---------------------------------------------------------------------------
 
 #: The KV-v2 ops that register ``requires_approval=True`` plus their
-#: ``safety_level`` posture. Read ops are excluded — they state
-#: ``requires_approval=False`` themselves.
+#: ``safety_level`` posture. ``vault.kv.read`` is one of them: it reads a
+#: credential, so it is ``dangerous``. The reads that return no value are
+#: excluded — they state ``requires_approval=False`` themselves.
 _KV_APPROVAL_CONTRACT = {
+    "vault.kv.read": "dangerous",
     "vault.kv.put": "dangerous",
     "vault.kv.patch": "dangerous",
     "vault.kv.delete": "dangerous",
@@ -1275,7 +1277,7 @@ _KV_APPROVAL_CONTRACT = {
 
 @pytest.mark.parametrize("op_id,expected_safety", sorted(_KV_APPROVAL_CONTRACT.items()))
 def test_kv_mutating_ops_require_approval(op_id: str, expected_safety: str) -> None:
-    """Mutating KV-v2 ops register ``requires_approval=True`` + their safety level.
+    """Mutating KV-v2 ops and the value read register ``requires_approval=True`` + their level.
 
     G3.15-T1 (#1409) flips ``vault.kv.put`` / ``vault.kv.delete`` to
     ``requires_approval=True`` and adds ``vault.kv.patch`` (also
@@ -1291,9 +1293,9 @@ def test_kv_mutating_ops_require_approval(op_id: str, expected_safety: str) -> N
     assert spec["safety_level"] == expected_safety, op_id
 
 
-@pytest.mark.parametrize("op_id", ["vault.kv.read", "vault.kv.list", "vault.kv.versions"])
+@pytest.mark.parametrize("op_id", ["vault.kv.list", "vault.kv.versions"])
 def test_kv_read_ops_do_not_require_approval(op_id: str) -> None:
-    """Read-only KV-v2 ops state ``requires_approval=False`` explicitly."""
+    """The KV-v2 reads that return no secret value state ``requires_approval=False``."""
     by_id = {spec["op_id"]: spec for spec in _KV_OP_SPECS}
     assert by_id[op_id]["requires_approval"] is False, op_id
 
@@ -1348,7 +1350,11 @@ def test_write_capabilities_cover_every_write_op() -> None:
     ``vault.kv.generate`` is registered from its own module, not from
     ``_KV_OP_SPECS``, and it needs approval too, so it is added by name.
     """
-    write_ops = {spec["op_id"] for spec in _KV_OP_SPECS if spec.get("requires_approval") is True}
+    write_ops = {
+        spec["op_id"]
+        for spec in _KV_OP_SPECS
+        if spec.get("requires_approval") is True and spec.get("effect") != "read"
+    }
     write_ops.add("vault.kv.generate")
     assert write_ops == set(VAULT_KV_WRITE_CAPABILITIES)
 

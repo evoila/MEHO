@@ -113,12 +113,9 @@ from meho_backplane.auth.principal_block import (
     is_principal_blocked,
 )
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import SandboxDeleteGrant, Tenant
+from meho_backplane.db.models import Tenant
 from meho_backplane.health import ui_readiness_verdict
-from meho_backplane.sandbox_mode import (
-    SANDBOX_BANNER_EXPIRY_WINDOW_DAYS,
-    sandbox_mode_active,
-)
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.ui.audit import bind_ui_view_audit
 from meho_backplane.ui.auth.revalidation import (
     StoredTokenTenantRemovedError,
@@ -340,40 +337,6 @@ def _redirect_to(location: str, *, is_htmx: bool) -> tuple[int, list[tuple[bytes
         (b"cache-control", b"no-store"),
         (b"content-length", b"0"),
     ]
-
-
-async def _stash_sandbox_banner(scope_state: dict[str, object], *, tenant_id: uuid.UUID) -> None:
-    """Count the tenant's delete grants that expire soon, for the banner (#4622).
-
-    Only with sandbox mode on; with it off the delete-grant table is never
-    read. One count query per page render. A failure leaves the count
-    unknown (``None``) rather than failing the page.
-    """
-    if not sandbox_mode_active():
-        return
-    from datetime import UTC, datetime, timedelta
-
-    from sqlalchemy import func
-
-    now = datetime.now(UTC)
-    window_end = now + timedelta(days=SANDBOX_BANNER_EXPIRY_WINDOW_DAYS)
-    try:
-        async with get_sessionmaker()() as session:
-            count = await session.scalar(
-                select(func.count())
-                .select_from(SandboxDeleteGrant)
-                .where(
-                    SandboxDeleteGrant.tenant_id == tenant_id,
-                    SandboxDeleteGrant.revoked_at.is_(None),
-                    SandboxDeleteGrant.expires_at.is_not(None),
-                    SandboxDeleteGrant.expires_at > now,
-                    SandboxDeleteGrant.expires_at <= window_end,
-                )
-            )
-        scope_state["sandbox_expiring_delete_grants"] = int(count or 0)
-    except Exception:  # pragma: no cover -- defensive
-        structlog.get_logger(__name__).warning("sandbox_banner_count_failed", exc_info=True)
-        scope_state["sandbox_expiring_delete_grants"] = None
 
 
 async def _stash_ui_readiness(scope_state: dict[str, object], *, path: str) -> None:
@@ -694,7 +657,6 @@ class UISessionMiddleware:
             scope_state["ui_session"] = session_context
             scope_state[_ROLE_NOTE_STATE_KEY] = role_from_platform_admin
             await _stash_ui_readiness(scope_state, path=path)
-            await _stash_sandbox_banner(scope_state, tenant_id=session_context.tenant_id)
 
         # G0.15-T7 (#1216): bind audit contextvars per-request happens
         # later, inside :func:`require_ui_session` (the FastAPI
@@ -708,7 +670,15 @@ class UISessionMiddleware:
         # contextvars on the *response* side, after the handler returns
         # but before forwarding the buffered response.
 
-        await self.app(scope, receive, send)
+        # A signed-in person in a chosen tenant reads the targets of the
+        # whole tenant: a console page has no MCP profile and no agent
+        # connector list. With no chosen tenant no view is bound, so such a
+        # page cannot read a target.
+        if not session_context.tenant_chosen:
+            await self.app(scope, receive, send)
+            return
+        with bound_target_view(WHOLE_TENANT):
+            await self.app(scope, receive, send)
 
 
 async def require_ui_session(request: Request) -> UISessionContext:
@@ -949,7 +919,7 @@ async def _reader_call_sentence(operator: Operator, request: Request) -> str | N
     from meho_backplane.auth.operator import TenantRole
     from meho_backplane.operations.reader_call import reader_call_refusal
 
-    if operator.tenant_role is not TenantRole.READ_ONLY:
+    if operator.effective_tenant_role is not TenantRole.READ_ONLY:
         return None
     form = await request.form()
     params: object
@@ -1031,8 +1001,9 @@ async def _require_ui_role(
 
             raise RoleRefusedError(READER_CHANGE_CODE, sentence)
 
+    # A platform admin counts as ``tenant_admin`` in every tenant (effective_tenant_role).
     _assert_min_role(
-        operator.tenant_role,
+        operator.effective_tenant_role,
         minimum=minimum,
         detail=detail,
         log_event=f"{log_prefix}_forbidden",

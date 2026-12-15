@@ -184,11 +184,6 @@ def reset(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
-def switch(monkeypatch: pytest.MonkeyPatch, *, on: bool) -> None:
-    monkeypatch.setenv("CUSTOM_POLICY", "true" if on else "false")
-    get_settings.cache_clear()
-
-
 def token_approver() -> Operator:
     """The person who approves with a token (no web console)."""
     return Operator(

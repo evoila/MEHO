@@ -37,7 +37,6 @@ from meho_backplane.operations.approval_queue import (
     create_pending_request,
 )
 from meho_backplane.policy.service import build_plan
-from meho_backplane.settings import get_settings
 from tests._people_behind_helpers import give_known_person
 
 # ``pg_engine`` (imported for its side effect of being a discoverable
@@ -118,7 +117,11 @@ async def _waiting_import() -> ApprovalRequest:
             target=None,
             params=params,
             params_hash=compute_params_hash(params),
-            proposed_effect={"safety_level": "caution", "preview": card},
+            proposed_effect={
+                "safety_level": "caution",
+                "registered_level": "caution",
+                "preview": card,
+            },
         )
         await session.commit()
     return request
@@ -130,8 +133,6 @@ async def test_two_clicks_at_once_end_with_one_approval_and_do_not_wait_on_each_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The first click holds the lock while it builds the plan; the second waits and is refused."""
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    get_settings.cache_clear()
     await give_known_person(_requester())
     request = await _waiting_import()
 
@@ -170,4 +171,3 @@ async def test_two_clicks_at_once_end_with_one_approval_and_do_not_wait_on_each_
         ).scalars()
     assert row.status == ApprovalRequestStatus.APPROVED.value
     assert row.reviewed_by == approved[0].reviewed_by
-    get_settings.cache_clear()

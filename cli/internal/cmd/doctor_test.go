@@ -553,7 +553,7 @@ func (s *mcpStub) handler(t *testing.T) http.Handler {
 			}
 			if s.signIn != nil {
 				status["approvals"] = map[string]any{
-					"custody": "configured", "effective_posture": "four_eyes_enforced",
+					"custody":                    "configured",
 					"delegated_decision_posture": "production_own_hand_only", "sign_in": s.signIn,
 				}
 			}

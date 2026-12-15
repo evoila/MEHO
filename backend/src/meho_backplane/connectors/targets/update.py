@@ -19,6 +19,15 @@ approved call runs. Only targets of the caller's tenant are found. The
 row found by id is locked and changed; MEHO does not look it up again
 by name.
 
+For a hosted agent with a connector list, a target of another connector
+counts as not there. For an MCP session with a profile, so does a target of
+a connector outside the profile, as in ``list_targets``: in the preview and
+when the call runs. In the run of an approved request that is the profile
+of the session that asked, whoever runs the request
+(:func:`~meho_backplane.operations.secondary_target_policy.seen_by_caller`).
+So a target that moved outside that profile while the request waited gets
+the answer of a missing target, and nothing is changed.
+
 Like ``PATCH``, only the fields in the call change. An explicit ``null``
 clears a field that can be empty (``fqdn``, ``secret_ref``, ``notes`` and
 the other nullable fields). ``name`` is not a field here: a rename is a
@@ -68,6 +77,7 @@ from meho_backplane.op_classes import declare_hidden_stored_map_values
 from meho_backplane.operations._preview import _redact_echoed_params
 from meho_backplane.operations._validate import params_problem, register_params_check
 from meho_backplane.operations.role_floors import register_role_floor
+from meho_backplane.operations.secondary_target_policy import seen_by_caller
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.extras_changes import (
@@ -373,7 +383,9 @@ async def targets_update(operator: Operator, target: Any, params: dict[str, Any]
     ``target_id`` in *params*. The row is looked up by id in the operator's
     tenant only and locked until the change commits; that row goes to
     :func:`~meho_backplane.api.v1.targets.apply_target_update`. A missing
-    or deleted target, a call with no field and every service or model
+    or deleted target, a target the caller cannot see
+    (:func:`~meho_backplane.operations.secondary_target_policy.seen_by_caller`),
+    a call with no field and every service or model
     check failure is a :class:`ValueError`; nothing is changed then.
     """
     target_id = _parse_target_id(params)
@@ -386,8 +398,9 @@ async def targets_update(operator: Operator, target: Any, params: dict[str, Any]
     sessionmaker = get_sessionmaker()
     try:
         async with sessionmaker() as session, session.begin():
-            row = await resolve_target_by_id(
-                session, operator.tenant_id, target_id, for_update=True
+            row = await seen_by_caller(
+                operator,
+                await resolve_target_by_id(session, operator.tenant_id, target_id, for_update=True),
             )
             if row is None:
                 raise ValueError(
@@ -478,14 +491,17 @@ async def build_targets_update_preview(ctx: PreviewContext) -> dict[str, Any] | 
     holds each sent field with its stored value and its new value, so the
     approver sees for example the new host. The agent's own preview holds
     ``changes`` only with ``PREVIEW_TYPED_WRITES`` on. When no live target with the
-    id exists in the caller's tenant, it says so; the call would fail.
+    id exists in the caller's tenant, or the caller cannot see it, it says
+    so; the call would fail.
     Reads only.
     """
     target_id = _parse_target_id(ctx.params)
     fields = sorted(k for k in ctx.params if k != "target_id")
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        row = await resolve_target_by_id(session, ctx.operator.tenant_id, target_id)
+        row = await seen_by_caller(
+            ctx.operator, await resolve_target_by_id(session, ctx.operator.tenant_id, target_id)
+        )
     if row is None:
         return {
             "action": TARGETS_UPDATE_OP_ID,
@@ -517,13 +533,15 @@ async def targets_update_card_warnings(ctx: PreviewContext) -> list[str]:
 
     A sent ``product`` or ``extras`` replaces the stored one; ``extras_changes``
     is merged into it; a field that is
-    not sent keeps its stored value. No live target gives no warning: the
-    call would fail.
+    not sent keeps its stored value. No live target that the caller can see
+    gives no warning: the call would fail.
     """
     target_id = _parse_target_id(ctx.params)
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        row = await resolve_target_by_id(session, ctx.operator.tenant_id, target_id)
+        row = await seen_by_caller(
+            ctx.operator, await resolve_target_by_id(session, ctx.operator.tenant_id, target_id)
+        )
     if row is None:
         return []
     extras = ctx.params.get("extras", row.extras)

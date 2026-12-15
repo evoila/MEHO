@@ -3,7 +3,7 @@
 
 """A slow write of a policy compare result, for the tests that open an approval page.
 
-With ``CUSTOM_POLICY`` on, a page that asks "may this person approve?" may
+A page that asks "may this person approve?" could
 start a write of the compare result in the background. The shared test
 setup drops that write (``_no_background_compare_write`` in
 ``tests/conftest.py``). :func:`slow_compare_write` replaces the write with

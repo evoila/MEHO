@@ -39,7 +39,7 @@ __all__ = ["ROW_PARENT_KEYS", "parent_can_run", "parent_check_value", "row_paren
 
 #: The fields of the parent that stay on the row when its inputs are kept
 #: only in the encrypted one-time store.
-ROW_PARENT_KEYS: Final[tuple[str, ...]] = ("op_id", "request_sent")
+ROW_PARENT_KEYS: Final[tuple[str, ...]] = ("op_id", "request_sent", "target")
 
 
 def _whole_numbers_as_int(value: Any) -> Any:

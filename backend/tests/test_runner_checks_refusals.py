@@ -26,7 +26,7 @@ from typing import Any
 import pytest
 import respx
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import meho_backplane.checks.investigate as inv
@@ -37,8 +37,10 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     EndpointDescriptor,
     RunnerAssignmentRow,
+    Sensor,
     SensorStatus,
     Target,
+    TenantPolicy,
 )
 from meho_backplane.gateway.deadman import _run_one_tick
 from meho_backplane.runner import wire
@@ -53,6 +55,7 @@ from ._targets_helpers import (
 from .cross.test_gateway_assignment_api import (
     _OP_SAFE,
     _RUNNER_A_ID,
+    _TARGET_NAME,
     _build_app,
     _register_connector,
     _runner_token,
@@ -156,6 +159,52 @@ async def test_a_change_of_reason_is_recorded_again(
 
     assert (await _evidence(sensor_id))["why"] == "target_unresolved"
     assert len(notices) == 1  # the Dashboard state is the same: no second notice
+
+
+@pytest.mark.asyncio
+async def test_a_runner_gets_the_host_the_check_names(
+    client: TestClient, switch_on: None, notices: list[Any]
+) -> None:
+    await _seed_runnable_world()
+    sensor_id = await _seed_sensor()
+    await _seed_dashboard(sensor_id, memo="ok")
+    async with get_sessionmaker()() as session:
+        await session.execute(
+            update(Sensor)
+            .where(Sensor.id == sensor_id)
+            .values(target={"name": _TARGET_NAME, "fqdn": "vhost.example.test"})
+        )
+        await session.commit()
+
+    items = _get_assignment(client).json()["items"]
+
+    assert [item["target_descriptor"]["fqdn"] for item in items] == ["vhost.example.test"]
+    async with get_sessionmaker()() as session:
+        stored = (
+            await session.execute(select(Target).where(Target.name == _TARGET_NAME))
+        ).scalar_one()
+    assert stored.fqdn != "vhost.example.test"
+
+
+@pytest.mark.parametrize("fqdn", ["box.example.test:8443", "[fe80::1%eth0]"])
+@pytest.mark.asyncio
+async def test_a_stored_host_that_is_not_a_plain_host_name_is_not_sent_to_a_runner(
+    client: TestClient, switch_on: None, notices: list[Any], fqdn: str
+) -> None:
+    await _seed_runnable_world()
+    sensor_id = await _seed_sensor()
+    await _seed_dashboard(sensor_id, memo="ok")
+    async with get_sessionmaker()() as session:
+        await session.execute(
+            update(Sensor)
+            .where(Sensor.id == sensor_id)
+            .values(target={"name": _TARGET_NAME, "fqdn": fqdn})
+        )
+        await session.commit()
+
+    assert _get_assignment(client).json()["items"] == []
+
+    assert (await _evidence(sensor_id))["why"] == "target_host_invalid"
 
 
 @pytest.mark.asyncio
@@ -442,3 +491,32 @@ async def test_a_failed_commit_counts_and_sends_nothing_and_the_retry_does_each_
     assert second.json() == {"accepted": 1, "duplicates": 0}
     assert _outcome("counted") - counted_before == 1
     assert len(notices) == 1
+
+
+# ---------------------------------------------------------------------------
+# Point: a stored policy part that cannot be read
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on", "notices")
+async def test_a_poll_while_the_stored_policy_cannot_be_read_gives_no_item(
+    client: TestClient,
+) -> None:
+    """Every call of the tenant waits for a person, so MEHO issues no runner work."""
+    await _seed_runnable_world()
+    sensor_id = await _seed_sensor()
+    assert _get_assignment(client).json()["items"] != []
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            TenantPolicy(
+                tenant_id=(await _sensor(sensor_id)).tenant_id,
+                document={"approvals": {"levels": {"dangerous": 42}}},
+                set_by_sub="fixture",
+            )
+        )
+
+    assert _get_assignment(client).json()["items"] == []
+    evidence = await _evidence(sensor_id)
+    assert evidence["reason"] == "not_on_runner_list"
+    assert evidence["why"] == "stored_policy_not_readable"

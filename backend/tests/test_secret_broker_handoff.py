@@ -38,13 +38,12 @@ import pytest
 import requests.exceptions
 import structlog
 from cryptography.fernet import Fernet
-from fastapi import HTTPException, Request, Response
+from fastapi import Request, Response
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from meho_backplane.agent import approval_wait
 from meho_backplane.agent.approval_wait import resume_or_surface_awaiting_approval
-from meho_backplane.api.v1.approval_reveal import reveal_approved_request
 from meho_backplane.api.v1.approvals import DecideRequestBody, decide_approval_request
 from meho_backplane.api.v1.operations import _run_approved_call, post_call
 from meho_backplane.auth import vault as vault_module
@@ -76,6 +75,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.main import app
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp.tools._call_operation_run_approved import _PROPERTY
 from meho_backplane.mcp.tools.operations import _call_operation_handler
 from meho_backplane.operations import approval_queue, dispatch, reset_dispatcher_caches
 from meho_backplane.operations._preview import PreviewContext
@@ -102,6 +102,7 @@ from meho_backplane.operations.operation_run_service import OperationRunService
 from meho_backplane.operations.requester_run_text import HOSTED_WAIT_ENDED_STEP
 from meho_backplane.operations.reveal_console_only import reveal_refusal_text
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.ssrf_guard import TARGET_SSRF_ALLOWLIST_ENV
 from tests.mcp_test_fixtures import post_mcp
 
@@ -506,7 +507,7 @@ async def test_import_writes_value_into_the_other_store(
     exported = await _export_on_a(instances)
     instances.on_b()
 
-    with structlog.testing.capture_logs() as logs:
+    with structlog.testing.capture_logs() as logs, bound_target_view(WHOLE_TENANT):
         result = await secret_handoff_import(
             _operator(_TENANT_B),
             None,
@@ -533,9 +534,10 @@ async def test_import_handoff_used_twice_fails_plainly(
     exported = await _export_on_a(instances)
     instances.on_b()
     params = _import_params(exported["handoff_token"])
-    await secret_handoff_import(_operator(_TENANT_B), None, params)
+    with bound_target_view(WHOLE_TENANT):
+        await secret_handoff_import(_operator(_TENANT_B), None, params)
 
-    with pytest.raises(SecretHandoffInvalidError) as excinfo:
+    with pytest.raises(SecretHandoffInvalidError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(_operator(_TENANT_B), None, params)
 
     message = str(excinfo.value)
@@ -554,7 +556,7 @@ async def test_import_wrong_address_fails_plainly(
     await _seed_target(_STORE_TARGET, product="vault", host="wrong-host.test.invalid")
     instances.on_b()
 
-    with pytest.raises(SecretHandoffUnreachableError) as excinfo:
+    with pytest.raises(SecretHandoffUnreachableError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
         )
@@ -574,7 +576,7 @@ async def test_import_refused_by_the_other_store_fails_plainly(
     instances.on_b()
     instances.store_a.unwrap_status = 403
 
-    with pytest.raises(SecretHandoffInvalidError) as excinfo:
+    with pytest.raises(SecretHandoffInvalidError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(_operator(_TENANT_B), None, _import_params("not-a-handoff"))
     assert "sys/wrapping/unwrap" in str(excinfo.value)
     assert instances.store_b.writes == []
@@ -587,7 +589,7 @@ async def test_import_refused_sink_login_says_handoff_is_used(
     instances.on_b()
     instances.store_b.login_exc = hvac.exceptions.Forbidden("role denied")
 
-    with pytest.raises(SecretHandoffSinkWriteError) as excinfo:
+    with pytest.raises(SecretHandoffSinkWriteError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
         )
@@ -633,7 +635,10 @@ async def test_import_digest_mismatch_writes_nothing(
     exported = await _export_on_a(instances)
     instances.on_b()
 
-    with pytest.raises(SecretHandoffDigestMismatchError) as excinfo:
+    with (
+        pytest.raises(SecretHandoffDigestMismatchError) as excinfo,
+        bound_target_view(WHOLE_TENANT),
+    ):
         await secret_handoff_import(
             _operator(_TENANT_B),
             None,
@@ -651,13 +656,14 @@ async def test_import_checks_the_fingerprint_without_case(
     exported = await _export_on_a(instances)
     instances.on_b()
 
-    result = await secret_handoff_import(
-        _operator(_TENANT_B),
-        None,
-        _import_params(
-            exported["handoff_token"], expect_fingerprint=exported["value_fingerprint"].upper()
-        ),
-    )
+    with bound_target_view(WHOLE_TENANT):
+        result = await secret_handoff_import(
+            _operator(_TENANT_B),
+            None,
+            _import_params(
+                exported["handoff_token"], expect_fingerprint=exported["value_fingerprint"].upper()
+            ),
+        )
 
     assert result["value_fingerprint"] == exported["value_fingerprint"]
     assert instances.store_b.kv[_SINK_PATH] == {"password": _VALUE}
@@ -671,7 +677,10 @@ async def test_import_of_a_handoff_without_key_refuses_the_fingerprint_check(
     instances.store_a.handoffs[token] = {"value": _VALUE}
     instances.on_b()
 
-    with pytest.raises(SecretHandoffDigestMismatchError, match="older MEHO version") as excinfo:
+    with (
+        pytest.raises(SecretHandoffDigestMismatchError, match="older MEHO version") as excinfo,
+        bound_target_view(WHOLE_TENANT),
+    ):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(token, expect_fingerprint="f" * 64)
         )
@@ -689,7 +698,8 @@ async def test_import_of_a_handoff_without_key_answers_this_installs_fingerprint
     instances.store_a.handoffs[token] = {"value": _VALUE}
     instances.on_b()
 
-    result = await secret_handoff_import(_operator(_TENANT_B), None, _import_params(token))
+    with bound_target_view(WHOLE_TENANT):
+        result = await secret_handoff_import(_operator(_TENANT_B), None, _import_params(token))
 
     assert result == {
         "status": "imported",
@@ -708,7 +718,10 @@ async def test_import_refuses_a_handoff_with_a_broken_key(
     instances.store_a.handoffs[token] = {"value": _VALUE, "check_key": check_key}
     instances.on_b()
 
-    with pytest.raises(SecretHandoffStoreError, match="check_key") as excinfo:
+    with (
+        pytest.raises(SecretHandoffStoreError, match="check_key") as excinfo,
+        bound_target_view(WHOLE_TENANT),
+    ):
         await secret_handoff_import(_operator(_TENANT_B), None, _import_params(token))
 
     assert _VALUE not in str(excinfo.value)
@@ -753,7 +766,10 @@ async def test_import_refuses_a_store_target_that_is_not_vault(instances: _Insta
     await _seed_target(_STORE_TARGET, product="linux")
     instances.on_b()
 
-    with pytest.raises(SecretHandoffStoreError, match="product 'linux'"):
+    with (
+        pytest.raises(SecretHandoffStoreError, match="product 'linux'"),
+        bound_target_view(WHOLE_TENANT),
+    ):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
         )
@@ -833,7 +849,7 @@ async def test_import_does_not_follow_a_redirect(instances: _Instances, store_ta
     instances.on_b()
     instances.store_a.unwrap_status = 302
 
-    with pytest.raises(SecretHandoffStoreError) as excinfo:
+    with pytest.raises(SecretHandoffStoreError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
         )
@@ -855,9 +871,10 @@ async def test_import_sends_the_handoff_as_the_vault_token(
 ) -> None:
     exported = await _export_on_a(instances)
     instances.on_b()
-    await secret_handoff_import(
-        _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
-    )
+    with bound_target_view(WHOLE_TENANT):
+        await secret_handoff_import(
+            _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
+        )
 
     (request,) = instances.remote_requests
     assert request.method == "POST"
@@ -952,10 +969,9 @@ _APPROVER_SUB = "approver-a"
 
 
 def _switches(monkeypatch: pytest.MonkeyPatch, **on: bool) -> None:
-    """Set the MCP switches by name (``status``, ``reveal``, ``run``)."""
+    """Set the MCP switches by name (``status``, ``run``)."""
     names = {
         "status": "MCP_OWN_REQUEST_STATUS",
-        "reveal": "MCP_REVEAL_FETCH",
         "run": "MCP_RUN_APPROVED_REQUEST",
     }
     for key, env in names.items():
@@ -1014,32 +1030,30 @@ async def _outcomes(path: str) -> list[str]:
 
 
 @pytest.mark.parametrize("status_on", [False, True])
-@pytest.mark.parametrize("reveal_on", [False, True])
 async def test_a_status_call_on_an_approved_export_runs_nothing(
     instances: _Instances,
     store_target: None,
     _registered_ops: None,
     monkeypatch: pytest.MonkeyPatch,
     status_on: bool,
-    reveal_on: bool,
 ) -> None:
-    _switches(monkeypatch, status=status_on, reveal=reveal_on)
+    _switches(monkeypatch, status=status_on)
     instances.on_a()
     request_id = await _approve_export_request()
     asker = _operator(_TENANT_A)
 
-    # approval_request_id keeps the meanings of its switches. It never runs the call.
+    # approval_request_id keeps the meaning of its switch. It never runs the call.
     try:
         answer = await _call_operation_handler(
             asker, {**_CALL, "approval_request_id": str(request_id)}
         )
     except McpInvalidParamsError:
-        assert not status_on and not reveal_on
+        assert not status_on
     else:
-        assert answer["status"] in {"pending", "denied"}, answer
-        if status_on:
-            assert "this tool cannot collect its answer" in answer["extras"]["next_step"]
-            assert "run_approved_request" in answer["extras"]["next_step"]
+        assert status_on
+        assert answer["status"] == "pending", answer
+        assert "this tool cannot collect its answer" in answer["extras"]["next_step"]
+        assert "run_approved_request" in answer["extras"]["next_step"]
     assert instances.store_a.handoffs == {}
     assert await _still_usable(request_id)
 
@@ -1216,15 +1230,23 @@ async def test_on_mcp_the_run_needs_its_switch_and_the_wait_says_so(
     assert answer["result"]["handoff_token"] in instances.store_a.handoffs
 
 
-@pytest.mark.parametrize("reveal_on", [False, True])
+def test_the_mcp_text_of_run_approved_request_has_the_words_of_the_rest_field() -> None:
+    words = "after the approval, send the same `connector_id` and `op_id`"
+
+    assert words in (CallOperationBody.model_fields["run_approved_request"].description or "")
+    assert words in _PROPERTY["description"]
+    assert "second person" not in _PROPERTY["description"]
+
+
+@pytest.mark.parametrize("status_on", [False, True])
 async def test_an_export_asked_with_reveal_gives_the_token_only_on_the_value_page(
     instances: _Instances,
     store_target: None,
     _registered_ops: None,
     monkeypatch: pytest.MonkeyPatch,
-    reveal_on: bool,
+    status_on: bool,
 ) -> None:
-    _switches(monkeypatch, reveal=reveal_on, run=True)
+    _switches(monkeypatch, status=status_on, run=True)
     instances.on_a()
     request_id = await _approve_export_request(reveal=True)
     asker = _operator(_TENANT_A)
@@ -1234,15 +1256,19 @@ async def test_an_export_asked_with_reveal_gives_the_token_only_on_the_value_pag
     assert refused["extras"]["error_code"] == "is_a_reveal"
     assert await _still_usable(request_id)
 
-    # The REST route, and the MCP input while its switch is on, are refused.
-    with pytest.raises(HTTPException) as link:
-        await reveal_approved_request(request_id, Response(), operator=asker)
-    assert str(link.value.detail).startswith("reveal_console_only: ")
-    if reveal_on:
+    # The MCP input is refused: as bad input, or with the console-only answer
+    # while the status switch is on.
+    try:
         answer = await _call_operation_handler(
             asker, {**_CALL, "approval_request_id": str(request_id)}
         )
+    except McpInvalidParamsError:
+        assert not status_on
+    else:
+        assert status_on
+        assert answer["status"] == "denied", answer
         assert answer["extras"]["error_code"] == "reveal_console_only", answer
+        assert reveal_refusal_text() in answer["error"]
     assert instances.store_a.handoffs == {}
     assert await _still_usable(request_id)
 
@@ -1301,15 +1327,11 @@ async def _decide_as_signed_in_approver(request_id: UUID) -> Any:
     )
 
 
-@pytest.mark.parametrize("reveal_on", [False, True])
 async def test_the_approval_of_an_export_asked_with_reveal_runs_nothing(
     instances: _Instances,
     store_target: None,
     _registered_ops: None,
-    monkeypatch: pytest.MonkeyPatch,
-    reveal_on: bool,
 ) -> None:
-    _switches(monkeypatch, reveal=reveal_on)
     instances.on_a()
     params = {"from": _FROM, "reveal_secret": True}
     parked = await _dispatch(
@@ -1319,7 +1341,7 @@ async def test_the_approval_of_an_export_asked_with_reveal_runs_nothing(
 
     decided = await _decide_as_signed_in_approver(request_id)
 
-    # The approval runs nothing, with the MCP switch on and off.
+    # The approval runs nothing.
     assert decided.dispatch_status == WAITING_FOR_REQUESTER
     assert decided.dispatch_next_step is not None
     assert instances.store_a.handoffs == {}
@@ -1434,6 +1456,24 @@ async def test_a_cancel_after_a_refused_claim_keeps_the_row_of_the_try(
         assert "execution_outcome" not in row.resume_result["extras"]
 
 
+def _is_the_console_only_refusal(answer: dict[str, Any]) -> None:
+    """The fixed refusal of a call that names a request stored with ``reveal_secret``."""
+    assert answer["status"] == "denied", answer
+    assert answer["error"] == f"reveal_console_only: {reveal_refusal_text()}"
+    assert "result_state" not in answer["extras"]
+    assert "run_ended_without_outcome" not in json.dumps(answer)
+
+
+async def _stored_result(request_id: UUID) -> dict[str, Any]:
+    """The result MEHO stored on the request. The web console reads it."""
+    async with get_sessionmaker()() as session:
+        row = await session.get(ApprovalRequest, request_id)
+    assert row is not None
+    assert row.resume_result is not None
+    stored: dict[str, Any] = row.resume_result
+    return stored
+
+
 @pytest.mark.parametrize("reveal", [False, True])
 async def test_a_status_read_after_a_cancel_says_the_approval_was_used(
     instances: _Instances,
@@ -1461,16 +1501,25 @@ async def test_a_status_read_after_a_cancel_says_the_approval_was_used(
 
     status = await _call_operation_handler(asker, {**_CALL, "approval_request_id": str(request_id)})
 
-    # The status says the approval was used and no outcome was recorded.
     # It does not say the operation is running, and names no step to run it.
     text = json.dumps(status)
-    assert status["status"] == "error", status
-    assert status["extras"]["error_code"] == "run_ended_without_outcome"
-    assert "The approval was used" in status["error"]
     assert "is running" not in text
     assert "run_approved_request" not in text
     assert "/reveal" not in text
     assert "--approval" not in text
+    if reveal:
+        # A request stored with ``reveal_secret`` gets no state on MCP. The
+        # stored result still says that the approval was used.
+        _is_the_console_only_refusal(status)
+        stored = await _stored_result(request_id)
+        assert stored["extras"]["error_code"] == "run_ended_without_outcome"
+        assert "The approval was used" in stored["error"]
+        assert stored["extras"]["execution_outcome"] == "uncertain"
+        return
+    # The status says the approval was used and no outcome was recorded.
+    assert status["status"] == "error", status
+    assert status["extras"]["error_code"] == "run_ended_without_outcome"
+    assert "The approval was used" in status["error"]
     # An export changes something: MEHO does not know if it happened.
     assert status["extras"]["result_state"] == "uncertain"
     assert status["extras"]["remediation"].startswith("MEHO does not know")
@@ -1565,11 +1614,17 @@ async def test_a_cancel_inside_the_claim_after_its_commit_stores_the_result(
             way="reveal" if reveal else "call",
         )
 
-    # The claim is committed, so the status says the approval was used.
+    # The claim is committed, so the stored result says the approval was used.
     assert not await _still_usable(request_id)
+    stored = await _stored_result(request_id)
+    assert stored["extras"]["error_code"] == "run_ended_without_outcome", stored
     status = await _call_operation_handler(asker, {**_CALL, "approval_request_id": str(request_id)})
-    assert status["extras"]["error_code"] == "run_ended_without_outcome", status
     assert "is running" not in json.dumps(status)
+    if reveal:
+        # A request stored with ``reveal_secret`` gets no state on MCP.
+        _is_the_console_only_refusal(status)
+    else:
+        assert status["extras"]["error_code"] == "run_ended_without_outcome", status
 
 
 #: The response size limit of the size tests, and a handoff token that makes

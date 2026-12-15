@@ -1019,6 +1019,9 @@ async def register_vault_sys_typed_operations(
         tags=["write", "mounts", "bootstrap", "dangerous"],
         safety_level="dangerous",
         requires_approval=True,
+        level_reason=(
+            "turns on a new store for secrets; set on purpose, a move down needs the owner's word"
+        ),
         llm_instructions=VAULT_SYS_MOUNTS_ENABLE_LLM_INSTRUCTIONS,
         embedding_service=embedding_service,
     )

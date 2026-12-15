@@ -242,7 +242,7 @@ async def write_agent_tool_row(
                 status_code=status_code,
                 duration_ms=Decimal(str(round(duration_ms, 3))),
                 payload=payload,
-                # The kind of caller (CUSTOM_POLICY): a hosted run's agent acts.
+                # The kind of caller: a hosted run's agent acts.
                 **caller_columns(operator),
             )
         )

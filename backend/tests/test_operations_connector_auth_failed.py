@@ -83,6 +83,8 @@ from meho_backplane.operations._errors import (
 from meho_backplane.operations._handler_resolve import get_or_create_connector_instance
 from meho_backplane.operations.dispatcher import _profile_expiry_statuses
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._confirmed_facts import confirmed_facts
 
 # ---------------------------------------------------------------------------
 # Settings / isolation fixtures (the sibling dispatcher-test pattern)
@@ -494,6 +496,8 @@ async def _insert_ingested_descriptor(
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call runs and reaches the connector.
+        **confirmed_facts(method),
     )
     session.add(descriptor)
     await session.commit()
@@ -675,6 +679,8 @@ async def _restage_hint_via_dispatch(
     )
     target = _FakeTarget(name=target_name, host="vrli.example.test")
     target.secret_ref = secret_ref
+    if caller is PrincipalKind.AGENT:
+        await give_read_everything(_TENANT, "op-restage-hint")
     result = await dispatch(
         operator=Operator(
             sub="op-restage-hint",
@@ -2117,7 +2123,8 @@ async def test_dispatch_recovers_non_idempotent_post_on_401(
 
     target = _FakeTarget(name="example-vcenter", host="vcenter.example.test")
     result = await dispatch(
-        operator=_make_operator(),
+        # A confirmed imported change is ``caution``: a person in the web console runs it.
+        operator=_make_operator().model_copy(update={"web_session": True}),
         connector_id="vcfops-rest-recovering-9",
         op_id="POST:/api/v2/events",
         target=target,

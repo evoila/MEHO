@@ -100,6 +100,12 @@ redaction (the tag documents the broker permission the credential needs):
 | `rabbitmq-definitions` | `definitions` | `administrator` |
 | `rabbitmq-raw` | `request` (GET/HEAD passthrough, declared as a change) | `monitoring` |
 
+Each curated op also carries the tag `read-only`. `rabbitmq.request` does
+not: the tag follows the declared effect (`_op` in `ops.py`), and that op
+is declared as a change. Tags are part of the text that the meaning search
+of `search_operations` ranks, so a start embeds a row again when its tags
+changed.
+
 Vhost-scoped ops (`exchanges`, `queues`, `bindings`, `policies`,
 `shovels`, `shovel_status`) accept an optional `vhost` param appended as a
 percent-encoded path segment (`/api/queues/%2F`). `shovel_status` is

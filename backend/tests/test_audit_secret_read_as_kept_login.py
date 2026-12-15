@@ -159,6 +159,8 @@ async def _register(op_id: str, handler: Any, embedding: AsyncMock) -> None:
         when_to_use=None,
         embedding_service=embedding,
         safety_level="safe",
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 

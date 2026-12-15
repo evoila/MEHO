@@ -22,6 +22,35 @@ ungated for a service principal (e.g. `POST:/vcenter/vm/{vm}/hardware/disk`).
 
 ## The model (two decisions, one PR)
 
+**Since release 0.50.** The policy model decides every call
+(`decide_call`, see [policy.md](policy.md), "The decision of a call").
+For an operation that declares all nine facts, a live standing grant or
+run approval covers a waiting call of a service login by its level: up
+to `dangerous`, never `destructive`, also for a credential call or an
+address from the caller. A run approval covers it only while the person
+who approved it may approve the call at that level
+([run-approvals.md](run-approvals.md)). No cover helps a Keycloak write in MEHO's
+own login realm (`grant_cover_check.py`), a call that always waits by a
+rule for the call itself ("wait when set", a credential call by its input
+or its connector's mark), or an operation marked "a person approves each
+call". Grant create (`_review_by_level`) refuses a maker without the
+operation's role, a wildcard in the operation id, the connector id or the
+login, and an operation that no grant can cover: a `destructive` level in
+force, or every call of it waits. A grant that names one target is checked
+with that target, so a target marked high risk counts
+(`cover_refusal_by_level`); a target the maker's tenant does not have is
+refused. A target name pattern (`target_name_pattern`) is stored as
+before. A request for a run approval passes the same check. A standing
+grant covers a call up to `dangerous`, never `destructive`. MEHO makes,
+reads, renews and uses no delete grant. Migration `0206` ends every live
+standing grant, delete grant and run approval when the upgrade runs its
+database step. Every start ends a live delete grant too
+(`operations/old_policy_rows.py`). The rules below (`never_covered_reason`, the delete sign, the
+credential refusals) still hold for an open row:
+a typed or multi-step operation that leaves out one of the nine facts
+(every connector package operation today). The gate section below
+describes the gate before release 0.50.
+
 **Operator decisions recorded at ship time (2026-08-27):**
 
 1. Standing scoped auto-approval grants for service principals are
@@ -114,21 +143,20 @@ above (`approval_off_rights_change`), for an operation with a caller-address
 parameter (`approval_off_caller_address`), and for a destructive operation
 (`approval_off_destructive`). The table "Edit rules" in `spec-ingestion.md`
 has the full list.
-At call time, for a service login outside sandbox mode, the gate first
+At call time, for a service login, the gate first
 asks `policy/fixed_rules.py::fixed_rule_for`. When it names a rule (a
 credential call, a change of rights or of the policy, a destructive
 operation, a delete, a caller-address field), the gate looks up no
 standing grant and no run approval, and logs
 `policy_gate_fixed_rule_no_grant` with the rule id. The wait reason the
 caller reads stays the same. In the other cases (per-call approval,
-always wait, a root shell command) and in sandbox mode, one function gives
+always wait, a root shell command), one function gives
 these refusals: `never_covered_reason` in `service_grants.py`. It returns
 the kind and the reason of the first that holds: a credential call,
 per-call approval, a caller-address field, always wait, a delete sign.
 The run approval gate uses the same function in `_never_covered`, and
 also refuses a root shell command there
-([run-approvals.md](run-approvals.md)). Only a delete sign leaves room for
-a sandbox delete grant.
+([run-approvals.md](run-approvals.md)).
 
 ### Credential calls
 
@@ -187,20 +215,6 @@ grant and no run approval covers it.
   `raise_descriptor_for_params` sets `requires_approval` and
   `credential_call` on the row of each of their calls, so a person's own
   call waits too, also when the stored row asks for no approval.
-- One exception: `declare_sandbox_delete_grant` (`op_classes.py`; today
-  only `k8s.delete`). In sandbox mode a live delete grant may still cover
-  an op marked there, and only a delete grant: no standing grant, no
-  agent grant, no run approval and no approval override does. The mark
-  refuses an op with a credential class. The exception opens only when
-  the op has a delete sign other than `hard_to_undo`: a delete name or
-  pattern, a vendor delete action name, the `destructive` level, the HTTP
-  verb `DELETE` or the `destructive` tag. `hard_to_undo` never opens it,
-  with the switch `CUSTOM_POLICY` on or off: such an op with only
-  `hard_to_undo` is covered by no grant, and a delete grant for it is
-  refused. `_sandbox_delete_exception` in
-  `service_grants.py` holds the rule, for the grant lookup, for grant
-  create, for a step of a multi-step operation and for the step list
-  (`classify_subop_grantability`).
 - For a family of op ids a connector gives a match function instead:
   `declare_credential_capable_match` (`op_classes.py`). Today the
   Kubernetes connector matches the operations an ingest makes from a
@@ -263,16 +277,6 @@ grant and no run approval covers it.
   (`service_grants.CREDENTIAL_CARD_LINE`; for a `credential_use` call
   `CREDENTIAL_USE_CARD_LINE`, which says "it uses a credential"). The
   approval card shows it.
-- With the switch `CUSTOM_POLICY` on, the params of one call can also give
-  it a delete sign: a connector's delete check (`declare_delete_check`,
-  `op_classes.py`) says the call deletes something, for example
-  `argocd.app.sync` or `argocd.app.rollback` with `prune` `true`. The
-  row of that call gets `delete_call_reason`, and
-  `_delete_shaped_reason_by_descriptor` reads it. No grant and no run
-  approval covers the call; grant create still takes the operation, since
-  its calls without the param delete nothing. The approval request has
-  `delete_wait` in its proposed effect, the sentence of the check, and the
-  approval card shows it.
 - A grant row that names such an op stays stored, but it never runs the
   call. `meho service-principals grants list` shows it as before.
 - The child operation check (`governed_subops.classify_subop_grantability`)
@@ -283,10 +287,6 @@ grant and no run approval covers it.
   a secret tag (`secret-write`, `credential-mint`, ...), by a
   secret-shaped parameter name on a write, or by a secret-shaped text
   field in its answer that it did not declare plain.
-- The shadow evaluator marks such a call `credential` (no grant and no
-  run approval clears it, `policy/floors.py::NO_GRANT_MARKS`) and, when it
-  waits, `credential_waits` (the floor of the same name, for an agent
-  and a service login).
 A call that sets a param a connector marks with `declare_wait_when_set`
 (`op_classes.py`; today `secret_field_map` and `flight_recorder_capture`
 of `targets.register`) waits for a person too: the dispatcher marks that
@@ -344,12 +344,14 @@ with no approval, so the person who makes the grant needs the same role,
 like the person who approves a parked call. `_review` checks
 `role_floor_denial(op_id, creator_role)` and raises `GrantRoleFloorError`
 (a `GrantValidationError`) below the floor. Every path that makes a grant
-passes `_review`: `create` and the renewal of delete grants. Both take
+passes `_review`: `create`. It takes
 `creator_role`, the role of the person. Its default is `operator`, the
 lowest role that makes grants, so a caller that does not pass it is held to
 the floor. REST answers 403 `role_floor_required: <op> needs the
-tenant_admin role; your role is operator`. The console passes the
-session's role; its grant writes need `tenant_admin` anyway.
+tenant_admin role; your role is operator`. REST and the console both pass
+the role from the helper (`Operator.effective_tenant_role`), so a platform
+admin is not refused below the floor, whatever their role group in the
+tenant is. The grant writes of the console need `tenant_admin` anyway.
 
 **No grant makes or changes a target.** `targets.register` and
 `targets.update` mark `host` and `fqdn` as addresses MEHO connects to, so
@@ -530,11 +532,10 @@ A grant is the **floor** of what runs unattended, never a bypass of a
 modeled destructive gate, so `ServicePrincipalGrantService.create` refuses
 delete-shaped ops:
 
-- **by configured pattern** (`Settings.service_grant_delete_shaped_patterns`,
-  env `SERVICE_GRANT_DELETE_SHAPED_PATTERNS`, `fnmatchcase` over the op id;
-  default `DELETE:*`, `*.delete`, `*.destroy`, `*.remove`, `*.purge`,
-  `POST:/vswitch/*`; with the switch `CUSTOM_POLICY` on, the setting only
-  adds to these and never removes one),
+- **by a built-in name pattern** (`STANDING_GRANT_DELETE_PATTERNS` in
+  `delete_names.py`, `fnmatchcase` over the op id: `DELETE:*`, `*.delete`,
+  `*.destroy`, `*.remove`, `*.purge`, `POST:/vswitch/*`; an install cannot
+  change the list),
 - **by vendor action name** (#4632): an ingested op id whose last path part
   starts with `Destroy`, `Delete`, `Remove` or `Unregister`, for example
   `POST:/VirtualMachine/{moId}/Destroy_Task`. The word may also follow a
@@ -544,23 +545,19 @@ delete-shaped ops:
   the HTTP method nor a pattern sees these deletes. The word list and the
   rule are the ingest parser's, in `meho_backplane/delete_names.py`; the
   parser, the grant service, the flight recorder and the stored-delete
-  review all import that one module. This sign does **not** depend on the
-  pattern setting: a changed `SERVICE_GRANT_DELETE_SHAPED_PATTERNS` keeps
-  it. Lookalikes such as `Destroyer_Task` or `Reset_Task` stay grantable,
+  review all import that one module. Lookalikes such as `Destroyer_Task` or `Reset_Task` stay grantable,
   and
 - **by descriptor** (best-effort when a descriptor resolves via
   `lookup_descriptor`): the `destructive` safety tier (#3183), the HTTP
-  `DELETE` verb, a hand-authored `destructive` tag on a typed op, or,
-  with the switch `CUSTOM_POLICY` on, `hard_to_undo` on the operation's
-  own definition.
+  `DELETE` verb, or a hand-authored `destructive` tag on a typed op.
+  `hard_to_undo` is no delete sign.
 
 The first two signs need only the op id (`delete_shaped_refusal_reason`),
 so they also work for an op with no stored row. All three signs are one
 rule, `delete_grant_reason`, and it is consulted at **both** ends:
 create-time (above) and dispatch-time (`consult_and_record_grant`). So a
 grant row that is older than the sign can never satisfy the op: a grant
-made before a pattern joined the list (a release that adds one, or an
-operator who adds one to `SERVICE_GRANT_DELETE_SHAPED_PATTERNS`), a grant
+made before a pattern joined the list (a release that adds one), a grant
 predating an op's promotion into the `destructive` tier, or a grant row
 written for a VI-JSON delete. An inner step of a multi-step operation
 reaches the gate as an in-memory record with only its declared level — no
@@ -570,8 +567,7 @@ what catches `Destroy_Task`, and the pattern list is what catches an inner
 can never satisfy a destructive op" hold whether the grant is being created
 or consulted. A grant row that already exists for such an op stays in the
 list but never lets the op run; revoke it with
-`meho service-principals grants revoke <id>`. The one exception is an
-instance in sandbox mode; see [Sandbox mode](#sandbox-mode-4622) below.
+`meho service-principals grants revoke <id>`.
 
 Ops the workflow models as its human gate (e.g. a bring-up start) are
 expected to stay ungranted — the grant list is the floor, not a bypass.
@@ -666,130 +662,34 @@ runner gets 403 `human_principal_required`. Every set and clear writes an
 audit row (`service_read_scope.set` with the stored entries,
 `service_read_scope.clear`).
 
-## Sandbox mode (#4622)
+## No delete grant
 
-Decision record: [`docs/decisions/sandbox-mode.md`](../decisions/sandbox-mode.md).
-Sandbox mode is one setting for the whole instance. It says that the
-instance holds only disposable test systems: systems built for one test
-and deleted after it. On such an instance a tenant admin may give a
-service principal a **delete grant**: a standing grant for an operation
-with a delete sign (the `destructive` level, the HTTP verb `DELETE`, the
-`destructive` tag, a delete name, a vendor delete action name, or, with
-the switch `CUSTOM_POLICY` on, `hard_to_undo` on the operation's own
-definition), or for
-a delete step of a multi-step operation. So an automated test run can
-build, change and delete its own systems with no wait for a person. Every
-other instance keeps the rules above.
+Sandbox mode and delete grants are gone. On every install:
 
-What the code does:
-
-- **The switch.** `MEHO_SANDBOX_MODE` and `MEHO_SANDBOX_MODE_CONFIRM` are
-  `Settings` fields read at boot only. `meho_backplane/sandbox_mode.py`
-  checks them (`check_sandbox_settings`): the mode on needs the confirm
-  value, it must equal the host of the MCP resource URI, and that host
-  needs a dot-separated part that is exactly `sandbox`. Then the mode is
-  stored in the one-row table `sandbox_mode_state` with one insert that
-  only one process can win, and read back (`store_or_check_sandbox_mode`);
-  a stored mode that differs from the setting refuses the start. The mode
-  is fixed for the life of the database. Every runtime reader uses the
-  process flag `sandbox_mode_active()`, set once at boot. Migration `0115`
-  stores `false` in every database that existed before it.
-- **Where delete grants live.** In their own table, `sandbox_delete_grant`
-  (`SandboxDeleteGrant`, same shape and indexes as the ordinary table). An
-  older build never reads it, and MEHO with the mode off never reads or
-  writes it (`_grant_models()` returns the ordinary table alone). So after
-  a rollback, and on every other instance, every delete and every delete
-  step waits for a person again.
-- **Creating one.** `ServicePrincipalGrantService.create(...,
-  from_console=True)`. With the mode on, an op with a delete sign
-  (`delete_grant_reason`) becomes a delete grant instead of a refusal. It
-  needs the console mark, which only the console route sets in server code
-  (no request field, header or token claim can set it; otherwise
-  `DeleteGrantConsoleOnlyError`, HTTP 403 `delete_grant_console_only` on
-  REST), and an expiry within 30 days (`SANDBOX_DELETE_GRANT_MAX_DAYS`).
-  **The REST setting (#5251).** With `MEHO_SANDBOX_DELETE_GRANTS_FROM_API`
-  on (a `Settings` field, read at boot only, default `false`; chart value
-  `sandboxMode.deleteGrantsFromApi`), REST and the CLI may create a delete
-  grant too: `POST /api/v1/service-principals/grants` passes
-  the caller's role as `creator_role`, and an `operator` without `tenant_admin` gets
-  `DeleteGrantNeedsTenantAdminError`, HTTP 403
-  `grants_require_tenant_admin`. A machine token still gets 403 before the
-  route runs. The checks are the console's (`_review`). The mode check
-  runs first, so outside sandbox mode the setting changes nothing. The
-  CLI sends a delete op to the server and shows its answer, because only
-  the server knows the setting. The audit row of `service_grant.create`
-  carries `payload.created_via` (`console` or `api`). Renewal stays in
-  the console; a script renews by revoking and creating again. The console
-  route itself runs only for a tenant admin who is a person
-  (`is_human_principal`): a console session that holds an agent, service
-  or runner token gets 403 `human_principal_required`, as on REST.
-  Ordinary grants keep today's rules in every mode. List, get, revoke, the
-  orphan check and the console page cover both tables; a read entry
-  carries `delete_grant=True` for a delete grant.
-- **Renewing a set.** `ServicePrincipalGrantService.renew_delete_grants(...,
-  from_console=True)` renews the live delete grants (not revoked, not
-  expired) of one service principal together, with one new expiry. Each
-  grant passes the same review as a new grant (`_review`): the mode is
-  on, the call comes from the console, the op still has a delete sign,
-  and the expiry is within 30 days. One failed check renews nothing. Then,
-  in one transaction, each old row is revoked with the reason `renewed`
-  and a new row takes its place. The console grant page shows the form
-  (`grants/_renew.html`, `POST /ui/grants/service/renew-delete-grants`)
-  only with the mode on; there is no REST or CLI path. MEHO never renews
-  a grant by itself.
-- **Using one.** `consult_and_record_grant` gets the call's `preview_hash`
-  and `params` from the gate (`policy_gate(..., preview_hash, params)`,
-  passed by the dispatcher; the step gate passes the params only). With
-  the mode on and a delete sign on the op, `_consult_delete_grant` looks
-  up a live delete grant first. A `destructive` call then runs the same
-  two checks the park path runs (`dispatcher.destructive_binding_evidence`:
-  the preview hash must match a fresh server-side preview, and the blast
-  radius must be valid) **before** the grant-use row is written; a failed
-  check writes no row and the park path returns the exact refusal
-  (`preview_binding_required`, `preview_hash_mismatch`,
-  `blast_radius_required`). A step gate or a child call presents no hash,
-  so a `destructive` step or child stays refused. A delete below
-  `destructive` needs no hash. With no delete grant the call falls through
-  to the rules above, so an ordinary grant never changes its verdict.
-  A delete grant covers a call that always waits (a credential call) only
-  for an op marked with `declare_sandbox_delete_grant` (today only
-  `k8s.delete`). For such an op only the delete grant table is read. A
-  step of a multi-step operation is cleared by the delete grant only in a
-  run that no person approved yet; in a run that goes on after an
-  approval, the step waits for its own approval, as every credential step
-  does.
-- **Role checks in a handler.** A service login has the `operator` role
-  on purpose. An op whose handler asks for `tenant_admin` must let a
-  service principal through when its call runs at once in sandbox mode,
-  or the delete grant cannot help. `targets.remove` does this (#5480): the
-  handler checks `sandbox_mode_active()`, the principal kind and the
-  gate's verdict (`policy_decision_var` is `auto-execute`). See
-  [`targets.md`](targets.md#removing-a-target-targetsremove).
-- **The grant-use row.** `payload.delete_grant = true`, plus
-  `preview_hash` and `blast_radius` for a `destructive` call, or
-  `proposed_effect` for a delete below it. A step's row names its
-  multi-step operation through `parent_audit_id`.
-- **The step list.** `GET /api/v1/operations/governed-subops` (CLI:
-  `meho operation subops`) marks delete steps grantable with the mode on.
-  This holds for `k8s.delete` too: it is a credential step, but it has
-  the mark `declare_sandbox_delete_grant`.
-- **Display.** `/ready` has a top-level `sandbox_mode` (`"on"` / `"off"`)
-  for every caller and `features.approval_queue.sandbox_mode`;
-  `GET /api/v1/health` has `sandbox_mode`; `meho status` prints one line
-  when it is on; every console page shows a banner, with the number of
-  delete grants that expire within 7 days.
-- **The audit mark.** `audit_log.sandbox_mode` (boolean, not null,
-  database default `false`). One model default reads the process flag, so
-  every writer stamps it.
-- **Chart.** `sandboxMode.enabled`, `sandboxMode.confirmHost` and
-  `sandboxMode.deleteGrantsFromApi` (rendered only with `enabled`); the
-  render fails when the host is not `ingress.host`; the notes warn.
-
-Tests: `test_sandbox_mode_boot.py`, `test_sandbox_mode_grants.py`,
-`test_sandbox_mode_verdict_table.py` (with
-the checked-in mode-off table `tests/data/sandbox_mode_verdict_table_off.json`),
-`test_sandbox_mode_audit_mark.py`, `test_sandbox_mode_display.py`,
-`test_chart_sandbox_mode.py`, `migrations/test_migration_0115_add_sandbox_mode.py`.
+- A standing grant covers a call up to `dangerous`, never `destructive`
+  (see "The model" above). A `destructive` call of a service principal
+  always waits for a person.
+- MEHO makes, reads, renews and uses no delete grant. Grant create refuses
+  an operation with a delete sign, as the "Delete-shaped guardrail"
+  above says.
+- The table `sandbox_delete_grant` (`SandboxDeleteGrant`) and the one-row
+  table `sandbox_mode_state` stay in the database as data. Nothing reads
+  or writes them.
+- The delete names are the built-in list `STANDING_GRANT_DELETE_PATTERNS`
+  in `delete_names.py`. An install cannot change it.
+- `targets.remove` runs only under a login with the `tenant_admin` role,
+  for every caller: every call waits, and it runs under the login of the
+  Admin who approves it.
+- The audit column `audit_log.sandbox_mode` records whether test mode
+  (`YOLO_MODE`, see [test-mode.md](test-mode.md)) was on when the row was
+  written. This holds for rows written since release 0.50. A row written
+  by an older release keeps its value: whether the old sandbox mode was
+  on. Test mode is the one switch for a test install.
+- MEHO does not read the install variables `MEHO_SANDBOX_MODE`,
+  `MEHO_SANDBOX_MODE_CONFIRM` and `MEHO_SANDBOX_DELETE_GRANTS_FROM_API`;
+  the start writes a warning for each one that is still set
+  ([policy.md](policy.md), "Install variables that MEHO no longer
+  reads"). The Helm chart has no `sandboxMode` keys.
 
 ## Governed-subop discovery (#3349)
 
@@ -935,7 +835,7 @@ on one of these routers has no matching CLI verb in that reference.
   `policy_gate` (`connector_id` param).
 - `operations/dispatcher.py` / `operations/composite.py` — pass
   `connector_id` into `policy_gate`.
-- `settings.py` — `service_grant_delete_shaped_patterns`.
+- `delete_names.py` — `DELETE_SHAPED_OP_ID_PATTERNS`, the built-in list of delete names.
 
 ## Known limitations
 

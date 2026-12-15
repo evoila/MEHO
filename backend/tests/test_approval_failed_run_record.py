@@ -48,6 +48,7 @@ from meho_backplane.operations import dispatch, grant_approval, reset_dispatcher
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
@@ -136,7 +137,8 @@ async def keycloak_target() -> AsyncIterator[Any]:
             )
         )
         await session.commit()
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     connector = KeycloakConnector(credentials_loader=_stub_admin_loader)
     from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 

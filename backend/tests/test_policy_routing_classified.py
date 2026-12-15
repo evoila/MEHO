@@ -1,18 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Approver routing by category on a real call (``POLICY_APPROVER_ROUTING``).
+"""A stored classification and routing change no real call.
 
-The category is the one the classification gives the operation
-(``POLICY_CLASSIFICATION``). Nothing here puts it on the request by hand:
-the call goes through ``call_operation``, waits for approval, and the
-request stores the group kinds of the ``category`` entry.
-
-A tenant may move the operation to another category for its own rules:
-by file import, by the single classification edit, by an override of the
-operation, or by a row written straight into the database. The install's
-routing still uses the category the install's file alone gives, so the
-click and ``meho policy explain`` keep the install's groups.
+The install's file gives the operation a category and routes that
+category. No call reads either: the looked-up row has no category, and a
+call or a step that waits for approval stores no group kinds.
 """
 
 from __future__ import annotations
@@ -29,15 +22,13 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, OperationPolicyOverride, TenantPolicy
 from meho_backplane.operations._lookup import lookup_descriptor
-from meho_backplane.operations.approval_queue import ApprovalRoutingError, approve_request
+from meho_backplane.operations.approval_queue import approve_request
 from meho_backplane.operations.composite import enforce_subop_policy
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.document import file_sha256
-from meho_backplane.policy.explain import _request_approvers
 from meho_backplane.policy.service import apply_policy, build_plan
 from meho_backplane.policy.store import ClassificationEdit, set_classification
-from meho_backplane.policy.who_approves import approvers_for
 from meho_backplane.settings import get_settings
 from tests._people_behind_helpers import give_known_person
 
@@ -59,8 +50,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "true")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -127,18 +116,18 @@ async def _request() -> ApprovalRequest:
 
 
 @pytest.mark.asyncio
-async def test_the_looked_up_row_carries_its_category(embedding: AsyncMock) -> None:
+async def test_the_looked_up_row_carries_no_category(embedding: AsyncMock) -> None:
     await _register(embedding)
     await _store_policy(_NETWORK_TO_SA)
 
     descriptor = await lookup_descriptor(tenant_id=_TENANT, op_id=_OP, **_FIX)
 
     assert descriptor is not None
-    assert descriptor.policy_category == "network"
+    assert descriptor.policy_category is None
 
 
 @pytest.mark.asyncio
-async def test_a_waiting_call_stores_the_kinds_of_its_category(embedding: AsyncMock) -> None:
+async def test_a_waiting_call_stores_no_group_kinds(embedding: AsyncMock) -> None:
     await _register(embedding)
     await _store_policy(_NETWORK_TO_SA)
 
@@ -146,29 +135,13 @@ async def test_a_waiting_call_stores_the_kinds_of_its_category(embedding: AsyncM
 
     assert call["status"] == "awaiting_approval", call
     row = await _request()
-    assert row.approver_roles == ["Operators", "Admins"]
-    assert row.approver_rule == "install:routing[0]"
+    assert row.approver_roles is None
+    assert row.approver_rule is None
 
 
 @pytest.mark.asyncio
-async def test_without_classification_a_category_entry_fits_no_call(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "false")
-    get_settings.cache_clear()
-    await _register(embedding)
-    await _store_policy(_NETWORK_TO_SA)
-
-    call = await call_operation(_service(), _CALL)
-
-    assert call["status"] == "awaiting_approval", call
-    row = await _request()
-    assert row.approver_rule == "default"
-
-
-@pytest.mark.asyncio
-async def test_a_waiting_step_stores_the_kinds_of_its_category() -> None:
-    """The step gate of a multi-step operation passes the step's category on."""
+async def test_a_waiting_step_stores_no_group_kinds() -> None:
+    """The step gate of a multi-step operation stores no group kinds either."""
     await _store_policy(_NETWORK_TO_SA)
 
     gate = await enforce_subop_policy(
@@ -184,8 +157,8 @@ async def test_a_waiting_step_stores_the_kinds_of_its_category() -> None:
     assert gate is not None
     assert gate.status == "awaiting_approval", gate
     row = await _request()
-    assert row.approver_roles == ["Operators", "Admins"]
-    assert row.approver_rule == "install:routing[0]"
+    assert row.approver_roles is None
+    assert row.approver_rule is None
 
 
 # ---------------------------------------------------------------------------
@@ -303,65 +276,6 @@ async def _approve(request_id: uuid.UUID, person: Operator) -> ApprovalRequest:
         return request
 
 
-async def _explained(row: ApprovalRequest) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The groups ``meho policy explain`` names for a call and for the waiting request."""
-    descriptor = await lookup_descriptor(tenant_id=_TENANT, op_id=_OP, **_FIX)
-    assert descriptor is not None
-    call = await approvers_for(tenant_id=_TENANT, connector_id=_CONNECTOR, descriptor=descriptor)
-    async with get_sessionmaker()() as session:
-        request = await _request_approvers(session, row, "caution")
-    return call.groups, request.groups
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("move", list(_MOVES))
-async def test_a_tenant_that_moves_the_operation_keeps_the_install_routing(
-    embedding: AsyncMock, move: str
-) -> None:
-    setup, category = _MOVES[move]
-    await _register(embedding)
-    await _import(_INSTALL_FILE)
-    await setup()
-
-    call = await call_operation(_service(), _CALL)
-
-    assert call["status"] == "awaiting_approval", call
-    row = await _request()
-    assert row.approver_category == category
-    assert row.approver_install_category == "network"
-    assert row.approver_roles == ["Admins"]
-    assert await _explained(row) == (("MEHO-Admins",), ("MEHO-Admins",))
-    with pytest.raises(ApprovalRoutingError):
-        await _approve(row.id, _person("person-operator", TenantRole.OPERATOR))
-    approved = await _approve(row.id, _person("person-admin", TenantRole.TENANT_ADMIN))
-    assert approved.status == "approved"
-
-
-@pytest.mark.asyncio
-async def test_the_click_routes_the_install_entries_with_the_install_category(
-    embedding: AsyncMock,
-) -> None:
-    """Also when the stored groups are wider, the click keeps the install's groups."""
-    await _register(embedding)
-    await _import(_INSTALL_FILE)
-    await _move_by_database_row()
-    await call_operation(_service(), _CALL)
-    row = await _request()
-    async with get_sessionmaker()() as session:
-        stored = await session.get(ApprovalRequest, row.id)
-        assert stored is not None
-        stored.approver_roles = ["Operators", "Admins"]
-        await session.commit()
-
-    assert await _explained(await _request()) == (("MEHO-Admins",), ("MEHO-Admins",))
-    with pytest.raises(ApprovalRoutingError) as caught:
-        await _approve(row.id, _person("person-operator", TenantRole.OPERATOR))
-    assert caught.value.reason_text == (
-        "The install's routing (`install:routing[0]`) lets only MEHO-Admins approve this "
-        "change. You are in MEHO-Operators. A tenant's routing can only narrow it."
-    )
-
-
 # ---------------------------------------------------------------------------
 # The install's classification gives the operation two categories
 # ---------------------------------------------------------------------------
@@ -375,28 +289,3 @@ _INSTALL_TWO_CATEGORIES = (
     "  - {match: {category: network}, approvers: [Admins]}\n"
     "  - {match: {category: storage}, approvers: [Admins]}\n"
 )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("tenant_moves", [True, False])
-async def test_an_install_category_that_is_not_known_lets_no_group_approve(
-    embedding: AsyncMock, tenant_moves: bool
-) -> None:
-    """The operation is registered after the install's import, so the import saw no conflict."""
-    await _import(_INSTALL_TWO_CATEGORIES)
-    await _register(embedding)
-    if tenant_moves:
-        await _move_by_file_to_own_category()
-
-    call = await call_operation(_service(), _CALL)
-
-    assert call["status"] == "awaiting_approval", call
-    row = await _request()
-    assert row.approver_install_category == ""
-    assert row.approver_roles == []
-    assert row.approver_rule == "category_not_stored"
-    assert await _explained(row) == ((), ())
-    with pytest.raises(ApprovalRoutingError):
-        await _approve(row.id, _person("person-operator", TenantRole.OPERATOR))
-    with pytest.raises(ApprovalRoutingError):
-        await _approve(row.id, _person("person-admin", TenantRole.TENANT_ADMIN))

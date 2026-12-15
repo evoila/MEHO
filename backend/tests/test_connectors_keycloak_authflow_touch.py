@@ -73,6 +73,7 @@ from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 _OP = "keycloak.authflow.ensure_approval_touch"
@@ -165,7 +166,8 @@ async def kc() -> AsyncIterator[KeycloakConnector]:
 
 async def _run(params: dict[str, Any]) -> dict[str, Any]:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
@@ -520,7 +522,8 @@ async def test_op_waits_for_approval_and_the_card_names_client_and_flow(
 ) -> None:
     fake = FakeKeycloak(client=_client())
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         fake.mount(mock)
         parked = await dispatch(

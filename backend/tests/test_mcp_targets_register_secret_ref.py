@@ -20,7 +20,6 @@ from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors.targets.schemas import TARGETS_REGISTER_RESPONSE_SCHEMA
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import Tenant
-from tests._register_runs_as_approved import person_register_runs_as_approved  # noqa: F401
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
     client_with_operator,  # noqa: F401 — pytest-discovered fixture
@@ -28,9 +27,8 @@ from tests.mcp_test_fixtures import (
     required_settings_env,  # noqa: F401 — pytest-discovered autouse fixture
 )
 
-pytestmark = pytest.mark.usefixtures(
-    "person_token_writes_run_at_once", "person_register_runs_as_approved"
-)
+# MCP calls come with a token; these tests check executed writes.
+pytestmark = pytest.mark.usefixtures("person_token_runs_up_to_dangerous")
 
 
 @pytest_asyncio.fixture
@@ -56,7 +54,6 @@ def test_register_response_schema_requires_secret_ref_fields() -> None:
     assert {"secret_ref", "secret_ref_derived"} <= set(TARGETS_REGISTER_RESPONSE_SCHEMA["required"])
 
 
-@pytest.mark.usefixtures("person_token_writes_run_at_once")
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
 @pytest.mark.parametrize(
     ("extra", "expected_ref", "expected_derived"),

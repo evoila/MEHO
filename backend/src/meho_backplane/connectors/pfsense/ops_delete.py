@@ -52,7 +52,7 @@ so they ride the hardest gate MEHO has (decision
 ``docs/decisions/governed-delete-operations.md``): mandatory human approval
 always (no agent path, no standing grant -- both op-ids match the
 single-source ``*.delete`` delete-shaped classifier
-:data:`~meho_backplane.settings._DEFAULT_SERVICE_GRANT_DELETE_SHAPED_PATTERNS`
+:data:`~meho_backplane.delete_names.STANDING_GRANT_DELETE_PATTERNS`
 *and* carry the ``destructive`` tag -- no self-approval even under
 break-glass), a mandatory preview-hash binding, and a mandatory
 blast-radius statement. The blast-radius builders here name the exact rule
@@ -1747,8 +1747,7 @@ _NAT_DELETE_WHEN_TO_USE = (
     "Permanently delete ONE pfSense port-forward NAT rule, identified by its "
     "stable ``tracker`` id (read the current rules first to find it). "
     "GOVERNED DESTRUCTIVE DELETE: safety_level=destructive, requires mandatory "
-    "human approval (no agent path, no standing grant except on an instance in "
-    "sandbox mode, no self-approval), a "
+    "human approval (no agent path, no standing grant, no self-approval), a "
     "preview-hash binding, and a blast-radius statement the approver reads. "
     "Fail-closed: 0 matches is ``not_found`` (an ``ok`` answer); >1 "
     "(``ambiguous``) fails the call and changes nothing; "
@@ -2160,8 +2159,7 @@ DELETE_OPS: tuple[PfSenseOp, ...] = (
             "Governed destructive delete of a single pfSense port-forward NAT "
             "rule (``config.xml`` ``<nat><rule>``), identified by its stable "
             "``<tracker>`` id. safety_level=destructive: mandatory human "
-            "approval (no agent path, no standing grant except on an instance "
-            "in sandbox mode, no self-approval even "
+            "approval (no agent path, no standing grant, no self-approval even "
             "under break-glass), a mandatory preview-hash binding, and a "
             "mandatory blast-radius statement (the exact rule's identity + "
             "interface / proto / source / destination / target / port) the "

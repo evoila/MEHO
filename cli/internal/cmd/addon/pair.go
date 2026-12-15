@@ -27,6 +27,7 @@ func newPairCmd() *cobra.Command {
 		contractVersion     int
 		minBackplaneVersion int
 		ownerSub            string
+		operations          bool
 		jsonOut             bool
 		backplaneOverride   string
 	)
@@ -41,6 +42,12 @@ func newPairCmd() *cobra.Command {
 			"add-on: --contract-version is the contract version it speaks, and " +
 			"--min-backplane-version is the oldest MEHO contract version it " +
 			"accepts. Today MEHO speaks contract version 1. " +
+			"Without --operations the add-on has no access to operations: it " +
+			"sends its heartbeat and reads its events. With --operations it may " +
+			"also search, preview and call operations and read stored results; " +
+			"every change waits for a person unless a standing grant or a run " +
+			"approval covers it. To change the choice later, unpair the add-on " +
+			"and pair it again. " +
 			"The secret goes to stdout only. Use --json to pass the whole " +
 			"answer to a secret store. Requires tenant_admin.",
 		Args:          cobra.ExactArgs(1),
@@ -55,6 +62,7 @@ func newPairCmd() *cobra.Command {
 				ContractVersion:     contractVersion,
 				MinBackplaneVersion: minBackplaneVersion,
 				OwnerSub:            ownerSub,
+				Operations:          operations,
 				JSONOut:             jsonOut,
 				BackplaneOverride:   backplaneOverride,
 			})
@@ -66,6 +74,8 @@ func newPairCmd() *cobra.Command {
 		"oldest MEHO contract version the add-on accepts (required)")
 	cmd.Flags().StringVar(&ownerSub, "owner-sub", "",
 		"OIDC sub of the pairing's owner (defaults to the caller)")
+	cmd.Flags().BoolVar(&operations, "operations", false,
+		"let the add-on use operations (its login gets the operator role)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false,
 		"emit the whole PairAddonResult JSON, with client_secret, instead of the human summary")
 	cmd.Flags().StringVar(&backplaneOverride, "backplane", "",
@@ -100,6 +110,7 @@ type pairOptions struct {
 	ContractVersion     int
 	MinBackplaneVersion int
 	OwnerSub            string
+	Operations          bool
 	JSONOut             bool
 	BackplaneOverride   string
 }
@@ -169,6 +180,7 @@ func printPairResult(cmd *cobra.Command, result *api.PairAddonResult) {
 	fmt.Fprintf(w, "  negotiated_contract_version:  %d\n", result.NegotiatedContractVersion)
 	fmt.Fprintf(w, "  client_secret:                %s\n", result.ClientSecret)
 	fmt.Fprintln(w, secretNote)
+	fmt.Fprintln(w, result.Access)
 }
 
 // buildPairBody maps the flags onto the generated request body. owner_sub
@@ -179,6 +191,10 @@ func buildPairBody(opts pairOptions) api.PairAddonRequest {
 		Name:                     opts.Name,
 		AddonContractVersion:     opts.ContractVersion,
 		AddonMinBackplaneVersion: opts.MinBackplaneVersion,
+	}
+	if opts.Operations {
+		operations := true
+		body.OperationsAccess = &operations
 	}
 	if opts.OwnerSub != "" {
 		owner := opts.OwnerSub

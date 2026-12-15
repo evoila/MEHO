@@ -703,6 +703,35 @@ def test_an_install_import_in_no_group_needs_a_platform_admin(
     assert len(_audit(OP_EDIT_OP)) == 1
 
 
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_a_platform_admin_below_admin_gets_both_switches_of_a_row_in_no_group(
+    monkeypatch: pytest.MonkeyPatch, role: TenantRole
+) -> None:
+    """A platform admin counts as an Admin of the tenant, whatever their role group is."""
+    _install_import()
+    person = _person(monkeypatch, role, platform_admin=True)
+    try:
+        listed = person.get(f"{_REVIEW}/ungrouped").text
+        setting = _send(
+            person,
+            "PUT",
+            _hx(listed, "put", _SETTING),
+            {**_LOOSE, "enabled": "on", **_IN_NO_GROUP, **_AS_IMPORTED},
+        )
+        switched = _send(
+            person, "PATCH", _hx(listed, "patch", _SWITCH), {**_LOOSE, "is_enabled": "true"}
+        )
+    finally:
+        person.stop()
+
+    assert 'data-control="ungrouped_is_enabled"' in listed
+    assert listed.count('data-control="tenant_setting"') == 3
+    assert setting.status_code == 200, setting.text
+    assert _settings(_TENANT_A) == {_NO_GROUP_OP: True}
+    assert switched.status_code == 200, switched.text
+    assert _enabled(None)
+
+
 def test_a_switch_answers_with_the_table_and_a_line_that_is_not_ticked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1871,7 +1900,12 @@ def _sign_spec() -> str:
 
 
 def _install_state() -> dict[str, tuple[bool, bool, bool | None]]:
-    """Per install-wide operation: switched on, approval asked for, the setting of ``_TENANT_A``."""
+    """Per install-wide operation: switched on, approval asked for, the setting of ``_TENANT_A``.
+
+    "Approval asked for" is an install-wide override that raises the
+    operation to ``destructive``: an "approval on" edit stores that raise,
+    and every call of a ``destructive`` operation waits for a person.
+    """
 
     async def _do() -> dict[str, tuple[bool, bool, bool | None]]:
         async with get_sessionmaker()() as session:
@@ -1882,7 +1916,8 @@ def _install_state() -> dict[str, tuple[bool, bool, bool | None]]:
             )
             approval = await session.execute(
                 select(OperationPolicyOverride.op_id).where(
-                    OperationPolicyOverride.requires_approval.is_(True)
+                    OperationPolicyOverride.tenant_id.is_(None),
+                    OperationPolicyOverride.safety_level == "destructive",
                 )
             )
             asked = set(approval.scalars())
@@ -1944,6 +1979,11 @@ def test_a_click_on_the_row_with_a_dot_part_changes_only_that_operation(
     for answer in (switched, approval, setting):
         assert answer.status_code == 200, answer.text
         assert f'data-op-id="{_DOT_OP}"' in answer.text
+    # The row the approval click draws shows the approval on, and it names the
+    # level the click stored: ``destructive``.
+    control = approval.text[approval.text.index('data-control-form="requires_approval"') :]
+    assert 'data-current="true"' in control[: control.index("</form>")]
+    assert re.findall(r'<option value="(\w+)"\s*selected', approval.text) == ["destructive"]
     state = _install_state()
     assert state[_DOT_OP] == (True, True, False)
     assert state[_PLAIN_OP] == (False, False, None)
@@ -1979,6 +2019,9 @@ def test_a_click_on_a_row_whose_op_id_has_a_path_sign_changes_only_that_operatio
             if place != "none":
                 answers.append(_click(person, row, 'data-control-form="requires_approval"'))
                 row = answers[-1].text
+                # The row names the level the approval click stored.
+                shown_levels = re.findall(r'<option value="(\w+)"\s*selected', row)
+                assert shown_levels == ["destructive"], (op_id, shown_levels)
             answers.append(_click(person, row, tenant_off))
             assert [answer.status_code for answer in answers] == [200] * len(answers), op_id
             after = _install_state()

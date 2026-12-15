@@ -27,8 +27,8 @@ add-on needs no raw generated operation and no knowledge of GitHub's API:
   the database id.
 * ``gh.composite.issue_comment`` -- add one comment to one issue.
 
-The two writes are ``safe`` and need no approval, but they work only in the
-repository the target names (:mod:`._scope`).
+The two writes are ``caution``, and they work only in the repository the
+target names (:mod:`._scope`).
 
 All four use the direct-session substrate (``connector._get_json`` /
 ``_post_json`` through :class:`._git.GitRepo`), so they work on a fresh

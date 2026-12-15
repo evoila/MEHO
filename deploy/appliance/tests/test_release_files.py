@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
-"""Tests of os-packages.sh and upload-release.sh.
+"""Tests of os-packages.sh, os-packages-keyring.sh and upload-release.sh.
 
 os-packages.sh runs for real with gpg, apt-ftparchive and apt-get. The test
 keys are made fresh in each run and never leave the temporary folder. The
 test key's user id says it is a test key; the release path refuses it.
+KeyChangeTests run the checks of install.sh --os-packages and the real apt
+on a machine folder through a key change.
 upload-release.sh runs against a stand-in for gcloud that keeps its
 "bucket" in a local folder. They need gpg, apt-ftparchive, dpkg-deb and
 apt-get; the CI job sets MEHO_REQUIRE_APT_CHECK=1, which turns a skip into
@@ -15,6 +17,7 @@ a failure.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -26,6 +29,9 @@ from pathlib import Path
 
 APPLIANCE = Path(__file__).resolve().parents[1]
 OS_PACKAGES = APPLIANCE / "os-packages.sh"
+KEYRING_SCRIPT = APPLIANCE / "os-packages-keyring.sh"
+KEYRING = "/etc/apt/keyrings/meho-os-packages.gpg"
+KEYRING_PACKAGE = "meho-os-packages-keyring"
 UPLOAD = APPLIANCE / "upload-release.sh"
 WORKFLOW = APPLIANCE.parents[1] / ".github" / "workflows" / "appliance-build.yml"
 LINUX_SERVER = APPLIANCE.parent / "linux-server"
@@ -126,11 +132,34 @@ class Gpg:
             line.split(":")[9] for line in lines.splitlines() if line.startswith("fpr:")
         )
 
-    def make_key(self, name: str, uid: str) -> tuple[str, bytes]:
-        self.run(name, "--quick-generate-key", uid, "ed25519")
+    def make_key(self, name: str, uid: str, *usage: str) -> tuple[str, bytes]:
+        self.run(name, "--quick-generate-key", uid, "ed25519", *usage)
         return self.run(name, "--armor", "--export-secret-keys").decode(), self.run(
             name, "--export"
         )
+
+    def public_file(self, path: Path, *names: str) -> Path:
+        """The armored public keys of the homes <names> in one file,
+        exported with one command, as os-packages-key.asc holds them."""
+        together = "+".join(names)
+        for name in names:
+            path.write_bytes(self.run(name, "--export"))
+            self.run(together, "--import", str(path))
+        path.write_bytes(self.run(together, "--armor", "--export"))
+        return path
+
+    def fingerprints(self, keyring: Path) -> list[str]:
+        """The fingerprints of the primary keys in a binary keyring."""
+        lines = self.run("show", "--show-keys", "--with-colons", str(keyring)).decode()
+        fingerprints, primary = [], False
+        for line in lines.splitlines():
+            fields = line.split(":")
+            if fields[0] == "pub":
+                primary = True
+            elif fields[0] == "fpr" and primary:
+                fingerprints.append(fields[9])
+                primary = False
+        return sorted(fingerprints)
 
     def stop(self) -> None:
         for home in self.root.iterdir():
@@ -153,7 +182,8 @@ class ReleaseFilesCase(unittest.TestCase):
         cls.gpg = Gpg(Path(cls.keys_dir.name))
         cls.keys = {
             "test": cls.gpg.make_key("test", TEST_UID),
-            "real": cls.gpg.make_key("real", OTHER_UID),
+            # Like the real key: a release refuses a key with an expiry date.
+            "real": cls.gpg.make_key("real", OTHER_UID, "sign", "never"),
         }
 
     @classmethod
@@ -192,8 +222,15 @@ class OsPackagesTests(ReleaseFilesCase):
         self, key: str | None, release: bool = False, **extra: str
     ) -> subprocess.CompletedProcess[str]:
         """A release run gets the fingerprint of the "real" key, unless the
-        test gives MEHO_OS_PACKAGES_KEY_FINGERPRINT itself."""
+        test gives MEHO_OS_PACKAGES_KEY_FINGERPRINT itself. The public key
+        file holds the public key of the signing key (of the test key when
+        the key is not one of self.keys), unless the test gives
+        MEHO_OS_PACKAGES_PUBLIC_KEY_FILE itself."""
         env = {k: v for k, v in os.environ.items() if not k.startswith("MEHO_")}
+        signer = next((n for n, (secret, _) in self.keys.items() if secret == key), "test")
+        env["MEHO_OS_PACKAGES_PUBLIC_KEY_FILE"] = str(
+            self.gpg.public_file(self.root / f"{signer}.asc", signer)
+        )
         if key is not None:
             env["MEHO_OS_PACKAGES_SIGNING_KEY"] = key
         if release:
@@ -256,7 +293,13 @@ class OsPackagesTests(ReleaseFilesCase):
         with tarfile.open(self.package_file) as archive:
             names = archive.getnames()
         self.assertEqual(
-            ["./InRelease", "./Packages", "./meho-test_1.0_all.deb"], names
+            [
+                "./InRelease",
+                "./Packages",
+                "./meho-test_1.0_all.deb",
+                f"./{KEYRING_PACKAGE}_{VERSION}_all.deb",
+            ],
+            names,
         )
         repo = self.unpack(self.root / "repo")
         self.assertIn(" Packages\n", (repo / "InRelease").read_text())
@@ -302,11 +345,17 @@ class OsPackagesTests(ReleaseFilesCase):
         with tarfile.open(self.package_file) as archive:
             names = archive.getnames()
         self.assertEqual(
-            ["./InRelease", "./Packages", "./meho-test_1.0_all.deb"], names
+            [
+                "./InRelease",
+                "./Packages",
+                "./meho-test_1.0_all.deb",
+                f"./{KEYRING_PACKAGE}_{VERSION}_all.deb",
+            ],
+            names,
         )
         check = self.installer_check()
         self.assertEqual(0, check.returncode, check.stderr)
-        self.assertIn("Number of .deb files: 1", check.stdout)
+        self.assertIn("Number of .deb files: 2", check.stdout)
         repo = self.unpack(self.root / "repo")
         self.assertIn(
             "Filename: ./meho-test_1.0_all.deb", (repo / "Packages").read_text()
@@ -481,6 +530,38 @@ class OsPackagesTests(ReleaseFilesCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("There is no .deb file", result.stderr)
 
+    def test_a_keyring_without_the_signing_key_stops(self) -> None:
+        self.make_deb()
+        public = self.gpg.public_file(self.root / "real-only.asc", "real")
+
+        result = self.run_script(
+            self.keys["test"][0], MEHO_OS_PACKAGES_PUBLIC_KEY_FILE=str(public)
+        )
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn(
+            f"does not hold the signing key {self.gpg.fingerprint('test')}", result.stderr
+        )
+        self.assertFalse(self.package_file.exists())
+
+    def test_two_signing_keys_stop(self) -> None:
+        self.make_deb()
+
+        result = self.run_script(self.keys["test"][0] + self.keys["real"][0])
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("The signing key holds more than one key", result.stderr)
+        self.assertFalse(self.package_file.exists())
+
+    def test_a_keyring_package_in_the_folder_stops(self) -> None:
+        self.make_deb(KEYRING_PACKAGE, "9.9.9")
+
+        result = self.run_script(self.keys["test"][0])
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn(f"holds a package {KEYRING_PACKAGE}", result.stderr)
+        self.assertFalse(self.package_file.exists())
+
     def test_the_script_leaves_no_key_behind(self) -> None:
         self.make_deb()
         tmp = Path(tempfile.mkdtemp())
@@ -490,6 +571,187 @@ class OsPackagesTests(ReleaseFilesCase):
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([], list(tmp.iterdir()))
+
+
+class KeyringPackageTests(ReleaseFilesCase):
+    """os-packages-keyring.sh: the package that brings the key."""
+
+    def make(self, version: str, *names: str) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MEHO_")}
+        public = self.gpg.public_file(self.root / "public.asc", *names)
+        # A strict umask, as on a hardened runner: the modes in the package
+        # must not depend on it.
+        return subprocess.run(
+            ["bash", "-c", 'umask 077 && exec "$0" "$@"', str(KEYRING_SCRIPT),
+             version, str(public), str(self.out)],
+            env=env, capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+
+    def test_the_package_holds_only_the_keyring_and_it_is_no_configuration_file(
+        self,
+    ) -> None:
+        result = self.make(VERSION, "test")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        deb = self.out / f"{KEYRING_PACKAGE}_{VERSION}_all.deb"
+        listing = subprocess.run(
+            ["dpkg-deb", "--contents", str(deb)], capture_output=True, text=True, check=True
+        ).stdout
+        entries = [(f[0], f[1], f[-1]) for f in map(str.split, listing.splitlines())]
+        self.assertEqual(
+            [
+                ("drwxr-xr-x", "root/root", "./"),
+                ("drwxr-xr-x", "root/root", "./etc/"),
+                ("drwxr-xr-x", "root/root", "./etc/apt/"),
+                ("drwxr-xr-x", "root/root", "./etc/apt/keyrings/"),
+                ("-rw-r--r--", "root/root", f".{KEYRING}"),
+            ],
+            entries,
+        )
+        control = subprocess.run(
+            ["dpkg-deb", "--ctrl-tarfile", str(deb)], capture_output=True, check=True
+        ).stdout
+        with tarfile.open(fileobj=io.BytesIO(control)) as archive:
+            self.assertNotIn("./conffiles", archive.getnames())
+        self.assertEqual(
+            self.gpg.run("test", "--export"), (self.out / "meho-os-packages.gpg").read_bytes()
+        )
+
+    def test_a_pre_release_sorts_before_its_release(self) -> None:
+        result = self.make("0.50.0-rc.1-a", "test")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue((self.out / f"{KEYRING_PACKAGE}_0.50.0~rc.1.a_all.deb").is_file())
+        for older, newer in (("0.50.0~rc.1.a", "0.50.0"), ("0.49.0", "0.50.0~rc.1.a")):
+            subprocess.run(["dpkg", "--compare-versions", older, "lt", newer], check=True)
+
+
+# install.sh --os-packages up to the upgrade, with its own checks and the
+# real apt. The upgrade itself needs root, so here apt only decides it (-s,
+# with the package list of the machine folder) and downloads those packages
+# with the checks of the signed index; the test then installs them.
+UPDATE_SCRIPT = """\
+set -Eeuo pipefail
+source lib/common.sh && source lib/update.sh
+check_os_packages "$1"
+unpack_os_packages "$1"
+read_os_packages_index "$OS_PACKAGES_WORK"
+mapfile -t options < <(os_packages_apt_options "$OS_PACKAGES_WORK")
+options+=(-o "Dir::State::status=$MEHO_TEST_ROOT/var/lib/dpkg/status"
+    -o "Dir::Cache=$OS_PACKAGES_WORK/cache" -o APT::Sandbox::User=)
+mapfile -t names < <(apt-get "${options[@]}" -s -q upgrade --with-new-pkgs |
+    awk '$1 == "Inst" { print $2 }')
+cd "$2"
+((${#names[@]} == 0)) || apt-get "${options[@]}" -q download "${names[@]}" >/dev/null
+"""
+
+
+class KeyChangeTests(ReleaseFilesCase):
+    """An installed appliance gets a new key from the OS-package file: the
+    old key K1 signs a file whose keyring holds K1 and K2, then K2 signs one
+    whose keyring holds K2 only, and after that a file signed with K1 is
+    refused."""
+
+    K1, K2 = "test", "real"
+    # Borrowed, not inherited, so the tests of OsPackagesTests do not run again.
+    make_deb = OsPackagesTests.make_deb
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.make_deb()
+        self.machine = self.root / "machine"
+        self.status = self.machine / "var/lib/dpkg/status"
+        self.status.parent.mkdir(parents=True)
+        # The OVA: build.sh installs the keyring package of K1.
+        ova = self.root / "ova"
+        public = self.gpg.public_file(self.root / "ova.asc", self.K1)
+        subprocess.run([str(KEYRING_SCRIPT), "0.37.0", str(public), str(ova)],
+                       capture_output=True, check=True, timeout=60)  # fmt: skip
+        self.install(ova / f"{KEYRING_PACKAGE}_0.37.0_all.deb")
+
+    @property
+    def keyring(self) -> Path:
+        return self.machine / KEYRING.lstrip("/")
+
+    def install(self, deb: Path) -> None:
+        """What dpkg does with the keyring package: its file, and its entry
+        in the package list of the machine."""
+        subprocess.run(["dpkg-deb", "-x", str(deb), str(self.machine)], check=True)
+        version = subprocess.run(
+            ["dpkg-deb", "-f", str(deb), "Version"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        self.status.write_text(
+            f"Package: {KEYRING_PACKAGE}\nStatus: install ok installed\n"
+            f"Architecture: all\nVersion: {version}\n"
+            "Maintainer: MEHO tests <tests@example.invalid>\nDescription: keyring\n"
+        )
+
+    def release(self, version: str, signer: str, *keyring: str) -> Path:
+        """The OS-package file of a release: os-packages.sh signs it with
+        the key <signer>, and its keyring package holds the keys <keyring>."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MEHO_")}
+        env["MEHO_OS_PACKAGES_SIGNING_KEY"] = self.keys[signer][0]
+        env["MEHO_OS_PACKAGES_PUBLIC_KEY_FILE"] = str(
+            self.gpg.public_file(self.root / f"{version}.asc", *keyring)
+        )
+        out = self.root / f"out-{version}"
+        subprocess.run([str(OS_PACKAGES), version, str(self.debs), str(out)],
+                       env=env, check=True, capture_output=True, timeout=120)  # fmt: skip
+        return out / f"meho-appliance-{version}-os-packages.tar"
+
+    def update(self, package_file: Path) -> subprocess.CompletedProcess[str]:
+        """install.sh --os-packages with the file. The packages that apt
+        picks for the upgrade are installed."""
+        download = self.root / f"download-{package_file.name}"
+        download.mkdir()
+        result = subprocess.run(
+            ["bash", "-c", UPDATE_SCRIPT, "update", str(package_file), str(download)],
+            cwd=LINUX_SERVER,
+            env={"PATH": os.environ["PATH"], "MEHO_TEST_ROOT": str(self.machine), "LC_ALL": "C"},
+            capture_output=True, text=True, timeout=120, check=False,
+        )  # fmt: skip
+        for deb in download.glob("*.deb"):
+            self.install(deb)
+        return result
+
+    def keys_of(self, *names: str) -> list[str]:
+        return sorted(self.gpg.fingerprint(name) for name in names)
+
+    def test_k1_then_k1_and_k2_then_k2_and_then_k1_is_refused(self) -> None:
+        self.assertEqual(self.keys_of(self.K1), self.gpg.fingerprints(self.keyring))
+
+        first = self.update(self.release("0.38.0", self.K1, self.K1, self.K2))
+
+        self.assertEqual(0, first.returncode, first.stdout + first.stderr)
+        self.assertEqual(self.keys_of(self.K1, self.K2), self.gpg.fingerprints(self.keyring))
+        self.assertIn("Version: 0.38.0\n", self.status.read_text())
+
+        second = self.update(self.release("0.39.0", self.K2, self.K2))
+
+        self.assertEqual(0, second.returncode, second.stdout + second.stderr)
+        self.assertEqual(self.keys_of(self.K2), self.gpg.fingerprints(self.keyring))
+        self.assertIn("Version: 0.39.0\n", self.status.read_text())
+        before = self.keyring.read_bytes()
+
+        third = self.update(self.release("0.40.0", self.K1, self.K1))
+
+        self.assertEqual(1, third.returncode, third.stdout)
+        self.assertIn("apt could not read the OS-package file", third.stderr)
+        self.assertEqual(before, self.keyring.read_bytes())
+        self.assertIn("Version: 0.39.0\n", self.status.read_text())
+
+    def test_a_new_key_signed_with_a_key_the_appliance_does_not_have_is_refused(
+        self,
+    ) -> None:
+        self.keys = {**self.keys, "other": self.gpg.make_key("other", OTHER_UID)}
+        before = self.keyring.read_bytes()
+
+        result = self.update(self.release("0.38.0", "other", "other", self.K1))
+
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("apt could not read the OS-package file", result.stderr)
+        self.assertEqual(before, self.keyring.read_bytes())
+        self.assertIn("Version: 0.37.0\n", self.status.read_text())
 
 
 class UploadTests(ReleaseFilesCase):
@@ -559,6 +821,37 @@ class UploadTests(ReleaseFilesCase):
         )
         for path in self.folder().iterdir():
             self.assertEqual((self.release / path.name).read_bytes(), path.read_bytes())
+
+    def test_the_enterprise_upload_has_only_its_ova_and_the_checksums(self) -> None:
+        ova = self.release / f"meho-appliance-enterprise-{VERSION}.ova"
+        ova.write_bytes(b"enterprise ova\n")
+        for name in (f"meho-appliance-{VERSION}.ova", f"meho-appliance-{VERSION}-os-packages.tar"):
+            (self.release / name).unlink()
+        (self.release / "SHA256SUMS").write_text(
+            f"{hashlib.sha256(ova.read_bytes()).hexdigest()}  {ova.name}\n"
+        )
+
+        result = subprocess.run(
+            [str(UPLOAD), VERSION, str(self.release), "enterprise"],
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STORE": str(self.store),
+                 "GCLOUD_LOG": str(self.log), "MEHO_RELEASE_BUCKET": "release-files"},
+            capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(
+            sorted([ova.name, "SHA256SUMS", "SHA256SUMS.cosign.bundle"]),
+            sorted(path.name for path in self.folder().iterdir()),
+        )
+
+    def test_another_third_argument_is_wrong_usage(self) -> None:
+        result = subprocess.run(
+            [str(UPLOAD), VERSION, str(self.release), "public"],
+            capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn("3 with enterprise last", result.stderr)
 
     def test_a_second_upload_with_the_same_content_changes_nothing(self) -> None:
         self.upload()
@@ -644,6 +937,48 @@ class UploadTests(ReleaseFilesCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("does not match SHA256SUMS", result.stderr)
         self.assertEqual([], list((self.store).rglob("*.ova")))
+
+    def test_a_file_that_the_checksums_do_not_list_is_not_uploaded(self) -> None:
+        public = f"meho-appliance-{VERSION}.ova"
+        enterprise = self.release / f"meho-appliance-enterprise-{VERSION}.ova"
+        enterprise.write_bytes(b"enterprise ova\n")
+        for case, args in {"public": (), "enterprise": ("enterprise",)}.items():
+            with self.subTest(case=case):
+                # Lists only the public OVA: the OS-package file and the
+                # enterprise OVA are missing from it.
+                (self.release / "SHA256SUMS").write_text(
+                    f"{hashlib.sha256((self.release / public).read_bytes()).hexdigest()}  {public}\n"
+                )
+
+                result = subprocess.run(
+                    [str(UPLOAD), VERSION, str(self.release), *args],
+                    env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STORE": str(self.store),
+                         "GCLOUD_LOG": str(self.log), "MEHO_RELEASE_BUCKET": "release-files"},
+                    capture_output=True, text=True, timeout=60, check=False,
+                )  # fmt: skip
+
+                self.assertEqual(1, result.returncode)
+                self.assertIn("SHA256SUMS does not list", result.stderr)
+                self.assertEqual([], list(self.store.rglob("*.ova")))
+
+    def test_a_mistyped_checksum_line_stops_the_upload(self) -> None:
+        enterprise = f"meho-appliance-enterprise-{VERSION}.ova"
+        (self.release / enterprise).write_bytes(b"enterprise ova\n")
+        sums = self.release / "SHA256SUMS"
+        # The public lines are right; the enterprise line has a digest one
+        # sign too short, which sha256sum --check alone skips.
+        sums.write_text(sums.read_text() + f"{'0' * 63}  {enterprise}\n")
+
+        result = subprocess.run(
+            [str(UPLOAD), VERSION, str(self.release), "enterprise"],
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STORE": str(self.store),
+                 "GCLOUD_LOG": str(self.log), "MEHO_RELEASE_BUCKET": "release-files"},
+            capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("does not match SHA256SUMS", result.stderr)
+        self.assertEqual([], list(self.store.rglob("*.ova")))
 
     def test_a_missing_file_stops_the_upload(self) -> None:
         (self.release / "SHA256SUMS.cosign.bundle").unlink()

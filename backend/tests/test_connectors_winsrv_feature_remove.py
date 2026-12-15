@@ -44,7 +44,6 @@ from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations import typed_register as tr_module
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 from meho_backplane.operations.approval_queue import (
-    SelfApprovalForbiddenError,
     approve_request,
     resume_dispatch_after_approval,
 )
@@ -52,6 +51,7 @@ from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.operations.gateway_commands import MintRefusalCode, mint_gateway_command
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 _CONNECTOR_ID = "winsrv-ssh-2022.x"
 _TENANT_ID = UUID("00000000-0000-0000-0000-000000003288")
@@ -283,6 +283,7 @@ async def test_full_governed_flow_park_approve_resume() -> None:
 async def test_agent_principal_waits_for_a_person() -> None:
     recorder = _RecordingWinsrvConnector()
     await _bootstrap(recorder)
+    await give_read_everything(_TENANT_ID, "agent-1")
 
     result = await dispatch(
         operator=_make_operator(sub="agent-1", principal_kind=PrincipalKind.AGENT),
@@ -294,28 +295,6 @@ async def test_agent_principal_waits_for_a_person() -> None:
     assert result.status == "awaiting_approval", result
     assert recorder.uninstall_calls == []  # never executed
     assert await _pending_count() == 1
-
-
-# ===========================================================================
-# No self-approval, even under APPROVAL_ALLOW_SELF_APPROVAL
-# ===========================================================================
-
-
-async def test_no_self_approval_even_under_break_glass(monkeypatch: pytest.MonkeyPatch) -> None:
-    recorder = _RecordingWinsrvConnector()
-    await _bootstrap(recorder)
-    await _seed_target()
-
-    requester = _make_operator(sub="solo-operator")
-    call = await call_operation(requester, _args())
-    request_id = UUID(call["extras"]["approval_request_id"])
-
-    # Break-glass ON — the dangerous tier does NOT permit self-approval either.
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
-    async with get_sessionmaker()() as s:
-        with pytest.raises(SelfApprovalForbiddenError):
-            await approve_request(s, request_id, operator=requester, params=None)
 
 
 # ===========================================================================

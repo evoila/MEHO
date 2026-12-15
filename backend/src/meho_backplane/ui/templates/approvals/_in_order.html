@@ -11,7 +11,8 @@
       "Approve step k and go on" button that posts ``confirm_id`` = that
       request's id, so the yes covers only that step;
     * the step the run stopped at, why, and the steps it did not run; when
-      the step's approval needs a new sign-in, a "Sign in again" link
+      the step is the person's own change of rights and its approval needs
+      a fresh sign-in, a "Sign in again" link
       (``sign_in_url``) to the console login that asks for the password and
       comes back to this change ticket;
     * a done banner.
@@ -32,7 +33,9 @@
 
   Context:
     work_ref, steps (list of {step, request, safety_level, outcome, detail,
-    right (ApproveRight | None), self_approval (str | None)}),
+    right (ApproveRight | None), self_approval (str | None),
+    requester_runs (str | None: set when approving the step runs nothing;
+    it says who runs it, and how)}),
     total, pending, started, warnings, waiting, waiting_context, stopped,
     next_refused (a step | None), unseen (list of steps),
     sign_in_url (str | None), approved_now,
@@ -66,8 +69,15 @@
     {% if not started %}
       <p class="mt-2 text-sm text-muted">
         MEHO approves the pending steps one by one, oldest first. Each approval
-        runs the operation at once. MEHO goes on only when the run was OK. It
-        stops at the first step that fails or is refused. At a dangerous or
+        runs the operation at once, with two exceptions. Approving such a
+        step runs nothing. A step that shows hidden values to the requester
+        runs once, when the person who asked {{ show_value_step }}. A step
+        whose answer only the caller gets (for example the export of a secret
+        handoff) runs in the wait of a hosted agent run that asked and still
+        waits. Else it runs once, when the person who asked sends the call once
+        more. MEHO goes on only when the run was OK, or after such a step
+        that only reads. It stops at the first step that fails or is refused,
+        and at such a step that changes something. At a dangerous or
         destructive step it waits and asks you first.
       </p>
     {% endif %}
@@ -136,7 +146,7 @@
                 <span class="badge badge-sm {{ 'badge-error' if s.safety_level in ('dangerous', 'destructive') else 'badge-ghost' }}">{{ s.safety_level }}</span>
               {% endif %}
               {% if s.request.reveal_secret %}
-                <span class="badge badge-sm badge-error" data-approval-in-order-reveal-secret title="Approving runs nothing. It runs once, when the requester gets the hidden values.">shows hidden values to the requester</span>
+                <span class="badge badge-sm badge-error" data-approval-in-order-reveal-secret title="Approving runs nothing. It runs once, when the requester {{ show_value_step }}.">shows hidden values to the requester</span>
               {% endif %}
             </div>
             {% if s.detail %}
@@ -169,7 +179,8 @@
       <div role="alert" class="alert alert-error mt-4 items-start text-sm" data-approval-in-order-waiting="{{ waiting.step }}">
         <div class="min-w-0">
           <p class="font-semibold">
-            Step {{ waiting.step }} of {{ total }} is {{ waiting.safety_level }}. Approving it runs it at once.
+            Step {{ waiting.step }} of {{ total }} is {{ waiting.safety_level }}.
+            {% if waiting.requester_runs %}Approving it runs nothing. {{ waiting.requester_runs }}{% else %}Approving it runs it at once.{% endif %}
           </p>
           {% if waiting_context.summary %}
             <p class="[overflow-wrap:anywhere]">{{ waiting_context.summary }}</p>
@@ -210,6 +221,7 @@
       {% endif %}
       <form
         class="modal-action mt-4 flex-col items-stretch gap-3"
+        method="post"
         hx-post="/ui/approvals/in-order"
         hx-target="#meho-approvals-modal-container"
         hx-swap="innerHTML"
@@ -226,7 +238,7 @@
         {% else %}
           <label class="form-control w-full">
             <span class="label-text text-xs">Reason <span class="text-subtle">(optional, recorded on every step)</span></span>
-            <textarea name="reason" rows="2" maxlength="2000" class="textarea textarea-bordered textarea-sm" aria-label="Decision reason"></textarea>
+            <textarea name="reason" rows="2" maxlength="2000" class="textarea textarea-bordered textarea-sm" aria-label="Decision reason">{{ reason }}</textarea>
           </label>
         {% endif %}
         <div class="flex items-center justify-end gap-2">

@@ -26,14 +26,15 @@ import (
 const inOrderHelp = "With --filter-work-ref REF --in-order, approve takes every " +
 	"request of change ticket REF, oldest first, and approves the " +
 	"pending ones one by one. Each step is an ordinary single " +
-	"approval: it runs the operation at once and has its own audit " +
-	"row and its own checks. After each step it reads how the run " +
-	"ended. It goes on only when the run was OK, or when the step is a " +
-	"read that shows secret values: approving a request that shows secret " +
-	"values runs nothing, and only the person who asked gets the value " +
-	"later. It stops at such a request that changes something (for " +
-	"example it creates a token): that change happens only when the " +
-	"person who asked gets the value. When the waiting " +
+	"approval, with its own audit row and its own checks. It runs the " +
+	"operation at once, with two exceptions: approving such a request " +
+	"runs nothing. " + requesterRunsHelp + " " +
+	"After each step it reads how the run ended. It goes on only when " +
+	"the run was OK, or when the step is such a request and only reads. " +
+	"It stops at such a request that changes something " +
+	"(for example it creates a token, or it exports a secret handoff): " +
+	"that change happens only then. " +
+	"When the waiting " +
 	"requester runs the step instead, it waits for that run's stored " +
 	"result (up to two minutes) and goes on only when it was OK. It " +
 	"stops at the first run that failed or was denied, at a run whose " +
@@ -48,7 +49,7 @@ const inOrderHelp = "With --filter-work-ref REF --in-order, approve takes every 
 	"step and go on; anything else stops the run. The run stops at a " +
 	"step that runs a script, without asking: approve that request on " +
 	"its own, with its id. One sign-in covers " +
-	"the steps; a destructive step gets a sign-in of its own.\n\n" +
+	"all the steps, also the destructive ones.\n\n" +
 	"Run it again after a stop: steps that were approved and ran OK " +
 	"are skipped. A step that was approved but whose run failed " +
 	"cannot run again from here; ask the requester to send it again. " +
@@ -237,13 +238,12 @@ func (r *inOrderRunner) runStep(ctx context.Context, item *api.ApprovalRequestVi
 		if item.ResultState != nil && *item.ResultState == api.ApprovalResultStateUncertain {
 			return &stepStop{detail: "approved earlier, but " + uncertainStopAdvice}
 		}
-		if item.RevealSecret != nil && *item.RevealSecret &&
+		if requesterRuns := requesterRunsFor(step.ID, item); requesterRuns != "" &&
 			item.ResultState != nil && *item.ResultState == api.ApprovalResultStateNotStarted {
 			return &stepStop{detail: fmt.Sprintf(
-				"approved earlier and not run yet. If it asked to show secret values, it runs "+
-					"only when the person who asked gets the value (%s), "+
-					"and this run cannot go past it before that. To go on now, approve the later "+
-					"steps by id", revealWay(step.ID))}
+				"approved earlier and not run yet. Approving it ran nothing. %s "+
+					"This run cannot go past it before it runs. To go on now, approve the later "+
+					"steps by id", requesterRuns)}
 		}
 		if waitsForStepApproval(item) {
 			return &stepStop{detail: "approved earlier. " + stepWaitsStop}
@@ -271,7 +271,7 @@ func (r *inOrderRunner) runStep(ctx context.Context, item *api.ApprovalRequestVi
 		reason := r.opts.Reason
 		body.Reason = &reason
 	}
-	resp, err := sendDecide(ctx, r.client, item.Id, body, r.signIn, step.SafetyLevel == "destructive")
+	resp, err := sendDecide(ctx, r.client, item.Id, body, r.signIn)
 	if err != nil {
 		return &stepStop{detail: "the approval was refused: " + err.Error(), err: err}
 	}
@@ -407,7 +407,11 @@ func (r *inOrderRunner) confirm(ctx context.Context, item *api.ApprovalRequestVi
 	if level == "" {
 		level = "of unknown risk level"
 	}
-	showRequest(w, fmt.Sprintf("Step %d of %d is %s. Approving it runs it at once.", step.Step, r.total, output.SafeText(level)), detail)
+	runs := "Approving it runs it at once."
+	if requesterRuns := requesterRunsFor(step.ID, detail); requesterRuns != "" {
+		runs = "Approving it runs nothing. " + requesterRuns
+	}
+	showRequest(w, fmt.Sprintf("Step %d of %d is %s. %s", step.Step, r.total, output.SafeText(level), runs), detail)
 	if !askYes(r.in, w, fmt.Sprintf("Type yes to approve step %d and go on. Anything else stops here: ", step.Step)) {
 		return "you did not type yes for this step", nil
 	}

@@ -41,6 +41,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
 from meho_backplane.operations import (
     dispatch,
+    governed_subops,
     meta_tools,
     register_typed_operation,
     reset_dispatcher_caches,
@@ -50,9 +51,15 @@ from meho_backplane.operations._target_connector_limit import (
     allowed_connectors_var,
     connector_limit,
 )
-from meho_backplane.operations.approval_queue import _dispatch_resume_with_bound_context
+from meho_backplane.operations.approval_queue import (
+    _dispatch_resume_with_bound_context,
+    approve_request,
+)
 from meho_backplane.operations.deny_reasons import CONNECTOR_NOT_ALLOWED
+from meho_backplane.operations.governed_subops import declare_no_governed_subops
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._target_hash_helpers import record_target_hash
 
 _TENANT = UUID("00000000-0000-0000-0000-0000000013a7")
 _HOST = "hostos-ssh-1.0"
@@ -143,10 +150,19 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _registry() -> Iterator[None]:
+async def _agents_have_a_grant(_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT, "agent:limited")
+
+
+@pytest.fixture(autouse=True)
+def _registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     reset_dispatcher_caches()
     clear_registry()
     _RUNS.clear()
+    # The multi-step stand-in runs its steps as child calls; it has no checked step.
+    monkeypatch.setattr(governed_subops, "_NO_STEPS", set(governed_subops._NO_STEPS))
+    declare_no_governed_subops(["hostos.check_both"])
     register_connector_v2(product="hostos", version="1.0", impl_id="hostos-ssh", cls=_HostConnector)
     register_connector_v2(
         product="clusteros", version="1.0", impl_id="clusteros-ssh", cls=_ClusterConnector
@@ -422,6 +438,17 @@ def _reviewer() -> Operator:
     )
 
 
+async def _approve(request: ApprovalRequest, target: _Target) -> ApprovalRequest:
+    """The reviewer approves *request* on *target*; the approved request, as stored.
+
+    *target* is a stand-in, not a stored row (record_target_hash).
+    """
+    async with get_sessionmaker()() as s:
+        await approve_request(s, request.id, operator=_reviewer(), params={})
+        await s.commit()
+    return await record_target_hash(request.id, target)
+
+
 @pytest.mark.asyncio
 async def test_approved_run_outside_the_agent_keeps_the_list() -> None:
     """A person approves after the agent stopped waiting: the steps keep the list."""
@@ -433,6 +460,7 @@ async def test_approved_run_outside_the_agent_keeps_the_list() -> None:
     assert parked.status == "awaiting_approval", parked.error
     [request] = await _approval_requests()
     assert request.allowed_connectors == [_HOST]
+    request = await _approve(request, target)
 
     assert allowed_connectors_var.get() is None
     result = await _dispatch_resume_with_bound_context(
@@ -453,6 +481,7 @@ async def test_approved_run_without_a_list_runs_every_step() -> None:
     assert parked.status == "awaiting_approval", parked.error
     [request] = await _approval_requests()
     assert request.allowed_connectors is None
+    request = await _approve(request, target)
 
     result = await _dispatch_resume_with_bound_context(
         operator=_reviewer(), request=request, resolved_target=target, effective_params={}

@@ -115,6 +115,8 @@ func NewRootCmd() *cobra.Command {
 	cmd.AddCommand(newExportCmd())
 	cmd.AddCommand(newDiscoverCmd())
 	cmd.AddCommand(newOutsideFolderCmd())
+	cmd.AddCommand(newMarkHighRiskCmd())
+	cmd.AddCommand(newUnmarkHighRiskCmd())
 	return cmd
 }
 

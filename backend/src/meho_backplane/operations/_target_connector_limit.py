@@ -66,6 +66,7 @@ from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.result_handle_store import result_connector_scope_var
 from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
 from meho_backplane.operations._audit import audit_rejection_safe, with_audit_receipt
+from meho_backplane.operations.approval_resume_checks import BROKEN, recorded_request_target
 from meho_backplane.operations.deny_reasons import CONNECTOR_NOT_ALLOWED
 
 __all__ = [
@@ -277,8 +278,10 @@ def stored_result_within_limit(scope: list[str] | None, allowed: frozenset[str] 
 async def stored_request_outside_limit(operator: Operator, request: ApprovalRequest) -> bool:
     """True when the bound limit refuses the stored approval *request*.
 
-    The request is refused when its connector is not in the list, or its
-    stored target picks a connector outside the list, picks no single
+    The request is refused when its connector is not in the list, its
+    target record is broken
+    (:func:`~meho_backplane.operations.approval_resume_checks.recorded_target`),
+    or its stored target picks a connector outside the list, picks no single
     connector, or MEHO finds no target with the stored id. Without a bound
     limit, nothing is refused.
     """
@@ -287,14 +290,17 @@ async def stored_request_outside_limit(operator: Operator, request: ApprovalRequ
         return False
     if request.connector_id not in allowed:
         return True
-    if request.target_id is None:
+    record = recorded_request_target(request)
+    if record is None:
         return False
+    if record is BROKEN:
+        return True
     # Imported lazily: the target resolver imports the operations package.
     from meho_backplane.db.engine import get_sessionmaker
     from meho_backplane.targets.resolver import resolve_target_by_id
 
     async with get_sessionmaker()() as session:
-        target = await resolve_target_by_id(session, operator.tenant_id, request.target_id)
+        target = await resolve_target_by_id(session, operator.tenant_id, record.id)
     if target is None:
         return True
     # The op of the request may come from an API file, so load the saved

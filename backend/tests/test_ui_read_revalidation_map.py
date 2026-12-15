@@ -21,8 +21,9 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException
+from pydantic import SecretStr
 
-from meho_backplane.auth.operator import PrincipalKind, TenantRole
+from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.ui.auth import revalidation
 from meho_backplane.ui.auth import session_ref as session_ref_module
 from meho_backplane.ui.auth.session_store import DecryptedSession
@@ -56,7 +57,7 @@ class _FakeTokenCheck:
         if decrypted.id == self.disabled:
             raise HTTPException(status_code=401, detail="session_expired")
         return decrypted, SimpleNamespace(
-            tenant_role=TenantRole.READ_ONLY, role_from_platform_admin=False
+            effective_tenant_role=TenantRole.READ_ONLY, role_from_platform_admin=False
         )
 
 
@@ -87,7 +88,7 @@ def window(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
         settings = SimpleNamespace(
             ui_session_read_revalidation_seconds=seconds,
             keycloak_audience="meho",
-            ui_session_encryption_key="made-up-key",
+            ui_session_encryption_key=SecretStr("made-up-key"),
             audit_client_identity=False,
         )
         monkeypatch.setattr(revalidation, "get_settings", lambda: settings)
@@ -294,7 +295,7 @@ class _RefreshMovesTenant:
     ) -> tuple[DecryptedSession, Any]:
         refreshed = replace(decrypted, tenant_id=self.moves_to)
         operator = SimpleNamespace(
-            tenant_role=self.roles[self.moves_to],
+            effective_tenant_role=self.roles[self.moves_to],
             principal_kind=PrincipalKind.USER,
             role_from_platform_admin=False,
         )
@@ -335,9 +336,28 @@ def test_a_refresh_that_finds_the_session_in_the_other_tenant_keeps_each_tenants
         revalidation.reset_read_revalidation_cache_for_testing()
 
 
+def _login(role: TenantRole, kind: PrincipalKind = PrincipalKind.USER, **fields: Any) -> Operator:
+    return Operator(
+        sub="login-a",
+        raw_jwt="",
+        tenant_id=uuid.uuid4(),
+        tenant_role=role,
+        principal_kind=kind,
+        **fields,
+    )
+
+
 @pytest.mark.parametrize("kind", [PrincipalKind.SERVICE, PrincipalKind.RUNNER, PrincipalKind.AGENT])
 def test_a_machine_login_with_tenant_admin_is_not_a_menu_admin(kind: PrincipalKind) -> None:
-    machine = SimpleNamespace(tenant_role=TenantRole.TENANT_ADMIN, principal_kind=kind)
-    person = SimpleNamespace(tenant_role=TenantRole.TENANT_ADMIN, principal_kind=PrincipalKind.USER)
-    assert revalidation.is_menu_admin(machine) is False  # type: ignore[arg-type]
-    assert revalidation.is_menu_admin(person) is True  # type: ignore[arg-type]
+    assert revalidation.is_menu_admin(_login(TenantRole.TENANT_ADMIN, kind)) is False
+    assert revalidation.is_menu_admin(_login(TenantRole.TENANT_ADMIN)) is True
+
+
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_a_platform_admin_is_a_menu_admin_whatever_their_role_group_is(role: TenantRole) -> None:
+    """The menu shows the entry to every person who may open the page."""
+    assert revalidation.is_menu_admin(_login(role, platform_admin=True)) is True
+    assert revalidation.is_menu_admin(_login(role)) is False
+    # Before a tenant is chosen, the role group of the token counts.
+    unchosen = _login(role, platform_admin=True, tenant_chosen=False)
+    assert revalidation.is_menu_admin(unchosen) is False

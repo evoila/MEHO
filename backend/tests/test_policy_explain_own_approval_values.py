@@ -72,7 +72,6 @@ from ._targets_helpers import (
 from ._vault_fakes import install_fake_vault
 
 _NULL = {"web": None, "web_reason": DEPENDS, "token": None, "token_reason": DEPENDS}
-_SETTINGS = ["false", "true"]
 
 
 @pytest.fixture(autouse=True)
@@ -132,18 +131,15 @@ def _yes_no(done: dict[str, tuple[bool, str]] | str) -> Any:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("self_approval", _SETTINGS)
 async def test_case_a_a_change_of_rights_only_for_some_values(
     client: TestClient,
     embedding: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
-    self_approval: str,
 ) -> None:
-    switches(monkeypatch, CUSTOM_POLICY="true", APPROVAL_ALLOW_SELF_APPROVAL=self_approval)
     isolate_registries(monkeypatch)
     register_rights_change_check("demo.thing.write", lambda params: params.get("side") == "kc")
     await register(embedding, "demo.thing.write", "caution", params=("side",))
-    key = make_rsa_keypair(f"kid-ownappr-case-a-{self_approval}")
+    key = make_rsa_keypair("kid-ownappr-case-a")
     callers = (OPERATOR_TOKEN, ADMIN_TOKEN, PLATFORM_TOKEN, AGENT, SERVICE)
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
@@ -167,18 +163,15 @@ async def test_case_a_a_change_of_rights_only_for_some_values(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("self_approval", _SETTINGS)
 async def test_case_b_a_change_of_the_rights_of_one_login(
     client: TestClient,
     embedding: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
-    self_approval: str,
 ) -> None:
-    switches(monkeypatch, CUSTOM_POLICY="true", APPROVAL_ALLOW_SELF_APPROVAL=self_approval)
     isolate_registries(monkeypatch)
     register_grant_op("demo.login.grant", user_id_params=("user_id",))
     await register(embedding, "demo.login.grant", "caution", params=("user_id",))
-    key = make_rsa_keypair(f"kid-ownappr-case-b-{self_approval}")
+    key = make_rsa_keypair("kid-ownappr-case-b")
     callers = (
         PLATFORM_WEB,
         PLATFORM_TOKEN,
@@ -219,22 +212,14 @@ async def _policy_params(scope: str, tenant_id: uuid.UUID) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("self_approval", _SETTINGS)
 async def test_case_c_an_operation_with_a_check_of_who_may_ask(
     client: TestClient,
     embedding: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
-    self_approval: str,
 ) -> None:
-    switches(
-        monkeypatch,
-        CUSTOM_POLICY="true",
-        POLICY_CLASSIFICATION="true",
-        APPROVAL_SIGN_IN_LEVEL="observe",
-        APPROVAL_ALLOW_SELF_APPROVAL=self_approval,
-    )
+    switches(monkeypatch, APPROVAL_SIGN_IN_LEVEL="observe")
     await register_policy_apply_operation(embedding_service=embedding)
-    key = make_rsa_keypair(f"kid-ownappr-case-c-{self_approval}")
+    key = make_rsa_keypair("kid-ownappr-case-c")
     found: dict[tuple[str, str], Any] = {}
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
@@ -287,7 +272,6 @@ async def test_a_question_with_groups_for_a_machine_login_reads_false(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The made-up login of a question with groups: a machine login reads ``false``."""
-    switches(monkeypatch, CUSTOM_POLICY="true")
     isolate_registries(monkeypatch)
     register_rights_change_check("demo.thing.write", lambda params: params.get("side") == "kc")
     await register(embedding, "demo.thing.write", "caution", params=("side",))
@@ -295,10 +279,17 @@ async def test_a_question_with_groups_for_a_machine_login_reads_false(
     found = {}
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
-        for principal in ("agent", "service", "person"):
+        for principal in ("service", "person"):
             body = PLATFORM_TOKEN.ask(
                 client, key, "demo.thing.write", groups=["Operators"], principal=principal
             )
             assert body["answer"] == "wait", (principal, body)
             found[principal] = body["own_approval"]
-    assert found == {"agent": MACHINE, "service": MACHINE, "person": _NULL}
+        # A made-up agent has no grant, so its call is refused and nothing waits.
+        agent = PLATFORM_TOKEN.ask(
+            client, key, "demo.thing.write", groups=["Operators"], principal="agent"
+        )
+    assert found == {"service": MACHINE, "person": _NULL}
+    assert agent["answer"] == "deny", agent
+    assert agent["today"]["reason"].startswith("agent_no_grant:"), agent
+    assert agent.get("own_approval") is None, agent

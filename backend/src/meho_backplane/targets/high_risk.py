@@ -73,6 +73,7 @@ __all__ = [
     "drop_lowering_if_moved",
     "high_risk_view",
     "is_high_risk",
+    "is_keycloak_target",
     "is_lowered",
     "lowering_address",
     "mark_after_write",
@@ -221,6 +222,11 @@ def _product_name(product: object) -> str:
 
 def _product(target: Any) -> str:
     return _product_name(getattr(target, "product", None))
+
+
+def is_keycloak_target(target: Any) -> bool:
+    """Whether the product of *target* is Keycloak, as the high-risk default reads it."""
+    return _product(target) == _KEYCLOAK_PRODUCT
 
 
 def meho_own_reason(target: Any, settings: Settings | None) -> MehoOwnReason | None:

@@ -46,42 +46,6 @@ func TestRenderHumanHealth(t *testing.T) {
 	}
 }
 
-// TestRenderHumanHealth_SandboxMode: one extra line when the backplane
-// says the instance is in sandbox mode (#4622); nothing new when it is
-// off, and nothing new when an older backplane sends no field.
-func TestRenderHumanHealth_SandboxMode(t *testing.T) {
-	base := func(mode *string) *api.HealthResponse {
-		return &api.HealthResponse{
-			Operator:    api.OperatorIdentity{Sub: "alice-sub-id"},
-			Vault:       api.VaultStatus{Reachable: true, ReadOk: true},
-			Db:          api.DbStatus{Migrated: ptrBool(true)},
-			SandboxMode: mode,
-		}
-	}
-	render := func(resp *api.HealthResponse) string {
-		var buf bytes.Buffer
-		if err := PrintHealth(&buf, resp); err != nil {
-			t.Fatalf("PrintHealth: %v", err)
-		}
-		return buf.String()
-	}
-	on := render(base(ptrStr("on")))
-	if !strings.Contains(on, "Sandbox mode: on") {
-		t.Errorf("expected the sandbox line when the mode is on, got:\n%s", on)
-	}
-	off := render(base(ptrStr("off")))
-	missing := render(base(nil))
-	if off != missing {
-		t.Errorf("mode off and no field must print the same:\n%s\n---\n%s", off, missing)
-	}
-	if strings.Contains(off, "Sandbox mode") {
-		t.Errorf("no sandbox line when the mode is off, got:\n%s", off)
-	}
-	if strings.Count(on, "\n") != strings.Count(off, "\n")+1 {
-		t.Errorf("the mode on adds exactly one line:\n%s\n---\n%s", on, off)
-	}
-}
-
 // TestRenderHumanHealth_OperationCatalog: one extra line when another
 // release wrote the operation rows (#5019); nothing new when this
 // release wrote them, none is recorded, or the field is missing.
@@ -244,7 +208,6 @@ func TestRenderHumanHealth_UpgradeDetails(t *testing.T) {
 	}}
 	ready.Approvals = &api.ApprovalsStatus{
 		Custody:                  "configured",
-		EffectivePosture:         "four_eyes_enforced",
 		DelegatedDecisionPosture: "production_own_hand_only",
 	}
 	ready.Features = &[]api.FeatureStatus{
@@ -271,7 +234,6 @@ func TestRenderHumanHealth_UpgradeDetails(t *testing.T) {
 	}}
 	notReady.Approvals = &api.ApprovalsStatus{
 		Custody:                  "missing",
-		EffectivePosture:         "single_operator_break_glass",
 		DelegatedDecisionPosture: "lab_class_delegation_allowed",
 	}
 	notReady.Features = &[]api.FeatureStatus{
@@ -284,7 +246,7 @@ func TestRenderHumanHealth_UpgradeDetails(t *testing.T) {
 		"  Readiness: not ready\n",
 		"    vault: failed (unreachable: ConnectError)\n",
 		"    ok: keycloak, db\n",
-		"  Approvals: break-glass is on: a person who may run changes may approve their own `safe` or `caution` change; a change of rights is not covered; a few operations need the Admin role, also with break-glass on; the group rules still apply; decisions on someone else's instruction are allowed; approval key missing\n",
+		"  Approvals: who may approve depends on your group in the current tenant (see Who may approve in the approvals guide); decisions on someone else's instruction are allowed; approval key missing\n",
 		"  Features: not configured: agent_runtime (needs KEYCLOAK_ADMIN_CLIENT_ID, KEYCLOAK_ADMIN_CLIENT_SECRET), approval_custody (needs APPROVAL_HANDOFF_ENCRYPTION_KEY)\n",
 	} {
 		if !strings.Contains(got, want) {
@@ -300,7 +262,7 @@ func TestRenderHumanHealth_UpgradeDetails(t *testing.T) {
 }
 
 // TestFormatApprovals_ByRole pins the whole approvals line for each role
-// in the current tenant, with the emergency switch off and on. The texts
+// in the current tenant. The texts
 // follow the table "Who may approve" in the approvals guide. The switch
 // RoleFloorExampleEnv is on here; the test below checks it off.
 func TestFormatApprovals_ByRole(t *testing.T) {
@@ -311,37 +273,25 @@ func TestFormatApprovals_ByRole(t *testing.T) {
 		return api.OperatorIdentity{Sub: "s", TenantId: &tenant, TenantRole: r}
 	}
 	const neutral = "who may approve depends on your group in the current tenant (see Who may approve in the approvals guide)"
-	const bgOther = "break-glass is on: a person who may run changes may approve their own `safe` or `caution` change; a change of rights is not covered; a few operations need the Admin role, also with break-glass on; the group rules still apply"
 	cases := []struct {
-		name    string
-		op      api.OperatorIdentity
-		posture string
-		want    string
+		name string
+		op   api.OperatorIdentity
+		want string
 	}{
-		{"admin", withRole(api.TenantRoleTenantAdmin), "four_eyes_enforced",
+		{"admin", withRole(api.TenantRoleTenantAdmin),
 			"you may approve your own changes (a change of rights only with a click in the web console; in MEHO's own login realm a change of rights needs a platform admin, one you sent with a token needs a second person who is a platform admin, and so does one that can change the approval sign-in, which never runs alone, also not for a platform admin); MEHO refuses a change that resets or sets the password of your own login"},
-		{"operator", withRole(api.TenantRoleOperator), "four_eyes_enforced",
-			"a second person approves your changes; you may approve your own `caution` change that waited because you sent it with a token, with a click in the web console; a change of rights is not covered; a few operations, for example registering a target, need the Admin role: you cannot run them or approve them"},
-		{"reader", withRole(api.TenantRoleReadOnly), "four_eyes_enforced",
+		{"operator", withRole(api.TenantRoleOperator),
+			"you may approve changes up to `dangerous`, also your own; a `destructive` change, a change of rights and the request of an agent or service login with no known person behind it need an Admin or a Platform Admin; a stricter policy file can ask for a higher role; a few operations, for example registering a target, need the Admin role: you cannot run them or approve them"},
+		{"reader", withRole(api.TenantRoleReadOnly),
 			"you cannot run changes"},
-		{"unknown role", withRole(api.TenantRole("auditor")), "four_eyes_enforced", neutral},
-		{"empty role", withRole(api.TenantRole("")), "four_eyes_enforced", neutral},
-		{"no current tenant", api.OperatorIdentity{Sub: "s", TenantRole: api.TenantRoleTenantAdmin}, "four_eyes_enforced", neutral},
-		{"admin, break-glass", withRole(api.TenantRoleTenantAdmin), "single_operator_break_glass",
-			"you may approve your own changes (a change of rights only with a click in the web console; in MEHO's own login realm a change of rights needs a platform admin, one you sent with a token needs a second person who is a platform admin, and so does one that can change the approval sign-in, which never runs alone, also not for a platform admin); MEHO refuses a change that resets or sets the password of your own login; break-glass is on: anyone may approve their own `safe` or `caution` change; the switch does not cover a change of rights or an operation that needs the Admin role"},
-		{"operator, break-glass", withRole(api.TenantRoleOperator), "single_operator_break_glass",
-			"break-glass is on: you may approve your own `safe` or `caution` change; `dangerous` and `destructive` changes still need a second person; a change of rights is not covered; a few operations, for example registering a target, need the Admin role: you cannot run them or approve them, also with break-glass on"},
-		{"reader, break-glass", withRole(api.TenantRoleReadOnly), "single_operator_break_glass",
-			"you cannot run changes"},
-		{"unknown role, break-glass", withRole(api.TenantRole("auditor")), "single_operator_break_glass", bgOther},
-		{"no current tenant, break-glass", api.OperatorIdentity{Sub: "s"}, "single_operator_break_glass", bgOther},
-		{"new posture value", withRole(api.TenantRoleTenantAdmin), "something_new", "approval posture something_new"},
+		{"unknown role", withRole(api.TenantRole("auditor")), neutral},
+		{"empty role", withRole(api.TenantRole("")), neutral},
+		{"no current tenant", api.OperatorIdentity{Sub: "s", TenantRole: api.TenantRoleTenantAdmin}, neutral},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := api.ApprovalsStatus{
 				Custody:                  "configured",
-				EffectivePosture:         tc.posture,
 				DelegatedDecisionPosture: "production_own_hand_only",
 			}
 			if got, want := formatApprovals(a, tc.op), tc.want+tail; got != want {
@@ -361,18 +311,13 @@ func TestFormatApprovals_RoleFloorExampleOff(t *testing.T) {
 		return api.OperatorIdentity{Sub: "s", TenantId: &tenant, TenantRole: r}
 	}
 	cases := []struct {
-		name    string
-		op      api.OperatorIdentity
-		posture string
-		want    string
+		name string
+		op   api.OperatorIdentity
+		want string
 	}{
-		{"operator", withRole(api.TenantRoleOperator), "four_eyes_enforced",
-			"a second person approves your changes; you may approve your own `caution` change that waited because you sent it with a token, with a click in the web console; a change of rights is not covered"},
-		{"operator, break-glass", withRole(api.TenantRoleOperator), "single_operator_break_glass",
-			"break-glass is on: you may approve your own `safe` or `caution` change; `dangerous` and `destructive` changes still need a second person; a change of rights is not covered"},
-		{"admin", withRole(api.TenantRoleTenantAdmin), "four_eyes_enforced", approvalsAdmin},
-		{"admin, break-glass", withRole(api.TenantRoleTenantAdmin), "single_operator_break_glass", breakGlassAdmin},
-		{"no current tenant, break-glass", api.OperatorIdentity{Sub: "s"}, "single_operator_break_glass", breakGlassOther},
+		{"operator", withRole(api.TenantRoleOperator),
+			"you may approve changes up to `dangerous`, also your own; a `destructive` change, a change of rights and the request of an agent or service login with no known person behind it need an Admin or a Platform Admin; a stricter policy file can ask for a higher role"},
+		{"admin", withRole(api.TenantRoleTenantAdmin), approvalsAdmin},
 	}
 	for _, value := range []string{"", "0", "true"} {
 		for _, tc := range cases {
@@ -380,7 +325,6 @@ func TestFormatApprovals_RoleFloorExampleOff(t *testing.T) {
 				t.Setenv(RoleFloorExampleEnv, value)
 				a := api.ApprovalsStatus{
 					Custody:                  "configured",
-					EffectivePosture:         tc.posture,
 					DelegatedDecisionPosture: "production_own_hand_only",
 				}
 				if got, want := formatApprovals(a, tc.op), tc.want+tail; got != want {
@@ -401,7 +345,6 @@ func TestRenderHumanHealth_ApprovalsUseCurrentTenantRole(t *testing.T) {
 		Db:       api.DbStatus{Migrated: ptrBool(true)},
 		Approvals: &api.ApprovalsStatus{
 			Custody:                  "configured",
-			EffectivePosture:         "four_eyes_enforced",
 			DelegatedDecisionPosture: "production_own_hand_only",
 		},
 	}

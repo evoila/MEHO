@@ -13,8 +13,9 @@ each of them:
 * the agent preview (``preview_operation``, ``PREVIEW_TYPED_WRITES`` on)
   holds the same sentence, sends zero calls, makes no connector (so it reads
   no stored credential) and shows no secret value;
-* the sentence ends with "MEHO cannot undo this change." exactly when the
-  operation declares ``cannot_be_undone``, and has no other undo sentence;
+* the sentence of a call that MEHO sends ends with "MEHO cannot undo this
+  change." exactly when the operation declares ``cannot_be_undone``, and has
+  no other undo sentence;
 * a default the call uses is in the request, with its value, also when a
   tenant rule hides the param it is built from;
 * with ``PREVIEW_TYPED_WRITES`` off, an agent that reads the approval request
@@ -51,6 +52,7 @@ from meho_backplane.policy.store import connector_id_of
 from meho_backplane.redaction import middleware, parse_policy
 from meho_backplane.redaction.resolver import clear_overrides, register_policy
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests.approval_table import register_all_descriptors
 from tests.cross.test_op_texts_match_declared_attributes import CAN_BE_UNDONE
 from tests.test_operations_request_preview import _FakeTarget
@@ -73,7 +75,7 @@ _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
         },
         (
             "POST /repos/example-org/example-repo/issues/80/sub_issues",
-            "issue #88 and replace_parent=true",
+            "sub_issue_id set to the database id that GitHub gave for #88, and replace_parent=true",
             "When #88 is a pull request",
         ),
     ),
@@ -112,7 +114,11 @@ _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
     ),
     "topology.create_node": (
         {"kind": "dns-record", "name": "www"},
-        ("Adds the node 'www' of kind dns-record", "It sends nothing to any target"),
+        (
+            "MEHO checks that dns-record is a valid kind name",
+            "adds the node 'www' of kind dns-record",
+            "It sends nothing to any target",
+        ),
     ),
     "topology.delete_node": (
         {"node_id": "8d0b8a5e-8a4e-4c55-9d1f-0b8e0c1d7834"},
@@ -331,6 +337,8 @@ async def test_a_sent_value_wins_over_the_default() -> None:
 async def test_a_parked_call_stores_the_sentence_on_its_approval_request() -> None:
     """The whole call: an agent's ``topology.delete_node`` waits; its request holds the sentence."""
     await _rows()
+    # An agent needs a grant. With it, the call waits for a person.
+    await give_read_everything(_TENANT, "agent:sentence")
     params = {"node_id": "8d0b8a5e-8a4e-4c55-9d1f-0b8e0c1d7834"}
     result = await dispatch(
         operator=_operator(PrincipalKind.AGENT),
@@ -378,7 +386,7 @@ async def test_a_local_user_call_with_only_a_name_says_meho_refuses_it() -> None
     card = await _card("winsrv.localuser.set", {"name": "svc-backup"})
     assert card[SENTENCE_KEY] == (
         "MEHO refuses this call and sends nothing: it needs at least one of full_name, "
-        "description, password_never_expires or enabled. MEHO cannot undo this change."
+        "description, password_never_expires or enabled."
     )
 
 
@@ -434,6 +442,7 @@ _CHECKED: dict[str, str] = {
     "winsrv.storage.disk.format": "MEHO refuses the call and sends nothing.",
     "topology.annotate": "MEHO refuses the call and changes nothing.",
     "topology.bulk_import": "MEHO refuses the call and changes nothing.",
+    "topology.create_node": "MEHO refuses the call and changes nothing.",
     "topology.delete_node": "MEHO refuses the call and changes nothing.",
     "topology.unannotate": "MEHO refuses the call and changes nothing.",
 }
@@ -525,6 +534,7 @@ _DELETE_PARAMS = {"node_id": "8d0b8a5e-8a4e-4c55-9d1f-0b8e0c1d7834"}
 
 
 async def _park_delete_node() -> ApprovalRequest:
+    await give_read_everything(_TENANT, "agent:sentence")
     result = await dispatch(
         operator=_operator(PrincipalKind.AGENT),
         connector_id="topology-graph-1.x",

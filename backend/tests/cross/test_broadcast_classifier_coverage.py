@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import sys
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -45,6 +44,7 @@ import pytest
 import meho_backplane.operations.typed_register as typed_register
 from meho_backplane.broadcast.events import _is_secret_param_name, classify_op
 from meho_backplane.connectors.registry import _eager_import_connectors
+from tests._registration_swap import registration_helpers_swapped
 
 #: Op classes whose broadcast ships full request params by default
 #: (decision #3). A secret-bearing registered op landing in one of
@@ -67,9 +67,9 @@ def _capture_registered_ops() -> list[tuple[str, dict[str, Any] | None]]:
     keyword ones. Connector modules import the helpers both lazily
     (``from ... import`` inside the registrar body — resolved from
     ``typed_register`` at call time) and at module top (bound once at
-    import time), so the swap walks ``sys.modules`` and replaces
-    every attribute that *is* one of the real helpers; everything is
-    restored in ``finally``.
+    import time), so the swap covers every loaded module, and the real
+    helpers are bound again at the end
+    (:func:`~tests._registration_swap.registration_helpers_swapped`).
     """
     captured: list[tuple[str, dict[str, Any] | None]] = []
     real_typed = typed_register.register_typed_operation
@@ -88,26 +88,13 @@ def _capture_registered_ops() -> list[tuple[str, dict[str, Any] | None]]:
         captured.append((bound.arguments["op_id"], bound.arguments.get("parameter_schema")))
 
     _eager_import_connectors()
-    patched: list[tuple[Any, str, Any]] = []
-    for module in list(sys.modules.values()):
-        for attr_name in list(vars(module) or {}):
-            current = getattr(module, attr_name, None)
-            if current is real_typed:
-                setattr(module, attr_name, _capture_typed)
-                patched.append((module, attr_name, real_typed))
-            elif current is real_composite:
-                setattr(module, attr_name, _capture_composite)
-                patched.append((module, attr_name, real_composite))
-    try:
 
-        async def _run_all() -> None:
-            for registrar in typed_register._TYPED_OP_REGISTRARS:
-                await registrar(embedding_service=None)
+    async def _run_all() -> None:
+        for registrar in typed_register._TYPED_OP_REGISTRARS:
+            await registrar(embedding_service=None)
 
+    with registration_helpers_swapped(_capture_typed, _capture_composite):
         asyncio.run(_run_all())
-    finally:
-        for module, attr_name, original in patched:
-            setattr(module, attr_name, original)
     return captured
 
 

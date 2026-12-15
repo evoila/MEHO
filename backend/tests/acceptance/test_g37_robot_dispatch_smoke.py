@@ -41,6 +41,13 @@ test exercises the same code path: the respx router maps every path to
 activates the sandbox router. The acceptance confirms all 10 ops tolerate
 empty-array responses gracefully (no parsing crash, ``status='ok'``).
 
+Confirmed facts:
+The 10 operations are imported operations. Until a person confirms their
+facts, every call of one waits for a person's approval (release 0.50). So
+each test first confirms the facts of the Robot groups through the product's
+own confirm path (:func:`_confirm_robot_facts`), as a platform admin does
+for an install import, and then calls the operations.
+
 Skip conditions:
 * No Postgres — the ``pg_engine`` fixture skips when the integration
   database isn't reachable (same gate as every DB-backed acceptance test).
@@ -49,12 +56,23 @@ Skip conditions:
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 from sqlalchemy import select
 
-from meho_backplane.connectors.hetzner_robot import ROBOT_CORE_OPS
+from meho_backplane.api.v1.connectors_group_attributes import (
+    ConfirmGroupAttributesBody,
+    OperationAttributesAnswer,
+    confirm_group_attributes,
+)
+from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.connectors.hetzner_robot import (
+    ROBOT_CONNECTOR_ID,
+    ROBOT_CORE_GROUPS,
+    ROBOT_CORE_OPS,
+)
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditLog
 from meho_backplane.operations import reset_dispatcher_caches
@@ -69,6 +87,72 @@ from tests.acceptance._robot_canary_fixtures import (
     ROBOT_FORCE_HANDLE_PARAMS,
     IngestedRobotCanary,
 )
+
+# ---------------------------------------------------------------------------
+# The facts of the imported operations, confirmed by a person.
+# ---------------------------------------------------------------------------
+
+
+async def _confirm_robot_facts(operator: Operator) -> None:
+    """A platform admin confirms the facts of every Robot group, as the console does.
+
+    The groups are an install import, so a platform admin confirms them. Each
+    operation is a read: no credential, no other mark. The confirm path is
+    the one of ``POST /api/v1/connectors/{id}/groups/{key}/confirm-attributes``.
+    """
+    confirmer = Operator(
+        sub="g37-robot-facts-confirmer",
+        name="G3.7 Robot facts confirmer",
+        email=None,
+        raw_jwt="<robot-facts-confirmer-raw-jwt>",
+        tenant_id=operator.tenant_id,
+        tenant_role=TenantRole.TENANT_ADMIN,
+        platform_admin=True,
+    )
+    for group in ROBOT_CORE_GROUPS:
+        op_ids = [op.op_id for op in ROBOT_CORE_READ_OPS if op.group_key == group.group_key]
+        if not op_ids:
+            continue
+        body = ConfirmGroupAttributesBody(
+            operations=[
+                OperationAttributesAnswer(
+                    op_id=op_id,
+                    effect="read",
+                    credential=None,
+                    changes_rights=False,
+                    caller_address=False,
+                    cannot_be_undone=False,
+                    runs_caller_code=False,
+                    turns_off_safeguard=False,
+                    interrupts_service=False,
+                    deletes=False,
+                )
+                for op_id in op_ids
+            ]
+        )
+        confirmed = await confirm_group_attributes(
+            ROBOT_CONNECTOR_ID, group.group_key, body, confirmer
+        )
+        assert confirmed.operations_confirmed == len(op_ids), confirmed
+
+
+@pytest.fixture
+async def ingested_robot_canary(
+    ingested_robot_canary: IngestedRobotCanary,
+) -> AsyncIterator[IngestedRobotCanary]:
+    """The Robot setup of the acceptance conftest, with the facts confirmed."""
+    await _confirm_robot_facts(ingested_robot_canary.operator)
+    yield ingested_robot_canary
+
+
+@pytest.fixture
+async def ingested_robot_canary_sandbox(
+    ingested_robot_canary_sandbox: IngestedRobotCanary,
+) -> AsyncIterator[IngestedRobotCanary]:
+    """The sandbox Robot setup of the acceptance conftest, with the facts confirmed."""
+    await _confirm_robot_facts(ingested_robot_canary_sandbox.operator)
+    yield ingested_robot_canary_sandbox
+
 
 # ---------------------------------------------------------------------------
 # AC4 — MCP llm_instructions contain the 401-IP-block warning text.

@@ -141,32 +141,35 @@ class AuditEntry(BaseModel):
     * ``id`` ← ``audit_log.id``
     * ``ts`` ← ``audit_log.occurred_at``
     * ``tenant_id`` ← ``audit_log.tenant_id``
-    * ``tenant_name`` ← LEFT JOIN ``tenant.name`` ON ``audit_log.tenant_id``
-      (#5238). ``None`` when the tenant row is gone; show ``tenant_id`` then.
+    * ``tenant_name`` ← LEFT JOIN ``tenant.name`` ON ``audit_log.tenant_id``.
+      ``None`` when the tenant row is gone; show ``tenant_id`` then.
     * ``principal_sub`` ← ``audit_log.operator_sub``
     * ``target_id`` ← ``audit_log.target_id``
     * ``target_name`` ← LEFT JOIN ``targets.name`` ON ``audit_log.target_id``
     * ``method`` / ``path`` / ``status_code`` / ``request_id`` / ``duration_ms``
       / ``payload`` ← columns of the same name
     * ``op_id`` / ``op_class`` / ``result_status`` — computed at query time
-    * ``parent_audit_id`` ← ``audit_log.parent_audit_id`` (lineage; #398)
-    * ``agent_session_id`` ← ``audit_log.agent_session_id`` (MCP session; #1009)
+    * ``parent_audit_id`` ← ``audit_log.parent_audit_id`` (lineage)
+    * ``agent_session_id`` ← ``audit_log.agent_session_id`` (MCP session)
     * ``work_ref`` ← ``audit_log.work_ref`` (external change-ticket reference;
-      work_ref I1-T1 #1655). NULL until a bind source lands (I1-T2); the flat
+      work_ref I1-T1). NULL until a bind source lands (I1-T2); the flat
       ``work_ref`` filter on :class:`AuditQueryFilters` takes the whole id (see its field).
     * ``principal_name`` ← ``payload['principal_name']`` when set. The MCP
       audit-write helper (``write_mcp_audit_row``) populates it from
-      ``Operator.name`` since G0.15-T3 #1212; HTTP-chassis rows remain
+      ``Operator.name`` since G0.15-T3; HTTP-chassis rows remain
       None pending a separate fix to bind ``name`` to contextvars in
       ``verify_jwt_and_bind``.
-    * ``sandbox_mode`` ← ``audit_log.sandbox_mode`` (the sandbox mark; #4622)
-    * ``actor_sub`` ← ``audit_log.actor_sub`` (#5773): the agent that acted
+    * ``sandbox_mode`` ← ``audit_log.sandbox_mode`` (the column keeps its
+      old name). A row written since release 0.50: whether test mode was
+      on. A row written by an older release: whether the old sandbox mode
+      was on.
+    * ``actor_sub`` ← ``audit_log.actor_sub``: the agent that acted
       for the person in ``principal_sub``, in a run the person started.
       ``None`` when nobody acted for another login.
     * ``actor_name`` — the agent's name, read from ``actor_sub``
       (``agent:<name>``). ``None`` when ``actor_sub`` is not of that form.
-    * ``caller_kind`` ← ``audit_log.caller_kind`` (the kind of caller,
-      ``CUSTOM_POLICY``). Left out of the answer when the row has none.
+    * ``caller_kind`` ← ``audit_log.caller_kind`` (the kind of caller).
+      Left out of the answer when the row has none.
     * ``broadcast_event_id`` — v0.2 placeholder, always None (FK direction
       is reversed: ``BroadcastEvent.audit_id`` points at the audit row).
     """
@@ -202,18 +205,20 @@ class AuditEntry(BaseModel):
     policy_decision: str | None
     # The policy rule that matched the call and the policy file version
     # (#6044), from ``audit_log.policy_rule`` / ``policy_version``. A rule
-    # that ends with ``(shadow)`` did not decide: the policy evaluator ran
-    # in shadow mode. Without the mark it decided (``CUSTOM_POLICY`` on).
-    # ``None`` when the switches were off or no gate ran.
+    # that ends with ``(shadow)`` did not decide: an older row, written
+    # while the old policy evaluator ran in shadow mode. Without the mark
+    # it decided. ``None`` when no gate ran.
     policy_rule: str | None = None
     policy_version: int | None = None
     # What kind of accountable event the row records (#3733), from the real
     # ``audit_log.event_class`` column. Rows written before the column
     # existed read as ``legacy_request``.
     event_class: str
-    # Whether the instance ran in sandbox mode when it wrote the row
-    # (#4622), from the real ``audit_log.sandbox_mode`` column. Rows
-    # written before the column existed read as ``False``.
+    # Whether test mode (``YOLO_MODE``) was on when the instance wrote the row
+    # (#4622), from the real ``audit_log.sandbox_mode`` column. A row that
+    # a release before 0.50 wrote holds whether the old sandbox mode was
+    # on; no stored row is changed. Rows written before the column existed
+    # read as ``False``.
     sandbox_mode: bool
     # The agent that acted for the person in ``principal_sub`` (#5773), from
     # the real ``audit_log.actor_sub`` column, and the agent's name from it.
@@ -231,9 +236,9 @@ class AuditEntry(BaseModel):
     # while ``AUDIT_SECRET_READ_AS`` is on (see ``_hide_secret_read_as``).
     secret_read_as: str | None = None
     # The kind of caller (``person``, ``personal_agent``, ``service_agent``,
-    # ``runner`` or ``system``), from ``audit_log.caller_kind``. Written only
-    # while ``CUSTOM_POLICY`` is on. An answer leaves the field out for a row
-    # with no kind (an older row, or the switch was off); it never sends ``null``.
+    # ``runner`` or ``system``), from ``audit_log.caller_kind``. An answer
+    # leaves the field out for a row with no kind (an older row); it never
+    # sends ``null``.
     caller_kind: str | None = None
     broadcast_event_id: uuid.UUID | None
 

@@ -1,0 +1,38 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  The page of a refused approval step, for a plain form post.
+
+  A click on Approve or Deny, a start of "Approve group in order" or a
+  start of the passkey touch can be refused: the person is over the limit
+  (429), or the passkey touch could not be counted (503). htmx gets the
+  window of the step with the sentence. A plain form post replaces the
+  whole page, and no script opens a window there. So this page shows the
+  sentence in the page itself, with the reason the person typed. It has
+  no form: the person goes back to the approvals and decides there.
+
+  Context:
+    refusal -- StepRefusal: the status and the sentence of the refusal
+    reason  -- str: the reason the person typed; "" without one
+-#}
+{% extends "base.html" %}
+
+{% block page_title %}Approval step refused &middot; MEHO Operator Console{% endblock %}
+
+{% block content %}
+<section class="mx-auto max-w-xl space-y-4" data-approval-step-refused-page>
+  <h1 class="text-2xl font-semibold">Could not complete ({{ refusal.status_code }})</h1>
+  <div class="alert alert-error text-sm" role="alert">{{ refusal.text }}</div>
+  <p class="text-sm">MEHO decided nothing and started nothing.</p>
+  {% if reason %}
+    <div>
+      <p class="text-xs text-subtle">The reason you typed</p>
+      <p class="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]" data-approval-step-refused-reason>{{ reason }}</p>
+    </div>
+  {% endif %}
+  <div class="flex flex-wrap gap-2">
+    <a class="btn btn-sm btn-primary" href="/ui/approvals">Back to the approvals</a>
+  </div>
+</section>
+{% endblock %}

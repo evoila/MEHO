@@ -25,6 +25,7 @@ MEHO_VERSION=""
 MEHO_IMAGE_TAG=""
 CHART_VERSION=""
 RKE2_VERSION=""
+CONNECTOR_PACKAGES=""
 CHART_FILE=""
 
 # version_value <VERSION file> <key>: one value of the download's VERSION file.
@@ -40,8 +41,14 @@ read_download_version() {
     MEHO_IMAGE_TAG=$(version_value "$file" MEHO_IMAGE_TAG)
     CHART_VERSION=$(version_value "$file" CHART_VERSION)
     RKE2_VERSION=$(version_value "$file" RKE2_VERSION)
+    # Only in a download with an overlay image (build-download.sh).
+    CONNECTOR_PACKAGES=$(version_value "$file" CONNECTOR_PACKAGES)
     [[ -n $MEHO_VERSION && -n $MEHO_IMAGE_TAG && -n $CHART_VERSION && -n $RKE2_VERSION ]] ||
         fail "The VERSION file of the download is not complete." \
+            "unpack the whole download again, and run install.sh from its folder."
+    # It goes into the install record without escaping.
+    [[ -z $CONNECTOR_PACKAGES || $CONNECTOR_PACKAGES =~ ^[A-Za-z0-9._+!-]+\ [A-Za-z0-9._+!-]+(,\ [A-Za-z0-9._+!-]+\ [A-Za-z0-9._+!-]+)*$ ]] ||
+        fail "The VERSION file of the download has a CONNECTOR_PACKAGES line that install.sh cannot read." \
             "unpack the whole download again, and run install.sh from its folder."
     CHART_FILE=chart/meho-$CHART_VERSION.tgz
     [[ -f $download_dir/$CHART_FILE ]] ||
@@ -248,6 +255,7 @@ render_install_record() {
   "meho_version": "${MEHO_VERSION}",
   "chart_version": "${CHART_VERSION}",
   "rke2_version": "${RKE2_VERSION}",
+  "connector_packages": "${CONNECTOR_PACKAGES}",
   "installed_at": "$1",
   "options": {
     "hostname": "$2",

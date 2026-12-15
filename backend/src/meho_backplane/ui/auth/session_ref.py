@@ -47,7 +47,7 @@ def session_ref(session_id: uuid.UUID) -> str:
     ``UI_SESSION_ENCRYPTION_KEY`` is unset. No console session can exist
     without that key, so a caller that holds a session id has it.
     """
-    key = get_settings().ui_session_encryption_key
+    key = get_settings().ui_session_encryption_key.get_secret_value()
     if not key:
         raise EncryptionKeyMissingError(
             "UI_SESSION_ENCRYPTION_KEY is empty; MEHO cannot make the session ref."

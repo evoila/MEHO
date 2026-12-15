@@ -32,10 +32,10 @@ from meho_backplane.connectors.registry import clear_registry, register_connecto
 from meho_backplane.connectors.result_handle_store import ResultHandleStore
 from meho_backplane.connectors.schemas import FingerprintResult, ProbeResult
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequestStatus
 from meho_backplane.operations import dispatch, register_typed_operation, reset_dispatcher_caches
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
+    approve_request,
     create_pending_request,
     get_request,
     read_approval_result,
@@ -49,6 +49,7 @@ from meho_backplane.operations.result_query import (
     read_result_window,
 )
 from meho_backplane.settings import get_settings
+from tests._run_after_approval_helpers import with_card_levels
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000003548")
 _PARKER_SUB = "service:parker"
@@ -167,10 +168,15 @@ async def _park_and_approve(parker: Operator) -> UUID:
             target=None,
             params=params,
             params_hash=compute_params_hash(params),
+            proposed_effect=with_card_levels(None),
         )
-        request.status = ApprovalRequestStatus.APPROVED.value
         await s.commit()
-        return request.id
+        request_id = request.id
+    approver = _operator(_APPROVER_SUB).model_copy(update={"tenant_role": TenantRole.TENANT_ADMIN})
+    async with get_sessionmaker()() as s:
+        await approve_request(s, request_id, operator=approver, params=params)
+        await s.commit()
+    return request_id
 
 
 @pytest.mark.usefixtures("_registered_set_shaped_op", "_spilling_reducer")

@@ -141,8 +141,8 @@ class AgentDefinitionCreate(BaseModel):
     output_schema: dict[str, Any] | None = None
     enabled: bool = True
     #: The first grants of the agent ``identity_ref`` names (#6191).
-    #: Required while ``AGENT_GRANT_REQUIRED`` is not ``off`` and that agent
-    #: has no live grant yet. Not stored on the definition row.
+    #: Required while that agent has no live grant yet. Not stored on the
+    #: definition row.
     starting_grants: StartingGrants | None = None
 
 
@@ -178,7 +178,7 @@ class AgentDefinitionUpdate(BaseModel):
     output_schema: dict[str, Any] | None = None
     enabled: bool | None = None
     #: The first grants of the agent a new ``identity_ref`` names (#6389).
-    #: Required while ``AGENT_GRANT_REQUIRED`` is not ``off`` and the edit
+    #: Required when the edit
     #: points the definition at another agent with no live grant. Only
     #: with ``identity_ref``. Not stored on the definition row.
     starting_grants: StartingGrants | None = None

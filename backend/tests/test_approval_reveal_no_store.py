@@ -3,13 +3,12 @@
 
 """A REST answer says ``Cache-Control: no-store`` only when it carries a value (#6273).
 
-``POST /api/v1/approvals/{id}/reveal`` runs nothing: it answers ``409
-reveal_console_only`` with the fixed sentence and the address of the web
-console, and uses up nothing. The answers that carry no value (a refused
-fetch, the stored run result, every ``POST /api/v1/operations/call``: with
-``reveal_secret`` it is refused) keep their usual headers. A reveal call cannot
-run in the background: ``reveal_secret: true`` with ``async: true`` is
-refused, and no run starts.
+MEHO has no REST route that fetches an approved secret value: a ``POST`` to
+the path of the old one gets the answer of an unknown route, runs nothing and
+uses up nothing. The answers that carry no value (the stored run result,
+every ``POST /api/v1/operations/call``: with ``reveal_secret`` it is refused)
+keep their usual headers. A reveal call cannot run in the background:
+``reveal_secret: true`` with ``async: true`` is refused, and no run starts.
 """
 
 from __future__ import annotations
@@ -24,12 +23,12 @@ from sqlalchemy import func, select
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.registry import clear_registry
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import OperationRun
+from meho_backplane.db.models import AuditLog, OperationRun
 from meho_backplane.main import app
 from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.no_store import NO_STORE_HEADERS, answer_scope, mark_answer_holds_secret
-from meho_backplane.operations import _validate, approval_queue, reset_dispatcher_caches
-from meho_backplane.operations.reveal_console_only import REVEAL_RULE_TEXT, reveal_refusal_text
+from meho_backplane.operations import _validate, reset_dispatcher_caches
+from meho_backplane.operations.reveal_console_only import REVEAL_RULE_TEXT
 from meho_backplane.settings import get_settings
 from tests._reveal_fetch_helpers import (
     CONNECTOR_ID,
@@ -41,7 +40,6 @@ from tests._reveal_fetch_helpers import (
     register_mint_op,
     register_plain_read,
     register_vault_read,
-    run_without_value,
 )
 from tests.mcp_test_fixtures import OPERATOR_TENANT_ID
 
@@ -98,22 +96,47 @@ def _says_no_store(response: Any) -> bool:
     return all(response.headers.get(name) == value for name, value in NO_STORE_HEADERS.items())
 
 
+#: The path of the REST fetch route that MEHO had before. No route answers it.
+_OLD_FETCH_PATH = "/api/v1/approvals/{request_id}/reveal"
+
+
+async def _audit_paths() -> list[str]:
+    async with get_sessionmaker()() as session:
+        return list(await session.scalars(select(AuditLog.path)))
+
+
+def test_no_route_fetches_an_approved_value() -> None:
+    """Neither the app nor its API description has the old fetch route."""
+    assert _OLD_FETCH_PATH not in app.openapi()["paths"]
+    assert not [route for route in app.routes if getattr(route, "path", "").endswith("/reveal")]
+
+
 @pytest.mark.usefixtures("vault_read")
-async def test_rest_reveal_is_refused_and_uses_up_nothing(client: TestClient) -> None:
-    """Each REST fetch is refused with no value; the value page still gives the value."""
-    request_id = await approved_reveal(_REQUESTER)
-    refusal = f"reveal_console_only: {reveal_refusal_text()}"
+@pytest.mark.parametrize("new_credential", [False, True], ids=["read", "new-credential"])
+async def test_the_old_rest_fetch_path_is_unknown_and_runs_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, new_credential: bool
+) -> None:
+    """A ``POST`` to the old path is a 404 or a 405; the value page still gives the value."""
+    # The stand-in takes no store place: the real operation's params check is not under test.
+    monkeypatch.delitem(_validate._PARAMS_CHECKS, MINT_OP, raising=False)
+    request_id = await approved_reveal(_REQUESTER, None if new_credential else "app/db")
+    rows_before = await _audit_paths()
 
     for _ in range(2):
-        answer = client.post(f"/api/v1/approvals/{request_id}/reveal")
-        assert answer.status_code == 409, answer.text
-        assert answer.json()["detail"] == refusal
+        answer = client.post(_OLD_FETCH_PATH.format(request_id=request_id))
+        assert answer.status_code in (404, 405), answer.text
         assert SECRET_VALUE not in answer.text
         assert not _says_no_store(answer)
+    # Nothing ran: no audit row of a fetch, and no row of a run.
+    assert "approval.reveal" not in await _audit_paths()
+    assert sorted(await _audit_paths()) == sorted(rows_before)
 
+    # Nothing was used up: the approved operation still runs once on the value page.
     shown = await fetch_on_value_page(_REQUESTER, request_id)
-    assert shown.result is not None
-    assert shown.result["data"]["password"] == SECRET_VALUE
+    assert shown.status == "ok", shown.error
+    if not new_credential:
+        assert shown.result is not None
+        assert shown.result["data"]["password"] == SECRET_VALUE
 
     stored = client.get(f"/api/v1/approvals/{request_id}/result")
     assert stored.status_code == 200, stored.text
@@ -121,83 +144,10 @@ async def test_rest_reveal_is_refused_and_uses_up_nothing(client: TestClient) ->
     assert not _says_no_store(stored)
 
 
-@pytest.mark.usefixtures("vault_read")
-async def test_rest_reveal_whose_refusal_row_fails_gives_the_audit_failure_error(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The refusal leaves only after its row is saved; else the audit failure error, not a 500."""
-    request_id = await approved_reveal(_REQUESTER)
-    saved_write = approval_queue._write_audit_row
-
-    async def _fail(*_args: Any, **_kwargs: Any) -> None:
-        raise RuntimeError("audit store down")
-
-    monkeypatch.setattr(approval_queue, "_write_audit_row", _fail)
-    answer = client.post(f"/api/v1/approvals/{request_id}/reveal")
-    monkeypatch.setattr(approval_queue, "_write_audit_row", saved_write)
-
-    assert answer.status_code == 503, answer.text
-    body = answer.json()["detail"]
-    assert body["status"] == "error", body
-    assert body["error"] == (
-        "audit_commit_failed: MEHO could not save the audit record of this call. "
-        "The operation did not run. It is safe to send the call once more."
-    )
-    assert body["extras"]["error_code"] == "audit_commit_failed"
-    assert body["extras"]["execution_outcome"] == "not_started"
-    assert body["extras"]["retry"] is True
-    assert body.get("result") is None
-    assert reveal_refusal_text() not in answer.text
-    assert SECRET_VALUE not in answer.text
-    assert not _says_no_store(answer)
-    # The API description declares this answer.
-    declared = app.openapi()["paths"]["/api/v1/approvals/{request_id}/reveal"]["post"]
-    assert "audit_commit_failed" in declared["responses"]["503"]["description"]
-    # Nothing was used up: the value page still gives the value once.
-    shown = await fetch_on_value_page(_REQUESTER, request_id)
-    assert shown.result is not None
-    assert shown.result["data"]["password"] == SECRET_VALUE
-
-
-@pytest.mark.usefixtures("vault_read")
-async def test_rest_reveal_of_a_new_credential_shows_no_value(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An approved reveal of an operation that makes a new credential is refused too."""
-    # The stand-in takes no store place: the real operation's params check is not under test.
-    monkeypatch.delitem(_validate._PARAMS_CHECKS, MINT_OP, raising=False)
-    request_id = await approved_reveal(_REQUESTER, None)
-
-    shown = client.post(f"/api/v1/approvals/{request_id}/reveal")
-    assert shown.status_code == 409, shown.text
-    assert shown.json()["detail"].startswith("reveal_console_only: ")
-    assert SECRET_VALUE not in shown.text
-
-
-@pytest.mark.usefixtures("vault_read")
-async def test_rest_reveal_refused_before_approval_keeps_usual_headers(
-    client: TestClient,
-) -> None:
-    """A fetch of an unknown request is refused with no value and no no-store."""
-    missing = client.post("/api/v1/approvals/00000000-0000-0000-0000-000000006273/reveal")
-    assert missing.status_code == 404, missing.text
+def test_the_old_rest_fetch_path_of_an_unknown_request_is_unknown(client: TestClient) -> None:
+    missing = client.post(_OLD_FETCH_PATH.format(request_id="00000000-0000-0000-0000-000000006273"))
+    assert missing.status_code in (404, 405), missing.text
     assert not _says_no_store(missing)
-
-
-@pytest.mark.usefixtures("vault_read")
-@pytest.mark.parametrize("how", ["failed", "refused"])
-async def test_rest_reveal_run_without_a_value_keeps_usual_headers(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, how: str
-) -> None:
-    """A request whose run would give no value: the REST fetch is refused, no no-store."""
-    request_id = await run_without_value(monkeypatch, _REQUESTER, how)
-
-    answer = client.post(f"/api/v1/approvals/{request_id}/reveal")
-    assert answer.status_code == 409, answer.text
-    assert answer.json()["detail"].startswith("reveal_console_only: ")
-    assert SECRET_VALUE not in answer.text
-    assert not _says_no_store(answer)
-    assert "pragma" not in answer.headers
 
 
 @pytest.mark.usefixtures("vault_read")

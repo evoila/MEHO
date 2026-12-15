@@ -90,6 +90,8 @@ class BuildWithoutVmInfoTest(unittest.TestCase):
             "MEHO_BASE_IMAGE_URL": "https://images.example.invalid/base.ova",
             "MEHO_BASE_IMAGE_SHA256": hashlib.sha256(base_image.read_bytes()).hexdigest(),
             "MEHO_BASE_IMAGE_CACHE": str(cache),
+            # No public key: test_os_packages_key.py tests the key.
+            "MEHO_OS_PACKAGES_PUBLIC_KEY_FILE": str(self.root / "no-key.asc"),
         }
 
     def run_build(self, *options: str) -> subprocess.CompletedProcess[str]:

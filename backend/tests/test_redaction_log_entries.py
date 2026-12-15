@@ -14,7 +14,6 @@ names the same rows as enforce mode. Every key text here is made up.
 from __future__ import annotations
 
 import json
-import time
 from collections import OrderedDict
 from typing import Any, Final
 
@@ -23,12 +22,14 @@ import pytest
 from meho_backplane.connectors.linux.ops_inspect import parse_journal_output
 from meho_backplane.redaction import (
     RedactionPolicy,
+    RedactionResult,
     apply_connector_boundary_redaction,
     get_default_policy,
     redact,
 )
 from meho_backplane.redaction.flight_recorder._content import scrub_content
-from tests._time_limits import wallclock_limit
+from tests._time_limits import fastest_times, wallclock_limit
+from tests.test_redaction_engine import _timed
 
 _TAIL: Final = "[REDACTED:pem_private_key_tail]"
 _BLOCK: Final = "[REDACTED:pem_private_key]"
@@ -363,13 +364,22 @@ def test_large_journal_answer_is_scanned_in_time() -> None:
                 {"ts": f"t{index}", "unit": "app.service", "message": f"line {index}"},
             ]
         )
-    started = time.perf_counter()
-    result = redact({"rows": entries}, get_default_policy())
-    elapsed = time.perf_counter() - started
-    rows = result.redacted["rows"]  # type: ignore[index]
+    results: list[RedactionResult] = []
+    # Up to three scans, all with the collector off; the fastest one counts.
+    # A pause of the runner or a collection of the whole test process is
+    # then not in the time. A scan that is slow each time still fails.
+    [seconds], _ = _timed(
+        lambda: fastest_times(
+            [lambda: results.append(redact({"rows": entries}, get_default_policy()))],
+            lambda fastest: fastest[0] < wallclock_limit(2.0),
+        )
+    )
+    rows = results[-1].redacted["rows"]  # type: ignore[index]
     assert rows[1]["message"] == _BLOCK
     assert rows[3]["message"] == "line 0"
-    assert elapsed < wallclock_limit(2.0), f"scan took {elapsed:.2f}s"
+    assert seconds < wallclock_limit(2.0), (
+        f"the fastest of {len(results)} scans took {seconds:.2f}s"
+    )
 
 
 _BASE64: Final = "bWFkZXVw" + "dmFsdWVvbmx5Zm9y"

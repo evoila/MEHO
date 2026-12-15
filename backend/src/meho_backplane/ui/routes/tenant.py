@@ -119,6 +119,15 @@ async def tenant_choices(operator: Operator, *, include_all: bool = True) -> lis
             )
             for entry in operator.tenants
         ]
+    elif operator.token_tenant_id is not None and operator.token_tenant_role is not None:
+        # A platform admin in another tenant: the token's own tenant and role.
+        choices = [
+            TenantChoice(
+                id=str(operator.token_tenant_id),
+                name=names.get(operator.token_tenant_id, str(operator.token_tenant_id)),
+                role=operator.token_tenant_role.value,
+            )
+        ]
     else:
         choices = [
             TenantChoice(

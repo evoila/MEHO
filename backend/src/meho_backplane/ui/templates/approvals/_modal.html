@@ -11,14 +11,17 @@
 
   "May I approve this?" sign (#1401, #3329)
     A pending request shows whether this person may approve it and why not
-    (``approve_right``, the same service checks as the approve). The
+    (``approve_right``, the function the approve and the reject ask). The
     **Approve** button is disabled (read-only) when the answer is no
     (``approve_blocked``); its ``aria-label`` carries the reason. An own
     change the person may not approve (``self_approval_blocked``) gets a
-    note that says who may approve it and where to ask. **Deny** stays enabled (withdrawing your
-    own request is not an escalation). The button state is UX only -- the
-    BFF re-checks server-side and 403s a forged approve, surfaced via
-    ``error_*``.
+    note that says who may approve it and where to ask. The server asks the
+    same checks for a reject as for an approve, so when the answer is no
+    the window shows no **Deny** button and no Deny confirm, and the note
+    says so (``data-deny-right="no"``). The person who asked reads how to
+    take the request back (``own_request``). The button state is UX only --
+    the BFF re-checks server-side and 403s a forged approve or reject,
+    surfaced via ``error_*``.
 
   CSRF (#1693 / #1754)
     Each decision is its own ``<form>`` carrying its OWN ``hx-headers``
@@ -112,16 +115,29 @@
                              true when nothing resolved.
     approve_right         -- ApproveRight (#3329): may_approve / reason / message /
                              self_approval -- whether this person may approve
-    approve_blocked       -- bool: the person may not approve; disable Approve
+    approve_blocked       -- bool: the person may not approve, and so may not
+                             reject; disable Approve and leave out Deny
+    approve_cannot_run    -- str | None: why nobody can approve the request
+                             (the change cannot run any more, the deadline
+                             has passed, or MEHO cannot tell who may
+                             approve), when the person may decide the
+                             request; disable Approve and keep Deny
+    own_request           -- bool: the person asked for this request (they
+                             can withdraw it)
     self_approval_blocked -- bool: the person may not approve their own change
-    self_approval_error   -- bool: the failed decision was a self-approval 403 —
+    self_approval_error   -- bool: the failed decision was a 403 for the
+                             person's own request (an approve or a reject) —
                              render the own-change banner, not the bare error
-    fresh_sign_in_error   -- bool: the approve was refused because the session's
-                             sign-in is too old, did not ask for the password, or
-                             already approved a destructive operation — render the
-                             "sign in again" guidance with the sign-in link
-    approve_needs_sign_in -- bool: the session's sign-in is already too old for any
-                             approval — offer the sign-in link instead of Approve
+    fresh_sign_in_error   -- bool: the approve of the person's own change of
+                             rights, or of a policy edit that turns approval off
+                             or lowers a risk level, was refused because the
+                             session's sign-in is too old — render the "sign in
+                             again" guidance with the sign-in link
+    approve_needs_sign_in -- bool: the request is the person's own change of
+                             rights, or a policy edit that turns approval off or
+                             lowers a risk level, and the session's sign-in is
+                             too old for it — offer the sign-in link instead of
+                             Approve. Every other approve needs no new sign-in
     sign_in_url           -- str: the console login that asks for the password
                              again and comes back to the approvals page
     approve_with_touch    -- bool (#6215): the approve of this request goes
@@ -133,6 +149,8 @@
     result_state_pill     -- dict[str, tuple[str, str]]: run state of an
                              approved request -> (label, badge modifier)
     csrf_token            -- str: minted double-submit token
+    reason                -- str: the reason the person typed before a click
+                             that was refused over the limit; "" else
     error_status          -- int | None: a failed-decision HTTP status
     error_message         -- str | None: a failed-decision human detail
     error_hint            -- str | None: a sentence shown after the refusal text
@@ -178,17 +196,29 @@
       </button>
     </div>
 
+    {#- A person who may not approve a request may not deny it: the server
+        asks the same checks for both. These two sentences say so, and tell
+        the person who asked how to take the request back. -#}
+    {% macro no_deny_sentence() -%}
+      <span data-deny-right="no">Deny follows the same checks as Approve, so you cannot deny this request either.</span>
+      {% if own_request %}
+        <span data-withdraw-hint>You asked for this request. To take it back, run <span class="font-mono">meho approvals withdraw {{ request.id }}</span>.</span>
+      {% endif %}
+    {%- endmacro %}
+
     {% if error_status %}
-      {# A recoverable decision failure (self-approval 403, already-decided
-         409, role 403) re-rendered this modal with the typed banner. #}
+      {# A recoverable decision failure (a refused own request 403,
+         already-decided 409, role 403) re-rendered this modal with the typed
+         banner. #}
       {% if self_approval_error %}
-        {# A refused self-approval: the text says who may approve the change
-           and where to ask. Warning, not error: another person can approve. #}
+        {# A refused approve or reject of the person's own request: the text
+           says who may decide and where to ask. Warning, not error: another
+           person can decide. #}
         <div class="alert alert-warning mt-4 items-start" role="alert" aria-live="assertive">
           <div class="text-sm">
-            <h4 class="font-semibold">You cannot approve your own request</h4>
+            <h4 class="font-semibold">You cannot approve or deny your own request</h4>
             <p class="mt-1 text-muted">
-              {{ error_message }} You may still deny it.
+              {{ error_message }} {{ no_deny_sentence() }}
             </p>
             {% if error_hint %}
               <p class="mt-1 text-muted" data-testid="approval-refusal-hint">{{ error_hint }}</p>
@@ -196,15 +226,15 @@
           </div>
         </div>
       {% elif fresh_sign_in_error %}
-        {# An approval needs a recent sign-in with the password or a passkey; a
-           destructive operation needs a sign-in of its own. The banner names
+        {# Approving your own change of rights, or an edit that turns approval
+           off or lowers a risk level, needs a fresh sign-in. The banner names
            the way forward: a new sign-in, then approve again. #}
         <div class="alert alert-warning mt-4 items-start" role="alert" aria-live="assertive" data-testid="approval-fresh-sign-in">
           <div class="text-sm">
             <h4 class="font-semibold">Sign in again to approve</h4>
             <p class="mt-1 text-muted">
-              An approval needs a recent sign-in with your password or a passkey.
-              A destructive operation needs a sign-in of its own.
+              Approving your own change of rights needs a fresh sign-in.
+              So does approving an edit that turns approval off or lowers a risk level.
               Sign in again, then open this request and approve it.
             </p>
             <a class="btn btn-sm btn-primary mt-2" href="{{ sign_in_url }}" data-action="sign-in-to-approve">Sign in again</a>
@@ -394,6 +424,7 @@
             <form
               class="mt-3 flex flex-col gap-2"
               data-testid="approval-outcome-check-form"
+              method="post"
               hx-post="/ui/approvals/{{ request.id }}/outcome-check"
               hx-target="#meho-approvals-modal-container"
               hx-swap="innerHTML"
@@ -468,10 +499,13 @@
         <dt class="shrink-0 text-subtle">Operation</dt>
         <dd class="font-mono [overflow-wrap:anywhere] text-right">{{ request.op_id }}</dd>
       </div>
-      {% if request.rights_change %}
+      {#- A change of rights: the lowest role that may decide it, from the
+          list of who may decide (``request.rights_change_line``). No row
+          when no role may decide: the window then names no approver. -#}
+      {% if request.rights_change and request.rights_change_line %}
         <div class="flex items-baseline justify-between gap-4" data-approval-rights-change>
           <dt class="shrink-0 text-subtle">Rights change</dt>
-          <dd class="text-right font-semibold">An admin approves it in the web console</dd>
+          <dd class="text-right font-semibold">{{ request.rights_change_line }}</dd>
         </div>
       {% endif %}
       {#- A change in MEHO's own login realm that can give platform admin
@@ -482,8 +516,17 @@
           <dd class="text-right [overflow-wrap:anywhere]">{{ request.get("platform_admin_reason") }}</dd>
         </div>
       {% endif %}
-      {#- Approver routing: the login groups the request went to. Shown only
-          when routing stored them; otherwise today's rule applies. -#}
+      {#- The level of the call is above the level of its operation: the
+          card says why (a high-risk target, or an operation inside MEHO). -#}
+      {% if request.get("level_raised") %}
+        <div class="flex items-baseline justify-between gap-4" data-approval-level-raised>
+          <dt class="shrink-0 text-subtle">Risk level</dt>
+          <dd class="text-right [overflow-wrap:anywhere]">{{ request.get("level_raised") }}</dd>
+        </div>
+      {% endif %}
+      {#- Who may approve a waiting request: the roles of the one approve
+          rule and the role rules next to it, the list ``meho policy
+          explain`` shows. When no role may, the refusal of the approve. -#}
       {% if request.who_can_approve %}
         <div class="flex items-baseline justify-between gap-4" data-approval-who-can-approve>
           <dt class="shrink-0 text-subtle">Who can approve</dt>
@@ -539,6 +582,15 @@
           </dd>
         </div>
       {% endif %}
+      {#- The per-call host the call named for its target: the run after the
+          approval uses this host. -#}
+      {% set call_host = ((request.proposed_effect or {}).get("call_target") or {}).get("fqdn") %}
+      {% if call_host %}
+        <div class="flex items-baseline justify-between gap-4" data-call-host>
+          <dt class="shrink-0 text-subtle">Host</dt>
+          <dd class="font-mono text-xs [overflow-wrap:anywhere] text-right">{{ call_host }}</dd>
+        </div>
+      {% endif %}
       {#- Parent composite op for a composite-child park (#3353, #3348
           lineage): names the composite that fanned out this governed write,
           so the reviewer sees it is one sub-op of a larger operation. -#}
@@ -552,7 +604,7 @@
         <dt class="shrink-0 text-subtle">Requested by</dt>
         <dd class="flex flex-wrap items-baseline justify-end gap-1">{{ subject(request.requester) }}</dd>
       </div>
-      {#- The kind of caller who asked (CUSTOM_POLICY). -#}
+      {#- The kind of caller who asked. -#}
       {% if request.caller_line %}
         <div class="flex items-baseline justify-between gap-4" data-approval-caller-kind>
           <dt class="shrink-0 text-subtle">Asked by</dt>
@@ -620,8 +672,8 @@
           <dd class="font-mono text-xs [overflow-wrap:anywhere] text-right">{{ request.release_id }}</dd>
         </div>
       {% endif %}
-      {#- The policy rule of the call (#6044). With CUSTOM_POLICY on it is the
-          rule that decided; with only shadow mode on, it did not decide. -#}
+      {#- The policy rule of the call (#6044): the rule that decided. An
+          older request can hold a rule that did not decide. -#}
       {% if request.policy_rule %}
         {% set rule = request.policy_rule %}
         <div class="flex items-baseline justify-between gap-4" data-testid="approval-policy-rule">
@@ -668,8 +720,7 @@
         </div>
       </div>
 
-      {#- #6041: the classification the request waits under (only when the
-          POLICY_CLASSIFICATION switch was on at request time). A null
+      {#- #6041: the classification an older request stored. A null
           category means two classification rules disagree. -#}
       {% if "classification_rule" in effect %}
         <dl class="mt-2 space-y-1 text-xs" data-testid="approval-classification">
@@ -703,15 +754,23 @@
         <p class="mt-2 text-xs" data-testid="approval-credential-wait">{{ effect.get("credential_wait") }}</p>
       {% endif %}
 
+      {#- The steps of this run that ask for their own approval
+          (``card_steps_ask_again``). A card stored without the list shows nothing. -#}
+      {% set ask_again = effect.get("card_steps_ask_again") %}
+      {% if ask_again is sequence and ask_again is not string and ask_again %}
+        <p class="mt-2 text-xs" data-testid="approval-ask-again">These steps of the run can ask for their own approval:</p>
+        {% for step in ask_again if step is sequence and step is not string and step | length == 2 %}
+          <p class="mt-2 text-xs" data-testid="approval-ask-again-step">{{ step[1] }} on {{ step[0] }}: may ask</p>
+        {% endfor %}
+        {% if effect.get("card_ask_again_note") %}
+          <p class="mt-2 text-xs" data-testid="approval-ask-again-note">{{ effect.get("card_ask_again_note") }}</p>
+        {% endif %}
+      {% endif %}
+
       {#- A ``vault.kv.put`` replaces the whole secret: the same sentence as on
           the credential card of a target. -#}
       {% if request.op_id == "vault.kv.put" %}
         {{ kv_put_replaces_note("mt-2 text-xs") }}
-      {% endif %}
-
-      {#- Why a call whose params delete something waits (CUSTOM_POLICY on). -#}
-      {% if effect.get("delete_wait") %}
-        <p class="mt-2 text-xs" data-testid="approval-delete-wait">{{ effect.get("delete_wait") }}</p>
       {% endif %}
 
       {% if effect.get("write_capability_warning") %}
@@ -1026,18 +1085,27 @@
           requester. The text says who may approve the change and where to
           ask. Suppressed when the post-403 banner above already says it. -#}
       <div class="mt-3 rounded-box border border-base-300 bg-base-200/40 p-3 text-sm" role="note" data-approve-right="no" data-approve-reason="{{ approve_right.reason }}">
-        <h4 class="font-semibold">You requested this — you cannot approve it</h4>
-        <p class="mt-1 text-muted">{{ approve_right.message }}</p>
+        <h4 class="font-semibold">You requested this — you cannot approve or deny it</h4>
+        <p class="mt-1 text-muted">{{ approve_right.message }} {{ no_deny_sentence() }}</p>
       </div>
     {% elif request.status == "pending" and approve_blocked and not error_status %}
       {#- #3329: the person may not approve this request (wrong group, a role
           too low for the operation, no approvals access). The text is the one
           the approve shows when it refuses. -#}
       <div class="mt-3 rounded-box border border-base-300 bg-base-200/40 p-3 text-sm" role="note" data-approve-right="no" data-approve-reason="{{ approve_right.reason }}">
-        <h4 class="font-semibold">You cannot approve this request</h4>
-        <p class="mt-1 text-muted">{{ approve_right.message }} You may still deny it.</p>
+        <h4 class="font-semibold">You cannot approve or deny this request</h4>
+        <p class="mt-1 text-muted">{{ approve_right.message }} {{ no_deny_sentence() }}</p>
       </div>
-    {% elif request.status == "pending" and not approve_blocked %}
+    {% elif request.status == "pending" and approve_cannot_run and not error_status %}
+      {#- Nobody can approve the request: the change cannot run any more,
+          the deadline has passed, or MEHO cannot tell who may approve. The
+          text is the reason. It names no approver. This person may decide
+          the request, so they can still deny it. -#}
+      <div class="mt-3 rounded-box border border-base-300 bg-base-200/40 p-3 text-sm" role="note" data-approve-right="no" data-approve-cannot-run>
+        <h4 class="font-semibold">Nobody can approve this request</h4>
+        <p class="mt-1 text-muted">{{ approve_cannot_run }} You can deny it.</p>
+      </div>
+    {% elif request.status == "pending" and not approve_blocked and not approve_cannot_run %}
       {#- #3329: the person may approve. For an own change, say that the
           approval is a self-approval and that the audit log records it. -#}
       <div class="mt-3 rounded-box border border-base-300 bg-base-200/40 p-3 text-sm" role="note" data-approve-right="yes" data-approve-reason="{{ approve_right.reason }}">
@@ -1053,14 +1121,16 @@
       </p>
     {% endif %}
 
-    {% if request.status == "pending" and approve_needs_sign_in and not fresh_sign_in_error and not approve_blocked %}
-      {#- The session's sign-in is too old for an approval, or it did not ask
-          for the password. The Approve button below is a sign-in link. -#}
+    {% if request.status == "pending" and approve_needs_sign_in and not fresh_sign_in_error and not approve_blocked and not approve_cannot_run %}
+      {#- The request is the person's own change of rights, or an edit that turns
+          approval off or lowers a risk level, and the session's sign-in is too old
+          for it. The Approve button below is a sign-in link. -#}
       <div class="mt-3 rounded-box border border-base-300 bg-base-200/40 p-3 text-sm" role="note" data-testid="approval-sign-in-note">
         <h4 class="font-semibold">Sign in again to approve</h4>
         <p class="mt-1 text-muted">
-          Your sign-in is too old for an approval, or it did not ask for your
-          password. Denying needs no new sign-in.
+          Approving your own change of rights needs a fresh sign-in, and so does
+          approving an edit that turns approval off or lowers a risk level. Yours
+          is too old. Denying needs no new sign-in.
         </p>
       </div>
     {% endif %}
@@ -1167,7 +1237,7 @@
         class="textarea textarea-sm w-full"
         placeholder="Recorded on the decision audit row"
         aria-label="Decision reason"
-      ></textarea>
+      >{{ reason }}</textarea>
     </label>
 
     <div
@@ -1179,8 +1249,10 @@
       {# Phase 1 -- resting armers. ``type="button"``: the first click only sets
          the Alpine ``armed`` flag; it never posts. A blocked self-approval
          (#1401) Approve stays disabled and carries no armer, so it can never
-         reach an approve confirm state. #}
+         reach an approve confirm state. A person who may not approve may
+         not reject either, so the Deny armer is left out for them. #}
       <div class="flex items-end justify-end gap-2" x-show="armed === ''">
+        {% if not approve_blocked %}
         <button
           type="button"
           class="btn btn-md btn-error btn-outline flex-1 gap-1 sm:btn-sm sm:flex-none"
@@ -1190,9 +1262,11 @@
           {{ icon("ban", class="size-4") }}
           Deny
         </button>
-        {% if approve_needs_sign_in and not approve_blocked %}
-        {# The sign-in is too old for an approval: the Approve button is the
-           link to a new sign-in. The POST checks the sign-in again anyway. #}
+        {% endif %}
+        {% if approve_needs_sign_in and not approve_blocked and not approve_cannot_run %}
+        {# The sign-in is too old to approve the person's own change of
+           rights: the Approve button is the link to a new sign-in. The POST
+           checks the sign-in again anyway. #}
         <a
           class="btn btn-md btn-primary flex-1 gap-1 sm:btn-sm sm:flex-none"
           href="{{ sign_in_url }}"
@@ -1206,7 +1280,7 @@
           type="button"
           class="btn btn-md btn-primary flex-1 gap-1 sm:btn-sm sm:flex-none"
           data-action="approve"
-          {% if approve_blocked %}disabled aria-disabled="true" aria-label="Approve disabled: {{ approve_right.message }}"{% elif approve_needs_care %}x-on:click="armed = 'approve-early'"{% else %}x-on:click="armed = 'approve'"{% endif %}
+          {% if approve_blocked %}disabled aria-disabled="true" aria-label="Approve disabled: {{ approve_right.message }}"{% elif approve_cannot_run %}disabled aria-disabled="true" aria-label="Approve disabled: {{ approve_cannot_run }}"{% elif approve_needs_care %}x-on:click="armed = 'approve-early'"{% else %}x-on:click="armed = 'approve'"{% endif %}
         >
           {{ icon("check", class="size-4") }}
           Approve
@@ -1216,7 +1290,9 @@
 
       {# Phase 2 -- armed Deny confirm. Only the Confirm button posts; it carries
          the CSRF header echo, the shared reason, and the double-fire guard,
-         exactly as the single-click form did before. #}
+         exactly as the single-click form did before. NOT rendered when the
+         person may not reject: there is no armer above and no form here. #}
+      {% if not approve_blocked %}
       <div x-show="armed === 'reject'" x-cloak class="flex flex-col items-stretch gap-2">
         <p class="text-xs text-muted [overflow-wrap:anywhere]" data-approval-confirm="reject">
           This denial is terminal &mdash; the requester must re-file to try again.
@@ -1225,6 +1301,7 @@
         <div class="flex items-center justify-end gap-2">
           <button type="button" class="btn btn-ghost btn-sm" x-on:click="armed = ''">Cancel</button>
           <form
+            method="post"
             hx-post="/ui/approvals/{{ request.id }}/reject"
             hx-target="#meho-approvals-modal-container"
             hx-swap="innerHTML"
@@ -1239,11 +1316,12 @@
           </form>
         </div>
       </div>
+      {% endif %}
 
       {# Phase 2 -- armed Approve confirm. NOT rendered when the person may not
          approve (#1401, #3329): with no approve armer above and no confirm block
          here, there is no reachable approve confirm state at all. #}
-      {% if not approve_blocked and not approve_needs_sign_in %}
+      {% if not approve_blocked and not approve_cannot_run and not approve_needs_sign_in %}
       {# One more confirm before the normal approve confirm, when the rest of
          the change ticket says to stop here: an earlier step still waits
          (#3596), or an earlier step is finished and did not run OK. Both are
@@ -1288,9 +1366,16 @@
       {% endif %}
       <div x-show="armed === 'approve'" x-cloak class="flex flex-col items-stretch gap-2">
         <p class="text-xs text-muted [overflow-wrap:anywhere]" data-approval-confirm="approve">
+          {% if runs_on_approve %}
           Approving dispatches <span class="font-mono">{{ request.op_id }}</span>
           via <span class="font-mono">{{ request.connector_id }}</span> immediately{% if safety %}
           at safety level <span class="font-semibold">{{ safety }}</span>{% endif %}.
+          {% else %}
+          Approving runs nothing. <span class="font-mono">{{ request.op_id }}</span>
+          via <span class="font-mono">{{ request.connector_id }}</span>{% if safety %}
+          at safety level <span class="font-semibold">{{ safety }}</span>{% endif %}
+          runs once, when the person who asked {{ show_value_step }}.
+          {% endif %}
           There is no un-approve.
           {% if approve_right.self_approval %}
             <span class="font-semibold" data-approval-confirm="self-approval">This is your own change: the audit log records a self-approval.</span>
@@ -1304,11 +1389,14 @@
           {% if approve_with_touch %}
           {#- #6215: a dangerous or destructive approve goes through the
               passkey touch card. The card shows the match code and sends
-              the person to Keycloak for the touch. -#}
+              the person to Keycloak for the touch. A POST: the typed
+              reason travels in the form body. -#}
           <form
-            hx-get="/ui/approvals/{{ request.id }}/touch"
+            method="post"
+            hx-post="/ui/approvals/{{ request.id }}/touch"
             hx-target="#meho-approvals-modal-container"
             hx-swap="innerHTML"
+            hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
             hx-include="#meho-approval-reason"
             hx-disabled-elt="find button"
           >
@@ -1319,6 +1407,7 @@
           </form>
           {% else %}
           <form
+            method="post"
             hx-post="/ui/approvals/{{ request.id }}/approve"
             hx-target="#meho-approvals-modal-container"
             hx-swap="innerHTML"

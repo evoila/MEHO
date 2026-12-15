@@ -10,8 +10,7 @@ Every ``k8s.apply`` waits for a person, for every kind of object: there is
 no list of kinds that keep the rules of the operation. So does every
 ``k8s.exec``, ``k8s.delete``, ``k8s.label``, ``k8s.annotate`` and
 ``k8s.namespace.create``. No standing grant, no agent grant and no run
-approval covers these calls. In sandbox mode a delete grant still covers
-``k8s.delete``, and only that one of them. A stored request keeps the
+approval covers these calls. A stored request keeps the
 manifest of a Secret, or of an object with a secret-looking value, only in
 the encrypted handoff of the run.
 """
@@ -29,7 +28,6 @@ from meho_backplane.op_classes import (
     declare_hidden_stored_param,
     declare_no_secret_value,
     declare_op_classes,
-    declare_sandbox_delete_grant,
 )
 from meho_backplane.redaction import get_default_policy, redact
 from meho_backplane.redaction.command_line import (
@@ -89,10 +87,6 @@ declare_no_secret_value(("k8s.secret.compare_to_ref",))
 declare_credential_capable(
     ("k8s.exec", "k8s.apply", "k8s.delete", "k8s.label", "k8s.annotate", "k8s.namespace.create")
 )
-
-# In sandbox mode a live delete grant still covers k8s.delete. No other
-# grant covers it, and a delete grant covers none of the other calls above.
-declare_sandbox_delete_grant(("k8s.delete",))
 
 #: Kinds whose objects hold a credential, in lower case. A ServiceAccount
 #: token is a Secret too.

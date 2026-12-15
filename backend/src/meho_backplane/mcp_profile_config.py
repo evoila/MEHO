@@ -39,6 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 __all__ = [
     "BUILT_IN_PROFILE_NAMES",
     "ConnectorProfile",
+    "is_profile_name",
     "parse_connector_profiles",
 ]
 
@@ -49,6 +50,15 @@ BUILT_IN_PROFILE_NAMES: Final[frozenset[str]] = frozenset({"investigate", "opera
 #: A profile name: lower-case letters, digits and dashes, at most 63
 #: characters. It is part of the MCP URL and of the login token.
 _PROFILE_NAME: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def is_profile_name(value: object) -> bool:
+    """Return True when *value* can be the name of a profile.
+
+    A built-in name and every name ``MCP_CONNECTOR_PROFILES`` accepts pass.
+    The check does not say that the install has a profile of that name.
+    """
+    return isinstance(value, str) and _PROFILE_NAME.fullmatch(value) is not None
 
 
 class ConnectorProfile(BaseModel):

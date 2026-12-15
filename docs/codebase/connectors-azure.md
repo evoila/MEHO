@@ -819,7 +819,7 @@ All five operations are in group `arc`.
 | `azure.patching.assessment.start` | `caution`, waits for approval | checks one Azure VM or Arc machine for missing updates now and returns the counts by class and the time of the check | `machine_id` |
 
 The ids say "patching", not "patch": `patch` is a write word
-(`WRITE_WORDS` in `delete_names.py`), and a `safe` id has none.
+(`WRITE_WORDS` in `backend/tests/_write_words.py`), and a `safe` id has none.
 
 **API versions.** The Arc calls use `2026-09-01` (`ARC_API_VERSION`), the
 check of an Azure VM `2026-04-01` (`VM_ASSESS_API_VERSION`), and the two

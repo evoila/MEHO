@@ -12,9 +12,9 @@
 # A test keeps the two copies the same.
 policy: v1
 description: >-
-  Small team: MEHO's default policy. Every operation has the category
-  "other", and every operation keeps the risk level and the approval
-  rule it has in MEHO's code.
+  Small team: MEHO's default policy.
+  Every operation keeps the risk level and the approval rule it has in
+  MEHO's code.
 taxonomy:
   # The category of an operation that no entry below classifies.
   default: other
@@ -26,12 +26,11 @@ taxonomy:
     - secrets
     - other
 # No entries: every operation keeps its values from MEHO's code.
+# A category and labels are names for people; they decide nothing.
 # Examples of entries you can add:
 #
 #   - match: {connector: "<connector-id-pattern>"}
 #     category: network
 #   - match: {connector: "<connector-id>", group: "<group-key>"}
 #     labels: {team: "<team-name>"}
-#   - match: {op: "<op-id-pattern>"}
-#     always_wait: true
 classifications: []

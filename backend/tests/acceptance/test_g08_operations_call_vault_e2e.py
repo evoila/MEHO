@@ -58,6 +58,16 @@ operator the seam receives is the one
 :func:`~meho_backplane.middleware.verify_jwt_and_bind` produced from
 the real Bearer token.
 
+The call waits for a second person
+==================================
+
+``vault.kv.read`` is ``dangerous`` (a read that can hold a secret value), so
+every caller's call waits for a person's approval (release 0.50). The test
+follows that: the first call answers ``awaiting_approval`` with the rule
+``model:waits_for_person``. A second person, an Admin with a fresh sign-in,
+approves it through ``POST /api/v1/approvals/{id}/approve``. The approved run
+reads the real Vault container, and the old checks run on that run.
+
 Docker-socket-absent sandbox skips cleanly via the
 ``DOCKER_AVAILABLE`` / ``SKIP_REASON`` gate the acceptance conftest
 already re-exports; CI runs it in the existing acceptance lane (the
@@ -84,6 +94,7 @@ from httpx import ASGITransport
 from sqlalchemy import func, select
 
 import meho_backplane.auth.vault as _auth_vault
+from meho_backplane.api.v1.approvals import router as approvals_router
 from meho_backplane.api.v1.operations import router as operations_router
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
@@ -92,7 +103,7 @@ from meho_backplane.connectors.vault import (
     register_vault_typed_operations,
 )
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog, Tenant
+from meho_backplane.db.models import ApprovalRequest, AuditLog, Tenant
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
@@ -133,6 +144,9 @@ _FRESH_TENANT_ID: str = "7e2d1c40-9a55-4b6e-83c1-2fd9a6b41e07"
 
 #: Stable operator subject — asserted on the audit row (AC 4).
 _OPERATOR_SUB: str = "op-g08-t8-vault-e2e"
+
+#: The second person, an Admin of the same tenant, who approves the call.
+_APPROVER_SUB: str = "op-g08-t8-vault-approver"
 
 #: KV-v2 mount dev mode provides out of the box (``-dev`` mounts
 #: ``secret/`` as v2). The connector's ``_DEFAULT_KV_MOUNT`` is
@@ -308,6 +322,7 @@ async def vault_operations_app(
 
     app = build_integration_app()
     app.include_router(operations_router)
+    app.include_router(approvals_router)
     app.state.seen_vault_operator = seen_operator
     try:
         yield app
@@ -336,23 +351,30 @@ async def _count_tenant_rows(tenant_id: UUID) -> int:
 async def test_operations_call_vault_kv_read_through_verify_jwt_and_bind(
     vault_operations_app: FastAPI,
 ) -> None:
-    """Real federated ``POST /api/v1/operations/call`` (vault) e2e.
+    """Real federated ``POST /api/v1/operations/call`` (vault) e2e, with its approval.
 
     Drives a non-dry-run ``vault.kv.read`` over HTTP through the
     production ``verify_jwt_and_bind`` middleware against a real Vault
     container and a Postgres whose ``tenant`` table holds no row for
     the operator's tenant. Asserts the full G0.8 contract:
 
-    * AC 2 — HTTP 200 + JSONFlux success envelope (``status == "ok"``);
-      explicitly **not** a 500 and the body does **not** contain the
-      pre-#629 ``'Target' object has no attribute 'raw_jwt'`` signature.
+    * The call waits: HTTP 200, ``status == "awaiting_approval"``, and the
+      approval request names the rule ``model:waits_for_person``. Nothing
+      is read from Vault yet.
+    * A second person, an Admin with a fresh sign-in, approves it through
+      ``POST /api/v1/approvals/{id}/approve``; the approved run reads the
+      real Vault container.
+    * AC 2 — on the approved run: the JSONFlux success envelope
+      (``status == "ok"``) with the values hidden; explicitly **not** a
+      500 and the answer does **not** contain the pre-#629
+      ``'Target' object has no attribute 'raw_jwt'`` signature.
     * AC 3 — the ``tenant`` table held 0 rows for the operator's
       ``tenant_id`` before the request and exactly the JIT-seeded row
       after (proves #628 ``ensure_tenant`` fired in
       ``verify_jwt_and_bind``, not a pre-seeded fixture).
-    * AC 4 — a synchronous ``audit_log`` row committed
-      (``method=POST``, ``path=/api/v1/operations/call``,
-      ``status_code=200``, ``operator_sub`` = the minted token's sub).
+    * AC 4 — a synchronous ``audit_log`` row committed for each HTTP call
+      (``method=POST``, ``status_code=200``): the call, by the minted
+      token's sub, and the approval, by the approver's sub.
     """
     fresh_uuid = UUID(_FRESH_TENANT_ID)
     key = make_rsa_keypair("kid-g08-t8")
@@ -362,6 +384,16 @@ async def test_operations_call_vault_kv_read_through_verify_jwt_and_bind(
         tenant_id=_FRESH_TENANT_ID,
         tenant_role=TenantRole.TENANT_ADMIN.value,
     )
+    approver_token = mint_token(
+        key,
+        sub=_APPROVER_SUB,
+        name="Bob",
+        email="bob@example.com",
+        tenant_id=_FRESH_TENANT_ID,
+        tenant_role=TenantRole.TENANT_ADMIN.value,
+        fresh_sign_in=True,
+    )
+    params = {"path": _SECRET_PATH}
 
     # AC 3 precondition: the clean-room operator's tenant is absent.
     assert await _count_tenant_rows(fresh_uuid) == 0
@@ -374,36 +406,61 @@ async def test_operations_call_vault_kv_read_through_verify_jwt_and_bind(
                 json={
                     "connector_id": _CONNECTOR_ID,
                     "op_id": "vault.kv.read",
-                    "params": {"path": _SECRET_PATH},
+                    "params": params,
                 },
                 headers={"Authorization": f"Bearer {token}"},
             )
+            assert resp.status_code == 200, resp.text
+            waiting = resp.json()
+            assert waiting["status"] == "awaiting_approval", waiting
+            assert waiting["result"] is None, waiting
+            request_id = waiting["extras"]["approval_request_id"]
+            # Nothing is read from Vault before the approval.
+            assert not vault_operations_app.state.seen_vault_operator
 
-    # AC 2 — success path, and explicitly NOT the pre-#629 failure.
-    assert resp.status_code == 200, resp.text
-    assert resp.status_code != 500
-    assert "'Target' object has no attribute 'raw_jwt'" not in resp.text
-    envelope = resp.json()
-    assert envelope["status"] == "ok", envelope
+            sessionmaker = get_sessionmaker()
+            async with sessionmaker() as session:
+                request = await session.get(ApprovalRequest, UUID(request_id))
+            assert request is not None
+            assert request.policy_rule is not None, request_id
+            rule = f"{request.policy_rule['source']}:{request.policy_rule['rule_id']}"
+            assert rule == "model:waits_for_person", request.policy_rule
+            assert request.policy_rule["decided"] is True, request.policy_rule
+
+            approved = await client.post(
+                f"/api/v1/approvals/{request_id}/approve",
+                json={"params": params},
+                headers={"Authorization": f"Bearer {approver_token}"},
+            )
+
+    # AC 2 — success path on the approved run, and explicitly NOT the
+    # pre-#629 failure.
+    assert approved.status_code == 200, approved.text
+    assert "'Target' object has no attribute 'raw_jwt'" not in approved.text
+    decision = approved.json()
+    assert decision["decision"] == "approved", decision
+    assert decision["dispatch_status"] == "ok", decision
+    assert decision["dispatch_op_id"] == "vault.kv.read", decision
     # The answer has the key names; the values are hidden by default.
-    assert envelope["result"] == {
+    assert decision["dispatch_result"] == {
         "data": dict.fromkeys(_SECRET_DATA, "[REDACTED:secret_value]"),
         "version": 1,
     }
 
     # AC 5 / #629 — the operator threaded into vault_client_for_operator
-    # is the one verify_jwt_and_bind produced from the real Bearer
-    # token, not a target. Asserting sub / tenant_id / raw_jwt makes the
-    # operator-JWT-from-request-context contract load-bearing rather
-    # than only incidentally proven by the 200 above.
+    # is the one verify_jwt_and_bind produced from the real Bearer token
+    # of the request that ran the call, not a target. The approve route
+    # runs the approved call, so that is the approver's token. Asserting
+    # sub / tenant_id / raw_jwt makes the operator-JWT-from-request-context
+    # contract load-bearing rather than only incidentally proven by the
+    # 200 above.
     seen = vault_operations_app.state.seen_vault_operator
     assert seen, "vault_client_for_operator was never invoked"
-    assert seen["sub"] == _OPERATOR_SUB
+    assert seen["sub"] == _APPROVER_SUB
     assert seen["tenant_id"] == _FRESH_TENANT_ID
-    assert seen["raw_jwt"] == token
+    assert seen["raw_jwt"] == approver_token
 
     # AC 3 — ensure_tenant seeded exactly one row just-in-time.
-    sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
         rows = (
             (await session.execute(select(Tenant).where(Tenant.id == fresh_uuid))).scalars().all()
@@ -411,26 +468,30 @@ async def test_operations_call_vault_kv_read_through_verify_jwt_and_bind(
     assert len(rows) == 1
     assert rows[0].slug == f"tenant-{fresh_uuid}"
 
-    # AC 4 — synchronous audit_log row for the HTTP call (postulate 7).
-    async with sessionmaker() as session:
-        audit_rows = (
-            (
-                await session.execute(
-                    select(AuditLog).where(
-                        AuditLog.operator_sub == _OPERATOR_SUB,
-                        AuditLog.path == "/api/v1/operations/call",
+    # AC 4 — a synchronous audit_log row for each HTTP call (postulate 7).
+    for sub, path in (
+        (_OPERATOR_SUB, "/api/v1/operations/call"),
+        (_APPROVER_SUB, f"/api/v1/approvals/{request_id}/approve"),
+    ):
+        async with sessionmaker() as session:
+            audit_rows = (
+                (
+                    await session.execute(
+                        select(AuditLog).where(
+                            AuditLog.operator_sub == sub,
+                            AuditLog.path == path,
+                        )
                     )
                 )
+                .scalars()
+                .all()
             )
-            .scalars()
-            .all()
-        )
-    assert len(audit_rows) == 1, audit_rows
-    audit = audit_rows[0]
-    assert audit.method == "POST"
-    assert audit.status_code == 200
-    assert audit.operator_sub == _OPERATOR_SUB
-    assert audit.tenant_id == fresh_uuid
+        assert len(audit_rows) == 1, (sub, audit_rows)
+        audit = audit_rows[0]
+        assert audit.method == "POST"
+        assert audit.status_code == 200
+        assert audit.operator_sub == sub
+        assert audit.tenant_id == fresh_uuid
 
 
 @pytest.mark.usefixtures("stand_in_docker_daemon")

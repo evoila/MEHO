@@ -76,7 +76,7 @@ async def _row_rights(
     a tenant setting under this id is one for the loaded connector
     (:func:`~meho_backplane.operations.tenant_operation_settings.tenant_setting_reaches`).
     """
-    if operator.tenant_role is not TenantRole.TENANT_ADMIN or loaded == "legacy":
+    if operator.effective_tenant_role is not TenantRole.TENANT_ADMIN or loaded == "legacy":
         return False, False
     if scope.tenant_id is not None:
         return True, False

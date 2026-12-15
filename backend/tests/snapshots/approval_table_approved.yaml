@@ -25,4 +25,612 @@
 #   - change: runs_more
 #     rule: model:safe_runs
 #     reason: one line that says why callers may run more
-approved: []
+approved:
+  - op_id: argocd.app.delete
+    connector_id: argocd-api-3.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: argocd.app.set
+    connector_id: argocd-api-3.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: argocd.appproject.create
+    connector_id: argocd-api-3.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: argocd.appproject.update
+    connector_id: argocd-api-3.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: azure.network.dns.recordset.delete
+    connector_id: azure-arm-2026.10
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: azure.role.assignment.delete
+    connector_id: azure-arm-2026.10
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: azure.storage.blob.link.create
+    connector_id: azure-arm-2026.10
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: bind9.config.apply_file
+    connector_id: bind9-ssh-9.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: bind9.config.apply_views
+    connector_id: bind9-ssh-9.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: bind9.config.show
+    connector_id: bind9-ssh-9.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: bind9.record.delete
+    connector_id: bind9-ssh-9.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: bind9.record.remove
+    connector_id: bind9-ssh-9.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: freeipa.hbacrule.disable
+    connector_id: freeipa-jsonrpc-4.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: freeipa.host.create
+    connector_id: freeipa-jsonrpc-4.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: freeipa.host.delete
+    connector_id: freeipa-jsonrpc-4.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: freeipa.hostgroup.delete
+    connector_id: freeipa-jsonrpc-4.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: freeipa.role.delete
+    connector_id: freeipa-jsonrpc-4.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: freeipa.user.delete
+    connector_id: freeipa-jsonrpc-4.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: freeipa.user.disable
+    connector_id: freeipa-jsonrpc-4.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: gcloud.iam.service_accounts.binding.remove
+    connector_id: gcloud-rest-1.0
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: gcloud.iam.workload_identity_pools.delete
+    connector_id: gcloud-rest-1.0
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: gcloud.iam.workload_identity_pools.providers.create
+    connector_id: gcloud-rest-1.0
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: gcloud.iam.workload_identity_pools.providers.update_keys
+    connector_id: gcloud-rest-1.0
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: gcloud.storage.buckets.update_settings
+    connector_id: gcloud-rest-1.0
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: harbor.robot.create
+    connector_id: harbor-rest-2.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: harbor.robot.delete
+    connector_id: harbor-rest-2.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: hyperv.checkpoints.delete
+    connector_id: hyperv-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: hyperv.checkpoints.revert
+    connector_id: hyperv-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.annotate
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.apply
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.delete
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.exec
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.finalizer.remove
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.job.create
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.label
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.meho.release.info
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.namespace.create
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.secret.compare_to_ref
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.secret.create
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.secret.delete
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.secret.read_to_ref
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: k8s.secret.update
+    connector_id: k8s-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.authflow.ensure_approval_flow
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.authflow.ensure_approval_touch
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.authflow.ensure_passkey_code_skip
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.client.create
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.client.delete
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.client.update
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.client_scope.create
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.client_scope.protocol_mapper.update
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.group.delete
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.group.member.add
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.group.member.remove
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.group.update_attributes
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.protocol_mapper.create
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.realm.create
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.realm.delete
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.realm.update
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.role_mapping.assign
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.role_mapping.client.assign
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.role_mapping.client.remove
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.user.check_login
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.user.create
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.user.credential.delete
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.user.delete
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.user.enable
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.user.logout
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.user.required_actions.update
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.user.reset_password
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: keycloak.user.update
+    connector_id: keycloak-admin-26.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: linux.file.write
+    connector_id: linux-ssh-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: linux.firewall.confirm
+    connector_id: linux-ssh-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: linux.firewall.load
+    connector_id: linux-ssh-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: linux.http.head
+    connector_id: linux-ssh-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: linux.script.run
+    connector_id: linux-ssh-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: msad.computer.delete
+    connector_id: msad-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: msad.group.add-member
+    connector_id: msad-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: msad.group.delete
+    connector_id: msad-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: msad.group.remove-member
+    connector_id: msad-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: msad.user.delete
+    connector_id: msad-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: msad.user.set-password
+    connector_id: msad-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: mssql.backup.database
+    connector_id: mssql-tds-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: mssql.backup.restore
+    connector_id: mssql-tds-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: mssql.databases.drop
+    connector_id: mssql-tds-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: pfsense.alias.delete
+    connector_id: pfsense-ssh-2.7
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: pfsense.alias.member.remove
+    connector_id: pfsense-ssh-2.7
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: pfsense.diag.ping
+    connector_id: pfsense-ssh-2.7
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: pfsense.filter.rule.delete
+    connector_id: pfsense-ssh-2.7
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: pfsense.gateway.delete
+    connector_id: pfsense-ssh-2.7
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: pfsense.nat.delete
+    connector_id: pfsense-ssh-2.7
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: pfsense.openvpn.user.create
+    connector_id: pfsense-ssh-2.7
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: pfsense.openvpn.user.delete
+    connector_id: pfsense-ssh-2.7
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: pfsense.route.static.delete
+    connector_id: pfsense-ssh-2.7
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: phpipam.address.release
+    connector_id: phpipam-rest-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: policy.apply
+    connector_id: policy-registry-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: policy.classify
+    connector_id: policy-registry-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: policy.op_edit
+    connector_id: policy-registry-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: policy.op_remove_override
+    connector_id: policy-registry-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: proxmox.api.write
+    connector_id: proxmox-api-8.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: rke2.node.config.update
+    connector_id: rke2-ssh-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: rke2.token.rotate
+    connector_id: rke2-ssh-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: secret.handoff.export
+    connector_id: secret-broker-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: secret.handoff.import
+    connector_id: secret-broker-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: secret.move
+    connector_id: secret-broker-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: spaces.import
+    connector_id: spaces-records-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: spaces.member.disable
+    connector_id: spaces-records-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: targets.mark_high_risk
+    connector_id: targets-registry-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: targets.register
+    connector_id: targets-registry-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: targets.remove
+    connector_id: targets-registry-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: targets.unmark_high_risk
+    connector_id: targets-registry-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: targets.update
+    connector_id: targets-registry-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: tools.sign_out
+    connector_id: tools-admin-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: topology.delete_node
+    connector_id: topology-graph-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.auth.approle.delete
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.auth.approle.generate_secret_id
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.auth.approle.write
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.auth.jwt.role.write
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.auth.userpass.delete
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.auth.userpass.disable
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.auth.userpass.update_password
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.auth.userpass.write
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.identity.entity.write
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.identity.entity_alias.write
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.identity.group.delete
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.identity.group.write
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.identity.oidc.key.delete
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.identity.oidc.role.delete
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.compare
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.delete
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.folder.delete
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.generate
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.list
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.metadata.delete
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.patch
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.put
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.read
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.kv.read_hidden
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.sys.policy.delete
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.sys.policy.write
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.token.create
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.token.create_and_store
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.token.revoke_accessor
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: vault.token.role.write
+    connector_id: vault-1.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: windns.forwarder.set
+    connector_id: windns-ssh-2016.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: windns.record.remove
+    connector_id: windns-ssh-2016.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: winsrv.feature.remove
+    connector_id: winsrv-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: winsrv.localuser.delete
+    connector_id: winsrv-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: winsrv.power.shutdown
+    connector_id: winsrv-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: winsrv.storage.iscsi.connect
+    connector_id: winsrv-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: winsrv.time.set
+    connector_id: winsrv-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: wsfc.nodes.evict
+    connector_id: wsfc-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on
+  - op_id: wsfc.witness.set
+    connector_id: wsfc-ssh-2022.x
+    change: lost_never_custom_policy
+    reason: the switch CUSTOM_POLICY is gone; no install can turn it on

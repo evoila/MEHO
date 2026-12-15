@@ -54,6 +54,7 @@ from meho_backplane.redaction import (
     register_policy,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -250,6 +251,8 @@ async def test_user_path_redacts_response_and_audits_raw(
         safety_level="safe",
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator(principal_kind=PrincipalKind.USER)
@@ -314,15 +317,16 @@ async def test_agent_path_redacts_response_and_audits_raw(
         summary="Read secrets via agent-path.",
         description="Read.",
         parameter_schema={"type": "object"},
-        # Safe op: an agent dispatching this auto-executes (no permission
-        # row needed; the resolver's safety_level default is auto-execute
-        # for safe ops).
+        # Safe op: an agent with the "read everything" grant runs it at once.
         safety_level="safe",
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator(principal_kind=PrincipalKind.AGENT)
+    await give_read_everything(operator.tenant_id, operator.sub)
     target = _FakeTarget(product="vault")
 
     result = await dispatch(
@@ -390,6 +394,8 @@ async def test_per_connector_id_policy_override_takes_effect(
         safety_level="safe",
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator(principal_kind=PrincipalKind.USER)
@@ -444,6 +450,8 @@ async def test_default_safe_is_not_pass_through(
         safety_level="safe",
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator(principal_kind=PrincipalKind.USER)
@@ -489,6 +497,8 @@ async def test_refresh_token_label_redacted_in_caller_view_fingerprint_in_audit(
         safety_level="safe",
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator(principal_kind=PrincipalKind.USER)

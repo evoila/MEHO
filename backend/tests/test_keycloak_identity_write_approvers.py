@@ -18,8 +18,7 @@ check the approval rules:
   because all five are changes of rights
   (``connectors/keycloak/rights_changes.py``), which only an admin
   approves, in the web console;
-* the single-operator self-approval switch does not let the requester
-  approve their own request.
+* the requester cannot approve their own request.
 """
 
 from __future__ import annotations
@@ -41,7 +40,6 @@ from meho_backplane.operations.approval_queue import (
     approve_request,
     create_pending_request,
 )
-from meho_backplane.settings import get_settings
 from tests.test_api_v1_approvals_fresh_sign_in import (
     _TENANT_A,
     _settings_env,  # noqa: F401 -- autouse fixture: pins the env these tests need
@@ -194,11 +192,7 @@ async def test_an_sa_operator_who_is_not_an_admin_cannot_approve_a_change_of_rig
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("op_id", _IDENTITY_WRITES)
-async def test_the_self_approval_switch_does_not_cover_an_identity_write(
-    op_id: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
+async def test_the_requester_cannot_approve_their_own_identity_write(op_id: str) -> None:
     request_id = await _park(op_id)
 
     with pytest.raises(RightsChangeApprovalError):

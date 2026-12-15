@@ -8,8 +8,7 @@ wait for approval, something changes while it waits, a person approves it,
 and then the call runs: on the REST approve route, through
 ``approve_request`` with ``resume_dispatch_after_approval``, in the agent's
 own wait, or through the REST re-run route after a failed first run. The
-operation is a stand-in that counts its runs. Each test runs with
-``AGENT_GRANT_REQUIRED`` ``off`` and ``on``.
+operation is a stand-in that counts its runs.
 
 * A risk level that went up stops the run, whoever asked.
 * A call of an agent login that MEHO revoked does not run, on every path.
@@ -68,7 +67,6 @@ from tests.test_approved_run_rights import (
     client,
     op,
     stub_embedding_service,
-    switch,
 )
 
 __all__ = [
@@ -77,7 +75,6 @@ __all__ = [
     "client",
     "op",
     "stub_embedding_service",
-    "switch",
 ]
 
 _ROLES = {_REVIEWER_SUB: TenantRole.OPERATOR, _ADMIN_SUB: TenantRole.TENANT_ADMIN}
@@ -136,17 +133,25 @@ async def _edit_card(request_id: uuid.UUID, **changes: Any) -> None:
 @pytest.mark.parametrize("kind", _KINDS)
 @pytest.mark.usefixtures("op")
 async def test_risk_raise_on_the_first_run(
-    switch: str, client: tuple[httpx.AsyncClient, Any], kind: str, path: str, change: str
+    client: tuple[httpx.AsyncClient, Any], kind: str, path: str, change: str
 ) -> None:
-    """The card says ``caution``; the level goes up while the call waits."""
+    """The card says ``caution``; the level goes up while the call waits.
+
+    A person in the web console runs a ``caution`` call at once, so the
+    console kind calls the operation at ``dangerous``: its card says
+    ``dangerous``, which an Operator may approve, and only a rise to
+    ``destructive`` is a rise.
+    """
     await _grant(_OP, "needs-approval")
+    if kind == "console":
+        await _raise_risk_level("dangerous")
     request_id = await _park(_kind_requester(kind))
     await _raise_risk_level(change.removesuffix("_admin_approved"))
     approver = _ADMIN_SUB if change == "dangerous_admin_approved" else _REVIEWER_SUB
 
     status, error = await _run_first(client, request_id, path, approver)
 
-    if change == "dangerous_admin_approved":
+    if change == "dangerous_admin_approved" or (kind == "console" and change == "dangerous"):
         assert status == "ok", error
         assert len(_RUNS) == 1
         return
@@ -161,7 +166,7 @@ async def test_risk_raise_on_the_first_run(
 
 @pytest.mark.parametrize("change", ["none", "dangerous"])
 @pytest.mark.usefixtures("op")
-async def test_risk_raise_in_the_agent_wait(switch: str, change: str) -> None:
+async def test_risk_raise_in_the_agent_wait(change: str) -> None:
     """The agent's own wait binds the approved request, so the level is compared."""
     from meho_backplane.agent.approval_wait import _resume_approved_or_already_resumed
 
@@ -196,7 +201,7 @@ async def test_risk_raise_in_the_agent_wait(switch: str, change: str) -> None:
 @pytest.mark.parametrize("path", ["approve_rest", "rerun"])
 @pytest.mark.usefixtures("op")
 async def test_card_with_no_stamped_level_is_refused_when_destructive_now(
-    switch: str, client: tuple[httpx.AsyncClient, Any], path: str
+    client: tuple[httpx.AsyncClient, Any], path: str
 ) -> None:
     if path == "rerun":
         request_id = await _park_and_fail_first_run(client, _person("person-1"))
@@ -218,7 +223,7 @@ async def test_card_with_no_stamped_level_is_refused_when_destructive_now(
 
 
 @pytest.mark.usefixtures("op")
-async def test_decision_row_key_false_decides_over_a_high_risk_rule(switch: str) -> None:
+async def test_decision_row_key_false_decides_over_a_high_risk_rule() -> None:
     """The key on the decision row says ``false``; its rule name is a high-risk rule."""
     request_id = await _park(_person("person-1"))
     await _approve(request_id, _person(_ADMIN_SUB, TenantRole.TENANT_ADMIN))
@@ -283,7 +288,7 @@ async def _revoke_on_route(client: tuple[httpx.AsyncClient, Any]) -> None:
 @pytest.mark.parametrize("path", ["new_call", "approve_rest", "waiter", "rerun"])
 @pytest.mark.usefixtures("op")
 async def test_revoked_agent_login_runs_nothing(
-    switch: str, client: tuple[httpx.AsyncClient, Any], path: str
+    client: tuple[httpx.AsyncClient, Any], path: str
 ) -> None:
     from meho_backplane.agent.approval_wait import _resume_approved_or_already_resumed
 
@@ -340,7 +345,7 @@ async def test_revoked_agent_login_runs_nothing(
 
 @pytest.mark.usefixtures("op")
 async def test_rerun_of_a_hosted_agent_request_checks_the_acting_agent(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     """A person started the run; the hosted agent gets a ``deny`` grant after a failed run."""
     await _grant(_OP, "needs-approval")
@@ -360,14 +365,24 @@ async def test_rerun_of_a_hosted_agent_request_checks_the_acting_agent(
 # --- An agent's card with no readable record of the agent ----------------------------
 
 
-_UNREADABLE = {"sub": _operator().sub, "tenant_role": "no-such-role", "principal_kind": "agent"}
-_OTHER_SUB = {"sub": "someone-else", "tenant_role": "operator", "principal_kind": "agent"}
+_UNREADABLE = {
+    "sub": _operator().sub,
+    "tenant_role": "no-such-role",
+    "principal_kind": "agent",
+    "mcp_profile": None,
+}
+_OTHER_SUB = {
+    "sub": "someone-else",
+    "tenant_role": "operator",
+    "principal_kind": "agent",
+    "mcp_profile": None,
+}
 
 
 @pytest.mark.parametrize("record", ["none", "unreadable", "other_sub"])
 @pytest.mark.usefixtures("op")
 async def test_agent_card_with_no_readable_record_is_refused(
-    switch: str, client: tuple[httpx.AsyncClient, Any], record: str
+    client: tuple[httpx.AsyncClient, Any], record: str
 ) -> None:
     await _grant(_OP, "needs-approval")
     request_id = await _park(_operator())
@@ -384,9 +399,9 @@ async def test_agent_card_with_no_readable_record_is_refused(
     assert response.json()["dispatch_status"] == "denied", response.text
     error = response.json()["dispatch_error"]
     assert error.endswith(
-        f"approval request {request_id} did not run: the grants of the agent that asked for "
-        f"{_OP!r} cannot be checked, because the approval request has no record of the agent. "
-        "The agent must ask again with a new request."
+        f"approval request {request_id} did not run: MEHO cannot look at the target as the "
+        "one who asked, because the approval request has no readable record of who asked. "
+        "Ask again with a new request."
     ), error
     assert "would be refused" not in error
     assert "Run it again" not in error
@@ -394,7 +409,7 @@ async def test_agent_card_with_no_readable_record_is_refused(
 
 
 @pytest.mark.usefixtures("op")
-async def test_agent_card_keeps_the_record_internal(switch: str) -> None:
+async def test_agent_card_keeps_the_record_internal() -> None:
     """The card a caller reads has no new key; the record stays internal."""
     from meho_backplane.operations._preview import without_person_only_effect_keys
 
@@ -404,8 +419,7 @@ async def test_agent_card_keeps_the_record_internal(switch: str) -> None:
 
     assert effect[AGENT_REQUESTER_RECORD_KEY]["sub"] == _operator().sub
     assert AGENT_REQUESTER_RECORD_KEY not in without_person_only_effect_keys(effect)
-    shown_requester = "requester" in (effect.get("permission_preflight") or {})
-    assert shown_requester is (switch != "off")
+    assert "requester" in (effect.get("permission_preflight") or {})
 
 
 # --- The answer to a refused approved run --------------------------------------------
@@ -413,7 +427,7 @@ async def test_agent_card_keeps_the_record_internal(switch: str) -> None:
 
 @pytest.mark.usefixtures("op")
 async def test_refused_rerun_says_the_request_stays_approved(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await _grant(_OP, "needs-approval")
     request_id = await _park_and_fail_first_run(client, _operator())
@@ -430,7 +444,7 @@ async def test_refused_rerun_says_the_request_stays_approved(
 
 @pytest.mark.usefixtures("op")
 async def test_refused_first_run_says_the_request_stays_approved(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await _grant(_OP, "needs-approval")
     request_id = await _park(_operator())
@@ -451,7 +465,7 @@ async def test_refused_first_run_says_the_request_stays_approved(
 @pytest.mark.parametrize("kind", ["person", "service"])
 @pytest.mark.usefixtures("op")
 async def test_rerun_with_a_read_only_token_writes_its_audit_row(
-    switch: str, client: tuple[httpx.AsyncClient, Any], kind: str
+    client: tuple[httpx.AsyncClient, Any], kind: str
 ) -> None:
     request_id = await _park_and_fail_first_run(client, _requester(kind), approver=_ADMIN_SUB)
 

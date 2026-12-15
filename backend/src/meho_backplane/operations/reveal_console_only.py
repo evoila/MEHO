@@ -8,13 +8,16 @@ only when it comes from one of the three value pages of the web console
 (the Operations page, the Vault page, and the value page of an approved
 request), from a person who is signed in there. :func:`may_return_secret_values`
 decides this. The dispatcher asks it in two places: where a refused call
-stops, and where the values are put back into an answer.
+stops, and where the values are put back into an answer. The preview of a
+call asks it too (:mod:`._request_preview`), so a preview with
+``reveal_secret: true`` gets the refusal that the call gets.
 
 A page says "this call comes from a value page" with the keyword argument
 ``console_value_page``. It is ``False`` by default, it is never a field of
 the caller and never a context variable, so a copied caller, a hosted
 agent run and a step of a multi-step operation never carry it. Only the
-three pages set it to ``True``.
+three pages set it to ``True``. The Operations page sets it also on its
+preview of such a call, which returns no value.
 
 Every other such call does not run and makes no approval request. A
 person's token and a service login get :func:`reveal_refusal_text`: one

@@ -47,7 +47,6 @@ from meho_backplane.connectors.inventory.inventory_load import (
     merge_inventories,
 )
 from meho_backplane.connectors.result_handle_store import ResultHandleStore
-from meho_backplane.delete_names import write_word_in_op_id
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
 from meho_backplane.operations.result_query import (
     ResultQueryOutputTooLargeError,
@@ -55,6 +54,7 @@ from meho_backplane.operations.result_query import (
     run_result_query,
 )
 from meho_backplane.settings import get_settings
+from tests._write_words import write_word_in_op_id
 
 _CSV_FORMAT = {"format": "azure-migrate-csv"}
 

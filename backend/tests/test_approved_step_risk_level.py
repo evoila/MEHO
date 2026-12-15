@@ -9,7 +9,7 @@ override row raises the step's risk level. A person approves the step, and
 then MEHO runs the operation again: on the REST approve route, through
 ``approve_request`` with ``resume_dispatch_after_approval``, or in the
 agent's own wait. Each test runs for an agent's request and a person's
-request, with ``AGENT_GRANT_REQUIRED`` ``off`` and ``on``.
+request.
 
 * A raise to ``dangerous`` that an ``operator``-role person approved runs
   nothing of the step.
@@ -24,12 +24,13 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import update
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import OperationPolicyOverride
-from meho_backplane.operations import dispatch, reset_dispatcher_caches
+from meho_backplane.db.models import EndpointDescriptor, OperationPolicyOverride
+from meho_backplane.operations import declared_effects, dispatch, reset_dispatcher_caches
 from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
     approval_result_state,
@@ -37,7 +38,7 @@ from meho_backplane.operations.approval_queue import (
 )
 from meho_backplane.operations.composite import enforce_subop_policy
 from meho_backplane.operations.governed_subops import register_governed_subops
-from tests._composite_wait_audit_helpers import register_composite
+from tests._composite_wait_audit_helpers import register_composite, store_step_rows
 from tests._people_behind_helpers import give_known_person
 from tests.test_agent_grant_required import _grant, _operator, _seed_vault_target
 from tests.test_approved_run_rights import (
@@ -52,7 +53,6 @@ from tests.test_approved_run_rights import (
     _reset_state,
     client,
     stub_embedding_service,
-    switch,
 )
 from tests.test_operations_dispatcher import _NoOpVaultConnector
 
@@ -61,7 +61,6 @@ __all__ = [
     "_reset_state",
     "client",
     "stub_embedding_service",
-    "switch",
 ]
 
 _PARENT = "vault.kv.step_risk_rises"
@@ -93,22 +92,51 @@ async def _parent_handler(
 
 
 @pytest.fixture
-async def parent(stub_embedding_service: Any) -> None:
+async def parent(monkeypatch: pytest.MonkeyPatch, stub_embedding_service: Any) -> None:
     del stub_embedding_service
     _STEP_RUNS.clear()
+    # The step counts as a declared read on the parent's list. So the parent has no
+    # write step, keeps its level ``safe`` and runs at once; only the step waits.
+    monkeypatch.setitem(declared_effects._READS, (_CONNECTOR, _STEP), True)
     register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
     async with get_sessionmaker()() as session:
         await register_composite(session, _PARENT, "_parent_handler", module=__name__)
     register_governed_subops(composite_op_id=_PARENT, connector_id=_CONNECTOR, sub_op_ids=(_STEP,))
+    # The step has a stored row, as on an install: a step with none counts as destructive.
+    # The step row leaves out its facts, the true case of a pack operation today.
+    await store_step_rows(_CONNECTOR, (_STEP,))
     await _grant(_PARENT, "auto-execute")
     await _grant(_STEP, "needs-approval")
+
+
+async def _declare_the_step_facts() -> None:
+    """The step row declares all nine facts: no floor lifts it, and its card says ``safe``.
+
+    An agent's ``safe`` step still waits, through its ``needs-approval`` grant.
+    """
+    async with get_sessionmaker()() as session, session.begin():
+        await session.execute(
+            update(EndpointDescriptor)
+            .where(EndpointDescriptor.op_id == _STEP)
+            .values(
+                effect="change",
+                credential="none",
+                caller_address=False,
+                deletes=False,
+                cannot_be_undone=False,
+                runs_caller_code=False,
+                turns_off_safeguard=False,
+                interrupts_service=False,
+                changes_rights=False,
+            )
+        )
 
 
 def _requester(kind: str) -> Operator:
     return _operator() if kind == "agent" else _person("person-1")
 
 
-async def _park_step(requester: Operator) -> uuid.UUID:
+async def _park_step(requester: Operator, *, card: str) -> uuid.UUID:
     """The real ``dispatch`` of the parent makes the step wait; returns the request id."""
     target = await _seed_vault_target()
     await give_known_person(requester)
@@ -120,7 +148,9 @@ async def _park_step(requester: Operator) -> uuid.UUID:
     request = await _request(request_id)
     assert request.op_id == _STEP
     assert request.resume_parent is not None
-    assert request.proposed_effect["safety_level"] == "safe"
+    # The card holds the level in force: ``safe``, or ``dangerous`` when the step
+    # leaves out its facts and the floor of the open row lifts it.
+    assert request.proposed_effect["safety_level"] == card
     return request_id
 
 
@@ -182,11 +212,12 @@ async def _run(
 @pytest.mark.parametrize("kind", ["agent", "person"])
 @pytest.mark.usefixtures("parent")
 async def test_step_whose_risk_level_went_up(
-    switch: str, client: tuple[httpx.AsyncClient, Any], kind: str, path: str, change: str
+    client: tuple[httpx.AsyncClient, Any], kind: str, path: str, change: str
 ) -> None:
-    del switch
     requester = _requester(kind)
-    request_id = await _park_step(requester)
+    if kind == "agent":
+        await _declare_the_step_facts()
+    request_id = await _park_step(requester, card="safe" if kind == "agent" else "dangerous")
     await _raise_step_level(change.removesuffix("_admin_approved"))
     approver = _ADMIN_SUB if change == "dangerous_admin_approved" else _REVIEWER_SUB
 
@@ -204,12 +235,9 @@ async def test_step_whose_risk_level_went_up(
 
 
 @pytest.mark.usefixtures("parent")
-async def test_refused_step_says_to_start_a_new_run(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
-) -> None:
+async def test_refused_step_says_to_start_a_new_run(client: tuple[httpx.AsyncClient, Any]) -> None:
     """The full answer of a refused step names a next step that works."""
-    del switch
-    request_id = await _park_step(_person("person-1"))
+    request_id = await _park_step(_person("person-1"), card="dangerous")
     await _raise_step_level("destructive")
 
     status, error = await _run(client, request_id, _person("person-1"), "approve_rest", _ADMIN_SUB)

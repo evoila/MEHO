@@ -466,7 +466,7 @@ _CASES: dict[str, tuple[dict[str, Any], _Below]] = {
         _Below((f"{_TOOLS_MODULE}.broadcast_overrides", "create_override_impl"), _echo_override),
     ),
     "meho_connector_edit_op": (
-        {"connector_id": "x", "op_id": "x", "requires_approval": True},
+        {"connector_id": "x", "op_id": "x", "is_enabled": True},
         _Below((f"{_TOOLS_MODULE}.connector_admin", "ReviewService.edit_op"), []),
     ),
     "meho_connector_enable_reads": (

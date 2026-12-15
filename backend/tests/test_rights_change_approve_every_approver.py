@@ -5,7 +5,7 @@
 
 A waiting change of rights is stored with its approval card. Then the
 approve and the "may I approve?" sign run for each approver. The cases are
-every mix of 12 request kinds and 9 approvers:
+every mix of 12 request kinds and 8 approvers:
 
 * the request kinds: a member add in another realm (asked by a tenant Admin
   by token and in the web console, by an Operator, by an agent with an Admin
@@ -15,10 +15,10 @@ every mix of 12 request kinds and 9 approvers:
   flow of the approval client; ``policy.apply``; a password reset of the
   asker's own login in another realm; a ``secret.move`` into the asker's own
   password in MEHO's own login realm;
-* the approvers: the asker in the web console, by token, and in the web
-  console with the break-glass switch on; another tenant Admin and another
-  platform admin, each in the web console and by token; another platform
-  admin who also has an Operator group in the tenant; an Operator.
+* the approvers: the asker in the web console and by token; another tenant
+  Admin and another platform admin, each in the web console and by token;
+  another platform admin who also has an Operator group in the tenant; an
+  Operator.
 
 For each request kind the note of the waiting request is checked with one
 admin (the asker), two admins, and "not known". It shows only for a change
@@ -48,8 +48,8 @@ from meho_backplane.operations.approval_queue import (
     create_pending_request,
     rights_change_note,
 )
-from meho_backplane.settings import get_settings
 from tests import _install_limits_helpers as h
+from tests._fresh_sign_in_proof import fresh_proof
 from tests.test_people_behind_approve import (
     _AGENT_CLIENT,
     _AGENT_SUB,
@@ -104,11 +104,11 @@ _ASKER_REFUSED = {
 #: The refusals, word for word or by the part that names the rule.
 _CONSOLE_ONLY = "Approve this change of rights in the web console."
 _ONLY_AN_ADMIN = "Only an admin may approve it."
+_ONLY_A_PLATFORM_ADMIN = "Only a Platform Admin may approve it."
 _PLATFORM_ADMIN = "A second person who is a platform admin must approve it"
 _WITH_A_TOKEN = "you asked for it with a token"
 _SIGN_IN = "it can change the sign-in that MEHO asks for before an approval"
 _OWN_PASSWORD = "this change sets the password of your own login"
-_GROUP_RULE = "You cannot approve this dangerous change of another person."
 
 
 def _person(
@@ -219,7 +219,12 @@ async def _park(kind: _Kind) -> uuid.UUID:
     params, card = kind.params, kind.preview
     if kind.op_id == "policy.apply":
         params, card = await h.tenant_import(kind.asker.tenant_id)
-    effect = {"op_id": kind.op_id, "safety_level": "dangerous", "preview": card}
+    effect = {
+        "op_id": kind.op_id,
+        "safety_level": "dangerous",
+        "registered_level": "dangerous",
+        "preview": card,
+    }
     async with get_sessionmaker()() as session:
         request = await create_pending_request(
             session,
@@ -244,7 +249,6 @@ class _Approver:
     name: str
     #: The approver for a request kind.
     who: Any
-    break_glass: bool = False
 
 
 def _as_asker(*, web: bool) -> Any:
@@ -254,7 +258,6 @@ def _as_asker(*, web: bool) -> Any:
 _APPROVERS = [
     _Approver("asker-web", _as_asker(web=True)),
     _Approver("asker-token", _as_asker(web=False)),
-    _Approver("asker-web-break-glass", _as_asker(web=True), break_glass=True),
     _Approver("tenant-admin-web", lambda _k: _person(_OTHER_TENANT_ADMIN)),
     _Approver("tenant-admin-token", lambda _k: _person(_OTHER_TENANT_ADMIN, web=False)),
     _Approver("platform-admin-web", lambda _k: _person(_OTHER_PLATFORM_ADMIN, platform_admin=True)),
@@ -270,22 +273,20 @@ _APPROVERS = [
 ]
 
 
-@pytest.fixture
-def break_glass(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
-    def _on() -> None:
-        monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-        get_settings.cache_clear()
-
-    yield _on
-
-
 async def _outcome(kind: _Kind, request_id: uuid.UUID, approver: Operator) -> str:
     """``approved``, or the class and text of the refusal."""
     try:
         async with get_sessionmaker()() as session:
             stored = await session.get(ApprovalRequest, request_id)
             assert stored is not None
-            await approve_request(session, request_id, operator=approver, params=stored.params)
+            await approve_request(
+                session,
+                request_id,
+                operator=approver,
+                params=stored.params,
+                # The cases are about who may approve, not about the age of a sign-in.
+                approval_auth=fresh_proof(),
+            )
             await session.commit()
     except ApprovalError as exc:
         return f"{type(exc).__name__}: {getattr(exc, 'reason_text', None) or exc}"
@@ -303,7 +304,7 @@ async def _self_approved() -> bool:
 
 _APPROVED = "approved"
 
-#: What the asker gets in the web console (also with the break-glass switch on).
+#: What the asker gets in the web console.
 _ASKER_GETS: dict[str, str] = {
     "member-add-other-realm-tenant-admin-token": _APPROVED,
     "member-add-other-realm-tenant-admin-web": _APPROVED,
@@ -325,33 +326,29 @@ _LOGIN_REALM_KINDS = {k.name for k in _KINDS if k.preview.get("grant", {}).get("
 
 def _expected(kind: _Kind, approver: _Approver) -> str:
     """``approved``, or a part of the refusal text."""
-    if approver.name in {"asker-web", "asker-web-break-glass"}:
+    if approver.name == "asker-web":
         return _ASKER_GETS[kind.name]
     if approver.name == "asker-token":
         return _ONLY_AN_ADMIN if _ASKER_GETS[kind.name] == _ONLY_AN_ADMIN else _CONSOLE_ONLY
     if approver.name == "tenant-admin-web":
         return _PLATFORM_ADMIN if kind.name in _LOGIN_REALM_KINDS else _APPROVED
+    if approver.name == "operator-web":
+        # The refusal names the lowest role that may approve the request.
+        return _ONLY_A_PLATFORM_ADMIN if kind.name in _LOGIN_REALM_KINDS else _ONLY_AN_ADMIN
     return {
         "tenant-admin-token": _CONSOLE_ONLY,
         "platform-admin-web": _APPROVED,
+        # A platform admin approves as Platform Admin in every tenant, whatever the group.
+        "platform-admin-with-an-operator-group-web": _APPROVED,
         "platform-admin-token": _CONSOLE_ONLY,
-        "platform-admin-with-an-operator-group-web": _GROUP_RULE,
-        "operator-web": _ONLY_AN_ADMIN,
     }[approver.name]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("approver", _APPROVERS, ids=[a.name for a in _APPROVERS])
 @pytest.mark.parametrize("kind", _KINDS, ids=[k.name for k in _KINDS])
-async def test_who_may_approve(
-    kind: _Kind, approver: _Approver, break_glass: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    if kind.op_id == "policy.apply":  # a true import: the import is on, and its file has a plan
-        monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-        get_settings.cache_clear()
+async def test_who_may_approve(kind: _Kind, approver: _Approver) -> None:
     request_id = await _park(kind)
-    if approver.break_glass:
-        break_glass()
     operator = approver.who(kind)
     expected = _expected(kind, approver)
 
@@ -420,4 +417,4 @@ def test_the_note_shows_for_five_kinds() -> None:
         "approval-sign-in-flow-change-platform-admin-web",
         "secret-move-into-own-password-login-realm-platform-admin-web",
     ]
-    assert len(_KINDS) * len(_APPROVERS) == 108
+    assert len(_KINDS) * len(_APPROVERS) == 96

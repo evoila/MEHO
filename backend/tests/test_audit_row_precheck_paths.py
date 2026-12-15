@@ -28,6 +28,7 @@ from sqlalchemy import select, update
 
 from meho_backplane.agent.invocation import AgentInvoker
 from meho_backplane.agent.run import PydanticAgentRun
+from meho_backplane.agents.grant_sets import StartingGrants, StartingGrantSet
 from meho_backplane.agents.schemas import AgentDefinitionCreate, AgentModelTier
 from meho_backplane.agents.service import AgentDefinitionService
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
@@ -303,6 +304,7 @@ async def _seed_agent() -> None:
         tenant_id=TENANT_ID,
         created_by_sub="seed-admin",
         payload=AgentDefinitionCreate(
+            starting_grants=StartingGrants(set=StartingGrantSet.READ_EVERYTHING),
             name=AGENT_NAME,
             identity_ref=AGENT_LOGIN,
             model_tier=AgentModelTier.STANDARD,

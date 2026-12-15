@@ -46,8 +46,8 @@ from tests.cross.test_operation_contracts import OperationContract, check_operat
 _EXPECTED_POSTURE: dict[str, tuple[str, bool]] = {
     "gh.composite.issue_search": ("safe", False),
     "gh.composite.issue_view": ("safe", False),
-    "gh.composite.issue_create": ("safe", False),
-    "gh.composite.issue_comment": ("safe", False),
+    "gh.composite.issue_create": ("caution", True),
+    "gh.composite.issue_comment": ("caution", True),
 }
 _ISSUE_OP_IDS = tuple(_EXPECTED_POSTURE)
 _WRITE_OP_IDS = ("gh.composite.issue_create", "gh.composite.issue_comment")
@@ -257,7 +257,7 @@ async def test_each_call_writes_one_audit_row(
     op_id: str,
     stub_embedding_service: AsyncMock,
 ) -> None:
-    """Every call runs at once, with no approval, and writes one audit row."""
+    """Every call writes one audit row. A write is ``caution``, so it runs as approved."""
     await register_github_composite_operations(embedding_service=stub_embedding_service)
     register_connector_v2(product="gh", version="3", impl_id="gh-rest", cls=_StubGitHubConnector)
     _StubGitHubConnector.post_calls.clear()
@@ -269,6 +269,7 @@ async def test_each_call_writes_one_audit_row(
         op_id=op_id,
         target=_FakeTarget(),
         params=_CALLS[op_id],
+        _approved=is_write,
     )
 
     assert result.status == "ok", result.error
@@ -293,6 +294,7 @@ async def test_a_write_to_another_repository_is_refused(
         op_id=op_id,
         target=_FakeTarget(),
         params={**_CALLS[op_id], "repo": "other"},
+        _approved=True,
     )
 
     assert result.status == "error"

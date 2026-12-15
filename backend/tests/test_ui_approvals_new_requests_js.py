@@ -3,7 +3,7 @@
 
 """The new-requests line of the Approvals page, run in the real script (#6932).
 
-The Pending and For you lists carry the bell's count as ``data-baseline``.
+The Pending list carries the bell's count as ``data-baseline``.
 ``static/src/app/approvals-bell.js`` shows "N new requests." when a later
 bell count differs from it.
 
@@ -21,21 +21,17 @@ import re
 import shutil
 import subprocess
 import uuid
-from unittest.mock import AsyncMock, patch
 
 import pytest
 import respx
 from fastapi.testclient import TestClient
 
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.paths import static_src_dir
 from tests.test_ui_approvals import (
     _HX_HEADERS,
-    _RESOLVE_OPERATOR,
     _TENANT_A,
     _authenticated_client,
     _bff_env,  # noqa: F401 -- autouse fixture: pins the BFF env for these tests
-    _operator,
     _seed_request,
     _seed_session_sync,
     _seed_tenant,
@@ -217,26 +213,6 @@ def test_each_list_fetch_shows_the_line_for_a_later_request(url: str) -> None:
         if url == "show":
             url = _show_url(client)
         list_html = _get(client, url)
-        _seed_request(tenant_id=_TENANT_A, op_id="pending.new")
-        badge = _badge(client)
-
-    assert _run(list_html, [_poll(badge)]) == [_SHOWN_ONE]
-
-
-@requires_node
-def test_the_for_you_list_shows_the_line_with_routing_on(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "true")
-    get_settings.cache_clear()
-    session_id = _seed()
-    operator = _operator(tenant_id=_TENANT_A)
-    with (
-        respx.mock(assert_all_called=False),
-        patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator),
-    ):
-        client = _authenticated_client(session_id)
-        list_html = _get(client, "/ui/approvals/list?tab=for_you")
         _seed_request(tenant_id=_TENANT_A, op_id="pending.new")
         badge = _badge(client)
 

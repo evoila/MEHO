@@ -38,7 +38,7 @@ from meho_backplane.agent.approval_wait import _resume_approved_or_already_resum
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
+from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_object_check import (
@@ -60,6 +60,12 @@ from meho_backplane.operations.approval_rerun import (
     rerun_failed_request,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._run_after_approval_helpers import (
+    approve_as_an_admin,
+    store_made_up_operation,
+    with_card_levels,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -126,6 +132,18 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_required_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, "agent-object-check")
+
+
+@pytest.fixture(autouse=True)
+async def _operation(_required_settings_env: None) -> None:
+    """The operation of the requests, stored as the re-run looks it up."""
+    await store_made_up_operation(_CONNECTOR_ID, _OP_ID)
+
+
 def _operator(sub: str = "agent-object-check") -> Operator:
     return Operator(
         sub=sub,
@@ -189,12 +207,16 @@ async def _park_approved(
             params=dict(_PARAMS),
             params_hash=compute_params_hash(_PARAMS),
             run_id=uuid.uuid4(),
-            proposed_effect=_card(card),
+            proposed_effect=with_card_levels(_card(card)),
             preview_hash=preview_hash,
         )
-        request.status = ApprovalRequestStatus.APPROVED.value
-        request.decided_at = datetime.now(UTC)
-        request.reviewed_by = "op-approver"
+        await s.commit()
+        request_id = request.id
+    await approve_as_an_admin(request_id, "op-approver")
+    async with get_sessionmaker()() as s:
+        found = await s.get(ApprovalRequest, request_id)
+        assert found is not None
+        request = found
         if failed_run:
             request.resumed_at = datetime.now(UTC)
             request.resume_result = {

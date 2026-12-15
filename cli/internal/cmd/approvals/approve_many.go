@@ -129,7 +129,7 @@ func runApproveMany(cmd *cobra.Command, idArgs []string, reason string, jsonOut 
 				res.Outcome, res.Detail = manySkipped, "you did not type yes"
 				break
 			}
-			resp, err := sendDecide(ctx, client, id, body, signIn, isDestructive(detail))
+			resp, err := sendDecide(ctx, client, id, body, signIn)
 			if err != nil {
 				printManySummary(cmd, results, jsonOut)
 				var noBrowser *auth.NoBrowserError

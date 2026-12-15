@@ -30,15 +30,15 @@ It holds:
 * ``approvals``: in both files, stricter approvals by level and by
   operation (:mod:`meho_backplane.policy.approvals_part`).
 
-The three parts ``limits``, ``agents`` and ``approvals`` are accepted with
-any state of the ``CUSTOM_POLICY`` switch.
+The three parts ``limits``, ``agents`` and ``approvals`` are accepted on
+every install.
 
 The file reserves seven top-level keys: ``limits``, ``agents`` and five
 refused keys, ``approvers``, ``role_bindings``, ``risk_levels``,
 ``custom_roles`` and ``baseline``. A file that holds one of the five is
 refused, whatever its value, with the sentence of
 :func:`~meho_backplane.policy.limits.not_read_mistake`. One exception:
-with the ``CUSTOM_POLICY`` switch on, the import reads ``risk_levels``
+the import reads ``risk_levels``
 (:mod:`meho_backplane.policy.risk_levels`).
 
 The parser uses the strict YAML loader of the settings file
@@ -79,7 +79,7 @@ from meho_backplane.instance_settings.schema import (
 from meho_backplane.policy.agent_rules import stored_agents
 from meho_backplane.policy.approvals_part import PolicyApprovals
 from meho_backplane.policy.limits import PolicyLimits, not_read_mistake
-from meho_backplane.policy.store import _check_labels, classification_enabled
+from meho_backplane.policy.store import _check_labels
 
 __all__ = [
     "ACCEPTED_KINDS",
@@ -92,7 +92,6 @@ __all__ = [
     "ParsedPolicy",
     "PolicyFile",
     "binding_dict",
-    "binding_meaning",
     "canonical_sha256",
     "document_of",
     "file_sha256",
@@ -505,19 +504,6 @@ def binding_dict(binding: PolicyBinding) -> dict[str, Any]:
     return out
 
 
-def binding_meaning(binding: dict[str, Any]) -> dict[str, Any]:
-    """A stored *binding* with its kind as MEHO reads it.
-
-    A row stored before the old kinds were read as new ones may still say
-    ``SA-Operators`` or ``Approvers``; it means ``Operators`` or ``Readers``.
-    With the policy file import off, the kind counts as written, as before.
-    """
-    kind = binding.get("kind")
-    if not isinstance(kind, str) or not classification_enabled():
-        return binding
-    return {**binding, "kind": read_kind(kind)}
-
-
 def normalise_document(document: dict[str, Any] | None) -> dict[str, Any]:
     """*document* without empty values, so two documents with one meaning compare equal."""
     out: dict[str, Any] = {}
@@ -537,8 +523,8 @@ def canonical_sha256(document: dict[str, Any] | None) -> str:
 
     Key order, comments and empty keys do not count, and neither does the
     order of the classification entries or of the categories: the most
-    specific entry wins, not the first one. A binding's old kind counts as
-    the kind MEHO reads it as (:func:`binding_meaning`). The order of the ``routing``
+    specific entry wins, not the first one. A binding's kind counts as
+    written. The order of the ``routing``
     entries counts: the first entry that matches wins. The order of the
     bindings and of the ``agents`` rules does not count: every binding that
     matches a login counts, and the rule that fits best counts. Nor does
@@ -546,10 +532,6 @@ def canonical_sha256(document: dict[str, Any] | None) -> str:
     operation.
     """
     meaning = normalise_document(document)
-    if isinstance(meaning.get("bindings"), list):
-        meaning["bindings"] = [
-            binding_meaning(b) if isinstance(b, dict) else b for b in meaning["bindings"]
-        ]
     for key in ("classifications", "bindings", "agents"):
         if isinstance(meaning.get(key), list):
             meaning[key] = sorted(meaning[key], key=_json)

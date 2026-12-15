@@ -79,6 +79,7 @@ from meho_backplane.operations._preview import _PREVIEW_BUILDERS
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer, _detect_collection
 from meho_backplane.operations.meta_tools import preview_operation
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 # ---------------------------------------------------------------------------
 # Canaries -- synthetic values that must never surface in a preview / result.
@@ -906,7 +907,8 @@ async def test_dangerous_writes_park_for_approval(
 
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,
@@ -932,7 +934,8 @@ async def test_service_control_waits_for_approval(linux_write_registered: None) 
 
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
 
     handler = AsyncMock(
         return_value={"unit": "nginx", "action": "restart", "daemon_reload": False, "ok": True}
@@ -1269,7 +1272,8 @@ async def test_park_custodies_secret_env_mapping_only_never_value(
 
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     params = {"script": _SCRIPT_CANARY, "secret_env": {"APP_DB_CRED": _SECRET_ENV_REF}}
     result = await dispatch(
         operator=_OPERATOR,

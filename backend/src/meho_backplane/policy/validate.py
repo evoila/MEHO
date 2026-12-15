@@ -23,9 +23,7 @@ tenant's file, and two entries that give one operation different
 categories at the same level. The ``routing`` entries are checked by
 :func:`meho_backplane.policy.routing.routing_mistakes`: a group kind that
 may approve none of the changes an entry routes, and a change that nobody
-may approve. A tenant's ``routing`` entry that is wider than the install's
-is refused by
-:func:`meho_backplane.policy.routing_floor.tenant_floor_mistakes`. The ``bindings`` are checked by
+may approve. The ``bindings`` are checked by
 :func:`~meho_backplane.policy.bindings.binding_mistakes`: no binding in the
 install's file, no runner, no agent or service with a kind that may
 approve, and no unknown category. The key ``limits`` is checked by
@@ -37,13 +35,12 @@ The ``approvals`` part is checked by
 :func:`~meho_backplane.policy.approvals_part.approvals_mistakes`: never
 lower than the default, a tenant's entry never looser than the install's,
 and each operation entry names a known op id or a named action. The three
-parts are checked the same way with any state of the ``CUSTOM_POLICY``
-switch.
+parts are checked the same way on every install.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any, Final
@@ -76,9 +73,15 @@ from meho_backplane.policy.classification import (
 from meho_backplane.policy.document import read_kind
 from meho_backplane.policy.limits import agent_limit, limits_mistakes
 from meho_backplane.policy.routing import group_names, routing_mistakes, today_kinds
-from meho_backplane.policy.routing_floor import tenant_floor_mistakes
+from meho_backplane.policy.store import NO_NEW_RISK_OR_WAIT
 
-__all__ = ["MAX_MISTAKES", "KnownOp", "check_document", "load_known_ops"]
+__all__ = [
+    "MAX_MISTAKES",
+    "KnownOp",
+    "check_document",
+    "load_known_ops",
+    "new_risk_or_wait_mistakes",
+]
 
 #: At most this many mistakes are listed; one more line says how many were left out.
 MAX_MISTAKES: Final[int] = 50
@@ -167,6 +170,42 @@ def _entry_value_mistakes(raw_entries: Sequence[dict[str, Any]], taxonomy: Taxon
                 f"taxonomy ({known})."
             )
     return mistakes
+
+
+def _decides(raw: Mapping[str, Any]) -> tuple[Any, bool]:
+    """The risk level an entry sets, and whether it says "always wait"."""
+    return raw.get("risk"), raw.get("always_wait") is True
+
+
+def new_risk_or_wait_mistakes(
+    document: Mapping[str, Any], stored: Mapping[str, Any] | None
+) -> list[str]:
+    """One sentence per entry of *document* that newly sets a risk level or "always wait".
+
+    Such an entry decides nothing, so MEHO takes no new one
+    (:data:`~meho_backplane.policy.store.NO_NEW_RISK_OR_WAIT`). An entry
+    that *stored*, the stored document of the same scope, already holds
+    with the same ``match`` and the same values stays: old data is kept.
+    """
+    old: dict[str, tuple[Any, bool]] = {}
+    for raw in (stored or {}).get("classifications") or []:
+        if isinstance(raw, Mapping):
+            old[_match_key(raw)] = _decides(raw)
+    mistakes: list[str] = []
+    for index, raw in enumerate(document.get("classifications") or []):
+        if not isinstance(raw, Mapping):
+            continue
+        risk, waits = _decides(raw)
+        old_risk, old_waits = old.get(_match_key(raw), (None, False))
+        if (risk is not None and risk != old_risk) or (waits and not old_waits):
+            mistakes.append(f"`classifications[{index}]`: {NO_NEW_RISK_OR_WAIT}")
+    return mistakes
+
+
+def _match_key(raw: Mapping[str, Any]) -> str:
+    match = raw.get("match")
+    items = sorted(match.items()) if isinstance(match, Mapping) else []
+    return repr(items)
 
 
 def _floor_sentence(index: int, entry: ClassificationEntry, op: KnownOp) -> str | None:
@@ -317,8 +356,6 @@ def check_document(
     mistakes = _taxonomy_mistakes(document, scope=scope, taxonomy=taxonomy)
     mistakes.extend(_entry_value_mistakes(raw_entries, taxonomy))
     mistakes.extend(routing_mistakes(list(document.get("routing") or []), taxonomy))
-    if scope == "tenant":
-        mistakes.extend(tenant_floor_mistakes(document, install_document))
     mistakes.extend(binding_mistakes(document, scope=scope, taxonomy=taxonomy))
     mistakes.extend(limits_mistakes(document, scope=scope))
     limits = {caller: agent_limit(install_document, caller) for caller in RULE_CALLERS}

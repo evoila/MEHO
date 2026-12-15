@@ -14,13 +14,21 @@ REST and MCP call doors:
   Reader's hosted run are refused with ``insufficient_role`` and the Reader
   sentence. This holds for a write step, a credential step and a list with
   only read steps. No approval request is stored and the step is not sent.
-* The operation registers no step list: the call waits for approval.
-  After a person approves it, a change step is refused with the Reader
-  sentence and is not sent, and a read step is sent once.
-* An Operator's agent login and hosted run keep their answers.
-* A guard: no operation the core registers with a step list would count
-  as a read for a Reader by its own class and level. So a step list never
-  takes a read away from a Reader without anyone seeing it.
+* The operation registers no step list: it is ``safe``, so the call of a
+  Reader's agent runs at once. When it reaches a change step, the step is
+  refused with the Reader sentence and is not sent. A step whose operation
+  has no stored row counts as a change, also when its handler names a read:
+  it is refused the same way. A read step with its stored row is sent once.
+  No approval request is stored.
+* An Operator's agent login and hosted run: a list with a declared read
+  step runs at once; a listed plain write step makes the operation
+  ``dangerous``, so the whole call waits once; a credential step does not
+  raise the operation and waits for its own approval.
+* A guard: no operation the core registers with a step list loses a read
+  by that list. An operation that is a read by its own class and level
+  still counts as a read with its list, because it is a declared read and
+  every step on the list is a declared read. So a step list never takes a
+  read away from a Reader without anyone seeing it.
 """
 
 from __future__ import annotations
@@ -29,7 +37,6 @@ import contextlib
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 from unittest.mock import AsyncMock
-from uuid import UUID
 
 import httpx
 import pytest
@@ -42,10 +49,9 @@ from meho_backplane.broadcast import reset_broadcast_client_for_testing
 from meho_backplane.connectors import OperationResult
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
+from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
 from meho_backplane.op_classes import _DECLARED, declare_op_classes
-from meho_backplane.operations import dispatch, governed_subops
-from meho_backplane.operations.approval_queue import approve_request, resume_dispatch_after_approval
+from meho_backplane.operations import declared_effects, dispatch, governed_subops
 from meho_backplane.operations.governed_subops import (
     governed_subops_for,
     register_governed_subops,
@@ -58,6 +64,7 @@ from meho_backplane.operations.typed_register import (
 from meho_backplane.settings import get_settings
 from tests import _composite_wait_audit_helpers as h
 from tests import _credential_step_always_waits_helpers as s
+from tests._agent_grants import give_read_everything
 from tests._composite_wait_audit_helpers import NoOpVaultConnector
 from tests.test_agent_grant_required import _AGENT, _TENANT, _reset_state, stub_embedding_service
 from tests.test_approved_run_rights import _required_settings_env, _token
@@ -93,6 +100,8 @@ async def _stand_ins(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
         await h.register_composite(
             session, s.COMPOSITE_OP_ID, "one_step_composite", module=s.__name__
         )
+    # The agent has a grant: the rules for a Reader are what these tests check.
+    await give_read_everything(_TENANT, _AGENT)
     yield
     for op_id in (_CLASS_STEP, s.WRITE_STEP, s.MINT_STEP):
         _DECLARED.pop(op_id, None)
@@ -101,10 +110,12 @@ async def _stand_ins(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
     get_settings.cache_clear()
 
 
-def _list(step: str) -> None:
+async def _list(step: str) -> None:
+    """Declare *step* as the one step of the stand-in operation, and store its row."""
     register_governed_subops(
         composite_op_id=s.COMPOSITE_OP_ID, connector_id=s.CONNECTOR_ID, sub_op_ids=(step,)
     )
+    await h.store_step_rows(s.CONNECTOR_ID, (step,))
 
 
 def _login(login: str, role: TenantRole) -> Operator:
@@ -140,28 +151,15 @@ async def _requests() -> list[ApprovalRequest]:
         return list((await session.execute(stmt)).scalars().all())
 
 
-async def _approve_and_resume(result: OperationResult) -> OperationResult:
-    request_id = UUID(result.extras["approval_request_id"])
-    approver = Operator(
-        sub="op-approver",
-        name="An Approver",
-        email=None,
-        raw_jwt="<test-raw-jwt>",
-        tenant_id=_TENANT,
-        tenant_role=TenantRole.TENANT_ADMIN,
-        principal_kind=PrincipalKind.USER,
-        web_session=True,
-    )
+async def _assert_refused_row(path: str) -> None:
+    """The newest audit row on *path* refuses by the Reader rule, for an agent caller."""
     async with get_sessionmaker()() as session:
-        await approve_request(session, request_id, operator=approver, params=None)
-        await session.commit()
-    async with get_sessionmaker()() as session:
-        request = await session.get(ApprovalRequest, request_id)
-    assert request is not None
-    resumed: OperationResult = await resume_dispatch_after_approval(
-        operator=approver, request=request, params=None
-    )
-    return resumed
+        stmt = select(AuditLog).where(AuditLog.path == path).order_by(AuditLog.occurred_at)
+        found = list((await session.execute(stmt)).scalars().all())
+    assert found, path
+    assert found[-1].policy_rule == "gate:reader_change"
+    assert found[-1].caller_kind == "service_agent"
+    assert found[-1].payload["result_status"] == "denied"
 
 
 def _assert_reader_refused(result: OperationResult) -> None:
@@ -179,71 +177,106 @@ def _assert_reader_refused(result: OperationResult) -> None:
 async def test_a_reader_multi_step_operation_with_a_step_list_is_refused_before_the_call_waits(
     step: str, level: str, login: str
 ) -> None:
-    _list(step)
+    await _list(step)
 
     result = await _run(login, TenantRole.READ_ONLY, step, level)
 
     _assert_reader_refused(result)
     assert await _requests() == []
     assert s.sent == []
+    await _assert_refused_row(s.COMPOSITE_OP_ID)
 
 
 @pytest.mark.parametrize("step", list(_CHANGE_STEPS.values()), ids=list(_CHANGE_STEPS))
 @pytest.mark.parametrize("login", _LOGINS)
-async def test_a_reader_change_step_not_on_a_list_is_refused_after_the_approval(
+async def test_a_reader_change_step_not_on_a_list_is_refused_when_the_call_reaches_it(
     step: str, login: str
 ) -> None:
-    first = await _run(login, TenantRole.READ_ONLY, step, "safe")
-    assert first.status == "awaiting_approval", first.error
-
-    resumed = await _approve_and_resume(first)
+    """The ``safe`` operation runs at once for a Reader's agent; its change step is refused."""
+    result = await _run(login, TenantRole.READ_ONLY, step, "safe")
 
     assert s.sent == [], "the change step is not sent"
-    (request,) = await _requests()
-    assert request.op_id == s.COMPOSITE_OP_ID
-    assert resumed.status != "ok", resumed
-    assert _ANSWER in str(resumed.error), resumed
+    assert await _requests() == []
+    assert result.status != "ok", result
+    assert _ANSWER in str(result.error), result
+    await _assert_refused_row(step)
 
 
 @pytest.mark.parametrize("step", list(_READ_STEPS.values()), ids=list(_READ_STEPS))
 @pytest.mark.parametrize("login", _LOGINS)
-async def test_a_reader_multi_step_read_waits_and_then_runs(step: str, login: str) -> None:
-    first = await _run(login, TenantRole.READ_ONLY, step, "safe")
+async def test_a_reader_read_step_with_no_stored_row_is_refused_when_the_call_reaches_it(
+    step: str, login: str
+) -> None:
+    """The handler names a read, but the step's operation has no stored row: it is a change."""
+    result = await _run(login, TenantRole.READ_ONLY, step, "safe")
 
-    assert first.status == "awaiting_approval", first.error
-    assert s.sent == []
-    second = await _approve_and_resume(first)
-    assert second.status == "ok", second.error
+    assert s.sent == [], "the step is not sent"
+    assert await _requests() == []
+    assert result.status != "ok", result
+    assert _ANSWER in str(result.error), result
+    await _assert_refused_row(step)
+
+
+@pytest.mark.parametrize("login", _LOGINS)
+async def test_a_reader_multi_step_read_runs_at_once_when_its_step_is_stored(login: str) -> None:
+    """A read step whose operation is stored at ``safe``: a Reader's agent runs it at once."""
+    step = _READ_STEPS["list_name"]
+    await h.store_step_rows(s.CONNECTOR_ID, (step,))
+
+    result = await _run(login, TenantRole.READ_ONLY, step, "safe")
+
+    assert result.status == "ok", result.error
     assert s.sent == [step]
-    assert len(await _requests()) == 1
+    assert await _requests() == []
 
 
 # --- An Operator's agent login and hosted run -------------------------------------------
 
 
 @pytest.mark.parametrize("login", _LOGINS)
-async def test_an_operator_read_and_plain_safe_write_step_run_at_once(login: str) -> None:
-    for step in (_READ_STEPS["list_name"], _CLASS_STEP):
-        _list(step)
-        s.sent.clear()
+async def test_an_operator_run_with_a_listed_read_step_runs_at_once(
+    monkeypatch: pytest.MonkeyPatch, login: str
+) -> None:
+    step = _READ_STEPS["list_name"]
+    # A declared read, as a real read step is: the operation has no write step.
+    monkeypatch.setitem(declared_effects._READS, (s.CONNECTOR_ID, step), True)
+    await _list(step)
 
-        result = await _run(login, TenantRole.OPERATOR, step, "safe")
+    result = await _run(login, TenantRole.OPERATOR, step, "safe")
 
-        assert result.status == "ok", (step, result.error)
-        assert s.sent == [step]
+    assert result.status == "ok", result.error
+    assert s.sent == [step]
     assert await _requests() == []
+
+
+@pytest.mark.parametrize("level", _LEVELS)
+@pytest.mark.parametrize("login", _LOGINS)
+async def test_an_operator_run_with_a_listed_plain_write_step_waits_as_a_whole(
+    login: str, level: str
+) -> None:
+    """A listed write step makes the operation ``dangerous``: the whole call waits once."""
+    await _list(_CLASS_STEP)
+
+    result = await _run(login, TenantRole.OPERATOR, _CLASS_STEP, level)
+
+    assert result.status == "awaiting_approval", result.error
+    assert s.sent == []
+    (request,) = await _requests()
+    assert request.op_id == s.COMPOSITE_OP_ID
+    assert request.proposed_effect["safety_level"] == "dangerous"
 
 
 @pytest.mark.parametrize(
     ("step", "level"),
-    [(_CLASS_STEP, "caution"), (s.WRITE_STEP, "safe"), (s.MINT_STEP, "caution")],
-    ids=["plain_write-caution", "credential_write-safe", "credential_mint-caution"],
+    [(s.WRITE_STEP, "safe"), (s.MINT_STEP, "caution")],
+    ids=["credential_write-safe", "credential_mint-caution"],
 )
 @pytest.mark.parametrize("login", _LOGINS)
-async def test_an_operator_caution_or_credential_step_waits_for_its_own_approval(
+async def test_an_operator_credential_step_waits_for_its_own_approval(
     step: str, level: str, login: str
 ) -> None:
-    _list(step)
+    """No card covers a credential step, so it does not raise the operation: only it waits."""
+    await _list(step)
 
     result = await _run(login, TenantRole.OPERATOR, step, level)
 
@@ -261,7 +294,7 @@ async def test_a_reader_agent_rest_call_gets_the_code_and_the_sentence(
     client: tuple[httpx.AsyncClient, Any], step: str
 ) -> None:
     ac, key = client
-    _list(step)
+    await _list(step)
     headers = _token(key, "reader-agent", role=TenantRole.READ_ONLY, kind="agent", client_id=_AGENT)
 
     response = await ac.post(
@@ -306,7 +339,7 @@ async def test_a_reader_agent_mcp_call_gets_the_code_and_the_sentence(
     client: tuple[httpx.AsyncClient, Any], mcp_as: Callable[[Operator], None], step: str
 ) -> None:
     ac, _ = client
-    _list(step)
+    await _list(step)
     mcp_as(_reader_agent())
 
     body = await _mcp_call(
@@ -355,34 +388,39 @@ async def _register_the_core(embedding_service: AsyncMock) -> None:
     await run_typed_op_registrars(embedding_service=embedding_service)
 
 
-async def _reads_with_a_step_list() -> list[str]:
-    """Every registered operation that has a step list but counts as a read for a Reader."""
+async def _reads_lost_to_a_step_list() -> list[str]:
+    """Every registered operation that is a read by itself, but not with its step list."""
     async with get_sessionmaker()() as session:
         stmt = select(EndpointDescriptor).where(EndpointDescriptor.tenant_id.is_(None))
         rows = (await session.execute(stmt)).scalars().all()
     assert rows, "the core registered no operation"
-    listed = [row for row in rows if governed_subops_for(row.op_id) is not None]
-    return sorted(row.op_id for row in listed if not _asks_for_change_without_its_list(row))
+    listed = [row for row in rows if governed_subops_for(row.op_id)]
+    return sorted(
+        row.op_id
+        for row in listed
+        if not _asks_for_change_without_its_list(row) and asks_for_change(row, {})
+    )
 
 
 def _asks_for_change_without_its_list(row: EndpointDescriptor) -> bool:
     """Judge *row* by its own class and level, as if it had no step list.
 
-    With a step list, every multi-step row counts as a change. So the guard
-    hides the list, else it could never name a multi-step read.
+    With a step list, a multi-step row counts as a change unless the row
+    and each step are declared reads. So the guard hides the list to see
+    what the row is by itself.
     """
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(governed_subops, "governed_subops_for", lambda _op_id: None)
+        patch.setattr(governed_subops, "governed_subops_for", lambda _op_id: ())
         return asks_for_change(row, {})
 
 
 @pytest.mark.usefixtures("_own_catalog_snapshot")
-async def test_no_operation_of_the_core_with_a_step_list_counts_as_a_read(
+async def test_no_operation_of_the_core_loses_a_read_by_its_step_list(
     stub_embedding_service: AsyncMock,
 ) -> None:
     await _register_the_core(stub_embedding_service)
 
-    assert await _reads_with_a_step_list() == []
+    assert await _reads_lost_to_a_step_list() == []
 
 
 @pytest.mark.usefixtures("_own_catalog_snapshot")
@@ -391,7 +429,7 @@ async def test_the_guard_names_a_read_with_a_step_list(stub_embedding_service: A
     async with get_sessionmaker()() as session:
         stmt = select(EndpointDescriptor).where(EndpointDescriptor.tenant_id.is_(None))
         rows = (await session.execute(stmt)).scalars().all()
-    reads = [row for row in rows if governed_subops_for(row.op_id) is None]
+    reads = [row for row in rows if not governed_subops_for(row.op_id)]
     reads = [row for row in reads if not asks_for_change(row, {})]
     single = next(row for row in reads if row.source_kind != "composite")
     multi_step = next(row for row in reads if row.source_kind == "composite")
@@ -401,4 +439,6 @@ async def test_the_guard_names_a_read_with_a_step_list(stub_embedding_service: A
             composite_op_id=read.op_id, connector_id=s.CONNECTOR_ID, sub_op_ids=(_CLASS_STEP,)
         )
 
-    assert await _reads_with_a_step_list() == sorted([single.op_id, multi_step.op_id])
+    # The step is a plain write, so the multi-step read loses its read; a single
+    # operation is judged by itself, not by a list.
+    assert await _reads_lost_to_a_step_list() == [multi_step.op_id]

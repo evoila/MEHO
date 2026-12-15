@@ -27,7 +27,7 @@ func TestRenderCommandPrintsTheReferenceNoteUnderTheShortHelp(t *testing.T) {
 	}
 }
 
-func TestPolicyExplainReferenceSaysApproverGroupsAreMehoGroupKinds(t *testing.T) {
+func TestPolicyExplainReferenceSaysWhoMayApproveIsAListOfRoles(t *testing.T) {
 	page := render(cmd.NewRootCmdForDocs())
 	start := strings.Index(page, "### `meho policy explain`")
 	if start < 0 {
@@ -35,7 +35,12 @@ func TestPolicyExplainReferenceSaysApproverGroupsAreMehoGroupKinds(t *testing.T)
 	}
 	section := page[start:]
 	section = section[:strings.Index(section[3:], "\n### ")+3]
-	if !strings.Contains(section, "MEHO group kinds (MEHO-<kind>), not the names of the login groups of your install") {
-		t.Fatalf("section lacks the group kinds note:\n%s", section)
+	want := "Who may approve is a list of roles (Operator, Admin, Platform Admin), " +
+		"the same list the web console shows on the request."
+	if !strings.Contains(section, want) {
+		t.Fatalf("section lacks the note that the list holds roles:\n%s", section)
+	}
+	if strings.Contains(section, "MEHO group kinds") {
+		t.Fatalf("section still says the list holds group kinds:\n%s", section)
 	}
 }

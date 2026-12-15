@@ -1261,10 +1261,9 @@ class OperationOverrideRow(BaseModel):
     reason: str | None
     set_by_sub: str
     set_at: datetime
-    # #6038: with the POLICY_CLASSIFICATION switch on, the classification
-    # is part of the values above. ``rule_ref`` names the entry that
-    # decided it (for example ``tenant:classifications[0]``), and
-    # ``always_wait`` is true when an entry makes every call wait.
+    # #6038: the classification fields. No call reads the classification,
+    # so they keep their empty values: no category, no labels, no
+    # ``rule_ref``, and ``always_wait`` false.
     category: str | None = None
     labels: dict[str, str] = Field(default_factory=dict)
     always_wait: bool = False

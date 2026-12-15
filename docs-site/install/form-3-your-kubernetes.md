@@ -320,6 +320,32 @@ from
 [TLS and ingress](tls-ingress.md#the-backplanes-own-trust-internal-ca-bundle)
 to `values.yaml`.
 
+### Set the first admin's password
+
+The install makes one Admin login, `admin`. Choose its temporary
+password now, so you never have to read it back from the cluster. Use at
+least 16 characters, with no space at the start or the end. The prompt
+does not show what you type:
+
+```bash
+kubectl get namespace meho >/dev/null 2>&1 || kubectl create namespace meho
+printf 'Temporary password of admin (16 or more characters): '; IFS= read -rs ADMIN_PASSWORD; echo
+printf '%s' "$ADMIN_PASSWORD" \
+  | kubectl -n meho create secret generic meho-core-first-login \
+      --from-literal=admin_username=admin --from-file=admin_password=/dev/stdin
+unset ADMIN_PASSWORD
+kubectl -n meho label secret meho-core-first-login meho.evoila.com/managed-by=core-bootstrap
+```
+
+The install keeps this Secret. At the first sign-in, the login system
+asks for a new password and an authenticator code, so this password
+works only once. If the password is too short or has a space at an end,
+the install stops and says so. Then delete the Secret, run this block
+again, and run the install again.
+
+If you skip this step, the install makes a random password and keeps it
+in the same Secret. Step 6 says how to copy it.
+
 ## Step 4: Install the chart
 
 ```bash
@@ -424,11 +450,14 @@ Have this ready:
 
 - **A one-time code app** on your phone, for example FreeOTP, Google
   Authenticator or Microsoft Authenticator.
-- **The admin's login.** The install made one Admin login with a
-  temporary password (`admin`, in `MEHO-Admins` and
-  `MEHO-Platform-Admins`). It is in the Secret `meho-core-first-login`.
-  Read the user name, and copy the password to the clipboard, so it
-  does not show on your screen:
+- **The admin's login.** The install made one Admin login, `admin`
+  (in `MEHO-Admins` and `MEHO-Platform-Admins`), with the temporary
+  password you set in
+  [Step 3](#set-the-first-admins-password).
+  If you skipped that step, the install made a random password and keeps
+  it in the Secret `meho-core-first-login`. Then read the user name, and
+  copy the password to the clipboard, so it does not show on your
+  screen:
 
     ```bash
     kubectl -n meho get secret meho-core-first-login \

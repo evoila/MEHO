@@ -3,12 +3,10 @@
 
 """Behavioural tests for ``POST /api/v1/policy/explain`` (``meho policy explain``).
 
-* One answer per verdict: run, wait, deny. Each names today's answer and,
-  with ``POLICY_ENGINE_SHADOW`` on, the evaluator's rules in order and
-  the floor that decided.
-* With the switch off, the answer is today's answer only.
-* A policy file that is not imported changes the answer and names its
-  entries as ``file:...``; nothing is stored.
+* One answer per verdict: run, wait, deny. The policy gate alone gives it;
+  the answer has no evaluator part.
+* A policy file that is not imported is accepted. Its classification
+  entries change no answer and the answer lists none; nothing is stored.
 * A stored approval request answers with the rule stored on it.
 * Who may ask, and the questions that cannot be asked.
 * Explain writes no audit row for the call and no approval request.
@@ -35,8 +33,6 @@ from meho_backplane.db.models import ApprovalRequest, AuditLog, TenantPolicy
 from meho_backplane.main import app
 from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.operations.typed_register import register_typed_operation
-from meho_backplane.policy.classification import ClassificationEntry
-from meho_backplane.policy.explain import FILE_NEEDS_CLASSIFICATION, _entry_view, _wait_path
 from meho_backplane.policy.explain_asker import READ_ONLY_CANNOT_CALL
 from meho_backplane.settings import get_settings
 
@@ -59,22 +55,6 @@ _CONNECTOR = "explapi-1.x"
 _SAFE = "explapi.vm.list"
 _CAUTION = "explapi.vm.restart"
 _DESTRUCTIVE = "explapi.vm.delete"
-
-
-@pytest.fixture
-def shadow(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("POLICY_ENGINE_SHADOW", "true")
-    get_settings.cache_clear()
-    yield
-    get_settings.cache_clear()
-
-
-@pytest.fixture
-def classification(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    get_settings.cache_clear()
-    yield
-    get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -145,25 +125,20 @@ async def _count(model: Any, *where: Any) -> int:
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("shadow")
-async def test_run_names_the_rules_in_order(client: TestClient, embedding: AsyncMock) -> None:
+async def test_run_is_the_answer_of_the_gate(client: TestClient, embedding: AsyncMock) -> None:
     await _setup(embedding)
     key = make_rsa_keypair("kid-expl-run")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         body = _ask(client, _token(key), **_groups(_SAFE, "Operators")).json()
     assert body["status"] == "ok", body
-    assert body["engine"] == "shadow"
+    assert "engine" not in body
     assert body["answer"] == "run"
     assert body["decided_by"] == "today"
     assert body["approvers"] is None
     assert body["today"] == {"verdict": "run", "policy_verdict": "auto-execute", "reason": None}
-    evaluator = body["evaluator"]
-    assert evaluator["verdict"] == "run"
-    assert evaluator["same_as_today"] is True
-    assert evaluator["floor"] is None
-    assert evaluator["rule"]["rule_id"] == "person.safe"
-    assert [rule["rule_id"] for rule in evaluator["rules"]] == ["person.safe"]
+    # The answer comes from the policy gate alone: it has no evaluator part.
+    assert "evaluator" not in body
     assert body["asker"] == {
         "me": False,
         "kind": "user",
@@ -174,7 +149,6 @@ async def test_run_names_the_rules_in_order(client: TestClient, embedding: Async
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("shadow")
 async def test_wait_names_who_may_approve(client: TestClient, embedding: AsyncMock) -> None:
     await _setup(embedding)
     key = make_rsa_keypair("kid-expl-wait")
@@ -184,20 +158,18 @@ async def test_wait_names_who_may_approve(client: TestClient, embedding: AsyncMo
         web_call = _ask(client, _token(key), **_groups(_CAUTION, "Operators", via="web")).json()
     assert token_call["answer"] == "wait", token_call
     assert token_call["approvers"] == {
-        "groups": ["MEHO-Operators", "MEHO-Admins"],
-        "rule": "default",
-        "floor": None,
+        "roles": ["Operator", "Admin", "Platform Admin"],
+        "rule": "approve:operator_up_to_dangerous",
+        "reason": None,
     }
-    assert token_call["evaluator"]["verdict"] == "wait"
-    assert token_call["evaluator"]["floor"]["rule_id"] == "token_runs_only_safe"
+    assert "model:waits_for_person" in token_call["today"]["reason"]
     # The same person in the web interface runs a caution call at once.
     assert web_call["answer"] == "run", web_call
     assert web_call["asker"]["via"] == "web"
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("shadow")
-async def test_a_destructive_call_waits_on_a_floor(
+async def test_a_destructive_call_waits_by_the_fixed_rule(
     client: TestClient, embedding: AsyncMock
 ) -> None:
     await _setup(embedding)
@@ -206,19 +178,16 @@ async def test_a_destructive_call_waits_on_a_floor(
         mock_discovery_and_jwks(r, public_jwks(key))
         body = _ask(client, _token(key), **_groups(_DESTRUCTIVE, "Admins", via="web")).json()
     assert body["answer"] == "wait", body
-    assert body["approvers"]["groups"] == ["MEHO-Admins"]
-    floor = body["evaluator"]["floor"]
-    assert floor["source"] == "floor"
-    assert floor == body["evaluator"]["rule"]
+    assert body["approvers"]["roles"] == ["Admin", "Platform Admin"]
+    assert body["approvers"]["rule"] == "approve:admin_all"
+    assert "model:destructive_waits" in body["today"]["reason"]
     assert body["classification"]["risk_level"] == "destructive"
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("shadow")
 async def test_deny_for_an_agent_without_a_grant(
     client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "on")
     get_settings.cache_clear()
     await _setup(embedding)
     key = make_rsa_keypair("kid-expl-deny")
@@ -230,12 +199,11 @@ async def test_deny_for_an_agent_without_a_grant(
     assert body["asker"]["kind"] == "agent"
     # An agent acts with at most the operator role, as a real agent token.
     assert body["asker"]["role"] == "operator"
-    assert body["evaluator"]["rule"]["rule_id"] == "agent_no_grant"
-    assert body["evaluator"]["same_as_today"] is True
+    assert body["today"]["reason"].startswith("agent_no_grant:")
 
 
 @pytest.mark.asyncio
-async def test_with_the_switch_off_only_todays_answer(
+async def test_an_operator_gets_only_todays_answer(
     client: TestClient, embedding: AsyncMock
 ) -> None:
     await _setup(embedding)
@@ -249,17 +217,17 @@ async def test_with_the_switch_off_only_todays_answer(
             op_id=_CAUTION,
             me=True,
         ).json()
-    assert body["engine"] == "off"
-    assert body["evaluator"] is None
+    assert "engine" not in body
+    assert "evaluator" not in body
     assert body["answer"] == "wait"
     assert body["today"]["policy_verdict"] == "needs-approval"
     assert body["asker"]["me"] is True
-    # An operator sees who may approve, not the rule that says so.
-    assert body["approvers"]["rule"] is None
+    # An operator sees who may approve, and the rule of the approve rule that says so.
+    assert body["approvers"]["roles"] == ["Operator", "Admin", "Platform Admin"]
+    assert body["approvers"]["rule"] == "approve:operator_up_to_dangerous"
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("shadow")
 async def test_explain_writes_no_audit_row_and_no_request(
     client: TestClient, embedding: AsyncMock
 ) -> None:
@@ -299,17 +267,16 @@ async def test_an_unknown_op_or_target_is_an_error_answer(
 # A policy file that is not imported
 # ---------------------------------------------------------------------------
 
-_WAIT_FILE = (
+_CLASSIFIED_FILE = (
     "policy: v1\n"
     "classifications:\n"
     "  - {match: {connector: explapi-1.x}, category: compute}\n"
-    "  - {match: {op: explapi.vm.list}, always_wait: true}\n"
+    "  - {match: {op: explapi.vm.list}, labels: {team: ops}}\n"
 )
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("shadow", "classification")
-async def test_a_file_that_is_not_imported_changes_the_answer(
+async def test_a_file_that_is_not_imported_changes_no_answer_by_its_classifications(
     client: TestClient, embedding: AsyncMock
 ) -> None:
     await _setup(embedding)
@@ -317,81 +284,22 @@ async def test_a_file_that_is_not_imported_changes_the_answer(
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         stored = _ask(client, _token(key), **_groups(_SAFE, "Operators")).json()
-        asked = _ask(client, _token(key), **_groups(_SAFE, "Operators", file=_WAIT_FILE)).json()
+        asked = _ask(
+            client, _token(key), **_groups(_SAFE, "Operators", file=_CLASSIFIED_FILE)
+        ).json()
     assert stored["answer"] == "run", stored
     assert stored["classification"]["entries"] == []
-    assert asked["file"] is True
-    assert asked["answer"] == "wait", asked
+    assert asked["file"] is True, asked
+    assert asked["answer"] == "run", asked
     classification = asked["classification"]
-    assert classification["requires_approval"] is True
-    assert classification["category"] == "compute"
-    assert [entry["path"] for entry in classification["entries"]] == [
-        "file:classifications[0]",
-        "file:classifications[1]",
-    ]
-    wait_rules = [rule for rule in asked["evaluator"]["rules"] if rule["rule_id"] == "always_wait"]
-    assert wait_rules and wait_rules[0]["path"] == "file:classifications[1]"
+    assert classification["requires_approval"] is False
+    assert classification["category"] is None
+    assert classification["entries"] == []
     async with get_sessionmaker()() as session:
         assert (await session.execute(select(TenantPolicy))).first() is None
 
 
-def test_the_wait_names_the_rule_that_causes_it_not_an_overridden_one() -> None:
-    # A more specific install rule ends the install group's wait; the tenant rule waits.
-    install_group = ClassificationEntry(
-        ref="install:classifications[0]", scope="install", group="vm", always_wait=True
-    )
-    install_op = ClassificationEntry(
-        ref="install:classifications[1]", scope="install", op="explapi.vm.list", always_wait=False
-    )
-    tenant_connector = ClassificationEntry(
-        ref="tenant:classifications[0]", scope="tenant", connector="explapi-1.x", always_wait=True
-    )
-    matched = [install_group, install_op, tenant_connector]
-    assert _wait_path(matched) == "tenant:classifications[0]"
-    assert _wait_path([install_group, install_op]) is None
-    assert _wait_path([install_group, tenant_connector]) == "install:classifications[0]"
-
-
-def test_an_entry_does_not_show_a_label_that_breaks_the_rule() -> None:
-    entry = ClassificationEntry(
-        ref="install:classifications[0]",
-        scope="install",
-        op="explapi.vm.list",
-        labels={"team": "ops", "note": "x" * 256, "line": "two\nlines", "k" * 64: "x"},
-    )
-    assert _entry_view(entry).labels == {"team": "ops"}
-
-
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("shadow", "classification")
-async def test_the_answer_does_not_show_a_stored_label_that_breaks_the_rule(
-    client: TestClient, embedding: AsyncMock
-) -> None:
-    """A label stored before the rule (or written around it) stays out of the answer."""
-    await _setup(embedding)
-    labels = {"team": "ops", "note": "x" * 256, "line": "two\nlines", "k" * 64: "x"}
-    async with get_sessionmaker()() as session:
-        session.add(
-            TenantPolicy(
-                tenant_id=_TENANT,
-                document={"classifications": [{"match": {"op": _SAFE}, "labels": labels}]},
-                set_by_sub="fixture",
-            )
-        )
-        await session.commit()
-    key = make_rsa_keypair("kid-expl-labels")
-    with respx.mock as r:
-        mock_discovery_and_jwks(r, public_jwks(key))
-        body = _ask(client, _token(key), **_groups(_SAFE, "Operators")).json()
-    assert body["status"] == "ok", body
-    classification = body["classification"]
-    assert [entry["path"] for entry in classification["entries"]] == ["tenant:classifications[0]"]
-    assert classification["entries"][0]["labels"] == {"team": "ops"}
-    assert classification["labels"] == {"team": "ops"}
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("classification")
 async def test_a_file_with_mistakes_is_422(client: TestClient, embedding: AsyncMock) -> None:
     await _setup(embedding)
     bad = "policy: v1\nclassifications:\n  - {match: {op: x}, colour: red}\n"
@@ -403,26 +311,12 @@ async def test_a_file_with_mistakes_is_422(client: TestClient, embedding: AsyncM
     assert resp.json()["detail"]["mistakes"] == ["`classifications[0].colour` is not a known key."]
 
 
-@pytest.mark.asyncio
-async def test_a_file_needs_the_classification_switch(
-    client: TestClient, embedding: AsyncMock
-) -> None:
-    await _setup(embedding)
-    key = make_rsa_keypair("kid-expl-fileoff")
-    with respx.mock as r:
-        mock_discovery_and_jwks(r, public_jwks(key))
-        resp = _ask(client, _token(key), **_groups(_SAFE, "Operators", file=_WAIT_FILE))
-    assert resp.status_code == 409
-    assert resp.json()["detail"] == FILE_NEEDS_CLASSIFICATION
-
-
 # ---------------------------------------------------------------------------
 # A stored approval request
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("shadow")
 async def test_a_request_answers_with_its_stored_rule(
     client: TestClient, embedding: AsyncMock
 ) -> None:
@@ -450,9 +344,13 @@ async def test_a_request_answers_with_its_stored_rule(
     stored = body["request"]
     assert stored["op_id"] == _CAUTION
     assert stored["status"] == "pending"
-    assert stored["policy_rule"]["decided"] is False
-    assert stored["policy_rule"]["rule_id"] == "token_runs_only_safe"
-    assert stored["approvers"]["rule"] == "default"
+    assert stored["policy_rule"]["decided"] is True
+    assert stored["policy_rule"]["rule_id"] == "waits_for_person"
+    assert stored["approvers"] == {
+        "roles": ["Operator", "Admin", "Platform Admin"],
+        "rule": "approve:operator_up_to_dangerous",
+        "reason": None,
+    }
     assert body["answer"] is None
     assert missing.status_code == 404
     assert mixed.status_code == 422

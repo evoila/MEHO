@@ -1356,9 +1356,10 @@ def _extract_platform_admin(claims: Any, settings: Settings) -> bool:
     """Extract the cross-tenant ``platform_admin`` flag from *claims*.
 
     The ``platform_admin`` capability is **optional** and
-    **fail-closed**: a token that carries neither source — every
-    pre-existing token, and every agent / service principal whose
-    Keycloak client does not emit it — resolves to ``False``. The flag is
+    **fail-closed**: a token that carries neither source resolves to
+    ``False``. This function reads the two sources only; the caller
+    keeps the value for a person only, so an agent, service or runner
+    login never holds the fact, whatever its token says. The flag is
     orthogonal to :class:`~meho_backplane.auth.operator.TenantRole`; it
     marks a genuine platform / cross-tenant operator, the substrate a
     later cross-tenant authorization gate checks so that ``tenant_admin``
@@ -1827,7 +1828,12 @@ def _operator_from_claims(claims: Any, raw_jwt: str, settings: Settings) -> Oper
     client_id = _extract_client_id(claims, settings, principal_kind)
     capabilities = _extract_capabilities(claims, settings)
     scopes = _extract_scopes(claims, settings)
-    platform_admin = _extract_platform_admin(claims, settings)
+    # The platform admin fact counts for a person only: an agent, a service
+    # and a runner login keep the rights of their own role in their own
+    # tenant, whatever their token says (the test of ``is_human_principal``).
+    platform_admin = (
+        _extract_platform_admin(claims, settings) and principal_kind not in MACHINE_PRINCIPAL_KINDS
+    )
     runner_id = _extract_runner_id(claims, settings)
     tenants_claim_malformed = _tenants_claim_malformed(claims, settings)
     self_approver = _extract_self_approver(claims, settings, principal_kind, tenant_id, tenants)
@@ -1982,11 +1988,6 @@ async def verify_jwt_for_audience(
     ``tenant_not_chosen`` or 403 ``tenant_not_member`` /
     ``tenant_not_found``. *allow_unchosen* is for the status answers only.
 
-    Bindings (``POLICY_APPROVER_ROUTING``): after the tenant is chosen,
-    :func:`~meho_backplane.policy.bindings.bind_current_tenant` matches the
-    login's groups against the bindings of that tenant. Two group kinds
-    give 401 ``multiple_bound_kinds``. With the switch off it does nothing.
-
     Block list: after the tenant is chosen, a login that an admin blocked
     (everywhere or in that tenant) gets 403 ``principal_blocked``
     (:mod:`meho_backplane.auth.principal_block`). Without a chosen tenant,
@@ -2021,13 +2022,7 @@ async def verify_jwt_for_audience(
     )
     way_back = platform_admin_own_way_back and operator.platform_admin
     await refuse_blocked_principal(operator, check_tenant=check_tenant_block and not way_back)
-    # Imported here: the policy package imports ``meho_backplane.auth``.
-    from meho_backplane.policy.bindings import BoundKindConflictError, bind_current_tenant
-
-    try:
-        return await bind_current_tenant(operator, claims)
-    except BoundKindConflictError as exc:
-        raise _http_401(str(exc)) from exc
+    return operator
 
 
 def header_value(value: object) -> str | None:

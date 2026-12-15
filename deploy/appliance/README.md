@@ -11,6 +11,8 @@ first start `docs/codebase/appliance-firststart.md`.
 | `build.sh` | The five steps against the lab's vCenter: base image, form-2 install, appliance pieces, clean, export. |
 | `clean.sh` | Runs on the build VM: removes everything that must differ between appliances, checks itself, powers off. |
 | `os-packages.sh` | Makes the signed OS-package file of a release (a flat apt repository). |
+| `os-packages-keyring.sh` | Checks `os-packages-key.asc` and makes the package `meho-os-packages-keyring` from it, which the OVA and every OS-package file get. So an update brings a new key. |
+| `os-packages-key.asc` | evoila's public key for the OS-package file (during a key change also the next key), which step 3 puts into the OVA as the package `meho-os-packages-keyring`. Only the public key; the release owner keeps the secret key (`docs/RELEASING.md`). |
 | `upload-release.sh` | Uploads the release files to Google Cloud Storage, one folder per release. |
 | `rewrite-ovf.sh` | Puts our product section and the OVF transports into the exported `.ovf`. |
 | `product-section.xml` | The wizard fields of the import in vCenter. |
@@ -23,8 +25,8 @@ first start `docs/codebase/appliance-firststart.md`.
 ## Run it by hand
 
 On a Linux machine that reaches the lab's vCenter and the build VM's
-address, with `govc`, `ssh`, `scp`, `curl`, `tar`, `sha256sum` and
-`sha512sum`:
+address, with `govc`, `ssh`, `scp`, `curl`, `tar`, `sha256sum`,
+`sha512sum`, `gpg` and `dpkg-deb`:
 
 ```bash
 export GOVC_URL=https://vcenter.example.lab GOVC_USERNAME=... GOVC_PASSWORD=... GOVC_INSECURE=1
@@ -38,7 +40,10 @@ deploy/appliance/build.sh 0.40.0 /tmp/ova
 ```
 
 The form-2 download is the one of the release, checked as
-`docs/RELEASING.md` says. Use v0.40.0 or later: the first release with
+`docs/RELEASING.md` says. Step 3 puts evoila's public key for the
+OS-package file into the OVA, from `os-packages-key.asc`. For a test build, point
+`MEHO_OS_PACKAGES_PUBLIC_KEY_FILE` to an armored test public key; without
+a key file the OVA gets no key and cannot take an OS update. Use v0.40.0 or later: the first release with
 `meho-host admin-network none` (#4739), the pod security file of the
 CIS profile (#4636), the migration fix (#5248) and the OpenBao setup
 (#4044). With an older download, step 2 or the clean fails. `MEHO_BUILD_HOSTNAME` needs a DNS record in the

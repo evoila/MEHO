@@ -17,7 +17,7 @@ works in tenant C, where it has no group.
 * REST: the same login's token with the ``Meho-Tenant`` header set to tenant C.
 
 Five writes run on both ways in: the settings file apply, a convention
-create, a target create, a person block and an operation policy edit. Each
+create, a target create, a person block and an operation edit. Each
 runs with ``AUDIT_WRAPPER_ROWS_RETIRED`` off and on. The same login in tenant
 A (where it has a role group) and a login that is no platform admin leave no
 note.
@@ -288,9 +288,10 @@ class Rest:
         )
 
     def policy(self) -> Any:
+        # An edit that runs at once. A risk level edit over REST waits for a click.
         return self.client.patch(
             f"/api/v1/connectors/{_CONNECTOR_ID}/operations/{_OP_ID}",
-            json={"safety_level": "dangerous"},
+            json={"is_enabled": False},
             headers=self.headers,
         )
 

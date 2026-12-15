@@ -971,8 +971,10 @@ def test_drawer_shows_secret_read_as_with_the_switch_on(monkeypatch: pytest.Monk
     assert "data-secret-read-as" not in no_read.text
 
 
-def test_drawer_hides_secret_read_as_with_the_switch_off() -> None:
+def test_drawer_hides_secret_read_as_with_the_switch_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """With AUDIT_SECRET_READ_AS off, the drawer of a row with a value shows nothing new."""
+    monkeypatch.setenv("AUDIT_SECRET_READ_AS", "false")
+    get_settings.cache_clear()
     _seed_tenant(_TENANT_A, "tenant-a")
     row_id = _seed_audit_row(tenant_id=_TENANT_A, secret_read_as="approver-sub")
     session_id = _seed_session_sync(tenant_id=_TENANT_A)

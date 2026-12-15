@@ -88,7 +88,7 @@ __all__ = ["RabbitMqConnector", "RabbitMqMethodNotAllowedError"]
 
 _log = structlog.get_logger(__name__)
 
-#: The two verbs the read-only connector permits on the wire.
+#: The two verbs the connector permits on the wire: GET and HEAD only.
 _READ_METHODS: frozenset[str] = frozenset({"GET", "HEAD"})
 
 _OVERVIEW_PATH = "/api/overview"
@@ -97,11 +97,11 @@ _PROBE_METHOD = f"GET {_OVERVIEW_PATH} + {_NODES_PATH}"
 
 
 class RabbitMqMethodNotAllowedError(ValueError):
-    """A non-GET/HEAD verb was requested against the read-only connector.
+    """A verb other than GET or HEAD was requested against the connector.
 
-    Raised by :func:`_assert_read_method` **before** any wire call so a
-    mutating request is refused inside the process — the code-level arm of
-    the read-only guarantee. Subclasses :exc:`ValueError` so the
+    Raised by :func:`_assert_read_method` **before** any wire call so such
+    a request is refused inside the process — the code-level arm of the
+    "GET and HEAD only" rule. Subclasses :exc:`ValueError` so the
     dispatcher's ``connector_error`` branch records it cleanly.
     """
 
@@ -166,7 +166,7 @@ def _summarise_nodes(nodes: Any) -> list[dict[str, Any]]:
 
 
 class RabbitMqConnector(HttpConnector):
-    """RabbitMQ Management HTTP API connector — read-only, HTTP Basic auth.
+    """RabbitMQ Management HTTP API connector — GET and HEAD only, HTTP Basic auth.
 
     Registry v2 triple ``("rabbitmq", "3.x", "rabbitmq-management")``. The
     per-target ``username`` / ``password`` pair is cached in

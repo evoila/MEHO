@@ -46,8 +46,8 @@ Behaviour:
 
   | Caller | Status code | Body |
   |---|---|---|
-  | Matching bearer token | 200 ready / 503 not ready | `status`, `checks`, `sandbox_mode`, `features` |
-  | No header, wrong token, or another scheme | 200 ready / 503 not ready | `status`, `checks`, `sandbox_mode` (no `features`) |
+  | Matching bearer token | 200 ready / 503 not ready | `status`, `checks`, `features` |
+  | No header, wrong token, or another scheme | 200 ready / 503 not ready | `status`, `checks` (no `features`) |
 
   The readiness verdict is not secret, and the kubelet already relies on it.
   The `features` block shows the deploy's feature and approval settings, so
@@ -116,7 +116,7 @@ liveness and readiness probes need no change and no header.
 with or without the token, gets the cached verdict and checks; the first
 call after the window runs the probes once, under a single-flight lock. The
 probes do live network calls (Keycloak, Vault, the database), so this bounds
-what a burst of calls can cost. `sandbox_mode` and `features` are added per
+what a burst of calls can cost. `features` is added per
 call. The kubelet probe (every 5 s by default) still sees a fresh sweep on
 each hit. The cache stores an empty string for a check with no detail; the
 wire shape of `/ready` keeps `null` there. `clear_probes()` (test-only) also

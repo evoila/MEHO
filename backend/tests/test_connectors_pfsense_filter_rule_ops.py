@@ -64,6 +64,7 @@ from meho_backplane.connectors.registry import all_connectors_v2, register_conne
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.db.models import Target as TargetORM
+from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 from meho_backplane.operations._preview import _PREVIEW_BUILDERS
@@ -76,6 +77,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.service_grants import _delete_shaped_reason_by_pattern
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 _CONNECTOR_ID = "pfsense-ssh-2.7"
 _TENANT_ID = UUID("00000000-0000-0000-0000-000000003850")
@@ -1016,8 +1018,7 @@ def test_ops_classification() -> None:
 
 
 def test_delete_folds_into_default_delete_shaped_pattern() -> None:
-    patterns = get_settings().service_grant_delete_shaped_patterns
-    assert _delete_shaped_reason_by_pattern(_DELETE_OP, patterns) is not None
+    assert _delete_shaped_reason_by_pattern(_DELETE_OP, STANDING_GRANT_DELETE_PATTERNS) is not None
 
 
 async def test_response_schemas_accept_handler_outputs() -> None:
@@ -1210,7 +1211,9 @@ async def test_add_waits_for_approval_then_runs() -> None:
 
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -1242,7 +1245,9 @@ async def test_approved_add_that_is_refused_shows_as_failed() -> None:
     assert call["status"] == "awaiting_approval", call
     request_id = UUID(call["extras"]["approval_request_id"])
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -1290,7 +1295,9 @@ async def test_delete_full_governed_flow() -> None:
 
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -1318,6 +1325,7 @@ async def test_agent_principal_cannot_run_either_op(
     """An agent never runs either op; its request waits for a person (#3980)."""
     recorder = _RecordingPfSense(config_before=_AFTER_ADD)
     await _bootstrap(recorder)
+    await give_read_everything(_TENANT_ID, "agent-1")
     result = await dispatch(
         operator=_make_operator(sub="agent-1", principal_kind=PrincipalKind.AGENT),
         connector_id=_CONNECTOR_ID,

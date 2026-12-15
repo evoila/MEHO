@@ -10,15 +10,17 @@ function that reads a stored row), and the rule table gives the lowest level
 
 * A **built-in** operation (its handler is in MEHO's own code and in no
   connector package) is left out when a fact is missing, when a read says yes
-  to a change fact, when its level is below the table, or when it has a pin
-  and declares another level or approval mark. The checks are in
+  to a change fact, when its level is below the table, when its level is
+  above the table with no ``level_reason``, or when it has a pin and
+  declares another level or approval mark. The checks are in
   :data:`~meho_backplane.operations.typed_register._MARK_FIT_CHECKS`.
 * Any **other** operation (a connector package, or code outside MEHO) keeps
   the level and the approval mark it declares. When it leaves out a fact, or
   when it declares all nine facts and its level is below the table, one
   warning names the missing facts or the gap. Nothing else changes for it.
 * A level **above** the table registers as it is, with a warning. The
-  optional ``level_reason`` says why.
+  ``level_reason`` says why. A built-in operation above the table is left
+  out without one; for any other operation it is optional.
 * A built-in operation named in
   :mod:`~meho_backplane.operations.level_exceptions` may stay below the
   table (:func:`below_table_allowed`). A pinned one registers only at its

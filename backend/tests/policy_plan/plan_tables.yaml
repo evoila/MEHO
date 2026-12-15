@@ -7,7 +7,9 @@
 #   from this file, and checks the shape of this file;
 # - backend/tests/test_policy_level.py runs each cell of `imported_level`
 #   and each row of `imported_no_preview` through the level code
-#   (policy/level.py) and the run-or-wait code (policy/model.py).
+#   (policy/level.py) and the run-or-wait code (policy/model.py);
+# - backend/tests/test_policy_level_step_no_row.py runs each row of
+#   `step_no_stored_row` through the level code.
 #
 # After a change here, write the docs again. From backend/:
 #   uv run python -m scripts.write_policy_plan_tables
@@ -167,33 +169,128 @@ imported_no_preview:
     - {stored: destructive, preview: false, level: destructive, answer: refused, rule: preview_binding_required, grant_runs: false}
   text: "Without a preview, every call of an operation stored below `destructive` and raised to `destructive` by its facts waits for a person, also when an admin lets agents run `dangerous` calls, and no standing grant or run approval lets it run. An Operator, an Admin or a Platform Admin approves it, as for any `dangerous` call. When the operation gets a preview, it is `destructive`. An operation stored as `destructive` stays `destructive`, and MEHO refuses its call without a preview."
 
+# A declared step with no stored row. A multi-step operation names the steps
+# it may run, and a tenant can have no stored row for one of them: a connector
+# package ships rows for its operations, not for each step. The operation gets
+# the highest of its own level and its steps. The project owner's decision of
+# 9 December 2026: in a multi-step operation of a connector package such a
+# step counts as `dangerous`. In an imported operation it counts as
+# `destructive`. `registered` is the level of the operation's own row.
+# `reason` is the id that the level in force names for the step; "none" where
+# the step does not set the level. policy/level.py gives these levels;
+# tests/test_policy_level_step_no_row.py runs every row through it, and
+# tests/test_step_with_no_stored_row.py runs a call and its approval.
+step_no_stored_row:
+  source: "The project owner's decision of 9 December 2026."
+  rows:
+    - {kind: package, registered: safe, level: dangerous, reason: step_row_missing_in_package}
+    - {kind: package, registered: caution, level: dangerous, reason: step_row_missing_in_package}
+    - {kind: package, registered: dangerous, level: dangerous, reason: step_row_missing_in_package}
+    - {kind: package, registered: destructive, level: destructive, reason: "none"}
+    - {kind: import, registered: safe, level: destructive, reason: unknown_is_destructive}
+    - {kind: import, registered: caution, level: destructive, reason: unknown_is_destructive}
+    - {kind: import, registered: dangerous, level: destructive, reason: unknown_is_destructive}
+    - {kind: import, registered: destructive, level: destructive, reason: "none"}
+  text: "In a multi-step operation of a connector package, a declared step that has no stored row counts as `dangerous`. The operation gets the highest of its own level and its steps, so an operation registered at `destructive` stays `destructive`. In an imported operation, a declared step that has no stored row counts as `destructive`. A Reader cannot run such an operation."
+
 # 4. The rule table: the attributes of an operation give its lowest risk
 # level. Every rule that fits counts, and the highest level wins. On a tie,
-# the first rule in this order names the result. An attribute that is not
-# declared gives `destructive`: its `_not_declared` rule, see `missing_attribute`.
+# the first rule in this order names the result. A `_not_declared` rule has
+# no level of its own: its `text` says what holds, and `missing_attribute`
+# has the cells.
 rule_table:
   - {rule: read, level: safe, fits: "`effect` is `read`"}
   - {rule: change, level: caution, fits: "`effect` is `change`"}
-  - {rule: effect_not_declared, level: destructive, fits: "`effect` is not declared"}
+  - rule: effect_not_declared
+    fits: "`effect` is not declared"
+    text: "A connector package operation with a missing fact keeps its registered level. When it carries the approval mark, or takes an address from the caller, it counts as at least `dangerous`: a call waits for a person. A standing grant or a run approval can cover a call with the approval mark, as for any `dangerous` call. No standing grant and no run approval covers a call that takes an address from the caller: a person approves each such call. Without the mark and the address, MEHO decides the call at the registered level. An imported operation with a missing fact that is stored below `destructive` is `destructive` when it has a preview; with no preview it is `dangerous`, and every call waits for a person."
   - {rule: credential, level: dangerous, fits: "any credential: `read`, `mint`, `write`, `use`"}
   - {rule: changes_rights, level: dangerous, fits: changes rights}
   - {rule: caller_address, level: dangerous, fits: address from the caller}
   - {rule: runs_caller_code, level: dangerous, fits: runs code the caller gives}
-  - {rule: runs_caller_code_not_declared, level: destructive, fits: "`runs_caller_code` is not declared"}
+  - rule: runs_caller_code_not_declared
+    fits: "`runs_caller_code` is not declared"
+    text: "A connector package operation with a missing fact keeps its registered level. When it carries the approval mark, or takes an address from the caller, it counts as at least `dangerous`: a call waits for a person. A standing grant or a run approval can cover a call with the approval mark, as for any `dangerous` call. No standing grant and no run approval covers a call that takes an address from the caller: a person approves each such call. Without the mark and the address, MEHO decides the call at the registered level. An imported operation with a missing fact that is stored below `destructive` is `destructive` when it has a preview; with no preview it is `dangerous`, and every call waits for a person."
   - {rule: turns_off_safeguard, level: dangerous, fits: turns off a safeguard}
-  - {rule: turns_off_safeguard_not_declared, level: destructive, fits: "`turns_off_safeguard` is not declared"}
+  - rule: turns_off_safeguard_not_declared
+    fits: "`turns_off_safeguard` is not declared"
+    text: "A connector package operation with a missing fact keeps its registered level. When it carries the approval mark, or takes an address from the caller, it counts as at least `dangerous`: a call waits for a person. A standing grant or a run approval can cover a call with the approval mark, as for any `dangerous` call. No standing grant and no run approval covers a call that takes an address from the caller: a person approves each such call. Without the mark and the address, MEHO decides the call at the registered level. An imported operation with a missing fact that is stored below `destructive` is `destructive` when it has a preview; with no preview it is `dangerous`, and every call waits for a person."
   - {rule: interrupts_service, level: dangerous, fits: interrupts service}
-  - {rule: interrupts_service_not_declared, level: destructive, fits: "`interrupts_service` is not declared"}
+  - rule: interrupts_service_not_declared
+    fits: "`interrupts_service` is not declared"
+    text: "A connector package operation with a missing fact keeps its registered level. When it carries the approval mark, or takes an address from the caller, it counts as at least `dangerous`: a call waits for a person. A standing grant or a run approval can cover a call with the approval mark, as for any `dangerous` call. No standing grant and no run approval covers a call that takes an address from the caller: a person approves each such call. Without the mark and the address, MEHO decides the call at the registered level. An imported operation with a missing fact that is stored below `destructive` is `destructive` when it has a preview; with no preview it is `dangerous`, and every call waits for a person."
   - {rule: deletes, level: dangerous, fits: deletes}
-  - {rule: deletes_not_declared, level: destructive, fits: "`deletes` is not declared"}
+  - rule: deletes_not_declared
+    fits: "`deletes` is not declared"
+    text: "A connector package operation with a missing fact keeps its registered level. When it carries the approval mark, or takes an address from the caller, it counts as at least `dangerous`: a call waits for a person. A standing grant or a run approval can cover a call with the approval mark, as for any `dangerous` call. No standing grant and no run approval covers a call that takes an address from the caller: a person approves each such call. Without the mark and the address, MEHO decides the call at the registered level. An imported operation with a missing fact that is stored below `destructive` is `destructive` when it has a preview; with no preview it is `dangerous`, and every call waits for a person."
   - {rule: cannot_be_undone, level: destructive, fits: cannot be undone}
-  - {rule: cannot_be_undone_not_declared, level: destructive, fits: "`cannot_be_undone` is not declared"}
+  - rule: cannot_be_undone_not_declared
+    fits: "`cannot_be_undone` is not declared"
+    text: "A connector package operation with a missing fact keeps its registered level. When it carries the approval mark, or takes an address from the caller, it counts as at least `dangerous`: a call waits for a person. A standing grant or a run approval can cover a call with the approval mark, as for any `dangerous` call. No standing grant and no run approval covers a call that takes an address from the caller: a person approves each such call. Without the mark and the address, MEHO decides the call at the registered level. An imported operation with a missing fact that is stored below `destructive` is `destructive` when it has a preview; with no preview it is `dangerous`, and every call waits for a person."
 
-# What a missing attribute gives (decision record, decision 1).
+# What a missing attribute gives, with one row for each case (decision record,
+# decision 1). An operation in MEHO's own code with a missing attribute is not
+# registered. `level` is the level in force. `registered` is the level the
+# package registered, which a preview shows as `safety_level`. An address
+# from the caller raises a package operation like the approval mark does.
+# Each row gives the answer with no standing grant and no run approval. One
+# of them can cover a package call with the approval mark, as for any
+# `dangerous` call. It never covers a call that takes an address from the
+# caller: a person approves each such call.
+# tests/test_policy_doors_missing_fact.py has both cells.
+# The two import rows are about an operation stored below `destructive`. An
+# imported operation stored as `destructive` with no preview keeps that level,
+# and its call is refused (`imported_no_preview`).
+# tests/test_policy_doors_missing_fact.py runs every row through every way in;
+# the plan test on a test install runs them too.
+# The owner's decisions of 8 and 9 December 2026 give the sentence of `text`; it holds for release 0.50.
 missing_attribute:
   own_code: refused
-  package_or_import: destructive
-  text: "A missing attribute counts as the strictest case. For an operation in MEHO's own code, a missing attribute fails CI and stops the registration. For an operation from a connector package or an import, the operation is `destructive` and waits for a person. A Reader cannot run it."
+  text: "A connector package operation with a missing fact keeps its registered level. When it carries the approval mark, or takes an address from the caller, it counts as at least `dangerous`: a call waits for a person. A standing grant or a run approval can cover a call with the approval mark, as for any `dangerous` call. No standing grant and no run approval covers a call that takes an address from the caller: a person approves each such call. Without the mark and the address, MEHO decides the call at the registered level. An imported operation with a missing fact that is stored below `destructive` is `destructive` when it has a preview; with no preview it is `dangerous`, and every call waits for a person."
+  rows:
+    - id: package_caution_marked
+      operation: "a connector package operation registered at `caution`, with the approval mark"
+      kind: package
+      registered: caution
+      approval_mark: true
+      level: dangerous
+      person: {answer: wait, rule: "model:waits_for_person"}
+      personal_agent: {answer: wait, rule: "model:waits_for_person"}
+      service_agent: {answer: wait, rule: "model:waits_for_person"}
+    - id: package_caution
+      operation: "a connector package operation registered at `caution`, with no approval mark"
+      kind: package
+      registered: caution
+      approval_mark: false
+      level: caution
+      person: {answer: run, rule: "model:person_runs_caution"}
+      personal_agent: {answer: wait, rule: "model:waits_for_person"}
+      service_agent: {answer: wait, rule: "model:waits_for_person"}
+    - id: package_safe
+      operation: "a connector package read registered at `safe`, with no approval mark"
+      kind: package
+      registered: safe
+      approval_mark: false
+      level: safe
+      person: {answer: run, rule: "model:safe_runs"}
+      personal_agent: {answer: run, rule: "model:safe_runs"}
+      service_agent: {answer: run, rule: "model:safe_runs"}
+    - id: import_with_preview
+      operation: "an imported operation stored below `destructive`, with a preview"
+      kind: import
+      preview: true
+      level: destructive
+      person: {answer: wait, rule: "model:destructive_waits"}
+      personal_agent: {answer: wait, rule: "model:destructive_waits"}
+      service_agent: {answer: wait, rule: "model:destructive_waits"}
+    - id: import_no_preview
+      operation: "an imported operation stored below `destructive`, with no preview"
+      kind: import
+      preview: false
+      level: dangerous
+      person: {answer: wait, rule: "model:always_waits"}
+      personal_agent: {answer: wait, rule: "model:always_waits"}
+      service_agent: {answer: wait, rule: "model:always_waits"}
 
 # 5. The nine attributes, each with the question the coder answers.
 attributes:

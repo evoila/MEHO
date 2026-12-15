@@ -13,9 +13,8 @@ dispatch and approval code against a respx-mocked Robot and prove:
   lowered the approval flag by hand in between;
 * curation switches on only the two membership ops (with their agent
   guidance); the rename and cancel ops stay off;
-* a human waits; the requester cannot approve, not even with
-  ``APPROVAL_ALLOW_SELF_APPROVAL=true``; an agent without permission is
-  refused; a service login waits; a standing grant for either membership op
+* a human waits; the requester cannot approve; an agent without
+  permission is refused; a service login waits; a standing grant for either membership op
   is refused;
 * a parked change approved and resumed twice sends exactly one request to
   Robot, and the second resume returns ``already_resumed``;
@@ -50,7 +49,6 @@ from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor, Operat
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations.approval_queue import (
     ApprovalRequestAlreadyDecidedError,
-    SelfApprovalForbiddenError,
     approve_request,
     resume_dispatch_after_approval,
 )
@@ -97,7 +95,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("APPROVAL_ALLOW_SELF_APPROVAL", raising=False)
     get_settings.cache_clear()
     register_robot_connector()
     yield
@@ -246,22 +243,8 @@ async def test_human_login_waits_and_robot_is_not_called(op_id: str) -> None:
     assert await _approval_count() == 1
 
 
-async def test_requester_cannot_approve_even_with_break_glass(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    target = await _setup(ADD_OP)
-    requester = make_operator("solo-operator")
-    request_id = await _park(target, requester)
-
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
-    async with get_sessionmaker()() as session:
-        with pytest.raises(SelfApprovalForbiddenError):
-            await approve_request(session, request_id, operator=requester, params=None)
-
-
-async def test_agent_without_permission_waits_for_a_person() -> None:
-    """An agent's request waits for a person's approval (#3980); it does not run."""
+async def test_agent_without_permission_is_refused() -> None:
+    """An agent with no grant is refused; its request does not run and does not wait."""
     target = await _setup(ADD_OP)
     result = await dispatch(
         operator=make_operator("robot-agent", principal_kind=PrincipalKind.AGENT),
@@ -270,8 +253,9 @@ async def test_agent_without_permission_waits_for_a_person() -> None:
         target=target,
         params=membership_params(321),
     )
-    assert result.status == "awaiting_approval", result
-    assert await _approval_count() == 1
+    assert result.status == "denied", result
+    assert result.extras["error_code"] == "agent_no_grant", result
+    assert await _approval_count() == 0
 
 
 async def test_service_login_waits_for_approval() -> None:
@@ -291,7 +275,7 @@ async def test_standing_grant_for_a_membership_op_is_refused(op_id: str) -> None
         reason="unattended vSwitch changes",
         expires_at=None,
     )
-    with pytest.raises(GrantValidationError, match="never grantable"):
+    with pytest.raises(GrantValidationError, match="no standing grant covers it"):
         await ServicePrincipalGrantService().create(TENANT, "robot-admin", payload)
 
 

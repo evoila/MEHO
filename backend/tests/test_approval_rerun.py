@@ -22,6 +22,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -36,7 +37,12 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors._shared.vcf_auth import ConnectorAuthError
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequestStatus, AuditEventClass, AuditLog
+from meho_backplane.db.models import (
+    ApprovalRequest,
+    ApprovalRequestStatus,
+    AuditEventClass,
+    AuditLog,
+)
 from meho_backplane.main import app
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._errors import result_connector_auth_failed
@@ -45,8 +51,10 @@ from meho_backplane.operations.approval_queue import (
     ApprovalNotFoundError,
     ApprovalResultState,
     approval_result_state,
+    approve_request,
     create_pending_request,
     get_request,
+    rehydrate_run_target,
 )
 from meho_backplane.operations.approval_rerun import (
     RERUN_AUDIT_PATH,
@@ -55,10 +63,12 @@ from meho_backplane.operations.approval_rerun import (
     RerunNotAllowedError,
     RerunParamsRequiredError,
     RerunRefusal,
-    rehydrate_resume_target,
+    RerunRoleTooLowError,
     rerun_failed_request,
 )
+from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
@@ -99,6 +109,42 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     clear_jwks_cache()
 
 
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_required_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, _REQUESTER_SUB)
+
+
+async def _not_called(target: Any, params: dict[str, Any]) -> dict[str, Any]:
+    raise AssertionError("the run goes through the stand-in for dispatch")
+
+
+@pytest.fixture(autouse=True)
+async def _operation(_required_settings_env: None) -> None:
+    """The operation of the requests, stored as the re-run looks it up."""
+    from tests.test_approved_run_level_in_force import _NINE_FACTS
+
+    embedding = AsyncMock()
+    embedding.encode_one.return_value = [0.1] * 384
+    embedding.encode.return_value = [[0.1] * 384]
+    embedding.dimension = 384
+    await register_typed_operation(
+        product="vmware",
+        version="9.0",
+        impl_id="vmware-rest",
+        op_id=_OP_ID,
+        handler=_not_called,
+        summary="Made-up power off.",
+        description="Made-up power off.",
+        parameter_schema={"type": "object"},
+        safety_level="caution",
+        requires_approval=True,
+        when_to_use=None,
+        embedding_service=embedding,
+        **_NINE_FACTS,
+    )
+
+
 def _operator(*, sub: str = _REQUESTER_SUB, tenant_id: uuid.UUID = _TENANT_ID) -> Operator:
     return Operator(
         sub=sub,
@@ -119,9 +165,9 @@ async def _park_failed(
     stored_params: bool = True,
     release_id: str | None = None,
 ) -> uuid.UUID:
-    """Park one request, approve it, and store a failed run. Return its id."""
+    """Park one request, an Admin approves it, and store a failed run. Return its id."""
     async with get_sessionmaker()() as s:
-        request = await create_pending_request(
+        parked = await create_pending_request(
             s,
             operator=_operator(tenant_id=tenant_id),
             connector_id=_CONNECTOR_ID,
@@ -129,10 +175,16 @@ async def _park_failed(
             target=None,
             params=_PARAMS,
             params_hash=compute_params_hash(_PARAMS),
+            proposed_effect={"safety_level": "caution", "registered_level": "caution"},
         )
-        request.status = ApprovalRequestStatus.APPROVED.value
-        request.reviewed_by = _OTHER_SUB
-        request.decided_at = datetime.now(UTC)
+        await s.commit()
+        request_id = parked.id
+    admin = _operator(sub=_OTHER_SUB, tenant_id=tenant_id).model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN, "principal_kind": PrincipalKind.USER}
+    )
+    async with get_sessionmaker()() as s:
+        await approve_request(s, request_id, operator=admin, params=_PARAMS)
+        request = await get_request(s, tenant_id=tenant_id, request_id=request_id)
         request.resumed_at = datetime.now(UTC)
         request.resume_result = resume_result if resume_result is not None else _FAILED_RESULT
         if expires_at is not None:
@@ -232,6 +284,22 @@ async def test_failed_request_runs_again_once_with_no_new_approval(
 
 
 @pytest.mark.asyncio
+async def test_a_reader_who_is_not_a_platform_admin_does_not_run_their_failed_request_again(
+    fake_dispatch: _FakeDispatch,
+) -> None:
+    """The Reader group refuses the re-run of a person who is not a platform admin."""
+    request_id = await _park_failed()
+    person = _operator().model_copy(
+        update={"tenant_role": TenantRole.READ_ONLY, "principal_kind": PrincipalKind.USER}
+    )
+
+    with pytest.raises(RerunRoleTooLowError):
+        await rerun_failed_request(operator=person, request_id=request_id)
+
+    assert fake_dispatch.calls == []
+
+
+@pytest.mark.asyncio
 async def test_failed_rerun_can_run_again_and_counts_the_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -296,7 +364,7 @@ async def test_rerun_that_read_the_old_failure_is_refused_after_a_failed_rerun(
     monkeypatch.setattr(dispatcher_module, "dispatch", failing)
     request_id = await _park_failed()
 
-    real_rehydrate = rehydrate_resume_target
+    real_rehydrate = rehydrate_run_target
     both_read = asyncio.Event()
     first_done = asyncio.Event()
     counts_read: list[int] = []
@@ -314,7 +382,7 @@ async def test_rerun_that_read_the_old_failure_is_refused_after_a_failed_rerun(
         return await real_rehydrate(operator, request)
 
     monkeypatch.setattr(
-        "meho_backplane.operations.approval_rerun.rehydrate_resume_target", _gated_rehydrate
+        "meho_backplane.operations.approval_rerun.rehydrate_run_target", _gated_rehydrate
     )
 
     async def _attempt() -> Any:
@@ -420,6 +488,39 @@ async def test_rerun_after_a_meho_update_is_refused(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("release_id", "reason"),
+    [("a" * 40, RerunRefusal.RELEASE_CHANGED), (None, RerunRefusal.TARGET_NOT_RECORDED)],
+    ids=["older-release", "this-release"],
+)
+async def test_rerun_of_a_card_with_no_target_record(
+    fake_dispatch: _FakeDispatch,
+    monkeypatch: pytest.MonkeyPatch,
+    release_id: str | None,
+    reason: RerunRefusal,
+) -> None:
+    """An older request answers its release first; one of this release, the missing record."""
+    request_id = await _park_failed(release_id=release_id)
+    async with get_sessionmaker()() as s:
+        row = await s.get(ApprovalRequest, request_id)
+        assert row is not None
+        row.proposed_effect = {
+            k: v for k, v in (row.proposed_effect or {}).items() if k != "call_target"
+        }
+        await s.commit()
+    if release_id is not None:
+        monkeypatch.setenv("GIT_SHA", "b" * 40)
+
+    with pytest.raises(RerunNeedsNewApprovalError) as exc_info:
+        await rerun_failed_request(operator=_operator(), request_id=request_id)
+
+    assert exc_info.value.reason is reason
+    await _assert_refused_and_nothing_ran(request_id, fake_dispatch, reason.value)
+    (audit,) = await _rerun_rows(request_id)
+    assert audit.status_code == 409
+
+
+@pytest.mark.asyncio
 async def test_other_work_ref_is_refused(fake_dispatch: _FakeDispatch) -> None:
     request_id = await _park_failed()
 
@@ -514,6 +615,55 @@ async def test_rerun_checks_the_target_settings_again(
         await rerun_failed_request(operator=_operator(), request_id=request_id)
     assert exc_info.value.reason is RerunRefusal.TARGET_CHANGED
     await _assert_refused_and_nothing_ran(request_id, fake_dispatch, "target_changed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    ["id-without-hash", "hash-without-id", "host-without-target", "list-card", "target-deleted"],
+)
+async def test_rerun_of_a_broken_target_record_runs_nothing(
+    fake_dispatch: _FakeDispatch, case: str
+) -> None:
+    """A record of neither allowed shape is refused; a deleted target is gone, never no target."""
+    from meho_backplane.db.models import Target
+    from meho_backplane.operations.approval_resume_checks import target_hash_of
+
+    request_id = await _park_failed()
+    async with get_sessionmaker()() as s:
+        row = await get_request(s, tenant_id=_TENANT_ID, request_id=request_id)
+        if case == "list-card":
+            row.proposed_effect = [row.proposed_effect]
+        elif case == "host-without-target":
+            row.proposed_effect = {
+                **(row.proposed_effect or {}),
+                "call_target": {"fqdn": "one.invalid"},
+            }
+        else:
+            target = Target(
+                id=uuid.uuid4(),
+                tenant_id=_TENANT_ID,
+                name=f"vc-{case}",
+                product="vmware",
+                host="first.invalid",
+                aliases=[],
+            )
+            s.add(target)
+            await s.flush()
+            row.target_id = None if case == "hash-without-id" else target.id
+            row.target_hash = None if case == "id-without-hash" else target_hash_of(target)
+            if case == "target-deleted":
+                target.deleted_at = datetime.now(UTC)
+        await s.commit()
+
+    with pytest.raises(RerunNeedsNewApprovalError) as exc_info:
+        await rerun_failed_request(operator=_operator(), request_id=request_id)
+
+    reason = (
+        RerunRefusal.TARGET_GONE if case == "target-deleted" else RerunRefusal.TARGET_NOT_RECORDED
+    )
+    assert exc_info.value.reason is reason
+    await _assert_refused_and_nothing_ran(request_id, fake_dispatch, reason.value)
 
 
 @pytest.mark.asyncio

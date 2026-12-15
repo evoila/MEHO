@@ -27,6 +27,7 @@ from meho_backplane.connectors.schemas import EdgeHint, LinkHint, NodeHint, Topo
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import GraphEdge, GraphNode, Target, Tenant
 from meho_backplane.settings import get_settings
+from meho_backplane.topology import declarative, observe
 from meho_backplane.topology.declarative import (
     DeclarativeProjectionRule,
     EdgeProjectionSpec,
@@ -56,6 +57,16 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _restore_rule_registries() -> Iterator[None]:
+    """Put the registered rules and read projectors back after a test cleared them."""
+    rules = list(declarative._DECLARATIVE_RULES)
+    projectors = list(observe._PROJECTORS)
+    yield
+    declarative._DECLARATIVE_RULES[:] = rules
+    observe._PROJECTORS[:] = projectors
 
 
 def test_declarative_yaml_projection_and_contract_helper(tmp_path: Path) -> None:

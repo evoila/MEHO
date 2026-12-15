@@ -24,8 +24,11 @@ secret-delete / job-create / cronjob-run) and a bounded `k8s.exec`. Every
 op that is not `safe` has `requires_approval=True`, so the call waits for
 approval (see `approvals.md`). There is no `k8s.drain` op.
 
-Six of these calls always wait for a person, and no standing grant, no
-agent grant and no run approval covers them
+Before release 0.50, six of these calls always waited for a person, and
+no standing grant, no agent grant and no run approval covered them. Since
+release 0.50, a standing grant or a run approval covers them by their
+risk level, up to `dangerous`, like every operation that declares its
+facts. The list as it was
 ([service-principal-grants.md](service-principal-grants.md#credential-calls)):
 
 - every `k8s.exec` call: a command in a container can read or write any
@@ -47,10 +50,8 @@ agent grant and no run approval covers them
 - every `k8s.namespace.create` call: it makes a new namespace, and MEHO
   sets no labels on it.
 
-Grant create, agent grant create and run approval create refuse all six.
-In sandbox mode a delete grant still covers `k8s.delete`, and only that
-one of the six (`declare_sandbox_delete_grant`, see
-[service-principal-grants.md](service-principal-grants.md#credential-calls)).
+Before release 0.50, grant create, agent grant create and run approval
+create refused all six. MEHO makes no delete grant.
 `k8s.scale`, `k8s.rollout.restart` and `k8s.cordon` (also with
 `uncordon: true`) keep their rules: a standing grant and a run approval
 still cover them.
@@ -100,9 +101,9 @@ The manifest is kept only in the handoff when:
 
 - it holds a Secret object, at the top or at any depth, for example as a
   template: a map with the kind `Secret` and either its own `metadata` or
-  a `data`, `stringData` or `binaryData` field. A reference to a Secret
-  does not count: for example an entry of a ServiceAccount's `secrets`,
-  with an `apiVersion`, a `kind` and a `name`;
+  a `data`, `stringData` or `binaryData` field. For this rule a
+  reference to a Secret does not count: for example an entry of a
+  ServiceAccount's `secrets`, with an `apiVersion`, a `kind` and a `name`;
 - a key of a `data`, `stringData` or `binaryData` field has a secret name
   (the name rule of `scrub_secret_named_values` in `broadcast/events.py`),
   in any kind, for example a ConfigMap;
@@ -159,9 +160,16 @@ MEHO refuses such a `k8s.apply` at once with this text
 manifest only in the encrypted hand-off, because it holds a secret value
 or MEHO cannot read it, and the hand-off needs a key. Set
 APPROVAL_HANDOFF_ENCRYPTION_KEY on the MEHO server (in the Helm chart:
-approvalHandoff), then send the call again." Every other `k8s.apply`
-waits for approval with its params on the row, also without the key.
-Other operations keep their own refusal.
+approvalHandoff), then send the call again." The rule for every
+operation keeps a `k8s.apply` in the handoff too: when the text step of
+the answers changes the manifest (`docs/codebase/approvals.md`). It hides
+a name of a Secret under a secret-named key, so the `secrets` list of a
+ServiceAccount, `imagePullSecrets`, a volume with
+`secret: {secretName: ...}` and a Helm values text with `existingSecret`
+are kept in the handoff, and refused with the same text on an install
+without the key. A `k8s.apply` that no rule keeps in the handoff waits for
+approval with its params on the row, also without the key. Other
+operations keep their own refusal.
 
 The check reads each value of the manifest once, and the names of each
 `data`, `stringData`, `binaryData` and `env` value once, also when YAML aliases name
@@ -987,7 +995,7 @@ fit whole keeps only its identity; when not even that fits, one closing
 entry counts the documents left out.
 
 **`k8s.apply` dry run in the agent's own preview.** With the switch
-`K8S_APPLY_PREVIEW_DRY_RUN` on (off by default), `preview_operation` for
+`K8S_APPLY_PREVIEW_DRY_RUN` on (on by default), `preview_operation` for
 `k8s.apply` asks the cluster too. With the switch off, the preview never
 contacts the cluster. `ops_write_preview.py` registers the op with
 `register_preview_target_read`, so `operations/_composite_preview.py`
@@ -1050,7 +1058,7 @@ it before the apply runs.
 
 **The `k8s.apply` agent texts and the switch `K8S_APPLY_ONE_APPROVAL_HINT`.**
 A call of `k8s.apply` with `dry_run="server"` waits for approval, like the
-real call. With the switch on (`Settings.k8s_apply_one_approval_hint`, off
+real call. With the switch on (`Settings.k8s_apply_one_approval_hint`, on
 by default), `register_operations()` stores the op with the texts of
 `with_apply_hint()` in `_apply_hint.py`:
 
@@ -1060,12 +1068,13 @@ by default), `register_operations()` stores the op with the texts of
 - A `when_to_use` text, a `dry_run` hint and an `output_shape` text. The
   agent reads them in the `guidance` block of an exact-op
   `search_operations` call. That block is there only while
-  `OPERATION_CONTRACT_GUIDANCE` is on too (off by default).
+  `OPERATION_CONTRACT_GUIDANCE` is on too (off by default). So on a default
+  install only the summary line reaches the agent.
 
 It tells the agent:
 
-- `preview_operation` needs no approval. What the text says about the
-  preview follows the switch `K8S_APPLY_PREVIEW_DRY_RUN` (off by default):
+- `preview_operation` asks nobody for approval. What the text says about the
+  preview follows the switch `K8S_APPLY_PREVIEW_DRY_RUN` (on by default):
   - Off: the preview does not contact the cluster. It shows the manifest
     text that was sent, after the check of the parameter shape
     (`plan_shown` is false). It does not show what the apply will change on
@@ -1079,10 +1088,6 @@ It tells the agent:
   call applies them in that order.
 - The approval request shows the result of a server dry run. A call with
   `dry_run='server'` waits for approval like the real call.
-
-A measurement of these texts turns on three switches:
-`K8S_APPLY_ONE_APPROVAL_HINT`, `OPERATION_CONTRACT_GUIDANCE` and
-`K8S_APPLY_PREVIEW_DRY_RUN`.
 
 This operation is at risk level `dangerous`. It waits for a person on every
 call, also when a platform admin has turned approval off for it.

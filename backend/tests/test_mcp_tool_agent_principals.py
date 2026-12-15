@@ -109,7 +109,10 @@ def test_register_vault_write_failure_maps_to_invalid_params(
 
     monkeypatch.setattr(AgentPrincipalService, "register", _raise_broker_error)
 
-    resp = post_mcp(client, _tools_call(_REGISTER_TOOL, {"name": "vault-bot"}))
+    resp = post_mcp(
+        client,
+        _tools_call(_REGISTER_TOOL, {"name": "vault-bot", "starting_grants": {"set": "none"}}),
+    )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert "error" in body, body
@@ -157,7 +160,10 @@ def test_register_dead_token_names_the_remint_not_the_policy(
 
     monkeypatch.setattr(AgentPrincipalService, "register", _raise_dead_token)
 
-    resp = post_mcp(client, _tools_call(_REGISTER_TOOL, {"name": "vault-bot"}))
+    resp = post_mcp(
+        client,
+        _tools_call(_REGISTER_TOOL, {"name": "vault-bot", "starting_grants": {"set": "none"}}),
+    )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert "error" in body, body

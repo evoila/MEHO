@@ -56,7 +56,6 @@ from meho_backplane.connectors.registry import clear_registry, register_connecto
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationGroup
-from meho_backplane.delete_names import write_word_in_op_id
 from meho_backplane.jsonflux.query.contract import ResultQuerySpec
 from meho_backplane.operations import dispatch, reset_dispatcher_caches, set_default_reducer
 from meho_backplane.operations._handler_resolve import (
@@ -77,6 +76,7 @@ from tests._azure_fixtures import (
     token_url,
 )
 from tests._result_store_helpers import MemoryResultStore
+from tests._write_words import write_word_in_op_id
 
 NOW = datetime(2026, 10, 27, 12, 0, 0, tzinfo=UTC)
 

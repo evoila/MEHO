@@ -490,8 +490,7 @@ whom, or what a sign-in asks for:
 
 The first five are also changes of rights (next section): an admin (a
 tenant admin or a platform admin) approves each call in the web console,
-and an Operator cannot. The single-operator
-self-approval switch (`APPROVAL_ALLOW_SELF_APPROVAL`) does not cover them.
+and an Operator cannot.
 The test `backend/tests/test_keycloak_identity_write_approvers.py` checks
 both rules for the first five. `user.required_actions.update` is
 `dangerous` and a change of rights too. The test of the one-time code
@@ -503,13 +502,9 @@ A Keycloak write that can change what a login token says, who has which
 role, who may sign in, or how strong a sign-in is, is a change of rights.
 For such a write:
 
-- an admin's call in the web console runs at once
-  (`operations/rights_change_console.py`), after a fresh sign-in and the
-  checks of who may make it. A write that reads, writes or makes a
-  credential (`realm.update`, `user.create`, `user.reset_password`) still
-  waits. Outside MEHO's own login realm a write that does not change one
-  login or group (one that is not in `GRANT_OPS`) waits too; in the login
-  realm a platform admin makes it alone;
+- every call waits for approval, also an admin's own call in the web
+  console. In MEHO's own login realm only a platform admin approves it,
+  and may be the one who asked there;
 - every other call waits: a token call (command line, REST, MCP), also the
   admin's own token, an agent's call and an Operator's call;
 - only an admin (a tenant admin or a platform admin) approves a waiting
@@ -914,9 +909,11 @@ on the user (Keycloak's default user profile drops unmanaged
 attributes) but to add the user to one role group.
 
 `role_mapping.assign` and `group.member.add` also wait for a person on
-every call (`declare_per_call_approval` in `op_classes.py`). No standing
-grant of a service account and no run approval covers them, and a grant
-made before this rule does not cover a call. `role_mapping.assign` gives a
+every call (`declare_per_call_approval` in `op_classes.py`). Before release 0.50, no
+standing grant of a service account and no run approval covered them. Since release 0.50 that mark no longer decides; the risk level in
+force does. A Keycloak target counts as high risk until a platform admin
+lowers it, and there a change of rights or a credential write is
+`destructive`, so no grant covers it. `role_mapping.assign` gives a
 role and every part of it. `group.member.add` gives the new member the
 roles of the group. MEHO does not yet judge a group by the roles it gives,
 so waiting for a person each time is the safe rule.
@@ -1161,10 +1158,12 @@ longer sign in to any app that uses this realm.
 Four writes in the group `account_write` (rows in
 `ops_write_account_schemas.py`, approval cards in
 `ops_write_account_preview.py`). All need approval, and a person approves
-each call. No standing grant of a service account and no run approval
-covers them: `op_classes.py` marks all four with
-`declare_per_call_approval`, because they change who can sign in and with
-what rights.
+each call. `op_classes.py` marks all four with `declare_per_call_approval`,
+because they change who can sign in and with what rights. Since release
+0.50 that mark no longer decides; the risk level in force does. A
+Keycloak target counts as high risk until a platform admin lowers it, and
+there a change of rights or a credential write is `destructive`, so no
+grant covers it.
 
 `client.assign`, `user.update` and `user.credential.delete` count as a
 change of rights (`GRANT_OPS` in `ops_write_grant.py`). `user.update` can
@@ -1280,9 +1279,10 @@ the existing mapper is changed.
     admin or a platform admin approves it, with a click in the web console,
     and may be the requester. The self-approval switch does not cover it.
     An Operator cannot approve it.
-  - A person approves each call (`declare_per_call_approval`). No standing
-    grant and no run approval covers it. An agent grant does not either:
-    the op needs approval, so an agent's call always waits.
+  - It carries the mark `declare_per_call_approval`. Since release 0.50
+    the mark no longer decides; the risk level in force does. On a
+    Keycloak target, which counts as high risk until a platform admin
+    lowers it, this change of rights is `destructive`, so it always waits.
 - The approval card shows the scope and the mapper with their ids and the
   names stored in Keycloak (also when the caller sent only one of them). It
   shows the mapper as it is now (`current`): its type (`protocolMapper`),
@@ -1776,13 +1776,10 @@ use `keycloak.realm.update` with `enabled: false`.
 - **The approved realm id.** In the approved run, the handler's own read
   right before the DELETE must answer with the realm id on the approval
   card. Another id is refused with the `realm_id_changed` code, and no
-  DELETE is sent. A call that a delete grant clears in sandbox mode has no
-  approval card. There the handler compares with the realm id of the fresh
-  preview that MEHO built for that call
-  (`destructive_binding_evidence` in `operations/dispatcher.py` keeps it in
-  `grant_preview_var` for that one call). So every run compares the id. When
-  neither a card nor a preview is bound to the call, the handler refuses with
-  the `no_approved_id` code and sends no DELETE.
+  DELETE is sent. So every run compares the id. When no approval card is
+  bound to the call, the handler refuses with the `no_approved_id` code and
+  sends no DELETE (`_check_approved_id` in
+  `connectors/keycloak/ops_write_realm_delete.py`).
 - **Time between read and DELETE.** Keycloak deletes a realm by name. So
   between MEHO's last read of the realm and the DELETE there is one request
   of time in which a person with Keycloak admin rights could replace the

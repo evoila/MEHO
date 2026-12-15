@@ -17,7 +17,7 @@ in ``docs/decisions/governed-delete-operations.md`` and first modeled by
 * **The tier holds on every surface** for this op: agent ``DENY``,
   ``ServicePrincipalGrant`` refusal — proven to fold via the *single source*
   (``safety_level="destructive"``), not a local pattern list — no
-  self-approval under break-glass, no satellite mint, dispatch refused without
+  self-approval, no satellite mint, dispatch refused without
   a matching preview hash, park refused without a blast-radius block.
 * **The full governed flow**: preview → parked approval carrying the hash +
   blast radius → a *distinct human* approves → audited resume executes the
@@ -606,7 +606,9 @@ async def test_full_governed_flow_preview_park_approve_resume() -> None:
 
     # 4) A DIFFERENT operator approves (four-eyes) — the binding re-verifies.
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         approved = await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -732,7 +734,9 @@ async def test_park_resolves_parent_hosted_subdomain_to_owning_zone() -> None:
     # Post-approval resume deletes it — the shared resolver means execution
     # walks to the same parent zone the park named.
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         approved = await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -810,20 +814,13 @@ async def test_service_grant_refuses_delete() -> None:
     assert "delete-shaped" in str(exc.value).lower() or "destructive" in str(exc.value).lower()
 
 
-async def test_service_grant_refuses_via_single_source_not_pattern_list(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Adversarial (b): the op folds destructive via the SINGLE SOURCE.
+async def test_service_grant_is_refused_by_the_destructive_level() -> None:
+    """A standing grant for the operation is refused, and the refusal names ``destructive``.
 
-    Blank out the op-id pattern list (``service_grant_delete_shaped_patterns``)
-    so the glob check cannot fire, register the descriptor, and prove the
-    grant is STILL refused — by ``safety_level="destructive"`` on the resolved
-    descriptor (``_delete_shaped_reason_by_descriptor``), never a local list.
-    This is the #3213 fail-open guard: classification is single-sourced.
+    The level ``destructive`` on the stored operation refuses the grant.
     """
     recorder = _RecordingBind9Connector()
     await _bootstrap(recorder)
-    monkeypatch.setattr(get_settings(), "service_grant_delete_shaped_patterns", (), raising=False)
 
     svc = ServicePrincipalGrantService()
     payload = ServiceGrantCreate(
@@ -840,11 +837,11 @@ async def test_service_grant_refuses_via_single_source_not_pattern_list(
 
 
 # ===========================================================================
-# No self-approval, even under APPROVAL_ALLOW_SELF_APPROVAL
+# No self-approval
 # ===========================================================================
 
 
-async def test_no_self_approval_even_under_break_glass(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_no_self_approval() -> None:
     recorder = _RecordingBind9Connector()
     await _bootstrap(recorder)
     await _seed_target()
@@ -855,9 +852,6 @@ async def test_no_self_approval_even_under_break_glass(monkeypatch: pytest.Monke
     call = await call_operation(requester, {**args, "preview_hash": preview["preview_hash"]})
     request_id = UUID(call["extras"]["approval_request_id"])
 
-    # Break-glass ON — it does NOT reach the destructive tier.
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
     async with get_sessionmaker()() as s:
         with pytest.raises(SelfApprovalForbiddenError):
             await approve_request(s, request_id, operator=requester, params=None)
@@ -1049,7 +1043,9 @@ async def test_approved_delete_of_an_absent_record_is_refused_when_it_appears(
     # While the request waited, someone added the record.
     recorder._zonefile = _ZONEFILE + added_line
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -1080,7 +1076,9 @@ async def test_approved_delete_is_refused_when_the_value_changed() -> None:
     # While the request waited, the value under the name was changed.
     recorder._zonefile = _ZONEFILE.replace("web IN A 192.0.2.20", "web IN A 192.0.2.21")
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -1124,7 +1122,9 @@ async def test_multi_value_park_blast_radius_then_scoped_delete() -> None:
 
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()

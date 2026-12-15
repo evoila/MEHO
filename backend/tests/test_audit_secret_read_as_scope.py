@@ -294,6 +294,8 @@ async def _register(
         embedding_service=embedding,
         safety_level="caution" if requires_approval else "safe",
         requires_approval=requires_approval,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 

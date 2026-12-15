@@ -83,8 +83,11 @@ def _headers(
     sub: str = "admin-1",
     tenant: uuid.UUID = _TENANT_A,
     kind: str | None = None,
+    platform_admin: bool = False,
 ) -> dict[str, str]:
     extra: dict[str, Any] = {"principal_kind": kind} if kind else {}
+    if platform_admin:
+        extra["platform_admin"] = True
     token = mint_token(key, sub=sub, tenant_role=role.value, tenant_id=str(tenant), **extra)
     return {"Authorization": f"Bearer {token}"}
 
@@ -135,6 +138,34 @@ def test_only_tenant_admin_may_call(
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         response = client.request(method, path, headers=_headers(key, role=role), json=body)
+    assert response.status_code == 403, response.text
+    assert response.json() == {"detail": "insufficient_role"}
+
+
+@pytest.mark.parametrize("role", [TenantRole.OPERATOR, TenantRole.READ_ONLY])
+def test_a_platform_admin_with_a_lower_group_passes_the_admin_check(
+    client: TestClient, role: TenantRole
+) -> None:
+    """A platform admin counts as the highest role in every tenant, whatever their group there."""
+    key = make_rsa_keypair("kid-platform-admin-role")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        response = client.get(
+            f"{_BASE}?principal_sub={_AGENT}",
+            headers=_headers(key, role=role, platform_admin=True),
+        )
+    assert response.status_code == 200, response.text
+
+
+def test_a_machine_login_with_the_platform_admin_claim_keeps_its_own_role(
+    client: TestClient,
+) -> None:
+    """Only a person counts as the highest role: an agent token with the claim does not."""
+    key = make_rsa_keypair("kid-platform-admin-agent")
+    headers = _headers(key, role=TenantRole.OPERATOR, platform_admin=True, kind="agent")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        response = client.get(f"{_BASE}?principal_sub={_AGENT}", headers=headers)
     assert response.status_code == 403, response.text
     assert response.json() == {"detail": "insufficient_role"}
 

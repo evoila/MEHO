@@ -283,6 +283,37 @@ func TestPrintPreviewResultOkRendersPolicyLine(t *testing.T) {
 	}
 }
 
+// TestPrintPreviewResultShowsTheLevelInForce: a multi-step operation that is
+// registered at caution and has a write step counts as dangerous for the
+// call. The preview answer names that level in policy_reason, and the
+// approval card shows it. So the printed line shows it too, with the
+// registered level next to it.
+func TestPrintPreviewResultShowsTheLevelInForce(t *testing.T) {
+	needsApproval := false
+	reason := "a person approves this call (level in force: dangerous; code_level, " +
+		"highest_step:pack.disk.add, declared_write_step; rule model:waits_for_person)"
+	r := &PreviewResult{
+		Status:           "unavailable",
+		OpID:             "pack.composite.disk_add",
+		ConnectorID:      "pack-1.x",
+		SourceKind:       "composite",
+		SafetyLevel:      "caution",
+		RequiresApproval: &needsApproval,
+		PolicyVerdict:    "needs-approval",
+		PolicyReason:     &reason,
+	}
+	var buf bytes.Buffer
+	printPreviewResult(&buf, "pack-1.x", "pack.composite.disk_add", r)
+	out := buf.String()
+	want := "Risk level: dangerous (registered at caution). This call waits for approval."
+	if !strings.Contains(out, want) {
+		t.Errorf("printPreviewResult missing %q in output:\n%s", want, out)
+	}
+	if strings.Contains(out, "Risk level: caution.") {
+		t.Errorf("the preview must not print the registered level as the risk level; got:\n%s", out)
+	}
+}
+
 // TestPolicyLine — the plain line for each verdict, the deny reason, the
 // fallback to requires_approval on an older backplane, and nothing when
 // the op did not resolve (#4923). No line names who approves: an admin
@@ -290,6 +321,11 @@ func TestPrintPreviewResultOkRendersPolicyLine(t *testing.T) {
 // not know which caller will approve.
 func TestPolicyLine(t *testing.T) {
 	reason := "agent has no grant for this op"
+	raised := "a person approves this call (level in force: dangerous; code_level, " +
+		"highest_step:pack.disk.add, declared_write_step; rule model:waits_for_person)"
+	same := "a person approves this call (level in force: dangerous; code_level; " +
+		"rule model:waits_for_person)"
+	notALevel := "a person approves this call (level in force: \x1b[2Kunknown; code_level; rule x)"
 	yes := true
 	cases := []struct {
 		name string
@@ -315,6 +351,20 @@ func TestPolicyLine(t *testing.T) {
 		{"older backplane caution", PreviewResult{SafetyLevel: "caution", RequiresApproval: &yes},
 			"Risk level: caution. This call waits for approval."},
 		{"older backplane no approval", PreviewResult{SafetyLevel: "safe"}, "Risk level: safe."},
+		// The reason is the one the backplane gives for a multi-step operation
+		// registered at caution with a write step
+		// (backend/tests/test_write_step_card_level.py).
+		{"level in force above the registered level",
+			PreviewResult{SafetyLevel: "caution", PolicyVerdict: "needs-approval", PolicyReason: &raised},
+			"Risk level: dangerous (registered at caution). This call waits for approval."},
+		{"level in force is the registered level",
+			PreviewResult{SafetyLevel: "dangerous", PolicyVerdict: "needs-approval", PolicyReason: &same},
+			"Risk level: dangerous. This call waits for approval."},
+		{"refused call with a level in force",
+			PreviewResult{SafetyLevel: "caution", PolicyVerdict: "deny", PolicyReason: &raised},
+			"Risk level: dangerous (registered at caution). This call is refused: " + raised},
+		{"a level word that is not a level", PreviewResult{SafetyLevel: "caution", PolicyVerdict: "needs-approval", PolicyReason: &notALevel},
+			"Risk level: caution. This call waits for approval."},
 		{"op did not resolve", PreviewResult{Status: "error"}, ""},
 	}
 	for _, tc := range cases {

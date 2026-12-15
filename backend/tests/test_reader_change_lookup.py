@@ -138,6 +138,8 @@ async def safe_kinds(
             requires_approval=False,
             when_to_use=None,
             embedding_service=stub_embedding_service,
+            # A high-risk target: the made-up operation declares no change of rights.
+            changes_rights=False,
         )
     yield
     for op_id in _STAND_INS:

@@ -81,6 +81,7 @@ from meho_backplane.operations.ingest.exceptions import (
 )
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirmed_facts
 from tests._op_class_state import kept_op_class_state
 
 
@@ -180,6 +181,8 @@ async def _seed_connector(
                         group_id=group_id,
                         summary=f"Operation {o_index} in {group_key}",
                         is_enabled=op_is_enabled,
+                        # A person confirmed its facts, so the call does not wait for that.
+                        **confirmed_facts("GET"),
                     ),
                 )
         await session.commit()
@@ -415,6 +418,8 @@ async def test_get_review_payload_surfaces_needs_reingest_flag_and_count() -> No
                 summary="Ungrouped flagged op",
                 is_enabled=True,
                 needs_reingest=True,
+                # A person confirmed its facts, so the call does not wait for that.
+                **confirmed_facts("POST"),
             )
         )
         await session.commit()
@@ -1252,7 +1257,8 @@ async def test_edit_op_updates_overrides_and_writes_audit() -> None:
         assert op_row.is_enabled is False
         override = (await session.execute(select(OperationPolicyOverride))).scalar_one()
         assert (override.tenant_id, override.op_id) == (tenant_id, target_op)
-        assert (override.safety_level, override.requires_approval) == ("dangerous", True)
+        # "Approval on" is stored as a raise to ``destructive``; no approval flag is stored.
+        assert (override.safety_level, override.requires_approval) == ("destructive", None)
 
     assert await _count_audit_rows(op_id="meho_connector_edit_op") == 1
     row = await _latest_audit_row(op_id="meho_connector_edit_op")
@@ -1263,7 +1269,7 @@ async def test_edit_op_updates_overrides_and_writes_audit() -> None:
     )
     assert payload["is_enabled_set_to"] is False
     assert payload["changes"] == {
-        "safety_level": {"old": "safe", "new": "dangerous"},
+        "safety_level": {"old": "safe", "new": "destructive"},
         "requires_approval": {"old": False, "new": True},
         "is_enabled": {"old": False, "new": False},
     }
@@ -2280,6 +2286,8 @@ async def _seed_mixed_methods(
                     group_id=group_id,
                     summary=f"{method} resource",
                     is_enabled=op_is_enabled,
+                    # A person confirmed its facts, so the call does not wait for that.
+                    **confirmed_facts(method),
                 ),
             )
         # A typed op (method NULL) — must never be touched by the
@@ -2437,6 +2445,8 @@ async def _seed_group_with_ops(
                     safety_level=safety_level,
                     requires_approval=requires_approval,
                     is_enabled=is_enabled,
+                    # A person confirmed its facts, so the call does not wait for that.
+                    **confirmed_facts(method),
                 )
             )
         await session.commit()

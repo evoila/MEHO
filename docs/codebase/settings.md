@@ -88,7 +88,8 @@ While the install has no settings revision and no target
 (`is_first_run` in `service.py`), `GET /ui/` sends such a person to this page
 (`lands_on_settings`). The page then offers two choices: fill in the target
 form, or import a settings file. "Fill in the form" shows only for a person
-with `tenant_admin` in the current tenant, because only they may use that form.
+with `tenant_admin` in the current tenant, or a platform admin, whatever their
+role group there is, because only they may use that form.
 Once a target or a revision exists, the dashboard is the landing page again.
 This holds in every install form. There is no page before login.
 
@@ -165,7 +166,7 @@ spec:
   `policies: null` resets all of them.
 
   Note: `KB_WIKI_FILTERED_SEARCH` is not a key of this file. It is an
-  environment variable for the whole instance. It is off by default. When
+  environment variable for the whole instance. It is on by default. When
   on, a knowledge search with only `product` and `version` filters also
   searches the tenant's wiki, but only if the collection's index applies
   exact filters (see [kb.md](kb.md#wiki-search-5976)).
@@ -275,6 +276,10 @@ secret check and the CI check (below) catch secret-shaped values anywhere.
   `SATELLITE_WRITE_SIGNING_KEY`, `VCF_PAIF_OIDC_CLIENT_SECRET`,
   `MAIL_SMTP_PASSWORD`, `METRICS_AUTH_TOKEN`, `CORPUS_SERVICE_TOKEN`,
   `WEB_PUSH_VAPID_PRIVATE_KEY`.
+  `UI_KEYCLOAK_CLIENT_SECRET` and `UI_SESSION_ENCRYPTION_KEY` are also
+  held as `SecretStr` in the running backplane, so they print as
+  `**********` in a log line, an error or a dump of the settings; only the
+  code that uses the value reads it with `.get_secret_value()`.
 - Every generated `<release>-core-*` Kubernetes Secret (#4041, #4043, #4044).
 - The OpenBao unseal key and root token.
 - The TLS private key and the certificate chain. The certificate is a
@@ -289,7 +294,7 @@ secret check and the CI check (below) catch secret-shaped values anywhere.
 - Fields the server manages: `id` (of a target or convention), `tenant_id`,
   `fingerprint`, `created_at`, `updated_at`, `deleted_at`.
 - Settings that exist only as environment variables (the per-tenant maps,
-  `APPROVAL_ALLOW_SELF_APPROVAL`, and test mode: `YOLO_MODE` and
+  and test mode: `YOLO_MODE` and
   `YOLO_MODE_ROBOT_SUB`, see [test-mode.md](test-mode.md)). Test mode is an
   install variable on purpose: a file from a test install must never turn
   it on somewhere else.
@@ -423,18 +428,20 @@ or `meho settings import`.
 |---|---|---|---|
 | `tenant_admin` | own tenant | a file with only their own tenant | revisions that touched only their tenant |
 | `platform_admin`, a person | every tenant, or `?tenant_id=` | any file | every revision |
-| `platform_admin`, a machine login | own tenant | 403 | revisions that touched only its tenant |
 | any other role | 403 | 403 | 403 |
 
 - The preview has the same rules as the apply.
 - The import is a human-only verb: a machine principal (agent, service,
   runner) gets 403 `human_principal_required`. So a revision's `actor_sub`
   is always a real person.
-- The all-tenant export and the all-tenant history belong to a
-  `platform_admin` who is a person. A machine principal stays in its own
-  tenant, also when its token carries the platform-admin claim: the same
-  rule as `authorize_tenant_scope` (`auth/rbac.py`). Tests:
-  `tests/test_tenant_scope_person_only.py`.
+- The platform admin fact counts for a person only. A machine login
+  (agent, service, runner) is a `tenant_admin` row or an "any other role"
+  row, with or without the platform admin claim or the realm role. So
+  the all-tenant export and the all-tenant history belong to a
+  `platform_admin` who is a person, and a machine login without the
+  Admin role gets 403 `insufficient_role`. Tests:
+  `tests/test_tenant_scope_person_only.py`,
+  `tests/test_platform_admin_fact_counts_for_a_person_only.py`.
 - A file that adds or changes a target applies only for a person in the
   web console (`runs_at_once` in `api/v1/_wait_for_approval.py`), the same
   rule as `POST` and `PATCH /api/v1/targets`. A call with a token (the CLI,

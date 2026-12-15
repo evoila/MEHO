@@ -18,7 +18,7 @@ What these tests prove:
 * Each part of the delete sign counts on its own: the HTTP verb ``DELETE``,
   and the code's own ``destructive`` level (an admin's raise to
   ``destructive`` does not count). The delete names come from the one
-  setting ``SERVICE_GRANT_DELETE_SHAPED_PATTERNS``.
+  built-in list ``STANDING_GRANT_DELETE_PATTERNS``.
 * A caller-address field that a switch hides still counts: the check reads
   the stored schema, as the approval floor does.
 """
@@ -36,6 +36,7 @@ from sqlalchemy import select
 from meho_backplane.connectors.registry import clear_registry
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationPolicyOverride
+from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
 from meho_backplane.op_classes import needs_per_call_approval
 from meho_backplane.operations import register_typed_operation, reset_dispatcher_caches
 from meho_backplane.operations._lookup import lookup_descriptor
@@ -175,8 +176,7 @@ async def test_a_step_keeps_the_code_values_after_a_raise() -> None:
 
 
 def _delete_sign(row: EndpointDescriptor) -> bool:
-    patterns = get_settings().service_grant_delete_shaped_patterns
-    return delete_grant_reason(row.op_id, patterns, row) is not None
+    return delete_grant_reason(row.op_id, STANDING_GRANT_DELETE_PATTERNS, row) is not None
 
 
 _REASONS: dict[str, Callable[[EndpointDescriptor], bool]] = {
@@ -287,16 +287,6 @@ async def test_an_admin_raise_to_destructive_is_not_a_delete_sign() -> None:
 
     assert (row.safety_level, row.code_safety_level) == ("destructive", "caution")
     assert has_plain_mark(row) is True
-
-
-def test_the_delete_names_come_from_the_one_setting(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", "fc.example.*")
-    get_settings.cache_clear()
-    patterns = get_settings().service_grant_delete_shaped_patterns
-    assert "fc.example.*" in patterns
-
-    assert has_plain_mark(_in_memory("fc.example.walk")) is False
-    assert has_plain_mark(_in_memory("fixturepets.pet.walk")) is True
 
 
 @pytest.mark.asyncio

@@ -3,16 +3,16 @@
 
 """Who sees what in ``POST /api/v1/policy/explain``, and what a what-if question reads.
 
-* Only a tenant admin or a platform admin sees the entries of the policy
-  and their places. An operator and an agent get the answer, the reason,
-  the risk level and who may approve.
+* No caller sees classification entries of the policy: no call reads
+  them. An operator and an agent get the answer, the reason, the risk
+  level and who may approve.
 * The made-up login of a what-if question: no grant can name it, and the
   question never reads the grants of the real caller or of a hosted agent
   that acts for the caller.
-* ``request_id``: the groups stored on a request count only while
-  ``POLICY_APPROVER_ROUTING`` is on, as in the approve check.
-* A stored routing that is not valid: explain answers 409 with its
-  sentence; the preview still answers, with ``approvers: null``.
+* ``request_id``: the roles the approve check lets approve the request.
+  The group kinds that approver routing stored on it change nothing.
+* A stored routing that is not valid does not stop explain: who may
+  approve comes from the one approve rule, which reads no routing.
 
 Drives the production ``meho_backplane.main:app``. DB is the autouse
 per-test SQLite + ``alembic upgrade head``.
@@ -39,7 +39,6 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     AgentPermission,
     ApprovalRequest,
-    EndpointDescriptor,
     PermissionVerdict,
     TenantPolicy,
 )
@@ -51,8 +50,8 @@ from meho_backplane.operations.service_grants import ServicePrincipalGrantServic
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.explain import CallQuestion, explain_call
 from meho_backplane.policy.explain_asker import WHAT_IF_SUB, WHAT_IF_SUB_REFUSAL, what_if_operator
-from meho_backplane.policy.who_approves import preview_policy_fields
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 from ._oidc_jwt_helpers import (
     DEFAULT_TENANT_ID,
@@ -80,12 +79,6 @@ _INSTALL_POLICY: dict[str, Any] = {
     ],
     "routing": [{"match": {"category": "compute"}, "approvers": ["Admins"]}],
 }
-
-
-def _switches(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
-    for name in names:
-        monkeypatch.setenv(name, "true")
-    get_settings.cache_clear()
 
 
 @pytest.fixture(autouse=True)
@@ -156,13 +149,15 @@ def _me(op_id: str) -> dict[str, Any]:
 
 def _paths(body: dict[str, Any]) -> list[str]:
     """Every place in the policy the answer names."""
-    rules = body["evaluator"]["rules"] if body["evaluator"] else []
-    found = [rule["path"] for rule in rules if rule["path"]]
-    found += [entry["path"] for entry in body["classification"]["entries"]]
-    if body["approvers"] and body["approvers"]["rule"]:
-        found.append(body["approvers"]["rule"])
-    return found
+    return [entry["path"] for entry in body["classification"]["entries"]]
 
+
+#: Who may approve another person's ``caution`` call by the default approve table.
+_BY_THE_APPROVE_RULE: dict[str, Any] = {
+    "roles": ["Operator", "Admin", "Platform Admin"],
+    "rule": "approve:operator_up_to_dangerous",
+    "reason": None,
+}
 
 # ---------------------------------------------------------------------------
 # Who sees the policy
@@ -170,14 +165,13 @@ def _paths(body: dict[str, Any]) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_only_an_admin_sees_the_policy_entries(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+async def test_no_caller_sees_classification_entries(
+    client: TestClient, embedding: AsyncMock
 ) -> None:
-    _switches(
-        monkeypatch, "POLICY_ENGINE_SHADOW", "POLICY_CLASSIFICATION", "POLICY_APPROVER_ROUTING"
-    )
     await _setup(embedding)
     await _store_policy(_INSTALL_POLICY)
+    # An agent needs a grant. With it, its caution call waits like the Operator's.
+    await give_read_everything(_TENANT, "agent-a")
     key = make_rsa_keypair("kid-explacc-see")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
@@ -188,11 +182,9 @@ async def test_only_an_admin_sees_the_policy_entries(
             _token(key, sub="agent-a", tenant_role="operator", principal_kind="agent"),
             **_me(_CAUTION),
         )
-    assert admin["classification"]["category"] == "compute", admin
-    assert admin["classification"]["labels"] == {"team": "blue"}
-    assert [entry["path"] for entry in admin["classification"]["entries"]] == [
-        "install:classifications[0]"
-    ]
+    assert admin["classification"]["category"] is None, admin
+    assert admin["classification"]["labels"] == {}
+    assert _paths(admin) == []
     for resp in (operator, agent):
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -207,8 +199,10 @@ async def test_only_an_admin_sees_the_policy_entries(
         }
         assert _paths(body) == []
     operator_body = operator.json()
-    assert operator_body["approvers"] == {"groups": ["MEHO-Admins"], "rule": None, "floor": None}
-    assert operator_body["evaluator"]["rules"], operator_body
+    # Who may approve is no entry of the policy: everyone sees the roles and the rule.
+    assert operator_body["approvers"] == _BY_THE_APPROVE_RULE
+    assert admin["approvers"] == _BY_THE_APPROVE_RULE
+    assert "evaluator" not in operator_body
 
 
 # ---------------------------------------------------------------------------
@@ -274,9 +268,15 @@ async def test_a_what_if_question_never_reads_the_callers_or_a_hosted_agents_gra
     with actor_delegation("agent:helper"):
         # The caller's own question counts the hosted agent's deny grant.
         assert (await explain_call(question(me=True))).answer == "deny"
-        for principal in ("person", "agent", "service"):
+        for principal in ("person", "service"):
             answer = await explain_call(question(me=False, principal=principal))
             assert answer.answer == "run", (principal, answer)
+        # A made-up agent has no grant of its own, so it is refused for that,
+        # not for the deny grant of the caller or of the hosted agent.
+        made_up = await explain_call(question(me=False, principal="agent"))
+        assert made_up.answer == "deny", made_up
+        assert made_up.today is not None
+        assert (made_up.today.reason or "").startswith("agent_no_grant:"), made_up
 
 
 # ---------------------------------------------------------------------------
@@ -305,26 +305,16 @@ async def _waiting_request(embedding: AsyncMock) -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("routing", [False, True])
-async def test_a_request_shows_the_groups_the_approve_check_uses(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch, routing: bool
+async def test_a_request_shows_the_roles_the_approve_check_uses(
+    client: TestClient, embedding: AsyncMock
 ) -> None:
+    """The request holds stored group kinds (only Admins). They change nothing."""
     request_id = await _waiting_request(embedding)
-    if routing:
-        _switches(monkeypatch, "POLICY_APPROVER_ROUTING")
-    key = make_rsa_keypair(f"kid-explacc-request-{routing}")
+    key = make_rsa_keypair("kid-explacc-request")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         body = _ask(client, _token(key), request_id=request_id).json()
-    approvers = body["request"]["approvers"]
-    if routing:
-        assert approvers == {"groups": ["MEHO-Admins"], "rule": "tenant:routing[0]", "floor": None}
-    else:
-        assert approvers == {
-            "groups": ["MEHO-Operators", "MEHO-Admins"],
-            "rule": "default",
-            "floor": None,
-        }
+    assert body["request"]["approvers"] == _BY_THE_APPROVE_RULE
 
 
 # ---------------------------------------------------------------------------
@@ -335,58 +325,29 @@ _BAD_ROUTING: dict[str, Any] = {"policy": "v1", "routing": "everyone"}
 
 
 @pytest.mark.asyncio
-async def test_a_stored_routing_that_is_not_valid_is_409(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+async def test_a_stored_routing_that_is_not_valid_does_not_stop_explain(
+    client: TestClient, embedding: AsyncMock
 ) -> None:
-    _switches(monkeypatch, "POLICY_APPROVER_ROUTING")
     await _setup(embedding)
     await _store_policy(_BAD_ROUTING, _TENANT)
     key = make_rsa_keypair("kid-explacc-badroute")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
-        stored = _ask(client, _token(key), **_me(_CAUTION))
-        _switches(monkeypatch, "POLICY_CLASSIFICATION")
-        classified = _ask(client, _token(key), **_me(_CAUTION))
-    for resp in (stored, classified):
-        assert resp.status_code == 409, resp.text
-        detail = resp.json()["detail"]
-        assert detail.startswith("The stored routing is not valid"), detail
-        assert "`routing` must be a list" in detail
+        stored = _ask(client, _token(key, sub="op-a", tenant_role="operator"), **_me(_CAUTION))
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["answer"] == "wait"
+    assert stored.json()["approvers"] == _BY_THE_APPROVE_RULE
 
 
 @pytest.mark.asyncio
-async def test_a_request_with_an_install_routing_that_is_not_valid_is_409(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+async def test_a_request_with_an_install_routing_that_is_not_valid_names_its_approvers(
+    client: TestClient, embedding: AsyncMock
 ) -> None:
     request_id = await _waiting_request(embedding)
-    _switches(monkeypatch, "POLICY_APPROVER_ROUTING")
     await _store_policy(_BAD_ROUTING, None)
     key = make_rsa_keypair("kid-explacc-request-badroute")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         resp = _ask(client, _token(key), request_id=request_id)
-    assert resp.status_code == 409, resp.text
-    assert "`routing` must be a list" in resp.json()["detail"]
-
-
-@pytest.mark.asyncio
-async def test_the_preview_still_answers_with_a_routing_that_is_not_valid(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _switches(monkeypatch, "POLICY_ENGINE_SHADOW", "POLICY_APPROVER_ROUTING")
-    await _setup(embedding)
-    await _store_policy(_BAD_ROUTING, _TENANT)
-    async with get_sessionmaker()() as session:
-        descriptor = (
-            await session.execute(
-                select(EndpointDescriptor).where(EndpointDescriptor.op_id == _CAUTION)
-            )
-        ).scalar_one()
-    fields = await preview_policy_fields(
-        tenant_id=_TENANT,
-        connector_id=_CONNECTOR,
-        descriptor=descriptor,
-        verdict=PermissionVerdict.NEEDS_APPROVAL,
-        stamp=None,
-    )
-    assert fields == {"policy_rule": None, "approvers": None}
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["request"]["approvers"] == _BY_THE_APPROVE_RULE

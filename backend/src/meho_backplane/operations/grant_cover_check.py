@@ -11,11 +11,13 @@ MEHO's own login realm. Such an operation registers a check with
 :class:`~meho_backplane.operations._preview.PreviewContext` the preview
 hooks get and answers ``True`` when no grant may clear this call.
 
-:func:`grant_cover_refusal` runs it in the policy gate, right before a
-standing grant or a run approval is looked up
-(``_validate._service_grant_verdict``). When it answers ``True``, no grant
-is looked up and the call waits for a person's approval. The check is
-fail-closed: a call without params, and a check that raises, also wait.
+:func:`grant_cover_refusal` runs it in the policy gate
+(:mod:`meho_backplane.operations.decide_call`) twice: right before a
+standing grant or a run approval is looked up, and before any rule lets
+the call run at once. When it answers ``True``, no grant is looked up and
+the call waits for a person's approval, for every kind of caller. The
+check is fail-closed: a call without params, and a check that raises,
+also wait.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ __all__ = [
     "GRANT_COVER_REFUSAL",
     "GrantCoverCheck",
     "grant_cover_refusal",
+    "has_grant_cover_check",
     "register_grant_cover_check",
 ]
 
@@ -54,6 +57,11 @@ _CHECKS: dict[str, GrantCoverCheck] = {}
 def register_grant_cover_check(op_id: str, check: GrantCoverCheck) -> None:
     """Register *check* for *op_id*. Registering again overwrites it."""
     _CHECKS[op_id] = check
+
+
+def has_grant_cover_check(op_id: str) -> bool:
+    """True when *op_id* has a check that the values of a call can make say no."""
+    return op_id in _CHECKS
 
 
 async def grant_cover_refusal(

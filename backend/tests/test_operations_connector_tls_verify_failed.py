@@ -74,6 +74,7 @@ from meho_backplane.operations._tls_other_host import (
     _verify_reason,
 )
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirmed_facts
 
 # ---------------------------------------------------------------------------
 # Settings / isolation fixtures (the sibling dispatcher-test pattern)
@@ -368,6 +369,8 @@ async def _insert_ingested_descriptor(
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts(method),
     )
     session.add(descriptor)
     await session.commit()

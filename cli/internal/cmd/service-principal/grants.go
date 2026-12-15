@@ -168,7 +168,7 @@ func newCreateCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&principal, "principal", "", "JWT sub of the service principal (required)")
-	cmd.Flags().StringVar(&opID, "op-id", "", "exact operation id; globs are refused. A delete operation needs a delete grant: only in sandbox mode, by a tenant admin, with --expires within 30 days. REST and the CLI refuse it unless MEHO_SANDBOX_DELETE_GRANTS_FROM_API is on; the server decides (required)")
+	cmd.Flags().StringVar(&opID, "op-id", "", "exact operation id; globs are refused. MEHO makes no grant for a delete operation; the server decides (required)")
 	cmd.Flags().StringVar(&connectorID, "connector-id", "", "exact connector id; globs are refused (required)")
 	cmd.Flags().StringVar(&target, "target", "", "target UUID (optional; targetless is not a wildcard)")
 	cmd.Flags().StringVar(&targetProduct, "target-product", "", "exact target-product selector (optional)")

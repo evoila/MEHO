@@ -37,6 +37,7 @@ from meho_backplane.operations import (
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.composite import composite_depth_var, enforce_subop_policy
 from meho_backplane.settings import get_settings
+from tests._target_hash_helpers import record_target_hash
 from tests.test_operations_composite import (
     _FakeTarget,
     _insert_composite_descriptor,
@@ -114,6 +115,8 @@ async def _register_ops() -> None:
         safety_level="safe",
         requires_approval=True,
         embedding_service=embedding,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     async with get_sessionmaker()() as session:
         await _insert_composite_descriptor(
@@ -315,6 +318,8 @@ async def test_a_step_that_gets_a_reused_request_answers_normally(
     target = _FakeTarget(product="vault")
     direct = await _direct(target)
     assert direct.status == "awaiting_approval", direct.error
+    # The target is a stand-in, not a stored row (record_target_hash).
+    await record_target_hash(uuid.UUID(direct.extras["approval_request_id"]), target)
     # The step path asks for its own request; make the queue ignore that and
     # hand back the waiting request of the same call.
     real = approval_queue_module._same_call_reuse_applies

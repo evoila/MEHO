@@ -604,7 +604,7 @@ It is off until you opt in, and it has real prerequisites:
   tenant (the name is configurable deploy-side). The
   [checks investigator example](https://github.com/evoila/meho/tree/main/examples/checks-investigator)
   shows it: a read-only toolset, and an agent login registered with
-  `--grants read-everything`, so writes wait for [approval](../reference/words.md#approval).
+  `--grants read-everything`. With the default policy, its writes wait for [approval](../reference/words.md#approval).
 - The agent runtime, which is **experimental** maturity — check the
   [feature-maturity index](../reference/maturity.md) before leaning
   on it.

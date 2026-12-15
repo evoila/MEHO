@@ -62,6 +62,7 @@ from meho_backplane.connectors.azure.session import (
 from meho_backplane.connectors.schemas import CandidateHint
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import Target as TargetORM
+from meho_backplane.targets.caller_view import rows_in_view
 
 if TYPE_CHECKING:
     from meho_backplane.connectors.azure.connector import AzureConnector
@@ -481,17 +482,20 @@ def _candidate_name(display_name: object, subscription_id: str) -> str:
 
 
 async def _registered_subscription_ids(tenant_id: object, product: str) -> set[str]:
-    """The subscription IDs of the live targets of *product* in the MEHO tenant."""
+    """The subscription IDs of the live targets of *product* in the MEHO tenant.
+
+    Only the targets inside the view of the caller
+    (:func:`~meho_backplane.targets.caller_view.rows_in_view`) count.
+    """
     tenant = tenant_id if isinstance(tenant_id, UUID) else UUID(str(tenant_id))
     async with get_sessionmaker()() as session:
         result = await session.execute(
-            select(TargetORM.extras).where(
+            select(TargetORM).where(
                 TargetORM.tenant_id == tenant,
                 TargetORM.product == product,
                 TargetORM.deleted_at.is_(None),
             )
         )
-        ids = (
-            extras.get("subscription_id") for extras in result.scalars() if isinstance(extras, dict)
-        )
+        rows = await rows_in_view(result.scalars().all())
+        ids = (row.extras.get("subscription_id") for row in rows if isinstance(row.extras, dict))
         return {value.strip().lower() for value in ids if isinstance(value, str) and value.strip()}

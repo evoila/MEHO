@@ -48,6 +48,7 @@ from meho_backplane.operations.service_grants import (
     ServicePrincipalGrantService,
     credential_grant_reason,
 )
+from tests._run_after_approval_helpers import as_the_asker
 from tests.test_credential_calls_always_wait import (
     _RUN,
     _SERVICE,
@@ -131,7 +132,8 @@ async def _step_waits(operator: Operator, op_id: str, params: dict[str, Any]) ->
     approved = approved_run_var.set(True)
     token = work_ref_var.set(_RUN)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=operator,
             connector_id="k8s-1.x",
             op_id=op_id,

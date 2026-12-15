@@ -292,7 +292,6 @@ async def finish_touch(
             request_id=request_id,
             decision="approved",
             reason=touch.reason,
-            session_id=session.session_id,
             amend_auth=_record,
         )
     except HTTPException as exc:

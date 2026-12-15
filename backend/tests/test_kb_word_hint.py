@@ -3,8 +3,8 @@
 
 """The key-word hint of ``search_knowledge`` (``KB_SEARCH_WORD_HINT``).
 
-Off (the default): the tool text and the answer are the same as without the
-switch. On: the ``query`` text tells the agent to use key words, and the
+Off: the tool text and the answer are the same as without the
+switch. On (the default): the ``query`` text tells the agent to use key words, and the
 answer has ``word_match``.
 """
 
@@ -52,6 +52,10 @@ _OLD_ANSWER_TEXT = (
 def _switch(monkeypatch: pytest.MonkeyPatch, *, hint: bool, short: bool = False) -> None:
     monkeypatch.setenv("KB_SEARCH_WORD_HINT", "true" if hint else "false")
     monkeypatch.setenv("MCP_SHORT_TOOL_TEXTS", "true" if short else "false")
+    # The tool texts these tests compare with were written with the order switch off.
+    monkeypatch.setenv("KB_WIKI_INTERLEAVE", "false")
+    # The store search is faked; SQLite cannot run the word search of this switch.
+    monkeypatch.setenv("KB_SEARCH_PLAIN_SENTENCES", "false")
     get_settings.cache_clear()
 
 

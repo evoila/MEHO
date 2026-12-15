@@ -107,9 +107,8 @@ def not_checked(*, descriptor: EndpointDescriptor, answer: Answer) -> list[str]:
     """The checks after the gate that explain does not ask and that can refuse the call.
 
     Empty for ``deny``. For ``wait``, only the checks this operation has.
-    A ``destructive`` call that runs at once (a delete grant in sandbox
-    mode) runs only with the hash of a matching preview, so ``run`` names
-    that check too.
+    A ``destructive`` call runs only with the hash of a matching preview,
+    so ``run`` names that check too.
     """
     # Imported here: the dispatcher imports the policy modules.
     from meho_backplane.operations._park_check import park_check_registered

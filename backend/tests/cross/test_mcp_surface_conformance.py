@@ -822,20 +822,10 @@ _SWITCHED_SHORT_TEXTS: dict[str, ShortText] = {
 }
 
 
-def _set_switches(
-    monkeypatch: pytest.MonkeyPatch, *, similar: bool, recall: bool, shadow: bool | None = None
-) -> None:
-    """Set the switches; ``POLICY_ENGINE_SHADOW`` follows *recall* unless given.
-
-    ``preview_operation`` follows both ``TEAM_KNOWLEDGE_RECALL`` and
-    ``POLICY_ENGINE_SHADOW`` (its ``policy_rule`` and ``approvers`` output
-    fields), so its registered form needs both on.
-    """
+def _set_switches(monkeypatch: pytest.MonkeyPatch, *, similar: bool, recall: bool) -> None:
+    """Set the two switches."""
     monkeypatch.setenv("KB_SIMILAR_CHECK", "true" if similar else "false")
     monkeypatch.setenv("TEAM_KNOWLEDGE_RECALL", "true" if recall else "false")
-    monkeypatch.setenv(
-        "POLICY_ENGINE_SHADOW", "true" if (recall if shadow is None else shadow) else "false"
-    )
     get_settings.cache_clear()
 
 
@@ -870,21 +860,39 @@ async def test_switches_off_listing_has_no_word_of_the_switched_features(
     assert "approvers" not in preview_fields
 
 
-@pytest.mark.parametrize("shadow", [False, True])
-async def test_preview_policy_fields_follow_the_shadow_switch(
-    monkeypatch: pytest.MonkeyPatch, shadow: bool, short_tool_texts: bool
+async def test_preview_has_no_policy_rule_and_no_approvers(
+    monkeypatch: pytest.MonkeyPatch, short_tool_texts: bool
 ) -> None:
-    """``policy_rule`` and ``approvers`` are in the preview's ``outputSchema`` only when on.
+    """The preview's ``outputSchema`` names neither field.
 
     With the short texts there is no output schema at all (#4714).
     """
-    _set_switches(monkeypatch, similar=False, recall=False, shadow=shadow)
+    _set_switches(monkeypatch, similar=True, recall=True)
     tools = await _listed_tools(_operator())
-    assert ("outputSchema" in tools["preview_operation"]) is not short_tool_texts
-    preview_fields = _output_fields(tools["preview_operation"])
-    assert ("policy_rule" in preview_fields) is (shadow and not short_tool_texts)
-    assert ("approvers" in preview_fields) is (shadow and not short_tool_texts)
-    assert "policy_rule" not in _output_fields(tools["call_operation"])
+    for name in ("preview_operation", "call_operation"):
+        assert ("outputSchema" in tools[name]) is not short_tool_texts, name
+        fields = _output_fields(tools[name])
+        assert bool(fields) is not short_tool_texts, name
+        assert "policy_rule" not in fields, name
+        assert "approvers" not in fields, name
+
+
+async def test_category_and_labels_are_listed_on_every_install(short_tool_texts: bool) -> None:
+    """``search_operations`` and the two edit tools name ``category`` and ``labels``.
+
+    With the short texts, ``search_operations`` has no output schema (#4714).
+    """
+    get_settings.cache_clear()
+    admin = _operator(scopes=frozenset({MCP_ADMIN_SCOPE}))
+    tools = await _listed_tools(admin)
+    assert ("outputSchema" in tools["search_operations"]) is not short_tool_texts
+    if not short_tool_texts:
+        ranked, exact = tools["search_operations"]["outputSchema"]["oneOf"]
+        for fields in (ranked["properties"]["hits"]["items"], exact["properties"]["operation"]):
+            assert {"category", "labels"} <= set(fields["properties"])
+    for name in ("meho_connector_edit_op", "meho_connector_edit_group"):
+        assert {"category", "labels"} <= set(tools[name]["inputSchema"]["properties"]), name
+        assert "policy.classify_preview" in tools[name]["description"], name
 
 
 @pytest.mark.parametrize("switch", sorted(set(_SWITCHED_TOOLS.values())))
@@ -898,6 +906,9 @@ async def test_a_switch_on_lists_its_tools_as_registered(
     switch is checked on its own. With the short texts on, the expected
     tool is the registered one with its short text.
     """
+    # The registered ``preview_operation`` text is the one without the
+    # ``k8s.apply`` dry run, so that switch (on by default) is off here.
+    monkeypatch.setenv("K8S_APPLY_PREVIEW_DRY_RUN", "false")
     _set_switches(
         monkeypatch, similar=switch == "KB_SIMILAR_CHECK", recall=switch == "TEAM_KNOWLEDGE_RECALL"
     )

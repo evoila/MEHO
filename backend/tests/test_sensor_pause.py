@@ -42,6 +42,7 @@ from meho_backplane.connectors.mail.transport import MailSendResult
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
+    ApprovalRequest,
     AuditLog,
     CheckDashboard,
     CheckDashboardSensor,
@@ -49,6 +50,7 @@ from meho_backplane.db.models import (
     Sensor,
     SensorResult,
     SensorStatus,
+    TenantPolicy,
 )
 from meho_backplane.main import app
 from meho_backplane.mcp.tools import sensor_pause as mcp_sensors
@@ -624,3 +626,38 @@ async def test_mcp_pause_resume_and_not_found() -> None:
             await session.scalars(select(SensorResult).where(SensorResult.sensor_id == sensor_id))
         ).all()
     assert len(history) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_tick_while_the_stored_policy_cannot_be_read_keeps_the_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MEHO starts no tick: no call, no approval request, and the count stays."""
+    calls: list[Any] = []
+
+    async def _dispatch(**kwargs: Any) -> OperationResult:
+        calls.append(kwargs)
+        return _auth_failed_result()
+
+    monkeypatch.setattr("meho_backplane.checks.runner.dispatch", _dispatch)
+    sensor_id = await _create_interval_sensor()
+    assert (await _tick(sensor_id)).auth_failure_count == 1
+    assert (await _tick(sensor_id)).auth_failure_count == 2
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            TenantPolicy(
+                tenant_id=(await _get_sensor(sensor_id)).tenant_id,
+                document={"approvals": {"levels": {"dangerous": 42}}},
+                set_by_sub="fixture",
+            )
+        )
+
+    for _ in range(2):
+        row = await _tick(sensor_id)
+        assert row.last_evidence is not None
+        assert row.last_evidence["reason"] == "stored_policy_not_readable"
+
+    assert (row.status, row.auth_failure_count) == ("active", 2)
+    assert len(calls) == 2
+    async with get_sessionmaker()() as session:
+        assert (await session.execute(select(ApprovalRequest))).scalars().all() == []

@@ -35,12 +35,18 @@ matches the codebase's two other limiters and their test harness, and
 satisfies the "a burst is throttled" acceptance criterion. If burst-carryover
 semantics are ever needed, that is a follow-up refinement.
 
+The approval routes have a limiter of their own, per person: started
+passkey touches and decision calls. It uses the same fixed-window shape on
+the same Valkey. See "Limits on approval steps per person" in
+`docs/codebase/approvals.md`.
+
 ## Key types
 
 | Symbol | Where | Role |
 |---|---|---|
 | `check_dispatch_rate_limit(tenant_id, sub, limit)` | `operations/dispatch_limits.py` | Increments the window counter; returns `retry_after` seconds when over `limit`, else `None`. `limit<=0` → no Valkey round-trip. |
 | `acquire_dispatch_slot(tenant_id, sub, cap, ttl)` | `operations/dispatch_limits.py` | Takes one in-flight slot; returns `(retry_after, None)` when over `cap` (increment rolled back), else `(None, key)`. |
+| `dispatch_slots_retry_after(tenant_id, sub, cap)` | `operations/dispatch_limits.py` | Reads the in-flight counter and takes no slot; returns `retry_after` when a new call would be over `cap` now, else `None`. For the preview of a call. |
 | `release_dispatch_slot(key)` | `operations/dispatch_limits.py` | Releases a slot (`DECR`, deleting the key at zero); `None` is a no-op. |
 | `rate_limited_read_envelope(operator)` | `operations/dispatch_limits.py` | Shared rate check for the read-path meta-tools; returns a `rate_limited` envelope dict or `None`. |
 | `resolve_dispatch_rate_limit` / `resolve_dispatch_concurrency_cap` | `operations/dispatch_limits.py` | Resolve the effective limit for a tenant (per-tenant override wins over the global default). |
@@ -55,7 +61,9 @@ semantics are ever needed, that is a follow-up refinement.
 `call_operation` funnels through on **CLI, MCP and the REST dispatch route**
 alike, so one seam covers all fronts (the CLAUDE.md postulate that CLI and
 MCP share the dispatch path). The gate runs after descriptor lookup + param
-validation and before the policy gate, and only for **top-level** requests:
+validation and before the policy gate (`stop_before_gate`, the one function
+for the checks of a call before its policy gate), and only for **top-level**
+requests:
 
 - A composite's internal `dispatch_child` fan-out (`composite_depth_var > 0`)
   is one client request, not many — counting it would misattribute volume and
@@ -74,9 +82,18 @@ maps `rate_limited` → a synthetic `429` on the audit row. The concurrency slot
 is released in the dispatcher's `finally` (best-effort: a release failure is
 logged, not raised, and the slot's safety `ttl` is the backstop).
 
+The preview of a call with `reveal_secret: true` runs `stop_before_gate`
+too, so it answers `rate_limited` where the call would. The per-minute
+limit counts it as one request (`check_dispatch_rate_limit`), at the same
+place as the call. It takes no slot: it only reads the count of calls at the
+same time (`dispatch_slots_retry_after`). It writes no audit row. See
+[dispatch-request-preview.md](dispatch-request-preview.md), "A preview with
+`reveal_secret`".
+
 The read-path meta-tools `search_operations` and `preview_operation` (which do
 not go through `dispatch()`) call `rate_limited_read_envelope` at entry and
-return the same structured envelope. They share the one per-principal dispatch
+return the same structured envelope (the preview of a call with
+`reveal_secret: true` runs the checks of the call instead, see above). They share the one per-principal dispatch
 rate bucket (a caller's total working-surface request volume is bounded), and
 do no vendor traffic, so they carry no concurrency cap or dedicated audit row.
 `result_query` is intentionally **not** gated — see "Known issues / limits".

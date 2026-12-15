@@ -22,11 +22,25 @@ MEHO checks this in two places:
   ``ingested_ops_not_accepted``: before it waits for approval, again when
   an approved call runs, and in ``preview_operation``. No request reaches
   the vendor.
+
+MEHO's code keeps safety rules for imported operations under a connector
+name (a safety floor, corrections of the API file, marks, and the catalog's
+overlay and allow list) and applies them at import, by the name of the
+import. So at run time a class that accepts ingested operations runs an
+imported operation only when it was imported under one of the class's own
+names: a product and connector name the class is registered under, in the
+view of the target's tenant (:func:`import_name_refusal`). MEHO does not
+compare rule sets. The name check passes for every version label of the
+own name; which rules then hold is decided by the import's label. The
+version label is checked by the class's version range, as before.
+Otherwise the call is refused with ``imported_under_another_name``, at the
+same places and in the same way.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
+from uuid import UUID
 
 from meho_backplane.connectors import OperationResult
 
@@ -34,17 +48,29 @@ if TYPE_CHECKING:
     from meho_backplane.connectors.base import Connector
 
 __all__ = [
+    "IMPORTED_UNDER_ANOTHER_NAME",
     "INGESTED_OPS_NOT_ACCEPTED",
+    "INGESTED_REFUSALS",
     "IngestedOperationsNotAccepted",
     "accepts_ingested_operations",
     "assert_ingest_target_accepts",
     "build_ingested_ops_not_accepted_detail",
+    "import_name_refusal",
+    "ingested_class_refusal",
     "ingested_ops_refusal_message",
     "result_ingested_ops_not_accepted",
+    "result_ingested_refusal",
 ]
 
 #: The ``error_code`` of a refused ingested operation.
 INGESTED_OPS_NOT_ACCEPTED: Final = "ingested_ops_not_accepted"
+
+#: The ``error_code`` of an imported operation whose import name is not a name
+#: of the connector class that would run it.
+IMPORTED_UNDER_ANOTHER_NAME: Final = "imported_under_another_name"
+
+#: Every ``error_code`` with which the class of the target refuses an ingested operation.
+INGESTED_REFUSALS: Final = frozenset({INGESTED_OPS_NOT_ACCEPTED, IMPORTED_UNDER_ANOTHER_NAME})
 
 
 def accepts_ingested_operations(cls: type[Connector]) -> bool:
@@ -65,13 +91,82 @@ def result_ingested_ops_not_accepted(
     op_id: str, message: str, duration_ms: float
 ) -> OperationResult:
     """The ``ingested_ops_not_accepted`` result: nothing was sent to the vendor."""
+    return result_ingested_refusal(INGESTED_OPS_NOT_ACCEPTED, op_id, message, duration_ms)
+
+
+def result_ingested_refusal(
+    code: str, op_id: str, message: str, duration_ms: float
+) -> OperationResult:
+    """The result of a refusal in :data:`INGESTED_REFUSALS`: nothing was sent to the vendor."""
     return OperationResult(
         status="error",
         op_id=op_id,
-        error=f"{INGESTED_OPS_NOT_ACCEPTED}: {message}",
+        error=f"{code}: {message}",
         duration_ms=duration_ms,
-        extras={"error_code": INGESTED_OPS_NOT_ACCEPTED, "op_id": op_id},
+        extras={"error_code": code, "op_id": op_id},
     )
+
+
+def _own_names(cls: type[Connector], tenant_id: UUID | None) -> list[tuple[str, str]]:
+    """The names *cls* is registered under in the view of *tenant_id*: ``(product, impl_id)``.
+
+    The view is the one the resolver picks the class from
+    (:func:`~meho_backplane.connectors.registry.connectors_for_tenant`). A
+    product wildcard row (a product with no version and no impl id) gives
+    the class the name it declares itself, only for that same product. A
+    class registered under another explicit name does not own its declared
+    name. The version label is not part of the name.
+    """
+    from meho_backplane.connectors.registry import connectors_for_tenant
+
+    keys = [
+        key for key, registered in connectors_for_tenant(tenant_id).items() if registered is cls
+    ]
+    names = {(product, impl_id) for product, _version, impl_id in keys if impl_id}
+    wildcard_products = {
+        product for product, version, impl_id in keys if not version and not impl_id
+    }
+    if cls.impl_id and cls.product in wildcard_products:
+        names.add((cls.product, cls.impl_id))
+    return sorted(names)
+
+
+def import_name_refusal(
+    cls: type[Connector], *, product: str, impl_id: str, tenant_id: UUID | None
+) -> str | None:
+    """Why *cls* does not run an operation imported under this name, or ``None``.
+
+    The product and the connector name (``impl_id``) of the import must be
+    one of the names of *cls* in the view of *tenant_id*, the tenant of the
+    target. Any other name is refused. The name check passes for every
+    version label of the own name.
+    """
+    own = _own_names(cls, tenant_id)
+    if (product, impl_id) in own:
+        return None
+    names = ", ".join("/".join(name) for name in own) or "none"
+    return (
+        f"this operation was imported under the name {product}/{impl_id}; connector "
+        f"{cls.__name__} runs an imported operation only under a name it registers "
+        f"({names}). Import the description under a name the connector registers"
+    )
+
+
+def ingested_class_refusal(
+    cls: type[Connector], *, product: str, impl_id: str, tenant_id: UUID | None
+) -> tuple[str, str] | None:
+    """The code and the reason with which *cls* refuses an imported operation, or ``None``.
+
+    The two checks of the module text, in this order: the class accepts
+    ingested operations, and the product and connector name of the import
+    are one of the class's own names in the view of *tenant_id*.
+    """
+    if not accepts_ingested_operations(cls):
+        return INGESTED_OPS_NOT_ACCEPTED, ingested_ops_refusal_message(cls)
+    reason = import_name_refusal(cls, product=product, impl_id=impl_id, tenant_id=tenant_id)
+    if reason is not None:
+        return IMPORTED_UNDER_ANOTHER_NAME, reason
+    return None
 
 
 class IngestedOperationsNotAccepted(ValueError):  # noqa: N818 -- the name states the refusal

@@ -422,7 +422,7 @@ async def _dispatch(
     responses by default so an agent transcript never receives the secret;
     the Vault console is an explicit reveal-on-click operator surface, so
     the read path passes ``reveal_secret=True`` to keep the secret reaching
-    the browser. Such a call waits for a second person's approval
+    the browser. Such a call waits for approval
     (:mod:`meho_backplane.operations.credential_read`). The choice is
     stamped on the audit row, so a console reveal is queryable.
     ``vault.kv.list`` / ``vault.kv.versions`` are value-free and leave it

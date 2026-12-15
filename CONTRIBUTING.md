@@ -78,6 +78,67 @@ For real federation work, use the existing-Kubernetes install in
 [`README.md`](./README.md): there the chart brings its own Keycloak and
 OpenBao.
 
+To work on the web console under `/ui/`, follow
+[Run the web console](./backend/README.md#run-the-web-console) in
+`backend/README.md`, then read
+[Working on the web console](#working-on-the-web-console) below.
+
+## Working on the web console
+
+The console is under `backend/src/meho_backplane/ui/`. Pages are built on
+the server with Jinja templates, HTMX and Alpine, and styled with
+Tailwind and DaisyUI. There is no single-page app here, and we are not
+building one.
+
+To open it on your own machine, see
+[Run the web console](./backend/README.md#run-the-web-console). The full
+list of rules, with the reasons for them, is in
+[`docs/codebase/ui-conventions.md`](./docs/codebase/ui-conventions.md).
+
+**Use the shared pieces, do not write new raw markup.** A button, a badge
+or an alert should come from a shared template macro, not from classes
+typed out by hand. The macros come from the `meho-ui` package:
+`{% from "_components.html" import badge, button %}`.
+`ui/templates/event_source/form.html` imports `button` on its first
+line. Do not write new raw button, badge or dialog markup. If the macro
+cannot do what a page needs, open an issue here that says what the page
+needs, rather than writing the markup by hand.
+
+**Some DaisyUI classes do nothing.** DaisyUI 5 removed `form-control`,
+`label-text`, `label-text-alt`, `input-bordered`, `select-bordered` and
+`textarea-bordered`. They produce no CSS at all, but many older templates
+still have them, so copying a template copies them too. Do not use them
+in new markup. What to write instead is in
+[`ui-conventions.md`](./docs/codebase/ui-conventions.md#six-daisyui-classes-compile-to-nothing).
+
+**Show a time as `YYYY-MM-DD HH:MM UTC`.** Pass a time from the database
+through `as_utc` from `meho_backplane.db.timestamps` first: SQLite (dev
+and tests) returns it without a time zone. Do not write another helper,
+and do not import one from another page's module. Then print it in a
+`<time>` element:
+
+```jinja
+<time datetime="{{ created_at.isoformat() }}">{{ created_at.strftime("%Y-%m-%d %H:%M UTC") }}</time>
+```
+
+**Restart the server after you switch branches**, if you run it without
+`--reload`. Templates are read from disk on every page, but Python
+modules load once at start, so an old process serves the new templates
+with the old code. A 500 such as `'errors' is undefined` right after a
+branch switch usually means an old process, not a bug on the branch.
+`backend/dev/run.sh` uses `--reload`, which avoids most of this, but it
+does not run the migrations again: restart `run.sh` after you pull.
+
+**In a pull request:**
+
+- Add before and after screenshots for any change you can see.
+- A pull request that only moves code must not change how a page looks.
+- A bug fix comes with a test that fails before the fix and passes after
+  it.
+- No JavaScript inside a template: no `onclick="..."`, no `<script>`
+  block with logic in it. Put the code in a file under `static/src/app/`
+  and load it.
+
 ## Pull request flow
 
 1. **Branch from `main`.** Convention: `feat/<issue#>-<slug>`,

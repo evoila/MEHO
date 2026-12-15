@@ -1,16 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""How sandbox mode shows itself (#4622).
+"""The old sandbox mode shows nowhere.
 
-* ``/ready`` carries a top-level ``sandbox_mode`` for every caller, also
-  without the metrics token, and ``features.approval_queue.sandbox_mode``.
-* ``GET /api/v1/health`` carries ``sandbox_mode``.
-* Every console page shows the banner with the mode on and no banner with
-  it off.
-* The step list marks delete steps grantable with the mode on and keeps
-  today's answers with it off (copies of the ``test_governed_subops.py``
-  tests with the mode on).
+* ``/ready`` and ``GET /api/v1/health`` have no ``sandbox_mode`` field.
+  ``GET /api/v1/health`` still has ``yolo_mode``.
+* The feature list names no old policy switch and no sandbox mode.
+* No console page shows a sandbox banner.
+* The step list marks a delete step as not grantable.
 """
 
 from __future__ import annotations
@@ -30,11 +27,10 @@ from meho_backplane.operations.governed_subops import (
     build_governed_subops_response,
     classify_subop_grantability,
     register_governed_subops,
-    reset_governed_subop_registry,
 )
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.templating import get_jinja_env, reset_templating_for_testing
-from tests._sandbox_mode_helpers import turn_sandbox_mode_off, turn_sandbox_mode_on
+from tests._step_lists import own_step_lists
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-000000004622")
 
@@ -61,14 +57,7 @@ def client() -> TestClient:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["off", "on"])
-def test_ready_shows_the_mode_at_the_top_level(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    if mode == "on":
-        turn_sandbox_mode_on(monkeypatch)
-    else:
-        turn_sandbox_mode_off(monkeypatch)
+def test_ready_has_no_sandbox_mode_field(client: TestClient) -> None:
     clear_probes()
     register_probe("stub", lambda: ProbeResult(name="stub", ok=True))
     try:
@@ -76,30 +65,37 @@ def test_ready_shows_the_mode_at_the_top_level(
     finally:
         clear_probes()
     assert body["status"] == "ready"
-    assert body["sandbox_mode"] == mode
-    assert body["features"]["approval_queue"]["sandbox_mode"] == mode
+    assert set(body) == {"status", "checks", "features"}
+    assert "sandbox_mode" not in body["features"]["approval_queue"]
+    assert "policy" not in body["features"]
 
 
-def test_ready_shows_the_mode_without_the_metrics_token(
+def test_ready_without_the_metrics_token_has_no_sandbox_mode_field(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With the metrics token set, ``features`` is hidden but the mode is not."""
-    turn_sandbox_mode_on(monkeypatch)
-    monkeypatch.setenv("METRICS_AUTH_TOKEN", "secret-token")
+    """With the metrics token set, a caller without it gets only the status and the checks."""
+    monkeypatch.setenv("METRICS_AUTH_TOKEN", "made-up-token")
     get_settings.cache_clear()
     body = client.get("/ready").json()
-    assert "features" not in body
-    assert body["sandbox_mode"] == "on"
+    assert set(body) == {"status", "checks"}
 
 
-@pytest.mark.parametrize("mode", ["off", "on"])
-def test_features_block_reports_the_mode(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    if mode == "on":
-        turn_sandbox_mode_on(monkeypatch)
-    else:
-        turn_sandbox_mode_off(monkeypatch)
+def test_a_draining_ready_has_no_sandbox_mode_field(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("meho_backplane.operations.shutdown_drain.is_draining", lambda: True)
+    response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.json() == {"status": "draining", "checks": []}
+
+
+def test_features_block_names_no_old_switch() -> None:
     block = build_features_block(get_settings())
-    assert block["approval_queue"]["sandbox_mode"] == mode
+    assert "policy" not in block
+    assert set(block["approval_queue"]) & {"sandbox_mode", "effective_posture"} == set()
+    assert block["approval_queue"]["yolo_mode"] == "off"
+    for name in ("custom_policy", "classification", "approver_routing", "engine_shadow"):
+        assert name not in str(block), name
 
 
 # ---------------------------------------------------------------------------
@@ -108,13 +104,9 @@ def test_features_block_reports_the_mode(monkeypatch: pytest.MonkeyPatch, mode: 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["off", "on"])
-async def test_health_response_carries_the_mode(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    if mode == "on":
-        turn_sandbox_mode_on(monkeypatch)
-    else:
-        turn_sandbox_mode_off(monkeypatch)
-
+async def test_health_response_has_test_mode_and_no_sandbox_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def _vault(*_args: object, **_kwargs: object) -> VaultStatus:
         return VaultStatus(reachable=True, read_ok=True, detail=None)
 
@@ -126,93 +118,45 @@ async def test_health_response_carries_the_mode(monkeypatch: pytest.MonkeyPatch,
         tenant_role=TenantRole.OPERATOR,
         principal_kind=PrincipalKind.USER,
     )
-    response = await build_health_response(operator)
-    assert response.sandbox_mode == mode
-    assert HealthResponse.model_fields["sandbox_mode"].default == "off"
+    body = (await build_health_response(operator)).model_dump(mode="json")
+    assert "sandbox_mode" not in body
+    assert body["yolo_mode"] == "off"
+    assert "effective_posture" not in body["approvals"]
+    assert "sandbox_mode" not in HealthResponse.model_fields
 
 
 # ---------------------------------------------------------------------------
-# Console banner on every page
+# The console has no sandbox banner
 # ---------------------------------------------------------------------------
 
 
-def _page_templates() -> list[str]:
+def test_no_console_page_shows_a_sandbox_banner() -> None:
     env = get_jinja_env()
-    names = [
-        name
-        for name in env.list_templates()
-        if name.endswith(".html") and 'extends "base.html"' in env.loader.get_source(env, name)[0]  # type: ignore[union-attr]
-    ]
-    assert names, "no page template extends base.html"
-    return names
-
-
-@pytest.mark.parametrize("mode", ["off", "on"])
-def test_every_console_page_shows_the_banner_only_with_the_mode_on(
-    monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    if mode == "on":
-        turn_sandbox_mode_on(monkeypatch)
-    else:
-        turn_sandbox_mode_off(monkeypatch)
-    html = get_jinja_env().get_template("base.html").render(ready=True)
-    assert ("data-sandbox-banner" in html) is (mode == "on")
-    if mode == "on":
-        assert "agents may delete systems here without a person" in html
-    # The banner lives in base.html, so every page that extends it shows it.
-    assert len(_page_templates()) > 10
-
-
-def test_banner_counts_expiring_delete_grants(monkeypatch: pytest.MonkeyPatch) -> None:
-    turn_sandbox_mode_on(monkeypatch)
-    template = get_jinja_env().get_template("base.html")
-    one = template.render(ready=True, sandbox_expiring_delete_grants=1)
-    assert "1 delete grant expires within 7 days" in one
-    three = template.render(ready=True, sandbox_expiring_delete_grants=3)
-    assert "3 delete grants expire within 7 days" in three
-    none = template.render(ready=True, sandbox_expiring_delete_grants=0)
-    assert "within 7 days" not in none
+    html = env.get_template("base.html").render(ready=True)
+    assert "data-sandbox-banner" not in html
+    assert "Sandbox mode" not in html
+    assert "sandbox_mode_active" not in env.globals
 
 
 # ---------------------------------------------------------------------------
-# The step list: delete steps are grantable with the mode on
+# The step list: a delete step is not grantable
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture(autouse=True)
 def _reset_subop_registry() -> Iterator[None]:
-    reset_governed_subop_registry()
-    yield
-    reset_governed_subop_registry()
+    with own_step_lists():
+        yield
 
 
-def test_classify_flags_delete_shaped_with_the_mode_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Copy of ``test_classify_flags_delete_shaped`` with the mode on: a delete leg is grantable."""
-    turn_sandbox_mode_on(monkeypatch)
-    assert classify_subop_grantability("POST:/vcenter/vm").grantable is True
-    delete_leg = classify_subop_grantability("DELETE:/vcenter/vm/{vm}")
-    assert delete_leg.grantable is True
-    assert delete_leg.ungrantable_reason is None
-    destroy = classify_subop_grantability("POST:/VirtualMachine/{moId}/Destroy_Task")
-    assert destroy.grantable is True
-
-
-def test_classify_keeps_todays_answers_with_the_mode_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    turn_sandbox_mode_off(monkeypatch)
+def test_classify_keeps_todays_answers() -> None:
     delete_leg = classify_subop_grantability("DELETE:/vcenter/vm/{vm}")
     assert delete_leg.grantable is False
     assert "delete-shaped" in (delete_leg.ungrantable_reason or "")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["off", "on"])
-async def test_step_list_response_follows_the_mode(
-    monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    if mode == "on":
-        turn_sandbox_mode_on(monkeypatch)
-    else:
-        turn_sandbox_mode_off(monkeypatch)
+async def test_step_list_response_marks_a_delete_step_not_grantable() -> None:
     register_governed_subops(
         composite_op_id="demo.composite.vm.destroy",
         connector_id="demo-rest-1.0",
@@ -224,5 +168,5 @@ async def test_step_list_response_follows_the_mode(
     assert response is not None
     by_op = {child.op_id: child for child in response.governed_subops}
     destroy = by_op["DELETE:/demo/vm/{vm}"]
-    assert destroy.grantable is (mode == "on")
-    assert (destroy.ungrantable_reason is None) is (mode == "on")
+    assert destroy.grantable is False
+    assert destroy.ungrantable_reason is not None

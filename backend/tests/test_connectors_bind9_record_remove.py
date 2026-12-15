@@ -22,7 +22,7 @@ local pattern list:
   whole-name blast radius → a *distinct human* approves → audited resume runs
   the atomic clear.
 * **The tier holds**: agent ``DENY``, no ``ServicePrincipalGrant``, no
-  self-approval under break-glass, no satellite mint, dispatch refused without a
+  self-approval, no satellite mint, dispatch refused without a
   matching preview hash, park refused without a blast-radius block.
 
 The SSH transport is mocked by ``_RecordingBind9Connector`` (the
@@ -434,7 +434,9 @@ async def test_full_governed_flow_preview_park_approve_resume() -> None:
 
     # 4) A DIFFERENT operator approves (four-eyes) — the binding re-verifies.
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         approved = await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -478,7 +480,9 @@ async def test_approved_remove_of_an_absent_name_is_refused_when_records_appear(
     # While the request waited, someone added records at the name.
     recorder._zonefile = _ZONEFILE + "nope IN A 192.0.2.40\nnope IN AAAA 2001:db8::40\n"
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -512,7 +516,9 @@ async def test_approved_remove_runs_when_the_records_are_gone() -> None:
 
     recorder._zonefile = _ZONEFILE.replace("dual IN A 192.0.2.30\ndual IN AAAA 2001:db8::30\n", "")
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -595,20 +601,13 @@ async def test_agent_principal_is_denied() -> None:
 # ===========================================================================
 
 
-async def test_service_grant_refuses_via_single_source_not_pattern_list(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The grant is refused by ``safety_level="destructive"`` on the resolved
-    descriptor, not by an op-id pattern list.
+async def test_service_grant_is_refused_by_the_destructive_level() -> None:
+    """A standing grant for the operation is refused, and the refusal names ``destructive``.
 
-    Blank out the delete-shaped op-id glob list so the pattern check cannot
-    fire, register the descriptor, and prove the grant is STILL refused — the
-    #3213 single-source guard. ``record.remove`` has no ``delete``-verb suffix,
-    so without the tier fold a blanked pattern list would let it through.
+    The level ``destructive`` on the stored operation refuses the grant.
     """
     recorder = _RecordingBind9Connector()
     await _bootstrap(recorder)
-    monkeypatch.setattr(get_settings(), "service_grant_delete_shaped_patterns", (), raising=False)
 
     svc = ServicePrincipalGrantService()
     payload = ServiceGrantCreate(
@@ -625,11 +624,11 @@ async def test_service_grant_refuses_via_single_source_not_pattern_list(
 
 
 # ===========================================================================
-# No self-approval, even under APPROVAL_ALLOW_SELF_APPROVAL
+# No self-approval
 # ===========================================================================
 
 
-async def test_no_self_approval_even_under_break_glass(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_no_self_approval() -> None:
     recorder = _RecordingBind9Connector()
     await _bootstrap(recorder)
     await _seed_target()
@@ -640,9 +639,6 @@ async def test_no_self_approval_even_under_break_glass(monkeypatch: pytest.Monke
     call = await call_operation(requester, {**args, "preview_hash": preview["preview_hash"]})
     request_id = UUID(call["extras"]["approval_request_id"])
 
-    # Break-glass ON — it does NOT reach the destructive tier.
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
     async with get_sessionmaker()() as s:
         with pytest.raises(SelfApprovalForbiddenError):
             await approve_request(s, request_id, operator=requester, params=None)

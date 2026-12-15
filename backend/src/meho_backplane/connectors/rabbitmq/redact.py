@@ -3,8 +3,8 @@
 
 """Default credential redaction for RabbitMQ Management payloads.
 
-The load-bearing safety nuance of the read-only RabbitMQ connector
-(#2233). Several Management HTTP API surfaces echo back the credentials
+The load-bearing safety nuance of the RabbitMQ connector (GET and HEAD
+only, #2233). Several Management HTTP API surfaces echo back the credentials
 an operator stored when configuring the broker:
 
 * ``/api/parameters/shovel`` (dynamic shovels) and the shovel entries in

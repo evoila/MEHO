@@ -7,12 +7,31 @@
 
 * for a tenant's file: ``agents`` (the rules added, changed and removed)
   and ``runs_at_once`` (for each role, the operations that run at once for
-  a personal agent under the file's rules and classifications, and wait
-  under the stored rules and classifications). Both only when one side
-  has a rule. With the ``CUSTOM_POLICY`` switch off, only ``agents``.
-* for the install's file, with the switch on: ``agents_above_limit``,
+  a personal agent with the file, and do not run at once with the stored
+  policy). ``agents`` only when one side has a rule; ``runs_at_once`` also
+  when only the ``approvals`` part changes and an operation then runs at
+  once. Without the caller's *custom_policy* flag, only ``agents``.
+* for the install's file, with that flag: ``agents_above_limit``,
   each tenant with a stored rule above the file's outer limit, with one
   warning each. Only when there is such a tenant.
+
+``runs_at_once`` comes from the decision of a call: the policy gate
+(:func:`~meho_backplane.operations._validate.gate_decision`) is asked for
+each operation and each role, once with the stored policy files and once
+with the file in the place of the tenant's stored one. So the list holds
+exactly the calls whose answer changes to "run", for every kind of
+operation, also a multi-step one.
+
+The card asks with no params, so it cannot know the realm of a Keycloak
+write. When the policy lets such a write run and only the gate's check
+of the realm makes it wait (rule ``model:protected_realm_waits``), the
+write can start to run in an ordinary realm, when the target's risk level
+allows it (the card asks with no target). The card lists it, with the
+line :data:`PROTECTED_REALM_NOTE`.
+
+The card asks with no target, so it cannot know a high-risk target, which
+can make a listed call wait for a person. A plan that lists an operation
+says so next to the list: ``runs_at_once_note`` (:data:`NO_TARGET_NOTE`).
 
 It reads the database and writes nothing. The rules themselves are in
 :mod:`meho_backplane.policy.agent_rules`.
@@ -21,156 +40,168 @@ It reads the database and writes nothing. The rules themselves are in
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
-from meho_backplane.auth.operator import TenantRole
-from meho_backplane.db.models import EndpointDescriptor, OperationGroup, TenantPolicy
-from meho_backplane.op_classes import is_root_shell
+from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict, TenantPolicy
 from meho_backplane.operations._code_presence import row_code_missing
 from meho_backplane.operations._lookup import (
     enabled_for_tenant_clause,
     installed_owner_clause,
     visible_scope_clause,
 )
-from meho_backplane.operations.grant_approval import is_rights_change_op
-from meho_backplane.operations.op_policy import (
-    EffectivePolicy,
-    OpKey,
-    has_plain_mark,
-    load_overrides,
-    policy_in_force,
-)
-from meho_backplane.operations.role_floors import role_floor_for
-from meho_backplane.operations.service_grants import never_covered_reason
+from meho_backplane.operations.call_level import call_level
+from meho_backplane.operations.decide_call import REALM_RULE, CallFacts, PolicyDocuments
 from meho_backplane.policy.agent_rules import (
     RULE_ROLES,
-    RuleOp,
+    AgentRule,
     agents_diff,
+    rule_for,
+    rule_ref,
     rules_above_limit,
     rules_from_document,
-    runs_at_once_by_role,
 )
-from meho_backplane.policy.classification import (
-    RISK_LEVELS,
-    Classification,
-    ClassificationEntry,
-    OpCoordinates,
-    Scope,
-    Taxonomy,
-    classify,
-)
-from meho_backplane.policy.fixed_rules import changes_rights_in_force
+from meho_backplane.policy.approvals_part import approvals_diff, not_readable_in
+from meho_backplane.policy.classification import Scope
+from meho_backplane.policy.explain_asker import WHAT_IF_SUB
 from meho_backplane.policy.limits import personal_agent_limit
 from meho_backplane.policy.store import connector_id_of
 
-__all__ = ["agents_plan"]
+__all__ = ["NO_TARGET_NOTE", "PROTECTED_REALM_NOTE", "agents_plan"]
 
-#: The classification entries and the taxonomy of one side of the plan.
-_Side = tuple[list[ClassificationEntry], Taxonomy]
+#: The sentence next to the per-role list (``runs_at_once_note``), when it lists an operation.
+NO_TARGET_NOTE = (
+    "The list is worked out with no target, so on a high-risk target a listed call "
+    "can wait for a person."
+)
 
-#: The rule role of each tenant role.
-_RULE_ROLE: dict[TenantRole, str] = {
-    TenantRole.READ_ONLY: "Reader",
-    TenantRole.OPERATOR: "Operator",
-    TenantRole.TENANT_ADMIN: "Admin",
+#: The line on a card item that runs in an ordinary realm only.
+PROTECTED_REALM_NOTE = (
+    "It can start to run in an ordinary realm when the target's risk level allows it. "
+    "In a protected realm (MEHO's own login realm, master, the admin realm of the "
+    "target) it waits for a person."
+)
+
+#: The card's answer for a call that runs in an ordinary realm only.
+_ORDINARY_REALM = "runs_in_an_ordinary_realm"
+
+#: The tenant role of each rule role.
+_TENANT_ROLE: dict[str, TenantRole] = {
+    "Reader": TenantRole.READ_ONLY,
+    "Operator": TenantRole.OPERATOR,
+    "Admin": TenantRole.TENANT_ADMIN,
 }
 
 
-def _keeps_waiting(
-    row: EndpointDescriptor, classified: Classification, policy: EffectivePolicy
-) -> bool:
-    """True when a check that no rule lowers makes every call of *row* wait.
-
-    *policy* is the policy in force for the tenant: the code, the admin's
-    per-operation edits, the classification and the floors.
-    """
-    return (
-        policy.safety_level == "destructive"
-        or policy.always_wait
-        or classified.conflict is not None
-        or never_covered_reason(row) is not None
-        or is_rights_change_op(row.op_id)
-        or is_root_shell(row.op_id)
-        or row.hard_to_undo is not None
-        or row.source_kind == "composite"
-        or (policy.requires_approval and not has_plain_mark(row))
+def _personal_agent(tenant_id: uuid.UUID, role: str) -> Operator:
+    """A made-up person of *role* who calls with a token: the ``personal_agent`` column."""
+    return Operator(
+        sub=WHAT_IF_SUB,
+        tenant_id=tenant_id,
+        tenant_role=_TENANT_ROLE[role],
+        principal_kind=PrincipalKind.USER,
+        raw_jwt="",
+        in_code_kind="personal_agent",
     )
 
 
-def _level(row: EndpointDescriptor, policy: EffectivePolicy) -> str:
-    """The level the rule compares: the level in force, ``dangerous`` with the plain mark."""
-    if policy.requires_approval and has_plain_mark(row):
-        return "dangerous"
-    return policy.safety_level if policy.safety_level in RISK_LEVELS else "destructive"
+async def _visible_rows(session: AsyncSession, tenant_id: uuid.UUID) -> list[EndpointDescriptor]:
+    """Each operation a call by a login of the tenant finds.
 
-
-def _lowest_role(op_id: str) -> str:
-    """The lowest rule role that may call *op_id* (its role floor, or ``Reader``)."""
-    floor = role_floor_for(op_id)
-    return RULE_ROLES[0] if floor is None else _RULE_ROLE.get(floor, RULE_ROLES[-1])
-
-
-async def _rule_ops(
-    session: AsyncSession,
-    tenant_id: uuid.UUID | None,
-    entries: list[ClassificationEntry],
-    taxonomy: Taxonomy,
-) -> list[RuleOp]:
-    """Each operation a call by a login of the tenant finds, as the rule check sees it.
-
-    The same rows and values as dispatch
+    The same rows as dispatch
     (:func:`~meho_backplane.operations._lookup.lookup_descriptor`): the
     tenant's own copy of a connector in place of the built-in rows, the
-    tenant's on/off choice of a built-in operation, the installed packages,
-    and the policy in force
-    (:func:`~meho_backplane.operations.op_policy.policy_in_force`) with the
-    admin's per-operation edits. The classification is the one of
-    *entries* and *taxonomy* (the stored policy's or the planned file's).
+    tenant's on/off choice of a built-in operation, and the installed
+    packages. A row whose code is missing is left out.
     """
-    if tenant_id is None:
-        return []
-    group = aliased(OperationGroup)
-    stmt = (
-        select(EndpointDescriptor, group.group_key)
-        .outerjoin(group, EndpointDescriptor.group_id == group.id)
-        .where(
-            visible_scope_clause(
-                EndpointDescriptor,
-                tenant_id=tenant_id,
-                product=EndpointDescriptor.product,
-                version=EndpointDescriptor.version,
-                impl_id=EndpointDescriptor.impl_id,
-            ),
-            enabled_for_tenant_clause(tenant_id=tenant_id),
-            installed_owner_clause(),
-        )
+    stmt = select(EndpointDescriptor).where(
+        visible_scope_clause(
+            EndpointDescriptor,
+            tenant_id=tenant_id,
+            product=EndpointDescriptor.product,
+            version=EndpointDescriptor.version,
+            impl_id=EndpointDescriptor.impl_id,
+        ),
+        enabled_for_tenant_clause(tenant_id=tenant_id),
+        installed_owner_clause(),
     )
-    found = list((await session.execute(stmt)).tuples())
-    overrides = await load_overrides(
-        session, tenant_id=tenant_id, keys=(OpKey.of(row) for row, _ in found)
-    )
-    ops: list[RuleOp] = []
-    for row, group_key in found:
-        if await row_code_missing(session, tenant_id=tenant_id, row=row):
-            continue
+    rows = list((await session.execute(stmt)).scalars())
+    return [
+        row for row in rows if not await row_code_missing(session, tenant_id=tenant_id, row=row)
+    ]
+
+
+async def _runs_at_once(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    *,
+    before: PolicyDocuments,
+    after: PolicyDocuments,
+    rules: list[AgentRule],
+) -> dict[str, list[dict[str, str]]]:
+    """For each role, the operations a personal agent runs at once with *after*, not with *before*.
+
+    Each answer is the answer of the policy gate for a call with no target
+    and no params. The level in force is worked out once for each
+    operation; the two policy files change only the run-or-wait answer.
+    Each item names the connector, the operation, its level in force and
+    the rule of the file for that role (:func:`rule_ref`), when one fits.
+    An item that runs in an ordinary realm only also has the line
+    ``note`` (:data:`PROTECTED_REALM_NOTE`).
+    """
+    out: dict[str, list[dict[str, str]]] = {role: [] for role in RULE_ROLES}
+    for row in await _visible_rows(session, tenant_id):
         connector_id = connector_id_of(row)
-        classified = classify(OpCoordinates(connector_id, group_key, row.op_id), entries, taxonomy)
-        policy = policy_in_force(row, overrides.get(OpKey.of(row), []), classified)
-        ops.append(
-            RuleOp(
+        # The caller is a person's token: not an agent login, a service login or a hosted run.
+        level = await call_level(tenant_id, row, None, machine=False, session=session)
+        for role in RULE_ROLES:
+            facts = CallFacts(
+                operator=_personal_agent(tenant_id, role),
+                descriptor=row,
+                target=None,
                 connector_id=connector_id,
-                op_id=row.op_id,
-                level=_level(row, policy),
-                changes_rights=changes_rights_in_force(row),
-                keeps_waiting=_keeps_waiting(row, classified, policy),
-                lowest_role=_lowest_role(row.op_id),
+                decide_only=True,
+                documents=after,
+                level=level,
             )
-        )
-    return ops
+            planned = await _card_answer(facts)
+            if planned is None or await _card_answer(replace(facts, documents=before)):
+                continue
+            rule = rule_for(rules, role, connector_id)
+            item = {
+                "connector_id": connector_id,
+                "op_id": row.op_id,
+                "risk": level.level,
+                "rule": rule_ref(rule) if rule is not None else "",
+            }
+            if planned == _ORDINARY_REALM:
+                item["note"] = PROTECTED_REALM_NOTE
+            out[role].append(item)
+    for items in out.values():
+        items.sort(key=lambda item: (item["connector_id"], item["op_id"]))
+    return out
+
+
+async def _card_answer(facts: CallFacts) -> str | None:
+    """How the card counts the gate's answer: ``"runs"``, :data:`_ORDINARY_REALM` or ``None``.
+
+    :data:`_ORDINARY_REALM` when the policy lets the call run and only the
+    gate's realm check makes it wait
+    (:data:`~meho_backplane.operations.decide_call.REALM_RULE`). ``None`` when
+    it does not run.
+    """
+    from meho_backplane.operations._validate import gate_decision
+
+    decision = await gate_decision(facts)
+    if decision.verdict is PermissionVerdict.AUTO_EXECUTE:
+        return "runs"
+    if decision.verdict is PermissionVerdict.NEEDS_APPROVAL and decision.rule == REALM_RULE:
+        return _ORDINARY_REALM
+    return None
 
 
 async def _tenants_above_limit(session: AsyncSession, limit: str) -> list[dict[str, Any]]:
@@ -192,22 +223,22 @@ async def agents_plan(
     before: dict[str, Any] | None,
     document: dict[str, Any],
     install_document: dict[str, Any] | None,
-    sides: tuple[
-        tuple[list[ClassificationEntry], Taxonomy], tuple[list[ClassificationEntry], Taxonomy]
-    ],
     custom_policy: bool,
 ) -> tuple[dict[str, Any], list[str]]:
     """The diff sections and the warnings of the personal agent rules.
 
-    *document* is the planned document, without mistakes. *sides* holds the
-    classification entries and the taxonomy before the import (the stored
-    policy) and after it (the file). The stored rules are read with the
-    stored classifications, and the file's rules with the file's. With the
-    ``CUSTOM_POLICY`` switch off, only the rules added, changed and removed
-    are shown (``agents``).
+    *document* is the planned document, without mistakes; *before* is the
+    stored one of the same scope, and *install_document* the install's
+    stored file. A tenant's plan shows the rules added, changed and removed
+    (``agents``) and what starts to run at once (``runs_at_once``) on every
+    install, because the gate always reads the stored
+    rules. When a role's list names an operation, the
+    plan also holds ``runs_at_once_note`` (:data:`NO_TARGET_NOTE`). An
+    install's plan lists the tenants above a
+    lowered limit (``agents_above_limit``) only with *custom_policy*.
     """
-    if not custom_policy:
-        return (agents_diff(before, document) if scope == "tenant" else {}), []
+    if scope == "install" and not custom_policy:
+        return {}, []
     if scope == "install":
         limit = personal_agent_limit(document, custom_policy=True)
         found = await _tenants_above_limit(session, limit)
@@ -218,15 +249,33 @@ async def agents_plan(
         ]
         return ({"agents_above_limit": found} if found else {}), warnings
     diff = agents_diff(before, document)
-    if not diff:
-        return {}, []
-    limit = personal_agent_limit(install_document, custom_policy=True)
-    old_side, new_side = sides
-    diff["runs_at_once"] = runs_at_once_by_role(
-        rules_from_document(document),
-        limit=limit,
-        ops=await _rule_ops(session, tenant_id, *new_side),
-        before=rules_from_document(before),
-        before_ops=await _rule_ops(session, tenant_id, *old_side),
+    if tenant_id is None or not (diff or _approvals_change(before, document)):
+        return diff, []
+    # Imported here: the plan service imports this module.
+    from meho_backplane.policy.service import builtin_install_document
+
+    install = builtin_install_document() if install_document is None else install_document
+    runs_at_once = await _runs_at_once(
+        session,
+        tenant_id,
+        before=PolicyDocuments(install, before),
+        after=PolicyDocuments(install, document),
+        rules=rules_from_document(document),
     )
+    if diff or any(runs_at_once.values()):
+        diff["runs_at_once"] = runs_at_once
+    if any(runs_at_once.values()):
+        diff["runs_at_once_note"] = NO_TARGET_NOTE
     return diff, []
+
+
+def _approvals_change(before: dict[str, Any] | None, document: dict[str, Any]) -> bool:
+    """True when the file adds, changes or removes an entry of its ``approvals`` part.
+
+    A file whose part can be read where the stored one cannot (or the other
+    way) changes it too: every call waits while it cannot be read.
+    """
+    if bool(not_readable_in(None, before)) != bool(not_readable_in(None, document)):
+        return True
+    changes = approvals_diff(before, document).get("approvals") or {}
+    return any(changes.get(key) for key in ("added", "changed", "removed"))

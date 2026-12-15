@@ -198,11 +198,12 @@ rows in the realm `meho`.
 `meho-cli-approve`. The flow asks for the password, and for the one-time
 code when the person has set one up. It has no other step. It gives the
 sign-in the approval level `meho-approve` (level 2 of the realm's sign-in
-levels); a sign-in through your company login does not get it. With the
-default `APPROVAL_SIGN_IN_LEVEL=auto`, MEHO requires the level as soon as
-its check of the approval sign-in is `ok`
-([The approval level](../keycloak-realm.md#the-approval-level)). Every install needs this flow and
-its binding.
+levels); a sign-in through your company login does not get it. MEHO asks
+for no level at an approve, so both sign-ins approve
+([The approval level](../keycloak-realm.md#the-approval-level)). MEHO
+shows whether the flow and its binding are in place
+(`approvals.sign_in` in `/api/v1/health`), and `meho doctor` warns when
+they are not.
 
 - **MEHO's built-in Keycloak in front of yours (this page):** the install
   makes the flow and binds it at every `helm upgrade`. On an older install

@@ -46,6 +46,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -908,3 +909,34 @@ def test_sweep_fails_a_secret_line_from_the_structured_logger(tmp_path: Path, wo
     assert "2 passed" in out and "1 error" in out, out
     assert "secret-leak pattern matched" in out, out
     assert "ERROR test_probe.py::test_secret_line_through_structured_logger" in out, out
+
+
+def test_console_login_secrets_never_reach_a_log_line(
+    monkeypatch: pytest.MonkeyPatch, log_buffer: io.StringIO
+) -> None:
+    """A log line that carries the settings holds neither console login value.
+
+    The console's Keycloak client secret and session key are read from the
+    environment into the settings. Logging the settings object, or one of the
+    two fields, must print a mask and never the value.
+    """
+    run = uuid.uuid4().hex[:8]
+    client_value = "-".join(("console", "client", "sentinel", run))
+    session_value = "-".join(("console", "session", "sentinel", run))
+    monkeypatch.setenv("UI_KEYCLOAK_CLIENT_SECRET", client_value)
+    monkeypatch.setenv("UI_SESSION_ENCRYPTION_KEY", session_value)
+    get_settings.cache_clear()
+    settings = get_settings()
+
+    log = structlog.get_logger()
+    log.info("settings_loaded", settings=settings)
+    log.info(
+        "console_login_settings",
+        client_secret=settings.ui_keycloak_client_secret,
+        session_key=settings.ui_session_encryption_key,
+    )
+
+    captured = log_buffer.getvalue()
+    assert "settings_loaded" in captured and "console_login_settings" in captured
+    assert client_value not in captured
+    assert session_value not in captured

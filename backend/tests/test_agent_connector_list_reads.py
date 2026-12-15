@@ -8,7 +8,7 @@ With the agent's list bound (``connector_limit``):
 * a stored result keeps the list, and a read finds only a result stored
   under a list inside the reader's own (paging, a query and an inventory
   load); a result stored without a list is a miss;
-* the fetch of an approved secret reveal is refused with
+* a read of the state of an approved secret reveal on MCP is refused with
   ``connector_not_allowed`` when the request's connector, or the connector
   of its stored target, is not in the list; one audit row, nothing runs;
 * ``query_topology`` is not registered for an agent with a list when the
@@ -48,7 +48,7 @@ from meho_backplane.connectors.registry import clear_registry, register_connecto
 from meho_backplane.connectors.schemas import FingerprintResult, ProbeResult
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog
-from meho_backplane.mcp.tools._call_operation_reveal import fetch_reveal_over_mcp
+from meho_backplane.mcp.tools._call_operation_status import read_own_request_over_mcp
 from meho_backplane.operations import dispatch, register_typed_operation, reset_dispatcher_caches
 from meho_backplane.operations._target_connector_limit import connector_limit
 from meho_backplane.operations.deny_reasons import CONNECTOR_NOT_ALLOWED
@@ -62,6 +62,7 @@ from tests._reveal_fetch_helpers import (
     fetch_on_value_page,
     register_vault_read,
 )
+from tests._target_hash_helpers import record_target_hash
 from tests.mcp_test_fixtures import (
     build_operator,
     required_settings_env,  # noqa: F401 -- pytest-discovered autouse fixture
@@ -274,18 +275,18 @@ async def test_agent_tool_refusal_names_no_connector_outside_the_list() -> None:
     assert CONNECTOR_ID in str(refused.value)
 
 
-# --- the fetch of an approved secret reveal ----------------------------------
+# --- the state read of an approved secret reveal on MCP ----------------------
 
 
 @pytest.fixture
 async def vault(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MCP_REVEAL_FETCH", "true")
+    monkeypatch.setenv("MCP_OWN_REQUEST_STATUS", "true")
     get_settings.cache_clear()
     await register_vault_read()
 
 
-async def _fetch(request_id: UUID) -> dict[str, Any]:
-    return await fetch_reveal_over_mcp(
+async def _read_state(request_id: UUID) -> dict[str, Any]:
+    return await read_own_request_over_mcp(
         _PERSON,
         {"connector_id": CONNECTOR_ID, "op_id": READ_OP, "approval_request_id": str(request_id)},
     )
@@ -294,7 +295,7 @@ async def _fetch(request_id: UUID) -> dict[str, Any]:
 async def _reveal_audit_outcomes(request_id: UUID) -> list[Any]:
     async with get_sessionmaker()() as session:
         rows = (
-            (await session.execute(select(AuditLog).where(AuditLog.path == "approval.reveal")))
+            (await session.execute(select(AuditLog).where(AuditLog.path == "approval.status")))
             .scalars()
             .all()
         )
@@ -313,6 +314,8 @@ async def _store_target(request_id: UUID, monkeypatch: pytest.MonkeyPatch, produ
         assert row is not None
         row.target_id = target.id
         await session.commit()
+    # The target is a stand-in, not a stored row (record_target_hash).
+    await record_target_hash(request_id, target)
 
     async def resolve(session: Any, tenant_id: Any, target_id: Any, **_: Any) -> Any:
         return target if target_id == target.id else None
@@ -330,10 +333,10 @@ def _assert_not_allowed(answer: dict[str, Any], *, outside: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("vault")
-async def test_reveal_fetch_of_an_allowed_connector_passes_the_list_and_is_refused() -> None:
+async def test_reveal_state_read_of_an_allowed_connector_passes_the_list_and_is_refused() -> None:
     request_id = await approved_reveal(_PERSON)
     with connector_limit(_ONLY_VAULT):
-        answer = await _fetch(request_id)
+        answer = await _read_state(request_id)
     assert answer["extras"]["error_code"] == "reveal_console_only", answer
     assert SECRET_VALUE not in str(answer)
 
@@ -341,12 +344,12 @@ async def test_reveal_fetch_of_an_allowed_connector_passes_the_list_and_is_refus
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("vault")
 @pytest.mark.parametrize("allowed", [frozenset({_OTHER}), frozenset()])
-async def test_reveal_fetch_of_a_connector_outside_the_list_is_refused(
+async def test_reveal_state_read_of_a_connector_outside_the_list_is_refused(
     allowed: frozenset[str],
 ) -> None:
     request_id = await approved_reveal(_PERSON)
     with connector_limit(allowed):
-        answer = await _fetch(request_id)
+        answer = await _read_state(request_id)
     _assert_not_allowed(answer, outside=CONNECTOR_ID)
     assert await _reveal_audit_outcomes(request_id) == [CONNECTOR_NOT_ALLOWED]
     # Nothing ran: the person still gets the value on the value page.
@@ -355,40 +358,40 @@ async def test_reveal_fetch_of_a_connector_outside_the_list_is_refused(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("vault")
-async def test_reveal_fetch_of_a_target_of_another_connector_is_refused(
+async def test_reveal_state_read_of_a_target_of_another_connector_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     request_id = await approved_reveal(_PERSON)
     await _store_target(request_id, monkeypatch, "clusteros")
     with connector_limit(_ONLY_VAULT):
-        answer = await _fetch(request_id)
+        answer = await _read_state(request_id)
     _assert_not_allowed(answer, outside="clusteros")
     assert await _reveal_audit_outcomes(request_id) == [CONNECTOR_NOT_ALLOWED]
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("vault")
-async def test_reveal_fetch_of_a_target_of_an_allowed_connector_is_not_refused(
+async def test_reveal_state_read_of_a_target_of_an_allowed_connector_is_not_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     request_id = await approved_reveal(_PERSON)
     await _store_target(request_id, monkeypatch, "vault")
     with connector_limit(_ONLY_VAULT):
-        answer = await _fetch(request_id)
+        answer = await _read_state(request_id)
     assert answer["extras"].get("error_code") != CONNECTOR_NOT_ALLOWED
     assert CONNECTOR_NOT_ALLOWED not in await _reveal_audit_outcomes(request_id)
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("vault")
-async def test_reveal_fetch_of_a_target_that_is_gone_is_refused(
+async def test_reveal_state_read_of_a_target_that_is_gone_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     request_id = await approved_reveal(_PERSON)
     await _store_target(request_id, monkeypatch, "vault")
     monkeypatch.setattr(target_resolver, "resolve_target_by_id", _no_target)
     with connector_limit(_ONLY_VAULT):
-        answer = await _fetch(request_id)
+        answer = await _read_state(request_id)
     _assert_not_allowed(answer, outside="clusteros")
 
 

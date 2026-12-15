@@ -126,8 +126,6 @@ secure state (each is stated once, in full, on the published docs site's
   (`secret/tenants/{tenant_id}/`) — the per-tenant credential guard is on
   by default; emptying it is a documented downgrade for single-tenant /
   mid-migration only.
-- **`config.approvalAllowSelfApproval` left at `"false"`** — four-eyes
-  enforced; `"true"` is an audited emergency break-glass only.
 - **Deploy by digest + verify signature** — pin `image.digest`
   (`sha256:…`) and `cosign verify` it before rollout, beyond the immutable
   `image.tag`.

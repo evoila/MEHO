@@ -17,6 +17,7 @@ looked like a run of the edited operation. Now:
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Iterator
 
@@ -151,13 +152,14 @@ async def test_removing_a_risk_level_override_writes_a_config_change_row() -> No
     await _seed(tenant_id)
     service = ReviewService(_operator(tenant_id))
     await service.edit_op(_CONNECTOR_ID, _EDITED_OP, tenant_id=tenant_id, safety_level="dangerous")
+    # The removal lowers the level in force, so the person signed in just now.
+    signed_in = _operator(tenant_id).model_copy(update={"auth_time": int(time.time())})
 
-    await service.remove_op_override(
+    await ReviewService(signed_in).remove_op_override(
         _CONNECTOR_ID,
         _EDITED_OP,
         override_tenant_id=tenant_id,
         reason=None,
-        person_present=False,
     )
 
     rows = await _rows("meho_connector_edit_op")

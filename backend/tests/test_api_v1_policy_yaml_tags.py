@@ -6,8 +6,7 @@
 ``!!bool maybe``, ``!!timestamp abc`` and ``!!int abc`` make the YAML library
 raise while it builds the value. Validate, preview and import answer such a
 file like any other mistake: one sentence with the line, the same status
-codes as a date that is no real date, with ``CUSTOM_POLICY`` on and off
-(``POLICY_CLASSIFICATION`` on, so the import reads the file when it is off).
+codes as a date that is no real date.
 The answer never repeats the value, and nothing is stored or waits.
 
 Drives the production ``meho_backplane.main:app``. DB is the autouse
@@ -26,9 +25,7 @@ from sqlalchemy import select
 
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, PolicyRevision, TenantPolicy
-from meho_backplane.policy.limits import not_read_mistake
 from meho_backplane.policy.risk_levels import RISK_LEVELS_NOT_IN_THIS_VERSION
-from meho_backplane.settings import get_settings
 
 from . import _install_limits_helpers as h
 from ._install_limits_helpers import (
@@ -55,15 +52,6 @@ _FILES = {
 }
 
 
-@pytest.fixture(name="switch", params=["on", "off"])
-def switch_fixture(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.setenv("CUSTOM_POLICY", "true" if request.param == "on" else "false")
-    # The import needs this older switch while CUSTOM_POLICY is off.
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    get_settings.cache_clear()
-    return str(request.param)
-
-
 async def _stored() -> list[Any]:
     async with get_sessionmaker()() as session:
         return [
@@ -81,7 +69,7 @@ async def _stored() -> list[Any]:
 )
 @pytest.mark.parametrize("where", sorted(_FILES))
 async def test_a_tagged_value_yaml_cannot_build_is_refused_with_its_line(
-    client: TestClient, embedding: AsyncMock, switch: str, value: str, yaml_type: str, where: str
+    client: TestClient, embedding: AsyncMock, value: str, yaml_type: str, where: str
 ) -> None:
     await h.setup_ops(embedding)
     template, line = _FILES[where]
@@ -150,18 +138,15 @@ _UNTAGGED = "the value cannot be read; fix the value or put it in quotes."
     ids=["bool", "int", "seq", "in-a-list", "str-on-line-3"],
 )
 async def test_a_tagged_merge_value_that_brings_in_risk_levels_is_a_mistake(
-    client: TestClient, embedding: AsyncMock, switch: str, merge: str, line: int
+    client: TestClient, embedding: AsyncMock, merge: str, line: int
 ) -> None:
     await h.setup_ops(embedding)
     content = f"policy: v1\n{merge}\n"
     assert content.splitlines()[line - 1].startswith("<<:")
-    if switch == "on":
-        expected = [
-            f"Line {line}: `risk_levels` comes in through a merge key (`<<`). "
-            f"{RISK_LEVELS_NOT_IN_THIS_VERSION}"
-        ]
-    else:
-        expected = [not_read_mistake("risk_levels")]
+    expected = [
+        f"Line {line}: `risk_levels` comes in through a merge key (`<<`). "
+        f"{RISK_LEVELS_NOT_IN_THIS_VERSION}"
+    ]
     await _assert_refused(_ask(client, content), expected, None)
 
 
@@ -212,7 +197,7 @@ async def test_a_tagged_merge_value_that_brings_in_risk_levels_is_a_mistake(
     ],
 )
 async def test_an_untagged_value_yaml_cannot_build_names_no_tag(
-    client: TestClient, embedding: AsyncMock, switch: str, content: str, line: int, hidden: str
+    client: TestClient, embedding: AsyncMock, content: str, line: int, hidden: str
 ) -> None:
     await h.setup_ops(embedding)
     expected = [f"Line {line}: {_UNTAGGED}"]
@@ -245,7 +230,7 @@ def _tagged(line: int, yaml_type: str) -> str:
     ids=["two-bad-keys", "bad-key-and-null-key", "two-bad-keys-in-an-item", "one", "real-repeat"],
 )
 async def test_a_key_yaml_cannot_build_is_never_a_repeated_key(
-    client: TestClient, embedding: AsyncMock, switch: str, content: str, expected: list[str]
+    client: TestClient, embedding: AsyncMock, content: str, expected: list[str]
 ) -> None:
     await h.setup_ops(embedding)
     await _assert_refused(_ask(client, content), expected, None)
@@ -258,7 +243,7 @@ async def test_a_key_yaml_cannot_build_is_never_a_repeated_key(
     ids=["bool-on-a-list", "str-on-a-mapping", "seq-on-text"],
 )
 async def test_a_known_tag_on_the_wrong_kind_of_value_names_the_tag(
-    client: TestClient, embedding: AsyncMock, switch: str, value: str, yaml_type: str
+    client: TestClient, embedding: AsyncMock, value: str, yaml_type: str
 ) -> None:
     await h.setup_ops(embedding)
     content = f"policy: v1\ndescription: {value}\n"
@@ -276,23 +261,20 @@ async def test_a_known_tag_on_the_wrong_kind_of_value_names_the_tag(
     ids=["null-key-on-line-3", "str-key-on-line-3", "quoted-key-on-line-3"],
 )
 async def test_only_a_text_key_brings_in_risk_levels_through_a_merge(
-    client: TestClient, embedding: AsyncMock, switch: str, merges: str, line: int
+    client: TestClient, embedding: AsyncMock, merges: str, line: int
 ) -> None:
     await h.setup_ops(embedding)
     content = f"policy: v1\n{merges}\n"
-    if switch == "on":
-        expected = (
-            f"Line {line}: `risk_levels` comes in through a merge key (`<<`). "
-            f"{RISK_LEVELS_NOT_IN_THIS_VERSION}"
-        )
-    else:
-        expected = not_read_mistake("risk_levels")
+    expected = (
+        f"Line {line}: `risk_levels` comes in through a merge key (`<<`). "
+        f"{RISK_LEVELS_NOT_IN_THIS_VERSION}"
+    )
     answers = _ask(client, content)
     assert [a.status_code for a in answers] == [200, 200, 422], answers[-1].text
     for answer in answers:
         mistakes = answer.json()["mistakes"]
         assert expected in mistakes, answer.text
-        assert [m for m in mistakes if "merge key" in m] == ([expected] if switch == "on" else [])
+        assert [m for m in mistakes if "merge key" in m] == [expected]
     assert await _stored() == []
 
 
@@ -303,7 +285,7 @@ async def test_only_a_text_key_brings_in_risk_levels_through_a_merge(
     ids=["bad-merge-inside", "list-key-inside"],
 )
 async def test_a_mistake_inside_a_tagged_value_names_its_own_line_not_the_tag(
-    client: TestClient, embedding: AsyncMock, switch: str, value: str, line: int
+    client: TestClient, embedding: AsyncMock, value: str, line: int
 ) -> None:
     await h.setup_ops(embedding)
     content = f"policy: v1\ndescription: {value}\n"

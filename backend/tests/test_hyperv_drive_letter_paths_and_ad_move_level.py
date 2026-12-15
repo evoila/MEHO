@@ -14,9 +14,8 @@
   letter paths gives the fields of release 0.49.
 * ``msad.ou.move``: the moved object takes the inherited rights of its new
   parent. The row declares ``changes_rights=True`` and registers at
-  ``dangerous`` with no approval mark, the level the rule table gives. With
-  ``CUSTOM_POLICY`` on, the fixed rule ``target_rights_waits`` holds a call
-  of it, also under a standing grant.
+  ``dangerous`` with no approval mark, the level the rule table gives. A
+  standing grant covers a call of it.
 """
 
 from __future__ import annotations
@@ -39,17 +38,16 @@ from meho_backplane.connectors.hyperv.ops_export import hyperv_export_vm
 from meho_backplane.connectors.msad import MsadConnector
 from meho_backplane.connectors.msad import ops_ou as msad_ops_ou
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
-from meho_backplane.db.models import EndpointDescriptor
+from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import reset_handler_cache
-from meho_backplane.operations._validate import _person_park_reason, validate_params
+from meho_backplane.operations._validate import policy_gate, validate_params
 from meho_backplane.operations.attribute_rules import facts_of, lowest_level
 from meho_backplane.operations.caller_address import has_caller_address
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.operations.typed_register import clear_typed_op_snapshot
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
-from tests._sandbox_mode_helpers import turn_sandbox_mode_off
 from tests.approval_table import register_all_descriptors
 from tests.test_connectors_hyperv import _run, _script_from_call
 from tests.test_rights_marks_of_login_and_firewall_writes import (
@@ -58,7 +56,6 @@ from tests.test_rights_marks_of_login_and_firewall_writes import (
     _seed_target,
     _waiting_ops,
 )
-from tests.test_target_change_is_rights_change import _request_audit_row
 
 _HYPERV = "hyperv-ssh-2022.x"
 _MSAD = "msad-ssh-2022.x"
@@ -95,7 +92,6 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("CUSTOM_POLICY", "false")
     get_settings.cache_clear()
     clear_typed_op_snapshot()
     yield
@@ -163,9 +159,16 @@ async def test_a_person_s_msad_move_in_the_web_interface_waits() -> None:
         principal_kind=PrincipalKind.USER,
         web_session=True,
     )
-    reason = _person_park_reason(person, row)
-    assert reason is not None
-    assert reason.startswith("safety_level=dangerous;")
+    verdict, reason = await policy_gate(
+        operator=person,
+        descriptor=row,
+        target=None,
+        connector_id=_MSAD,
+        params={},
+        decide_only=True,
+    )
+    assert verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert reason is not None and "level in force: dangerous" in reason
 
 
 async def test_the_chain_script_checks_each_parent_ahead_of_its_read() -> None:
@@ -255,14 +258,11 @@ async def test_the_chain_is_refused_at_a_middle_row_parent_without_a_drive_lette
 
 
 @pytest.mark.asyncio
-async def test_a_chain_call_is_refused_at_a_parent_without_a_drive_letter(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_a_chain_call_is_refused_at_a_parent_without_a_drive_letter() -> None:
     """A whole ``call_operation`` of ``hyperv.disks.vhd.chain`` with a stand-in host.
 
     The host is asked once, for the chain read, and the answer is the refusal.
     """
-    turn_sandbox_mode_off(monkeypatch)
     reset_dispatcher_caches()
     reset_handler_cache()
     clear_registry()
@@ -322,22 +322,11 @@ def moves(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "custom_policy", [False, True], ids=["custom_policy_off", "custom_policy_on"]
-)
-async def test_with_custom_policy_on_target_rights_waits_holds_the_move_under_a_grant(
-    monkeypatch: pytest.MonkeyPatch, moves: list[str], custom_policy: bool
-) -> None:
-    """A service login with a standing grant calls ``msad.ou.move``.
+async def test_a_standing_grant_covers_the_move(moves: list[str]) -> None:
+    """The move is ``dangerous`` on a target that is not high risk: a standing grant covers it.
 
-    With ``CUSTOM_POLICY`` off, the grant covers the call and it runs. With
-    the switch on, the call waits for a person by the fixed rule
-    ``target_rights_waits``, and the grant does not cover it.
+    The policy model covers by level only.
     """
-    turn_sandbox_mode_off(monkeypatch)
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    monkeypatch.setenv("CUSTOM_POLICY", "true" if custom_policy else "false")
-    get_settings.cache_clear()
     row = await _row(_MSAD, "msad.ou.move")
     assert (row.safety_level, row.changes_rights, row.requires_approval) == (
         "dangerous",
@@ -360,13 +349,6 @@ async def test_with_custom_policy_on_target_rights_waits_holds_the_move_under_a_
         },
     )
 
-    if not custom_policy:
-        assert answer["status"] == "ok", answer
-        assert moves == ["OU=Web,DC=example,DC=test"]
-        assert await _waiting_ops() == []
-        return
-    assert answer["status"] == "awaiting_approval", answer
-    assert moves == []
-    assert await _waiting_ops() == ["msad.ou.move"]
-    request_audit = await _request_audit_row(answer)
-    assert "floor:target_rights_waits" in request_audit.payload["wait_reason"]
+    assert answer["status"] == "ok", answer
+    assert moves == ["OU=Web,DC=example,DC=test"]
+    assert await _waiting_ops() == []

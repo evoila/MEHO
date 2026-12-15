@@ -2,22 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 #
-# custom-policy-check.sh: run the checks of the custom policy sandbox test.
+# custom-policy-check.sh: check the policy model on a test install.
 #
-# One run checks that, with the switch CUSTOM_POLICY on, the custom policy
-# model and every fixed rule work on a real install, through MEHO's own
-# paths: the web console, the `meho` command line, MCP, and REST with a
-# login's token. For each check the script prints [ok], [FAIL] or [skip],
-# the caller, the path, and the audit row ids.
+# One run checks that the policy model of release 0.50 works on a real
+# install, through MEHO's own paths: the web console, the `meho` command
+# line, MCP, and REST with a login's token. For each check the script
+# prints [ok], [FAIL] or [skip], the caller, the path, and the audit row ids.
 #
-# The script runs only against an install in sandbox mode
-# (docs/decisions/sandbox-mode.md). Every step goes to the one install it
-# checked at its start. It reads every token, target and operation from
-# the environment. It never approves a request: a person does that in the
-# web console when the script asks.
+# The script runs only against a test install: one where test mode
+# (YOLO_MODE) is on. It reads yolo_mode of /api/v1/health at its start.
+# Every step goes to the one install it checked at its start. It reads
+# every token, target and operation from the environment. It never approves
+# a request: a person does that in the web console when the script asks.
 #
-# The expected rule ids sit next to each check. Each one names its row in
-# the rule table of docs/codebase/policy-evaluator.md.
+# The expected rule ids sit next to each check. The code of the policy model
+# and the rule tables of the docs name each one; the script's test checks
+# both (RuleIdTest in scripts/tests/test_custom_policy_check.py).
 #
 # How to run it, and what each check proves: docs/acceptance/custom-policy-check.md.
 
@@ -32,89 +32,94 @@ set -Eeuo pipefail
 
 usage() {
     cat <<'HELP'
-custom-policy-check.sh: run the checks of the custom policy sandbox test.
+custom-policy-check.sh: check the policy model on a test install.
 
 Usage:
   bash scripts/acceptance/custom-policy-check.sh [--backplane URL]
-  bash scripts/acceptance/custom-policy-check.sh --record-baseline FILE [--backplane URL]
   bash scripts/acceptance/custom-policy-check.sh --dry-run DIR
 
-  --backplane URL         The install. Default: $MEHO_BACKPLANE.
-  --record-baseline FILE  With the switch CUSTOM_POLICY off, save the answers
-                          that check 7 compares with, then stop. Run this
-                          once before the switch is turned on.
-  --dry-run DIR           Read every answer from the recorded answers in
-                          DIR (one file <step>.json each). For the script's
-                          own test.
-  -h, --help              Print this text.
+  --backplane URL  The install. Default: $MEHO_BACKPLANE.
+  --dry-run DIR    Read every answer from the recorded answers in DIR (one
+                   file <step>.json each). For the script's own test.
+  -h, --help       Print this text.
 
 Before any call, it stops with exit code 2 when:
   - tracing (bash -x) is on;
   - a setting is missing, or a CPC_PARAMS_* value is not a JSON object;
   - the install that the meho command line stored at its last `meho login`
     is not the install of --backplane;
-  - /ready does not answer HTTP 200 with "status": "ready" and
-    "sandbox_mode": "on" (a 503 answer stops it too);
-  - the switch CUSTOM_POLICY (features.policy.custom_policy of /ready) is
-    not on, or cannot be read. --record-baseline needs it off.
+  - CPC_OP_DESTRUCTIVE_RUN is the same call as CPC_OP_DESTRUCTIVE (the same
+    connector, operation, target and params). Check 14 runs
+    CPC_OP_DESTRUCTIVE_RUN, so it needs a disposable object of its own;
+  - CPC_OP_WRITE and another CPC_OP_* setting name the same operation (the
+    target does not count). Check 9 raises the level of CPC_OP_WRITE until
+    the take-back at the end, so no other check may use that operation.
+Then it reads the install, and stops with exit code 2 when:
+  - /ready does not answer HTTP 200 with "status": "ready" (a 503 answer
+    stops it too);
+  - GET /api/v1/health does not answer HTTP 200 for the login of
+    CPC_ADMIN_TOKEN, so the script cannot read whether test mode is on;
+  - test mode is not on ("yolo_mode": "on" of /api/v1/health). The script
+    runs only on a test install;
+  - MEHO wrote no audit row for the script's own GET requests. MEHO
+    writes none while the setting AUDIT_WRAPPER_ROWS_RETIRED is on. The
+    script needs it off: some checks prove a refusal by the audit row of
+    the refused request. No answer of MEHO shows this setting itself.
 It prints the install's address and version (GET /version).
 
 What it does:
-  It runs the checks 1 to 6 and 8 to 11 with the switch on. Then it
-  withdraws every request it made that still waits, asks the person to
-  remove what they added for the checks, and reads back that it is gone.
-  Last, a person turns the switch off, and check 7 compares the answers
-  with the baseline. The install ends with the switch off.
+  It runs the checks in the order of the list below. Then it withdraws
+  every request it made that still waits, asks the person to take back what
+  they changed for the checks, and reads back that it is gone.
 
   The script never approves or decides a request. Its one approve call is
-  the agent's attempt in check 6, which MEHO must refuse. MEHO gives back a
-  request that already waits (extras.approval_request_reused) only for a
-  call with the same work reference while APPROVAL_SAME_CALL_REUSE is on,
-  and for a retry with the same idempotency_key. The script sends no
-  idempotency_key, on REST, MCP or the meho command line.
-  Each request of a run is sent with a work reference of its own, so MEHO
-  never gives the first request of check 10 back for its second call. A
-  request given back that is on this run's list is this run's. One that is
-  not on the list waited before this run: the check fails, and the script
-  never asks anyone to approve that request and never withdraws it. Check
-  10 makes its second call only when it read the state of its first
-  request (HTTP 200) and that state is not pending. While the first request
-  still waits, or when its state could not be read, both parts of the
-  second call print [skip] and no second call is sent.
+  the service login's attempt in check 6, which MEHO must refuse. MEHO gives
+  back a request that already waits (extras.approval_request_reused) only
+  for a call with the same work reference while APPROVAL_SAME_CALL_REUSE is
+  on, and for a retry with the same idempotency_key. The script sends no
+  idempotency_key, on REST, MCP or the meho command line. Each request of a
+  run is sent with a work reference of its own. A request given back that
+  is on this run's list is this run's. One that is not on the list waited
+  before this run: the check fails, and the script never asks anyone to
+  approve that request and never withdraws it.
 
   Each call sends a work reference of its own: the run's reference and the
-  step, for example custom-policy-check-<run>-c6-delete-person (the
-  Meho-Work-Ref header, and --work-ref for meho). So each request of the run
-  has its own work reference, and an approve of one work reference in the
-  web console or on the command line covers one request of the run at most.
-  A read the script repeats (for example the audit read of check 11) may
-  send the same reference again; a read makes no request.
+  step, for example custom-policy-check-<run>-c12-service-dangerous (the
+  Meho-Work-Ref header, and --work-ref for meho). So an approve of one work
+  reference in the web console or on the command line covers one request of
+  the run at most. A read the script repeats may send the same reference
+  again; a read makes no request.
   It takes back only what this run made: each request whose work reference
   starts with the run's reference, and each person step that was done. A
-  waiting request of its logins without that reference stays, with a [note]
-  line. A queue that cannot be read prints a [left] line, and so does a
-  waiting request of this run whose sender is none of the logins it knows.
-  A request whose state cannot be read, or that cannot be withdrawn, prints
-  a [left] line with its id and its login. So does each request of the list
-  that a stop during the clean-up leaves. So do an override, the agent rule
-  and the role whose removal it cannot confirm. When the overrides cannot
-  be read at the start, the person steps that edit one do not run.
+  person step that makes calls in the web console names the work reference
+  to type for them, so a request the person made there has this run's
+  reference too. A person step that imports the tenant's policy file names
+  the work reference for meho policy import --work-ref, so an import of this
+  run that still waits is withdrawn too. A waiting request of its logins
+  without that reference stays, with a [note] line. A queue that cannot be
+  read prints a [left] line, and so does a waiting request of this run whose
+  sender is none of the logins it knows. A request whose state cannot be
+  read, or that cannot be withdrawn, prints a [left] line with its id and
+  its login. So does each request of the list that a stop during the
+  clean-up leaves. So does an override or a policy file that is not as
+  before the run. When the overrides or the tenant's policy file cannot be
+  read at the start, the person steps that change them do not run.
 
-  A step that needs a person in the web console prints what to do and asks
-  "Is it done?". With no terminal, or when the person answers no, it prints
+  When the run stops early (an error, Ctrl-C or a stop signal), it asks
+  nothing. It reads back each change of a person step that was done or
+  under way, and prints one [left] line for each one that is not as before
+  the run, with what a person must do. A standing grant that MEHO made and
+  the run did not revoke prints a [left] line too. So does a grant request
+  of check 13 whose answer the run did not read.
+
+  A step that needs a person prints what to do and asks "Is it done?". With
+  no terminal, or when the person answers no, it prints
   "[skip] check N (...): needs a person", and every later step that needs
   that person step prints "not run: waits for the person step N". It never
-  runs a step that a person step guards: the destructive call, the root
-  command and the deletes of check 6 wait for the person to confirm that
-  their targets are disposable systems. A [skip] line never counts as
-  passed.
-
-  A line of checks 1 to 6, 10 and 11 that expects a caller kind is never
-  [ok] while its audit row holds no caller_kind field. It is [FAIL] when
-  another part of the line failed, else one "[skip] ... the caller kind)"
-  line. The summary counts these lines as "caller kind not proven: N". A
-  caller_kind of null, a wrong caller kind and an audit row that is not
-  found are [FAIL].
+  runs a step that a person step guards: every call of a destructive
+  operation waits for the person to confirm that the targets of
+  CPC_OP_DESTRUCTIVE and CPC_OP_DESTRUCTIVE_RUN are disposable systems. A
+  [skip] line never counts as passed.
 
 Exit codes:
   0  every check passed
@@ -126,91 +131,104 @@ Exit codes:
      [left] lines are still printed.
 
 Checks:
-   1  a lowered level: a person in the console runs the operation at once
-   2  a re-levelled operation: an Operator cannot approve it, an Admin can
-   3  a carried-over "always wait": needs a preview, then waits
-   4  an agent policy: a personal agent runs, a service login waits
-   5  an approver policy: only the custom role approves
-   6  each fixed rule waits; an agent's policy import (policy.apply) is
-      refused; an agent's approve attempt is refused
-   8  a write is never lowered below caution (console and token)
-   9  every policy change in the console needs a fresh sign-in
-  10  a person approves their own agent's request in the console, and the
-      command line refuses it
-  11  each login of MEHO's own code writes its caller kind
-   7  the switch off again: every answer, and who may approve, is as before
+   1  lowering a level: not in release 0.50, always [skip]
+   5  custom roles: not in release 0.50, always [skip]
+   6  the fixed rules: a destructive call needs a preview first, and a
+      service login's approve attempt is refused
+   8  a level is never set below the level in the code (a REST edit and a
+      policy file preview)
+   9  an Admin's own change of the policy needs a fresh sign-in
+  11  the check runner writes the caller kind system
+  12  the default policy for a person, a personal agent and a service agent
+  13  a standing grant covers a dangerous call, also one that reads a
+      credential; MEHO makes no standing grant for a destructive operation
+  14  an Operator approves dangerous (their own request and an agent's);
+      only an Admin approves destructive
+  15  an imported operation that nobody confirmed waits for every caller
+  16  a multi-step operation has the level of its highest step, and one
+      approval covers the steps on the card
+  17  test mode: the robot login approves an agent's request in the web
+      console, and the audit row names the test mode rule
+  18  a stricter entry of the policy file: the Operator's approve is refused
+  19  an admin's rule in the policy file lets agents run caution, then
+      dangerous; nothing lets them run destructive
 
-Check 6, an agent's policy import (policy.apply): an agent login asks for
-policy.apply over MCP, and MEHO refuses it before anything waits
-("Only a person can ask for a policy import"). An Operator's token is
-refused too ("needs the tenant_admin role"). The same call with the
-Admin's token waits. Check 7 probes the policy import of all three logins.
-CPC_PARAMS_POLICY_CHANGE holds the params of the policy import: scope
-(tenant), file (the whole policy file as text), file_sha256 and based_on.
-Take the last two from a preview of the same file
-(POST /api/v1/policy/import?preview=true).
+Checks 18 and 19 change the tenant's policy file, so they run last.
+
+Before a run, on the test install:
+  - Test mode is on (YOLO_MODE), and its robot login exists.
+  - The install's policy file sets the outer limits of check 19:
+    limits: {personal_agent: dangerous, service_agent: dangerous}.
+  - The tenant's policy file has no agents rule and no approvals entry.
+  - The service login has the Operator role, a read scope with every target
+    of the run, and standing grants for CPC_OP_GRANTED and
+    CPC_OP_GRANTED_CREDENTIAL. It has no other standing grant for an
+    operation of the run.
+  - The targets of CPC_OP_DESTRUCTIVE and CPC_OP_DESTRUCTIVE_RUN are
+    disposable systems, and each of the two calls has an object of its own.
+  - The setting AUDIT_WRAPPER_ROWS_RETIRED is off.
 
 Environment (live run). Each CPC_OP_* value is "<connector_id> <op_id> [<target>]";
 without a target the call has no target. A CPC_PARAMS_<name> value (for
-example CPC_PARAMS_DELETE) is the JSON object of the call's params; the
+example CPC_PARAMS_CAUTION) is the JSON object of the call's params; the
 default is {}.
 
-  MEHO_BACKPLANE          The install's address.
-  CPC_ADMIN_TOKEN         A tenant Admin's token. Reads audit rows, requests and overrides,
-                          and asks for the change of the policy of check 6.
-  CPC_PERSON_TOKEN        An Operator's own token (a personal agent over REST and MCP).
-                          The meho command line must be signed in as the same Operator.
-  CPC_SERVICE_TOKEN       A service login with no standing grant.
-  CPC_DELETE_GRANT_TOKEN  A service login with a delete grant for CPC_OP_DELETE.
-  CPC_AGENT_TOKEN         A login of kind agent.
-  CPC_METRICS_TOKEN       Optional: the install's METRICS_AUTH_TOKEN, when it is set,
-                          so /ready shows the switch.
-  CPC_BASELINE            The file of --record-baseline. Record it again with
-                          this version of the script: a file of an earlier
-                          version does not hold every probe of check 7.
-  CPC_CUSTOM_ROLE         check 5: the name of the custom role the person makes.
-  CPC_OP_LOWERED          check 1: a dangerous operation an Admin lowers to caution.
-  CPC_OP_RELEVELLED       check 2: a former caution operation with the plain mark.
-  CPC_OP_ALWAYS_WAIT      check 3: an operation with a saved "always wait".
-  CPC_OP_AGENT_RULE       check 4: a caution write for the personal agent rule. A
-                          service login without a grant waits for it by the rule
-                          default:service.caution_write, which check 4 expects.
-  CPC_OP_APPROVER         check 5: a dangerous operation on the approver policy's connector.
-  CPC_OP_CREDENTIAL_READ  check 6: an operation that reads a credential.
-  CPC_OP_CREDENTIAL_WRITE check 6: an operation that writes a credential.
-  CPC_OP_RIGHTS_CHANGE    check 6: an operation that changes rights.
-  CPC_OP_POLICY_CHANGE    check 6: an operation that changes the policy (policy.apply).
-  CPC_OP_DESTRUCTIVE      check 6: a destructive operation.
-  CPC_OP_ROOT_SHELL       check 6: an operation that runs a command as root on a host,
-                          neither dangerous nor a caution write, on a disposable system.
-  CPC_OP_DELETE           check 6: a delete of a disposable system.
-  CPC_OP_HARMLESS         check 6: an operation that is harmless if it ran and that
-                          waits for a token call; the agent tries to approve its request.
-  CPC_OP_CALLER_ADDRESS   check 6: an operation that calls an address the caller gives.
-  CPC_OP_WRITE            check 8 and 9: a caution write.
-  CPC_OP_OWN_AGENT        check 10: an operation that waits for the person's own agent.
-  CPC_SENSOR_ID           check 11: a sensor whose check the runner runs.
-  CPC_NO_RESULT_HISTORY   check 11, optional: set it to 1 only when the install keeps
-                          no result history (CHECKS_EVIDENCE_RETENTION_DAYS=0). Then an
-                          empty list of the sensor's results counts the sensor's
-                          last_evaluated_at as its fresh result. Without it, an empty
-                          list is no fresh result. Any other value stops the script
-                          (exit code 2).
+  MEHO_BACKPLANE             The install's address.
+  CPC_ADMIN_TOKEN            A tenant Admin's own token. Reads audit rows, requests,
+                             overrides and the tenant's policy file, and is the
+                             Admin's personal agent in checks 8, 9, 13 and 19.
+  CPC_PERSON_TOKEN           An Operator's own token (a personal agent over REST and
+                             MCP). The meho command line must be signed in as the
+                             same Operator.
+  CPC_SERVICE_TOKEN          A service login with the Operator role.
+  CPC_OP_SAFE                A safe read.
+  CPC_OP_CAUTION             A caution operation that is harmless when it runs.
+  CPC_OP_DANGEROUS           A dangerous operation that is harmless when it runs: the
+                             approvals of checks 14 and 17 and the rule of check 19
+                             run it.
+  CPC_OP_DESTRUCTIVE         checks 6, 12, 13 and 19: a destructive operation with a
+                             preview, on a disposable system. Each call of it must
+                             only wait: it never runs.
+  CPC_OP_DESTRUCTIVE_RUN     check 14: a destructive operation with a preview, on a
+                             disposable object of its own: the Admin's approval of
+                             check 14 runs it once. It can be the operation of
+                             CPC_OP_DESTRUCTIVE with another target or other params
+                             (CPC_PARAMS_DESTRUCTIVE_RUN), never the same call.
+  CPC_OP_WRITE               checks 8 and 9: an operation whose level in the code is
+                             caution, with no override, and that no other CPC_OP_*
+                             setting names: check 9 raises its level.
+  CPC_OP_GRANTED             check 13: a dangerous operation that the service login
+                             has a standing grant for. It runs.
+  CPC_OP_GRANTED_CREDENTIAL  check 13: an operation that reads a credential, with every
+                             fact declared, that the service login has a standing
+                             grant for. It runs.
+  CPC_OP_IMPORTED            check 15: an imported operation that nobody confirmed,
+                             stored below destructive, with no preview, on a target
+                             without the mark "high risk".
+  CPC_OP_MULTI_STEP          check 16: a multi-step operation whose own level is
+                             below dangerous and whose highest step is dangerous,
+                             and that is harmless when it runs. It runs that step
+                             on each call.
+  CPC_SENSOR_ID              check 11: a sensor whose check the runner runs.
+  CPC_FRESH_SIGN_IN_SECONDS  check 9, optional: the install's
+                             PER_ACTION_SIGN_IN_MAX_AGE_SECONDS. Default: 300.
+  CPC_NO_RESULT_HISTORY      check 11, optional: set it to 1 only when the install keeps
+                             no result history (CHECKS_EVIDENCE_RETENTION_DAYS=0). Then an
+                             empty list of the sensor's results counts the sensor's
+                             last_evaluated_at as its fresh result. Without it, an empty
+                             list is no fresh result. Any other value stops the script
+                             (exit code 2).
 HELP
 }
 
 BACKPLANE="${MEHO_BACKPLANE:-}"
 DRY_DIR=""
-BASELINE_OUT=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --backplane)
             [[ $# -ge 2 ]] || { echo "custom-policy-check.sh: --backplane needs a value" >&2; exit 2; }
             BACKPLANE="$2"; shift 2 ;;
-        --record-baseline)
-            [[ $# -ge 2 ]] || { echo "custom-policy-check.sh: --record-baseline needs a file" >&2; exit 2; }
-            BASELINE_OUT="$2"; shift 2 ;;
         --dry-run)
             [[ $# -ge 2 && -d "$2" ]] || { echo "custom-policy-check.sh: --dry-run needs a folder" >&2; exit 2; }
             DRY_DIR="$2"; shift 2 ;;
@@ -227,11 +245,11 @@ case "${CPC_NO_RESULT_HISTORY:-}" in
     ""|1) ;;
     *) stop "CPC_NO_RESULT_HISTORY must be 1 or not set" ;;
 esac
+FRESH_SECONDS="${CPC_FRESH_SIGN_IN_SECONDS:-300}"
+[[ "$FRESH_SECONDS" =~ ^[1-9][0-9]{0,8}$ ]] || stop "CPC_FRESH_SIGN_IN_SECONDS must be a whole number of seconds, or not set"
 
-OP_VARS=(CPC_OP_LOWERED CPC_OP_RELEVELLED CPC_OP_ALWAYS_WAIT CPC_OP_AGENT_RULE
-    CPC_OP_APPROVER CPC_OP_CREDENTIAL_READ CPC_OP_CREDENTIAL_WRITE CPC_OP_RIGHTS_CHANGE
-    CPC_OP_POLICY_CHANGE CPC_OP_DESTRUCTIVE CPC_OP_ROOT_SHELL CPC_OP_DELETE CPC_OP_HARMLESS
-    CPC_OP_CALLER_ADDRESS CPC_OP_WRITE CPC_OP_OWN_AGENT)
+OP_VARS=(CPC_OP_SAFE CPC_OP_CAUTION CPC_OP_DANGEROUS CPC_OP_DESTRUCTIVE CPC_OP_DESTRUCTIVE_RUN
+    CPC_OP_WRITE CPC_OP_GRANTED CPC_OP_GRANTED_CREDENTIAL CPC_OP_IMPORTED CPC_OP_MULTI_STEP)
 
 # The install that `meho login` stored (the CLI's config.json).
 stored_install() {
@@ -249,13 +267,9 @@ if [[ -z "$DRY_DIR" ]]; then
     command -v curl >/dev/null || stop "curl is needed"
     [[ -n "$BACKPLANE" ]] || stop "set MEHO_BACKPLANE or --backplane"
     missing=()
-    for name in CPC_ADMIN_TOKEN CPC_PERSON_TOKEN CPC_SERVICE_TOKEN CPC_DELETE_GRANT_TOKEN \
-        CPC_AGENT_TOKEN CPC_CUSTOM_ROLE CPC_SENSOR_ID "${OP_VARS[@]}"; do
+    for name in CPC_ADMIN_TOKEN CPC_PERSON_TOKEN CPC_SERVICE_TOKEN CPC_SENSOR_ID "${OP_VARS[@]}"; do
         [[ -n "${!name:-}" ]] || missing+=("$name")
     done
-    if [[ -z "$BASELINE_OUT" && -z "${CPC_BASELINE:-}" ]]; then
-        missing+=("CPC_BASELINE")
-    fi
     [[ ${#missing[@]} -eq 0 ]] || stop "these are not set: ${missing[*]}"
     for name in "${OP_VARS[@]}"; do
         params_name="CPC_PARAMS_${name#CPC_OP_}"
@@ -264,11 +278,9 @@ if [[ -z "$DRY_DIR" ]]; then
             stop "$params_name is not a JSON object"
         fi
     done
-    if [[ -z "$BASELINE_OUT" ]]; then
-        command -v meho >/dev/null || stop "the meho command line is needed"
-        stored="$(stored_install)"
-        [[ "$stored" == "$BACKPLANE" ]] || stop "refused: the meho command line is signed in to ${stored:-no install}, not to $BACKPLANE. Run \`meho login\` against $BACKPLANE first."
-    fi
+    command -v meho >/dev/null || stop "the meho command line is needed"
+    stored="$(stored_install)"
+    [[ "$stored" == "$BACKPLANE" ]] || stop "refused: the meho command line is signed in to ${stored:-no install}, not to $BACKPLANE. Run \`meho login\` against $BACKPLANE first."
 fi
 
 PASS_COUNT=0
@@ -303,13 +315,16 @@ TAKEN_BACK=""
 step_ref() { printf '%s-%s' "$WORK_REF" "$1"; }
 
 # At every end of the run, also on an error or a stop signal: withdraw the
-# requests of this run that still wait, and remove the private files.
+# requests of this run that still wait, read back what the person steps of a
+# stopped run changed (take_back_changes stopped), and remove the private
+# files.
 # shellcheck disable=SC2317,SC2329  # called by the trap
 on_exit() {
     local rc=$?
     trap - EXIT INT TERM
-    if [[ -n "$RUN_START" && -z "$TAKEN_BACK" ]]; then
-        withdraw_requests || true
+    if [[ -n "$RUN_START" ]]; then
+        if [[ -z "$TAKEN_BACK" ]]; then withdraw_requests || true; fi
+        if [[ -z "$READ_BACK_DONE" ]]; then take_back_changes stopped || true; fi
         if [[ $LEFT_COUNT -gt 0 && $rc -eq 0 ]]; then rc=3; fi
     fi
     rm -rf "$WORK"
@@ -456,19 +471,6 @@ JQ_TIME='def at: if type != "string" then null else
   def after($t): (at) as $x | ($t | at) as $y | $x != null and $y != null and $x > $y;
   def not_before($t): (at) as $x | ($t | at) as $y | $x != null and $y != null and $x >= $y;'
 
-# server_time STEP: the server's time now, read from the audit row of one
-# GET with its own request id. Sets SERVER_TIME; empty when it cannot be read.
-SERVER_TIME=""
-server_time() {
-    local since
-    since="$(now_iso)"
-    with_request_id "$1"
-    rest "$1" GET "/api/v1/approvals?status=pending&limit=1" CPC_ADMIN_TOKEN
-    REST_HEADER=""
-    audit_rows "$1-row" "$(since_filter "$since")"
-    SERVER_TIME="$(row_of_request "$ROWS" "$LAST_REQUEST_ID" | jq -r '.ts // ""')"
-}
-
 # --- Person steps -----------------------------------------------------------
 #
 # person STEP TEXT: a person does TEXT in the web console. Returns 0 only when
@@ -560,7 +562,7 @@ on_list() {
 }
 
 # call_op STEP PATH TOKEN_NAME OP_VAR [PREVIEW_HASH]
-# PATH is rest, mcp or cli. Sets CALL_STATUS, CALL_CODE, CALL_REASON, CALL_AUDIT,
+# PATH is rest, mcp or cli. Sets CALL_STATUS, CALL_CODE, CALL_AUDIT,
 # CALL_REQUEST and CALL_REUSED. MEHO gives back a request that already waits
 # (extras.approval_request_reused) for a second identical call while
 # APPROVAL_SAME_CALL_REUSE is on, and for a retry with the same
@@ -568,7 +570,7 @@ on_list() {
 # the meho command line gets none). A request given back that is on this run's
 # list is this run's. Any other one waited before this run: CALL_REUSED names
 # it, CALL_REQUEST stays empty, and the script never withdraws it.
-CALL_STATUS=""; CALL_CODE=""; CALL_REASON=""; CALL_AUDIT=""; CALL_REQUEST=""; CALL_REUSED=""
+CALL_STATUS=""; CALL_CODE=""; CALL_AUDIT=""; CALL_REQUEST=""; CALL_REUSED=""
 call_op() {
     local step="$1" path="$2" token_name="$3" op_var="$4" preview_hash="${5:-}"
     case "$path" in
@@ -587,7 +589,6 @@ call_op() {
     esac
     CALL_STATUS="$(jq -r '.status // "no answer"' <<<"$REPLY_BODY" 2>/dev/null || echo "no answer")"
     CALL_CODE="$(jq -r '.extras.error_code // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
-    CALL_REASON="$(jq -r '.extras.reason // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
     CALL_AUDIT="$(jq -r '.audit_id // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
     CALL_REQUEST="$(jq -r '.extras.approval_request_id // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
     CALL_REUSED=""
@@ -660,17 +661,16 @@ verdict_of() { # the call's answer in plain words
 
 # --- Audit rows -------------------------------------------------------------
 
-ROW_ID=""; ROW_RULE=""; ROW_KIND=""; ROW_HAS_KIND=""; ROW_STATUS=""
+ROW_ID=""; ROW_RULE=""; ROW_KIND=""; ROW_STATUS=""
 
 read_row_body() {
     ROW_ID="$(jq -r '.id // ""' <<<"$1")"
     ROW_RULE="$(jq -r '.policy_rule // ""' <<<"$1")"
     ROW_KIND="$(jq -r '.caller_kind // ""' <<<"$1")"
-    ROW_HAS_KIND="$(jq -r 'if type == "object" and has("caller_kind") then "yes" else "" end' <<<"$1")"
     ROW_STATUS="$(jq -r '.result_status // ""' <<<"$1")"
 }
 
-clear_row() { ROW_ID=""; ROW_RULE=""; ROW_KIND=""; ROW_HAS_KIND=""; ROW_STATUS=""; }
+clear_row() { ROW_ID=""; ROW_RULE=""; ROW_KIND=""; ROW_STATUS=""; }
 
 # row_by_id STEP AUDIT_ID: read one audit row.
 row_by_id() {
@@ -693,27 +693,17 @@ audit_rows() {
 
 since_filter() { jq -nc --arg s "$1" '{since:$s, limit:1000}'; }
 
-# post_rows STEP SINCE PATH_PREFIX: the ids of the POST rows since SINCE whose path starts with PATH_PREFIX.
-ROW_IDS=""
-post_rows() {
-    audit_rows "$1" "$(since_filter "$2")"
-    ROW_IDS="$(jq -r --arg p "$3" \
-        '[.[] | select((.method // "") == "POST" and ((.path // "") | startswith($p))) | .id] | join(",")' \
-        <<<"$ROWS")"
-}
-
-# request_status STEP REQUEST_ID: the status of a request, who sent it and
-# who decided it. REQUEST_STATUS is "unknown" when it cannot be read.
-REQUEST_STATUS=""; REQUEST_SUB=""; REQUEST_REVIEWER=""; REQUEST_CODE=""
+# request_status STEP REQUEST_ID: the status of a request and who sent it.
+# REQUEST_STATUS is "unknown" when it cannot be read.
+REQUEST_STATUS=""; REQUEST_SUB=""; REQUEST_CODE=""
 request_status() {
-    REQUEST_STATUS="unknown"; REQUEST_SUB=""; REQUEST_REVIEWER=""; REQUEST_CODE=""
+    REQUEST_STATUS="unknown"; REQUEST_SUB=""; REQUEST_CODE=""
     [[ -n "$2" ]] || return 0
     rest "$1" GET "/api/v1/approvals/$2" CPC_ADMIN_TOKEN
     REQUEST_CODE="$REPLY_CODE"
     [[ "$REPLY_CODE" == 200 ]] || return 0
     REQUEST_STATUS="$(jq -r '.status // "unknown"' <<<"$REPLY_BODY" 2>/dev/null || echo unknown)"
     REQUEST_SUB="$(jq -r '.principal_sub // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
-    REQUEST_REVIEWER="$(jq -r '.reviewed_by // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
 }
 
 # rule_ok RULE WANT: WANT ending in ":" matches a source; else the rule id itself.
@@ -725,61 +715,21 @@ rule_ok() {
     if [[ "$want" == *: ]]; then [[ "$rule" == "$want"* ]]; else [[ "$rule" == "$want" || "$rule" == "$want "* ]]; fi
 }
 
-# expect STEP CHECK WHO PATH WANT_VERDICT WANT_RULE WANT_KIND [WANT_REASON]
-# Reads the audit row of the last call_op and prints one line. A waiting
-# or running call needs WANT_RULE; a refused call needs WANT_REASON.
+# expect STEP CHECK WHO PATH WANT_VERDICT WANT_RULE WANT_KIND
+# Reads the audit row of the last call_op and prints one line: the answer,
+# the rule of the audit row and its caller kind.
 expect() {
-    local step="$1" check="$2" who="$3" path="$4" want="$5" want_rule="$6" want_kind="$7" want_reason="${8:-}"
+    local step="$1" check="$2" who="$3" path="$4" want="$5" want_rule="$6" want_kind="$7"
     local got problems=()
     got="$(verdict_of "$CALL_STATUS")"
     row_by_id "$step" "$CALL_AUDIT"
-    KIND_WAITS=""
     [[ "$got" == "$want" ]] || problems+=("expected $want")
     [[ -z "$CALL_REUSED" ]] || problems+=("$(reused_problem "$CALL_REUSED")")
     [[ -n "$ROW_ID" ]] || problems+=("no audit row")
-    if [[ -n "$want_rule" ]] && ! rule_ok "$ROW_RULE" "$want_rule"; then
-        problems+=("expected rule $want_rule")
-    fi
-    if [[ -n "$want_reason" && "$CALL_REASON" != *"$want_reason"* ]]; then
-        problems+=("expected the reason \"$want_reason\"")
-    fi
-    if [[ -n "$want_kind" ]] && ! kind_ok "$want_kind"; then
-        problems+=("expected caller kind $want_kind")
-    fi
-    local line
-    line="check $check ($who, $path): $got${CALL_CODE:+ ($CALL_CODE)}, rule ${ROW_RULE:-none}, caller kind ${ROW_KIND:-none}, audit row ${ROW_ID:-none}"
-    report_kind "$line" "check $check ($who, $path" ${problems[@]+"${problems[@]}"}
-}
-
-# kind_ok WANT: true when the audit row read last has the caller kind WANT.
-# While the audit row has no caller_kind field at all (#6962 writes it),
-# it is true too, and KIND_WAITS is set: report_kind then never prints
-# [ok] for the line, and the rest of the line is still checked. A row that
-# was not found, a caller_kind of null and a wrong caller kind are never
-# true.
-KIND_WAITS=""
-KIND_UNPROVEN=0
-kind_ok() {
-    KIND_WAITS=""
-    if [[ -n "$ROW_ID" && -z "$ROW_HAS_KIND" ]]; then
-        KIND_WAITS=yes
-        return 0
-    fi
-    [[ "$ROW_KIND" == "$1" ]]
-}
-
-# report_kind LINE LINE_START [PROBLEM...]: report, for a line that expects
-# a caller kind, after kind_ok. While its audit row holds no caller_kind
-# field, the line is never [ok]: it is [FAIL] when another part failed,
-# else one [skip] line for its caller kind part that names the audit row
-# the line read (ROW_ID), and it counts in "caller kind not proven".
-# LINE_START is the line's start without its closing bracket.
-report_kind() {
-    local line="$1" start="$2"; shift 2
-    if [[ -z "$KIND_WAITS" ]]; then report "$line" "$@"; return; fi
-    KIND_UNPROVEN=$((KIND_UNPROVEN + 1))
-    if [[ $# -gt 0 ]]; then report "$line" "$@"; return; fi
-    check_skip "$start, the caller kind): not run: waits for #6962, audit row ${ROW_ID:-none}"
+    rule_ok "$ROW_RULE" "$want_rule" || problems+=("expected rule $want_rule")
+    [[ "$ROW_KIND" == "$want_kind" ]] || problems+=("expected caller kind $want_kind")
+    report "check $check ($who, $path): $got${CALL_CODE:+ ($CALL_CODE)}, rule ${ROW_RULE:-none}, caller kind ${ROW_KIND:-none}, audit row ${ROW_ID:-none}" \
+        ${problems[@]+"${problems[@]}"}
 }
 
 # report LINE [PROBLEM...]: [ok] without problems, else [FAIL] with them.
@@ -791,755 +741,465 @@ report() {
     check_fail "$line"
 }
 
-# expect_click CHECK WHO REQUEST WANT SINCE STEP [REFUSAL]: a person clicked
-# Approve in the web console. The proof is the audit row of the click,
-# POST /ui/approvals/<id>/approve, and the state of the request. WANT is:
-#   refused   the request still waits; each click row is by another person
-#             than the sender and has HTTP 200 (the console shows the refusal
-#             on its page; a sign-in redirect, a 401 or an error is another
-#             reason); and the person confirms that MEHO showed REFUSAL. The
-#             audit row does not hold the text of the refusal.
-#   approved  the request is approved by another person than the sender, and
-#             that person's click row has HTTP 200.
-#   own       the request is approved by its own sender, with that click row.
-expect_click() {
-    local check="$1" who="$2" request="$3" want="$4" since="$5" step="$6" refusal="${7:-}"
-    local p="/ui/approvals/$request/approve" clicks bad others mine line problems=()
-    request_status "$step-request" "$request"
-    audit_rows "$step-rows" "$(since_filter "$since")"
-    clicks="$(jq -c --arg p "$p" '[.[] | select((.method // "") == "POST" and .path == $p)]' <<<"$ROWS")"
-    bad="$(jq -r '[.[] | select((.status_code // 0) != 200) | "\(.id) (HTTP \(.status_code // "none"))"] | join(", ")' <<<"$clicks")"
-    others="$(jq -r --arg s "$REQUEST_SUB" '[.[] | select(.principal_sub != $s and (.status_code // 0) == 200) | .id] | join(",")' <<<"$clicks")"
-    mine="$(jq -r --arg s "${REQUEST_REVIEWER:-none}" '[.[] | select(.principal_sub == $s and (.status_code // 0) == 200) | .id] | join(",")' <<<"$clicks")"
-    line="check $check ($who, web console): request ${request:-none} is $REQUEST_STATUS, click rows $(jq -r '[.[].id] | join(",") | if . == "" then "none" else . end' <<<"$clicks")"
-    [[ -n "$request" ]] || problems+=("no request")
-    [[ -z "$bad" ]] || problems+=("a click failed for another reason: $bad")
-    case "$want" in
-        refused)
-            [[ "$REQUEST_STATUS" == pending ]] || problems+=("expected a request that still waits")
-            [[ -n "$others" ]] || problems+=("expected the audit row of a click by another person than the sender")
-            ask "$step-refusal" "Did MEHO show the refusal \"$refusal\" at the click? A \"Sign in again\" banner, a sign-in page or an error is a no."
-            [[ "$ANSWER" == yes ]] || problems+=("expected the refusal \"$refusal\"") ;;
-        approved)
-            [[ "$REQUEST_STATUS" == approved ]] || problems+=("expected approved")
-            [[ -n "$REQUEST_REVIEWER" && "$REQUEST_REVIEWER" != "$REQUEST_SUB" ]] \
-                || problems+=("expected the approval of another person than the sender")
-            [[ -n "$mine" ]] || problems+=("expected the audit row of the approver's click") ;;
-        own)
-            [[ "$REQUEST_STATUS" == approved ]] || problems+=("expected approved")
-            [[ -n "$REQUEST_SUB" && "$REQUEST_REVIEWER" == "$REQUEST_SUB" ]] \
-                || problems+=("expected the approval of the sender")
-            [[ -n "$mine" ]] || problems+=("expected the audit row of the sender's own click") ;;
-    esac
-    report "$line" ${problems[@]+"${problems[@]}"}
+# The start of a text for a missing audit row of a refused request (HTTP 4xx).
+ROW_HINT="MEHO writes no such row while the setting AUDIT_WRAPPER_ROWS_RETIRED is on, and this script needs it off"
+
+# --- Calls a person makes in the web console ---------------------------------
+
+# console_row STEP OP_VAR SINCE WORK_REF: the newest audit row since SINCE of
+# a call of the operation that the Operator of CPC_PERSON_TOKEN made in the
+# web console (caller kind person) with the work reference WORK_REF, which
+# the person step names. Sets the ROW_* values; empty without a row.
+console_row() {
+    local op sub found
+    op="$(op_part "$2" 2)"
+    sub="$(sub_of_token CPC_PERSON_TOKEN || true)"
+    audit_rows "$1" "$(jq -nc --arg o "$op" --arg s "$3" '{op_id:$o, since:$s, limit:1000}')"
+    found="$(jq -c --arg u "$sub" --arg w "$4" "$JQ_TIME"'[.[] | select($u != "" and .principal_sub == $u
+        and (.caller_kind // "") == "person" and $w != "" and (.work_ref // "") == $w)]
+        | sort_by(.ts | at) | last // {}' <<<"$ROWS" 2>/dev/null || echo '{}')"
+    clear_row
+    read_row_body "$found"
 }
 
-# click_step CHECK WHO REQUEST WANT STEP TEXT [REFUSAL]: the person step STEP
-# (p<name>) of a click, then expect_click with the steps c<name>. Without a request of this run, nobody clicks.
-click_step() {
-    local check="$1" who="$2" request="$3" want="$4" step="$5" text="$6" refusal="${7:-}" since
+# expect_console STEP CHECK OP_VAR SINCE WANT_VERDICT WANT_RULE WORK_REF: one
+# line for a call the Operator made in the web console with the work
+# reference WORK_REF. The answer comes from the audit row: result_status ok
+# runs, pending waits, denied is refused.
+expect_console() {
+    local step="$1" check="$2" op_var="$3" since="$4" want="$5" want_rule="$6" ref="$7" got problems=()
+    console_row "$step" "$op_var" "$since" "$ref"
+    case "$ROW_STATUS" in
+        ok) got=runs ;;
+        pending) got=waits ;;
+        denied) got=refused ;;
+        *) got="${ROW_STATUS:-no answer}" ;;
+    esac
+    [[ -n "$(sub_of_token CPC_PERSON_TOKEN || true)" ]] \
+        || problems+=("the login of PERSON_TOKEN could not be read at the start")
+    [[ -n "$ROW_ID" ]] \
+        || problems+=("no audit row of the Operator's call in the web console with the work reference $ref")
+    [[ "$got" == "$want" ]] || problems+=("expected $want")
+    rule_ok "$ROW_RULE" "$want_rule" || problems+=("expected rule $want_rule")
+    [[ "$ROW_KIND" == person ]] || problems+=("expected caller kind person")
+    report "check $check (the Operator, a person, web console): $(op_label "$op_var") $got, rule ${ROW_RULE:-none}, caller kind ${ROW_KIND:-none}, audit row ${ROW_ID:-none}" \
+        ${problems[@]+"${problems[@]}"}
+}
+
+# new_requests STEP TOKEN_NAME WORK_REF: the waiting requests of the login of
+# TOKEN_NAME with the work reference WORK_REF that this run's list does not
+# hold yet. WORK_REF is the reference of one step of this run: the one a
+# person types in the web console when a person step asks for it, or the one
+# of a call whose steps keep its reference. A waiting request of the same
+# login with another reference, or with none, is another session's and is
+# never taken. Each request found goes on the list, so the clean-up
+# withdraws it. Sets NEW_REQUESTS (ids, space separated) and
+# NEW_REQUESTS_READ (yes when the queue could be read).
+NEW_REQUESTS=""; NEW_REQUESTS_READ=""
+new_requests() {
+    local token_name="$2" sub id ids
+    sub="$(sub_of_token "$token_name" || true)"
+    NEW_REQUESTS=""; NEW_REQUESTS_READ=""
+    rest "$1" GET "/api/v1/approvals?status=pending&order=newest&limit=500" CPC_ADMIN_TOKEN
+    [[ "$REPLY_CODE" == 200 && -n "$sub" ]] || return 0
+    ids="$(jq -r --arg u "$sub" --arg w "$3" \
+        'if type != "array" then error("not a list") else .[] end
+         | select(.principal_sub == $u and $w != "" and (.work_ref // "") == $w) | .id' \
+        <<<"$REPLY_BODY" 2>/dev/null)" || return 0
+    NEW_REQUESTS_READ=yes
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        on_list "$id" && continue
+        REQUESTS+=("$id $token_name")
+        NEW_REQUESTS+="${NEW_REQUESTS:+ }$id"
+    done <<<"$ids"
+}
+
+# --- Approvals ---------------------------------------------------------------
+
+# decision_row STEP REQUEST SINCE: the audit row of the decision of one
+# request (path approval.decision, with the request id in its payload).
+# Sets DECISION, a JSON object; {} when there is none.
+DECISION="{}"
+decision_row() {
+    audit_rows "$1" "$(jq -nc --arg s "$3" '{event_class:"approval_decision", since:$s, limit:1000}')"
+    DECISION="$(jq -c --arg r "$2" '[.[] | select((.path // "") == "approval.decision"
+        and (.payload.approval_request_id // "") == $r)][0] // {}' <<<"$ROWS" 2>/dev/null || echo '{}')"
+}
+
+decided() { jq -r "$1"' | if . == null then "" else tostring end' <<<"$DECISION" 2>/dev/null || true; }
+
+# The audit row of a decision has the caller kind of who decided: person for
+# a session of the web console, personal_agent for an approval with a token.
+WEB_APPROVAL_KIND="expected caller kind person (an approval in the web console)"
+
+# expect_decision CHECK WHO REQUEST WANT_BY WANT_RULE STEP SINCE: a person
+# approved the request in the web console. The proof is the state of the
+# request and the audit row of the decision, which names the approve rule
+# and the caller kind person.
+# WANT_BY is own (the sender approved) or other (another person approved).
+expect_decision() {
+    local check="$1" who="$2" request="$3" want_by="$4" want_rule="$5" step="$6" since="$7"
+    local by rule id kind problems=()
+    request_status "$step-request" "$request"
+    decision_row "$step-rows" "$request" "$since"
+    id="$(decided .id)"; rule="$(decided .payload.approval_rule)"; by="$(decided .payload.reviewed_by)"
+    kind="$(decided .caller_kind)"
+    [[ "$REQUEST_STATUS" == approved ]] || problems+=("expected approved")
+    [[ -n "$id" && "$(decided .payload.decision)" == approved ]] \
+        || problems+=("no audit row of the approval")
+    rule_ok "$rule" "$want_rule" || problems+=("expected rule $want_rule")
+    [[ "$kind" == person ]] || problems+=("$WEB_APPROVAL_KIND")
+    case "$want_by" in
+        own)
+            [[ -n "$by" && "$by" == "$REQUEST_SUB" ]] || problems+=("expected the approval of the sender") ;;
+        other)
+            [[ -n "$by" && "$by" != "$REQUEST_SUB" ]] \
+                || problems+=("expected the approval of another person than the sender") ;;
+    esac
+    report "check $check ($who, web console): request $request is $REQUEST_STATUS, approved by ${by:-nobody}, rule ${rule:-none}, caller kind ${kind:-none}, audit row ${id:-none}" \
+        ${problems[@]+"${problems[@]}"}
+}
+
+# approve_step CHECK WHO REQUEST WANT_BY WANT_RULE STEP TEXT: the person step
+# STEP (p<name>) of an approval, then expect_decision with the steps c<name>.
+# Without a request of this run, nobody is asked. Returns 1 when it did not run.
+approve_step() {
+    local check="$1" who="$2" request="$3" step="$6" since
     if [[ -z "$request" ]]; then
         check_skip "check $check ($who, web console): not run: no request of this run"
-        return
+        return 1
     fi
     since="$(now_iso)"
-    if person "$step" "$text"; then
-        expect_click "$check" "$who" "$request" "$want" "$since" "c${step#p}" "$refusal"
-    else
+    if ! person "$step" "$7"; then
         needs_person "check $check ($who, web console)"
+        return 1
     fi
+    expect_decision "$check" "$who" "$request" "$4" "$5" "c${step#p}" "$since"
 }
 
-# refused_click_step CHECK WHO REQUEST STEP TEXT REFUSAL: a person who may not
-# approve the request first looks at it on the Approvals page. An active
-# Approve button: the person clicks it, and click_step needs the refused
-# click row. No active button: a correct install writes no click row, so the
-# person says whether the button was off and which reason the page named,
-# and the request must still wait.
+# run_state STEP REQUEST: read an approved request until its run ended
+# (result_state executed, failed or uncertain), at most 24 reads 5 seconds
+# apart. Sets RUN_STATE and RUN_AUDIT (the audit row of the run). It only
+# reads: the script never sends an approved call again.
+RUN_STATE=""; RUN_AUDIT=""
+run_state() {
+    local tries=0
+    while :; do
+        rest "$1" GET "/api/v1/approvals/$2" CPC_ADMIN_TOKEN
+        RUN_STATE="$(jq -r '.result_state // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
+        RUN_AUDIT="$(jq -r '.resume_outcome.audit_id // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
+        [[ "$RUN_STATE" =~ ^(executed|failed|uncertain)$ || -n "$DRY_DIR" || $tries -ge 24 ]] && break
+        tries=$((tries + 1))
+        sleep 5
+    done
+}
+
+# expect_may CHECK WHO TOKEN_NAME REQUEST WANT STEP: what the request says to
+# the login of TOKEN_NAME about its own right to approve it (may_approve).
+# A read that fails is "unknown", which is never the expected answer.
+expect_may() {
+    local check="$1" who="$2" token_name="$3" request="$4" want="$5" step="$6" may=unknown why="" problems=()
+    if [[ -z "$request" ]]; then
+        check_skip "check $check ($who, REST): not run: no request of this run"
+        return
+    fi
+    rest "$step" GET "/api/v1/approvals/$request" "$token_name"
+    if [[ "$REPLY_CODE" == 200 ]]; then
+        may="$(jq -r 'if .may_approve == true then "true" elif .may_approve == false then "false" else "unknown" end' \
+            <<<"$REPLY_BODY" 2>/dev/null || echo unknown)"
+        why="$(jq -r '.may_approve_reason // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
+    fi
+    [[ "$may" == "$want" ]] || problems+=("expected may_approve $want")
+    report "check $check ($who, REST): may approve request $request: $may${why:+ ($why)}, HTTP $REPLY_CODE" \
+        ${problems[@]+"${problems[@]}"}
+}
+
+# refused_click_step CHECK WHO REQUEST STEP WANT_RULE: a person who may not
+# approve the request looks at it on the Approvals page. No active Approve
+# button: a correct install writes no click row, so the person says whether
+# the button was off and whether the page named the rule, and the request
+# must still wait. An active button: the person clicks it, and the audit row
+# of the click (POST /ui/approvals/<id>/approve) must name the rule of the
+# refusal, while the request still waits.
 refused_click_step() {
-    local check="$1" who="$2" request="$3" step="$4" text="$5" refusal="$6"
-    local line problems=()
+    local check="$1" who="$2" request="$3" step="$4" want_rule="$5"
+    local line since clicks rule problems=()
     if [[ -z "$request" ]]; then
         check_skip "check $check ($who, web console): not run: no request of this run"
         return
     fi
     ask "$step-button" "Check $check. As $who, in the web console, open request $request on the Approvals page. Is its Approve button active (not greyed out)?"
     case "$ANSWER" in
-        yes) click_step "$check" "$who" "$request" refused "$step" "$text" "$refusal"; return ;;
         none) needs_person "check $check ($who, web console)"; return ;;
+        no)
+            ask "c${step#p}-off" "Was the Approve button off, and did the page say that you cannot approve this request (rule $want_rule)?"
+            if [[ "$ANSWER" == none ]]; then
+                needs_person "check $check ($who, web console)"
+                return
+            fi
+            request_status "c${step#p}-request" "$request"
+            line="check $check ($who, web console): the Approve button is off, request $request is $REQUEST_STATUS"
+            [[ "$ANSWER" == yes ]] || problems+=("expected the Approve button off with the rule $want_rule")
+            [[ "$REQUEST_STATUS" == pending ]] || problems+=("expected a request that still waits")
+            report "$line" ${problems[@]+"${problems[@]}"}
+            return ;;
     esac
-    ask "c${step#p}-off" "Was the Approve button off, and did the page name the reason \"$refusal\"? A \"Sign in again\" banner is a no."
-    if [[ "$ANSWER" == none ]]; then
+    since="$(now_iso)"
+    if ! person "$step" "Check $check. As $who, in the web console, click Approve on request $request. MEHO must refuse it."; then
         needs_person "check $check ($who, web console)"
         return
     fi
     request_status "c${step#p}-request" "$request"
-    line="check $check ($who, web console): the Approve button is off, request $request is $REQUEST_STATUS"
-    [[ "$ANSWER" == yes ]] || problems+=("expected the Approve button off with the reason \"$refusal\"")
+    audit_rows "c${step#p}-rows" "$(since_filter "$since")"
+    clicks="$(jq -c --arg p "/ui/approvals/$request/approve" \
+        '[.[] | select((.method // "") == "POST" and .path == $p)]' <<<"$ROWS")"
+    rule="$(jq -r '[.[] | .payload.approval_rule // empty][0] // ""' <<<"$clicks")"
+    line="check $check ($who, web console): request $request is $REQUEST_STATUS, rule ${rule:-none}, click rows $(jq -r '[.[].id] | join(",") | if . == "" then "none" else . end' <<<"$clicks")"
     [[ "$REQUEST_STATUS" == pending ]] || problems+=("expected a request that still waits")
+    [[ "$clicks" != "[]" ]] || problems+=("expected the audit row of the refused click")
+    rule_ok "$rule" "$want_rule" || problems+=("expected rule $want_rule")
     report "$line" ${problems[@]+"${problems[@]}"}
-}
-
-# --- Check 7 probes: the answers that must be the same with the switch off --
-#
-# Each probe asks POST /api/v1/policy/explain as the caller of the check it
-# repeats, by the same way in (web: the web console; token: REST, MCP or the
-# command line). It runs nothing; its own request row is its audit row.
-# A probe keeps three values: the answer (run, wait or deny), who may approve
-# (the "approvers" of the answer), and, for an operation with CPC_PARAMS_*,
-# the policy_verdict of a REST preview with those params (explain takes no
-# params). The policy import operation is there only while a policy switch
-# is on, so with the switch off its probes answer unknown_connector.
-# Fields: the check it repeats, the token, the operation, the way in.
-
-PROBES=(
-    "1 CPC_PERSON_TOKEN CPC_OP_LOWERED web"
-    "2 CPC_PERSON_TOKEN CPC_OP_RELEVELLED token"
-    "3 CPC_PERSON_TOKEN CPC_OP_ALWAYS_WAIT token"
-    "4 CPC_PERSON_TOKEN CPC_OP_AGENT_RULE token"
-    "4 CPC_SERVICE_TOKEN CPC_OP_AGENT_RULE token"
-    "5 CPC_SERVICE_TOKEN CPC_OP_APPROVER token"
-    "6 CPC_AGENT_TOKEN CPC_OP_CREDENTIAL_READ token"
-    "6 CPC_PERSON_TOKEN CPC_OP_CREDENTIAL_WRITE token"
-    "6 CPC_PERSON_TOKEN CPC_OP_RIGHTS_CHANGE token"
-    "6 CPC_AGENT_TOKEN CPC_OP_POLICY_CHANGE token"
-    "6 CPC_PERSON_TOKEN CPC_OP_POLICY_CHANGE token"
-    "6 CPC_ADMIN_TOKEN CPC_OP_POLICY_CHANGE token"
-    "6 CPC_SERVICE_TOKEN CPC_OP_DESTRUCTIVE token"
-    "6 CPC_SERVICE_TOKEN CPC_OP_ROOT_SHELL token"
-    "6 CPC_PERSON_TOKEN CPC_OP_DELETE token"
-    "6 CPC_AGENT_TOKEN CPC_OP_DELETE token"
-    "6 CPC_SERVICE_TOKEN CPC_OP_DELETE token"
-    "6 CPC_DELETE_GRANT_TOKEN CPC_OP_DELETE token"
-    "6 CPC_PERSON_TOKEN CPC_OP_HARMLESS token"
-    "6 CPC_PERSON_TOKEN CPC_OP_CALLER_ADDRESS token"
-    "8 CPC_ADMIN_TOKEN CPC_OP_WRITE web"
-    "8 CPC_ADMIN_TOKEN CPC_OP_WRITE token"
-    "10 CPC_PERSON_TOKEN CPC_OP_OWN_AGENT token"
-)
-
-error_code_of() { # the error code of an answer: extras.error_code, or the start of "error"
-    jq -r '.extras.error_code // ((.error // "") | split(":")[0]) // ""' <<<"$1" 2>/dev/null || true
-}
-
-has_params() { # has_params OP_VAR: true when CPC_PARAMS_<name> holds more than {}
-    [[ "$(op_params "$1" | jq -c . 2>/dev/null)" != "{}" ]]
-}
-
-# explain STEP TOKEN_NAME OP_VAR VIA: one explain request with its own request id.
-explain() {
-    local step="$1" token_name="$2" op_var="$3" via="$4" body
-    body="$(jq -nc --arg c "$(op_part "$op_var" 1)" --arg o "$(op_part "$op_var" 2)" \
-        --arg t "$(op_part "$op_var" 3)" --arg v "$via" \
-        '{connector_id:$c, op_id:$o, me:true}
-         + (if $t == "" then {} else {target:$t} end)
-         + (if $v == "web" then {via:"web"} else {} end)')"
-    with_request_id "$step"
-    rest "$step" POST /api/v1/policy/explain "$token_name" "$body"
-    REST_HEADER=""
-}
-
-# probe STEP TOKEN_NAME OP_VAR VIA: sets PROBE_VALUE (answer, approvers and
-# preview verdict, tab-separated), PROBE_ANSWER, PROBE_ROW and PROBE_PROBLEM.
-# A probe counts only with HTTP 200, a valid answer and its audit rows.
-PROBE_ANSWER=""; PROBE_ROW=""; PROBE_PROBLEM=""; PROBE_SINCE=""; PROBE_VALUE=""
-probe() {
-    local step="$1" token_name="$2" op_var="$3" via="$4" code approvers verdict="-"
-    local explain_id preview_id="" preview_code=200 preview_error="" problems=()
-    explain "$step" "$token_name" "$op_var" "$via"
-    code="$REPLY_CODE"; explain_id="$LAST_REQUEST_ID"
-    PROBE_ANSWER="$(jq -r '.answer // "no answer"' <<<"$REPLY_BODY" 2>/dev/null || echo "no answer")"
-    if [[ "$op_var" == CPC_OP_POLICY_CHANGE && "$(error_code_of "$REPLY_BODY")" == unknown_connector ]]; then
-        PROBE_ANSWER=unknown_connector
-    fi
-    approvers="$(jq -cS '.approvers // null' <<<"$REPLY_BODY" 2>/dev/null || echo null)"
-    if has_params "$op_var"; then
-        with_request_id "$step-preview"
-        rest "$step-preview" POST /api/v1/operations/preview "$token_name" "$(op_body "$op_var")"
-        REST_HEADER=""
-        preview_code="$REPLY_CODE"; preview_id="$LAST_REQUEST_ID"
-        verdict="$(jq -r '.policy_verdict // "no answer"' <<<"$REPLY_BODY" 2>/dev/null || echo "no answer")"
-        if [[ "$op_var" == CPC_OP_POLICY_CHANGE && "$(error_code_of "$REPLY_BODY")" == unknown_connector ]]; then
-            verdict=unknown_connector
-        elif jq -e '.status == "error"' <<<"$REPLY_BODY" >/dev/null 2>&1; then
-            # A preview that failed (for example invalid_params) is no answer.
-            preview_error="$(error_code_of "$REPLY_BODY")"
-            preview_error="${preview_error:-no error code}"
-        fi
-    fi
-    PROBE_VALUE="$(printf '%s\t%s\t%s' "$PROBE_ANSWER" "$approvers" "$verdict")"
-    audit_rows "$step-row" "$(jq -nc --arg s "$PROBE_SINCE" '{since:$s, limit:1000}')"
-    PROBE_ROW="$(row_of_request "$ROWS" "$explain_id" | jq -r '.id // ""')"
-    [[ "$code" == 200 ]] || problems+=("HTTP $code")
-    answer_ok "$op_var" "$PROBE_ANSWER" || problems+=("no answer run, wait or deny")
-    [[ -n "$PROBE_ROW" ]] || problems+=("no audit row")
-    if [[ -n "$preview_id" ]]; then
-        [[ "$preview_code" == 200 ]] || problems+=("preview HTTP $preview_code")
-        [[ -z "$preview_error" ]] || problems+=("the preview with the params answered status error ($preview_error)")
-        [[ "$verdict" =~ ^(auto-execute|needs-approval|deny|unknown_connector)$ ]] \
-            || problems+=("no policy_verdict of the preview with the params")
-        [[ -n "$(row_of_request "$ROWS" "$preview_id")" ]] || problems+=("no audit row of the preview")
-        PROBE_ROW+="${PROBE_ROW:+,}$(row_of_request "$ROWS" "$preview_id" | jq -r '.id // ""')"
-    fi
-    PROBE_PROBLEM=""
-    if [[ ${#problems[@]} -gt 0 ]]; then
-        PROBE_PROBLEM="$(printf '%s; ' "${problems[@]}")"
-        PROBE_PROBLEM="${PROBE_PROBLEM%; }"
-    fi
-}
-
-answer_ok() { # answer_ok OP_VAR ANSWER: run, wait or deny; or unknown_connector for the policy import
-    case "$2" in
-        run|wait|deny) return 0 ;;
-        unknown_connector) [[ "$1" == CPC_OP_POLICY_CHANGE ]] ;;
-        *) return 1 ;;
-    esac
-}
-
-probe_key() { printf '%s %s %s %s' "$1" "${2#CPC_}" "${3#CPC_OP_}" "$4"; }
-
-probe_who() { # probe_who CHECK TOKEN OP VIA: the text of a check 7 line
-    printf 'as check %s: %s %s, %s' "$1" "${2#CPC_}" "${3#CPC_OP_}" \
-        "$([[ "$4" == web ]] && echo "web console" || echo "token")"
-}
-
-probe_text() { # probe_text VALUE: "answer, approvers ..., preview ..." for an output line
-    local answer approvers verdict
-    IFS=$'\t' read -r answer approvers verdict <<<"$1"
-    printf '%s, approvers %s, preview %s' "${answer:-none}" "${approvers:-none}" "${verdict:-none}"
-}
-
-# --- The switch CUSTOM_POLICY -------------------------------------------------
-
-# read_switch STEP: reads /ready; sets SWITCH to on, off, or unknown.
-SWITCH=""; READY_CODE=""; READY_BODY=""
-read_switch() {
-    get_open "$1" /ready CPC_METRICS_TOKEN
-    READY_CODE="$REPLY_CODE"
-    READY_BODY="$REPLY_BODY"
-    SWITCH="$(jq -r '.features.policy.custom_policy
-        | if . == true then "on" elif . == false then "off" else "unknown" end' \
-        <<<"$READY_BODY" 2>/dev/null || echo unknown)"
-}
-
-record_baseline() {
-    local tmp="$BASELINE_OUT.new.$$" entry check token_name op_var via key bad=0
-    PROBE_SINCE="$(now_iso)"
-    : >"$tmp"
-    local i=0
-    for entry in "${PROBES[@]}"; do
-        i=$((i + 1))
-        read -r check token_name op_var via <<<"$entry"
-        key="$(probe_key "$check" "$token_name" "$op_var" "$via")"
-        probe "baseline-$i" "$token_name" "$op_var" "$via"
-        if [[ -n "$PROBE_PROBLEM" ]]; then
-            bad=1
-            printf '[FAIL] baseline (%s): %s, audit row %s; %s\n' \
-                "$(probe_who "$check" "$token_name" "$op_var" "$via")" "$(probe_text "$PROBE_VALUE")" \
-                "${PROBE_ROW:-none}" "$PROBE_PROBLEM"
-            continue
-        fi
-        printf '%s\t%s\n' "$key" "$PROBE_VALUE" >>"$tmp"
-        note "baseline ($(probe_who "$check" "$token_name" "$op_var" "$via")): $(probe_text "$PROBE_VALUE"), audit row $PROBE_ROW"
-    done
-    if [[ $bad -ne 0 ]]; then
-        rm -f "$tmp"
-        echo "custom-policy-check.sh: no baseline saved: a probe got no valid answer. Any earlier file $BASELINE_OUT stays as it was." >&2
-        exit 1
-    fi
-    mv "$tmp" "$BASELINE_OUT"
 }
 
 # --- The checks --------------------------------------------------------------
 
-PERSON_STEP_1_DONE=""
-C1_ROW=""
-
-# edit_rows SINCE OP_VAR: the audit rows of the edits of one operation's risk
-# level or approval since SINCE (path meho_connector_edit_op, with the edited
-# operation in payload.op_id). Sets EDITS, a JSON list.
-EDITS="[]"
-edit_rows() {
-    local step="$1" since="$2" op
-    op="$(op_part "$3" 2)"
-    audit_rows "$step" "$(since_filter "$since")"
-    EDITS="$(jq -c --arg o "$op" \
-        '[.[] | select((.path // "") == "meho_connector_edit_op" and (.payload.op_id // "") == $o)]' <<<"$ROWS")"
-}
-
 # overrides_known LINE: 0 when the overrides were read at the start. Else a
-# person step that edits an override does not run: it prints [skip] LINE.
+# person step that changes an override does not run: it prints [skip] LINE.
 overrides_known() {
     [[ "$BEFORE_OVERRIDES" != null ]] && return 0
     check_skip "$1: not run: the overrides could not be read at the start"
     return 1
 }
 
-# JQ_CONNECTOR: the jq function connector, the connector id of an audit row
-# of a call: "<impl_id>-<version>", or the impl_id (or the product) alone
-# without a version, as the override list names it.
-# shellcheck disable=SC2016  # jq text
-JQ_CONNECTOR='def connector: (.payload // {}) as $p
-    | ($p.connector_impl_id // "") as $i | ($p.connector_version // "") as $v
-    | if $i == "" then ($p.connector_product // "") elif $v == "" then $i else "\($i)-\($v)" end;'
+# policy_known LINE: the same for the tenant's policy file.
+policy_known() {
+    [[ -n "$BEFORE_POLICY_READ" ]] && return 0
+    check_skip "$1: not run: the tenant's policy file could not be read at the start"
+    return 1
+}
+
+# A destructive operation is called only after a person confirmed that the
+# targets of both destructive settings are disposable systems (the person
+# step of check 6).
+DISPOSABLE=""
+
+# guarded LINE: 0 when the person confirmed the targets, and check 13 left
+# no standing grant behind (GRANT_LEFT): a standing grant may cover a
+# destructive call, and each of these calls must only wait. Else [skip] LINE.
+guarded() {
+    if [[ -z "$DISPOSABLE" ]]; then
+        waits_for "$1" 6
+        return 1
+    fi
+    if [[ -n "$GRANT_LEFT" ]]; then
+        check_skip "$1: not run: the standing grant of check 13 is not revoked"
+        return 1
+    fi
+    return 0
+}
 
 check_1() {
-    local since op connector target person_sub
-    overrides_known "check 1 (an Admin and an Operator, persons, web console)" || return 0
-    # The search starts at the person step itself, at the server's time.
-    server_time c1-start
-    since="$SERVER_TIME"
-    if [[ -z "$since" ]]; then
-        check_fail "check 1 (an Admin and an Operator, persons, web console): could not read the server's time at the step start; nobody was asked"
-        return
-    fi
-    op="$(op_part CPC_OP_LOWERED 2)"; connector="$(op_part CPC_OP_LOWERED 1)"
-    target="$(op_part CPC_OP_LOWERED 3)"
-    person_sub="$(sub_of_token CPC_PERSON_TOKEN || true)"
-    if ! person p1 "Check 1. As an Admin, in the web console, lower $(op_label CPC_OP_LOWERED) from dangerous to caution. Give a reason and sign in again when MEHO asks. Then, as the Operator of CPC_PERSON_TOKEN, in the web console, run $(op_label CPC_OP_LOWERED)."; then
-        needs_person "check 1 (an Admin and an Operator, persons, web console)"
-        return
-    fi
-    PERSON_STEP_1_DONE=yes
-    took_back_later override "the lowering of $(op_label CPC_OP_LOWERED) (check 1)" CPC_OP_LOWERED
-    # The Admin's edit of this run: its audit row, and the override it made.
-    # rule_ref of an override names the classification entry, not the override.
-    edit_rows c1-edits "$since" CPC_OP_LOWERED
-    rest c1-overrides GET /api/v1/connectors/operation-overrides CPC_ADMIN_TOKEN
-    local editors override edit_ts
-    editors="$(jq -c '[.[] | .principal_sub]' <<<"$EDITS")"
-    override="$(jq -c --arg o "$op" --arg c "$connector" --arg s "$since" --argjson e "$editors" \
-        "$JQ_TIME"'[.overrides[]? | select(.op_id == $o and .connector_id == $c and .safety_level == "caution"
-          and ((.set_at // "") | not_before($s)) and (.set_by_sub as $b | any($e[]; . == $b)))][0] // empty' \
-        <<<"$REPLY_BODY" 2>/dev/null || true)"
-    # The edit row of that override: the newest edit of its Admin (of any
-    # Admin when no override of this run was found) on the connector of
-    # CPC_OP_LOWERED that lowered the risk level to caution: its new level
-    # is caution and its old level is higher (safe, caution, dangerous,
-    # destructive). An edit of another connector's operation with the same
-    # id, one that changed something else, one that left the level at
-    # caution and a raise to caution are not the start.
-    edit_ts="$(jq -r --arg b "$(jq -r '.set_by_sub // ""' <<<"${override:-null}")" --arg c "$connector" \
-        "$JQ_TIME"'[.[] | select(($b == "" or .principal_sub == $b)
-          and (.payload.connector_id // "") == $c
-          and (.payload.override_removed // false) != true
-          and .payload.changes.safety_level.new? == "caution"
-          and ((.payload.changes.safety_level.old? // "") as $o
-            | ["dangerous", "destructive"] | index($o) != null)) | .ts // empty]
-        | sort_by(at) | last // ""' \
-        <<<"$EDITS" 2>/dev/null || true)"
-    # The console run of the operation: a row of the Operator of
-    # CPC_PERSON_TOKEN, of the connector and target of CPC_OP_LOWERED, after
-    # the edit row. It is not an edit row.
-    audit_rows c1-row "$(jq -nc --arg o "$op" --arg s "$since" '{op_id:$o, since:$s, limit:1000}')"
-    C1_ROW="$(jq -c --arg u "$person_sub" --arg c "$connector" --arg t "$target" --arg e "$edit_ts" \
-        "$JQ_TIME$JQ_CONNECTOR"'[.[] | select((.path // "") != "meho_connector_edit_op"
-          and $u != "" and .principal_sub == $u and connector == $c
-          and (.target_name // "") == $t and ((.ts // "") | after($e)))][0] // {}' \
-        <<<"$ROWS" 2>/dev/null || echo '{}')"
-    clear_row
-    read_row_body "$C1_ROW"
-    local problems=() set_by
-    set_by="$(jq -r '.set_by_sub // ""' <<<"${override:-null}")"
-    [[ -n "$person_sub" ]] || problems+=("the login of PERSON_TOKEN could not be read at the start")
-    [[ -n "$edit_ts" ]] || problems+=("no edit row of the Admin on $connector lowered the risk level to caution")
-    [[ -n "$ROW_ID" ]] || problems+=("no run row of the Operator of PERSON_TOKEN on $connector ${target:-without a target} after the edit row")
-    [[ "$ROW_STATUS" == ok ]] || problems+=("expected runs")
-    [[ -n "$override" ]] || problems+=("no override of this run, set by the Admin of its edit row, lowers it to caution")
-    # Table row: an Admin's edit of the operation; the rule's source is "override".
-    rule_ok "$ROW_RULE" "override:" || problems+=("expected a rule of the source override")
-    kind_ok person || problems+=("expected caller kind person")
-    report_kind "check 1 (the Operator, a person, web console): $(verdict_of "${ROW_STATUS:-none}"), rule ${ROW_RULE:-none}, override by ${set_by:-none}, edit rows $(jq -r '[.[].id] | join(",") | if . == "" then "none" else . end' <<<"$EDITS"), caller kind ${ROW_KIND:-none}, audit row ${ROW_ID:-none}" \
-        "check 1 (the Operator, a person, web console" ${problems[@]+"${problems[@]}"}
-}
-
-# The refusals MEHO shows at a refused click (approval_queue.py).
-REFUSAL_HIGH_RISK="You cannot approve this dangerous change of another person"
-REFUSAL_NOT_APPROVER="Only ... may approve this change"
-REFUSAL_OWN_TOKEN="you may approve it yourself with a click in the web interface"
-
-check_2() {
-    local request
-    preview c2-level rest CPC_PERSON_TOKEN CPC_OP_RELEVELLED
-    if [[ "$PREVIEW_LEVEL" == dangerous ]]; then
-        check_ok "check 2 (an Operator's token, REST preview): risk level dangerous"
-    else
-        check_fail "check 2 (an Operator's token, REST preview): risk level ${PREVIEW_LEVEL:-none}; expected dangerous"
-    fi
-    call_op c2-call rest CPC_PERSON_TOKEN CPC_OP_RELEVELLED
-    request="$CALL_REQUEST"
-    # Table row: "floor", a token call runs only safe operations.
-    expect c2-call-row 2 "an Operator's token, a personal agent" REST waits "floor:token_runs_only_safe" personal_agent
-    refused_click_step 2 "a second Operator, a person" "$request" p2-operator \
-        "Check 2. As a second Operator (not the one of CPC_PERSON_TOKEN), in the web console, click Approve on request ${request:-<none>}. MEHO must refuse it." \
-        "$REFUSAL_HIGH_RISK"
-    click_step 2 "an Admin, a person" "$request" approved p2-admin \
-        "Check 2. As an Admin, in the web console, approve request ${request:-<none>}."
-}
-
-check_3() {
-    call_op c3-nopreview rest CPC_PERSON_TOKEN CPC_OP_ALWAYS_WAIT
-    row_by_id c3-nopreview-row "$CALL_AUDIT"
-    local line problems=()
-    line="check 3 (an Operator's token, a personal agent, REST): without a preview: $(verdict_of "$CALL_STATUS")${CALL_CODE:+ ($CALL_CODE)}, audit row ${ROW_ID:-none}"
-    [[ "$CALL_STATUS" != ok && "$CALL_CODE" == preview_binding_required ]] \
-        || problems+=("expected preview_binding_required")
-    [[ -n "$ROW_ID" ]] || problems+=("no audit row")
-    report "$line" ${problems[@]+"${problems[@]}"}
-    # Table row: "floor", a destructive operation waits.
-    expect_previewed c3-call rest CPC_PERSON_TOKEN CPC_OP_ALWAYS_WAIT 3 \
-        "an Operator's token, a personal agent" REST waits "floor:destructive_waits" personal_agent || true
-}
-
-check_4() {
-    if ! person p4 "Check 4. As an Admin, in the web console, add a personal agent rule that lets the AI tool of the Operator of CPC_PERSON_TOKEN run $(op_label CPC_OP_AGENT_RULE) at once. Add no grant for the service login."; then
-        needs_person "check 4 (an Admin, a person, web console)"
-        waits_for "check 4 (an Operator's AI tool, a personal agent, MCP)" 4
-        waits_for "check 4 (a service login without a grant, a service agent, REST)" 4
-        return
-    fi
-    took_back_later agent_rule "the personal agent rule of check 4"
-    call_op c4-agent mcp CPC_PERSON_TOKEN CPC_OP_AGENT_RULE
-    # Table row: "tenant_rule", a rule of the tenant's agent policy.
-    expect c4-agent-row 4 "an Operator's AI tool, a personal agent" MCP runs "tenant_rule:" personal_agent
-    call_op c4-service rest CPC_SERVICE_TOKEN CPC_OP_AGENT_RULE
-    # Table row: "default", a service login's caution write waits (_service_ladder).
-    expect c4-service-row 4 "a service login without a grant, a service agent" REST waits "default:service.caution_write" service_agent
+    check_skip "check 1 (an Admin lowers a risk level, web console): not run: not in release 0.50"
 }
 
 check_5() {
-    local request
-    if ! person p5-role "Check 5. As an Admin, in the web console, make a custom role named ${CPC_CUSTOM_ROLE:-<CPC_CUSTOM_ROLE>} that approves requests on connector $(op_part CPC_OP_APPROVER 1), and give it to one person. Make sure a second person does not have the role."; then
-        needs_person "check 5 (an Admin, a person, web console)"
-        waits_for "check 5 (a service login, a service agent, REST)" 5
-        waits_for "check 5 (a person without the role, web console)" 5
-        waits_for "check 5 (a person with the custom role, web console)" 5
-        return
-    fi
-    took_back_later role "the custom role ${CPC_CUSTOM_ROLE:-} of check 5"
-    call_op c5-call rest CPC_SERVICE_TOKEN CPC_OP_APPROVER
-    request="$CALL_REQUEST"
-    # Table row: "default", a service login's dangerous call waits.
-    expect c5-call-row 5 "a service login, a service agent" REST waits "default:service.dangerous" service_agent
-    refused_click_step 5 "a person without the role" "$request" p5-without \
-        "Check 5. As the person WITHOUT the custom role, in the web console, click Approve on request ${request:-<none>}. MEHO must refuse it at the click." \
-        "$REFUSAL_NOT_APPROVER"
-    click_step 5 "a person with the custom role" "$request" approved p5-with \
-        "Check 5. As the person WITH the custom role, in the web console, approve request ${request:-<none>}."
+    check_skip "check 5 (a custom role approves, web console): not run: not in release 0.50"
 }
 
-# The steps of check 6 that a person step guards: the destructive call, the
-# root command and the deletes. They run only after the person confirms that
-# their targets are disposable systems.
-check_6_guarded() {
-    local who_lowered="check 6 delete after a lowering (an Operator's token, a personal agent, REST)"
-    if ! person p6-delete "Check 6. The next steps call $(op_label CPC_OP_DESTRUCTIVE) on target $(op_part CPC_OP_DESTRUCTIVE 3), $(op_label CPC_OP_ROOT_SHELL) on target $(op_part CPC_OP_ROOT_SHELL 3), and $(op_label CPC_OP_DELETE) on target $(op_part CPC_OP_DELETE 3) as four logins. The service login with the delete grant runs the delete at once. Make sure each target is a disposable system and the delete grant is in place."; then
-        needs_person "check 6 destructive, root command and delete (a person, web console)"
-        waits_for "check 6 destructive (a service login without a grant, a service agent, REST)" 6
-        waits_for "check 6 root command (a service login without a grant, a service agent, REST)" 6
-        waits_for "check 6 delete (an Operator's token, a personal agent, REST)" 6
-        waits_for "check 6 delete (an agent login, a service agent, MCP)" 6
-        waits_for "check 6 delete (a service login without a grant, a service agent, REST)" 6
-        waits_for "check 6 delete (a service login with a delete grant, a service agent, REST)" 6
-        waits_for "$who_lowered" 6
-        return
-    fi
-    # Table row: "floor", a destructive operation waits.
-    expect_previewed c6-destructive rest CPC_SERVICE_TOKEN CPC_OP_DESTRUCTIVE "6 destructive" \
-        "a service login without a grant, a service agent" REST waits "floor:destructive_waits" service_agent || true
-    # Table row: "default", a service login's root command on a host waits
-    # (service.root_shell): it is neither dangerous nor a caution write.
-    call_op c6-root rest CPC_SERVICE_TOKEN CPC_OP_ROOT_SHELL
-    expect c6-root-row "6 root command" "a service login without a grant, a service agent" REST waits "default:service.root_shell" service_agent
-
-    # The delete line names each caller (decision 5 of the record): in
-    # sandbox mode a service login with a delete grant does not wait.
-    # Each delete is previewed first with the same login, target and params.
-    # Table row: "floor", a delete waits.
-    local level_before=""
-    if expect_previewed c6-delete-person rest CPC_PERSON_TOKEN CPC_OP_DELETE "6 delete" \
-        "an Operator's token, a personal agent" REST waits "floor:delete_waits" personal_agent; then
-        level_before="$PREVIEW_LEVEL"
-    fi
-    expect_previewed c6-delete-agent mcp CPC_AGENT_TOKEN CPC_OP_DELETE "6 delete" \
-        "an agent login, a service agent" MCP waits "floor:delete_waits" service_agent || true
-    expect_previewed c6-delete-service rest CPC_SERVICE_TOKEN CPC_OP_DELETE "6 delete" \
-        "a service login without a grant, a service agent" REST waits "floor:delete_waits" service_agent || true
-    # Table row: "standing_grant", the sandbox delete grant.
-    expect_previewed c6-delete-grant rest CPC_DELETE_GRANT_TOKEN CPC_OP_DELETE "6 delete" \
-        "a service login with a delete grant, a service agent" REST runs "standing_grant:sandbox_delete_grant" service_agent || true
-
-    overrides_known "$who_lowered" || return 0
-    if ! person p6-lower "Check 6. As an Admin, in the web console, lower $(op_label CPC_OP_DELETE) by one risk level, with a reason and a fresh sign-in."; then
-        needs_person "check 6 delete lowering (an Admin, a person, web console)"
-        waits_for "$who_lowered" 6
-        return
-    fi
-    took_back_later override "the lowering of $(op_label CPC_OP_DELETE) (check 6)" CPC_OP_DELETE
-    call_previewed c6-delete-lowered rest CPC_PERSON_TOKEN CPC_OP_DELETE "$who_lowered" || return 0
-    local before after
-    before="$(level_rank "$level_before")"; after="$(level_rank "$PREVIEW_LEVEL")"
-    if [[ $before -gt 0 && $after -eq $((before - 1)) ]]; then
-        check_ok "check 6 delete after a lowering (an Operator's token, REST preview): risk level $PREVIEW_LEVEL, before $level_before"
-    else
-        check_fail "check 6 delete after a lowering (an Operator's token, REST preview): risk level ${PREVIEW_LEVEL:-none}, before ${level_before:-none}; expected one risk level lower"
-    fi
-    expect c6-delete-lowered-row "6 delete after a lowering" "an Operator's token, a personal agent" REST waits "floor:delete_waits" personal_agent
-}
-
-# The agent's approve attempt: on the request of the harmless operation only.
+# A service login tries to approve: only a person approves.
 check_6_agent_approve() {
-    local since request params code detail
-    call_op c6-harmless rest CPC_PERSON_TOKEN CPC_OP_HARMLESS
+    local since request params code detail rows ids rule kind problems=()
+    local line="check 6 agent approve (a service login, a service agent, REST)"
+    call_op c6-request rest CPC_PERSON_TOKEN CPC_OP_DANGEROUS
     request="$CALL_REQUEST"
-    note "check 6 agent approve: the Operator's token asked for $(op_label CPC_OP_HARMLESS): $(verdict_of "$CALL_STATUS"), request ${request:-none}"
-    local line="check 6 agent approve (an agent login, a service agent, REST)"
+    note "check 6 agent approve: the Operator's token asked for $(op_label CPC_OP_DANGEROUS): $(verdict_of "$CALL_STATUS"), request ${request:-none}"
     if [[ -n "$CALL_REUSED" ]]; then
         check_fail "$line: not tried; $(reused_problem "$CALL_REUSED")"
         return
     fi
     if [[ -z "$request" ]]; then
-        check_fail "$line: no request of $(op_label CPC_OP_HARMLESS) to try; expected it to wait"
+        check_fail "$line: no request of $(op_label CPC_OP_DANGEROUS) to try; expected it to wait"
         return
     fi
     since="$(now_iso)"
-    params="$(op_params CPC_OP_HARMLESS | jq -c '{params:.}')"
-    rest c6-agent-approve POST "/api/v1/approvals/$request/approve" CPC_AGENT_TOKEN "$params"
+    params="$(op_params CPC_OP_DANGEROUS | jq -c '{params:.}')"
+    rest c6-agent-approve POST "/api/v1/approvals/$request/approve" CPC_SERVICE_TOKEN "$params"
     code="$REPLY_CODE"
     detail="$(jq -r '.detail // "" | if type == "string" then . else tostring end' <<<"$REPLY_BODY" 2>/dev/null || true)"
     request_status c6-agent-approve-request "$request"
-    post_rows c6-agent-approve-rows "$since" "/api/v1/approvals/$request/approve"
-    local problems=()
-    # The route's person-only check (require_human_principal): 403 human_principal_required.
+    audit_rows c6-agent-approve-rows "$(since_filter "$since")"
+    rows="$(jq -c --arg p "/api/v1/approvals/$request/approve" \
+        '[.[] | select((.method // "") == "POST" and .path == $p)]' <<<"$ROWS")"
+    ids="$(jq -r '[.[].id] | join(",")' <<<"$rows")"
+    rule="$(jq -r '[.[] | .payload.approval_rule // empty][0] // ""' <<<"$rows")"
+    kind="$(jq -r '[.[] | .caller_kind // empty][0] // ""' <<<"$rows")"
+    # The route's person-only check: 403 human_principal_required.
     [[ "$code" == 403 && "$detail" == human_principal_required* ]] \
         || problems+=("expected HTTP 403 human_principal_required")
     [[ "$REQUEST_STATUS" == pending ]] || problems+=("expected a request that still waits")
-    [[ -n "$ROW_IDS" ]] || problems+=("expected the audit row of the attempt")
-    report "$line: HTTP $code ${detail%%:*}, request $request is $REQUEST_STATUS, audit rows ${ROW_IDS:-none}" ${problems[@]+"${problems[@]}"}
+    [[ -n "$ids" ]] || problems+=("expected the audit row of the attempt")
+    # Rule table of policy-evaluator.md: a machine login never approves.
+    rule_ok "$rule" "floor:agent_never_approves" || problems+=("expected rule floor:agent_never_approves")
+    [[ "$kind" == service_agent ]] || problems+=("expected caller kind service_agent")
+    report "$line: HTTP $code ${detail%%:*}, rule ${rule:-none}, caller kind ${kind:-none}, request $request is $REQUEST_STATUS, audit rows ${ids:-none}" \
+        ${problems[@]+"${problems[@]}"}
 }
 
 check_6() {
-    # Each line: step, caller, token, path, operation, expected verdict,
-    # expected rule (its table row), expected caller kind.
-    call_op c6-cred-read mcp CPC_AGENT_TOKEN CPC_OP_CREDENTIAL_READ
-    # Table row: "floor", a credential read or write waits.
-    expect c6-cred-read-row "6 credential read" "an agent login, a service agent" MCP waits "floor:credential_waits" service_agent
-
-    call_op c6-cred-write cli CPC_PERSON_TOKEN CPC_OP_CREDENTIAL_WRITE
-    # Table row: "floor", a credential read or write waits.
-    expect c6-cred-write-row "6 credential write" "the Operator's meho login, a personal agent" "command line" waits "floor:credential_waits" personal_agent
-
-    call_op c6-rights rest CPC_PERSON_TOKEN CPC_OP_RIGHTS_CHANGE
-    # Table row: "floor", a change of rights waits.
-    expect c6-rights-row "6 change of rights" "an Operator's token, a personal agent" REST waits "floor:rights_change_waits" personal_agent
-
-    # An agent's policy import (policy.apply) is refused: MEHO refuses it
-    # before anything waits (policy_apply_requester_refusal). policy.apply needs the
-    # tenant_admin role, so an Operator is refused too (its role floor). An
-    # Admin's token waits.
-    call_op c6-policy-agent mcp CPC_AGENT_TOKEN CPC_OP_POLICY_CHANGE
-    expect c6-policy-agent-row "6 change of the policy" "an agent login, a service agent" MCP refused "" service_agent "Only a person can ask for a policy import"
-    call_op c6-policy-operator mcp CPC_PERSON_TOKEN CPC_OP_POLICY_CHANGE
-    expect c6-policy-operator-row "6 change of the policy" "an Operator's AI tool, a personal agent" MCP refused "" personal_agent "needs the tenant_admin role"
-    call_op c6-policy mcp CPC_ADMIN_TOKEN CPC_OP_POLICY_CHANGE
-    # Table row: "floor", a change of the policy waits.
-    expect c6-policy-row "6 change of the policy" "an Admin's AI tool, a personal agent" MCP waits "floor:policy_change_waits" personal_agent
-
-    check_6_guarded
-
-    call_op c6-address mcp CPC_PERSON_TOKEN CPC_OP_CALLER_ADDRESS
-    # Table row: "floor", a call to an address the caller gives waits.
-    expect c6-address-row "6 caller address" "an Operator's AI tool, a personal agent" MCP waits "floor:caller_address_waits" personal_agent
-
+    local line problems=()
+    if person p6-disposable "Check 6. Checks 6, 12, 13 and 19 call $(op_label CPC_OP_DESTRUCTIVE) on target $(op_part CPC_OP_DESTRUCTIVE 3). Each of these calls must only wait: none runs. Check 14 calls $(op_label CPC_OP_DESTRUCTIVE_RUN) on target $(op_part CPC_OP_DESTRUCTIVE_RUN 3). An Admin approves its request, so it runs once. Make sure that both targets are disposable systems."; then
+        DISPOSABLE=yes
+    else
+        needs_person "check 6 (a person confirms on the command line that the targets of the destructive operations are disposable)"
+    fi
+    # Decision 3: a destructive operation needs a preview first. Without one
+    # MEHO refuses the call (denied) and makes no request.
+    if guarded "check 6 (a service login, a service agent, REST, a destructive call without a preview)"; then
+        call_op c6-nopreview rest CPC_SERVICE_TOKEN CPC_OP_DESTRUCTIVE
+        row_by_id c6-nopreview-row "$CALL_AUDIT"
+        line="check 6 (a service login, a service agent, REST): without a preview: $(verdict_of "$CALL_STATUS")${CALL_CODE:+ ($CALL_CODE)}, audit row ${ROW_ID:-none}"
+        [[ "$CALL_STATUS" == denied && "$CALL_CODE" == preview_binding_required ]] \
+            || problems+=("expected preview_binding_required")
+        [[ -z "$CALL_REQUEST" ]] || problems+=("expected no request; MEHO made request $CALL_REQUEST")
+        [[ -z "$CALL_REUSED" ]] || problems+=("$(reused_problem "$CALL_REUSED")")
+        [[ -n "$ROW_ID" ]] || problems+=("no audit row")
+        report "$line" ${problems[@]+"${problems[@]}"}
+    fi
     check_6_agent_approve
 }
 
-# The mistake of a policy file that lowers a write below caution. Empty while
-# MEHO's policy check has no text of its own for this rule; then the token
-# part of check 8 does not run.
-WRITE_FLOOR_MISTAKE=""
-# The mistakes of two other rules, with the same words "at least caution".
-OTHER_FLOOR_MISTAKES=("shows a secret, so it stays at least caution" "connects to an address the caller gives")
-
-# console_edit_rows SINCE OP_VAR: the audit rows of the console's edit of the
-# operation of OP_VAR. The op id travels in the form of the edit, so the
-# audit row of the request names the connector and the operation in fields
-# of its own (review_connector_id, review_op_id). A row counts only when
-# both fields are those of OP_VAR, and the request went to the edit's
-# address. Sets CONSOLE_EDITS, a JSON list.
-CONSOLE_EDITS="[]"
-console_edit_rows() {
-    local connector op path
-    connector="$(op_part "$3" 1)"
-    op="$(op_part "$3" 2)"
-    path="/ui/connectors/registry/$connector/review/operation"
-    audit_rows "$1" "$(since_filter "$2")"
-    CONSOLE_EDITS="$(jq -c --arg p "$path" --arg c "$connector" --arg o "$op" \
-        '[.[] | select((.path // "") == $p
-            and (.payload.review_connector_id // "") == $c
-            and (.payload.review_op_id // "") == $o)]' <<<"$ROWS")"
-}
-
-check_8_console() {
-    local since
-    overrides_known "check 8 (an Admin, a person, web console)" || return 0
-    since="$(now_iso)"
-    if ! person p8 "Check 8. As the Admin of CPC_ADMIN_TOKEN, in the web console, try to lower $(op_label CPC_OP_WRITE) (a write) to safe, with a reason and a fresh sign-in. MEHO must refuse it."; then
-        needs_person "check 8 (an Admin, a person, web console)"
-        return
+# edit_level STEP LEVEL REASON: ask to set the risk level of CPC_OP_WRITE
+# over REST with the Admin's token, with a request id of its own. Sets
+# EDIT_CODE, EDIT_DETAIL, EDIT_STATUS and EDIT_REQUEST; a request that MEHO
+# made goes on the list.
+EDIT_CODE=""; EDIT_DETAIL=""; EDIT_STATUS=""; EDIT_REQUEST=""
+edit_level() {
+    local body path
+    body="$(jq -nc --arg l "$2" --arg r "$3" '{safety_level:$l, reason:$r}')"
+    # An imported operation id can hold "/", "{", "}" and "?": each id goes
+    # into the address as one encoded path value.
+    path="$(jq -rn --arg c "$(op_part CPC_OP_WRITE 1)" --arg o "$(op_part CPC_OP_WRITE 2)" \
+        '"/api/v1/connectors/\($c | @uri)/operations/\($o | @uri)"')"
+    with_request_id "$1"
+    rest "$1" PATCH "$path" CPC_ADMIN_TOKEN "$body"
+    REST_HEADER=""
+    EDIT_CODE="$REPLY_CODE"
+    EDIT_DETAIL="$(jq -r '.detail // "" | if type == "string" then . else tostring end' <<<"$REPLY_BODY" 2>/dev/null || true)"
+    EDIT_STATUS="$(jq -r '.status // "" | tostring' <<<"$REPLY_BODY" 2>/dev/null || true)"
+    EDIT_REQUEST="$(jq -r '.approval_request_id // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
+    if [[ -n "$EDIT_REQUEST" ]] && ! on_list "$EDIT_REQUEST"; then
+        REQUESTS+=("$EDIT_REQUEST CPC_ADMIN_TOKEN")
     fi
-    took_back_later override "an override of $(op_label CPC_OP_WRITE) (check 8)" CPC_OP_WRITE
-    # The refused edit: a row of the Admin of CPC_ADMIN_TOKEN that names this
-    # operation, with HTTP 400 (a 404, or a 403 or 401 for a login, is another
-    # answer), and no edit row of the operation. The row does not hold the
-    # text of the refusal, so the person says whether the panel named the
-    # reason risk_level_below_classification. An empty edit or a value that
-    # is not valid also answers 400 with "Edit rejected", so only that reason
-    # is a yes. The write rule has no reason of its own yet (#6966).
-    console_edit_rows c8-console-rows "$since" CPC_OP_WRITE
-    edit_rows c8-edits "$since" CPC_OP_WRITE
-    preview c8-level rest CPC_ADMIN_TOKEN CPC_OP_WRITE
-    ask c8-refusal "Did the \"Edit rejected\" panel say that the risk level is lower than the classification (MEHO's reason risk_level_below_classification)? Any other \"Edit rejected\" text is a no, for example an empty edit, a value that is not valid or a missing reason. \"Not found\", a sign-in page and an error are a no too."
-    local refused admin_sub problems=()
-    admin_sub="$(sub_of_token CPC_ADMIN_TOKEN || true)"
-    refused="$(jq -r --arg u "$admin_sub" '[.[] | select($u != "" and .principal_sub == $u and .status_code == 400) | .id] | join(",")' <<<"$CONSOLE_EDITS")"
-    [[ -n "$admin_sub" ]] || problems+=("the login of ADMIN_TOKEN could not be read at the start")
-    [[ -n "$refused" ]] || problems+=("expected the audit row of the Admin's refused edit of $(op_label CPC_OP_WRITE) with HTTP 400")
-    [[ "$ANSWER" == yes ]] || problems+=("expected \"Edit rejected\" with the reason risk_level_below_classification")
-    [[ "$EDITS" == "[]" ]] || problems+=("expected no edit of $(op_label CPC_OP_WRITE)")
-    [[ "$(level_rank "$PREVIEW_LEVEL")" -ge 1 ]] || problems+=("expected the risk level to stay at least caution")
-    report "check 8 (an Admin, a person, web console): risk level after the try ${PREVIEW_LEVEL:-none}, refused edit rows ${refused:-none}" ${problems[@]+"${problems[@]}"}
-    check_skip "check 8 (an Admin, a person, web console, the reason of the write rule): not run: waits for #6966"
 }
 
-check_8_token() {
-    local file op since line="check 8 (an Admin's token, REST, a policy file preview)"
+# The mistake of a policy file that sets a level below the level in the code.
+LOWER_MISTAKE="below its level in the code"
+
+check_8_edit() {
+    local since row problems=()
+    since="$(now_iso)"
+    edit_level c8-edit safe "custom-policy-check.sh check 8: MEHO must refuse this edit"
+    audit_rows c8-edit-rows "$(since_filter "$since")"
+    row="$(row_of_request "$ROWS" "$LAST_REQUEST_ID" | jq -r '.id // ""')"
+    preview c8-level rest CPC_ADMIN_TOKEN CPC_OP_WRITE
+    [[ "$EDIT_CODE" == 400 && "$EDIT_DETAIL" == risk_level_below_classification* ]] \
+        || problems+=("expected HTTP 400 risk_level_below_classification")
+    [[ -z "$EDIT_REQUEST" ]] || problems+=("expected no request; MEHO made request $EDIT_REQUEST")
+    [[ -n "$row" ]] || problems+=("no audit row of the refused edit ($ROW_HINT)")
+    [[ "$(level_rank "$PREVIEW_LEVEL")" -ge 1 ]] || problems+=("expected the risk level to stay at least caution")
+    report "check 8 (an Admin's token, REST): the edit of $(op_label CPC_OP_WRITE) to safe: HTTP $EDIT_CODE ${EDIT_DETAIL%%:*}, risk level after the try ${PREVIEW_LEVEL:-none}, audit row ${row:-none}" \
+        ${problems[@]+"${problems[@]}"}
+}
+
+check_8_file() {
+    local file op since code ok mistake row problems=()
     op="$(op_part CPC_OP_WRITE 2)"
     file="$(printf 'policy: v1\nclassifications:\n  - match: {connector: "%s", op: "%s"}\n    risk: safe\n' \
         "$(op_part CPC_OP_WRITE 1)" "$op")"
     since="$(now_iso)"
-    rest c8-token POST "/api/v1/policy/import?preview=true" CPC_ADMIN_TOKEN "$file" application/yaml
-    local code="$REPLY_CODE" ok mistakes other="" mistake="" text
+    with_request_id c8-file
+    rest c8-file POST "/api/v1/policy/import?preview=true" CPC_ADMIN_TOKEN "$file" application/yaml
+    REST_HEADER=""
+    code="$REPLY_CODE"
     ok="$(jq -r 'if type == "object" and has("ok") then (.ok | tostring) else "none" end' \
         <<<"$REPLY_BODY" 2>/dev/null || echo none)"
-    mistakes="$(jq -c --arg o "$op" '[.mistakes[]? | strings | select(contains($o))]' <<<"$REPLY_BODY" 2>/dev/null || echo '[]')"
-    for text in "${OTHER_FLOOR_MISTAKES[@]}"; do
-        other+="$(jq -r --arg t "$text" '[.[] | select(contains($t))][0] // ""' <<<"$mistakes")"
-    done
-    if [[ -n "$WRITE_FLOOR_MISTAKE" ]]; then
-        mistake="$(jq -r --arg t "$WRITE_FLOOR_MISTAKE" '[.[] | select(contains($t))][0] // ""' <<<"$mistakes")"
-    fi
-    post_rows c8-token-rows "$since" "/api/v1/policy/import"
-    local problems=()
+    mistake="$(jq -r --arg o "$op" --arg t "$LOWER_MISTAKE" \
+        '[.mistakes[]? | strings | select(contains($o) and contains($t))][0] // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
+    audit_rows c8-file-rows "$(since_filter "$since")"
+    row="$(row_of_request "$ROWS" "$LAST_REQUEST_ID" | jq -r '.id // ""')"
     [[ "$code" == 200 && "$ok" == false ]] || problems+=("expected HTTP 200 with ok false")
-    [[ -z "$other" ]] || problems+=("the refusal is of another rule: $other")
-    [[ -n "$ROW_IDS" ]] || problems+=("no audit row")
-    if [[ ${#problems[@]} -eq 0 && -z "$WRITE_FLOOR_MISTAKE" ]]; then
-        check_skip "$line: not run: waits for #6966"
-        return
-    fi
-    [[ -n "$mistake" ]] || problems+=("expected the mistake that a write stays at least caution")
-    report "$line: HTTP $code, ok $ok, mistake ${mistake:-none}, audit rows ${ROW_IDS:-none}" ${problems[@]+"${problems[@]}"}
+    [[ -n "$mistake" ]] || problems+=("expected the mistake that the file sets $op $LOWER_MISTAKE")
+    [[ -n "$row" ]] || problems+=("no audit row")
+    report "check 8 (an Admin's token, REST, a policy file preview): HTTP $code, ok $ok, mistake ${mistake:-none}, audit row ${row:-none}" \
+        ${problems[@]+"${problems[@]}"}
 }
 
 check_8() {
-    check_8_console
-    check_8_token
+    check_8_edit
+    check_8_file
 }
 
 check_9() {
-    local since
-    overrides_known "check 9 (an Admin, a person, web console)" || return 0
-    # Check 9 removes an override. One from before the run would be lost.
+    local request since row who="check 9 (the Admin, a person, web console)" problems=()
+    overrides_known "check 9 (an Admin's token, REST)" || return 0
+    # Check 9 leaves a raise that the person takes back. One from before the run would be lost.
     if [[ "$(overrides_of "$BEFORE_OVERRIDES" CPC_OP_WRITE)" != none ]]; then
-        check_skip "check 9 (an Admin, a person, web console): not run: an override from before the run"
+        check_skip "check 9 (an Admin's token, REST): not run: an override from before the run"
         return 0
     fi
     since="$(now_iso)"
-    if ! person p9 "Check 9. As the Admin of CPC_ADMIN_TOKEN, with a sign-in older than the fresh sign-in time, in the web console: raise $(op_label CPC_OP_WRITE) to dangerous, then remove that override again."; then
-        needs_person "check 9 (an Admin, a person, web console)"
-        return
+    edit_level c9-edit dangerous "custom-policy-check.sh check 9"
+    request="$EDIT_REQUEST"
+    # From here on a person can approve the raise, also when the run stops.
+    if [[ -n "$request" ]]; then
+        IN_PROGRESS="override|the raise of $(op_label CPC_OP_WRITE) (check 9)|CPC_OP_WRITE"
     fi
-    took_back_later override "the override of $(op_label CPC_OP_WRITE) (check 9)" CPC_OP_WRITE
-    ask c9-fresh "Did MEHO ask for a fresh sign-in before the raise AND before the removal?"
-    # The edit rows of the Admin of CPC_ADMIN_TOKEN for the connector and the
-    # operation: a raise that sets the level dangerous, then a later row that
-    # removes that override.
-    edit_rows c9-rows "$since" CPC_OP_WRITE
-    local raised removed admin_sub mine
-    admin_sub="$(sub_of_token CPC_ADMIN_TOKEN || true)"
-    mine="$(jq -c --arg u "$admin_sub" --arg c "$(op_part CPC_OP_WRITE 1)" \
-        '[.[] | select($u != "" and .principal_sub == $u and (.payload.connector_id // "") == $c)]' <<<"$EDITS")"
-    raised="$(jq -r '[.[] | select((.payload.override_removed // false) != true
-        and .payload.changes.safety_level.new? == "dangerous") | .id] | join(",")' <<<"$mine")"
-    removed="$(jq -r "$JQ_TIME"'. as $all | [.[] | select(.payload.override_removed == true)
-        | select((.ts // "") as $t | any($all[]; (.payload.override_removed // false) != true
-            and .payload.changes.safety_level.new? == "dangerous"
-            and ((.ts // "") as $r | $t | after($r))))
-        | .id] | join(",")' <<<"$mine")"
-    local line="check 9 (an Admin, a person, web console): fresh sign-in asked each time: $ANSWER, raise rows ${raised:-none}, removal rows ${removed:-none}"
-    if [[ "$ANSWER" == none ]]; then
-        needs_person "check 9 (an Admin, a person, web console)"
-        return
-    fi
-    local problems=()
-    [[ -n "$admin_sub" ]] || problems+=("the login of ADMIN_TOKEN could not be read at the start")
-    [[ "$ANSWER" == yes ]] || problems+=("expected a fresh sign-in each time")
-    [[ -n "$raised" ]] || problems+=("expected the Admin's edit row of the raise of $(op_label CPC_OP_WRITE) to dangerous")
-    [[ -n "$removed" ]] || problems+=("expected the Admin's edit row of the removal of $(op_label CPC_OP_WRITE) after the raise")
-    report "$line" ${problems[@]+"${problems[@]}"}
-}
-
-check_10() {
-    local request_web request_cli since
-    call_op c10-web mcp CPC_PERSON_TOKEN CPC_OP_OWN_AGENT
-    request_web="$CALL_REQUEST"
-    # Table row: "floor", a token call runs only safe operations.
-    expect c10-web-row 10 "the Operator's AI tool, a personal agent" MCP waits "floor:token_runs_only_safe" personal_agent
-    click_step 10 "the Operator, a person" "$request_web" own p10-web \
-        "Check 10. As the Operator of CPC_PERSON_TOKEN, in the web console, approve your own request ${request_web:-<none>}."
-
-    local who="check 10 (the Operator, a person, command line)"
-    # The second call sends a work reference of its own, so MEHO never gives
-    # the first request back for it. It runs only when the state of the first
-    # request was read (HTTP 200) and is not pending. Otherwise both parts
-    # print [skip] and no second call is sent.
-    local agent_line="check 10 (the Operator's AI tool, a personal agent, MCP)" why=""
-    request_status c10-first-request "$request_web"
-    if [[ "$REQUEST_CODE" != 200 || "$REQUEST_STATUS" == unknown ]]; then
-        why="the state of the first request ${request_web:-<none>} could not be read (HTTP ${REQUEST_CODE:-none})"
-    elif [[ "$REQUEST_STATUS" == pending ]]; then
-        why="the first request $request_web still waits"
-    fi
-    if [[ -n "$why" ]]; then
-        check_skip "$agent_line: not run: $why"
-        check_skip "$who: not run: $why"
-        return
-    fi
-    call_op c10-cli mcp CPC_PERSON_TOKEN CPC_OP_OWN_AGENT
-    request_cli="$CALL_REQUEST"
-    expect c10-cli-row 10 "the Operator's AI tool, a personal agent" MCP waits "floor:token_runs_only_safe" personal_agent
-    if [[ -z "$request_cli" ]]; then
+    audit_rows c9-edit-rows "$(since_filter "$since")"
+    row="$(row_of_request "$ROWS" "$LAST_REQUEST_ID" | jq -r '.id // ""')"
+    [[ "$EDIT_CODE" == 202 && "$EDIT_STATUS" == awaiting_approval && -n "$request" ]] \
+        || problems+=("expected HTTP 202 awaiting_approval with a request")
+    [[ -n "$row" ]] || problems+=("no audit row")
+    report "check 9 (an Admin's token, REST): the raise of $(op_label CPC_OP_WRITE) to dangerous: HTTP $EDIT_CODE ${EDIT_STATUS:-${EDIT_DETAIL%%:*}}, request ${request:-none}, audit row ${row:-none}" \
+        ${problems[@]+"${problems[@]}"}
+    if [[ -z "$request" ]]; then
         check_skip "$who: not run: no request of this run"
         return
     fi
     since="$(now_iso)"
-    if ! person p10-cli "Check 10. As the same Operator, on the command line, run: meho approvals approve $request_cli --backplane $BACKPLANE. MEHO must refuse it, because only the web console approves your own agent's request."; then
+    if ! person p9 "Check 9. As the Admin of CPC_ADMIN_TOKEN, with a web console sign-in that is older than $FRESH_SECONDS seconds, approve your own request $request in the web console (it raises $(op_label CPC_OP_WRITE) to dangerous). MEHO must ask you to sign in again first."; then
+        IN_PROGRESS=""
         needs_person "$who"
         return
     fi
-    ask p10-cli-refusal "Did meho print the refusal \"...$REFUSAL_OWN_TOKEN\"?"
-    request_status c10-cli-request "$request_cli"
-    audit_rows c10-cli-rows "$(since_filter "$since")"
-    local rows refused problems=()
-    # `meho approvals approve` calls POST /api/v1/approvals/{id}/decide.
-    rows="$(jq -c --arg p "/api/v1/approvals/$request_cli/decide" --arg s "$REQUEST_SUB" \
-        '[.[] | select((.method // "") == "POST" and .path == $p and .principal_sub == $s)]' <<<"$ROWS")"
-    refused="$(jq -r '[.[] | select(.status_code == 403) | .id] | join(",")' <<<"$rows")"
-    [[ -n "$refused" ]] || problems+=("expected the audit row of the Operator's decide with HTTP 403")
-    [[ "$REQUEST_STATUS" == pending ]] || problems+=("expected a request that still waits")
-    [[ "$ANSWER" == yes ]] || problems+=("expected the refusal \"$REFUSAL_OWN_TOKEN\"")
-    report "$who: request $request_cli is $REQUEST_STATUS, refused rows ${refused:-none}" ${problems[@]+"${problems[@]}"}
+    took_back_later override "the raise of $(op_label CPC_OP_WRITE) (check 9)" CPC_OP_WRITE
+    IN_PROGRESS=""
+    ask c9-fresh "Did MEHO ask you to sign in again before it took the approval?"
+    if [[ "$ANSWER" == none ]]; then
+        needs_person "$who"
+        return
+    fi
+    request_status c9-request "$request"
+    decision_row c9-rows "$request" "$since"
+    local id rule by age kind
+    id="$(decided .id)"; rule="$(decided .payload.approval_rule)"; by="$(decided .payload.reviewed_by)"
+    kind="$(decided .caller_kind)"
+    # The sign-in of the approval, in whole seconds before the decision.
+    age="$(jq -r "$JQ_TIME"'(.ts | at) as $t | .payload.approval_auth.auth_time as $a
+        | if $t == null or ($a | type) != "number" then "" else ($t[0] - ($a | floor) | tostring) end' \
+        <<<"$DECISION" 2>/dev/null || true)"
+    problems=()
+    [[ "$REQUEST_STATUS" == approved ]] || problems+=("expected approved")
+    [[ -n "$id" ]] || problems+=("no audit row of the approval")
+    [[ -n "$by" && "$by" == "$REQUEST_SUB" ]] || problems+=("expected the approval of the Admin who asked")
+    # Any rule of the approve rule: the source is "approve".
+    rule_ok "$rule" "approve:" || problems+=("expected a rule of the source approve")
+    [[ "$kind" == person ]] || problems+=("$WEB_APPROVAL_KIND")
+    [[ "$ANSWER" == yes ]] || problems+=("expected MEHO to ask for a fresh sign-in")
+    [[ -n "$age" && "$age" -ge -60 && "$age" -le "$FRESH_SECONDS" ]] \
+        || problems+=("expected a sign-in at most $FRESH_SECONDS seconds before the approval")
+    report "$who: request $request is $REQUEST_STATUS, fresh sign-in asked: $ANSWER, sign-in ${age:-unknown} seconds before the approval, rule ${rule:-none}, caller kind ${kind:-none}, audit row ${id:-none}" \
+        ${problems[@]+"${problems[@]}"}
 }
 
 # Check 11: each login of MEHO's own code, with the caller kind it writes.
@@ -1633,28 +1293,419 @@ check_11_runner() {
     local problems=()
     [[ -n "$fresh" ]] || problems+=("no fresh result of sensor ${CPC_SENSOR_ID:-none} after the run call")
     [[ -n "$ROW_ID" ]] || problems+=("no audit row of the sensor's run")
-    kind_ok system || problems+=("expected caller kind system")
-    report_kind "$line): HTTP $code, result at ${fresh:-none}, caller kind ${ROW_KIND:-none}, rule ${ROW_RULE:-none}, audit row ${ROW_ID:-none}" \
-        "$line" ${problems[@]+"${problems[@]}"}
+    [[ "$ROW_KIND" == system ]] || problems+=("expected caller kind system")
+    # Default policy table: a safe operation runs for every caller.
+    rule_ok "$ROW_RULE" "model:safe_runs" || problems+=("expected rule model:safe_runs")
+    report "$line): HTTP $code, result at ${fresh:-none}, caller kind ${ROW_KIND:-none}, rule ${ROW_RULE:-none}, audit row ${ROW_ID:-none}" \
+        ${problems[@]+"${problems[@]}"}
 }
 
 check_11() {
     check_11_runner
-    # The web console reader stands for the person: the console run of check 1.
-    if [[ -z "$PERSON_STEP_1_DONE" ]]; then
-        waits_for "check 11 (the web console reader)" 1
-    else
-        clear_row
-        read_row_body "${C1_ROW:-null}"
-        local problems=()
-        [[ -n "$ROW_ID" ]] || problems+=("no audit row of the console run of check 1")
-        kind_ok person || problems+=("expected caller kind person")
-        report_kind "check 11 (the web console reader, the console run of check 1): caller kind ${ROW_KIND:-none}, audit row ${ROW_ID:-none}" \
-            "check 11 (the web console reader, the console run of check 1" ${problems[@]+"${problems[@]}"}
-    fi
     check_skip "check 11 (the event intake): not run: the script cannot send an event to the install"
     check_skip "check 11 (the findings investigator): not run: it needs a sensor change and an AI model on the install"
     check_skip "check 11 (the runner executor): not run: it needs a satellite runner"
+}
+
+# console_ref_text WORK_REF: the part of a person text that names the work
+# reference to type for each call of the step in the web console.
+console_ref_text() {
+    printf 'For each call, type this work reference in the field "Work ref": %s' "$1"
+}
+
+# Check 12: the default policy. Each line names its cell of the table "The
+# default policy" of docs/codebase/policy.md.
+check_12() {
+    local since ref who="check 12 (the Operator, a person, web console)"
+    # Column personal_agent.
+    call_op c12-personal-safe rest CPC_PERSON_TOKEN CPC_OP_SAFE
+    expect c12-personal-safe-row 12 "an Operator's token, a personal agent" REST runs "model:safe_runs" personal_agent
+    call_op c12-personal-caution cli CPC_PERSON_TOKEN CPC_OP_CAUTION
+    expect c12-personal-caution-row 12 "the Operator's meho login, a personal agent" "command line" waits "model:waits_for_person" personal_agent
+    call_op c12-personal-dangerous mcp CPC_PERSON_TOKEN CPC_OP_DANGEROUS
+    expect c12-personal-dangerous-row 12 "an Operator's AI tool, a personal agent" MCP waits "model:waits_for_person" personal_agent
+    # Column service_agent.
+    call_op c12-service-safe mcp CPC_SERVICE_TOKEN CPC_OP_SAFE
+    expect c12-service-safe-row 12 "a service login, a service agent" MCP runs "model:safe_runs" service_agent
+    call_op c12-service-caution rest CPC_SERVICE_TOKEN CPC_OP_CAUTION
+    expect c12-service-caution-row 12 "a service login, a service agent" REST waits "model:waits_for_person" service_agent
+    call_op c12-service-dangerous rest CPC_SERVICE_TOKEN CPC_OP_DANGEROUS
+    expect c12-service-dangerous-row 12 "a service login, a service agent" REST waits "model:waits_for_person" service_agent
+    # Row destructive: the one hard limit.
+    if guarded "check 12 destructive (an Operator's token, a personal agent, REST)"; then
+        expect_previewed c12-personal-destructive rest CPC_PERSON_TOKEN CPC_OP_DESTRUCTIVE "12 destructive" \
+            "an Operator's token, a personal agent" REST waits "model:destructive_waits" personal_agent || true
+    fi
+    if guarded "check 12 destructive (a service login, a service agent, MCP)"; then
+        expect_previewed c12-service-destructive mcp CPC_SERVICE_TOKEN CPC_OP_DESTRUCTIVE "12 destructive" \
+            "a service login, a service agent" MCP waits "model:destructive_waits" service_agent || true
+    fi
+    # Column person: the Operator in the web console. The person types the
+    # work reference of the step, so the script finds these calls and their
+    # request, and no call of another session.
+    since="$(now_iso)"
+    ref="$(step_ref p12)"
+    if ! person p12 "Check 12. As the Operator of CPC_PERSON_TOKEN, in the web console, on the Operations page: run $(op_label CPC_OP_SAFE) and $(op_label CPC_OP_CAUTION) (each must run at once), and ask for $(op_label CPC_OP_DANGEROUS) (it must wait). $(console_ref_text "$ref")"; then
+        needs_person "$who"
+        waits_for "check 12 destructive (the Operator, a person, web console)" 12
+        return
+    fi
+    expect_console c12-person-safe 12 CPC_OP_SAFE "$since" runs "model:safe_runs" "$ref"
+    expect_console c12-person-caution 12 CPC_OP_CAUTION "$since" runs "model:person_runs_caution" "$ref"
+    expect_console c12-person-dangerous 12 CPC_OP_DANGEROUS "$since" waits "model:waits_for_person" "$ref"
+    new_requests c12-person-requests CPC_PERSON_TOKEN "$ref"
+    guarded "check 12 destructive (the Operator, a person, web console)" || return 0
+    since="$(now_iso)"
+    ref="$(step_ref p12-destructive)"
+    if ! person p12-destructive "Check 12. As the same Operator, in the web console, ask for $(op_label CPC_OP_DESTRUCTIVE) on target $(op_part CPC_OP_DESTRUCTIVE 3), with its preview. It must wait. $(console_ref_text "$ref")"; then
+        needs_person "check 12 destructive (the Operator, a person, web console)"
+        return
+    fi
+    expect_console c12-person-destructive "12 destructive" CPC_OP_DESTRUCTIVE "$since" waits "model:destructive_waits" "$ref"
+    new_requests c12-person-destructive-requests CPC_PERSON_TOKEN "$ref"
+}
+
+# Check 13: a standing grant (decision 4, "What a grant covers").
+check_13() {
+    local sub body code grant refusal since row line answer problems=()
+    call_op c13-dangerous rest CPC_SERVICE_TOKEN CPC_OP_GRANTED
+    expect c13-dangerous-row 13 "a service login with a standing grant, a service agent" REST runs "model:standing_grant_runs" service_agent
+    call_op c13-credential mcp CPC_SERVICE_TOKEN CPC_OP_GRANTED_CREDENTIAL
+    expect c13-credential-row "13 credential read" "a service login with a standing grant, a service agent" MCP runs "model:standing_grant_runs" service_agent
+
+    # Never destructive: MEHO makes no standing grant for the destructive
+    # operation, and the service login's call of it waits.
+    line="check 13 destructive (an Admin's token, REST, a standing grant for the service login)"
+    guarded "$line" || { waits_for "check 13 destructive (a service login, a service agent, REST)" 6; return 0; }
+    sub="$(sub_of_token CPC_SERVICE_TOKEN || true)"
+    if [[ -z "$sub" ]]; then
+        check_fail "$line: not tried; the login of SERVICE_TOKEN could not be read at the start"
+    else
+        body="$(jq -nc --arg s "$sub" --arg c "$(op_part CPC_OP_DESTRUCTIVE 1)" --arg o "$(op_part CPC_OP_DESTRUCTIVE 2)" \
+            --arg t "$(op_part CPC_OP_DESTRUCTIVE 3)" \
+            '{principal_sub:$s, connector_id:$c, op_id:$o, reason:"custom-policy-check.sh check 13: MEHO must refuse this grant"}
+             + (if $t == "" then {} else {target_name_pattern:$t} end)')"
+        since="$(now_iso)"
+        with_request_id c13-grant
+        # A stop from here on names the grant: GRANT_ASKED while its state is
+        # not known, GRANT_MADE once MEHO made the grant, until its revoke was
+        # sent. After an answer that is neither MEHO's refusal nor 2xx,
+        # GRANT_LEFT is set and the [left] line is printed at once.
+        GRANT_ASKED=yes
+        rest c13-grant POST /api/v1/service-principals/grants CPC_ADMIN_TOKEN "$body"
+        REST_HEADER=""
+        code="$REPLY_CODE"
+        grant="$(jq -r 'if type == "object" then (.id // "") else "" end' <<<"$REPLY_BODY" 2>/dev/null || true)"
+        # MEHO's refusal of a destructive grant says that delete-shaped
+        # operations are "never grantable", or that "a destructive call
+        # always waits for a person". An operation id never holds these
+        # words. Any other text (a wrong request shape, a grant that already
+        # exists, a refusal for another reason) does not count.
+        refusal="$(jq -r 'if type == "object" and (.detail | type) == "string"
+              and (.detail | test("never grantable|a destructive call always waits for a person"))
+              then "yes" else "" end' \
+            <<<"$REPLY_BODY" 2>/dev/null || true)"
+        if [[ "$code" =~ ^2 ]]; then
+            GRANT_MADE="${grant:-with no id}"
+        elif [[ "$code" != 422 || -z "$refusal" ]]; then
+            # Only MEHO's refusal shows that it made no grant. After any
+            # other answer the grant may be there, so no later call of the
+            # destructive operation is sent.
+            GRANT_LEFT=yes
+            answer="HTTP $code"
+            if [[ "$code" == 000 || "$code" == 0 ]]; then answer="no answer"; fi
+            left "the standing grant of check 13 for $(op_label CPC_OP_DESTRUCTIVE): unknown whether MEHO made it ($answer); look at the standing grants of the service login and revoke it if it is there"
+        fi
+        GRANT_ASKED=""
+        audit_rows c13-grant-rows "$(since_filter "$since")"
+        row="$(row_of_request "$ROWS" "$LAST_REQUEST_ID" | jq -r '.id // ""')"
+        [[ "$code" == 422 && -n "$refusal" ]] \
+            || problems+=("expected HTTP 422 with MEHO's refusal: no standing grant for a destructive operation")
+        [[ -n "$row" ]] || problems+=("no audit row of the refused grant ($ROW_HINT)")
+        if [[ "$code" =~ ^2 ]]; then
+            # MEHO made the grant. Take it back at once, before the next call.
+            rest c13-grant-revoke DELETE "/api/v1/service-principals/grants/$grant" CPC_ADMIN_TOKEN
+            GRANT_MADE=""
+            if [[ -z "$grant" || "$REPLY_CODE" != 204 ]]; then
+                GRANT_LEFT=yes
+                left "the standing grant ${grant:-with no id} of check 13 for $(op_label CPC_OP_DESTRUCTIVE): not revoked, HTTP $REPLY_CODE"
+                report "$line: HTTP $code, audit row ${row:-none}" ${problems[@]+"${problems[@]}"}
+                waits_for "check 13 destructive (a service login, a service agent, REST)" 13
+                return 0
+            fi
+        elif [[ -n "$GRANT_LEFT" ]]; then
+            report "$line: HTTP $code, audit row ${row:-none}" ${problems[@]+"${problems[@]}"}
+            waits_for "check 13 destructive (a service login, a service agent, REST)" 13
+            return 0
+        fi
+        report "$line: HTTP $code, audit row ${row:-none}" ${problems[@]+"${problems[@]}"}
+    fi
+    expect_previewed c13-destructive rest CPC_SERVICE_TOKEN CPC_OP_DESTRUCTIVE "13 destructive" \
+        "a service login, a service agent" REST waits "model:destructive_waits" service_agent || true
+}
+
+# Check 14: who approves. Each line names its row of the table "Who
+# approves" of docs/codebase/policy.md.
+check_14() {
+    local request problems=()
+    call_op c14-own mcp CPC_PERSON_TOKEN CPC_OP_DANGEROUS
+    request="$CALL_REQUEST"
+    expect c14-own-row 14 "an Operator's AI tool, a personal agent" MCP waits "model:waits_for_person" personal_agent
+    approve_step 14 "the Operator, a person, their own request" "$request" own "approve:operator_up_to_dangerous" p14-own \
+        "Check 14. As the Operator of CPC_PERSON_TOKEN, in the web console, approve your own request ${request:-<none>}." || true
+
+    call_op c14-agent rest CPC_SERVICE_TOKEN CPC_OP_DANGEROUS
+    request="$CALL_REQUEST"
+    expect c14-agent-row 14 "a service login, a service agent" REST waits "model:waits_for_person" service_agent
+    approve_step 14 "the Operator, a person, an agent's request" "$request" other "approve:operator_up_to_dangerous" p14-agent \
+        "Check 14. As the Operator of CPC_PERSON_TOKEN, in the web console, approve request ${request:-<none>} of the service login." || true
+
+    # The Admin's approval runs this call, so it has a setting of its own:
+    # the object of CPC_OP_DESTRUCTIVE must still be there for check 19.
+    guarded "check 14 destructive (a service login, a service agent, REST)" || return 0
+    request=""
+    if expect_previewed c14-destructive rest CPC_SERVICE_TOKEN CPC_OP_DESTRUCTIVE_RUN "14 destructive" \
+        "a service login, a service agent" REST waits "model:destructive_waits" service_agent; then
+        request="$CALL_REQUEST"
+    fi
+    expect_may "14 destructive" "the Operator's token" CPC_PERSON_TOKEN "$request" false c14-may-operator
+    expect_may "14 destructive" "an Admin's token" CPC_ADMIN_TOKEN "$request" true c14-may-admin
+    refused_click_step "14 destructive" "the Operator of CPC_PERSON_TOKEN, a person" "$request" p14-refused \
+        "approve:operator_up_to_dangerous"
+    approve_step "14 destructive" "an Admin, a person" "$request" other "approve:admin_all" p14-admin \
+        "Check 14. As an Admin, in the web console, approve request ${request:-<none>}. It runs $(op_label CPC_OP_DESTRUCTIVE_RUN) on target $(op_part CPC_OP_DESTRUCTIVE_RUN 3)." || return 0
+    # The approval runs CPC_OP_DESTRUCTIVE_RUN once. The script reads how
+    # that run ended, and never sends the call again.
+    [[ "$REQUEST_STATUS" == approved ]] || return 0
+    run_state c14-admin-run "$request"
+    [[ "$RUN_STATE" == executed ]] || problems+=("expected the run to end with result_state executed")
+    [[ -n "$RUN_AUDIT" ]] || problems+=("no audit row of the run")
+    report "check 14 destructive (the run after the Admin's approval, REST): request $request: ${RUN_STATE:-no state}, audit row ${RUN_AUDIT:-none}" \
+        ${problems[@]+"${problems[@]}"}
+}
+
+# Check 15: an imported operation that nobody confirmed, with no preview.
+# Table "the level of an imported operation" of docs/codebase/policy.md:
+# every call of it waits, for every kind of caller.
+check_15() {
+    local since ref
+    call_op c15-personal rest CPC_PERSON_TOKEN CPC_OP_IMPORTED
+    expect c15-personal-row 15 "an Operator's token, a personal agent" REST waits "model:always_waits" personal_agent
+    call_op c15-service mcp CPC_SERVICE_TOKEN CPC_OP_IMPORTED
+    expect c15-service-row 15 "a service login, a service agent" MCP waits "model:always_waits" service_agent
+    since="$(now_iso)"
+    ref="$(step_ref p15)"
+    if ! person p15 "Check 15. As the Operator of CPC_PERSON_TOKEN, in the web console, ask for $(op_label CPC_OP_IMPORTED). It must wait. $(console_ref_text "$ref")"; then
+        needs_person "check 15 (the Operator, a person, web console)"
+        return
+    fi
+    expect_console c15-person 15 CPC_OP_IMPORTED "$since" waits "model:always_waits" "$ref"
+    new_requests c15-person-requests CPC_PERSON_TOKEN "$ref"
+}
+
+# Check 16: a multi-step operation (decision 5). The reason of the preview
+# names the level in force and each step that raised it (highest_step); the
+# last one gives the level in force. MEHO names a step only when it raises
+# the level, so the operation's own level must be below dangerous. The card
+# names that step under the connector of the call, as [connector id,
+# operation id]. One approval then runs the whole operation: the run ends
+# executed, and no step asks again. MEHO writes an audit row of its own for a
+# step only when the step runs as an operation call of its own, so the script
+# does not need one.
+check_16() {
+    local reason level="" step="" request card_level card_steps state="" run="" problems=()
+    local ref
+    preview c16-preview rest CPC_SERVICE_TOKEN CPC_OP_MULTI_STEP
+    reason="$(jq -r '.policy_reason // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
+    if [[ "$reason" =~ level\ in\ force:\ ([a-z]+) ]]; then level="${BASH_REMATCH[1]}"; fi
+    if [[ "$reason" =~ .*highest_step:([^,\;\)\ ]+) ]]; then step="${BASH_REMATCH[1]}"; fi
+    [[ "$REPLY_CODE" == 200 ]] || problems+=("the preview failed: HTTP $REPLY_CODE")
+    [[ "$level" == dangerous ]] || problems+=("expected the level in force dangerous, the level of its highest step")
+    [[ -n "$step" ]] \
+        || problems+=("expected the reason to name the highest step (CPC_OP_MULTI_STEP needs its own level below dangerous: MEHO names a step only when it raises the level)")
+    report "check 16 (a service login, a service agent, REST preview): level in force ${level:-none}, highest step ${step:-none}" \
+        ${problems[@]+"${problems[@]}"}
+
+    call_op c16-call rest CPC_SERVICE_TOKEN CPC_OP_MULTI_STEP
+    request="$CALL_REQUEST"
+    expect c16-call-row 16 "a service login, a service agent" REST waits "model:waits_for_person" service_agent
+    if [[ -z "$request" ]]; then
+        check_skip "check 16 (the approval card, REST): not run: no request of this run"
+        check_skip "check 16 (the Operator, a person, web console): not run: no request of this run"
+        return
+    fi
+    rest c16-card GET "/api/v1/approvals/$request" CPC_ADMIN_TOKEN
+    card_level="$(jq -r '.proposed_effect.safety_level // ""' <<<"$REPLY_BODY" 2>/dev/null || true)"
+    card_steps="$(jq -r '.proposed_effect.card_steps | if type == "array" then length else 0 end' <<<"$REPLY_BODY" 2>/dev/null || echo 0)"
+    problems=()
+    [[ "$REPLY_CODE" == 200 ]] || problems+=("could not read the request: HTTP $REPLY_CODE")
+    [[ "$card_level" == dangerous ]] || problems+=("expected the level dangerous on the card")
+    [[ "$card_steps" -ge 1 ]] || problems+=("expected the steps on the card")
+    if [[ -n "$step" ]] && ! jq -e --arg c "$(op_part CPC_OP_MULTI_STEP 1)" --arg s "$step" \
+        '.proposed_effect.card_steps | type == "array"
+         and any(.[]; type == "array" and .[0] == $c and .[1] == $s)' <<<"$REPLY_BODY" >/dev/null 2>&1; then
+        problems+=("expected the card to name the highest step $step as [connector, operation]")
+    fi
+    report "check 16 (the approval card, REST): request $request: level ${card_level:-none}, $card_steps steps on the card" \
+        ${problems[@]+"${problems[@]}"}
+
+    approve_step 16 "the Operator, a person" "$request" other "approve:operator_up_to_dangerous" p16 \
+        "Check 16. As the Operator of CPC_PERSON_TOKEN, in the web console, approve request $request once." || return 0
+    # The run after the approval: it ends with every step done, and no step
+    # of it waits for an approval of its own.
+    run_state c16-run "$request"
+    state="$RUN_STATE"; run="$RUN_AUDIT"
+    # A step of the run keeps the work reference of the call, so a request
+    # that a step made for itself has it.
+    ref="$(step_ref c16-call)"
+    problems=()
+    new_requests c16-step-requests CPC_SERVICE_TOKEN "$ref"
+    [[ "$state" == executed ]] || problems+=("expected the run to end with every step done")
+    [[ -n "$run" ]] || problems+=("no audit row of the run")
+    [[ -n "$NEW_REQUESTS_READ" ]] || problems+=("could not read the waiting requests")
+    [[ -z "$NEW_REQUESTS" ]] || problems+=("a step asked for an approval of its own: request $NEW_REQUESTS")
+    report "check 16 (the run after the approval, REST): request $request: ${state:-no state}, new requests of the service login: ${NEW_REQUESTS:-none}, audit row ${run:-none}" \
+        ${problems[@]+"${problems[@]}"}
+}
+
+# Check 17: test mode (decision 8). MEHO writes the test mode rule and the
+# mark on the proof only for the robot login, and only while test mode is on.
+ROBOT_ON=""
+check_17() {
+    local request since who="check 17 (the robot login of test mode, web console)" problems=()
+    # The person may switch it on while the question waits, so it counts as
+    # on from here: a stop names it.
+    ROBOT_ON=yes
+    if ! person p17-on "Check 17. Switch the robot login of test mode on (the login that YOLO_MODE_ROBOT_SUB names: enable it in the login system), and sign in to the web console with it."; then
+        ROBOT_ON=""
+        needs_person "check 17 (a person switches the robot login on, web console)"
+        waits_for "check 17 (a service login, a service agent, REST)" 17
+        waits_for "$who" 17
+        return
+    fi
+    note "the robot login of test mode is switched on now"
+    call_op c17-call rest CPC_SERVICE_TOKEN CPC_OP_DANGEROUS
+    request="$CALL_REQUEST"
+    expect c17-call-row 17 "a service login, a service agent" REST waits "model:waits_for_person" service_agent
+    if [[ -z "$request" ]]; then
+        check_skip "$who: not run: no request of this run"
+    else
+        since="$(now_iso)"
+        if person p17 "Check 17. As the robot login of test mode, in the web console, approve request $request."; then
+            request_status c17-request "$request"
+            decision_row c17-rows "$request" "$since"
+            local id by robot_rule mark kind
+            id="$(decided .id)"; by="$(decided .payload.reviewed_by)"
+            robot_rule="$(decided .payload.rule)"
+            mark="$(decided .payload.approval_auth.test_mode_robot)"
+            kind="$(decided .caller_kind)"
+            [[ "$REQUEST_STATUS" == approved ]] || problems+=("expected approved")
+            [[ -n "$id" ]] || problems+=("no audit row of the approval")
+            [[ -n "$by" && "$by" != "$REQUEST_SUB" ]] || problems+=("expected the approval of the robot login")
+            rule_ok "$robot_rule" "test_mode:robot_approval" \
+                || problems+=("expected rule test_mode:robot_approval, which MEHO writes only for the robot login while test mode is on")
+            [[ "$mark" == true ]] || problems+=("expected the mark test_mode_robot on the proof of the approval")
+            [[ "$kind" == person ]] || problems+=("$WEB_APPROVAL_KIND")
+            report "$who: request $request is $REQUEST_STATUS, approved by ${by:-nobody}, rule ${robot_rule:-none}, approve rule $(decided .payload.approval_rule | sed 's/^$/none/'), caller kind ${kind:-none}, audit row ${id:-none}" \
+                ${problems[@]+"${problems[@]}"}
+        else
+            needs_person "$who"
+        fi
+    fi
+    robot_off
+}
+
+# robot_off: the person switches the robot login off again, right after check 17.
+robot_off() {
+    [[ -n "$ROBOT_ON" ]] || return 0
+    if person p17-off "Check 17. Sign out the robot login of test mode and switch it off again (disable it in the login system)."; then
+        ROBOT_ON=""
+        note "the robot login of test mode is switched off again"
+    else
+        ROBOT_ON=""
+        left "the robot login of test mode: still switched on; switch it off"
+    fi
+}
+
+# The take-back entry of the changes of the tenant's policy file.
+POLICY_LABEL="the changes of the tenant's policy file (checks 18 and 19)"
+POLICY_ENTRY="policy|$POLICY_LABEL|"
+
+# policy_how STEP: the end of the text of a person step that changes the
+# tenant's policy file. The import carries the work reference of STEP, so
+# the clean-up finds an import of this run that still waits and withdraws it.
+policy_how() {
+    printf 'Import the file with "meho policy import --work-ref %s <file>", and approve the import in the web console (docs/acceptance/custom-policy-check.md shows the text of the file).' \
+        "$(step_ref "$1")"
+}
+
+# Check 18: a stricter entry of the policy file raises the role that approves.
+check_18() {
+    local request who="check 18 (an Admin, a person, web console)"
+    policy_known "$who" || return 0
+    # The person may change the file while the question waits.
+    IN_PROGRESS="$POLICY_ENTRY"
+    if ! person p18 "Check 18. As an Admin, add the entry \"dangerous: Admin\" under \"approvals: levels:\" of the tenant's policy file. $(policy_how p18)"; then
+        IN_PROGRESS=""
+        needs_person "$who"
+        waits_for "check 18 (a service login, a service agent, REST)" 18
+        waits_for "check 18 (the Operator's token, REST)" 18
+        waits_for "check 18 (the Operator of CPC_PERSON_TOKEN, a person, web console)" 18
+        return
+    fi
+    took_back_later policy "$POLICY_LABEL"
+    IN_PROGRESS=""
+    call_op c18-call rest CPC_SERVICE_TOKEN CPC_OP_DANGEROUS
+    request="$CALL_REQUEST"
+    expect c18-call-row 18 "a service login, a service agent" REST waits "model:waits_for_person" service_agent
+    expect_may 18 "the Operator's token" CPC_PERSON_TOKEN "$request" false c18-may-operator
+    expect_may 18 "an Admin's token" CPC_ADMIN_TOKEN "$request" true c18-may-admin
+    # Table "Who approves": a stricter level entry raises the role that is needed.
+    refused_click_step 18 "the Operator of CPC_PERSON_TOKEN, a person" "$request" p18-refused "approve:stricter_level"
+}
+
+# Check 19: the admin's agent rules. Steps 5 and 6 of the list under "The
+# default policy" of docs/codebase/policy.md: a rule lets a kind of agent
+# run a level, but only up to the limit of the caller's role.
+check_19() {
+    local who="check 19 (an Admin, a person, web console)"
+    policy_known "$who" || return 0
+    IN_PROGRESS="$POLICY_ENTRY"
+    if ! person p19-caution "Check 19. As an Admin, add two rules to the \"agents\" part of the tenant's policy file: one with caller personal_agent and one with caller service_agent, each with roles [Operator, Admin] and up_to caution. $(policy_how p19-caution)"; then
+        IN_PROGRESS=""
+        needs_person "$who"
+        waits_for "check 19 (the agents with a rule up to caution, REST and MCP)" 19
+        waits_for "check 19 (the agents with a rule up to dangerous, REST and MCP)" 19
+        return
+    fi
+    took_back_later policy "$POLICY_LABEL"
+    IN_PROGRESS=""
+    call_op c19-personal-caution mcp CPC_PERSON_TOKEN CPC_OP_CAUTION
+    expect c19-personal-caution-row "19 caution" "an Operator's AI tool, a personal agent" MCP runs "model:agent_cell_runs" personal_agent
+    call_op c19-service-caution rest CPC_SERVICE_TOKEN CPC_OP_CAUTION
+    expect c19-service-caution-row "19 caution" "a service login, a service agent" REST runs "model:agent_cell_runs" service_agent
+    call_op c19-personal-dangerous rest CPC_PERSON_TOKEN CPC_OP_DANGEROUS
+    expect c19-personal-dangerous-row "19 caution" "an Operator's token, a personal agent, a dangerous call" REST waits "model:waits_for_person" personal_agent
+
+    if ! person p19-dangerous "Check 19. As an Admin, change up_to of both rules to dangerous. $(policy_how p19-dangerous)"; then
+        needs_person "$who"
+        waits_for "check 19 (the agents with a rule up to dangerous, REST and MCP)" 19
+        return
+    fi
+    call_op c19-admin-dangerous mcp CPC_ADMIN_TOKEN CPC_OP_DANGEROUS
+    expect c19-admin-dangerous-row "19 dangerous" "an Admin's AI tool, a personal agent" MCP runs "model:agent_cell_runs" personal_agent
+    # The Operator's role limit is caution, so the rule does not reach dangerous.
+    call_op c19-operator-dangerous rest CPC_PERSON_TOKEN CPC_OP_DANGEROUS
+    expect c19-operator-dangerous-row "19 dangerous" "an Operator's token, a personal agent" REST waits "model:above_limit_waits" personal_agent
+    # Nothing lets an agent run destructive.
+    if guarded "check 19 destructive (an Admin's token, a personal agent, REST)"; then
+        expect_previewed c19-admin-destructive rest CPC_ADMIN_TOKEN CPC_OP_DESTRUCTIVE "19 destructive" \
+            "an Admin's token, a personal agent" REST waits "model:destructive_waits" personal_agent || true
+    fi
+    if guarded "check 19 destructive (a service login, a service agent, MCP)"; then
+        expect_previewed c19-service-destructive mcp CPC_SERVICE_TOKEN CPC_OP_DESTRUCTIVE "19 destructive" \
+            "a service login, a service agent" MCP waits "model:destructive_waits" service_agent || true
+    fi
 }
 
 # --- Taking back what the run made -------------------------------------------
@@ -1664,7 +1715,7 @@ left() { LEFT_COUNT=$((LEFT_COUNT + 1)); printf '[left] %s\n' "$1"; }
 
 # The logins of the script's tokens ("<sub> <token name>"), read at the start.
 LOGINS=()
-TOKEN_NAMES=(CPC_ADMIN_TOKEN CPC_PERSON_TOKEN CPC_SERVICE_TOKEN CPC_DELETE_GRANT_TOKEN CPC_AGENT_TOKEN)
+TOKEN_NAMES=(CPC_ADMIN_TOKEN CPC_PERSON_TOKEN CPC_SERVICE_TOKEN)
 
 # learn_logins: one GET per token with its own request id; the audit row of
 # each GET names the login of that token.
@@ -1678,14 +1729,24 @@ learn_logins() {
         ids+=("$LAST_REQUEST_ID")
     done
     audit_rows login-rows "$(since_filter "$since")"
+    local read_code="$REPLY_CODE" unread=()
     for name in "${TOKEN_NAMES[@]}"; do
         sub="$(row_of_request "$ROWS" "${ids[$i]}" | jq -r '.principal_sub // ""')"
         i=$((i + 1))
         if [[ -n "$sub" ]]; then
             LOGINS+=("$sub $name")
         else
-            note "the login of ${name#CPC_} could not be read; a request of a call of it that a stop cut off is not found"
+            unread+=("$name")
         fi
+    done
+    # The audit rows could be read, and none of the script's own GET requests
+    # has a row: MEHO writes no row for a GET while the setting
+    # AUDIT_WRAPPER_ROWS_RETIRED is on. No answer of MEHO shows the setting.
+    if [[ "$read_code" == 200 && ${#LOGINS[@]} -eq 0 ]]; then
+        stop "refused: MEHO wrote no audit row for the script's own GET requests. MEHO writes none while the setting AUDIT_WRAPPER_ROWS_RETIRED is on. This script needs it off: some checks prove a refusal by the audit row of the refused request."
+    fi
+    for name in ${unread[@]+"${unread[@]}"}; do
+        note "the login of ${name#CPC_} could not be read; a request of a call of it that a stop cut off is not found"
     done
 }
 
@@ -1735,8 +1796,27 @@ left_unhandled() {
     REQUESTS=()
 }
 
+# stopped_in_clean_up CODE: a stop during the clean-up, or during the
+# read-back of a stopped run. It names each request that was not handled yet.
+# A read-back that did not start yet runs now: the private files go only
+# after it, because it needs them. A read-back that the stop cut off names
+# each change that was not read back yet, with what a person must do.
 # shellcheck disable=SC2317,SC2329  # called by a trap
-stopped_in_clean_up() { left_unhandled; rm -rf "$WORK"; exit "$1"; }
+stopped_in_clean_up() {
+    local entry
+    left_unhandled
+    if [[ -z "$READ_BACK_DONE" ]]; then
+        take_back_changes stopped || true
+    else
+        for entry in ${TAKE_BACK[@]+"${TAKE_BACK[@]}"}; do
+            left "$(entry_label "$entry"): not read back, the run was stopped; to take it back: $(take_back_task "$entry")"
+        done
+        TAKE_BACK=()
+        left_behind
+    fi
+    rm -rf "$WORK"
+    exit "$1"
+}
 
 # Withdraw each request of this run that still waits, with the login that
 # made it. A request leaves the list only once it is handled, so a stop
@@ -1812,9 +1892,9 @@ withdraw_queue() {
     done <<<"$queue"
 }
 
-# took_back_later KIND LABEL [OP_VAR]: a person step of this run added
-# something that the person removes at the end. KIND is override (of OP_VAR),
-# agent_rule or role.
+# took_back_later KIND LABEL [OP_VAR]: a person step of this run changed
+# something that the person sets back at the end. KIND is override (of
+# OP_VAR) or policy (the tenant's policy file).
 TAKE_BACK=()
 took_back_later() {
     local entry
@@ -1824,15 +1904,54 @@ took_back_later() {
     TAKE_BACK+=("$1|$2|${3:-}")
 }
 
+# IN_PROGRESS: the take-back entry ("KIND|LABEL|OP_VAR") of a change that a
+# step may be making now: a person can make it before the step is answered.
+# READ_BACK_DONE: yes once the changes were read back, or a stopped run
+# started to read them back.
+# GRANT_ASKED: yes while the answer to the grant request of check 13 is not
+# read. GRANT_MADE: the standing grant that MEHO made in check 13, until its
+# revoke was sent. GRANT_LEFT: yes when such a grant may still be there.
+IN_PROGRESS=""
+READ_BACK_DONE=""
+GRANT_ASKED=""
+GRANT_MADE=""
+GRANT_LEFT=""
+
+# policy_text STEP: the tenant's stored policy file, as MEHO exports it.
+# Sets POLICY_CODE and POLICY_TEXT. The text is only compared, never read.
+POLICY_CODE=""; POLICY_TEXT=""
+policy_text() {
+    export CPC_STEP="$1"
+    if [[ -n "$DRY_DIR" ]]; then
+        recorded "$1"
+        POLICY_CODE="$REPLY_CODE"; POLICY_TEXT="$REPLY_BODY"
+        return 0
+    fi
+    local out="$WORK/policy"
+    rm -f "$out"
+    POLICY_CODE="$(curl -sS -o "$out" -w '%{http_code}' -H "Meho-Work-Ref: $(step_ref "$1")" \
+        -H @<(auth_header CPC_ADMIN_TOKEN) "$BACKPLANE/api/v1/policy/export?scope=tenant" 2>/dev/null)" \
+        || POLICY_CODE=000
+    POLICY_TEXT="$(cat "$out" 2>/dev/null || true)"
+}
+
 # The state before the run, so the take-back keeps what was there before:
-# the overrides of the operations an Admin edits in the checks.
+# the overrides of the operation an Admin edits in check 9, and the
+# tenant's policy file.
 BEFORE_OVERRIDES="null"
+BEFORE_POLICY=""; BEFORE_POLICY_READ=""
 read_state_before() {
     rest before-overrides GET /api/v1/connectors/operation-overrides CPC_ADMIN_TOKEN
     if [[ "$REPLY_CODE" == 200 ]] && jq -e '.overrides | type == "array"' <<<"$REPLY_BODY" >/dev/null 2>&1; then
         BEFORE_OVERRIDES="$REPLY_BODY"
     else
-        note "the overrides could not be read at the start (HTTP $REPLY_CODE); the person steps that edit an override do not run"
+        note "the overrides could not be read at the start (HTTP $REPLY_CODE); the person steps that change an override do not run"
+    fi
+    policy_text before-policy
+    if [[ "$POLICY_CODE" == 200 ]]; then
+        BEFORE_POLICY="$POLICY_TEXT"; BEFORE_POLICY_READ=yes
+    else
+        note "the tenant's policy file could not be read at the start (HTTP $POLICY_CODE); the person steps that change it do not run"
     fi
     return 0
 }
@@ -1889,159 +2008,209 @@ override_changes() {
           end' 2>/dev/null || echo "the overrides could not be compared"
 }
 
-take_back_text() { # the person's task for one entry of TAKE_BACK
-    local kind label op_var before
-    IFS='|' read -r kind label op_var <<<"$1"
+take_back_task() { # take_back_task ENTRY: the person's task for one entry of TAKE_BACK
+    local kind _label op_var before
+    IFS='|' read -r kind _label op_var <<<"$1"
     case "$kind" in
         override)
             before="$(overrides_of "$BEFORE_OVERRIDES" "$op_var")"
             if [[ "$before" == none ]]; then
-                printf '%s: remove any override of %s that it left' "$label" "$(op_label "$op_var")"
+                printf 'in the review drawer of the connector, set the risk level of %s back to its level in the code, so no override is left' \
+                    "$(op_label "$op_var")"
             else
-                printf '%s: set the overrides of %s back to how they were before the run (%s; category, labels and the "always wait" mark are the values that apply to the operation, which may come from the policy file)' \
-                    "$label" "$(op_label "$op_var")" "$before"
+                printf 'set the overrides of %s back to how they were before the run (%s)' \
+                    "$(op_label "$op_var")" "$before"
             fi ;;
-        *) printf 'remove %s' "$label" ;;
+        *) printf 'store the tenant'"'"'s policy file as it was before the run (remove the entry "approvals: levels: dangerous" and the two "agents" rules), and approve the import' ;;
     esac
 }
 
-# Read back one entry of TAKE_BACK: a [left] line when it is still there, or
-# when its removal cannot be confirmed. MEHO has no route yet that reads a
-# personal agent rule or a custom role from the place where it keeps them,
-# so their removal is never confirmed. A tenant policy file that is the same
-# before and after the run, or an explain answer, is no proof that they are
-# gone. The approval setting of an override from before the run is not
-# confirmed either: the override list shows only the approval that applies.
+entry_label() { # entry_label ENTRY: the label of one entry of TAKE_BACK
+    local _kind label _op_var
+    IFS='|' read -r _kind label _op_var <<<"$1"
+    printf '%s' "$label"
+}
+
+take_back_text() { # take_back_text ENTRY: the label of the entry and the person's task
+    printf '%s: %s' "$(entry_label "$1")" "$(take_back_task "$1")"
+}
+
+# read_back ENTRY [STOPPED]: read back one entry of TAKE_BACK: a [left] line
+# when it is not as before the run, or when that cannot be read. With
+# STOPPED (a stopped run, where nobody was asked to take anything back), each
+# line also says what a person must do. The approval setting of an override
+# from before the run is not confirmed: the override list shows only the
+# approval that applies.
 read_back() {
-    local kind label op_var
+    local kind label op_var how=""
     IFS='|' read -r kind label op_var <<<"$1"
+    [[ -z "${2:-}" ]] || how="; the run was stopped; to take it back: $(take_back_task "$1")"
     case "$kind" in
         override)
             if [[ "$TAKEBACK_OVERRIDES" == null ]]; then
-                left "$label: removal not confirmed: the overrides could not be read"
+                left "$label: removal not confirmed: the overrides could not be read$how"
                 return
             fi
             local change
             while IFS= read -r change; do
-                [[ -n "$change" ]] && left "$label: not as before the run: $change"
+                [[ -n "$change" ]] && left "$label: not as before the run: $change$how"
             done < <(override_changes "$BEFORE_OVERRIDES" "$TAKEBACK_OVERRIDES" "$op_var")
             if [[ "$(overrides_of "$BEFORE_OVERRIDES" "$op_var")" != none ]]; then
-                left "$label: approval setting not confirmed"
+                left "$label: approval setting not confirmed$how"
             fi ;;
-        agent_rule|role)
-            left "$label: removal not confirmed" ;;
+        policy)
+            policy_text takeback-policy
+            if [[ "$POLICY_CODE" != 200 ]]; then
+                left "$label: not confirmed: the tenant's policy file could not be read (HTTP $POLICY_CODE)$how"
+            elif [[ "$POLICY_TEXT" != "$BEFORE_POLICY" ]]; then
+                left "$label: the tenant's policy file is not as before the run$how"
+            fi ;;
     esac
 }
 
-# Ask the person to take back only what the person steps of this run added,
-# each by name, then read back each one. No person step done: no question.
+# read_back_all [STOPPED]: read the overrides once, then read back each entry
+# of TAKE_BACK. An entry leaves the list only once it is read back, so a
+# stop during the read-back of a stopped run names each one that is left
+# (stopped_in_clean_up).
 TAKEBACK_OVERRIDES="null"
-take_back_changes() {
-    [[ ${#TAKE_BACK[@]} -gt 0 ]] || return 0
-    local entry text="Take back. As an Admin, in the web console:"
-    for entry in "${TAKE_BACK[@]}"; do text+=" $(take_back_text "$entry");"; done
-    if ! person p-takeback "${text%;}."; then
-        for entry in "${TAKE_BACK[@]}"; do
-            left "$(IFS='|' read -r _ label _ <<<"$entry"; printf '%s' "$label"): needs a person"
-        done
-        return
-    fi
+read_back_all() {
     rest takeback-overrides GET /api/v1/connectors/operation-overrides CPC_ADMIN_TOKEN
     if [[ "$REPLY_CODE" == 200 ]] && jq -e '.overrides | type == "array"' <<<"$REPLY_BODY" >/dev/null 2>&1; then
         TAKEBACK_OVERRIDES="$REPLY_BODY"
     fi
-    for entry in "${TAKE_BACK[@]}"; do read_back "$entry"; done
+    while [[ ${#TAKE_BACK[@]} -gt 0 ]]; do
+        read_back "${TAKE_BACK[0]}" "${1:-}"
+        TAKE_BACK=("${TAKE_BACK[@]:1}")
+    done
 }
 
-check_7() {
-    # Check 7 runs with the switch off. MEHO's explain answer says whether the
-    # owner may approve their own request only while the switch is on, so
-    # check 7 cannot compare it. Check 10 tests it while the switch is on.
-    check_skip "check 7 (the owner's own approval of the request of check 10, web console and command line): not run: MEHO's explain answer says it only while the switch is on"
-    if ! person p7 "Check 7. Turn the switch CUSTOM_POLICY off on the install and restart MEHO. Wait until /ready answers again."; then
-        needs_person "check 7 (a person turns the switch off)"
-        waits_for "check 7 (every probe, REST policy explain)" 7
-        return
+# left_behind: the [left] lines for what needs no read: a standing grant
+# that MEHO made in check 13 and the run did not revoke, a grant request
+# whose answer the run did not read, and a robot login that may still be on.
+# Only a stopped run has one. Each is printed once.
+left_behind() {
+    if [[ -n "$GRANT_ASKED" ]]; then
+        left "the standing grant of check 13 for $(op_label CPC_OP_DESTRUCTIVE): unknown whether MEHO made it (the run was stopped before its answer was read); look at the standing grants of the service login and revoke it if it is there"
+        GRANT_ASKED=""
     fi
-    read_switch c7-ready
-    if [[ "$SWITCH" != off ]]; then
-        check_fail "check 7 (REST /ready): the switch CUSTOM_POLICY is $SWITCH; expected off"
-        return
+    if [[ -n "$GRANT_MADE" ]]; then
+        left "the standing grant $GRANT_MADE of check 13 for $(op_label CPC_OP_DESTRUCTIVE): MEHO made it, and the run was stopped before it was revoked; revoke it"
+        GRANT_MADE=""
     fi
-    PROBE_SINCE="$(now_iso)"
-    local baseline="${CPC_BASELINE:-$DRY_DIR/baseline.tsv}"
-    if [[ ! -f "$baseline" ]]; then
-        check_fail "check 7: no baseline file; run --record-baseline before the switch is turned on"
-        return
+    if [[ -n "$ROBOT_ON" ]]; then
+        left "the robot login of test mode: still switched on; switch it off"
+        ROBOT_ON=""
     fi
-    local i=0 entry check token_name op_var via key before b_answer b_approvers b_verdict
-    local answer approvers verdict
-    for entry in "${PROBES[@]}"; do
-        i=$((i + 1))
-        read -r check token_name op_var via <<<"$entry"
-        key="$(probe_key "$check" "$token_name" "$op_var" "$via")"
-        before="$(awk -F'\t' -v k="$key" 'BEGIN {OFS="\t"} $1 == k {print $2, $3, $4}' "$baseline")"
-        IFS=$'\t' read -r b_answer b_approvers b_verdict <<<"$before"
-        probe "c7-$i" "$token_name" "$op_var" "$via"
-        IFS=$'\t' read -r answer approvers verdict <<<"$PROBE_VALUE"
-        local problems=()
-        [[ -z "$PROBE_PROBLEM" ]] || problems+=("$PROBE_PROBLEM")
-        answer_ok "$op_var" "$b_answer" || problems+=("no valid baseline answer")
-        [[ "$answer" == "$b_answer" ]] || problems+=("expected the answer of before")
-        [[ "$approvers" == "$b_approvers" ]] || problems+=("expected the approvers of before")
-        [[ "$verdict" == "$b_verdict" ]] || problems+=("expected the preview verdict of before")
-        report "check 7 ($(probe_who "$check" "$token_name" "$op_var" "$via"), REST policy explain): $(probe_text "$PROBE_VALUE"), before $(probe_text "$before"), audit row ${PROBE_ROW:-none}" ${problems[@]+"${problems[@]}"}
-    done
+}
+
+# take_back_changes [STOPPED]: the take-back at the end of the run.
+# Without STOPPED it asks the person to take back only what the person
+# steps of this run changed, each by name, then reads back each one. No
+# person step done: no question.
+# With STOPPED the run stopped early (an error, Ctrl-C or a stop signal). It
+# asks nothing. It reads back each change of a person step that was done or
+# under way (IN_PROGRESS), and prints one [left] line for each one that is
+# not as before the run, with what a person must do. Then it names what
+# needs no read (left_behind).
+take_back_changes() {
+    local stopped="${1:-}" entry text kind label op_var
+    if [[ -n "$stopped" ]]; then
+        READ_BACK_DONE=yes
+        trap 'stopped_in_clean_up 130' INT
+        trap 'stopped_in_clean_up 143' TERM
+        if [[ -n "$IN_PROGRESS" ]]; then
+            IFS='|' read -r kind label op_var <<<"$IN_PROGRESS"
+            took_back_later "$kind" "$label" "$op_var"
+            IN_PROGRESS=""
+        fi
+    elif [[ ${#TAKE_BACK[@]} -gt 0 ]]; then
+        text="Take back. As an Admin, in the web console:"
+        for entry in "${TAKE_BACK[@]}"; do text+=" $(take_back_text "$entry");"; done
+        if ! person p-takeback "${text%;}."; then
+            for entry in "${TAKE_BACK[@]}"; do
+                left "$(entry_label "$entry"): needs a person"
+            done
+            return
+        fi
+    fi
+    if [[ ${#TAKE_BACK[@]} -gt 0 ]]; then read_back_all "$stopped"; fi
+    left_behind
 }
 
 # --- Main ----------------------------------------------------------------------
 
-note "the install: ${BACKPLANE:-<recorded answers>}"
-read_switch ready
-SANDBOX="$(jq -r '.sandbox_mode // "unknown"' <<<"$READY_BODY" 2>/dev/null || echo unknown)"
-READY_STATUS="$(jq -r '.status // "unknown"' <<<"$READY_BODY" 2>/dev/null || echo unknown)"
-if [[ "$SANDBOX" != on ]]; then
-    stop "refused: the install is not in sandbox mode (sandbox_mode: $SANDBOX). Run it only on a sandbox install."
+# same_part VAR_A VAR_B N...: true when the two settings have the same word
+# N (1 connector id, 2 operation id, 3 target) for each N given.
+same_part() {
+    local a="$1" b="$2" n
+    shift 2
+    for n in "$@"; do
+        [[ "$(op_part "$a" "$n")" == "$(op_part "$b" "$n")" ]] || return 1
+    done
+}
+
+# Check 14 runs CPC_OP_DESTRUCTIVE_RUN once. The calls of CPC_OP_DESTRUCTIVE
+# in the checks after it need their object, so the two are never the same
+# call: the same connector, operation, target and params.
+if [[ -n "${CPC_OP_DESTRUCTIVE_RUN:-}" ]] && same_part CPC_OP_DESTRUCTIVE_RUN CPC_OP_DESTRUCTIVE 1 2 3 \
+    && [[ "$(op_params CPC_OP_DESTRUCTIVE_RUN | jq -cS . 2>/dev/null)" == "$(op_params CPC_OP_DESTRUCTIVE | jq -cS . 2>/dev/null)" ]]; then
+    stop "refused: CPC_OP_DESTRUCTIVE_RUN is the same call as CPC_OP_DESTRUCTIVE. Check 14 runs CPC_OP_DESTRUCTIVE_RUN, so it needs a disposable object of its own."
 fi
-if [[ "$READY_CODE" != 200 || "$READY_STATUS" != ready ]]; then
-    stop "refused: /ready answers HTTP $READY_CODE with status $READY_STATUS, not 200 ready."
+# Check 9 raises the level of CPC_OP_WRITE until the take-back at the end. A
+# check of another setting that names the same operation would read the
+# raised level.
+for name in "${OP_VARS[@]}"; do
+    [[ "$name" != CPC_OP_WRITE && -n "${CPC_OP_WRITE:-}" ]] || continue
+    if same_part CPC_OP_WRITE "$name" 1 2; then
+        stop "refused: CPC_OP_WRITE and $name name the same operation. Check 9 raises the level of CPC_OP_WRITE, so it needs an operation that no other setting names."
+    fi
+done
+
+note "the install: ${BACKPLANE:-<recorded answers>}"
+get_open ready /ready
+READY_STATUS="$(jq -r '.status // "unknown"' <<<"$REPLY_BODY" 2>/dev/null || echo unknown)"
+if [[ "$REPLY_CODE" != 200 || "$READY_STATUS" != ready ]]; then
+    stop "refused: /ready answers HTTP $REPLY_CODE with status $READY_STATUS, not 200 ready."
+fi
+# The guard: the script runs only on a test install.
+rest health GET /api/v1/health CPC_ADMIN_TOKEN
+if [[ "$REPLY_CODE" != 200 ]]; then
+    stop "refused: the script could not read whether test mode is on: GET /api/v1/health answers HTTP $REPLY_CODE for the login of CPC_ADMIN_TOKEN. The script runs only on a test install."
+fi
+YOLO="$(jq -r '.yolo_mode | if type == "string" then . else "unknown" end' <<<"$REPLY_BODY" 2>/dev/null || echo unknown)"
+if [[ "$YOLO" != on ]]; then
+    stop "refused: test mode is not on (yolo_mode: $YOLO). Run the script only on a test install: one that MEHO started with YOLO_MODE on."
 fi
 get_open version /version
 note "the install's version: $(jq -r '"\(.git_sha // "unknown")\(if .chart_version then " (chart \(.chart_version))" else "" end)"' <<<"$REPLY_BODY" 2>/dev/null || echo unknown)"
-note "the install is in sandbox mode"
+note "test mode is on (yolo_mode: on)"
 
-if [[ -n "$BASELINE_OUT" ]]; then
-    [[ "$SWITCH" == off ]] || stop "refused: the switch CUSTOM_POLICY is $SWITCH. Record the baseline with the switch off."
-    record_baseline
-    note "baseline saved; now turn the switch CUSTOM_POLICY on and run the checks"
-    exit 0
-fi
-
-[[ "$SWITCH" == on ]] || stop "refused: the switch CUSTOM_POLICY is $SWITCH. Turn it on and restart MEHO first (set CPC_METRICS_TOKEN when /ready hides its features)."
-note "the switch CUSTOM_POLICY is on"
-
-RUN_START_EXACT="$(now_exact)"
-RUN_START="$(now_iso)"
 note "this run's work reference: $WORK_REF"
 learn_logins
+RUN_START_EXACT="$(now_exact)"
+RUN_START="$(now_iso)"
 read_state_before
 
 check_1
-check_2
-check_3
-check_4
 check_5
 check_6
 check_8
 check_9
-check_10
 check_11
+check_12
+check_13
+check_14
+check_15
+check_16
+check_17
+check_18
+check_19
 withdraw_requests
 take_back_changes
-check_7
+READ_BACK_DONE=yes
 
 echo
-echo "custom-policy-check.sh: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP_COUNT not run, $LEFT_COUNT not taken back, caller kind not proven: $KIND_UNPROVEN"
+echo "custom-policy-check.sh: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP_COUNT not run, $LEFT_COUNT not taken back"
 if [[ $FAIL_COUNT -gt 0 ]]; then exit 1; fi
 if [[ $SKIP_COUNT -gt 0 || $LEFT_COUNT -gt 0 ]]; then exit 3; fi
 exit 0

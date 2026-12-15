@@ -226,6 +226,7 @@ def _power_op(
     credential: Credential | None = None,
     caller_address: bool | None = None,
     changes_rights: bool | None = None,
+    level_reason: str | None = None,
 ) -> WsfcOp:
     """Build one dangerous+approval group power op (offline / online)."""
     return WsfcOp(
@@ -260,6 +261,7 @@ def _power_op(
         credential=credential,
         changes_rights=changes_rights,
         caller_address=caller_address,
+        level_reason=level_reason,
         llm_instructions={
             "when_to_use": (
                 f"Take a clustered role {verb}. Destructive to the running "
@@ -446,5 +448,9 @@ GROUP_OPS: tuple[WsfcOp, ...] = (
         credential="none",
         changes_rights=False,
         caller_address=False,
+        level_reason=(
+            "forcing a clustered role online can make two nodes run the same role; "
+            "the rule table has no fact for this"
+        ),
     ),
 )

@@ -27,6 +27,7 @@ from meho_backplane.lesson_header import LessonHeaderError
 from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import get_settings
 from tests._kb_embedding_stub import fake_embedding_service
+from tests._switches_off import kb_plain_sentences_off  # noqa: F401 — pytest-discovered fixture
 
 OWNER = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
 OTHER = uuid.UUID("00000000-0000-0000-0000-0000000000b2")
@@ -281,6 +282,7 @@ def _hit(tenant_id: uuid.UUID, slug: str, score: float) -> RetrievalHit:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_search_adds_the_shared_hits_and_asks_only_for_shared_rows() -> None:
     calls: list[dict[str, Any]] = []
 
@@ -303,6 +305,7 @@ async def test_search_adds_the_shared_hits_and_asks_only_for_shared_rows() -> No
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("shared_filter", "searched"), [(False, [OTHER]), (True, [OTHER, OWNER])])
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_a_shared_filter_of_the_caller_is_kept(
     shared_filter: bool, searched: list[uuid.UUID]
 ) -> None:
@@ -323,6 +326,7 @@ async def test_a_shared_filter_of_the_caller_is_kept(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_cli_search_route_adds_the_shared_hits_for_a_second_tenant() -> None:
     calls: list[dict[str, Any]] = []
 
@@ -362,6 +366,7 @@ async def test_cli_search_route_adds_the_shared_hits_for_a_second_tenant() -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_the_owner_tenant_searches_only_itself() -> None:
     calls: list[uuid.UUID] = []
 

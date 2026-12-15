@@ -158,6 +158,7 @@ from meho_backplane.operations._left_out import (
     publish_left_out_ops,
     without_written_keys,
 )
+from meho_backplane.operations._lookup import connector_key
 from meho_backplane.operations.attribute_rules import LEVELS, OperationFacts
 from meho_backplane.operations.built_in_check_upgrade import restore_built_in_check_defaults
 from meho_backplane.operations.caller_address import (
@@ -174,6 +175,7 @@ from meho_backplane.operations.connector_declaration_check import (
     note_code_safety_level,
 )
 from meho_backplane.operations.dead_handler_sweep import retire_dead_handler_rows
+from meho_backplane.operations.declared_effects import record_declared_effect
 from meho_backplane.operations.embed import (
     build_embedding_text,
     compute_embedding_text_hash,
@@ -1165,7 +1167,8 @@ class _Marks(NamedTuple):
     *fit* is the comparison with the rule table (:func:`fit_to_table`);
     ``None`` skips the table checks. *declared* holds the nine declared facts.
     *address_mark* is whether the parameter schema marks an address
-    (``x-meho-caller-address``).
+    (``x-meho-caller-address``). *level_reason* is the line that says why the
+    level is above the rule table, or ``None``.
     """
 
     safety_level: str
@@ -1177,6 +1180,7 @@ class _Marks(NamedTuple):
     facts: OperationFacts | None = None
     declared: Mapping[str, object] | None = None
     address_mark: bool = False
+    level_reason: str | None = None
 
 
 def _hard_to_undo_on_safe(marks: _Marks) -> str | None:
@@ -1261,6 +1265,24 @@ def _built_in_level_below_table(marks: _Marks) -> str | None:
     )
 
 
+def _built_in_level_above_table_without_reason(marks: _Marks) -> str | None:
+    """Why a built-in level above the table is not allowed, or ``None``.
+
+    A built-in operation may sit above the table only with a ``level_reason``.
+    A pin does not stand in for the reason.
+    """
+    fit = marks.fit
+    if fit is None or not fit.built_in or marks.level_reason is not None:
+        return None
+    if LEVELS.index(fit.level) <= LEVELS.index(fit.table.level):
+        return None
+    return (
+        f"safety_level {fit.level!r} is above the level of the rule table: "
+        f"{fit.table.level!r} (rule {fit.table.rule}); a built-in operation above "
+        "the table says why in level_reason"
+    )
+
+
 #: The checks of an operation's marks against its risk level and against
 #: each other (a delete must answer ``cannot_be_undone``), and of a
 #: built-in operation's facts against the rule table. Each returns why the
@@ -1277,6 +1299,7 @@ _MARK_FIT_CHECKS: tuple[Callable[[_Marks], str | None], ...] = (
     _built_in_address_mark_differs,
     _built_in_read_says_yes,
     _built_in_level_below_table,
+    _built_in_level_above_table_without_reason,
 )
 
 
@@ -1315,6 +1338,7 @@ def _fit_marks(
         facts=facts,
         declared=declared,
         address_mark=has_caller_address(parameter_schema),
+        level_reason=level_reason,
     )
 
 
@@ -1808,7 +1832,9 @@ async def register_typed_operation(
         fact, or a level below the table, gives one warning
         (:mod:`meho_backplane.operations.level_fit`).
     level_reason
-        Optional: one line that says why the level is above the rule table.
+        One line that says why the level is above the rule table. A
+        built-in operation above the table is left out without it
+        (:data:`_MARK_FIT_CHECKS`); any other operation may leave it out.
         The warning for a level above the table carries it. Not stored.
     llm_instructions
         Optional structured agent guidance ("when to call",
@@ -1948,6 +1974,13 @@ async def register_typed_operation(
         marks=marks,
     ):
         return
+    record_declared_effect(
+        connector_key(product, version, impl_id),
+        op_id,
+        effect,
+        changes_rights=changes_rights,
+        credential=credential,
+    )
 
     if session is None:
         session = _CATALOG_SESSION.get()
@@ -2240,6 +2273,13 @@ async def register_composite_operation(
         marks=marks,
     ):
         return
+    record_declared_effect(
+        connector_key(product, version, impl_id),
+        op_id,
+        effect,
+        changes_rights=changes_rights,
+        credential=credential,
+    )
 
     if session is None:
         session = _CATALOG_SESSION.get()

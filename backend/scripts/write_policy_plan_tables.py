@@ -6,9 +6,11 @@
 
 The tables live in one data file, ``backend/tests/policy_plan/plan_tables.yaml``.
 This command writes the default policy, the "who approves" table, the
-high-risk targets table, the table of the level of an imported operation and
-the table of an imported operation with no preview into
-``docs/codebase/policy.md``. Each table sits between two marker lines:
+high-risk targets table, the table of the level of an imported operation,
+the table of an imported operation with no preview, the table of a
+declared step with no stored row and the table of an operation that leaves
+out a fact into ``docs/codebase/policy.md``. Each table sits between two
+marker lines:
 
     <!-- policy-plan:<name> -->
     ...
@@ -41,6 +43,8 @@ WHO_APPROVES = "who-approves"
 HIGH_RISK = "high-risk"
 IMPORTED_LEVEL = "imported-level"
 IMPORTED_NO_PREVIEW = "imported-no-preview"
+STEP_NO_STORED_ROW = "step-no-stored-row"
+MISSING_ATTRIBUTE = "missing-attribute"
 
 
 class PlanTablesError(Exception):
@@ -186,6 +190,46 @@ def render_imported_no_preview(plan: dict[str, Any]) -> str:
     return "\n".join([*_table(header, rows), "", part["text"]])
 
 
+#: The words of the docs table for each kind of operation with such a step.
+_STEP_NO_ROW_KINDS = {
+    "package": "a multi-step operation of a connector package, registered at",
+    "import": "an imported operation, stored at",
+}
+
+
+def render_step_no_stored_row(plan: dict[str, Any]) -> str:
+    part = plan["step_no_stored_row"]
+    header = ["Operation with a declared step that has no stored row", "Level in force", "Reason"]
+    rows = [
+        [
+            f"{_STEP_NO_ROW_KINDS[row['kind']]} `{row['registered']}`",
+            f"`{row['level']}`",
+            "none" if row["reason"] == "none" else f"`{row['reason']}`",
+        ]
+        for row in part["rows"]
+    ]
+    return "\n".join([*_table(header, rows), "", part["text"], "", f"Source: {part['source']}"])
+
+
+def render_missing_attribute(plan: dict[str, Any]) -> str:
+    part = plan["missing_attribute"]
+    callers = plan["callers"]
+    header = [
+        "Operation that leaves out a fact",
+        "Level in force",
+        *(c["text"].capitalize() for c in callers),
+    ]
+    rows = [
+        [
+            row["operation"],
+            f"`{row['level']}`",
+            *(f"`{row[c['id']]['answer']}` (`{row[c['id']]['rule']}`)" for c in callers),
+        ]
+        for row in part["rows"]
+    ]
+    return "\n".join([*_table(header, rows), "", part["text"]])
+
+
 def render_blocks(plan: dict[str, Any]) -> dict[str, str]:
     """The text between the markers of each table."""
     return {
@@ -194,6 +238,8 @@ def render_blocks(plan: dict[str, Any]) -> dict[str, str]:
         HIGH_RISK: render_high_risk(plan),
         IMPORTED_LEVEL: render_imported_level(plan),
         IMPORTED_NO_PREVIEW: render_imported_no_preview(plan),
+        STEP_NO_STORED_ROW: render_step_no_stored_row(plan),
+        MISSING_ATTRIBUTE: render_missing_attribute(plan),
     }
 
 

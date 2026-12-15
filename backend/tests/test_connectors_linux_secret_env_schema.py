@@ -38,6 +38,7 @@ from meho_backplane.connectors.linux.ops_write import (
 )
 from meho_backplane.operations._validate import validate_params
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 _CONNECTOR_ID = "linux-ssh-1.x"
 _TARGET_NAME = "linux-secret-env-schema"
@@ -296,7 +297,8 @@ async def _dispatch(
     from meho_backplane.targets.resolver import resolve_target
 
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,

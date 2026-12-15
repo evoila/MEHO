@@ -406,6 +406,7 @@ class MssqlConnector(Connector):
                 caller_address=op.caller_address,
                 hard_to_undo=op.hard_to_undo,
                 changes_rights=op.changes_rights,
+                level_reason=op.level_reason,
                 llm_instructions=op.llm_instructions,
             )
         _log.info(

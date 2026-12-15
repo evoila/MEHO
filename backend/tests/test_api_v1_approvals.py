@@ -192,7 +192,15 @@ async def test_resume_refuses_when_pinned_target_no_longer_resolves(
     from meho_backplane.db.engine import get_sessionmaker
     from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
     from meho_backplane.operations._validate import compute_params_hash
+    from tests._run_after_approval_helpers import with_asker_record
 
+    asker = Operator(
+        sub="svc-parker",
+        raw_jwt="<test-raw-jwt>",
+        tenant_id=_TENANT_A,
+        tenant_role=TenantRole.OPERATOR,
+        principal_kind=PrincipalKind.SERVICE,
+    )
     request_id = uuid.uuid4()
     async with get_sessionmaker()() as session, session.begin():
         session.add(
@@ -200,13 +208,22 @@ async def test_resume_refuses_when_pinned_target_no_longer_resolves(
                 id=request_id,
                 tenant_id=_TENANT_A,
                 run_id=None,
-                principal_sub="svc-parker",
+                principal_sub=asker.sub,
                 op_id="vault.kv.put",
                 connector_id="vault-1.x",
                 target_id=target_id,
                 params_hash=compute_params_hash({"path": "secret/x", "value": "s3cr3t"}),
                 params=None,
-                proposed_effect={"op_id": "vault.kv.put", "connector_id": "vault-1.x"},
+                # A request on a target records the hash of that target.
+                target_hash="a" * 64,
+                proposed_effect=with_asker_record(
+                    {
+                        "op_id": "vault.kv.put",
+                        "connector_id": "vault-1.x",
+                        "call_target": {"fqdn": None},
+                    },
+                    asker,
+                ),
                 status=ApprovalRequestStatus.APPROVED.value,
             )
         )
@@ -351,11 +368,15 @@ def test_self_approval_forbidden_detail_names_who_may_approve(
     Both the ``/approve`` and the operator-decision ``/decide`` route map
     :class:`SelfApprovalForbiddenError` to 403. The wire ``detail`` keeps
     the machine-readable ``self_approval_forbidden`` token prefix, names
-    the groups that may approve and the Approvals page, and names no
+    the roles that may approve and the Approvals page, and names no
     setting and no other way to approve the change.
     """
     from meho_backplane.api.v1 import approvals as approvals_module
-    from meho_backplane.operations.approval_queue import SelfApprovalForbiddenError
+    from meho_backplane.operations.approval_queue import (
+        SelfApprovalForbiddenError,
+        approve_rule_refusal,
+    )
+    from meho_backplane.policy.approvals_part import Stricter
 
     request_id = uuid.UUID("55555555-5555-5555-5555-555555555555")
 
@@ -363,7 +384,10 @@ def test_self_approval_forbidden_detail_names_who_may_approve(
         raise SelfApprovalForbiddenError(
             request_id,
             principal_sub="op-test",
-            approver_kinds=("Operators", "SA-Operators", "Admins", "Approvers"),
+            reason_text=approve_rule_refusal(
+                "destructive", "own", Stricter(), "approve:operator_up_to_dangerous"
+            ),
+            behind=False,
         )
 
     # Both routes call the module-level ``approve_request``; patch it to
@@ -383,10 +407,7 @@ def test_self_approval_forbidden_detail_names_who_may_approve(
     assert response.status_code == 403, response.text
     detail = response.json()["detail"]
     assert detail.startswith("self_approval_forbidden"), detail
-    assert (
-        "Ask another person in MEHO-Operators, MEHO-SA-Operators, MEHO-Admins or "
-        "MEHO-Approvers to approve it." in detail
-    ), detail
+    assert "Only an Admin or a Platform Admin may approve it." in detail, detail
     assert "Approvals page" in detail, detail
     for word in ("APPROVAL_ALLOW_SELF_APPROVAL", "agent-requester", "break-glass", "re-park"):
         assert word.lower() not in detail.lower(), detail
@@ -448,7 +469,7 @@ async def test_approve_async_returns_202_and_run_handle(
             target=None,
             params=params,
             params_hash=compute_params_hash(params),
-            proposed_effect={"safety_level": "caution"},
+            proposed_effect={"safety_level": "caution", "registered_level": "caution"},
         )
         await session.commit()
         request_id = request.id
@@ -506,7 +527,7 @@ async def _park_for_decide() -> uuid.UUID:
             target=None,
             params=params,
             params_hash=compute_params_hash(params),
-            proposed_effect={"safety_level": "caution"},
+            proposed_effect={"safety_level": "caution", "registered_level": "caution"},
         )
         await session.commit()
         return request.id
@@ -965,6 +986,7 @@ def _seed_pending_request() -> uuid.UUID:
                         "op_id": "vault.kv.put",
                         "connector_id": "vault-1.x",
                         "safety_level": "caution",
+                        "registered_level": "caution",
                     },
                     status=ApprovalRequestStatus.PENDING.value,
                 )
@@ -1257,3 +1279,72 @@ def test_list_rejects_bad_query_values(client: TestClient, query: str) -> None:
         headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
         response = client.get(f"/api/v1/approvals{query}", headers=headers)
     assert response.status_code == 422, response.text
+
+
+def test_a_card_stored_with_a_profile_refusal_shows_no_profile_name(client: TestClient) -> None:
+    """A ``targets.probe`` card in the older format: its refusal text named the profile.
+
+    The card names the MCP profile of the session that asked in
+    ``requester_reason``. Every reader gets one fixed text instead, which
+    names no profile, also over REST.
+    """
+    import asyncio
+
+    from meho_backplane.db.engine import get_sessionmaker
+    from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
+    from meho_backplane.operations._validate import compute_params_hash
+
+    request_id = uuid.uuid4()
+    refusal = (
+        "policy_denied: targets.probe on probe-box: the connector of the target is not "
+        "in your 'fence-secret-team' profile"
+    )
+
+    async def _seed() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            session.add(
+                ApprovalRequest(
+                    id=request_id,
+                    tenant_id=_TENANT_A,
+                    run_id=None,
+                    principal_sub="svc-parker",
+                    op_id="targets.probe",
+                    connector_id="targets-registry",
+                    target_id=None,
+                    params_hash=compute_params_hash({"name": "probe-box"}),
+                    params={"name": "probe-box"},
+                    proposed_effect={
+                        "op_id": "targets.probe",
+                        "connector_id": "targets-registry",
+                        "safety_level": "caution",
+                        "registered_level": "caution",
+                        "permission_preflight": {
+                            "requester": {
+                                "sub": "svc-parker",
+                                "principal_kind": "service",
+                                "client_id": None,
+                                "tenant_role": "operator",
+                                "act": None,
+                            },
+                            "requester_denied": True,
+                            "requester_reason": refusal,
+                        },
+                    },
+                    status=ApprovalRequestStatus.PENDING.value,
+                )
+            )
+
+    asyncio.run(_seed())
+    key = make_rsa_keypair("kid-op")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
+        shown = client.get(f"/api/v1/approvals/{request_id}", headers=headers)
+
+    assert shown.status_code == 200, shown.text
+    preflight = shown.json()["proposed_effect"]["permission_preflight"]
+    assert preflight["requester_denied"] is True
+    assert preflight["requester_reason"] == (
+        "the MCP profile of the session that asked does not allow it"
+    )
+    assert "fence-secret-team" not in shown.text

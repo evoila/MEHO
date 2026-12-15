@@ -11,9 +11,8 @@ import (
 
 const waitingRequestID = "7d3a9a52-1c2b-4f5e-8a6d-0b1c2d3e4f5a"
 
-// TestRunEditOpPrintsTheWaitingRequest: with CUSTOM_POLICY on, the
-// backplane answers 202 and the command prints who approves and the
-// approval request id.
+// TestRunEditOpPrintsTheWaitingRequest: the backplane answers 202 and the
+// command prints who approves and the approval request id.
 func TestRunEditOpPrintsTheWaitingRequest(t *testing.T) {
 	srv := mockBackplane(t, map[string]mockHandler{
 		"PATCH /api/v1/connectors/vault-1.x/operations/vault.kv.delete": func(w http.ResponseWriter, _ *http.Request) {

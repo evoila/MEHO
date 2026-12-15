@@ -42,6 +42,7 @@ from meho_backplane.operations.approval_queue import (
     resume_dispatch_after_approval,
 )
 
+from ._agent_grants import give_read_everything
 from ._vault_fakes import install_fake_client
 from .test_secret_broker_vault_target import (  # noqa: F401  (fixtures)
     _OPERATOR,
@@ -196,6 +197,8 @@ async def test_a_caller_without_rights_is_refused_before_approval(
     side: str, op_id: str, target: str, merge: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     agent = _agent()
+    # An agent needs a grant for the move itself. The narrower deny row still wins.
+    await give_read_everything(_TENANT_ID, agent.sub)
     await _deny(agent.sub, op_id, target)
     fake = install_fake_client(monkeypatch, secret={"password": _SECRET_VALUE})
 
@@ -216,6 +219,8 @@ async def test_a_caller_without_rights_is_refused_at_run_time_before_any_login(
     op_id: str, target: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     agent = _agent("agent-run")
+    # An agent needs a grant for the move itself. The narrower deny row still wins.
+    await give_read_everything(_TENANT_ID, agent.sub)
     await _deny(agent.sub, op_id, target)
     fake = install_fake_client(monkeypatch, secret={"password": _SECRET_VALUE})
 
@@ -250,6 +255,8 @@ async def test_an_agents_approved_move_checks_the_agent_again(
 ) -> None:
     """A reviewer runs the approved move; the agent's policy on the target still counts."""
     agent = _agent("agent-asks")
+    # An agent needs a grant. With it, the move waits for a person.
+    await give_read_everything(_TENANT_ID, agent.sub)
     fake = install_fake_client(monkeypatch, secret={"password": _SECRET_VALUE})
 
     parked = await _ask(agent, {"from": _SRC, "to": _DST})

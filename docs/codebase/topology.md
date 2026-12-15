@@ -215,18 +215,16 @@ approved by a `tenant_admin` whichever resume path runs it. The REST
 routes and MCP tools keep their own
 `tenant_admin` check at the door.
 
-A service login with no standing grant also waits for approval on these
-writes (`_service_safety_gate_reason` in `operations/_validate.py`), and
+A service login with no standing grant or run approval also waits for
+approval on these writes (`decide_call`), and
 so does every person's call of these operations, with a token or in the
 web interface. The console graph pages do not call these operations; they
 call the topology services directly (see below).
 
 `topology.delete_node` carries `hard_to_undo: deletes`. A node made again
 with the same kind and name gets a new id, and the edges of the old node do
-not come back (`tests/test_topology_delete_node_hard_to_undo.py`). With the
-switch `CUSTOM_POLICY` on, a standing grant does not cover a service
-login's call of it: the call waits for a person. With the switch off, the
-grant covers it as before.
+not come back (`tests/test_topology_delete_node_hard_to_undo.py`). Since release
+0.50, a standing grant or a run approval covers it by its risk level, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
 
 **The REST graph writes are for people, and a token call waits for
 approval.** `POST /edges`, `POST /edges/bulk`, `DELETE /edges/{edge_id}`

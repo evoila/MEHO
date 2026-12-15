@@ -355,12 +355,26 @@ async def test_ttl_sweep_reason_is_deadline_passed(monkeypatch: pytest.MonkeyPat
 # ---------------------------------------------------------------------------
 
 
+async def _without_target_record(request_id: uuid.UUID) -> None:
+    """The request's card holds no record of its target, as a request of an older release."""
+    async with get_sessionmaker()() as session:
+        row = await session.get(ApprovalRequest, request_id)
+        assert row is not None
+        row.proposed_effect = {
+            k: v for k, v in (row.proposed_effect or {}).items() if k != "call_target"
+        }
+        await session.commit()
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["record", "older-card"])
 async def test_approved_request_from_older_release_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, recorded: bool
 ) -> None:
     tenant = await _seed_tenant()
     _run_release(monkeypatch, _OLD_SHA)
     request_id = await _park(tenant, approved=True)
+    if not recorded:
+        await _without_target_record(request_id)
     calls = _spy_dispatch(monkeypatch)
     assert (await _row(request_id)).execution_handle is not None
     assert await _stored_input_count(request_id) == 1
@@ -428,8 +442,9 @@ async def test_no_release_identity_runs_as_before(monkeypatch: pytest.MonkeyPatc
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("recorded", [True, False], ids=["record", "older-card"])
 async def test_agent_resume_of_older_release_request_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, recorded: bool
 ) -> None:
     """The in-process agent waiter refuses the same way and runs nothing."""
     import meho_backplane.operations.meta_tools as meta_tools_module
@@ -438,6 +453,8 @@ async def test_agent_resume_of_older_release_request_is_refused(
     tenant = await _seed_tenant()
     _run_release(monkeypatch, _OLD_SHA)
     request_id = await _park(tenant, approved=True)
+    if not recorded:
+        await _without_target_record(request_id)
     assert await _stored_input_count(request_id) == 1
 
     async def _no_call(*_args: Any, **_kwargs: Any) -> dict[str, Any]:

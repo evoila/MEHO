@@ -6,7 +6,7 @@
 The HTMX read partial of the KV browser
 (:mod:`~meho_backplane.ui.routes.vault.routes`). It dispatches
 ``vault.kv.read`` with ``reveal_secret`` and renders the secret. A read
-that shows secret values waits for a second person's approval, so the
+that shows secret values waits for approval, so the
 partial first shows "waiting for approval" with a link to the request.
 That link opens the console's value page
 (``/ui/secret-values/{request_id}``,
@@ -84,7 +84,18 @@ def build_vault_value_read_router() -> APIRouter:
     """Construct the ``/ui/vault/read`` :class:`APIRouter`."""
     router = APIRouter(tags=["ui-vault"])
 
-    @router.get("/ui/vault/read", response_class=HTMLResponse)
+    @router.get(
+        "/ui/vault/read",
+        response_class=HTMLResponse,
+        responses={
+            303: {
+                "description": (
+                    "The address was opened as a whole page. Nothing ran. "
+                    "The answer sends the browser to the Vault page."
+                )
+            }
+        },
+    )
     async def vault_read(
         request: Request,
         session: UISessionContext = _require_operator,

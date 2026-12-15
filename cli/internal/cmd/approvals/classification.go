@@ -13,10 +13,10 @@ import (
 )
 
 // printClassification prints the category, the labels and the
-// classification rule a request carries in its proposed effect. The
-// backplane adds them only while its POLICY_CLASSIFICATION switch is on,
-// so an older request, or one made with the switch off, prints nothing.
-// A null category means two classification rules disagree.
+// classification rule a request carries in its proposed effect. Only a
+// request stored by an older backplane carries them; for every other
+// request this prints nothing. A null category means two classification
+// rules disagree.
 func printClassification(w io.Writer, effect map[string]interface{}) {
 	if effect == nil {
 		return

@@ -26,3 +26,20 @@ func TestPreviewHelpSaysWhichAuditRowIsWritten(t *testing.T) {
 		t.Errorf("preview help still says no audit row is written at all:\n%s", long)
 	}
 }
+
+// TestPreviewHelpNamesEveryKindWithNoPreview — the help names each kind of
+// operation that gets no preview, with the same words as the MCP tool text.
+func TestPreviewHelpNamesEveryKindWithNoPreview(t *testing.T) {
+	long := newPreviewCmd().Long
+	for _, want := range []string{
+		"An approval-gated typed/composite op that writes, makes, reads or " +
+			"uses a credential and is not destructive (for example " +
+			"`vault.kv.put`) is not previewable",
+		"`targets.register` at its built-in risk level stays `status=\"unavailable\"` too.",
+		"The other is a typed op marked `safe` that needs no approval, also when it writes.",
+	} {
+		if !strings.Contains(long, want) {
+			t.Errorf("preview help must contain %q; got:\n%s", want, long)
+		}
+	}
+}

@@ -24,11 +24,14 @@ Design
   just-created client back); ``unpair`` deletes the Keycloak client first —
   the authoritative kill switch — then deletes the row, so the backplane
   never reports an add-on as unpaired while it can still mint tokens.
-* **Scoped principal — no blanket admin.** The client is minted with
-  ``principal_kind=service`` and ``tenant_role=read_only``; the non-agent
-  policy gate parks every mutating op for a service principal by default, so
-  a paired add-on starts with zero standing write authority. Operators widen
-  it per-op via ``ServicePrincipalGrant`` — never here.
+* **The operations choice is made here, never admin.** The client is minted
+  with ``principal_kind=service`` and the Reader role (``read_only``), or
+  the Operator role when the person chose operations access. A Reader login
+  has no access to operations. An Operator login may use operations; every
+  change waits for a person unless a standing grant or a run approval covers
+  it. Either way the add-on reaches only its short list of routes
+  (:mod:`meho_backplane.auth.addon_routes`). To change the choice, unpair
+  and pair again.
 * **``keycloak_client_id`` convention** — ``addon:<name>`` (forward-slash
   forbidden in Keycloak client ids), keeping add-on clients visually
   distinct from agent / runner / user clients in the Admin Console.
@@ -61,6 +64,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from meho_backplane.auth.addon_routes import ADDON_CLIENT_ID_PREFIX
 from meho_backplane.auth.keycloak_admin import (
     KeycloakAdminClient,
     KeycloakClientConflictError,
@@ -88,13 +92,26 @@ __all__ = [
 #: the agent / runner principal name discipline.
 _NAME_PATTERN: re.Pattern[str] = re.compile(r"^[A-Za-z0-9_\-\.]+$")
 
-#: Convention: the Keycloak clientId for a paired add-on.
-_CLIENT_ID_PREFIX: str = "addon:"
+#: Convention: the Keycloak clientId for a paired add-on. The route check of
+#: add-ons reads the same prefix.
+_CLIENT_ID_PREFIX: str = ADDON_CLIENT_ID_PREFIX
 
-#: ``tenant_role`` stamped into the add-on client's access token. Read-only
-#: — the add-on carries no coarse write authority; the non-agent service
-#: gate parks mutating ops until an operator issues a scoped grant.
-_ADDON_TENANT_ROLE: str = TenantRole.READ_ONLY.value
+#: The one plain line of the pairing answer, by the operations choice.
+_ACCESS_LINES: dict[bool, str] = {
+    True: (
+        "This add-on may use operations: search, preview, call and read stored results. "
+        "Every change waits for a person unless a standing grant or a run approval covers it."
+    ),
+    False: (
+        "This add-on has no access to operations. To give it access, unpair it and "
+        "pair it again with operations access."
+    ),
+}
+
+
+def _tenant_role(operations_access: bool) -> str:
+    """The ``tenant_role`` of the add-on login: Operator with operations, else Reader."""
+    return (TenantRole.OPERATOR if operations_access else TenantRole.READ_ONLY).value
 
 
 def _keycloak_client_id(name: str) -> str:
@@ -227,6 +244,7 @@ class AddonPairingService:
             tenant_id=tenant_id,
             owner_sub=owner,
             audience=audience,
+            operations_access=payload.operations_access,
         )
 
         row = AddonPairing(
@@ -240,6 +258,7 @@ class AddonPairingService:
             addon_contract_version=payload.addon_contract_version,
             addon_min_backplane_version=payload.addon_min_backplane_version,
             created_by_sub=created_by_sub,
+            operations_access=payload.operations_access,
         )
         entry = await self._insert_row(row, internal_id=internal_id, name=payload.name)
         self._log.info(
@@ -249,6 +268,7 @@ class AddonPairingService:
             keycloak_client_id=client_id,
             contract_version=negotiated.negotiated_version,
             created_by_sub=created_by_sub,
+            operations_access=payload.operations_access,
         )
         return PairAddonResult(
             pairing=entry,
@@ -256,6 +276,7 @@ class AddonPairingService:
             client_secret=client_secret,
             backplane_contract_version=negotiated.backplane_contract_version,
             negotiated_contract_version=negotiated.negotiated_version,
+            access=_ACCESS_LINES[payload.operations_access],
         )
 
     async def _provision_keycloak_client(
@@ -265,6 +286,7 @@ class AddonPairingService:
         tenant_id: uuid.UUID,
         owner_sub: str,
         audience: str,
+        operations_access: bool,
     ) -> tuple[str, str, str]:
         """Create the add-on's ``kind=service`` client and read back its identity.
 
@@ -293,7 +315,7 @@ class AddonPairingService:
                     tenant_id=str(tenant_id),
                     owner_sub=owner_sub,
                     audience=audience,
-                    tenant_role=_ADDON_TENANT_ROLE,
+                    tenant_role=_tenant_role(operations_access),
                     principal_kind="service",
                     kind_attribute="service",
                 )

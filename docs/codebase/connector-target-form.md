@@ -122,17 +122,14 @@ steps a real call of the read takes for the same caller, in the same order
    row lookup knows the tenant's own on/off setting of a built-in
    operation, the tenant's own rows of the connector, and the final risk
    level and approval flag (stored values, overrides of the install and of
-   the caller's tenant, the classification rules when that switch is on,
-   and the floors). Then, in the call's order: the check that the read
+   the caller's tenant, and the floors; no classification entry counts). Then, in the call's order: the check that the read
    needs a target, the connector list of a hosted agent, the fit of target
    and connector, the version range, and the catalog choice.
 3. The call's own parameter check (`_params_error`) on that row, with no
    input (`{}`).
 4. The call's own policy gate (`governance_and_gate`, asked with
    `decide_only`: it writes no audit row, no approval request and no grant
-   use). It runs inside `agent_no_grant_log_scope`, as in the preview, so
-   one request by an agent with no grant writes the
-   `agent_no_grant_would_deny` line once.
+   use).
 
 The answer does not cover the rate limit, the limit of calls at the same
 time, or the audit-row check, because these change from moment to moment.

@@ -147,7 +147,7 @@ def test_tools_call_meho_status_returns_health_response_shape(
     # #4830: approval settings as state words, never a key value.
     approvals = payload["approvals"]
     assert approvals["custody"] in {"configured", "missing", "malformed"}
-    assert approvals["effective_posture"] in {"four_eyes_enforced", "single_operator_break_glass"}
+    assert "effective_posture" not in approvals
     assert approvals["delegated_decision_posture"] in {
         "production_own_hand_only",
         "lab_class_delegation_allowed",

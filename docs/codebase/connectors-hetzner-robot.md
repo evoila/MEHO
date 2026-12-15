@@ -30,8 +30,7 @@ server to a vSwitch, or remove it, through MEHO. What changed:
 - Every Robot write now goes out as **form fields**, the only body format
   Robot reads (see "Form-encoded writes" below).
 - Every vSwitch write **waits for a human approval**, for every kind of
-  login. A standing grant cannot skip the wait, except on an instance in
-  sandbox mode (see "Approval for vSwitch writes" below).
+  login (see "Approval for vSwitch writes" below).
 - The spec describes the two other vSwitch writes as the vendor does.
   `POST:/vswitch/{vswitch-id}` renames the vSwitch or changes its VLAN
   ID. `DELETE:/vswitch/{vswitch-id}` cancels the whole vSwitch. Both stay
@@ -156,18 +155,14 @@ The floor only raises a level, and it survives a re-ingest: the ingest merge
 keeps the stricter level and puts the approval flag back, even if someone
 lowered it with `meho connector edit-op`. What each login gets:
 
-- **Human:** waits for approval. The requester can never approve their own
-  `dangerous` or `destructive` request, not even with
-  `APPROVAL_ALLOW_SELF_APPROVAL=true`.
+- **Human:** waits for approval. The one approve rule decides who may
+  approve, also whether the requester may approve their own request.
 - **Agent:** refused by default. With an explicit agent permission, a
   membership change waits for approval. The cancel op is always refused for
   agents.
-- **Service login:** waits for approval. A standing grant cannot skip the
-  wait: the default grant patterns refuse `DELETE:*` and, since #3973,
-  `POST:/vswitch/*`. One exception: on an instance in sandbox mode, a
-  tenant admin can give a service login a delete grant in the web console,
-  and a delete grant can cover these writes (see
-  [Sandbox mode](service-principal-grants.md#sandbox-mode-4622)).
+- **Service login:** waits for approval. Since release 0.50 a standing
+  grant or a run approval covers such a call by its risk level only: up
+  to `dangerous`, never `destructive`. MEHO makes no delete grant.
 - **Flight recorder:** it never stores the body of these writes. The flight
   recorder (MEHO's stored record of each vendor request) skips the body of
   every op on the same grant pattern list

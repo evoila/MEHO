@@ -68,7 +68,9 @@ from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.redaction.flight_recorder import SECRET_FAMILY_OMITTED_MARKER
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 from tests.conftest import MehoLogs
 
 # --- Fake, obviously-non-real credential values ---------------------------
@@ -459,7 +461,8 @@ async def proxmox_dispatch() -> AsyncIterator[ProxmoxConnector]:
 async def _dispatch(op_id: str, params: dict[str, Any], *, approved: bool = True) -> dict[str, Any]:
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,
@@ -843,10 +846,13 @@ async def test_api_get_dispatch_answers_a_redirect_with_an_error(
 ) -> None:
     """Through dispatch the error names the status and host names only."""
     operator = _AGENT_OPERATOR if who == "agent" else _OPERATOR
+    if who == "agent":
+        await give_read_everything(_TENANT_ID, operator.sub)
     location, marks = _marked_location(absolute=absolute)
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(base_url=_PVE_BASE_URL, assert_all_called=False) as mock:
         first = mock.route(path=_FIRST_PATH).respond(status, headers={"Location": location})
         other = mock.route(path__startswith=_OTHER_PATH).respond(200, json={"data": {}})

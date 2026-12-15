@@ -110,7 +110,9 @@ class RunApprovalWaitNote(BaseModel):
     """An entry the run approval never covers; each of its calls waits for a person.
 
     The list keeps the entry (the request is not refused), and this note
-    says so to the add-on that asks and to the person who approves.
+    says so to the add-on that asks and to the person who approves. An
+    entry whose named target is gone gets a note too: it says that the
+    target is gone and that the list cannot be approved.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -118,7 +120,10 @@ class RunApprovalWaitNote(BaseModel):
     entry: int = Field(description="The position of the entry in ``entries``, from 0.")
     connector_id: str
     op_id: str
-    reason: str = Field(description="Why each call of this entry waits for a person.")
+    reason: str = Field(
+        description="Why each call of this entry waits for a person, or that the target "
+        "the entry names is gone and the list cannot be approved."
+    )
 
 
 class RunApprovalRead(BaseModel):

@@ -376,8 +376,9 @@ def _hide_yaml_body(text: str, depth: int) -> str:
             spans = spans + _orphan_alias_spans(text, finder.removed)
     except yaml.YAMLError:
         return hide_secret_lines(text, comments_only=False)
-    except RecursionError:
-        # Too deep to read: hide the whole text rather than show it unread.
+    except (RecursionError, UnicodeError):
+        # Too deep to read, or a character the reader cannot encode (a lone
+        # surrogate): hide the whole text rather than show it unread.
         return SECRET_FIELD_MARKER
     return hide_secret_lines(_apply(text, spans), comments_only=True)
 

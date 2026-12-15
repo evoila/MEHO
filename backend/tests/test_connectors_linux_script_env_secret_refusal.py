@@ -7,7 +7,9 @@ The approval card shows every ``env`` value, so a secret belongs in
 ``secret_env``. A call whose ``env`` name holds a secret word, or whose
 ``env`` value has a secret shape, is refused, and no approval request is
 stored. A plain value still waits for approval. An ``env`` value or a
-``secret_env`` reference with a NUL byte is refused the same way, and a
+``secret_env`` reference with a NUL byte gets the bad-input answer of every
+call (``invalid_params``) before the call waits, and no approval request is
+stored. The operation's own check still refuses such a value, and a
 ``secret_env`` value from Vault with a NUL byte is refused before the
 script runs.
 """
@@ -21,8 +23,13 @@ import pytest
 from sqlalchemy import func, select
 
 from meho_backplane.connectors.linux import LinuxSshConnector
-from meho_backplane.connectors.linux.ops_write import LinuxWriteSafetyError, linux_script_run
+from meho_backplane.connectors.linux.ops_write import (
+    LinuxWriteSafetyError,
+    _refuse_nul_byte,
+    linux_script_run,
+)
 from meho_backplane.operations.dispatcher import dispatch
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests.test_connectors_linux_write import (
     _CONNECTOR_ID,
     _OPERATOR,
@@ -49,7 +56,8 @@ async def _call(env: dict[str, str], **extra: Any) -> dict[str, Any]:
     from meho_backplane.targets.resolver import resolve_target
 
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,
@@ -142,28 +150,52 @@ async def test_plain_env_value_still_waits_for_approval(
 _NUL_MESSAGE = "holds a NUL byte. A value passed to a script cannot hold one."
 
 
+_NUL_VALUES = ["a\x00b", "\x00", "ends with NUL\x00"]
+
+
+async def _assert_bad_input(env: dict[str, str], *, path: str, **extra: Any) -> None:
+    """The call gets ``invalid_params`` for *path*, and no approval request is stored."""
+    before = await _stored_requests()
+    dumped = await _call(env, **extra)
+    assert dumped["status"] == "error", dumped
+    assert dumped["extras"]["error_code"] == "invalid_params"
+    entries = dumped["extras"]["validation_errors"]
+    assert [(entry["path"], entry["validator"]) for entry in entries] == [(path, "nul_character")]
+    assert await _stored_requests() == before
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("value", ["a\x00b", "\x00", "ends with NUL\x00"])
-async def test_env_value_with_a_nul_byte_is_refused_before_the_wait(
+@pytest.mark.parametrize("value", _NUL_VALUES)
+async def test_env_value_with_a_nul_byte_gets_the_bad_input_answer_before_the_wait(
     linux_write_registered: None,  # noqa: F811 -- fixture
     value: str,
 ) -> None:
-    await _assert_refused(
-        {"APP_SOURCE": value}, name="APP_SOURCE", secret=None, expect=_NUL_MESSAGE
-    )
+    await _assert_bad_input({"APP_SOURCE": value}, path="$.env.APP_SOURCE")
 
 
 @pytest.mark.asyncio
-async def test_secret_env_reference_with_a_nul_byte_is_refused_before_the_wait(
+async def test_secret_env_reference_with_a_nul_byte_gets_the_bad_input_answer_before_the_wait(
     linux_write_registered: None,  # noqa: F811 -- fixture
 ) -> None:
-    await _assert_refused(
+    await _assert_bad_input(
         {},
-        name="APP_DB_CRED",
-        secret=None,
-        expect=_NUL_MESSAGE,
+        path="$.secret_env.APP_DB_CRED",
         secret_env={"APP_DB_CRED": "kv/app/db#pass\x00word"},
     )
+
+
+@pytest.mark.parametrize("value", _NUL_VALUES)
+@pytest.mark.parametrize("key", ["env", "secret_env"])
+def test_the_operations_own_check_still_refuses_a_nul_byte(key: str, value: str) -> None:
+    reason = _refuse_nul_byte({"script": _SCRIPT, key: {"APP_SOURCE": value}})
+
+    assert reason is not None
+    assert "APP_SOURCE" in reason
+    assert _NUL_MESSAGE in reason
+
+
+def test_the_operations_own_check_passes_a_value_without_a_nul_byte() -> None:
+    assert _refuse_nul_byte({"script": _SCRIPT, "env": {"APP_SOURCE": "line\n\ttab"}}) is None
 
 
 @pytest.mark.asyncio

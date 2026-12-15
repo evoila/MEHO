@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from cryptography.fernet import Fernet
+from pydantic import SecretStr
 
 from meho_backplane.ui.auth import session_ref as session_ref_module
 from meho_backplane.ui.auth.session_ref import SESSION_REF_LENGTH, session_ref
@@ -18,7 +19,7 @@ from meho_backplane.ui.auth.session_store import EncryptionKeyMissingError
 
 
 def _use_key(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
-    settings = SimpleNamespace(ui_session_encryption_key=key)
+    settings = SimpleNamespace(ui_session_encryption_key=SecretStr(key))
     monkeypatch.setattr(session_ref_module, "get_settings", lambda: settings)
 
 

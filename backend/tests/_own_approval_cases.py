@@ -29,6 +29,8 @@ from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import get_settings
 
+from ._agent_grants import give_read_everything
+from ._fresh_sign_in_proof import fresh_proof
 from ._oidc_jwt_helpers import DEFAULT_TENANT_ID, mint_token
 
 TENANT = uuid.UUID(DEFAULT_TENANT_ID)
@@ -128,6 +130,9 @@ PLATFORM_TOKEN = _person(
 AGENT = Caller("agent login", "agent-a", PrincipalKind.AGENT, TenantRole.OPERATOR)
 SERVICE = Caller("service login", "svc-a", PrincipalKind.SERVICE, TenantRole.OPERATOR)
 
+#: The agent of a hosted agent run in these tests.
+HOSTED_AGENT = "agent:hosted"
+
 #: An Operator and an Admin, each in the web console and by token, and two machine logins.
 CALLERS = (OPERATOR_WEB, OPERATOR_TOKEN, ADMIN_WEB, ADMIN_TOKEN, AGENT, SERVICE)
 #: The same with a platform admin in the web console and by token.
@@ -164,6 +169,12 @@ async def register(
     requires_approval: bool = False,
     params: tuple[str, ...] = (),
 ) -> None:
+    """Register a fixture operation, and give the agents of these tests a grant.
+
+    An agent with no grant is refused. With the "read everything" grant the
+    agent login and the hosted agent get the answer of the operation's level.
+    """
+    await give_read_everything(TENANT, AGENT.sub, HOSTED_AGENT)
     await register_typed_operation(
         product="demo",
         version="1.x",
@@ -243,7 +254,12 @@ async def approve(
     async with get_sessionmaker()() as session:
         try:
             await approve_request(
-                session, request_id, operator=caller.operator(web=web), params=params or {}
+                session,
+                request_id,
+                operator=caller.operator(web=web),
+                params=params or {},
+                # The cases are about who may approve, not about the age of a sign-in.
+                approval_auth=fresh_proof("web" if web else "rest"),
             )
         except ApprovalError as exc:
             return Approve(False, exc)

@@ -22,8 +22,11 @@ says so (``service_grants.never_covered_reason``), for the classes
   stored class. A credential read that returns no secret value still runs.
 * The approval of a parent multi-step run does not cover a step or a
   child call that makes a credential: it waits for its own approval.
-* Standing grant create, run approval create and agent grant create refuse
-  such an operation, with the plain reason.
+* Run approval create and agent grant create refuse such an operation, with
+  the plain reason. Since the policy model of release 0.50 a standing grant
+  may cover a ``dangerous`` credential call of an operation that declares
+  its facts (``tests/test_policy_switch_cells.py``); grant create refuses
+  the ones that leave out a fact, as before.
 """
 
 from __future__ import annotations
@@ -64,7 +67,7 @@ from meho_backplane.operations import (
 )
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._lookup import lookup_descriptor
-from meho_backplane.operations._validate import CREDENTIAL_WAIT_NOTE, policy_gate
+from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.composite import (
     approved_run_var,
     composite_depth_var,
@@ -81,15 +84,15 @@ from meho_backplane.operations.service_grants import (
     CREDENTIAL_CLASSES,
     GrantValidationError,
     ServicePrincipalGrantService,
-    credential_call_waits,
     credential_grant_reason,
-    never_covered_reason,
 )
 from meho_backplane.operations.typed_register import run_typed_op_registrars
 from meho_backplane.policy.evaluate import Verdict
 from meho_backplane.policy.shadow import evaluate_call
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._run_after_approval_helpers import as_the_asker
 
 _TENANT = uuid.uuid4()
 _SERVICE = "svc-credential-calls"
@@ -233,6 +236,8 @@ async def _name_in_every_grant(rows: list[EndpointDescriptor]) -> None:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
 
@@ -293,37 +298,6 @@ async def test_the_registry_lists_every_credential_write_and_mint() -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_grant_covers_any_registered_credential_call(
-    declared_write: str, declared_use: str
-) -> None:
-    async with get_sessionmaker()() as session, session.begin():
-        session.add(_ingested_row(_STORED_WRITE, "POST", "credential_write"))
-        session.add(_ingested_row(declared_write, "PUT", None))
-        session.add(_ingested_row(declared_use, "GET", None))
-    rows = _credential_rows(await _register_all())
-    classes = {resolve_op_class(row.op_id, row.op_class) for row in rows}
-    assert classes == set(CREDENTIAL_CLASSES)
-    assert {_STORED_WRITE, declared_write, declared_use, _MINT} <= {row.op_id for row in rows}
-    await _name_in_every_grant(rows)
-
-    for row in rows:
-        never = never_covered_reason(row)
-        assert never is not None and never[0] == "credential", row.op_id
-        waits = credential_call_waits(row.op_id, row.op_class)
-        for operator in (_service(), _agent()):
-            today, reason, shadow = await _today_and_shadow(operator, row)
-            assert shadow is _FROM_TODAY[today], (row.op_id, operator.principal_kind, reason)
-            assert "auto-granted" not in reason, (row.op_id, reason)
-            assert "by run approval" not in reason, (row.op_id, reason)
-            if waits:
-                assert today is PermissionVerdict.NEEDS_APPROVAL, (row.op_id, reason)
-            if operator.principal_kind is PrincipalKind.SERVICE and today is not (
-                PermissionVerdict.AUTO_EXECUTE
-            ):
-                assert reason.endswith(CREDENTIAL_WAIT_NOTE), (row.op_id, reason)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("op_id", [_MINT, "rke2.token.rotate", "vault.kv.put"])
 async def test_an_agent_auto_execute_row_never_runs_a_safe_credential_call(op_id: str) -> None:
     async with get_sessionmaker()() as session, session.begin():
@@ -351,7 +325,6 @@ async def test_an_agent_auto_execute_row_never_runs_a_safe_credential_call(op_id
         operator=_agent(), descriptor=descriptor, target=None, connector_id="vault-1.x"
     )
     assert verdict is PermissionVerdict.NEEDS_APPROVAL, reason
-    assert reason is not None and CREDENTIAL_WAIT_NOTE in reason
     shadow = await evaluate_call(
         operator=_agent(), descriptor=descriptor, target=None, connector_id="vault-1.x"
     )
@@ -399,7 +372,8 @@ async def test_a_step_that_makes_a_credential_waits_under_a_grant_and_a_run_appr
 
     token = work_ref_var.set(_RUN)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=operator,
             connector_id="vault-1.x",
             op_id=_MINT,
@@ -433,25 +407,6 @@ async def test_grant_create_refuses_a_credential_call(op_id: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_grant_create_refuses_a_stored_credential_class() -> None:
-    async with get_sessionmaker()() as session, session.begin():
-        session.add(_ingested_row(_STORED_WRITE, "POST", "credential_write"))
-    with pytest.raises(GrantValidationError) as refused:
-        await ServicePrincipalGrantService().create(
-            _TENANT,
-            "op-admin",
-            ServiceGrantCreate(
-                principal_sub=_SERVICE,
-                op_id=_STORED_WRITE,
-                connector_id="example-rest-1.0",
-                reason="unattended build",
-            ),
-            creator_role=TenantRole.TENANT_ADMIN,
-        )
-    assert "it reads, writes or makes a credential" in str(refused.value)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("op_id", ["k8s.secret.read_to_ref", "vault.kv.put", _MINT])
 async def test_run_approval_create_refuses_a_credential_call(op_id: str) -> None:
     with pytest.raises(RunApprovalValidationError) as refused:
@@ -467,7 +422,12 @@ async def test_run_approval_create_refuses_a_credential_call(op_id: str) -> None
 
 
 @pytest.mark.asyncio
-async def test_run_approval_create_refuses_a_stored_credential_class() -> None:
+async def test_run_approval_create_refuses_an_imported_credential_write_nobody_confirmed() -> None:
+    """The request is checked by the level in force, like grant create.
+
+    Nobody confirmed the facts of this imported operation, so every call of
+    it waits for a person, and no run approval may list it.
+    """
     async with get_sessionmaker()() as session, session.begin():
         session.add(_ingested_row(_STORED_WRITE, "POST", "credential_write"))
     with pytest.raises(RunApprovalValidationError) as refused:
@@ -479,7 +439,8 @@ async def test_run_approval_create_refuses_a_stored_credential_class() -> None:
                 reason="one credential call",
             ),
         )
-    assert "it reads, writes or makes a credential" in refused.value.message
+    assert f"every call of op {_STORED_WRITE!r} waits for a person" in refused.value.message
+    assert "no run approval covers it" in refused.value.message
 
 
 def _agent_grant(op_pattern: str, verdict: PermissionVerdict) -> AgentGrantCreate:
@@ -555,7 +516,6 @@ async def test_a_service_call_of_a_safe_credential_op_waits(
         decide_only=True,
     )
     assert verdict is PermissionVerdict.NEEDS_APPROVAL, reason
-    assert reason is not None and reason.count(CREDENTIAL_WAIT_NOTE) == 1, reason
     shadow = await evaluate_call(
         operator=_service(),
         descriptor=descriptor,
@@ -569,8 +529,16 @@ async def test_a_service_call_of_a_safe_credential_op_waits(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("op_id", ["vault.kv.list", "vault.sys.mount.tune"])
 async def test_a_service_call_of_a_safe_op_with_no_secret_value_runs(op_id: str) -> None:
-    """A credential read marked as one that returns no secret value, and a plain write."""
+    """A credential read marked as one that returns no secret value, and a plain write.
+
+    Its facts are confirmed (a read of no credential), so its level is ``safe``.
+    """
     descriptor = _safe_row(op_id)
+    descriptor.effect = "read"
+    for fact in ("changes_rights", "runs_caller_code", "turns_off_safeguard"):
+        setattr(descriptor, fact, False)
+    for fact in ("interrupts_service", "deletes", "cannot_be_undone"):
+        setattr(descriptor, fact, False)
     verdict, reason = await policy_gate(
         operator=_service(),
         descriptor=descriptor,
@@ -595,9 +563,12 @@ async def test_a_service_call_of_a_safe_op_with_no_secret_value_runs(op_id: str)
 async def test_an_approved_run_does_not_cover_a_step_that_makes_a_credential(
     operator: Operator, safety_level: str
 ) -> None:
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(_TENANT, operator.sub)
     token = approved_run_var.set(True)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=operator,
             connector_id="vault-1.x",
             op_id=_MINT,
@@ -613,10 +584,11 @@ async def test_an_approved_run_does_not_cover_a_step_that_makes_a_credential(
 
 
 @pytest.mark.asyncio
-async def test_an_approved_run_still_covers_a_plain_caution_step() -> None:
+async def test_a_run_flag_with_no_bound_approval_card_does_not_cover_a_caution_step() -> None:
     token = approved_run_var.set(True)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_service(),
             connector_id="vault-1.x",
             op_id="vault.sys.mount.tune",
@@ -627,7 +599,9 @@ async def test_an_approved_run_still_covers_a_plain_caution_step() -> None:
         )
     finally:
         approved_run_var.reset(token)
-    assert result is None
+    # A step is covered only by the card of a bound approval; here there is none.
+    assert result is not None
+    assert result.status == "awaiting_approval"
 
 
 class _VaultStub(Connector):
@@ -678,7 +652,9 @@ def vault_stub() -> Iterator[None]:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("vault_stub")
 @pytest.mark.parametrize(
-    ("op_id", "status"), [(_MINT, "awaiting_approval"), ("vault.sys.mount.tune", "ok")]
+    # With no bound approval card the plain child waits too.
+    ("op_id", "status"),
+    [(_MINT, "awaiting_approval"), ("vault.sys.mount.tune", "awaiting_approval")],
 )
 async def test_an_approved_run_does_not_cover_a_child_call_that_makes_a_credential(
     op_id: str, status: str, monkeypatch: pytest.MonkeyPatch
@@ -705,7 +681,8 @@ async def test_an_approved_run_does_not_cover_a_child_call_that_makes_a_credenti
     approved = approved_run_var.set(True)
     depth = composite_depth_var.set(1)
     try:
-        result = await dispatch(
+        result = await as_the_asker(
+            dispatch,
             operator=_service(),
             connector_id="vault-1.x",
             op_id=op_id,

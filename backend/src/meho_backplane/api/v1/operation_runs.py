@@ -39,10 +39,11 @@ from datetime import datetime
 from typing import Any, Final
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import status as http_status
 from pydantic import BaseModel, ConfigDict
 
+from meho_backplane.auth.addon_routes import is_paired_addon
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import require_role
 from meho_backplane.db.models import OperationRun, OperationRunStatus
@@ -191,6 +192,7 @@ async def list_operation_runs(
 
 @router.get("/runs/{handle}", response_model=OperationRunStatusResponse)
 async def get_operation_run_status(
+    request: Request,
     handle: uuid.UUID,
     wait_seconds: int = Query(
         default=0,
@@ -208,7 +210,8 @@ async def get_operation_run_status(
     Reads the durable ``operation_run`` row, so it works after the request
     that submitted the run has returned — the dropped-response-class fix: the
     full result envelope is retrievable here even if the submit response was
-    lost in transit. An unknown / cross-tenant handle is 404.
+    lost in transit. An unknown / cross-tenant handle is 404. A paired
+    add-on reads only its own runs: another login's run is 404 too.
 
     With ``wait_seconds`` the answer comes as soon as the run ends, or when
     the time is up with the run still ``pending`` or ``running``. The wait
@@ -221,6 +224,8 @@ async def get_operation_run_status(
     service = get_operation_run_service()
     try:
         row = await service.poll(operator, handle)
+        if is_paired_addon(request) and row.identity_sub != operator.sub:
+            raise OperationRunNotFoundError(handle)
         if wait_seconds > 0:
             row = await service.wait_until_done(operator, row, wait_seconds=wait_seconds)
     except OperationRunNotFoundError as exc:

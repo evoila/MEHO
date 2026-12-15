@@ -649,12 +649,14 @@ async def test_a_refused_404_gives_the_error_of_an_empty_404(
         embedding = AsyncMock()
         embedding.encode_one.return_value = [0.1] * 384
         await vault_ops.register_vault_typed_operations(embedding_service=embedding)
+        # vault.kv.read is ``dangerous`` and waits for approval; run it as approved.
         plain = await dispatch(
             operator=_operator(),
             connector_id="vault-1.x",
             op_id="vault.kv.read",
             target=None,
             params={"path": "app/db"},
+            _approved=True,
         )
 
     assert (hidden.status, hidden.error, dict(hidden.extras)) == (

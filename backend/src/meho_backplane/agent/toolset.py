@@ -178,6 +178,7 @@ from meho_backplane.agent.toolset_discovery import (
     build_docs_meta_tools,
     build_query_topology_meta_tool,
     build_retrieval_meta_tools,
+    build_search_knowledge_meta_tool,
     build_write_meta_tools,
     keep_allowed_connectors,
 )
@@ -205,6 +206,7 @@ from meho_backplane.operations.meta_tools import (
 )
 from meho_backplane.operations.role_floors import reader_change_refusal
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import caller_view
 
 __all__ = [
     "INVOKE_AGENT",
@@ -441,10 +443,14 @@ def _active_catalog() -> tuple[MetaToolSpec, ...]:
     text that names the dry run of ``k8s.apply``
     (:func:`_preview_with_k8s_apply_dry_run`). With ``TOPOLOGY_ESTATE_GRAPH``
     on, ``query_topology`` is built again with the facets the switch adds.
+    With ``KB_WIKI_INTERLEAVE`` or ``KB_SEARCH_WORD_HINT`` on,
+    ``search_knowledge`` is built again with the texts these switches set.
 
-    Off (the default): :data:`_META_TOOL_CATALOG` as it is. On: the same
-    catalog, with the three operation tools built from the MCP tools in the
-    place of the hand-written copies. Tool names and order do not change.
+    With these switches, ``AGENT_OPERATION_TOOLS_FROM_MCP`` and
+    ``SEARCH_TYPED_FIRST`` all off: :data:`_META_TOOL_CATALOG` as it is.
+    With ``AGENT_OPERATION_TOOLS_FROM_MCP`` on: the same catalog, with the
+    three operation tools built from the MCP tools in the place of the
+    hand-written copies. Tool names and order do not change.
 
     The ``include_raw`` input of the two discovery tools follows the
     ``SEARCH_TYPED_FIRST`` switch in both forms (#4712). So the MCP-based
@@ -464,6 +470,9 @@ def _active_catalog() -> tuple[MetaToolSpec, ...]:
     if settings.topology_estate_graph:
         query_topology = build_query_topology_meta_tool()
         swap[query_topology.name] = query_topology
+    if settings.kb_wiki_interleave or settings.kb_search_word_hint:
+        search_knowledge = build_search_knowledge_meta_tool()
+        swap[search_knowledge.name] = search_knowledge
     if not swap:
         return _META_TOOL_CATALOG
     return tuple(swap.get(m.name, m) for m in _META_TOOL_CATALOG)
@@ -796,7 +805,8 @@ def _make_meta_tool(
         # same list, for the call, its preview and the steps it runs. A
         # stored result keeps the list, and a read of one checks it.
         bind = is_connector_scoped or allowed_connectors is not None
-        with connector_limit(allowed_connectors) if bind else nullcontext():
+        # The tool reads targets with the agent's view: its connector list.
+        with connector_limit(allowed_connectors) if bind else nullcontext(), caller_view(ctx.deps):
             with connector_errors_reach_model():
                 # A search or call writes its record; other tools do not.
                 result = await recorded_meta_tool(

@@ -524,7 +524,7 @@ async def _abort_handler(
             operator_sub=operator.sub,
             run_id=run_id,
             request=request,
-            caller_is_admin=operator.tenant_role == TenantRole.TENANT_ADMIN,
+            caller_is_admin=operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
         )
     except (ValidationError, *_INVALID_PARAMS_ERRORS) as exc:
         raise _to_invalid_params("meho_runbook_abort", exc) from exc
@@ -585,7 +585,7 @@ async def _list_runs_handler(
             }
         )
         limit = int(arguments.get("limit", _DEFAULT_LIST_LIMIT))
-        caller_is_admin = operator.tenant_role == TenantRole.TENANT_ADMIN
+        caller_is_admin = operator.effective_tenant_role == TenantRole.TENANT_ADMIN
         summaries = await service.list_runs(
             tenant_id=operator.tenant_id,
             caller_sub=operator.sub,

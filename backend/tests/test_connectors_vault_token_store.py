@@ -83,6 +83,7 @@ from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._preview import _PERMISSION_PREFLIGHTS, _PREVIEW_BUILDERS
 from meho_backplane.redaction.flight_recorder import classify_body_exclusion
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 from ._vault_fakes import _FakeClient, install_fake_client
 
@@ -729,7 +730,10 @@ async def test_k8s_refused_policy_makes_no_token(
     """Outside an approved run, ``k8s.secret.update`` needs approval: refused."""
     await _seed_target(_K8S_TARGET, "k8s")
 
-    with pytest.raises(Exception, match="policy_denied") as caught:
+    with (
+        bound_target_view(WHOLE_TENANT),
+        pytest.raises(Exception, match="policy_denied") as caught,
+    ):
         await vault_token_create_and_store(_operator(), None, dict(_K8S_PARAMS))
 
     assert "No token was made" in str(caught.value)

@@ -25,8 +25,6 @@ from typing import Any
 
 import pytest
 
-from meho_backplane.settings import Settings
-
 _REALM_FILE = (
     Path(__file__).resolve().parents[2]
     / "deploy"
@@ -471,10 +469,9 @@ def test_approval_sign_in_client(realm: dict[str, Any]) -> None:
     assert client["attributes"]["oauth2.device.authorization.grant.enabled"] == "false"
     assert client["redirectUris"] == ["http://127.0.0.1:*"]
     assert client["webOrigins"] == []
-    # No refresh token; the access token lasts as long as the approval window.
+    # No refresh token; the access token lasts 15 minutes.
     assert client["attributes"]["use.refresh.tokens"] == "false"
-    window = Settings.model_fields["fresh_sign_in_max_age_seconds"].default
-    assert client["attributes"]["access.token.lifespan"] == str(window)
+    assert client["attributes"]["access.token.lifespan"] == "900"
     assert client["optionalClientScopes"] == []
     assert "offline_access" not in client["defaultClientScopes"]
     cli_mappers = {

@@ -50,6 +50,7 @@ __all__ = [
     "Rule",
     "class_credential",
     "facts_of",
+    "leaves_out_a_fact",
     "lowest_level",
 ]
 
@@ -188,3 +189,15 @@ def facts_of(descriptor: EndpointDescriptor) -> OperationFacts:
         interrupts_service=descriptor.interrupts_service,
         deletes=descriptor.deletes,
     )
+
+
+def leaves_out_a_fact(descriptor: EndpointDescriptor) -> bool:
+    """True for a typed or multi-step operation that leaves out one of the nine facts.
+
+    An imported operation is never such a row: its sources fill every fact
+    that a person has not confirmed, and the level code reads them.
+    """
+    if descriptor.source_kind == "ingested":
+        return False
+    facts = facts_of(descriptor)
+    return any(getattr(facts, name) is None for name in facts.__dataclass_fields__)

@@ -484,8 +484,8 @@ When your preview gives the "what else is affected" block (the
 when you register it: `kit.register_preview_builder(op_id, builder,
 blast_radius=True)` (kit 1.17 or higher). The default is `False`. Set it
 only when the preview gives the block for every call. MEHO reads this mark,
-never the answer of one call. In this version no call decision reads the
-mark. MEHO's level code reads it:
+never the answer of one call. Since release 0.50, the decision of every call reads it
+through MEHO's level code:
 
 - An operation registered below `destructive` that cannot be undone
   (`cannot_be_undone=True`) has the level `destructive` with a marked
@@ -507,7 +507,7 @@ that MEHO checks on its own (both in
 `meho_backplane.operations.governed_subops`). MEHO checks an agent's
 grants for each listed step before the call starts. When an operation
 declares neither, MEHO refuses an agent's call of it with
-`agent_steps_not_declared` once `AGENT_GRANT_REQUIRED` is `on`. Check
+`agent_steps_not_declared`. Check
 this in your package's own CI: after your operations are registered,
 `composites_without_declared_steps(op_ids)` from the same module must
 return an empty list for the ids of your multi-step operations that
@@ -607,6 +607,14 @@ Test against the MEHO release you build for:
 
 Your tests may use MEHO's own test setup inside the checkout. That setup
 is not part of the kit: it can change in any release.
+
+From MEHO 0.50.0, a test that looks up its own target (with
+`resolve_target`) binds the view of its own operator around that lookup,
+with `caller_view(operator)` from `meho_backplane.targets.caller_view`.
+Without it the lookup raises `NoTargetViewError`. Bind it around your own
+lookup only, never around the call of your operation: MEHO's dispatcher
+binds the caller's view for the handler. The test helpers of the template
+folder show both.
 
 ## 8. Build an image
 

@@ -85,7 +85,7 @@ def _person(sub: str, name: str) -> Operator:
 
 
 async def _park(session: AsyncSession, **kwargs: Any) -> uuid.UUID:
-    kwargs.setdefault("proposed_effect", {"safety_level": "caution"})
+    kwargs.setdefault("proposed_effect", {"safety_level": "caution", "registered_level": "caution"})
     request = await create_pending_request(
         session,
         operator=_person(_REQUESTER_SUB, _REQUESTER_NAME),
@@ -163,11 +163,7 @@ async def test_reject_row_by_another_person_keeps_each_id_next_to_its_name(
 
 
 @pytest.mark.asyncio
-async def test_self_approval_row_names_one_person_in_every_pair(
-    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
+async def test_self_approval_row_names_one_person_in_every_pair(session: AsyncSession) -> None:
     request_id = await _park(session)
 
     async with get_sessionmaker()() as s2:

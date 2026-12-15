@@ -35,8 +35,7 @@ a tenant-rights change, like ``keycloak.group.member.add`` and
 All of them are also changes of rights (:mod:`.rights_changes`): an admin
 approves them in the web console (a tenant admin, or a platform admin for
 the platform admin group), and may be the admin who asked. No standing
-grant or run approval covers a call. The single-operator self-approval
-switch (``APPROVAL_ALLOW_SELF_APPROVAL``) does not cover them
+grant or run approval covers a call
 (``operations/approval_queue.py``).
 """
 

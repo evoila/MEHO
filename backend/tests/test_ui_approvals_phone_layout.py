@@ -32,6 +32,7 @@ from sqlalchemy import update
 
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
+from meho_backplane.operations.approval_queue import ApprovePolicy
 from meho_backplane.ui.routes.approvals import routes
 from meho_backplane.ui.routes.approvals.waiting import WaitingFirstPager
 from tests.test_ui_approvals import (
@@ -49,8 +50,13 @@ from tests.test_ui_approvals import (
 
 _WAITING_BADGE = "Waiting for you"
 
+#: The card of a request the Operator who reads the list may not approve: own and
+#: ``destructive`` (Operator / ``destructive`` / own = no).
+_NOT_FOR_ME: dict[str, object] = {"safety_level": "destructive", "registered_level": "destructive"}
+
 
 def _row(op_id: str, principal_sub: str = "agent-7") -> ApprovalRequest:
+    level = "destructive" if principal_sub == _REVIEWER_SUB else "caution"
     return ApprovalRequest(
         id=uuid.uuid4(),
         tenant_id=_TENANT_A,
@@ -59,7 +65,7 @@ def _row(op_id: str, principal_sub: str = "agent-7") -> ApprovalRequest:
         connector_id="vsphere-1.x",
         params_hash="0" * 64,
         params={},
-        proposed_effect={"op_id": op_id, "safety_level": "caution"},
+        proposed_effect={"op_id": op_id, "safety_level": level, "registered_level": level},
         status=ApprovalRequestStatus.PENDING.value,
         created_at=datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
     )
@@ -102,7 +108,9 @@ def test_pager_puts_approvable_rows_first_and_keeps_order() -> None:
     other_a = _row("other.a")
     own_b = _row("own.b", principal_sub=_REVIEWER_SUB)
     other_b = _row("other.b")
-    pager = WaitingFirstPager(_operator(tenant_id=_TENANT_A), offset=0, size=25)
+    pager = WaitingFirstPager(
+        _operator(tenant_id=_TENANT_A), offset=0, size=25, policy=ApprovePolicy()
+    )
 
     pager.add([own_a, other_a])
     pager.add([own_b, other_b])
@@ -116,7 +124,9 @@ def test_pager_puts_approvable_rows_first_and_keeps_order() -> None:
 def test_pager_cuts_later_pages_across_both_groups() -> None:
     others = [_row(f"other.{i}") for i in range(3)]
     owns = [_row(f"own.{i}", principal_sub=_REVIEWER_SUB) for i in range(3)]
-    pager = WaitingFirstPager(_operator(tenant_id=_TENANT_A), offset=2, size=2)
+    pager = WaitingFirstPager(
+        _operator(tenant_id=_TENANT_A), offset=2, size=2, policy=ApprovePolicy()
+    )
 
     pager.add(owns + others)
     rows, has_more, waiting = pager.page()
@@ -128,7 +138,7 @@ def test_pager_cuts_later_pages_across_both_groups() -> None:
 
 def test_pager_marks_nothing_for_a_role_that_cannot_decide() -> None:
     read_only = _operator(tenant_id=_TENANT_A, role=TenantRole.READ_ONLY)
-    pager = WaitingFirstPager(read_only, offset=0, size=25)
+    pager = WaitingFirstPager(read_only, offset=0, size=25, policy=ApprovePolicy())
 
     pager.add([_row("a"), _row("b")])
     rows, _, waiting = pager.page()
@@ -149,6 +159,7 @@ def test_pending_tab_lists_requests_waiting_for_me_first() -> None:
         tenant_id=_TENANT_A,
         op_id="own.new",
         principal_sub=_REVIEWER_SUB,
+        proposed_effect=_NOT_FOR_ME,
         created_at=datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
     )
     _seed_request(
@@ -202,6 +213,7 @@ def _seed_newer_others_and_one_older_waiting() -> None:
             tenant_id=_TENANT_A,
             op_id=f"own.{i:02d}",
             principal_sub=_REVIEWER_SUB,
+            proposed_effect=_NOT_FOR_ME,
             created_at=datetime(2026, 6, 15, 12, i, tzinfo=UTC),
         )
     _seed_request(
@@ -256,6 +268,7 @@ def test_request_decided_between_batches_does_not_hide_a_waiting_request() -> No
     # request just before the last query. With a counted offset
     # the queue moves up by one row, and the last query would start after the
     # oldest request: the one waiting for this person.
+    # The bell's count comes from count_pending, so the list page calls list_pending six times.
     _seed_newer_others_and_one_older_waiting()
     operator = AsyncMock(return_value=_operator(tenant_id=_TENANT_A))
     real_list_pending = routes.list_pending
@@ -264,7 +277,7 @@ def test_request_decided_between_batches_does_not_hide_a_waiting_request() -> No
     async def list_pending_with_a_decision(db_session: Any, **kwargs: Any) -> Any:
         nonlocal calls
         calls += 1
-        if calls == 7:
+        if calls == 6:
             first = (await real_list_pending(db_session, **{**kwargs, "after": None}))[0]
             await db_session.execute(
                 update(ApprovalRequest)
@@ -282,7 +295,7 @@ def test_request_decided_between_batches_does_not_hide_a_waiting_request() -> No
     ):
         page_one = _get_list("/ui/approvals/list?tab=pending&order=newest", operator)
 
-    assert calls == 7
+    assert calls == 6
     ops_one = _row_ops(page_one)
     assert ops_one[0] == "older.waiting"
     assert _waiting_ops(page_one) == ["older.waiting"]

@@ -72,6 +72,7 @@ from meho_backplane.ui.routes.connectors.connection_router import build_connecti
 from meho_backplane.ui.routes.connectors.credential import build_credential_router
 from meho_backplane.ui.routes.connectors.detail import build_detail_router
 from meho_backplane.ui.routes.connectors.forms_router import build_forms_router
+from meho_backplane.ui.routes.connectors.high_risk import build_high_risk_router
 from meho_backplane.ui.routes.connectors.import_router import build_import_router
 from meho_backplane.ui.routes.connectors.ingest_router import build_ingest_router
 from meho_backplane.ui.routes.connectors.list_view import build_list_router
@@ -141,6 +142,7 @@ def build_router() -> APIRouter:
     router = APIRouter()
     router.include_router(build_list_router())
     router.include_router(build_forms_router())
+    router.include_router(build_high_risk_router())
     router.include_router(build_import_router())
     # #4711: literal ``/ui/connectors/overrides`` must win over the
     # ``GET /ui/connectors/{name}`` detail catch-all.

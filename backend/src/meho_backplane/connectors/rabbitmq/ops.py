@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Curated read ops exposed by :class:`RabbitMqConnector` (#2233).
+"""Curated ops exposed by :class:`RabbitMqConnector` (#2233).
 
-The bounded, **read-only** set of RabbitMQ Management HTTP API ops that
-let an agent inspect a broker through ``call_operation`` without reaching
-for ``rabbitmqctl`` or the management UI: cluster identity + health,
+The bounded set of RabbitMQ Management HTTP API ops, **GET and HEAD
+only**, that let an agent inspect a broker through ``call_operation``
+without reaching for ``rabbitmqctl`` or the management UI: cluster
+identity + health,
 messaging topology, live connectivity, cross-site shovel / federation
-topology, and the full broker definitions export. Every op is a single
-``GET`` against the ``/api`` surface — :class:`RabbitMqConnector`'s method
-gate guarantees no other verb reaches the wire. The ``rabbitmq.request``
-passthrough is the one op declared as a change: a GET of this API can
-change the broker.
+topology, and the full broker definitions export. Each of the 15 curated
+ops is a single ``GET`` against the ``/api`` surface. The
+``rabbitmq.request`` passthrough takes ``GET`` or ``HEAD``.
+:class:`RabbitMqConnector`'s method gate guarantees no other verb reaches
+the wire. The passthrough is the one op declared as a change: a GET of
+this API can change the broker. So it is the one op without the
+``read-only`` tag.
 
 Each op's ``tags`` carry the RabbitMQ **user tag** the broker user needs
 to read that surface (the second load-bearing nuance beside redaction):
@@ -250,14 +253,17 @@ def _op(
     parameter_schema: dict[str, Any] | None = None,
     extra_tags: tuple[str, ...] = (),
 ) -> RabbitMqOp:
-    """Build a :class:`RabbitMqOp` with the shared read-only tags.
+    """Build a :class:`RabbitMqOp` with the shared tags.
 
-    Keeps the op table declarative: every op carries the ``read-only`` /
-    ``rabbitmq`` tags plus the RabbitMQ *user tag* (``monitoring`` /
-    ``policymaker`` / ``administrator``) the surface requires. Every op
-    states its own ``safety_level`` and ``requires_approval``; the helper
-    has no default for either, so a new op cannot inherit one by accident.
+    Keeps the op table declarative: every op carries the ``rabbitmq`` tag
+    plus the RabbitMQ *user tag* (``monitoring`` / ``policymaker`` /
+    ``administrator``) the surface requires. The ``read-only`` tag follows
+    the declared ``effect``: only an op declared as a read carries it, so
+    the tag never says the opposite of the declaration. Every op states
+    its own ``safety_level`` and ``requires_approval``; the helper has no
+    default for either, so a new op cannot inherit one by accident.
     """
+    read_only_tag = ("read-only",) if effect == "read" else ()
     return RabbitMqOp(
         op_id=op_id,
         handler_attr=handler_attr,
@@ -266,7 +272,7 @@ def _op(
         parameter_schema=parameter_schema if parameter_schema is not None else _EMPTY_PARAMS,
         response_schema=_ANY_RESPONSE,
         group_key=group_key,
-        tags=("read-only", "rabbitmq", user_tag, *extra_tags),
+        tags=(*read_only_tag, "rabbitmq", user_tag, *extra_tags),
         llm_instructions={"when_to_use": when_to_use, "output_shape": output_shape},
         safety_level=safety_level,
         requires_approval=requires_approval,
@@ -722,8 +728,8 @@ RABBITMQ_OPS: tuple[RabbitMqOp, ...] = (
         ),
         group_key="rabbitmq-raw",
         user_tag="monitoring",
-        safety_level="safe",
-        requires_approval=False,
+        safety_level="caution",
+        requires_approval=True,
         # Only the method is checked, not the path, and one GET path of the
         # management API declares a queue.
         effect="change",

@@ -15,7 +15,7 @@ denies a pending :class:`~meho_backplane.db.models.ApprovalRequest`.
   change ticket oldest first, stopping at the first failure (#3597).
 * ``POST /ui/approvals/{id}/outcome-check`` -- record what a person found on
   the target of an approved run whose outcome MEHO does not know (#5026).
-* ``GET /ui/approvals/{id}/touch`` / ``POST .../touch/start`` /
+* ``POST`` / ``GET /ui/approvals/{id}/touch`` / ``POST .../touch/start`` /
   ``GET .../touch/finish`` -- the passkey touch of a ``dangerous`` or
   ``destructive`` approve (#6215).
 * ``POST /ui/approvals/{id}/approve`` / ``.../reject`` -- the decisions,

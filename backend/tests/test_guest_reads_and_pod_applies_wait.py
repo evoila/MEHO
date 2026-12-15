@@ -58,6 +58,8 @@ from meho_backplane.operations.service_grants import credential_grant_reason
 from meho_backplane.operations.wait_when_set import raise_descriptor_for_params
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._confirmed_facts import confirmed_facts
 from tests.test_credential_calls_always_wait import (
     _TENANT,
     _agent,
@@ -337,6 +339,10 @@ async def _verdict(
     )
     assert descriptor is not None, row.op_id
     raise_descriptor_for_params(descriptor, params)
+    # An agent needs a grant to ask at all. The "read everything" grant lets
+    # none of the calls that must wait run at once.
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(_TENANT, operator.sub)
     token = work_ref_var.set(_RUN)
     try:
         verdict, reason = await policy_gate(
@@ -417,18 +423,25 @@ async def test_a_k8s_apply_of_every_kind_waits_for_every_login(
 
 
 def _ingested(op_id: str) -> EndpointDescriptor:
-    """An ingested row that asks for no approval, as a plain spec ingest makes it."""
+    """An ingested row that asks for no approval, as a plain spec ingest makes it.
+
+    A person confirmed its facts (a read for ``GET``, a change otherwise).
+    So a call of it waits only when the rule of this test makes it wait:
+    an unconfirmed row would wait on every call for another reason.
+    """
+    method = op_id.split(":", 1)[0]
     return EndpointDescriptor(
         product="kubeapi",
         version="1.30",
         impl_id="kubeapi-rest",
         op_id=op_id,
-        method=op_id.split(":", 1)[0],
+        method=method,
         source_kind="ingested",
         safety_level="safe",
         requires_approval=False,
         parameter_schema={},
         tenant_id=None,
+        **confirmed_facts(method),
     )
 
 

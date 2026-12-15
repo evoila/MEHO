@@ -43,7 +43,9 @@ from meho_backplane.policy.named_actions import NAMED_ACTIONS
 __all__ = [
     "APPROVER_ROLES",
     "DEFAULT_APPROVER",
+    "NOT_READABLE",
     "ROLES",
+    "NotReadable",
     "OperationRule",
     "PolicyApprovals",
     "Role",
@@ -51,6 +53,7 @@ __all__ = [
     "approvals_diff",
     "approvals_mistakes",
     "higher_role",
+    "not_readable_in",
     "operation_rule_for",
     "stricter_approvals",
 ]
@@ -100,11 +103,19 @@ class PolicyApprovals(BaseModel):
 
 @dataclass(frozen=True)
 class OperationRule:
-    """One operation that always waits; *approver* or a higher role approves it."""
+    """One operation that always waits; *approver* or a higher role approves it.
+
+    ``not_readable`` names the stored policy whose part cannot be read
+    (``the install``, ``this tenant``, or both), else it is empty. MEHO
+    cannot tell whether that part names the operation, so it acts as if the
+    part said the strictest thing: every call waits, and only a Platform
+    Admin may approve.
+    """
 
     op_id: str
     approver: Role
     preview: bool
+    not_readable: str = ""
 
 
 @dataclass(frozen=True)
@@ -113,11 +124,23 @@ class Stricter:
 
     ``levels`` holds the lowest role by level, only where an entry is
     stricter than the default. ``operation`` is the rule of the request's
-    operation, or ``None``.
+    operation, or ``None``. ``not_readable`` names the stored policy whose
+    part cannot be read (``the install``, ``this tenant``, or both), else it
+    is empty. MEHO then acts as if the part said the strictest thing: only a
+    Platform Admin may approve
+    (:func:`~meho_backplane.policy.approve_rule.may_approve`).
     """
 
     levels: Mapping[str, Role] = field(default_factory=dict)
     operation: OperationRule | None = None
+    not_readable: str = ""
+
+    @property
+    def not_readable_in(self) -> str:
+        """The stored policy whose part cannot be read, or ``""`` when every part is read."""
+        if self.not_readable:
+            return self.not_readable
+        return self.operation.not_readable if self.operation is not None else ""
 
 
 def higher_role(a: Role, b: Role) -> Role:
@@ -228,6 +251,13 @@ def approvals_mistakes(
     *known_op_ids* are the op ids of the operations the file can match. For
     a tenant's file, *install_document* is the install's stored policy.
     """
+    if scope == "tenant" and isinstance(
+        _readable(install_document, "install:approvals"), NotReadable
+    ):
+        return [
+            "The install's stored approvals part cannot be read, so MEHO cannot check "
+            "this file against it. A Platform Admin imports a readable install policy first."
+        ]
     if "approvals" not in document:
         return []
     part = _part(document)
@@ -278,22 +308,50 @@ def _entries(part: Mapping[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _readable(document: Any, place: str) -> PolicyApprovals | None:
+class NotReadable:
+    """The answer of the reader for a stored part it cannot read. It is not "no part"."""
+
+    def __repr__(self) -> str:
+        return "NOT_READABLE"
+
+
+#: The one :class:`NotReadable` value.
+NOT_READABLE: Final[NotReadable] = NotReadable()
+
+
+def _names_only_known_values(part: PolicyApprovals) -> bool:
+    """True when every level, role and approver of *part* is one MEHO knows."""
+    for level, role in (part.levels or {}).items():
+        if level not in LEVELS or role not in ROLES:
+            return False
+    return all(entry.approver in APPROVER_ROLES for entry in part.operations or [])
+
+
+def _readable(document: Any, place: str) -> PolicyApprovals | NotReadable | None:
+    """The stored part at *place*: the part, ``None`` when there is none, or :data:`NOT_READABLE`.
+
+    A part that the model refuses, or that names a level, a role or an
+    approver MEHO does not know, cannot be read: MEHO cannot tell what it
+    says. That answer is its own, never "no part".
+    """
     part = document.get("approvals") if isinstance(document, Mapping) else None
     if part is None:
         return None
     try:
-        return PolicyApprovals.model_validate(part)
+        readable = PolicyApprovals.model_validate(part)
     except ValidationError:
-        _log.warning(
-            "policy_approvals_not_readable",
-            place=place,
-            message=(
-                f"MEHO cannot read the stored part at {place}, so it adds no stricter "
-                "approval. Import the policy file again."
-            ),
-        )
-        return None
+        readable = None
+    if readable is not None and _names_only_known_values(readable):
+        return readable
+    _log.warning(
+        "policy_approvals_not_readable",
+        place=place,
+        message=(
+            f"MEHO cannot read the stored part at {place}, so every call waits and only a "
+            "Platform Admin may approve until a Platform Admin stores the policy file again."
+        ),
+    )
+    return NOT_READABLE
 
 
 def _levels_of(part: PolicyApprovals | None) -> dict[str, Role]:
@@ -314,14 +372,42 @@ def _operation_of(part: PolicyApprovals | None, op_id: str) -> OperationRule | N
     return None
 
 
+def _not_readable_in(install_part: object, tenant_part: object) -> str:
+    """The stored policies whose part cannot be read, in words, or ``""``."""
+    places = [
+        name
+        for name, part in (("the install", install_part), ("this tenant", tenant_part))
+        if isinstance(part, NotReadable)
+    ]
+    return " and ".join(places)
+
+
+def not_readable_in(install_document: Any, tenant_document: Any) -> str:
+    """The stored policies whose approvals part cannot be read, in words, or ``""``.
+
+    ``the install``, ``this tenant``, or both. Use it where only this fact
+    counts; it decides nothing by itself.
+    """
+    parts = (
+        ("the install", _readable(install_document, "install:approvals")),
+        ("this tenant", _readable(tenant_document, "tenant:approvals")),
+    )
+    return " and ".join(name for name, part in parts if isinstance(part, NotReadable))
+
+
 def stricter_approvals(install_document: Any, tenant_document: Any) -> Stricter:
     """The stricter approvals by level of the two stored policies; the higher role wins.
 
     The result has no ``operation``: take it from :func:`operation_rule_for`
-    (``dataclasses.replace(stricter, operation=...)``).
+    (``dataclasses.replace(stricter, operation=...)``). When a stored part
+    cannot be read, ``not_readable`` names it.
     """
-    install = _levels_of(_readable(install_document, "install:approvals"))
-    tenant = _levels_of(_readable(tenant_document, "tenant:approvals"))
+    install_part = _readable(install_document, "install:approvals")
+    tenant_part = _readable(tenant_document, "tenant:approvals")
+    if isinstance(install_part, NotReadable) or isinstance(tenant_part, NotReadable):
+        return Stricter(not_readable=_not_readable_in(install_part, tenant_part))
+    install = _levels_of(install_part)
+    tenant = _levels_of(tenant_part)
     merged = dict(install)
     for level, role in tenant.items():
         merged[level] = higher_role(merged[level], role) if level in merged else role
@@ -334,10 +420,18 @@ def operation_rule_for(
     """The rule of *op_id* in the two stored policies, or ``None``.
 
     When both name it, the higher role approves, and a preview is needed
-    when either one asks for it.
+    when either one asks for it. When a stored part cannot be read, the
+    answer is the strictest rule there could be, with ``not_readable``: MEHO
+    cannot tell whether the part names *op_id*, so every call waits and only
+    a Platform Admin may approve.
     """
-    install = _operation_of(_readable(install_document, "install:approvals"), op_id)
-    tenant = _operation_of(_readable(tenant_document, "tenant:approvals"), op_id)
+    install_part = _readable(install_document, "install:approvals")
+    tenant_part = _readable(tenant_document, "tenant:approvals")
+    if isinstance(install_part, NotReadable) or isinstance(tenant_part, NotReadable):
+        not_readable = _not_readable_in(install_part, tenant_part)
+        return OperationRule(op_id, "Platform Admin", preview=False, not_readable=not_readable)
+    install = _operation_of(install_part, op_id)
+    tenant = _operation_of(tenant_part, op_id)
     if install is None or tenant is None:
         return install or tenant
     return OperationRule(

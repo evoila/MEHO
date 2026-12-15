@@ -43,7 +43,6 @@ from meho_backplane.db.models import (
 )
 from meho_backplane.operations._validate import (
     _is_mutating,
-    _service_safety_gate_reason,
     policy_gate,
 )
 from meho_backplane.operations.composite import enforce_subop_policy
@@ -415,68 +414,6 @@ async def test_user_principal_requires_approval_parks_and_ignores_grant() -> Non
 _WARN_EVENT = "policy_gate_grant_holder_classified_non_service"
 
 
-@pytest.mark.asyncio
-async def test_grant_holding_user_park_emits_misclassification_warn(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A parking non-service principal that holds a live grant → WARN."""
-    await _seed_grant(principal_sub="human-op")
-    result = await enforce_subop_policy(
-        operator=_operator(principal_kind=PrincipalKind.USER, sub="human-op"),
-        connector_id=_CONNECTOR,
-        op_id=_OP,
-        safety_level="safe",
-        requires_approval=True,  # a USER only parks on requires_approval
-        target=None,
-        params=_PARAMS,
-    )
-    assert result is not None
-    assert result.status == "awaiting_approval"
-    out, _ = capfd.readouterr()
-    assert _WARN_EVENT in out, f"expected {_WARN_EVENT!r} in structlog stdout; got: {out!r}"
-
-
-@pytest.mark.asyncio
-async def test_parking_user_without_grant_emits_no_warn(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A parking non-service principal holding NO grant → no misclassification WARN."""
-    result = await enforce_subop_policy(
-        operator=_operator(principal_kind=PrincipalKind.USER, sub="human-op"),
-        connector_id=_CONNECTOR,
-        op_id=_OP,
-        safety_level="safe",
-        requires_approval=True,
-        target=None,
-        params=_PARAMS,
-    )
-    assert result is not None
-    assert result.status == "awaiting_approval"
-    out, _ = capfd.readouterr()
-    assert _WARN_EVENT not in out
-
-
-@pytest.mark.asyncio
-async def test_service_principal_park_emits_no_misclassification_warn(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A correctly-classified SERVICE principal parking → no misclassification WARN."""
-    await _seed_grant(op_id="other.op")  # a live grant on a different op → still parks
-    result = await enforce_subop_policy(
-        operator=_operator(principal_kind=PrincipalKind.SERVICE),
-        connector_id=_CONNECTOR,
-        op_id=_OP,
-        safety_level="caution",
-        requires_approval=False,
-        target=None,
-        params=_PARAMS,
-    )
-    assert result is not None
-    assert result.status == "awaiting_approval"
-    out, _ = capfd.readouterr()
-    assert _WARN_EVENT not in out
-
-
 # ---------------------------------------------------------------------------
 # classification helper unit tests (method-based branch)
 # ---------------------------------------------------------------------------
@@ -509,31 +446,6 @@ def _descriptor(*, method: str | None, safety_level: str) -> EndpointDescriptor:
 )
 def test_is_mutating(method: str | None, safety_level: str, expected: bool) -> None:
     assert _is_mutating(_descriptor(method=method, safety_level=safety_level)) is expected
-
-
-@pytest.mark.parametrize(
-    "method, safety_level, gated",
-    [
-        ("POST", "caution", True),  # mutating caution parks
-        ("GET", "caution", False),  # a caution *read* does not park
-        ("DELETE", "dangerous", True),  # dangerous parks always
-        ("GET", "safe", False),  # safe read unchanged
-    ],
-)
-def test_service_safety_gate_reason(method: str, safety_level: str, gated: bool) -> None:
-    reason = _service_safety_gate_reason(_descriptor(method=method, safety_level=safety_level))
-    assert (reason is not None) is gated
-
-
-@pytest.mark.parametrize("method", ["DELETE", "POST", None])
-def test_service_safety_gate_reason_destructive_parks_always(method: str | None) -> None:
-    """The ``destructive`` tier (#3183) parks a service principal always,
-    regardless of HTTP method, and names the mandatory-human-approval
-    contract in its reason string."""
-    reason = _service_safety_gate_reason(_descriptor(method=method, safety_level="destructive"))
-    assert reason is not None
-    assert "destructive" in reason
-    assert "never satisfiable by a standing grant" in reason
 
 
 @pytest.mark.asyncio

@@ -110,7 +110,9 @@ def _member_tenants_without_admin_role(operator: Operator) -> set[UUID]:
     """The other tenants *operator* is a member of with a role below ``tenant_admin``.
 
     The token's own tenant counts too, when the admin chose another tenant
-    with a token that has no tenant list.
+    with a token that has no tenant list. The role in each tenant is read
+    through :attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`,
+    as every tenant role check reads it.
     """
     roles = {entry.tenant_id: group_grant(entry.group).role for entry in operator.tenants}
     if operator.token_tenant_id is not None and operator.token_tenant_role is not None:
@@ -118,7 +120,9 @@ def _member_tenants_without_admin_role(operator: Operator) -> set[UUID]:
     return {
         tenant
         for tenant, role in roles.items()
-        if tenant != operator.tenant_id and role is not TenantRole.TENANT_ADMIN
+        if tenant != operator.tenant_id
+        and operator.model_copy(update={"tenant_role": role}).effective_tenant_role
+        is not TenantRole.TENANT_ADMIN
     }
 
 

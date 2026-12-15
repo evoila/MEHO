@@ -285,7 +285,7 @@ async def test_operation_an_mcp_tool_runs_inside_carries_the_mcp_session_id(
 
     rows = await _audit_rows()
     tool_row = _one(rows, method="MCP", path="/mcp/tools/call/meho_status")
-    vault_row = _one(rows, method="DISPATCH", path="vault.kv.read")
+    vault_row = _one(rows, method="DISPATCH", path="vault.kv.read_hidden")
     assert tool_row.agent_session_id == session_id
     assert vault_row.agent_session_id == session_id
 

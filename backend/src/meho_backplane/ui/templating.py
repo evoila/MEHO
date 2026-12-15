@@ -70,9 +70,6 @@ from starlette.requests import Request
 
 from meho_backplane.connector_packages import installed_connector_packages
 from meho_backplane.operations.approved_reveal import SHOW_VALUE_STEP
-from meho_backplane.policy.switches import custom_policy_on
-from meho_backplane.sandbox_mode import sandbox_mode_active
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.maturity import surface_maturity
 from meho_backplane.ui.paths import templates_dir
 from meho_backplane.version import deployed_version_label
@@ -153,10 +150,6 @@ def get_jinja_env() -> Environment:
         # tier server-side at render time — no per-route context
         # threading, no REST round-trip.
         _ENV.globals["surface_maturity"] = surface_maturity
-        # Sandbox mode banner (#4622): a function, read at render time, so
-        # every page shows the banner when the mode is on and nothing when
-        # it is off. No per-route context threading.
-        _ENV.globals["sandbox_mode_active"] = sandbox_mode_active
         # Test mode (YOLO_MODE): the red banner on every page. The flag is
         # set once at boot, so drawing a page reads no settings.
         _ENV.globals["yolo_banner_on"] = yolo_banner_on
@@ -269,14 +262,6 @@ def _ui_session_context_processor(request: Request) -> dict[str, Any]:
     so the processor itself issues zero IO.
     """
     ready = bool(getattr(request.state, "ui_ready", False))
-    # #4622: the sandbox banner's count of delete grants that expire soon,
-    # stashed by the session middleware (one count query per page, only
-    # with the mode on); ``None`` when unknown.
-    sandbox = {
-        "sandbox_expiring_delete_grants": getattr(
-            request.state, "sandbox_expiring_delete_grants", None
-        ),
-    }
     session_ctx = getattr(request.state, "ui_session", None)
     if session_ctx is None:
         return {
@@ -284,11 +269,8 @@ def _ui_session_context_processor(request: Request) -> dict[str, Any]:
             "session_display_name": None,
             "session_is_tenant_admin": False,
             "ready": ready,
-            "policy_menu": False,
-            **sandbox,
         }
     return {
-        **sandbox,
         "session_tenant": {
             "id": str(session_ctx.tenant_id),
             "slug": session_ctx.tenant_slug,
@@ -308,9 +290,6 @@ def _ui_session_context_processor(request: Request) -> dict[str, Any]:
         # Whether the menu shows the entries only a tenant admin can open.
         "session_is_tenant_admin": _session_is_menu_admin(session_ctx),
         "ready": ready,
-        # The "Policy" menu entry: only with the switch CUSTOM_POLICY on.
-        # Read here, for a signed-in page, where the settings are loaded.
-        "policy_menu": custom_policy_on(get_settings()),
     }
 
 

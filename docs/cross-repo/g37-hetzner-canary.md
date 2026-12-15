@@ -128,8 +128,8 @@ The connector's safety floor sets this again on every ingest:
 | `POST:/vswitch/{vswitch-id}` | rename, or change the VLAN of every member | `dangerous` | no |
 | `DELETE:/vswitch/{vswitch-id}` | cancel the whole vSwitch | `destructive` | no |
 
-- A human waits. The requester cannot approve their own request, not even
-  with `APPROVAL_ALLOW_SELF_APPROVAL=true`.
+- A human waits. The one approve rule decides who may approve, also
+  whether the requester may approve their own request.
 - An agent is refused unless it holds an explicit permission; then a
   membership change waits for approval. The cancel op is always refused for
   agents.

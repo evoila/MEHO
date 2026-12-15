@@ -9,13 +9,17 @@ each rule fails with a message that names the problem, without a database.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
 import pytest
 
+from meho_backplane.db.models import EndpointDescriptor
+from meho_backplane.op_classes import declare_safe_writes, is_safe_write
 from meho_backplane.operations._validate import validate_params
 from meho_backplane.operations.caller_address import CALLER_ADDRESS_MARKER
+from tests._op_class_state import kept_op_class_state
 from tests._operation_contract_addresses import (
     NOT_CALLER_ADDRESSES,
     stored_secret_fields,
@@ -31,6 +35,7 @@ from tests.cross.test_operation_contracts import (
     OperationContract,
     check_operation,
     compare_with_gaps,
+    contract_of,
     find_problems,
     load_gaps,
     refused_gaps,
@@ -289,6 +294,106 @@ def test_an_allow_listed_read_passes_the_name_rule() -> None:
 
 def test_a_change_may_carry_a_write_word() -> None:
     assert check_operation(_good_op(op_id="fake.vm.power.start")) == {}
+
+
+@pytest.mark.parametrize("effect", ["change", None, "Read"])
+def test_a_safe_operation_whose_row_is_no_read_fails(effect: str | None) -> None:
+    op = _good_op(
+        op_id="fake.ticket.note", safety_level="safe", requires_approval=False, effect=effect
+    )
+    problems = _only_rule(op, "write_name")
+    assert problems == [
+        f"the row has the effect {effect!r}, not 'read', but the operation is 'safe'; make it "
+        "a change; a 'safe' operation passes only when its row has the effect 'read' and its "
+        "id has no write word"
+    ]
+
+
+def test_a_safe_write_with_a_write_word_and_a_change_row_names_both() -> None:
+    op = _good_op(
+        op_id="fake.ticket.create", safety_level="safe", requires_approval=False, effect="change"
+    )
+    problems = _only_rule(op, "write_name")
+    assert len(problems) == 2
+    assert "'create'" in problems[0]
+    assert "'change'" in problems[1]
+
+
+def test_an_allow_listed_read_whose_row_is_a_change_still_fails() -> None:
+    op = _good_op(
+        op_id=next(iter(READS_WITH_A_WRITE_WORD)),
+        safety_level="safe",
+        requires_approval=False,
+        effect="change",
+    )
+    assert len(_only_rule(op, "write_name")) == 1
+
+
+_TICKET_CREATE: Final[str] = "fake.ticket.create"
+_TICKET_NOTE: Final[str] = "fake.ticket.note"
+
+
+@pytest.fixture
+def own_safe_write_marks() -> Iterator[None]:
+    """Put the safe write marks back as they were, when the test ends."""
+    with kept_op_class_state():
+        yield
+
+
+def _safe_row(impl_id: str, op_id: str, effect: str | None = "change") -> EndpointDescriptor:
+    """A stored row at ``safe`` of the connector implementation *impl_id*."""
+    return EndpointDescriptor(
+        impl_id=impl_id,
+        op_id=op_id,
+        handler_ref=f"{impl_id}.ops.run",
+        summary="Open a ticket.",
+        description="Opens one ticket in the tracker.",
+        parameter_schema=_GOOD_PARAMS,
+        response_schema={"type": "object", "properties": {"id": {"type": "string"}}},
+        llm_instructions=_GUIDANCE,
+        safety_level="safe",
+        requires_approval=False,
+        effect=effect,
+    )
+
+
+def _named_by_write_name(rows: list[EndpointDescriptor]) -> set[tuple[str, str]]:
+    """The (connector, operation id) pairs of *rows* that the rule ``write_name`` names."""
+    ops = [contract_of(row, None) for row in rows]
+    return {
+        (connector, op_id) for connector, op_id, rule in find_problems(ops) if rule == "write_name"
+    }
+
+
+def test_two_implementations_share_an_id_and_one_declares_it_and_both_are_named(
+    own_safe_write_marks: None,
+) -> None:
+    declare_safe_writes((_TICKET_CREATE,))
+    assert is_safe_write(_TICKET_CREATE)
+    rows = [_safe_row("tracker-1.x", _TICKET_CREATE), _safe_row("tracker-2.x", _TICKET_CREATE)]
+    assert _named_by_write_name(rows) == {
+        ("tracker-1.x", _TICKET_CREATE),
+        ("tracker-2.x", _TICKET_CREATE),
+    }
+
+
+def test_a_safe_change_row_whose_id_is_declared_by_keyword_is_still_named(
+    own_safe_write_marks: None,
+) -> None:
+    declare_safe_writes(op_ids=(_TICKET_NOTE,))
+    assert is_safe_write(_TICKET_NOTE)
+    contract = contract_of(_safe_row("tracker-1.x", _TICKET_NOTE), None)
+    assert check_operation(contract)["write_name"] == [
+        "the row has the effect 'change', not 'read', but the operation is 'safe'; make it "
+        "a change; a 'safe' operation passes only when its row has the effect 'read' and its "
+        "id has no write word"
+    ]
+
+
+def test_a_safe_read_row_passes_and_the_same_row_as_a_change_is_named() -> None:
+    read = _safe_row("tracker-1.x", _TICKET_NOTE, effect="read")
+    change = _safe_row("tracker-2.x", _TICKET_NOTE)
+    assert _named_by_write_name([read, change]) == {("tracker-2.x", _TICKET_NOTE)}
 
 
 def test_a_new_gap_and_a_gone_gap_each_name_the_operation_and_rule() -> None:

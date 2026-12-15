@@ -43,8 +43,6 @@ def _every_operation_registers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    # The policy operations register only while this is on.
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
     get_settings.cache_clear()
     clear_typed_op_snapshot()
     yield

@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The two sides of the sentences of ``rights_change_waits`` and ``delete_waits``.
+"""A change of rights and a delete wait for a person, for every kind of caller.
 
-``FIXED_RULES`` says that a change of rights and a delete wait, except an
-Admin's own change in the web console after a fresh sign-in (a tenant Admin
-outside MEHO's own login realm, or a platform admin) that is not destructive
-and writes no credential. These tests send ``keycloak.group.member.add`` and
+These tests send ``keycloak.group.member.add`` and
 ``keycloak.user.credential.delete`` (risk level ``dangerous``) through
-``dispatch`` against a respx-mocked Keycloak, and check both sides: who runs
-the call at once, and who waits. Fixture values are made up.
+``dispatch`` against a respx-mocked Keycloak, for every kind of caller: an
+Admin in the web console with a fresh or an old sign-in (inside and
+outside MEHO's own login realm), an operator, an admin with a token, and a
+hosted agent run. Each call waits and writes nothing. Fixture values are
+made up.
 """
 
 from __future__ import annotations
@@ -25,8 +25,9 @@ from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors.keycloak import KeycloakConnector
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.operations import dispatch
-from meho_backplane.policy.fixed_rules import DELETE_WAITS, FIXED_RULES, RIGHTS_CHANGE_WAITS
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 from tests._keycloak_access_guard_helpers import platform_admins_not_counted
 from tests.test_rights_change_console_run import (
     _CONNECTOR_ID,
@@ -65,7 +66,6 @@ class _Case:
     person: dict[str, Any]
     login_realm: bool = False
     hosted_run: bool = False
-    at_once: bool = False
 
     def operator(self) -> Operator:
         return _person(**self.person)
@@ -74,14 +74,9 @@ class _Case:
 _TENANT_ADMIN: dict[str, Any] = {}
 _PLATFORM_ADMIN: dict[str, Any] = {"platform_admin": True}
 _CASES = [
-    _Case("console-tenant-admin-outside-the-login-realm", _TENANT_ADMIN, at_once=True),
-    _Case("console-platform-admin", _PLATFORM_ADMIN, at_once=True),
-    _Case(
-        "console-platform-admin-in-the-login-realm",
-        _PLATFORM_ADMIN,
-        login_realm=True,
-        at_once=True,
-    ),
+    _Case("console-tenant-admin-outside-the-login-realm", _TENANT_ADMIN),
+    _Case("console-platform-admin", _PLATFORM_ADMIN),
+    _Case("console-platform-admin-in-the-login-realm", _PLATFORM_ADMIN, login_realm=True),
     _Case("console-tenant-admin-in-the-login-realm", _TENANT_ADMIN, login_realm=True),
     _Case("console-admin-old-sign-in", {"sign_in_age": _OLD_SIGN_IN_AGE}),
     _Case(
@@ -110,7 +105,8 @@ def _mount_delete(mock: respx.MockRouter) -> respx.Route:
 
 async def _delete(operator: Operator) -> dict[str, Any]:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=operator,
         connector_id=_CONNECTOR_ID,
@@ -127,39 +123,27 @@ def _outside_the_login_realm(monkeypatch: pytest.MonkeyPatch, case: _Case) -> No
         monkeypatch.setattr(_LOGIN_REALMS, lambda: {"another-login-realm"})
 
 
-async def _assert_side(case: _Case, result: dict[str, Any], write: respx.Route) -> None:
-    if case.at_once:
-        assert result["status"] == "ok", result
-        assert write.called
-        assert await _requests() == []
-        return
+async def _hosted_agent_has_a_grant(case: _Case) -> None:
+    """The agent of a hosted run needs a grant. With it, the call waits like the others."""
+    if case.hosted_run:
+        await give_read_everything(_TENANT_ID, "agent:helper")
+
+
+async def _assert_waits(result: dict[str, Any], write: respx.Route) -> None:
     assert result["status"] == "awaiting_approval", result
     assert not write.called
     assert len(await _requests()) == 1
 
 
-def test_the_sentences_name_who_runs_at_once() -> None:
-    assert FIXED_RULES[RIGHTS_CHANGE_WAITS] == (
-        "A change of rights waits for a person, except an Admin's own change in the web "
-        "console after a fresh sign-in (a tenant Admin outside MEHO's own login realm, or a "
-        "platform admin) that is not destructive and writes no credential."
-    )
-    assert FIXED_RULES[DELETE_WAITS] == (
-        "A delete waits for approval, except an Admin's own change of rights in the web "
-        "console that is not destructive, after a fresh sign-in (a tenant Admin outside "
-        "MEHO's own login realm, or a platform admin); in sandbox mode a delete grant may "
-        "cover a delete."
-    )
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", _CASES, ids=_IDS)
-async def test_a_member_add_runs_at_once_only_for_the_named_admins(
+async def test_a_member_add_waits_for_every_caller(
     keycloak: KeycloakConnector,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     case: _Case,
 ) -> None:
     _outside_the_login_realm(monkeypatch, case)
+    await _hosted_agent_has_a_grant(case)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         put = _mount(mock, group=_PLAIN_GROUP)
         if case.hosted_run:
@@ -167,17 +151,18 @@ async def test_a_member_add_runs_at_once_only_for_the_named_admins(
                 result = await _add(case.operator())
         else:
             result = await _add(case.operator())
-    await _assert_side(case, result, put)
+    await _assert_waits(result, put)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", _CASES, ids=_IDS)
-async def test_a_credential_delete_runs_at_once_only_for_the_named_admins(
+async def test_a_credential_delete_waits_for_every_caller(
     keycloak: KeycloakConnector,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     case: _Case,
 ) -> None:
     _outside_the_login_realm(monkeypatch, case)
+    await _hosted_agent_has_a_grant(case)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         delete = _mount_delete(mock)
         if case.hosted_run:
@@ -185,4 +170,4 @@ async def test_a_credential_delete_runs_at_once_only_for_the_named_admins(
                 result = await _delete(case.operator())
         else:
             result = await _delete(case.operator())
-    await _assert_side(case, result, delete)
+    await _assert_waits(result, delete)

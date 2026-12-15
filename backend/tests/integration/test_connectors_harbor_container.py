@@ -87,6 +87,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from meho_backplane.auth.operator import TenantRole
 from meho_backplane.connectors.harbor import (
     HARBOR_CONNECTOR_ID,
     HARBOR_IMPL_ID,
@@ -528,10 +529,8 @@ async def _create_robot_via_approve_resume(
     assert parked.status == "awaiting_approval", parked.error
     request_id = uuid.UUID(parked.extras["approval_request_id"])
 
-    # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
-    approver = _make_operator(sub=approver_sub, tenant_id=_HARBOR_E2E_TENANT_ID).model_copy(
-        update={"self_approver": True}
-    )
+    # The create waits at ``dangerous``: an Operator may approve another person's change.
+    approver = _make_operator(sub=approver_sub, tenant_id=_HARBOR_E2E_TENANT_ID)
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
         await approve_request(session, request_id, operator=approver)
@@ -598,9 +597,9 @@ async def _delete_robot_via_approve_resume(
     assert parked.status == "awaiting_approval", parked.error
     request_id = uuid.UUID(parked.extras["approval_request_id"])
 
-    # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
+    # The delete is ``destructive``: only an Admin or a Platform Admin approves it.
     approver = _make_operator(sub=approver_sub, tenant_id=_HARBOR_E2E_TENANT_ID).model_copy(
-        update={"self_approver": True}
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
     )
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:

@@ -471,15 +471,10 @@
           "type": "string",
           "description": "Public `client_id` of the confidential `meho-web` client the operator-console (`/ui/*`) browser BFF login runs its OAuth 2.1 authorization-code grant against (#2594, Goal #336), rendered unconditionally as the `UI_KEYCLOAK_CLIENT_ID` env var. NOT a secret (the confidential `client_secret` + session key are wired via `secretKeyRef` from `uiConsole.secretName`). Default `\"\"` — deliberately absent from `config.required` and carrying no `minLength` so a chassis-only / API-only install validates with the browser console left dark; the console gate (`meho_backplane.features._ui_surface_block`) needs this AND the two `uiConsole` secrets non-empty, so an empty value here keeps `/ui/auth/login` at `503 ui_oauth_not_configured` without touching `/api/*` or the `meho login` CLI. When `uiConsole.enabled: true` with a bring-your-own Keycloak, the root-level `allOf` requires this non-empty — the console is all-or-nothing. With the built-in Keycloak, leave it empty or set `meho-web`. See `docs/cross-repo/keycloak-web-client.md`."
         },
-        "approvalAllowSelfApproval": {
-          "type": "string",
-          "enum": ["true", "false"],
-          "description": "Self-approval audited break-glass switch, rendered unconditionally into the `APPROVAL_ALLOW_SELF_APPROVAL` env var (`parse_bool_env` in `backend/src/meho_backplane/settings.py` reads it). Constrained to `\"true\"` / `\"false\"` so a typo fails at install rather than being silently coerced. Default `\"false\"` (fail-closed) enforces the four-eyes rule: the operator who requested a parked `requires_approval` write may not approve their own request (requester != approver). Set `\"true\"` ONLY for a genuine, audited emergency — it lifts the guard posture-wide and re-opens the single-account request+grant hole for every op, so it is NOT the single-operator answer (that is the MEHO-Admins group: its members approve their own changes on purpose in the web interface). Deliberately absent from `config.required` — the safe default carries every install. Even under break-glass a self-approval is forensically visible: a decision audit row (requester == approver), a WARNING `approval_self_approval_break_glass` log, and `GET /ready` → `features.approval_queue.effective_posture: single_operator_break_glass`. See the operator guide (docs-site \"Do real work → Approvals and break-glass\") and `docs/codebase/approvals.md`."
-        },
         "yoloMode": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Test mode for a whole test install, rendered into `YOLO_MODE` and `YOLO_MODE_ROBOT_SUB` only when `enabled` is true. Off by default. With it on, the one robot login named by `robotSub` approves waiting requests in the web console without the approval sign-in, and a delegated decision is allowed. Every other login keeps every sign-in rule. `robotSub` is required when `enabled` is true. See `docs/codebase/test-mode.md`.",
+          "description": "Test mode for a whole test install, rendered into `YOLO_MODE` and `YOLO_MODE_ROBOT_SUB` only when `enabled` is true. Off by default. With it on, the one robot login named by `robotSub` approves every waiting request in the web console with its session, and no fresh sign-in is asked from it. A delegated decision is allowed. Every other login keeps every sign-in rule. `robotSub` is required when `enabled` is true. See `docs/codebase/test-mode.md`.",
           "properties": {
             "enabled": { "type": "boolean" },
             "robotSub": { "type": "string", "description": "The `sub` of the robot login: a person-like Keycloak user that a robot uses in the web console." }
@@ -508,24 +503,24 @@
           "pattern": "^[0-9]+$",
           "description": "How many new MCP sessions one tenant may start per minute. Rendered into `MCP_SESSION_START_LIMIT_PER_MINUTE`. Default `\"60\"`. `\"0\"` turns the cap off."
         },
-        "freshSignInMaxAgeSeconds": {
-          "type": "string",
-          "pattern": "^([3-9][0-9]|[1-9][0-9]{2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)$",
-          "description": "The approval window, in seconds (#5515): how old a sign-in may be to approve on the command line or REST (#3979). One sign-in may approve several waiting changes inside it. A destructive operation does not use it. From 30 to 3600. Rendered into `FRESH_SIGN_IN_MAX_AGE_SECONDS`. Default `\"900\"`. The web interface is not affected."
-        },
         "perActionSignInMaxAgeSeconds": {
           "type": "string",
           "pattern": "^([3-9][0-9]|[1-9][0-9]{2}|[12][0-9]{3}|3[0-5][0-9]{2}|3600)$",
-          "description": "How old a sign-in may be, in seconds, for an action that needs a fresh sign-in each time (#5515): turning approval off for an operation (#4711) and approving a destructive operation. From 30 to 3600. Rendered into `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`. Default `\"300\"`."
+          "description": "How old a sign-in may be, in seconds, for an action that needs a fresh sign-in each time (#5515): turning approval off or lowering a risk level for an operation (#4711), removing a block on your own login, and approving your own change of rights. From 30 to 3600. Rendered into `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`. Default `\"300\"`."
         },
         "approvalOneTimeCodeAcrValues": {
           "type": "string",
           "description": "Comma-separated `acr` values that mean a one-time code step (#3979). Rendered into `APPROVAL_ONE_TIME_CODE_ACR_VALUES`. Empty (default) = off."
         },
-        "approvalSignInLevel": {
+        "approvalTouchStartLimit": {
           "type": "string",
-          "enum": ["off", "observe", "auto", "required"],
-          "description": "Does an approve on the command line or REST need the approval level `meho-approve` (#6281)? Rendered into `APPROVAL_SIGN_IN_LEVEL`. `auto` (default: required unless the approval sign-in check shows the realm does not give the level), `off`, `observe` or `required`."
+          "pattern": "^[0-9]+$",
+          "description": "How many passkey touches for approvals one person may start in one minute, counted per tenant and person in the Valkey store wherever a touch starts. Rendered into `APPROVAL_TOUCH_START_LIMIT`. Default `\"10\"`. `\"0\"` turns the limit off. See `docs/codebase/approvals.md`."
+        },
+        "approvalDecideLimit": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "How many approve, reject and decide calls one person may send in one minute, over REST and in the web console, counted per tenant and person in the Valkey store on every install, whatever `APPROVAL_PRESENCE_TOUCH` says. Rendered into `APPROVAL_DECIDE_LIMIT`. Default `\"60\"`. `\"0\"` turns the limit off. See `docs/codebase/approvals.md`."
         },
         "teamKnowledgeRecall": {
           "type": "string",
@@ -540,17 +535,17 @@
         "kbSearchWordHint": {
           "type": "string",
           "enum": ["true", "false"],
-          "description": "`search_knowledge` tells the agent to search with a few key words, and its answer has `word_match` (`some` or `none`). Rendered into `KB_SEARCH_WORD_HINT`. Default `\"false\"`: off until a measurement shows it helps. See `docs/codebase/kb.md`."
+          "description": "`search_knowledge` tells the agent to search with a few key words, and its answer has `word_match` (`some` or `none`). Rendered into `KB_SEARCH_WORD_HINT`. Default `\"true\"`; `\"false\"` turns it off. See `docs/codebase/kb.md`."
         },
         "kbWikiFilteredSearch": {
           "type": "string",
           "enum": ["true", "false"],
-          "description": "A product or version filter on `search_knowledge` can still search the wiki. Rendered into `KB_WIKI_FILTERED_SEARCH`. Default `\"false\"`: off until a measurement shows it helps. See `docs/codebase/kb.md`."
+          "description": "A product or version filter on `search_knowledge` can still search the wiki. Rendered into `KB_WIKI_FILTERED_SEARCH`. Default `\"true\"`; `\"false\"` turns it off. See `docs/codebase/kb.md`."
         },
         "kbWikiInterleave": {
           "type": "string",
           "enum": ["true", "false"],
-          "description": "`search_knowledge` mixes wiki hits into the knowledge hits in turns. Rendered into `KB_WIKI_INTERLEAVE`. Default `\"false\"`: off until a measurement shows it helps. See `docs/codebase/kb.md`."
+          "description": "`search_knowledge` mixes wiki hits into the knowledge hits in turns. Rendered into `KB_WIKI_INTERLEAVE`. Default `\"true\"`; `\"false\"` turns it off. See `docs/codebase/kb.md`."
         },
         "fileRefParams": {
           "type": "string",
@@ -575,32 +570,6 @@
           "type": "string",
           "enum": ["true", "false"],
           "description": "Claude Code and Claude Desktop sign in with their own login client (`meho-mcp-code`, `meho-mcp-desktop`). MEHO lists a client only when it finds it in Keycloak, through the admin client. Rendered into `MCP_CLIENT_PER_TOOL_KIND`. Default `\"false\"`: both tools keep the shared `meho-mcp` client. See `docs-site/install/keycloak-realm.md`."
-        },
-        "policy": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "classification": {
-              "type": "string",
-              "enum": ["true", "false"],
-              "description": "Let each connector, operation group and operation carry a category, labels and an \"always wait\" mark. Rendered into `POLICY_CLASSIFICATION`. While `CUSTOM_POLICY` and `POLICY_CLASSIFICATION` are `\"false\"` (the default), MEHO reads none of it. See `docs/codebase/policy-classification.md`."
-            },
-            "engineShadow": {
-              "type": "string",
-              "enum": ["true", "false"],
-              "description": "Run the policy evaluator next to today's checks, log every difference, and write the rule it matched on audit rows and approval requests. A preview shows the rule and who may approve. It decides nothing. Rendered into `POLICY_ENGINE_SHADOW`. While `CUSTOM_POLICY` and `POLICY_ENGINE_SHADOW` are `\"false\"` (the default), the evaluator does not run. See `docs/codebase/policy-evaluator.md`."
-            },
-            "approverRouting": {
-              "type": "string",
-              "enum": ["true", "false"],
-              "description": "A waiting request stores the login group kinds that may approve it, from the policy file's routing section, and MEHO checks them at the click. The bindings of the tenant's policy file give login groups, matched by full path or group attribute, a group kind and categories. Rendered into `POLICY_APPROVER_ROUTING`. While `CUSTOM_POLICY` and `POLICY_APPROVER_ROUTING` are `\"false\"` (the default), MEHO reads no binding and today's rule decides who may approve. See `docs/codebase/approvals.md` and `docs/codebase/policy-bindings.md`."
-            },
-            "customPolicy": {
-              "type": "string",
-              "enum": ["true", "false"],
-              "description": "The one switch of the custom policy model. When `\"true\"`, the three switches `classification`, `engineShadow` and `approverRouting` count as on; each of them still works alone. Rendered into `CUSTOM_POLICY`. Default `\"false\"`: the three parts follow their own switches. See `docs/codebase/policy.md`."
-            }
-          }
         },
         "sessionStore": {
           "type": "object",
@@ -931,16 +900,6 @@
             }
           }
         }
-      }
-    },
-    "sandboxMode": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Sandbox mode (#4622, `docs/decisions/sandbox-mode.md`): only for an instance that holds disposable test systems. When `enabled`, a tenant admin may give a service principal a standing grant that also covers deletes (made in the web console, expiring within 30 days). Rendered into `MEHO_SANDBOX_MODE` and `MEHO_SANDBOX_MODE_CONFIRM` only when enabled; the default renders no sandbox setting. `confirmHost` must equal `ingress.host` (the render fails otherwise), and the backplane refuses to start unless that host has a dot-separated part that is exactly `sandbox`. The mode is fixed for the life of the database.",
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "confirmHost": { "type": "string", "description": "The instance's public host name, equal to `ingress.host`. Required when enabled." },
-        "deleteGrantsFromApi": { "type": "boolean", "description": "Lets a tenant admin create a delete grant through REST and the CLI too, not only in the web console (#5251). Rendered into `MEHO_SANDBOX_DELETE_GRANTS_FROM_API` only when `enabled` is true as well. Default false." }
       }
     },
     "uiConsole": {
@@ -2089,28 +2048,6 @@
           }
         },
         "required": ["gsm"]
-      }
-    },
-    {
-      "description": "Sandbox mode (#4622) needs its confirm host: `sandboxMode.enabled: true` requires a non-empty `sandboxMode.confirmHost`. The ConfigMap template then checks that it equals `ingress.host`.",
-      "if": {
-        "properties": {
-          "sandboxMode": {
-            "properties": { "enabled": { "const": true } },
-            "required": ["enabled"]
-          }
-        },
-        "required": ["sandboxMode"]
-      },
-      "then": {
-        "properties": {
-          "sandboxMode": {
-            "required": ["confirmHost"],
-            "properties": {
-              "confirmHost": { "type": "string", "minLength": 1 }
-            }
-          }
-        }
       }
     },
     {

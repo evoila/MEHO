@@ -50,6 +50,7 @@ from meho_backplane.runner.client import RunnerClient
 from meho_backplane.runner.loop import RunnerState, run_one_tick
 from meho_backplane.runner.spool import ResultSpool
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 from ._oidc_jwt_helpers import mock_discovery_and_jwks, public_jwks
 from ._targets_helpers import (
@@ -391,16 +392,17 @@ async def test_a_recovery_waits_behind_a_saved_critical_reading_that_could_not_b
 
 async def _assignment(features: frozenset[str]) -> wire.RunnerAssignment:
     async with get_sessionmaker()() as session:
-        return await materialize_assignment(
-            session,
-            tenant_id=_TENANT,
-            runner_name="runner-a",
-            principal=wire.RunnerPrincipal(
-                sub="runner-sub", tenant_id=_TENANT, tenant_role=TenantRole.READ_ONLY
-            ),
-            runner_package_set=wire_empty_digest(),
-            runner_features=features,
-        )
+        with bound_target_view(WHOLE_TENANT):
+            return await materialize_assignment(
+                session,
+                tenant_id=_TENANT,
+                runner_name="runner-a",
+                principal=wire.RunnerPrincipal(
+                    sub="runner-sub", tenant_id=_TENANT, tenant_role=TenantRole.READ_ONLY
+                ),
+                runner_package_set=wire_empty_digest(),
+                runner_features=features,
+            )
 
 
 @pytest.mark.asyncio
@@ -614,7 +616,7 @@ async def test_an_import_names_every_runner_check_whose_new_op_the_runner_cannot
         target_map={"site": _TARGET_NAME},
     )
 
-    with pytest.raises(DashboardImportRefusedError) as refused:
+    with pytest.raises(DashboardImportRefusedError) as refused, bound_target_view(WHOLE_TENANT):
         await import_dashboard(_TENANT, "op-admin", request)
 
     problems = refused.value.problems
@@ -643,7 +645,7 @@ async def test_an_import_names_an_unknown_op_and_a_runner_op_together_and_writes
         target_map={"site": _TARGET_NAME},
     )
 
-    with pytest.raises(DashboardImportRefusedError) as refused:
+    with pytest.raises(DashboardImportRefusedError) as refused, bound_target_view(WHOLE_TENANT):
         await import_dashboard(_TENANT, "op-admin", request)
 
     problems = refused.value.problems

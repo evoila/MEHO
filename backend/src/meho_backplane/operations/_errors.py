@@ -117,6 +117,7 @@ __all__ = [
     "MESSAGE_SOURCE_KEY",
     "MESSAGE_SOURCE_MEHO",
     "READ_SCOPE_DENIED_CODE",
+    "TARGET_NOT_RECORDED_CODE",
     "UPSTREAM_SAID",
     "VAULT_SAID",
     "connector_failure_text",
@@ -166,7 +167,9 @@ __all__ = [
     "result_resume_params_unavailable",
     "result_target_changed_since_approval",
     "result_target_gone_since_approval",
+    "result_target_host_invalid",
     "result_target_invalid_type",
+    "result_target_not_recorded",
     "result_target_required",
     "result_unknown_connector",
     "result_unknown_op",
@@ -618,6 +621,24 @@ def result_no_target(
     )
 
 
+def result_target_host_invalid(op_id: str) -> OperationResult:
+    """The per-call ``fqdn`` of a ``target`` is not a plain host name.
+
+    The rule is :data:`~meho_backplane.targets.host_name.TARGET_HOST_RULE`.
+    Nothing runs, and the answer does not repeat the value.
+    """
+    from meho_backplane.targets.host_name import TARGET_HOST_INVALID, TARGET_HOST_RULE
+
+    reason = f"{TARGET_HOST_RULE}. The operation did not run."
+    return OperationResult(
+        status="error",
+        op_id=op_id,
+        error=f"{TARGET_HOST_INVALID}: {reason}",
+        duration_ms=0.0,
+        extras={"error_code": TARGET_HOST_INVALID, "reason": reason},
+    )
+
+
 def result_target_invalid_type(
     op_id: str,
     received_type: str,
@@ -855,10 +876,9 @@ def result_denied(
     the refusal without human intervention. ``error_code`` is ``denied``,
     or :data:`READ_SCOPE_DENIED_CODE` when the reason starts with that
     code (the gate's stable marker for a read-scope refusal), or
-    ``agent_no_grant`` when an agent has no grant and the
-    ``AGENT_GRANT_REQUIRED`` switch is on (#6189), or
+    ``agent_no_grant`` when an agent has no grant (#6189), or
     ``agent_steps_not_declared`` when an agent calls a multi-step operation
-    whose steps are not declared and the switch is on (#6298), or
+    whose steps are not declared (#6298), or
     ``insufficient_role`` when a caller with the Reader role asks for a
     change.
 
@@ -1665,6 +1685,35 @@ def result_target_gone_since_approval(
             "reason": reason,
             "approval_request_id": str(approval_request_id),
             "target_id": str(target_id),
+        },
+    )
+
+
+#: The code of a refused run of a request that has no record of its target and its host.
+TARGET_NOT_RECORDED_CODE: Final[str] = "target_not_recorded"
+
+
+def result_target_not_recorded(op_id: str, *, approval_request_id: uuid.UUID) -> OperationResult:
+    """An approved request did not run: it has no record of its target and its per-call host.
+
+    A request records the target of its call and the per-call host when it
+    is stored, and a step's request also the target of its parent. A request
+    with no such record does not run. Nothing was sent. The requester sends
+    a new request.
+    """
+    reason = (
+        "This request has no record of its target and its per-call host, so the "
+        "approval does not cover the run. The operation did not run. Send a new request."
+    )
+    return OperationResult(
+        status="denied",
+        op_id=op_id,
+        error=f"{TARGET_NOT_RECORDED_CODE}: {reason}",
+        duration_ms=0.0,
+        extras={
+            "error_code": TARGET_NOT_RECORDED_CODE,
+            "reason": reason,
+            "approval_request_id": str(approval_request_id),
         },
     )
 

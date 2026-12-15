@@ -386,13 +386,6 @@ func PrintHealth(stdoutW io.Writer, resp *api.HealthResponse) error {
 		fmt.Fprint(stdoutW, FormatConnectorPackages("  ", *resp.ConnectorPackages))
 	}
 
-	// Sandbox mode (#4622): one line when it is on, nothing when it is
-	// off. Older backplanes send no field; the generated decoder leaves
-	// it nil or empty, which reads as off.
-	if resp.SandboxMode != nil && *resp.SandboxMode == "on" {
-		fmt.Fprintln(stdoutW, "  Sandbox mode: on (a standing grant made in the web console may cover deletes by service principals)")
-	}
-
 	// Operation settings (#5019): one line when another release wrote the
 	// shared operation rows, nothing otherwise. Older backplanes send no
 	// field.
@@ -630,29 +623,16 @@ const (
 		"and so does one that can change the approval sign-in, " +
 		"which never runs alone, also not for a platform admin); " +
 		"MEHO refuses a change that resets or sets the password of your own login"
-	approvalsOperatorOff = "a second person approves your changes; you may approve " +
-		"your own `caution` change that waited because you sent it with a token, " +
-		"with a click in the web console; a change of rights is not covered"
+	approvalsOperatorOff = "you may approve changes up to `dangerous`, also your own; " +
+		"a `destructive` change, a change of rights and the request of an agent or " +
+		"service login with no known person behind it need an Admin or a Platform Admin; " +
+		"a stricter policy file can ask for a higher role"
 	approvalsOperator = approvalsOperatorOff + "; " +
 		"a few operations, for example registering a target, need the Admin role: " +
 		"you cannot run them or approve them"
 	approvalsReader = "you cannot run changes"
 	approvalsOther  = "who may approve depends on your group in the current tenant " +
 		"(see Who may approve in the approvals guide)"
-
-	breakGlassOperatorOff = "break-glass is on: you may approve your own `safe` or " +
-		"`caution` change; `dangerous` and `destructive` changes still need a second person; " +
-		"a change of rights is not covered"
-	breakGlassOperator = breakGlassOperatorOff + "; " +
-		"a few operations, for example registering a target, need the Admin role: " +
-		"you cannot run them or approve them, also with break-glass on"
-	breakGlassAdmin = approvalsAdmin +
-		"; break-glass is on: anyone may approve their own `safe` or `caution` change; " +
-		"the switch does not cover a change of rights or an operation that needs the Admin role"
-	breakGlassOther = "break-glass is on: a person who may run changes may approve " +
-		"their own `safe` or `caution` change; a change of rights is not covered; " +
-		"a few operations need the Admin role, also with break-glass on; " +
-		"the group rules still apply"
 )
 
 // RoleFloorExampleEnv is the switch for the Operator text that names an
@@ -665,28 +645,20 @@ func roleFloorExampleOn() bool { return os.Getenv(RoleFloorExampleEnv) == "1" }
 // approvalsPosture says who may approve what, for the caller's role in
 // the current tenant. With no current tenant, or a role the CLI does not
 // know, it says only what is true for every group.
-func approvalsPosture(op api.OperatorIdentity, breakGlass bool) string {
+func approvalsPosture(op api.OperatorIdentity) string {
 	role := api.TenantRole("")
 	if op.TenantId != nil {
 		role = op.TenantRole
 	}
 	switch {
-	case role == api.TenantRoleTenantAdmin && breakGlass:
-		return breakGlassAdmin
 	case role == api.TenantRoleTenantAdmin:
 		return approvalsAdmin
-	case role == api.TenantRoleOperator && breakGlass && roleFloorExampleOn():
-		return breakGlassOperator
-	case role == api.TenantRoleOperator && breakGlass:
-		return breakGlassOperatorOff
 	case role == api.TenantRoleOperator && roleFloorExampleOn():
 		return approvalsOperator
 	case role == api.TenantRoleOperator:
 		return approvalsOperatorOff
 	case role == api.TenantRoleReadOnly:
 		return approvalsReader
-	case breakGlass:
-		return breakGlassOther
 	}
 	return approvalsOther
 }
@@ -697,15 +669,8 @@ func approvalsPosture(op api.OperatorIdentity, breakGlass bool) string {
 // of the approval key. A value the CLI does not know is printed as the
 // backplane sent it.
 func formatApprovals(a api.ApprovalsStatus, op api.OperatorIdentity) string {
-	var posture, delegated, custody string
-	switch a.EffectivePosture {
-	case "four_eyes_enforced":
-		posture = approvalsPosture(op, false)
-	case "single_operator_break_glass":
-		posture = approvalsPosture(op, true)
-	default:
-		posture = "approval posture " + a.EffectivePosture
-	}
+	var delegated, custody string
+	posture := approvalsPosture(op)
 	switch a.DelegatedDecisionPosture {
 	case "production_own_hand_only":
 		delegated = "decisions on someone else's instruction are refused"

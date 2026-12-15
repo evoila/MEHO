@@ -73,6 +73,7 @@ from meho_backplane.connectors._shared.log_host import (
     REDIRECT_TEXT_WITHHELD,
     redirect_text_withheld,
 )
+from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
 from meho_backplane.flight_recorder._capture_util import (
     FilledPath,
     approx_bytes,
@@ -686,14 +687,7 @@ def _op_context_from(descriptor: Any, connector_id: str, params: Any = None) -> 
     """Build the per-dispatch op context for redaction."""
     tags_raw = getattr(descriptor, "tags", None) or ()
     tags = tuple(str(tag) for tag in tags_raw)
-    try:
-        from meho_backplane.settings import get_settings
-
-        delete_shaped: tuple[str, ...] | None = tuple(
-            get_settings().service_grant_delete_shaped_patterns
-        )
-    except Exception:
-        delete_shaped = None
+    delete_shaped: tuple[str, ...] | None = STANDING_GRANT_DELETE_PATTERNS
     return _OpContext(
         op_id=getattr(descriptor, "op_id", None),
         connector_id=connector_id,

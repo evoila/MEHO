@@ -1,15 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""With ``CUSTOM_POLICY`` on, a delivery call that deletes waits for a person.
+"""The answers of the seven delivery calls of the GitOps and cluster connectors.
 
-The seven delivery calls of the GitOps and cluster connectors carry no
-delete sign on the whole operation. With the switch on, a sync or a
-rollback with ``prune`` ``true`` has a delete sign of its own, read from
-its params: it waits for a person, under a standing grant and under a run
-approval. A sync or a rollback without ``prune`` runs under the grant. A
-refresh has no check. The app set, the cluster apply, the job create and
-the command run wait for a person on every call, with the switch on or off.
+The seven calls carry no delete sign on the whole operation, and no call
+has a check of its ``prune`` value. So ``prune`` changes no answer:
+
+* A stand-in that has only the stored level of the built-in operation (as
+  an operation of a connector package that declares no facts): a sync, a
+  rollback and a refresh run under a standing grant and under a run
+  approval, with ``prune`` or without.
+* A stand-in that also has the declared facts of the built-in
+  ``argocd.app.sync`` and ``argocd.app.rollback`` (they cannot be undone,
+  and they have no preview of what else is affected): every call waits
+  for a person, with ``prune`` or without, also under a standing grant and
+  a run approval. This is the answer of the two built-in operations.
+
+The app set, the cluster apply, the job create and the command run wait
+for a person on every call.
 
 Each call goes the whole path: ``preview_operation`` and ``call_operation``,
 then the dispatcher and the real gate. Each operation is a stand-in on a
@@ -25,39 +33,29 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
-from meho_backplane.connectors.argocd.op_classes import (
-    ROLLBACK_PRUNE_LINE,
-    SYNC_PRUNE_LINE,
-    rollback_prunes,
-    sync_prunes,
-)
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, AuditLog, ServicePrincipalGrant, Target
-from meho_backplane.op_classes import (
-    UNREADABLE_DELETE_REASON,
-    declare_delete_check,
-    params_delete_reason,
-)
+from meho_backplane.db.models import ApprovalRequest, ServicePrincipalGrant, Target
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
+from meho_backplane.operations.typed_register import register_typed_operation
+from tests._agent_grants import give_read_everything
+from tests._grant_rows import seed_grant_row
 from tests._hard_to_undo_helpers import (
     RUNS,
     SERVICE,
     TENANT,
     add_connector,
-    custom_policy,
     finish,
     register_op,
     seed_run_approval,
     seed_target,
     start,
 )
-from tests._op_class_state import kept_op_class_state
-from tests._sandbox_mode_helpers import seed_grant_row
 
 _PRODUCT = "deliver"
 _CONNECTOR = "deliver-api-1.0"
@@ -68,16 +66,15 @@ _SNAPSHOT = Path(__file__).parent / "snapshots" / "approval_table.json"
 _SYNC = "argocd.app.sync"
 _ROLLBACK = "argocd.app.rollback"
 _REFRESH = "argocd.app.refresh"
-#: The calls that wait for a person on every call, with the switch on or off.
+#: The calls that wait for a person on every call.
 _ALWAYS = ("argocd.app.set", "k8s.apply", "k8s.job.create", "k8s.exec")
 _SEVEN = (_SYNC, _ROLLBACK, _REFRESH, *_ALWAYS)
 
-#: (op id, params of the form that deletes, the card line).
+#: (op id, params of the form that prunes).
 _DELETING = [
-    (_SYNC, {"name": "web", "prune": True}, SYNC_PRUNE_LINE),
-    (_ROLLBACK, {"name": "web", "id": 3, "prune": True}, ROLLBACK_PRUNE_LINE),
+    (_SYNC, {"name": "web", "prune": True}),
+    (_ROLLBACK, {"name": "web", "id": 3, "prune": True}),
 ]
-_DELETING_IDS = ["sync-prune", "rollback-prune"]
 
 #: (op id, params of a plain form) of the calls a grant covers on main.
 _PLAIN = [
@@ -126,6 +123,53 @@ async def _register_the_seven() -> None:
     await seed_target(_TARGET, product=_PRODUCT)
 
 
+#: The declared facts of a built-in row, as the approval table names them.
+_FACTS = (
+    "effect",
+    "deletes",
+    "cannot_be_undone",
+    "runs_caller_code",
+    "turns_off_safeguard",
+    "interrupts_service",
+    "credential",
+    "caller_address",
+    "changes_rights",
+)
+
+
+async def _recording_handler(target: Any, params: dict[str, Any]) -> dict[str, Any]:
+    del target
+    RUNS.append(params)
+    return {"done": True}
+
+
+async def _register_with_the_built_in_facts(*op_ids: str) -> None:
+    """Stand-ins with the stored level and the declared facts of the built-in rows."""
+    built_in = _built_in_rows()
+    embedding = AsyncMock()
+    embedding.encode_one.return_value = [0.1] * 384
+    embedding.encode.return_value = [[0.1] * 384]
+    embedding.dimension = 384
+    for op_id in op_ids:
+        row = built_in[op_id]
+        await register_typed_operation(
+            product=_PRODUCT,
+            version="1.0",
+            impl_id="deliver-api",
+            op_id=op_id,
+            handler=_recording_handler,
+            summary="Deliver an app.",
+            description="Delivers one app of a made-up product.",
+            parameter_schema={"type": "object"},
+            when_to_use=None,
+            safety_level=row["risk_level"],
+            requires_approval=True,
+            embedding_service=embedding,
+            **{fact: row[fact] for fact in _FACTS},
+        )
+    await seed_target(_TARGET, product=_PRODUCT)
+
+
 def _service() -> Operator:
     return Operator(
         sub=SERVICE,
@@ -160,7 +204,12 @@ def _agent() -> Operator:
 
 
 async def _seed_grants() -> None:
-    """A standing grant of the service login for each of the seven calls."""
+    """A standing grant of the service login for each of the seven calls, and a grant for the agent.
+
+    An agent with no grant is refused. With the "read everything" grant its
+    calls get the answer of their level.
+    """
+    await give_read_everything(TENANT, "agent:deliver")
     for op_id in _SEVEN:
         await seed_grant_row(
             model=ServicePrincipalGrant,
@@ -211,7 +260,7 @@ def _never_runs(answer: tuple[str, str]) -> bool:
 
     The call waits for a person, or, for the cluster apply, is refused
     before it waits: its card needs a dry run on a real cluster, which the
-    stand-in does not have. Both are the same with the switch on and off.
+    stand-in does not have.
     """
     verdict, status = answer
     return verdict == "needs-approval" and status in {"awaiting_approval", "denied"}
@@ -223,104 +272,19 @@ async def _cards() -> list[dict[str, Any]]:
         return [dict(row.proposed_effect or {}) for row in rows]
 
 
-async def _grant_use_rows() -> int:
-    async with get_sessionmaker()() as session:
-        rows = (
-            (await session.execute(select(AuditLog).where(AuditLog.path == "approval.decision")))
-            .scalars()
-            .all()
-        )
-    return len(rows)
-
-
 # ---------------------------------------------------------------------------
-# The checks
+# The whole path
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("params", "line"),
-    [
-        ({"prune": True}, SYNC_PRUNE_LINE),
-        ({"prune": False}, None),
-        ({"prune": None}, None),
-        ({}, None),
-    ],
-)
-def test_a_sync_or_a_rollback_deletes_only_with_prune(
-    params: dict[str, Any], line: str | None
-) -> None:
-    assert sync_prunes(params) == line
-    assert rollback_prunes(params) == (ROLLBACK_PRUNE_LINE if line else None)
-    assert params_delete_reason(_SYNC, params) == line
-
-
-def test_a_refresh_and_the_calls_that_always_wait_have_no_check() -> None:
-    for op_id, params in [(_REFRESH, {"name": "web"}), *_ALWAYS_CALLS]:
-        assert params_delete_reason(op_id, params) is None, op_id
-
-
-def test_a_check_that_fails_counts_as_a_delete() -> None:
-    def _broken(params: Any) -> str | None:
-        raise KeyError("prune")
-
-    def _not_a_text(params: Any) -> str | None:
-        return True  # type: ignore[return-value]
-
-    with kept_op_class_state():
-        declare_delete_check("deliver.broken", _broken)
-        declare_delete_check("deliver.not_a_text", _not_a_text)
-        assert params_delete_reason("deliver.broken", {}) == UNREADABLE_DELETE_REASON
-        assert params_delete_reason("deliver.not_a_text", {}) == UNREADABLE_DELETE_REASON
-
-
-# ---------------------------------------------------------------------------
-# Switch on: the whole path
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("op_id", "params", "line"), _DELETING, ids=_DELETING_IDS)
-async def test_switch_on_a_call_that_deletes_waits_under_a_standing_grant(
-    monkeypatch: pytest.MonkeyPatch, op_id: str, params: dict[str, Any], line: str
-) -> None:
-    await _register_the_seven()
-    await _seed_grants()
-    custom_policy(monkeypatch, on=True)
-
-    assert await _answer(_service(), op_id, params) == ("needs-approval", "awaiting_approval")
-    assert await _grant_use_rows() == 0
-    (card,) = await _cards()
-    assert card["delete_wait"] == line
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("op_id", "params", "line"), _DELETING, ids=_DELETING_IDS)
-async def test_switch_on_a_call_that_deletes_waits_under_a_run_approval(
-    monkeypatch: pytest.MonkeyPatch, op_id: str, params: dict[str, Any], line: str
-) -> None:
-    await _register_the_seven()
-    await _seed_run_approval()
-    custom_policy(monkeypatch, on=True)
-
-    assert await _answer(_service(), op_id, params, work_ref=_RUN) == (
-        "needs-approval",
-        "awaiting_approval",
-    )
-    assert await _grant_use_rows() == 0
-    (card,) = await _cards()
-    assert card["delete_wait"] == line
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("op_id", "params"), _PLAIN, ids=_PLAIN_IDS)
-async def test_switch_on_a_plain_call_runs_under_the_grant_and_the_run_approval(
-    monkeypatch: pytest.MonkeyPatch, op_id: str, params: dict[str, Any]
+async def test_a_plain_call_runs_under_the_grant_and_the_run_approval(
+    op_id: str, params: dict[str, Any]
 ) -> None:
     await _register_the_seven()
     await _seed_grants()
     await _seed_run_approval()
-    custom_policy(monkeypatch, on=True)
 
     assert await _answer(_service(), op_id, params) == ("auto-execute", "ok")
     assert await _answer(_service(), op_id, params, work_ref=_RUN) == ("auto-execute", "ok")
@@ -328,38 +292,11 @@ async def test_switch_on_a_plain_call_runs_under_the_grant_and_the_run_approval(
 
 
 @pytest.mark.asyncio
-async def test_switch_on_the_calls_that_always_wait_keep_the_answer_of_main(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_every_answer_is_the_answer_of_main() -> None:
     await _register_the_seven()
     await _seed_grants()
     await _seed_run_approval()
-    callers = [(_service(), None), (_service(), _RUN), (_person(), None), (_agent(), None)]
-
-    custom_policy(monkeypatch, on=False)
-    off = [await _answer(o, op, p, w) for op, p in _ALWAYS_CALLS for o, w in callers]
-    custom_policy(monkeypatch, on=True)
-    on = [await _answer(o, op, p, w) for op, p in _ALWAYS_CALLS for o, w in callers]
-
-    assert on == off
-    assert all(_never_runs(answer) for answer in on)
-    assert all("delete_wait" not in card for card in await _cards())
-
-
-# ---------------------------------------------------------------------------
-# Switch off: every answer equals main
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_switch_off_every_answer_is_the_answer_of_main(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    await _register_the_seven()
-    await _seed_grants()
-    await _seed_run_approval()
-    custom_policy(monkeypatch, on=False)
-    calls = [(op, p) for op, p, _ in _DELETING] + _PLAIN + _ALWAYS_CALLS
+    calls = _DELETING + _PLAIN + _ALWAYS_CALLS
     runs = ("auto-execute", "ok")
 
     for op_id, params in calls:
@@ -375,3 +312,36 @@ async def test_switch_off_every_answer_is_the_answer_of_main(
         assert _never_runs(await _answer(_agent(), op_id, params)), op_id
 
     assert all("delete_wait" not in card for card in await _cards())
+
+
+# ---------------------------------------------------------------------------
+# The built-in sync and rollback: every call waits
+# ---------------------------------------------------------------------------
+
+
+def test_the_built_in_sync_and_rollback_wait_on_every_call_in_the_approval_table() -> None:
+    built_in = _built_in_rows()
+    for op_id in (_SYNC, _ROLLBACK):
+        row = built_in[op_id]
+        assert row["connector_id"] == "argocd-api-3.x", op_id
+        assert row["cannot_be_undone"] is True, op_id
+        assert row["level_in_force"]["every_call_waits"] is True, op_id
+        assert set(row["answer"].values()) == {"wait"}, op_id
+        assert set(row["rule"].values()) == {"model:always_waits"}, op_id
+
+
+@pytest.mark.asyncio
+async def test_with_the_built_in_facts_a_sync_and_a_rollback_wait_also_under_a_cover() -> None:
+    """No standing grant and no run approval lets a prune run without a person."""
+    await _register_with_the_built_in_facts(_SYNC, _ROLLBACK)
+    await _seed_grants()
+    await _seed_run_approval()
+    waits = ("needs-approval", "awaiting_approval")
+    calls = [call for call in _DELETING + _PLAIN if call[0] in (_SYNC, _ROLLBACK)]
+    assert len(calls) == 6
+
+    for op_id, params in calls:
+        assert await _answer(_service(), op_id, params) == waits, (op_id, params)
+        assert await _answer(_service(), op_id, params, work_ref=_RUN) == waits, (op_id, params)
+        assert await _answer(_person(), op_id, params) == waits, (op_id, params)
+        assert await _answer(_agent(), op_id, params) == waits, (op_id, params)

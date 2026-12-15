@@ -337,6 +337,7 @@ FROM python:3.14-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d
 # source package, and one floor covers a family.
 #
 # Source package (binaries in `pkgs`) and floor:
+#   glibc (libc6, libc-bin)   >= 2.41-12+deb13u6
 #   libzstd (libzstd1)        >= 1.5.7+dfsg-1+deb13u1
 #   openssl (libssl3t64, openssl, openssl-provider-legacy)
 #                             >= 3.5.10-1~deb13u1
@@ -344,7 +345,7 @@ FROM python:3.14-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d
 # already carrying it at (or above) its floor, and drop a floor once no
 # package of its source is left. When `pkgs` is empty, drop this layer.
 RUN set -eu; \
-    pkgs='libzstd1 libssl3t64 openssl openssl-provider-legacy'; \
+    pkgs='libc6 libc-bin libzstd1 libssl3t64 openssl openssl-provider-legacy'; \
     apt-get update; \
     apt-get install -y --no-install-recommends --only-upgrade $pkgs; \
     rm -rf /var/lib/apt/lists/*; \
@@ -352,6 +353,7 @@ RUN set -eu; \
     for row in $rows; do \
       pkg="${row%%|*}"; rest="${row#*|}"; src="${rest%%|*}"; have="${rest#*|}"; \
       case "${src}" in \
+        glibc)      floor='2.41-12+deb13u6' ;; \
         libzstd)    floor='1.5.7+dfsg-1+deb13u1' ;; \
         openssl)    floor='3.5.10-1~deb13u1' ;; \
         *) echo "ERROR: ${pkg} (source ${src}) has no security floor in this layer -- add one to the case list" >&2; exit 1 ;; \

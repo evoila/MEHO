@@ -444,6 +444,8 @@ async def _insert_composite_descriptor(
             custom_notes=None,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
+            # A high-risk target: the made-up operation declares no change of rights.
+            changes_rights=False,
         )
     )
     await session.commit()
@@ -614,6 +616,8 @@ async def test_dispatch_composite_two_children_produces_audit_tree(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     await _insert_composite_descriptor(
         session=session,
@@ -787,6 +791,8 @@ async def test_dispatch_composite_nested_inside_composite(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     await _insert_composite_descriptor(
         session=session,
@@ -959,6 +965,8 @@ async def test_dispatch_composite_child_inherits_target_unless_overridden(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     await _insert_composite_descriptor(
         session=session,

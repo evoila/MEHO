@@ -51,10 +51,8 @@ from meho_backplane.policy.classification import (
     has_wildcard,
 )
 from meho_backplane.policy.store import (
-    SWITCH_OFF_REFUSAL,
     ClassificationEdit,
     EditPlan,
-    classification_enabled,
     connector_id_of,
     plan_edit,
 )
@@ -64,7 +62,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ClassificationEditError",
-    "ClassificationOffError",
     "ClassificationPreview",
     "MatchedOperation",
     "edit_from_params",
@@ -73,13 +70,6 @@ __all__ = [
     "preview_classification_edit",
     "request_classification_edit",
 ]
-
-
-class ClassificationOffError(RuntimeError):
-    """The ``POLICY_CLASSIFICATION`` switch is off."""
-
-    def __init__(self) -> None:
-        super().__init__(SWITCH_OFF_REFUSAL)
 
 
 class ClassificationEditError(ValueError):
@@ -95,8 +85,9 @@ class MatchedOperation:
     """One operation an edit matches, with its classified values before and after.
 
     ``before_in_force`` and ``after_in_force`` are the risk level and the
-    wait that apply with those values: after the code's value, the
-    overrides and the floors (the minimum-level rules). ``None`` when the
+    wait that apply: after the code's value, the
+    overrides and the floors (the minimum-level rules). An entry changes
+    neither, so the two are equal. ``None`` when the
     operation's row is gone.
     """
 
@@ -245,11 +236,8 @@ async def _matched_operations(
         row = rows.get(coords)
         in_force: tuple[EffectivePolicy | None, EffectivePolicy | None] = (None, None)
         if row is not None:
-            row_overrides = overrides.get(OpKey.of(row), [])
-            in_force = (
-                policy_in_force(row, row_overrides, before),
-                policy_in_force(row, row_overrides, after),
-            )
+            policy = policy_in_force(row, overrides.get(OpKey.of(row), []))
+            in_force = (policy, policy)
         matched.append(
             MatchedOperation(
                 connector_id=coords.connector_id,
@@ -269,12 +257,10 @@ async def preview_classification_edit(
 ) -> ClassificationPreview:
     """Return the dry run of *edit* for *operator*'s tenant. Writes nothing.
 
-    Raises :class:`ClassificationOffError` while the switch is off and
-    :class:`ClassificationEditError` for an edit that is not valid (no
-    pattern, no value, an unknown category, bad labels).
+    Raises :class:`ClassificationEditError` for an edit that is not valid (no
+    pattern, no value, an unknown category, bad labels) and for an edit
+    that newly sets "always wait".
     """
-    if not classification_enabled():
-        raise ClassificationOffError
     async with get_sessionmaker()() as session:
         try:
             plan = await plan_edit(session, tenant_id=operator.tenant_id, edit=edit)

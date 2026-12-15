@@ -44,6 +44,89 @@ How fast a block holds:
 - Test on PostgreSQL with two real processes:
   `tests/integration/test_principal_block_two_processes_pg.py`.
 
+What a block does to run approvals:
+
+- The block revokes every live run approval that the blocked person
+  approved, in the block's scope, in the transaction that writes the
+  block. Each revoke gets one `run_approval.revoke` audit row. The REST
+  answer says how many ended (`run_approvals_ended`).
+- A run approval whose approver is blocked covers no call, also when the
+  block did not revoke it. See
+  [run-approvals.md](run-approvals.md#a-block-of-the-person-who-approved).
+
+What a block does to approved requests:
+
+- The block ends every approved request of the login that has not run, in
+  the block's scope: the admin's tenant, or every tenant for a platform
+  admin's block. This includes a request that waits for the one who asked
+  (for example `secret.handoff.export`). A block of an agent name matches
+  the request's own record of who asked (`asker_agent_name`).
+- One transaction reads these requests with a row lock and takes all their
+  claims before it commits (`_approved_not_run`). A run that wants one of
+  them waits for that transaction and then finds the claim taken, also
+  when an unblock comes in between.
+- For a block by agent name, the name is in the request's own record, not
+  in a column. So that transaction locks every approved request with a
+  free claim in the block's scope (the tenant, or every tenant for a
+  platform admin's block), then keeps the ones whose record names the
+  agent. A run of another login's approved request waits for it too. The
+  lock is short: an approved request keeps a free claim only until its run
+  starts or the one who asked fetches it, so there are few such rows, and
+  the transaction only reads them and takes the claims of the matching
+  ones; the audit rows and stored results are written after it commits.
+- Each request is ended because of this block, and the block is not asked
+  again: the stored run input is deleted, one audit row
+  is written in the tenant of the request, with the admin who blocked as
+  the one who acted, and `principal_blocked` is the stored run result
+  (`end_approved_requests_of_blocked_login` in `operations/approval_queue.py`).
+  An unblock that comes while the block ends its requests does not stop
+  that.
+- A request whose claim is taken (it runs, or it ran) is left alone. A
+  pending request is not touched: its approve is refused while the block
+  holds.
+- The approve, the step right after every approve's commit, and every run
+  of an approved request right before it takes the claim read the block
+  list from the database, not from the copy of their MEHO process
+  (`fresh=True`): `approve_request`, the run of the approve and the fetch
+  of the one who asked (`resume_dispatch_after_approval`, also at a stop
+  signal), the console's start (`start_approved_run`), the agent's own
+  wait (`agent/approval_wait.py`) and the mint of a remote write
+  (`gateway_commands.py`). So a block written by another process is seen
+  at once. An approve that read the list just before the block was written
+  and commits after the block ended the other requests is ended at its
+  next step, with the same refusal, also when it waits for the one who
+  asked. Every other check keeps the copy of up to 5 seconds.
+- The claim of every run of an approved request checks the block in the
+  same database statement (`claim_resume` and the mint's
+  `consume_remote_write_approval`, with `asker_not_blocked`): the claim is
+  won only while no block holds the login that asked, by its id or, for
+  an agent, by the agent name from the request's own record. So no moment
+  is left between "not blocked" and "claimed". A claim lost that way ends
+  the request with the same refusal
+  (`refusal_if_claim_lost_to_a_block`); a mint lost that way mints
+  nothing and answers `ASKER_BLOCKED`, in its answer and its audit row.
+  The agent's own wait answers at both of its stop exits as the run after
+  an approve does (`stop_signal_result`). When the claim is
+  taken already (for example by the block's end step), the wait gives the
+  stored result of the request, as for every lost claim. When the wait
+  cannot read the request at its first stop exit, it answers
+  `meho_shutting_down` with the claim free and logs
+  `approval_wait_stop_read_failed` with the error type only.
+- When one request cannot be ended (also when its audit row or its stored
+  result cannot be written), the block holds and answers as usual. MEHO
+  logs `principal_block_request_not_ended` with the request id, the error
+  type and its fixed code, one line for each failed write, and ends the
+  other requests. The stored result is written also when the audit row
+  cannot be. When MEHO cannot
+  read the login's approved requests, it logs
+  `principal_block_requests_not_ended` with the error type and its fixed
+  code; the block holds. No log line of the block's end holds the text of
+  the error or a traceback.
+- Tests: `tests/test_principal_block_ends_approved_requests.py`; on
+  PostgreSQL, `tests/integration/test_run_claim_checks_the_block_pg.py`
+  (the claim statement, and a run's claim that waits for the row lock of
+  the end step).
+
 Who may block:
 
 - A platform admin blocks a person in every tenant (scope `*`).
@@ -52,14 +135,19 @@ Who may block:
 - Nobody blocks their own login (422 `cannot_block_self`).
 - Only a person can block, unblock or list. An agent, service or runner
   login gets 403. There is no MCP tool.
-- Block and list need `tenant_admin`. Unblock needs `tenant_admin`, or a
-  platform admin who removes their own block.
+- Block, list and unblock need `tenant_admin`. A platform admin counts
+  as one in every tenant, whatever their role group there is
+  (`Operator.effective_tenant_role`), over REST, with the command line
+  and on the Blocked people page of the web console.
 
 Who removes a block:
 
 - A tenant admin removes the blocks of their own tenant.
-- A platform admin with `tenant_admin` in the current tenant removes every
-  block of another person's login.
+- A platform admin removes every block of another person's login, over
+  REST, with `meho principal unblock` and on the Blocked people page of
+  the web console, whatever their role group in the current tenant is.
+- A platform admin who is blocked in the current tenant removes only
+  their own block.
 - Only a platform admin removes a block that a platform admin made (scope
   `*`). The person under it gets 403 on unblock.
 - A tenant admin who is blocked in their tenant gets 403 on unblock.
@@ -72,20 +160,26 @@ A platform admin's way back:
 - This call needs a reason of 1 to 500 characters, with at least one
   character that is not a blank (`reason_is_valid` in
   `auth/principal_block.py`), and a fresh approval
-  sign-in: the same check as an approve (`check_fresh_approval_sign_in` in
-  `auth/approval_sign_in.py`). Without a valid reason MEHO answers 422
-  `unblock_reason_required`; without a fresh sign-in, 401
-  `fresh_sign_in_required`. The block stays in both cases.
+  sign-in (`check_fresh_approval_sign_in` in
+  `auth/approval_sign_in.py`): a person's token of the approval client,
+  from a sign-in that asked for the credentials and is at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (default 5 minutes), the limit
+  of the dangerous settings. No sign-in level is asked. Without a valid
+  reason MEHO answers 422 `unblock_reason_required`; without a fresh
+  sign-in, 401 `fresh_sign_in_required`. The block stays in both cases.
 - The audit row `principal.unblock` holds the reason and the sign-in
   (`sign_in`).
-- One sign-in removes the own block or approves a `destructive` request,
-  not both. A sign-in that already approved
-  a request (an `approval.decision` row with the same `sign_in_key`) cannot
+- The sign-in of an own unblock must not have approved anything. A
+  sign-in that already approved
+  a request (an `approval.decision` row with the same `sign_in_key`) or
+  the operation list of a run (the audit row of a `run_approval.approve`
+  request that MEHO answered with 2xx, with the same `sign_in_key`) cannot
   remove the own block: 401 `fresh_sign_in_already_used`, and the block
-  stays. A sign-in that removed the own block cannot approve a
-  `destructive` request, with the same 401. Both read the person's earlier
+  stays. A refused approve uses up no sign-in. The unblock reads the person's earlier
   audit rows through `earlier_sign_in_uses` in `auth/sign_in_use.py`, under
-  the advisory lock of the sign-in. When the lock or the audit rows cannot
+  the advisory lock of the sign-in. Both approves take the same lock and
+  commit their audit row together with the approve. An approve asks nothing about its
+  sign-in, so a sign-in that removed the own block still approves. When the lock or the audit rows cannot
   be read, the own-login unblock answers 503
   `principal_block_check_unavailable`, and the block stays. Removing the
   block of another person uses no sign-in.
@@ -108,10 +202,10 @@ A platform admin's way back:
   block, with a fresh sign-in. It removes only the block of that tenant. A
   block in every tenant stays until another platform admin removes it. A
   tenant admin cannot remove a block on their own login. Another tenant
-  admin of that tenant removes a block of that tenant, and a platform admin
-  with `tenant_admin` in the current tenant removes every block of another
-  login, on the Blocked people page or with `meho principal unblock`. Only
-  a platform admin removes a block in every tenant.
+  admin of that tenant removes a block of that tenant, and a platform
+  admin removes every block of another login, on the Blocked people page
+  or with `meho principal unblock`, whatever their role group in the
+  current tenant is. Only a platform admin removes a block in every tenant.
 
 To stop a platform admin: another platform admin blocks the person in
 every tenant. In the login server, take the platform admin role away and
@@ -188,15 +282,17 @@ Where the list is checked:
 | `raise_if_send_refused` (`auth/principal_block.py`) | A check that MEHO runs at fixed points while a call runs. A call that reaches it while its login is blocked ends with the block refusal; `dispatch()` returns it. |
 | `PrincipalBlockGate` (`agent/principal_block_gate.py`) | Every tool call and every model request of a hosted agent run and of its child runs (`invoke_agent`). It checks the `sub` and the agent name of the run's token. The tool does not run, the model gets no further request, and the run ends failed with the refusal text. The audit row of the refused tool call has status 403 (503 when the list cannot be read). |
 | `invoke_agent` (`agent/invoke.py`) | A child run that is refused because its person is blocked ends failed with the refusal text, and its heartbeat stops. The refusal goes on to the parent run: the parent stops with no retry and ends failed with the same text. |
-| `refuse_resume_if_asker_blocked` (`operations/approval_queue.py`) | An approved call does not run while the person who asked is blocked. The request is refused like a release change: the claim is taken, one audit row is written, and the refusal is the stored result. The in-process agent waiter calls it too. |
+| `refuse_resume_if_asker_blocked` (`operations/approval_queue.py`) | An approved call does not run while the login that asked is blocked: its `sub`, or for an agent its agent name, read from the request's own record of who asked (`asker_agent_name`). The request is refused like a release change: the claim is taken, one audit row is written, and the refusal is the stored result. This refusal is final: a re-run (`POST /api/v1/approvals/{id}/rerun`) of the request is refused with `asker_blocked`, also after the block is lifted. The in-process agent waiter calls it too, and so does the console's start of an approved run (`start_approved_run` in `ui/routes/approvals/run_watch.py`). The run checks it again ahead of the stop of a pod (`meho_shutting_down`): a block that came after the approve is stored as the refusal also then. A request with no readable record of who asked does not run after an approval (`requester_record_missing`). |
+| `approve_request` (`operations/approval_queue.py`) | The approve of a request whose login that asked is blocked, by its `sub` or for an agent by its agent name, is refused before anything is stored. A person approves on REST and in the web console: `POST /api/v1/approvals/{id}/approve` and `/decide` answer 409 `principal_blocked`, and the console shows a banner. The request waits: a person approves it after the block is lifted, or rejects it. A block list that cannot be read refuses the approve too, also for a request that waits for the one who asked (for example `secret.handoff.export`). Over MCP no one approves: only the one who asked uses an approval, and that run checks the block itself. |
+| `_asker_block_refusal` (`operations/gateway_commands.py`) | The mint of a remote write checks the login that asked, by its `sub` and its agent name. A blocked login gets `asker_blocked`, and the approval stays unused. |
 
 MEHO checks the block again at fixed points while a call runs
 (`raise_if_send_refused`). A call that reaches such a point ends with the
 block refusal, and the answer says whether a part of it may have run. A
 request that is already on its way to a system runs to its end. The check
 reads the login that the dispatcher noted for the running call
-(`tracking_run` in `auth/principal_block_run.py`) and every login bound with
-`checking_logins_for_steps`. It reads a copy of the list that is at most 5
+(`tracking_run` in `auth/principal_block_run.py`, with the agent name of
+its token) and every login bound with `checking_logins_for_steps`. It reads a copy of the list that is at most 5
 seconds old, so it reads the database at most once in 5 seconds per process.
 
 The requests of the Vault and secret operations, the Vault login and the
@@ -269,9 +365,11 @@ the code `principal_blocked`. When the list cannot be read it has the status
 
 Each step checks its own operator and every login bound with
 `checking_logins_for_steps` (`auth/principal_block.py`): the operator of
-the multi-step operation, and on an approved run also the person who asked.
-So when an approver runs an approved multi-step operation and the person
-who asked is blocked between two steps, the next step is refused. This
+the multi-step operation, and on an approved run also the login who asked.
+Each login is checked by its `sub` and, for an agent, by its agent name.
+So when an approver runs an approved multi-step operation and the login
+who asked is blocked between two steps, by its id or by its agent name,
+the next step is refused. This
 holds for a step through `dispatch()`, a governed direct step, and a
 request sent straight to the target.
 
@@ -279,7 +377,9 @@ A new request of a blocked person is refused within 5 seconds. An open
 live stream of the person ends within a few seconds too. The console's
 live stream (`/ui/broadcast/stream`) and `GET /api/v1/feed` each read the
 block list in their liveness check (`StreamLiveness.still_valid`), at every
-check and not only at the session check. A list that cannot be read ends the
+check and not only at the session check. The stream of an agent's token
+on `GET /api/v1/feed` ends on a block of its login id and on a block of
+its agent name (`login_not_blocked` uses `is_operator_blocked`). A list that cannot be read ends the
 stream as well. A stream that waits for an announcement checks again after
 2 seconds at the latest, and its check accepts a copy of the list that is
 at most 2 seconds old. So a block ends the stream within 4 seconds.
@@ -314,9 +414,10 @@ REST routes (`/api/v1/principals/blocked`):
   block in the same scope updates the reason. The 201 answer holds the
   block, the sentence `message`, and `agent`: the agent name, or `null`
   for a login id. Each entry of the `GET` list has `agent` too.
-- `DELETE /{sub}`: unblock. A platform admin with `tenant_admin` removes
-  every block of the login, but on their own login only the block of the
-  current tenant. A tenant admin removes the block of their tenant. 404
+- `DELETE /{sub}`: unblock. A platform admin removes every block of the
+  login, whatever their role group in the current tenant is, but on their
+  own login only the block of the current tenant. A tenant admin removes
+  the block of their tenant. 404
   when there is none. On the caller's own login the call needs the body
   `{"reason": "..."}` (1 to 500 characters, at least one that is not a
   blank, else 422 `unblock_reason_required`) and a token of a fresh
@@ -378,9 +479,10 @@ block, with a fresh sign-in. It removes only the block of that tenant. A
 block in every tenant stays until another platform admin removes it. A
 tenant admin cannot remove a block on their own login. Another tenant
 admin of that tenant removes a block of that tenant, and a platform admin
-with `tenant_admin` in the current tenant removes every block of another
-login, on the Blocked people page or with `meho principal unblock`. Only
-a platform admin removes a block in every tenant. The own-login hint of
+removes every block of another login, on the Blocked people page or with
+`meho principal unblock`, whatever their role group in the current tenant
+is.
+Only a platform admin removes a block in every tenant. The own-login hint of
 the page says the rule for the role of the viewer. When MEHO cannot read the blocks, the page and
 both steps of an unblock answer 503 `principal_block_check_unavailable`. Every form is a plain
 `POST` form with the CSRF token and the page's tenant (`meho_tenant`)

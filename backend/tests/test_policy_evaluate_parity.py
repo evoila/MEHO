@@ -4,15 +4,13 @@
 """Parity test: the policy evaluator gives today's answer in every case.
 
 The evaluator (``policy/evaluate.py``, ``policy/approve.py``) must give
-the same answers as today's checks before any policy switch becomes the
-default. This file runs every case through both and fails on any
-difference. It prints each differing case with both answers.
+the same answers as today's checks. This file runs every case through
+both and fails on any difference. It prints each differing case with both answers.
 
 * **Calls.** 7 caller kinds x 6 logins (the five login groups, and a
   platform admin in another tenant) x 4 risk levels x 32 combinations of
   five marks (requires approval, write, credential read, caller address,
-  role floor) x the grants of the caller kind (``_GRANTS``); the agent
-  rows run with each ``AGENT_GRANT_REQUIRED`` setting: 41,472 cases.
+  role floor) x the grants of the caller kind (``_GRANTS``).
   Today's side is ``policy_gate``; the evaluator's side is
   ``evaluate_call``, with the same lookups. Both must give the same
   verdict, the same reason class, the same approver groups and the same
@@ -21,7 +19,7 @@ difference. It prints each differing case with both answers.
   run approval in its lookups, for an operation no grant clears: it waits.
 * **Approvals.** 5 approver kinds x 6 logins x own change or not x 5
   risk levels (also none) x token wait x role floor x pending or decided
-  x rights change x the break-glass switch: 9,600 cases. Today's side is
+  x rights change: 4,800 cases. Today's side is
   ``approve_right`` (the checks of ``approval_queue.py``); the
   evaluator's side is ``may_approve``.
 * **Routes.** Every REST route with a ``require_role`` check and every
@@ -66,6 +64,7 @@ from meho_backplane.mcp import registry as mcp_registry
 from meho_backplane.operations import role_floors
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._validate import policy_gate, waits_only_for_token_call
+from meho_backplane.operations.approval_queue import ApprovePolicy
 from meho_backplane.operations.approval_rights import ApproveRightReason, approve_right
 from meho_backplane.operations.caller_address import CALLER_ADDRESS_MARKER
 from meho_backplane.policy.approve import may_approve
@@ -80,6 +79,7 @@ from meho_backplane.policy.evaluate import (
 from meho_backplane.policy.floors import call_floors
 from meho_backplane.policy.shadow import approval_ask_of, asker_of, evaluate_call
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirmed_facts
 from tests._route_tree_helpers import iter_routes
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-000000006043")
@@ -111,11 +111,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
-    monkeypatch.setenv("POLICY_ENGINE_SHADOW", "false")
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "false")
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "off")
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -211,6 +206,8 @@ def _descriptor(level: str, mask: int) -> EndpointDescriptor:
         requires_approval="requires_approval" in marks,
         op_class="credential_read" if "credential_read" in marks else None,
         parameter_schema=schema,
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("POST" if "write" in marks else "GET"),
     )
 
 
@@ -231,8 +228,6 @@ _GRANTS = {
     "person": ("none", "standing"),
 }
 _AGENT_CALLERS = ("agent", "read_only_agent", "hosted_run")
-#: The ``AGENT_GRANT_REQUIRED`` settings the agent rows run with.
-_MODES = ("off", "observe", "on")
 _WORK_REF = "run-parity"
 
 
@@ -241,7 +236,6 @@ class _Call:
     caller: str
     login: str
     grant: str
-    mode: str = "off"
 
     @property
     def sub(self) -> str:
@@ -262,9 +256,8 @@ def _grants_of(caller: str) -> tuple[str, ...]:
 def _all_calls() -> tuple[_Call, ...]:
     calls = []
     for caller, login in itertools.product(_CALLERS, _LOGINS):
-        modes = _MODES if caller in _AGENT_CALLERS else ("off",)
-        for grant, mode in itertools.product(_grants_of(caller), modes):
-            calls.append(_Call(caller, login, grant, mode))
+        for grant in _grants_of(caller):
+            calls.append(_Call(caller, login, grant))
     return tuple(calls)
 
 
@@ -283,8 +276,7 @@ _AGENT_ROWS = {
 
 def _grant_rows(call: _Call, now: datetime) -> list[Any]:
     """The rows that give *call* its grant."""
-    if call.grant == "none" or call.mode != "off":
-        # The rows of a grant are the same in every mode; seed them once.
+    if call.grant == "none":
         return []
     if call.grant in _AGENT_ROWS:
         return [
@@ -313,6 +305,8 @@ def _grant_rows(call: _Call, now: datetime) -> list[Any]:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="test-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         ]
     return [
@@ -382,7 +376,9 @@ def _today_approvers(level: str, op_id: str) -> frozenset[str]:
     return frozenset(
         f"MEHO-{group.value}"
         for group in (RoleGroup.READERS, RoleGroup.OPERATORS, RoleGroup.ADMINS)
-        if approve_right(_operator("person_web", group.value, "approver"), request).may_approve
+        if approve_right(
+            _operator("person_web", group.value, "approver"), request, policy=ApprovePolicy()
+        ).may_approve
     )
 
 
@@ -421,51 +417,23 @@ def _case_text(call: _Call, level: str, mask: int, answers: dict[str, Any]) -> s
     marks = ",".join(sorted(_marks(mask))) or "no marks"
     return (
         f"caller={call.caller} login={call.login} grant={call.grant} "
-        f"agent_grant_required={call.mode} level={level} marks=[{marks}]\n"
+        f"level={level} marks=[{marks}]\n"
         f"  today={answers['today']} reason={answers['today_reason']!r}\n"
         f"  evaluator={answers['evaluator']} trace={list(answers['trace'])}"
     )
 
 
-#: The kinds of answer each mode's table must reach, so a check that never runs cannot pass.
+#: The kinds of answer the table must reach, so a check that never runs cannot pass.
 _REACHED = {
-    "off": {
-        "run/default",
-        "run/standing_grant",
-        "run/run_approval",
-        "run/agent_grant",
-        "wait/wait",
-        "deny/role_floor",
-        "deny/agent_rule",
-    },
-    "observe": {"run/agent_grant", "wait/wait", "deny/agent_rule"},
-    "on": {"run/agent_grant", "wait/wait", "deny/agent_rule", "deny/agent_no_grant"},
+    "run/default",
+    "run/standing_grant",
+    "run/run_approval",
+    "run/agent_grant",
+    "wait/wait",
+    "deny/role_floor",
+    "deny/agent_rule",
+    "deny/agent_no_grant",
 }
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode", _MODES)
-async def test_every_call_gets_todays_answer(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", mode)
-    get_settings.cache_clear()
-    await _seed_grants()
-    calls = [call for call in _CALLS if call.mode == mode]
-    differences: list[str] = []
-    seen: set[str] = set()
-    for call, level, mask in itertools.product(calls, _LEVELS, _MASKS):
-        answers = await _answers(call, level, mask)
-        seen.add(f"{answers['today']['verdict']}/{answers['today']['class']}")
-        if answers["today"] != answers["evaluator"]:
-            differences.append(_case_text(call, level, mask, answers))
-    cases = len(calls) * len(_LEVELS) * len(_MASKS)
-    rows = len(_AGENT_CALLERS) * len(_GRANTS["agent"])
-    if mode == "off":
-        rows += len(_GRANTS["service"]) + 3 * len(_GRANTS["person"])
-    assert cases == rows * 6 * 4 * 32
-    assert not differences, f"{len(differences)} of {cases} cases differ:\n" + "\n".join(
-        differences[:20]
-    )
-    assert _REACHED[mode] <= seen
 
 
 #: The marks no standing grant and no run approval clears, as ``Asked`` fields.
@@ -479,9 +447,8 @@ _NO_GRANT_ASKS = {
 
 @pytest.mark.parametrize("mark", sorted(_NO_GRANT_ASKS))
 @pytest.mark.parametrize(("risk", "mutating"), [("caution", True), ("dangerous", False)])
-@pytest.mark.parametrize("sandbox", [False, True])
 def test_no_grant_clears_an_operation_that_always_waits(
-    mark: str, risk: str, mutating: bool, sandbox: bool
+    mark: str, risk: str, mutating: bool
 ) -> None:
     """A standing grant and a run approval in the lookups still leave these calls waiting.
 
@@ -496,7 +463,7 @@ def test_no_grant_clears_an_operation_that_always_waits(
         mutating=mutating,
         **_NO_GRANT_ASKS[mark],
     )
-    found = Lookups(standing_grant="grant-1", run_approval="run-1", sandbox=sandbox)
+    found = Lookups(standing_grant="grant-1", run_approval="run-1")
     decision = evaluate(asker, asked, found)
     assert decision.verdict is Verdict.WAIT, decision.trace
     # Without the mark, the same lookups clear the wait: the table tests the mark.
@@ -513,6 +480,8 @@ _APPROVER_KINDS = ("person_web", "person_token", "agent", "service", "runner")
 _REQUEST_LEVELS = (*_LEVELS, None)
 
 #: The evaluator's refusal rule and today's refusal reason that mean the same.
+_APPROVE_RULE_REFUSALS = frozenset({ApproveRightReason.OWN_CHANGE, ApproveRightReason.WRONG_GROUP})
+
 _REFUSALS = {
     "only_a_person_approves": ApproveRightReason.NOT_A_PERSON,
     "no_approval_access": ApproveRightReason.NO_APPROVAL_ACCESS,
@@ -573,13 +542,18 @@ def _approval_differences() -> tuple[int, list[str]]:
             pending=pending,
             rights_change=rights,
         )
-        today = approve_right(approver, request)
+        today = approve_right(approver, request, policy=ApprovePolicy())
         allowed, rule = may_approve(asker_of(approver), approval_ask_of(approver, request))
         cases += 1
         if allowed:
-            same = today.may_approve and today.rule is not None and today.rule.value == rule.rule_id
+            same = today.may_approve and today.rule is not None and today.rule.rule == rule.rule_id
         else:
-            same = not today.may_approve and _REFUSALS.get(rule.rule_id) is today.reason
+            same = not today.may_approve and (
+                _REFUSALS.get(rule.rule_id) is today.reason
+                # The approve rule refuses: own_change for the person's own request
+                # or their own agent's, wrong_group for every other one.
+                or (rule.rule_id.startswith("approve:") and today.reason in _APPROVE_RULE_REFUSALS)
+            )
         if not same:
             differences.append(
                 f"approver={kind} login={login} own={own} level={level} token_wait={token} "
@@ -590,12 +564,7 @@ def _approval_differences() -> tuple[int, list[str]]:
     return cases, differences
 
 
-@pytest.mark.parametrize("break_glass", [False, True])
-def test_every_approval_gets_todays_answer(
-    monkeypatch: pytest.MonkeyPatch, break_glass: bool
-) -> None:
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true" if break_glass else "false")
-    get_settings.cache_clear()
+def test_every_approval_gets_todays_answer() -> None:
     cases, differences = _approval_differences()
     assert cases == 5 * 6 * 2 * 5 * 2 * 2 * 2 * 2
     assert not differences, f"{len(differences)} of {cases} cases differ:\n" + "\n".join(

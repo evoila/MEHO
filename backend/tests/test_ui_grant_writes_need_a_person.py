@@ -161,21 +161,32 @@ async def _service_grant_ops() -> list[str]:
         return list((await session.execute(select(ServicePrincipalGrant.op_id))).scalars())
 
 
-@pytest.mark.parametrize("route", ["create", "renew"])
-def test_an_operator_cannot_make_a_floored_grant_in_the_console(route: str) -> None:
+def test_an_operator_cannot_make_a_floored_grant_in_the_console() -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
     client, mock, csrf = _person_client(TenantRole.OPERATOR)
     try:
-        if route == "create":
-            url, form = "/ui/grants/create", _FLOORED_FORM
-        else:
-            url = "/ui/grants/service/renew-delete-grants"
-            form = {"principal_sub": "svc:deploy-bot", "expires_at": _future_iso()}
-        response = client.post(url, data=form, headers=_csrf_headers(csrf))
+        response = client.post("/ui/grants/create", data=_FLOORED_FORM, headers=_csrf_headers(csrf))
     finally:
         mock.stop()
 
     assert response.status_code == 403, response.text
+    assert asyncio.run(_service_grant_ops()) == []
+
+
+@pytest.mark.parametrize("role", [TenantRole.OPERATOR, TenantRole.TENANT_ADMIN])
+def test_the_console_has_no_route_to_renew_delete_grants(role: TenantRole) -> None:
+    _seed_tenant(_TENANT_A, "tenant-a")
+    client, mock, csrf = _person_client(role)
+    try:
+        response = client.post(
+            "/ui/grants/service/renew-delete-grants",
+            data={"principal_sub": "svc:deploy-bot", "expires_at": _future_iso()},
+            headers=_csrf_headers(csrf),
+        )
+    finally:
+        mock.stop()
+
+    assert response.status_code in (404, 405), response.text
     assert asyncio.run(_service_grant_ops()) == []
 
 

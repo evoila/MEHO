@@ -20,9 +20,8 @@ list. These tests check that:
   search, the operation read, the connector review, the console page and
   the preview),
   for a typed and an ingested read stored as ``safe``, also after an
-  override that turned approval off, and also when the classification
-  (the ``POLICY_CLASSIFICATION`` switch on) asks for ``safe`` without a
-  wait; the category and labels of the classification are kept;
+  override that turned approval off, and also when a stored classification
+  entry asks for ``safe`` without a wait (no call reads it);
 * a read marked as one that returns no secret value stays ``safe``: the
   five built-in marked reads, and ``vault.kv.read`` only without
   ``reveal_secret``.
@@ -487,17 +486,15 @@ async def test_override_that_turns_approval_off_does_not_lower_a_credential_read
 @pytest.mark.parametrize("scope", ["install", "tenant"])
 @pytest.mark.parametrize("with_override", [False, True])
 async def test_classification_does_not_lower_a_credential_read(
-    monkeypatch: pytest.MonkeyPatch, scope: str, with_override: bool
+    scope: str, with_override: bool
 ) -> None:
-    """With ``POLICY_CLASSIFICATION`` on, an entry asking for less keeps the floor.
+    """A stored classification entry asking for less keeps the floor.
 
     The entry sets ``safe`` and ``always_wait: false``, at the install or
     for the caller's tenant, also on top of an override that turned
     approval off. The read stays ``caution`` with approval on every
-    surface, and the entry's category and labels are kept.
+    surface.
     """
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    get_settings.cache_clear()
     product, version, impl_id, op_id = _TYPED_KEY
     op_classes.declare_op_classes(credential_read=(op_id,))
     descriptor_id = await _seed_safe_row(_TYPED_KEY, source_kind="typed")
@@ -544,7 +541,6 @@ async def test_classification_does_not_lower_a_credential_read(
         policies = await effective_policy_map(session, tenant_id=operator.tenant_id, rows=[row])
     policy = policies[OpKey.of(row)]
     assert (policy.safety_level, policy.requires_approval) == ("caution", True)
-    assert (policy.category, dict(policy.labels)) == ("secrets", {"team": "platform"})
 
 
 @pytest.mark.asyncio

@@ -155,63 +155,36 @@ func TestCreateCompositePrintsStepNote(t *testing.T) {
 	}
 }
 
-// A delete operation is no longer refused by the CLI: only the server knows
-// whether MEHO_SANDBOX_DELETE_GRANTS_FROM_API is on, so the CLI sends the
-// request and shows the server's answer.
+// A delete operation is not refused by the CLI: the server decides, so the
+// CLI sends the request and shows the server's answer.
 func TestCreateDeleteGrantGoesToTheServer(t *testing.T) {
 	const opID = "DELETE:/vcenter/vm/{vm}"
-	const consoleOnly = "delete_grant_console_only: op 'DELETE:/vcenter/vm/{vm}' has a delete sign, so this is a delete grant. REST and the CLI refuse it unless MEHO_SANDBOX_DELETE_GRANTS_FROM_API is on."
-	for _, tc := range []struct {
-		name       string
-		status     int
-		wantStdout string
-		wantStderr string
-	}{
-		{name: "setting on", status: http.StatusCreated, wantStdout: "created grant " + testGrantID},
-		{name: "setting off", status: http.StatusForbidden, wantStderr: "MEHO_SANDBOX_DELETE_GRANTS_FROM_API"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var body map[string]any
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-					t.Fatal(err)
-				}
-				if body["op_id"] != opID || body["reason"] != "disposable test run" || body["expires_at"] != "2026-11-20T00:00:00Z" {
-					t.Fatalf("body sent: %#v", body)
-				}
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(tc.status)
-				if tc.status == http.StatusForbidden {
-					detail, _ := json.Marshal(map[string]string{"detail": consoleOnly})
-					_, _ = w.Write(detail)
-					return
-				}
-				_, _ = w.Write([]byte(`{"id":"` + testGrantID + `","tenant_id":"22222222-2222-2222-2222-222222222222","principal_sub":"svc:test-runner","op_id":"DELETE:/vcenter/vm/{vm}","connector_id":"vmware-rest-9.0","target_id":null,"target_product":null,"target_name_pattern":null,"reason":"disposable test run","created_by_sub":"admin","created_at":"2026-10-28T00:00:00Z","expires_at":"2026-11-20T00:00:00Z","revoked_at":null,"revoked_by_sub":null,"delete_grant":true}`))
-			}))
-			defer srv.Close()
-			seedCredentials(t, srv.URL)
-			cmd := NewGrantsCmd()
-			cmd.SetArgs([]string{"create", "--principal", "svc:test-runner", "--op-id", opID, "--connector-id", "vmware-rest-9.0", "--reason", "disposable test run", "--expires", "2026-11-20T00:00:00Z"})
-			var stdout, stderr bytes.Buffer
-			cmd.SetOut(&stdout)
-			cmd.SetErr(&stderr)
-			err := cmd.Execute()
-			if tc.status == http.StatusCreated {
-				if err != nil {
-					t.Fatalf("create: %v stderr=%s", err, stderr.String())
-				}
-				if !strings.Contains(stdout.String(), tc.wantStdout) {
-					t.Errorf("stdout: %q", stdout.String())
-				}
-				return
-			}
-			if err == nil {
-				t.Fatal("expected an error for a 403 answer")
-			}
-			if !strings.Contains(stderr.String(), tc.wantStderr) {
-				t.Errorf("stderr must show the server's text: %q", stderr.String())
-			}
-		})
+	const refusal = "op 'DELETE:/vcenter/vm/{vm}' has a delete sign: MEHO makes no grant for it."
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["op_id"] != opID || body["reason"] != "disposable test run" || body["expires_at"] != "2026-11-20T00:00:00Z" {
+			t.Fatalf("body sent: %#v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		detail, _ := json.Marshal(map[string]string{"detail": refusal})
+		_, _ = w.Write(detail)
+	}))
+	defer srv.Close()
+	seedCredentials(t, srv.URL)
+	cmd := NewGrantsCmd()
+	cmd.SetArgs([]string{"create", "--principal", "svc:test-runner", "--op-id", opID, "--connector-id", "vmware-rest-9.0", "--reason", "disposable test run", "--expires", "2026-11-20T00:00:00Z"})
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("expected an error for a refused grant")
+	}
+	if !strings.Contains(stderr.String(), "MEHO makes no grant for it") {
+		t.Errorf("stderr must show the server's text: %q", stderr.String())
 	}
 }
 

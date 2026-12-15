@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The re-check of a step's own approval reads the stored risk level too.
+"""The re-check of the own approval of a step of an approved run.
 
 The whole path: a service login starts the multi-step operation
 ``probe.composite.remote_steps``. Its first step waits for a person, who
@@ -13,23 +13,21 @@ field ``url``. The same operation also runs as a child call of
 ``probe-1.x`` too, so a person's approval of the step can start the run
 again.
 
-With ``CUSTOM_POLICY`` on, the caller-address rule makes the step wait for
-its own approval, and the Admin ``admin-probe-5`` approves it:
+The step is not on the card of the first step's approval, so it waits for
+its own approval. The child call waits for its own approval too. The Admin
+``admin-probe-5`` approves it:
 
-* When the stored row of the step's operation gets the level
-  ``destructive`` before the run goes on, the step does not run. It gets
-  the same answer as a child call of the same operation: a refusal because
+* When the stored row of the operation gets the level ``destructive``
+  before the run goes on, the child call does not run: a refusal because
   the risk level is now higher than the approved one.
-* Without the level change, the step runs.
+* Without the level change, the step and the child call run.
 * The step ``POST:/probe/things/{id}/fetch3`` declares level ``caution``.
   When its stored row gets the level ``dangerous`` before the run goes on,
   the step runs, because the Admin may approve that level. A child call of
   the same operation runs too.
-
-With the switch off, every answer is the one of main (values recorded from
-a run on main): the step goes ahead under the run's approval and no stored
-row is read; the child call waits for its own approval, and its re-check
-refuses it when the stored level rose and runs it when it did not.
+* When the step goes on after its own approval, the check of the rights of
+  the service login decides at the level the step check gave, the level
+  on the step's own approval card.
 
 All names and values are made up.
 """
@@ -49,7 +47,7 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor
-from meho_backplane.operations import dispatch, run_step_rules
+from meho_backplane.operations import _validate, dispatch
 from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
@@ -247,30 +245,11 @@ def _answer(result: Any) -> tuple[str, str | None, str | None]:
 
 
 @_BOTH_PATHS
-async def test_on_a_level_raised_while_the_own_approval_waits_stops_the_step(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_without_a_level_change_the_approved_step_runs(
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     child: bool,
 ) -> None:
-    """The step and a child call of the same operation get one answer; neither runs."""
-    c.switch(monkeypatch, on=True)
-    waiting = await _start_and_approve_first(session, stub_embedding_service, child=child)
-    assert waiting.status == "awaiting_approval", waiting.error
-    result = await _approve_own_and_go_on(raise_level=True)
-    assert _answer(result) == ("denied", "denied", "policy_denied"), result
-    assert _RISEN in result.extras["reason"]
-    assert c.ran == [h.STEP_A]
-
-
-@_BOTH_PATHS
-async def test_on_without_a_level_change_the_approved_step_runs(
-    monkeypatch: pytest.MonkeyPatch,
-    stub_embedding_service: AsyncMock,
-    session: AsyncSession,
-    child: bool,
-) -> None:
-    c.switch(monkeypatch, on=True)
     waiting = await _start_and_approve_first(session, stub_embedding_service, child=child)
     assert waiting.status == "awaiting_approval", waiting.error
     result = await _approve_own_and_go_on(raise_level=False)
@@ -279,42 +258,29 @@ async def test_on_without_a_level_change_the_approved_step_runs(
     assert len(await c.requests()) == 2
 
 
-async def test_off_the_step_goes_ahead_and_no_stored_row_is_read(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_the_step_not_on_the_card_waits(
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
 ) -> None:
-    """As on main: the step runs under the run's approval and never waits on its own."""
-    c.switch(monkeypatch, on=False)
-    reads: list[str] = []
-    real = run_step_rules._stored_step_rows
-
-    async def _read(step: EndpointDescriptor, tenant_id: Any) -> Any:
-        reads.append(step.op_id)
-        return await real(step, tenant_id)
-
-    monkeypatch.setattr(run_step_rules, "_stored_step_rows", _read)
+    """The person approved only the first step: the step is not on that card and waits."""
     result = await _start_and_approve_first(session, stub_embedding_service, child=False)
-    assert reads == []
-    assert result.status == "ok", result.error
-    assert c.ran == [h.STEP_A, _FETCH2.op_id]
-    assert len(await c.requests()) == 1
+    assert result.status == "awaiting_approval", result.error
+    assert c.ran == [h.STEP_A]
+    assert len(await c.requests()) == 2
 
 
 @pytest.mark.parametrize("raise_level", [True, False], ids=["level-raised", "no-change"])
-async def test_off_a_child_call_waits_and_is_checked_as_on_main(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_child_call_waits_and_is_checked_as_on_main(
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     raise_level: bool,
 ) -> None:
     """As on main: the child call's stored row waits; its re-check reads the stored level."""
-    c.switch(monkeypatch, on=False)
     waiting = await _start_and_approve_first(session, stub_embedding_service, child=True)
     assert waiting.status == "awaiting_approval", waiting.error
     result = await _approve_own_and_go_on(raise_level=raise_level)
     if raise_level:
-        assert _answer(result) == ("denied", "denied", "policy_denied"), result
+        assert _answer(result) == ("denied", "denied", "risk_raised"), result
         assert _RISEN in result.extras["reason"]
         assert c.ran == [h.STEP_A]
     else:
@@ -322,30 +288,55 @@ async def test_off_a_child_call_waits_and_is_checked_as_on_main(
         assert c.ran == [h.STEP_A, _FETCH2.op_id]
 
 
-@pytest.mark.parametrize("on", [True, False], ids=["on", "off"])
 @_BOTH_PATHS
 async def test_dangerous_above_the_card_runs_when_the_admin_may_approve_it(
-    monkeypatch: pytest.MonkeyPatch,
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
-    on: bool,
     child: bool,
 ) -> None:
     """A ``caution`` step whose stored level rose to ``dangerous`` runs, as a child call does.
 
-    With the switch off the step goes ahead under the run's approval, as on
-    main, and only the child call waits for its own approval.
+    The person approved only the first step, so the step is not on that
+    card and waits for its own approval first.
     """
-    c.switch(monkeypatch, on=on)
     waiting = await _start_and_approve_first(
         session, stub_embedding_service, child=child, step=_FETCH3
     )
-    if on or child:
-        assert waiting.status == "awaiting_approval", waiting.error
-        result = await _approve_own_and_go_on(raise_level=True, level="dangerous")
-        assert len(await c.requests()) == 2
-    else:
-        result = waiting
-        assert len(await c.requests()) == 1
+    assert waiting.status == "awaiting_approval", waiting.error
+    result = await _approve_own_and_go_on(raise_level=True, level="dangerous")
+    assert len(await c.requests()) == 2
     assert result.status == "ok", result.error
     assert c.ran == [h.STEP_A, _FETCH3.op_id]
+
+
+async def test_the_approved_step_is_checked_at_the_level_of_its_step_check(
+    monkeypatch: pytest.MonkeyPatch,
+    stub_embedding_service: AsyncMock,
+    session: AsyncSession,
+) -> None:
+    """First wait, approval, run: the rights check of the step gets the level of its card.
+
+    The step waits for its own approval at the level of its step check. When
+    the run goes on, the check of the rights of who asked decides at that
+    same level, so it cannot judge the step at a lower one.
+    """
+    real_gate = _validate.policy_gate
+    levels: list[str | None] = []
+
+    async def _gate(**kwargs: Any) -> Any:
+        if kwargs.get("decide_only") and kwargs["descriptor"].op_id == _FETCH2.op_id:
+            level = kwargs.get("level")
+            levels.append(None if level is None else level.level)
+        return await real_gate(**kwargs)
+
+    monkeypatch.setattr(_validate, "policy_gate", _gate)
+    waiting = await _start_and_approve_first(session, stub_embedding_service, child=False)
+    assert waiting.status == "awaiting_approval", waiting.error
+    _, own = await c.requests()
+
+    result = await _approve_own_and_go_on(raise_level=False)
+
+    assert result.status == "ok", result.error
+    assert c.ran == [h.STEP_A, _FETCH2.op_id]
+    assert own.proposed_effect["safety_level"] == "dangerous"
+    assert levels == ["dangerous"]

@@ -51,7 +51,6 @@ from meho_backplane.operations.approval_queue import (
     ApprovalRequestAlreadyDecidedError,
     ApprovalRequestExpiredError,
     ParamsMismatchError,
-    SelfApprovalForbiddenError,
     approve_request,
     claim_resume,
     create_pending_request,
@@ -115,7 +114,7 @@ async def _commit_pending(
             params=call_params,
             params_hash=compute_params_hash(call_params),
             expires_at=expires_at,
-            proposed_effect={"safety_level": "caution"},
+            proposed_effect={"safety_level": "caution", "registered_level": "caution"},
         )
         await session.commit()
     return request
@@ -256,11 +255,11 @@ async def test_concurrent_reject_expire_yields_one_terminal_transition(
 async def test_overdue_request_unapprovable_and_checks_preserved(
     pg_engine: None,  # noqa: F811 — fixture
 ) -> None:
-    """The deadline gate + reviewer / self-approval / hash checks hold on Postgres (F12).
+    """The deadline gate, the one approve rule and the hash check hold on Postgres (F12).
 
-    An overdue pending row cannot be approved even with no sweep running, and
-    the pre-existing precondition checks (self-approval, params-hash) still
-    fire on the real database.
+    An overdue pending row cannot be approved even with no sweep running. An
+    Operator approves their own ``caution`` request (the one approve rule).
+    A params-hash mismatch is refused on the real database.
     """
     # Overdue row: refused by the decision-time deadline gate, no sweep needed.
     overdue = await _commit_pending(
@@ -274,15 +273,18 @@ async def test_overdue_request_unapprovable_and_checks_preserved(
             await approve_request(session, overdue.id, operator=reviewer, params=None)
     assert (await _reload(overdue.id)).status == ApprovalRequestStatus.PENDING.value
 
-    # Self-approval is still refused (requester == approver) on an in-window row.
-    params: dict[str, object] = {"path": "secret/agent"}
-    self_row = await _commit_pending(
-        requester_sub="agent:selfapprove", op_id="rectest.self", params=params
-    )
+    # An Operator approves their own caution request (requester == approver).
+    own_row = await _commit_pending(requester_sub="agent:selfapprove", op_id="rectest.own")
     requester_as_reviewer = _operator(sub="agent:selfapprove", kind=PrincipalKind.USER)
     async with get_sessionmaker()() as session:
-        with pytest.raises(SelfApprovalForbiddenError):
-            await approve_request(session, self_row.id, operator=requester_as_reviewer, params=None)
+        await approve_request(session, own_row.id, operator=requester_as_reviewer, params=None)
+        await session.commit()
+    assert (await _reload(own_row.id)).status == ApprovalRequestStatus.APPROVED.value
+
+    params: dict[str, object] = {"path": "secret/agent"}
+    self_row = await _commit_pending(
+        requester_sub="agent:mismatch", op_id="rectest.self", params=params
+    )
 
     # A params-hash mismatch is still refused on the REST (params-bearing) path.
     async with get_sessionmaker()() as session:

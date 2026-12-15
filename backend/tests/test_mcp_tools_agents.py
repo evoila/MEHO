@@ -73,6 +73,8 @@ _CREATE_ARGS: dict[str, Any] = {
     "model_tier": "deep",
     "system_prompt": "You triage incidents.",
     "turn_budget": 25,
+    # The agent has no grant yet, so MEHO asks for the pick.
+    "starting_grants": {"set": "none"},
 }
 
 

@@ -36,12 +36,14 @@ from meho_backplane.operations._preview import PreviewContext, build_proposed_ef
 from meho_backplane.operations._validate import compute_params_hash, policy_gate
 from meho_backplane.operations.approval_queue import (
     ApprovalRoleFloorError,
+    ApprovePolicy,
     approve_request,
     create_pending_request,
 )
 from meho_backplane.operations.approval_rights import approve_right
 from meho_backplane.operations.approval_sign_in_writes import approval_sign_in_check
 from meho_backplane.settings import get_settings
+from tests._fresh_sign_in_proof import fresh_proof
 from tests.test_keycloak_login_realm_every_write import _ctx, _FakeKeycloak, _Write
 from tests.test_rights_change_approval_sign_in_writes import _CLIENT_UUID, _SIGN_IN_TEXT
 from tests.test_rights_change_console_run import (
@@ -249,7 +251,13 @@ async def _row(request_id: uuid.UUID) -> ApprovalRequest:
 async def _approve(request_id: uuid.UUID, sub: str) -> None:
     row = await _row(request_id)
     async with get_sessionmaker()() as session:
-        await approve_request(session, request_id, operator=_login(sub), params=row.params)
+        await approve_request(
+            session,
+            request_id,
+            operator=_login(sub),
+            params=row.params,
+            approval_auth=fresh_proof(),
+        )
         await session.commit()
 
 
@@ -278,7 +286,9 @@ async def test_the_login_that_asked_never_approves_it_a_second_platform_admin_do
     with pytest.raises(ApprovalRoleFloorError) as exc:
         await _approve(request_id, "platform-admin-a")
     assert _SIGN_IN_TEXT in exc.value.reason_text
-    assert approve_right(_login(), await _row(request_id)).may_approve is False
+    assert (
+        approve_right(_login(), await _row(request_id), policy=ApprovePolicy()).may_approve is False
+    )
     assert (await _row(request_id)).status == ApprovalRequestStatus.PENDING.value
 
     await _approve(request_id, "platform-admin-b")

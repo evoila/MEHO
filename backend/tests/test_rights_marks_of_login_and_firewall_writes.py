@@ -10,18 +10,16 @@ say ``changes_rights`` is true. Two of them delete a firewall object, so
 they also carry ``hard_to_undo="deletes"``; the other ten carry no
 ``hard_to_undo``.
 
-No rule of MEHO reads ``changes_rights`` yet. A whole call proves it: a
+No rule of MEHO reads ``changes_rights``. A whole call proves it: a
 service login calls an operation with the mark through ``call_operation``,
-under a standing grant or under a run approval, and the call runs at once,
-with the switch ``CUSTOM_POLICY`` off and on.
+under a standing grant or under a run approval, and the call runs at once.
 
 An operation at the level ``destructive`` that deletes an object carries
-``hard_to_undo="deletes"``. Its call answers stay the ones of the code
-before the mark: a person's token and a service login with a standing grant
-both wait for approval, with the switch off and on.
+``hard_to_undo="deletes"``. The mark does not change its call answers: a
+person's token and a service login with a standing grant both wait for
+approval.
 
-With the switch ``CUSTOM_POLICY`` on as well as off, the approval answers
-of the twelve operations stay the ones in
+The approval answers of the twelve operations are the ones in
 ``tests/snapshots/approval_table.json``: whether a call needs approval, and
 why no standing grant or run approval covers it.
 
@@ -106,8 +104,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
     get_settings.cache_clear()
     clear_typed_op_snapshot()
     yield
@@ -145,12 +141,7 @@ async def test_the_stored_rows_of_a_delete_say_deletes() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("switch", ["false", "true"])
-async def test_the_approval_answers_stay_the_same_with_the_switch_off_or_on(
-    monkeypatch: pytest.MonkeyPatch, switch: str
-) -> None:
-    monkeypatch.setenv("CUSTOM_POLICY", switch)
-    get_settings.cache_clear()
+async def test_the_approval_answers_are_the_ones_of_the_table() -> None:
     expected = [
         row
         for row in json.loads(_TABLE.read_text(encoding="utf-8"))
@@ -158,7 +149,7 @@ async def test_the_approval_answers_stay_the_same_with_the_switch_off_or_on(
     ]
     actual = [
         row
-        for row in build_rows(await register_all_descriptors())
+        for row in await build_rows(await register_all_descriptors())
         if row["op_id"] in _RIGHTS_WRITES
     ]
     assert len(expected) == len(_RIGHTS_WRITES)
@@ -228,11 +219,6 @@ def handler_calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     reset_dispatcher_caches()
     reset_handler_cache()
     clear_registry()
-
-
-def _switch(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
-    monkeypatch.setenv("CUSTOM_POLICY", "true" if on else "false")
-    get_settings.cache_clear()
 
 
 def _caller(kind: PrincipalKind) -> Operator:
@@ -309,6 +295,8 @@ async def _seed_run_approval(connector_id: str, op_id: str, target_id: uuid.UUID
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await session.commit()
@@ -326,17 +314,14 @@ _REMOVE = "windns.record.remove"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("switch_on", [False, True], ids=["switch_off", "switch_on"])
 @pytest.mark.parametrize("cover", ["standing_grant", "run_approval"])
 async def test_a_grant_or_a_run_approval_covers_a_call_that_changes_rights(
-    monkeypatch: pytest.MonkeyPatch, handler_calls: list[str], switch_on: bool, cover: str
+    handler_calls: list[str], cover: str
 ) -> None:
     """A ``dangerous``, rights-changing operation and a service login's grant or run approval.
 
-    With the switch off, the call runs at once. With ``CUSTOM_POLICY`` on, the
-    fixed rule ``target_rights_waits`` holds: the call waits for a person.
+    The call runs at once: a change of rights adds no wait by itself.
     """
-    _switch(monkeypatch, switch_on)
     (row,) = [
         row
         for row in await register_all_descriptors()
@@ -362,29 +347,21 @@ async def test_a_grant_or_a_run_approval_covers_a_call_that_changes_rights(
 
     answer = await call_operation(_caller(PrincipalKind.SERVICE), arguments)
 
-    if switch_on:
-        assert answer["status"] == "awaiting_approval", answer
-        assert handler_calls == []
-        assert await _waiting_ops() == [_ENABLE]
-        return
+    # The call is ``dangerous`` on a target that is not high risk: a cover runs
+    # it by level.
     assert answer["status"] == "ok", answer
     assert handler_calls == [_ENABLE]
     assert await _waiting_ops() == []
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("switch_on", [False, True], ids=["switch_off", "switch_on"])
 @pytest.mark.parametrize(
     "kind", [PrincipalKind.USER, PrincipalKind.SERVICE], ids=["person", "service"]
 )
-async def test_a_delete_with_the_mark_waits_for_a_person_as_before(
-    monkeypatch: pytest.MonkeyPatch,
-    handler_calls: list[str],
-    switch_on: bool,
-    kind: PrincipalKind,
+async def test_a_delete_with_the_mark_waits_for_a_person(
+    handler_calls: list[str], kind: PrincipalKind
 ) -> None:
-    """The call answers of a delete are the same as before it carried ``deletes``."""
-    _switch(monkeypatch, switch_on)
+    """A delete with the ``deletes`` mark waits for a person."""
     (row,) = [
         row
         for row in await register_all_descriptors()

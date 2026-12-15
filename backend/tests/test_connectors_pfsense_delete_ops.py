@@ -17,7 +17,7 @@ Covers the connector's first two ``safety_level="destructive"`` typed ops --
   new pattern list declared.
 * **Governed-flow conformance** (full ``call_operation`` dispatch against a
   seeded recording connector): no agent path, no standing grant, no
-  self-approval even under break-glass, no satellite mint, dispatch refused
+  self-approval, no satellite mint, dispatch refused
   without a preview hash, park refused without a blast-radius block, and the
   full preview -> park (hash + blast radius) -> distinct-human approve ->
   audited resume delete. Plus the post-approval fail-closed re-checks
@@ -55,6 +55,7 @@ from meho_backplane.connectors.registry import all_connectors_v2, register_conne
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
 from meho_backplane.db.models import Target as TargetORM
+from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 from meho_backplane.operations.approval_object_check import REASON_UNREADABLE
@@ -597,44 +598,11 @@ def test_alias_delete_response_schema_accepts_outcomes() -> None:
 
 
 def test_delete_ops_fold_into_default_delete_shaped_pattern() -> None:
-    """Both op-ids match the shipped default ``*.delete`` glob -- no new list."""
-    patterns = get_settings().service_grant_delete_shaped_patterns
+    """Both op-ids match the built-in ``*.delete`` glob -- no new list."""
+    patterns = STANDING_GRANT_DELETE_PATTERNS
     assert "*.delete" in patterns  # the single source, not re-declared here
     assert _delete_shaped_reason_by_pattern(_NAT_OP, patterns) is not None
     assert _delete_shaped_reason_by_pattern(_ALIAS_OP, patterns) is not None
-
-
-@pytest.mark.asyncio
-async def test_delete_ops_fold_via_destructive_tag_even_without_pattern(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """With the ``*.delete`` glob overridden away (via the single-source env
-    var), the ``destructive`` tag still routes the grant refusal -- proving the
-    descriptor-tag single source (``_delete_shaped_reason_by_descriptor``) folds
-    the ops independently, with no new pattern list declared here."""
-    # Override the single-source pattern set to one that does NOT match the
-    # pfSense delete op-ids (the shipped SERVICE_GRANT_DELETE_SHAPED_PATTERNS
-    # override seam), so only the descriptor-tag path can refuse.
-    monkeypatch.setenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", "DELETE:*")
-    get_settings.cache_clear()
-    patterns = get_settings().service_grant_delete_shaped_patterns
-    assert patterns == ("DELETE:*",)
-    assert _delete_shaped_reason_by_pattern(_NAT_OP, patterns) is None
-
-    # But a resolved descriptor carrying the destructive tag still refuses.
-    await _bootstrap(_RecordingPfSense(config_before=_CONFIG_TWO_NAT))
-    svc = ServicePrincipalGrantService()
-    payload = ServiceGrantCreate(
-        principal_sub="svc-runner",
-        op_id=_NAT_OP,
-        connector_id=_CONNECTOR_ID,
-        target_id=None,
-        reason="unattended teardown",
-        expires_at=None,
-    )
-    with pytest.raises(GrantValidationError) as exc:
-        await svc.create(_TENANT_ID, "creator", payload)
-    assert "destructive" in str(exc.value).lower() or "delete-shaped" in str(exc.value).lower()
 
 
 # ===========================================================================
@@ -806,7 +774,9 @@ async def test_full_governed_flow_nat_delete() -> None:
 
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         approved = await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -858,7 +828,9 @@ async def test_rule_recreated_between_park_and_approval_invalidates() -> None:
 
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -902,7 +874,9 @@ async def test_full_governed_flow_alias_delete() -> None:
 
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -942,7 +916,9 @@ async def test_referenced_alias_refused_post_approval_fail_closed() -> None:
 
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -998,7 +974,7 @@ async def test_service_grant_refuses_delete_ops(op_id: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_self_approval_even_under_break_glass(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_no_self_approval() -> None:
     recorder = _RecordingPfSense(config_before=_CONFIG_TWO_NAT, config_after=_CONFIG_ONE_NAT)
     await _bootstrap(recorder)
     await _seed_target()
@@ -1014,8 +990,6 @@ async def test_no_self_approval_even_under_break_glass(monkeypatch: pytest.Monke
     call = await call_operation(requester, {**args, "preview_hash": preview["preview_hash"]})
     request_id = UUID(call["extras"]["approval_request_id"])
 
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
     async with get_sessionmaker()() as s:
         with pytest.raises(SelfApprovalForbiddenError):
             await approve_request(s, request_id, operator=requester, params=None)

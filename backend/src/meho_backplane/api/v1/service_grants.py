@@ -28,10 +28,9 @@ Route inventory
 * ``POST /api/v1/service-principals/grants`` — create a grant. Body:
   :class:`~meho_backplane.operations.service_grant_schemas.ServiceGrantCreate`.
   201 on success; 422 on a wildcard, a delete-shaped op, a past expiry, or
-  a duplicate active grant. Role: ``operator`` + human principal; a delete
-  grant (sandbox mode with ``MEHO_SANDBOX_DELETE_GRANTS_FROM_API`` on)
-  needs ``tenant_admin``, and so does a grant for an op with a role floor
-  (the ``topology.*`` writes): 403 ``role_floor_required``. A grant for
+  a duplicate active grant. Role: ``operator`` + human principal; a grant
+  for an op with a role floor (the ``topology.*`` writes) needs
+  ``tenant_admin``: 403 ``role_floor_required``. A grant for
   ``targets.register`` or ``targets.update`` is refused: a person approves
   each call of these ops (422; 403 ``role_floor_required`` below
   ``tenant_admin``).
@@ -42,9 +41,7 @@ Route inventory
 
 Role: ``operator`` (not ``tenant_admin``) — mirrors the approvals surface,
 because a standing grant is the persistent form of the same approve
-decision an operator already makes on the approval queue. The one
-exception is a delete grant (#5251): like in the web console, only a
-tenant admin creates one.
+decision an operator already makes on the approval queue.
 
 Tenant scoping: every route derives ``tenant_id`` from the JWT-validated
 :class:`~meho_backplane.auth.operator.Operator`; no surface accepts a
@@ -70,8 +67,6 @@ from meho_backplane.operations.service_grant_schemas import (
     ServiceGrantRead,
 )
 from meho_backplane.operations.service_grants import (
-    DeleteGrantConsoleOnlyError,
-    DeleteGrantNeedsTenantAdminError,
     GrantRoleFloorError,
     GrantValidationError,
     ServicePrincipalGrantService,
@@ -168,13 +163,8 @@ async def create_grant(
     ``human_principal_required`` before this runs.
     Returns 422 when the op is delete-shaped, a scope field carries a
     wildcard, ``expires_at`` is in the past, or an active grant for the
-    same fully-scoped key already exists. On an instance in sandbox mode
-    (#4622) a delete-shaped op is a delete grant. The web console creates
-    it; this route refuses it with 403 ``delete_grant_console_only`` unless
-    ``MEHO_SANDBOX_DELETE_GRANTS_FROM_API`` is on (#5251). With the setting
-    on, a tenant admin may create it here, with the same checks as the
-    console; an ``operator`` without ``tenant_admin`` gets 403
-    ``grants_require_tenant_admin``. A grant lets the service principal run
+    same fully-scoped key already exists. MEHO makes no delete grant.
+    A grant lets the service principal run
     the op with no approval, so the caller needs the op's role floor
     (the ``topology.*`` writes need ``tenant_admin``); below it the answer
     is 403 ``role_floor_required``. A grant for ``targets.register`` or
@@ -195,22 +185,12 @@ async def create_grant(
             operator.tenant_id,
             operator.sub,
             payload,
-            creator_role=operator.tenant_role,
+            creator_role=operator.effective_tenant_role,
         )
-    except DeleteGrantConsoleOnlyError as exc:
-        raise HTTPException(
-            status_code=http_status.HTTP_403_FORBIDDEN,
-            detail=f"delete_grant_console_only: {exc.message}",
-        ) from exc
     except GrantRoleFloorError as exc:
         raise HTTPException(
             status_code=http_status.HTTP_403_FORBIDDEN,
             detail=f"role_floor_required: {exc.message}",
-        ) from exc
-    except DeleteGrantNeedsTenantAdminError as exc:
-        raise HTTPException(
-            status_code=http_status.HTTP_403_FORBIDDEN,
-            detail=f"grants_require_tenant_admin: {exc.message}",
         ) from exc
     except GrantValidationError as exc:
         raise HTTPException(

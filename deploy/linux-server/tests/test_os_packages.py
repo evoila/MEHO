@@ -135,7 +135,8 @@ class OsPackagesTests(UpdateTestCase):
         )
         self.assertNotIn("trusted", sources)
         options = (
-            f"-o Dir::Etc::SourceList={work}/os-packages.list"
+            "-o Acquire::AllowInsecureRepositories=false"
+            f" -o Dir::Etc::SourceList={work}/os-packages.list"
             f" -o Dir::Etc::SourceParts={work}/sources.list.d"
             f" -o Dir::State::Lists={work}/lists"
             " -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache="
@@ -356,7 +357,10 @@ class RealAptTests(UpdateTestCase):
             lines.append(f" {hashlib.sha256(content).hexdigest()} {len(content)} {name}")
         return ("\n".join(lines) + "\n").encode()
 
-    def write_repository(self, signer: str, lists: tuple[str, ...], changed: bool = False) -> None:
+    def write_repository(
+        self, signer: str | None, lists: tuple[str, ...], changed: bool = False
+    ) -> None:
+        """signer None writes an unsigned index: Release, no InRelease."""
         deb = b"fake deb\n"
         packages = textwrap.dedent(f"""\
             Package: meho-test
@@ -370,7 +374,10 @@ class RealAptTests(UpdateTestCase):
             """).encode()
         files = {"Packages": packages, "Packages.gz": gzip.compress(packages)}
         files = {name: files[name] for name in lists}
-        signed = self.gpg(signer, "--clearsign", stdin=self.release(files))
+        release = self.release(files)
+        index = {"./Release": release}
+        if signer is not None:
+            index = {"./InRelease": self.gpg(signer, "--clearsign", stdin=release)}
         if changed:
             # apt reads one form of the list, which one depends on its
             # settings, so every form changes after the signature.
@@ -379,7 +386,7 @@ class RealAptTests(UpdateTestCase):
             changed_forms["Packages.gz"] = gzip.compress(changed_packages)
             files = {name: changed_forms[name] for name in files}
         members = {f"./{name}": content for name, content in files.items()}
-        members.update({"./InRelease": signed, f"./{DEB}": deb})
+        members.update({**index, f"./{DEB}": deb})
         self.package_file.write_bytes(tar_bytes(members))
 
     def read_index(self, apt_config: str = "") -> subprocess.CompletedProcess[str]:
@@ -421,6 +428,20 @@ class RealAptTests(UpdateTestCase):
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("[FAIL] apt could not read the OS-package file", result.stderr)
         self.assertIn("NO_PUBKEY", result.stderr)
+
+    def test_apt_settings_cannot_allow_an_unsigned_repository(self) -> None:
+        # install.sh itself sets Acquire::AllowInsecureRepositories=false, so
+        # a setting of the machine cannot make apt read an unsigned index.
+        for case, signer in {"no signature": None, "another key": "other"}.items():
+            with self.subTest(case=case):
+                self.write_repository(signer, ("Packages", "Packages.gz"))
+
+                result = self.read_index('Acquire::AllowInsecureRepositories "true";\n')
+
+                self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                self.assertIn("[FAIL] apt could not read the OS-package file", result.stderr)
+                self.assertIn("E: The repository", result.stderr)
+                self.assertIn("is not signed.", result.stderr)
 
     def test_a_package_list_changed_after_signing_is_refused(self) -> None:
         self.write_repository("evoila", ("Packages", "Packages.gz"), changed=True)

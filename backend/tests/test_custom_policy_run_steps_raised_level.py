@@ -16,13 +16,11 @@ install-wide override row of a step that declares ``safe``, by its own
 level in the code, or (for a step-gate step) by the stored row of its
 operation.
 
-With ``CUSTOM_POLICY`` on, the step goes ahead under the run's approval only
-when the person who approved the run may approve ``dangerous``: an Admin.
-Otherwise it waits for its own approval: its own request carries
-``dangerous`` and the handler is not called. When an Admin approves that
-request, the step runs once and the earlier step does not run again.
-
-With the switch off: as on main.
+The person approves only the first step, so the step under test is not
+on that approval's card. Whoever approved, it
+waits for its own approval: its own request carries ``dangerous`` and the
+handler is not called. When an Admin approves that request, the step runs
+once and the earlier step does not run again.
 
 All names and values are made up.
 """
@@ -38,15 +36,13 @@ import httpx
 import pytest
 import respx
 from httpx import ASGITransport
-from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor, OperationPolicyOverride
+from meho_backplane.db.models import ApprovalRequest, OperationPolicyOverride
 from meho_backplane.main import app
-from meho_backplane.operations.approved_run_rights import run_approver_may_approve
 from tests import _composite_wait_audit_helpers as h
 from tests import _custom_policy_run_steps_helpers as c
 from tests._custom_policy_run_steps_helpers import Step
@@ -64,7 +60,6 @@ _BIG = Step("probe.things.grow_big", "dangerous", False)
 #: A second person, who did not approve the run.
 _SECOND_SUB = "person-probe-9"
 _BOTH_PATHS = pytest.mark.parametrize("child", [False, True], ids=["step", "child-call"])
-_BOTH_STATES = pytest.mark.parametrize("on", [True, False], ids=["switch-on", "switch-off"])
 _BOTH_APPROVERS = pytest.mark.parametrize(
     "role", [TenantRole.TENANT_ADMIN, TenantRole.OPERATOR], ids=["admin", "operator"]
 )
@@ -121,9 +116,12 @@ async def _raised_run(session: AsyncSession, stub: AsyncMock, *, child: bool) ->
     return await c.start_run(c.run_op(child=child))
 
 
-def _waits(*, on: bool, role: TenantRole) -> bool:
-    """Switch on: the step waits after an Operator's approval. Switch off: as on main."""
-    return on and role is TenantRole.OPERATOR
+def _waits(*, role: TenantRole) -> bool:
+    """The step waits for both approvers.
+
+    The person approved only the first step, so the step is not on that card.
+    """
+    return True
 
 
 async def _assert(step: Step, *, child: bool, waits: bool) -> ApprovalRequest | None:
@@ -166,23 +164,19 @@ async def _approve_as(
 
 
 @_BOTH_APPROVERS
-@_BOTH_STATES
 @_BOTH_PATHS
 async def test_a_raised_step_after_an_approval_with_a_token(
-    monkeypatch: pytest.MonkeyPatch,
     client: tuple[httpx.AsyncClient, Any],
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     role: TenantRole,
-    on: bool,
     child: bool,
 ) -> None:
-    c.switch(monkeypatch, on=on)
     request_id = await _raised_run(session, stub_embedding_service, child=child)
 
     response = await c.approve_with_token(client[0], client[1], request_id, role=role)
 
-    waits = _waits(on=on, role=role)
+    waits = _waits(role=role)
     assert response.json()["dispatch_status"] == ("awaiting_approval" if waits else "ok")
     own = await _assert(_GROW, child=child, waits=waits)
     if own is not None:
@@ -193,23 +187,20 @@ async def test_a_raised_step_after_an_approval_with_a_token(
 
 
 @_BOTH_APPROVERS
-@_BOTH_STATES
 @_BOTH_PATHS
 async def test_a_raised_step_after_an_approval_in_the_web_console(
     monkeypatch: pytest.MonkeyPatch,
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     role: TenantRole,
-    on: bool,
     child: bool,
 ) -> None:
-    c.switch(monkeypatch, on=on)
     c.console_env(monkeypatch)
     request_id = await _raised_run(session, stub_embedding_service, child=child)
 
     await c.approve_in_console(request_id, c.console_person(role=role))
 
-    own = await _assert(_GROW, child=child, waits=_waits(on=on, role=role))
+    own = await _assert(_GROW, child=child, waits=_waits(role=role))
     if own is not None:
         admin = c.console_person(sub=_SECOND_SUB, role=TenantRole.TENANT_ADMIN)
         await c.approve_in_console(own.id, admin)
@@ -217,67 +208,42 @@ async def test_a_raised_step_after_an_approval_in_the_web_console(
 
 
 @_BOTH_APPROVERS
-@_BOTH_STATES
 @_BOTH_PATHS
 async def test_a_step_whose_own_level_is_dangerous_after_an_approval(
-    monkeypatch: pytest.MonkeyPatch,
     client: tuple[httpx.AsyncClient, Any],
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     role: TenantRole,
-    on: bool,
     child: bool,
 ) -> None:
     """The check holds for the code's own level too, with no override row."""
-    c.switch(monkeypatch, on=on)
     await c.register(session, stub_embedding_service, _BIG, child=child)
     request_id = await c.start_run(c.run_op(child=child))
 
     response = await c.approve_with_token(client[0], client[1], request_id, role=role)
 
-    waits = _waits(on=on, role=role)
+    waits = _waits(role=role)
     assert response.json()["dispatch_status"] == ("awaiting_approval" if waits else "ok")
     await _assert(_BIG, child=child, waits=waits)
 
 
-async def test_a_stored_level_above_the_declared_one_is_on_the_step_request(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_safe_step_with_no_stored_level_above_it_runs_at_once_for_a_person(
     client: tuple[httpx.AsyncClient, Any],
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
 ) -> None:
-    """Switch on: the step's own request carries the stored level ``dangerous``.
+    """The step declares ``safe`` and its stored row is ``safe`` too.
 
-    So an Operator cannot approve it, and an Admin can; then the step runs once.
+    A person asked for the run, and that person's own ``safe`` call runs at
+    once, so the step runs at once in the run after the approval.
     """
-    c.switch(monkeypatch, on=True)
     await c.register(session, stub_embedding_service, _GROW, child=False, stored=True)
-    async with get_sessionmaker()() as s, s.begin():
-        await s.execute(
-            update(EndpointDescriptor)
-            .where(EndpointDescriptor.op_id == _GROW.op_id)
-            .values(safety_level="dangerous")
-        )
-    request_id = await c.start_run(c.run_op(child=False))
+    first = await h.run(c.run_op(child=False), h.operator(sub="person-probe-1"))
+    assert first.status == "awaiting_approval", first.error
 
-    response = await c.approve_with_token(client[0], client[1], request_id)
+    response = await c.approve_with_token(
+        client[0], client[1], UUID(first.extras["approval_request_id"])
+    )
 
-    assert response.json()["dispatch_status"] == "awaiting_approval"
-    own = await _assert(_GROW, child=False, waits=True)
-    assert own is not None
-    operator = await _approve_as(client, own.id, TenantRole.OPERATOR)
-    assert operator.status_code == 403, operator.text
-    admin = await _approve_as(client, own.id, TenantRole.TENANT_ADMIN)
-    assert admin.status_code == 200, admin.text
-    assert admin.json()["dispatch_status"] == "ok"
-    _ran_once_after_the_admin(_GROW)
-
-
-@pytest.mark.parametrize(
-    ("level", "may"),
-    [("safe", True), ("caution", True), ("dangerous", False), ("destructive", False)],
-)
-async def test_with_no_bound_approval_only_a_low_level_counts_as_approved(
-    level: str, may: bool
-) -> None:
-    assert await run_approver_may_approve(level) is may
+    assert response.json()["dispatch_status"] == "ok", response.text
+    await c.assert_went_ahead(_GROW, child=False)

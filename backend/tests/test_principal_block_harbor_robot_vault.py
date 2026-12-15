@@ -37,6 +37,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 from ._principal_block_send_helpers import add_tenant, block_after_login, block_the_caller
@@ -122,7 +123,8 @@ def _caller() -> Operator:
 
 async def _create_robot() -> OperationResult:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(assert_all_called=False) as mock:
         mock.post(_ROBOTS_URL).respond(
             201, json={"id": 7, "name": "robot$proj+bot", "secret": "made-up-secret-zz9"}
@@ -225,7 +227,8 @@ def _block_before_the_store(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def _run(op_id: str, params: dict[str, Any], harbor_standin: _Robots) -> OperationResult:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(assert_all_called=False) as mock:
         harbor_standin.mount(mock)
         result = await dispatch(

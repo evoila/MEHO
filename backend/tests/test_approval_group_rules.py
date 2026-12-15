@@ -12,7 +12,7 @@ These tests check the code against them on the service layer and over REST:
   only by the groups the decision record names; everyone else gets 403;
 * a lower-risk change keeps the reviewer rule (#3243);
 * a machine principal never approves, also with the self-approval flag;
-* the emergency switch still covers only ``safe`` and ``caution`` changes;
+* an Operator approves their own ``safe`` or ``caution`` change;
 * the audit row and the step event say whether it was a self-approval and
   which rule allowed it.
 """
@@ -34,15 +34,12 @@ from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus, Aud
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
     ApprovalGroupForbiddenError,
-    ApprovalRule,
     NonHumanApprovalError,
-    SelfApprovalForbiddenError,
     UnauthorizedApprovalError,
     approve_request,
     create_pending_request,
     record_approval_step_event,
 )
-from meho_backplane.settings import get_settings
 from tests._oidc_jwt_helpers import APPROVAL_CLIENT_ID, mint_token
 from tests.test_api_v1_approvals_fresh_sign_in import (
     _TENANT_A,
@@ -84,7 +81,11 @@ def _person(
 
 async def _park(level: str | None, *, requester: str = _REQUESTER) -> uuid.UUID:
     """Park one change by *requester* at risk *level* and return its id."""
-    effect = None if level is None else {"op_id": "demo.change", "safety_level": level}
+    effect = (
+        None
+        if level is None
+        else {"op_id": "demo.change", "safety_level": level, "registered_level": level}
+    )
     async with get_sessionmaker()() as session:
         request = await create_pending_request(
             session,
@@ -126,11 +127,6 @@ async def _decision_payload(request_id: uuid.UUID) -> dict[str, Any]:
     raise AssertionError("no approval.decision audit row")
 
 
-def _break_glass_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
-
-
 # ---------------------------------------------------------------------------
 # Own change
 # ---------------------------------------------------------------------------
@@ -153,13 +149,13 @@ async def test_a_self_approval_group_approves_their_own_change_at_every_level(
     assert await _status(request_id) == ApprovalRequestStatus.APPROVED.value
     payload = await _decision_payload(request_id)
     assert payload["self_approved"] is True
-    assert payload["approval_rule"] == ApprovalRule.SA_OPERATOR_SELF_APPROVAL.value
+    assert payload["approval_rule"] == "approve:admin_all"
 
 
 @pytest.mark.asyncio
 async def test_the_step_event_of_a_self_approval_carries_the_same_fields() -> None:
     request_id = await _park("destructive")
-    request = await _approve(request_id, _person(_REQUESTER, sa_operator=True))
+    request = await _approve(request_id, _person(_REQUESTER, role=TenantRole.TENANT_ADMIN))
 
     with patch(_STEP_EVENT, new_callable=AsyncMock) as record:
         await record_approval_step_event(
@@ -172,64 +168,19 @@ async def test_the_step_event_of_a_self_approval_carries_the_same_fields() -> No
     assert payload["reviewed_by"] == _REQUESTER
     assert payload["reviewed_by"] == audit_payload["reviewed_by"]
     assert payload["self_approved"] is True
-    assert payload["approval_rule"] == "sa_operator_self_approval"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("level", _HIGH_RISK)
-@pytest.mark.parametrize(
-    "approver",
-    [_person(_REQUESTER), _person(_REQUESTER, role=TenantRole.READ_ONLY, approver=True)],
-    ids=["operator", "approver"],
-)
-async def test_others_cannot_approve_their_own_high_risk_change(
-    level: str, approver: Operator, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Also with the emergency switch on."""
-    _break_glass_on(monkeypatch)
-    request_id = await _park(level)
-
-    with pytest.raises(SelfApprovalForbiddenError) as exc:
-        await _approve(request_id, approver)
-
-    assert exc.value.high_risk is True
-    message = str(exc.value)
-    assert "you cannot approve your own change" in message.lower()
-    assert "MEHO-Admins group" in message
-    assert "APPROVAL_ALLOW_SELF_APPROVAL" not in message
-    assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
+    assert payload["approval_rule"] == "approve:admin_all"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("level", _LOW_RISK)
-async def test_others_cannot_approve_their_own_lower_risk_change(level: str) -> None:
-    request_id = await _park(level)
-
-    with pytest.raises(SelfApprovalForbiddenError) as exc:
-        await _approve(request_id, _person(_REQUESTER))
-
-    assert exc.value.high_risk is False
-    message = str(exc.value)
-    assert "Ask another person in MEHO-Operators or MEHO-Admins to approve it." in message
-    assert "Approvals page" in message
-    assert "APPROVAL_ALLOW_SELF_APPROVAL" not in message
-    assert "break-glass" not in message
-    assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("level", _LOW_RISK)
-async def test_the_emergency_switch_still_covers_safe_and_caution(
-    level: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _break_glass_on(monkeypatch)
+async def test_an_operator_approves_their_own_safe_or_caution_change(level: str) -> None:
     request_id = await _park(level)
 
     await _approve(request_id, _person(_REQUESTER))
 
     payload = await _decision_payload(request_id)
     assert payload["self_approved"] is True
-    assert payload["approval_rule"] == ApprovalRule.BREAK_GLASS_SELF_APPROVAL.value
+    assert payload["approval_rule"] == "approve:operator_up_to_dangerous"
 
 
 @pytest.mark.asyncio
@@ -241,7 +192,7 @@ async def test_a_display_name_never_makes_a_self_approval() -> None:
 
     payload = await _decision_payload(request_id)
     assert payload["self_approved"] is False
-    assert payload["approval_rule"] == ApprovalRule.REVIEWER.value
+    assert payload["approval_rule"] == "approve:operator_up_to_dangerous"
 
 
 # ---------------------------------------------------------------------------
@@ -268,43 +219,12 @@ async def test_the_named_groups_approve_another_persons_high_risk_change(
     assert await _status(request_id) == ApprovalRequestStatus.APPROVED.value
     payload = await _decision_payload(request_id)
     assert payload["self_approved"] is False
-    assert payload["approval_rule"] == ApprovalRule.SA_OPERATOR_OR_ADMIN.value
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("level", _HIGH_RISK)
-@pytest.mark.parametrize(
-    "approver",
-    [
-        _person(_OTHER),
-        _person(_OTHER, role=TenantRole.READ_ONLY, approver=True),
-    ],
-    ids=["operator", "approver"],
-)
-async def test_other_groups_cannot_approve_another_persons_high_risk_change(
-    level: str, approver: Operator
-) -> None:
-    request_id = await _park(level)
-
-    with pytest.raises(ApprovalGroupForbiddenError) as exc:
-        await _approve(request_id, approver)
-
-    assert isinstance(exc.value, UnauthorizedApprovalError)
-    assert exc.value.safety_level == level
-    assert "Only a MEHO-Admin may approve" in str(exc.value)
-    assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
+    assert payload["approval_rule"] == "approve:admin_all"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("level", _LOW_RISK)
-@pytest.mark.parametrize(
-    "approver",
-    [
-        _person(_OTHER),
-        _person(_OTHER, role=TenantRole.READ_ONLY, approver=True),
-    ],
-    ids=["operator", "approver"],
-)
+@pytest.mark.parametrize("approver", [_person(_OTHER)], ids=["operator"])
 async def test_a_lower_risk_change_keeps_the_reviewer_rule(level: str, approver: Operator) -> None:
     """A ``requires_approval`` change keeps the reviewer rule."""
     request_id = await _park(level)
@@ -313,7 +233,7 @@ async def test_a_lower_risk_change_keeps_the_reviewer_rule(level: str, approver:
 
     payload = await _decision_payload(request_id)
     assert payload["self_approved"] is False
-    assert payload["approval_rule"] == ApprovalRule.REVIEWER.value
+    assert payload["approval_rule"] == "approve:operator_up_to_dangerous"
 
 
 @pytest.mark.asyncio
@@ -342,8 +262,8 @@ async def test_a_change_without_a_level_needs_a_destructive_approver(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "approver",
-    [_person(_OTHER, sa_operator=True), _person(_OTHER, role=TenantRole.TENANT_ADMIN)],
-    ids=["sa-operator", "admin"],
+    [_person(_OTHER, role=TenantRole.TENANT_ADMIN)],
+    ids=["admin"],
 )
 async def test_the_named_groups_approve_a_change_without_a_level(approver: Operator) -> None:
     request_id = await _park(None)
@@ -351,21 +271,7 @@ async def test_the_named_groups_approve_a_change_without_a_level(approver: Opera
     await _approve(request_id, approver)
 
     payload = await _decision_payload(request_id)
-    assert payload["approval_rule"] == ApprovalRule.SA_OPERATOR_OR_ADMIN.value
-
-
-@pytest.mark.asyncio
-async def test_the_emergency_switch_does_not_cover_an_own_change_without_a_level(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _break_glass_on(monkeypatch)
-    request_id = await _park(None)
-
-    with pytest.raises(SelfApprovalForbiddenError) as exc:
-        await _approve(request_id, _person(_REQUESTER))
-
-    assert exc.value.high_risk is True
-    assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
+    assert payload["approval_rule"] == "approve:admin_all"
 
 
 @pytest.mark.asyncio
@@ -457,27 +363,6 @@ async def test_rest_an_sa_operators_token_is_read_as_an_operator_and_refused(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["approve", "decide"])
-async def test_rest_an_operator_cannot_approve_their_own_dangerous_change(
-    route: str,
-    _client: tuple[httpx.AsyncClient, Any],  # noqa: F811
-    _fake_resume: list[uuid.UUID],  # noqa: F811
-) -> None:
-    ac, key = _client
-    request_id = await _park("dangerous", requester="op-plain")
-
-    response = await _post(ac, route, request_id, _rest_token(key, "op-plain"))
-
-    assert response.status_code == 403, response.text
-    detail = response.json()["detail"]
-    assert detail.startswith("self_approval_forbidden:")
-    assert "Only members of the MEHO-Admins group" in detail
-    assert "Ask another person in MEHO-Admins to approve it." in detail
-    assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
-    assert _fake_resume == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["approve", "decide"])
 async def test_rest_an_operator_cannot_approve_another_persons_destructive_change(
     route: str,
     _client: tuple[httpx.AsyncClient, Any],  # noqa: F811
@@ -492,14 +377,14 @@ async def test_rest_an_operator_cannot_approve_another_persons_destructive_chang
     detail = response.json()["detail"]
     assert detail.startswith("approval_group_required:")
     assert "destructive change" in detail
-    assert "Only a MEHO-Admin may approve" in detail
+    assert "Only an Admin or a Platform Admin may approve" in detail
     assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
     assert _fake_resume == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["approve", "decide"])
-async def test_rest_an_admin_approves_their_own_destructive_change_after_a_fresh_sign_in(
+async def test_rest_an_admin_approves_their_own_destructive_change_with_an_approval_sign_in(
     route: str,
     _client: tuple[httpx.AsyncClient, Any],  # noqa: F811
     _fake_resume: list[uuid.UUID],  # noqa: F811
@@ -515,8 +400,8 @@ async def test_rest_an_admin_approves_their_own_destructive_change_after_a_fresh
     assert _fake_resume == [request_id]
     payload = await _decision_payload(request_id)
     assert payload["self_approved"] is True
-    assert payload["approval_rule"] == "sa_operator_self_approval"
-    assert payload["approval_auth"]["method"] == "fresh_sign_in"
+    assert payload["approval_rule"] == "approve:admin_all"
+    assert payload["approval_auth"]["method"] == "approval_sign_in"
 
 
 @pytest.mark.asyncio
@@ -526,7 +411,7 @@ async def test_rest_an_admin_with_a_plain_token_cannot_approve_their_own_change(
     _client: tuple[httpx.AsyncClient, Any],  # noqa: F811
     _fake_resume: list[uuid.UUID],  # noqa: F811
 ) -> None:
-    """A plain API token never approves, also for an admin (the fresh sign-in rules)."""
+    """A plain API token never approves, also for an admin: it is no approval sign-in."""
     ac, key = _client
     request_id = await _park("destructive", requester="op-admin")
     plain = mint_token(
@@ -539,6 +424,6 @@ async def test_rest_an_admin_with_a_plain_token_cannot_approve_their_own_change(
     response = await _post(ac, route, request_id, plain)
 
     assert response.status_code == 401, response.text
-    assert response.json()["detail"].startswith("fresh_sign_in_required:")
+    assert response.json()["detail"].startswith("approval_sign_in_required:")
     assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
     assert _fake_resume == []

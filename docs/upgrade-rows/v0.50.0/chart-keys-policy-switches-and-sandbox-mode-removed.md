@@ -1,0 +1,5 @@
+## Note
+The Helm chart no longer has the keys `config.policy.classification`, `config.policy.engineShadow`, `config.policy.approverRouting`, `config.policy.customPolicy`, `sandboxMode.enabled` and `sandboxMode.confirmHost`. MEHO reads none of these settings. Helm refuses a values file that still sets one of them ("additional properties ... not allowed"), and the upgrade does not run.
+
+## Action
+Remove these keys from your values file before the upgrade. If you had `config.policy.customPolicy`, `config.policy.classification` or `config.policy.approverRouting` set to `true`, first read the row of `CUSTOM_POLICY`, `POLICY_CLASSIFICATION` or `POLICY_APPROVER_ROUTING` on this page: it says what changes and what to add to the policy file so that the same calls keep waiting. If you had `sandboxMode.enabled: true` on a test install, set `config.yoloMode.enabled: true` and `config.yoloMode.robotSub` instead. An install that set none of them to `true` only removes the keys: no call gets another answer.

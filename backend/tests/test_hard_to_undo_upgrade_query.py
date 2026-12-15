@@ -1,17 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The query of the upgrade row lists exactly the grants the switch stops.
+"""The query of the upgrade row lists the live grants of an operation that is hard to undo.
 
 The query in ``docs/upgrade-rows/v0.49.0/hard-to-undo-no-standing-grant.md``
 lists a standing grant when it is live (not revoked, not expired), its
 connector id names the stored row the way a call reads it, and the row a
 call of the grant's tenant uses has ``hard_to_undo``. Each case also makes
-the direct call of the grant over REST, with ``CUSTOM_POLICY`` off and on.
-Both directions hold: every grant whose call runs with the switch off and
-waits with it on is listed; a listed grant never lets the call run with the
-switch on; a grant that is not listed gives the same answer with the switch
-off and on. A listed grant can also let no call run with the switch off,
+the direct call of the grant over REST and checks its answer. A live grant
+lets the call run, also when it is listed. A listed grant lets no call run
 when its operation is turned off for the tenant or is ``destructive``.
 
 The connectors, the operations and the target are made up.
@@ -36,20 +33,19 @@ from meho_backplane.db.models import (
     ServicePrincipalGrant,
     TenantOperationSetting,
 )
+from tests._grant_rows import grant_use_rows, seed_grant_row
 from tests._hard_to_undo_helpers import (
     RUNS,
     SERVICE,
     TENANT,
     add_connector,
     call,
-    custom_policy,
     finish,
     register_op,
     seed_target,
     service_client,
     start,
 )
-from tests._sandbox_mode_helpers import grant_use_rows, seed_grant_row
 
 _UPGRADE_ROW = (
     Path(__file__).resolve().parents[2]
@@ -159,100 +155,92 @@ async def _turn_off_for_tenant(op_id: str, *, product: str, version: str, impl_i
         await session.commit()
 
 
-async def _calls(
-    monkeypatch: pytest.MonkeyPatch,
+async def _call_answer(
     client: tuple[httpx.AsyncClient, Any],
     *,
     grant_id: uuid.UUID,
     connector_id: str,
     op_id: str,
     target: str,
-) -> tuple[str, str]:
-    """Call the operation with the switch off, then on: did it run, wait or get refused?"""
-    answers: list[str] = []
-    for on in (False, True):
-        custom_policy(monkeypatch, on=on)
-        runs_before = len(RUNS)
-        uses_before = len(await grant_use_rows(grant_id))
-        result = await call(client, connector_id=connector_id, op_id=op_id, target=target)
-        if result["status"] == "ok":
-            assert len(RUNS) == runs_before + 1
-            assert len(await grant_use_rows(grant_id)) == uses_before + 1
-            answers.append("runs")
-        else:
-            assert len(RUNS) == runs_before, result
-            assert len(await grant_use_rows(grant_id)) == uses_before
-            if result["status"] == "awaiting_approval":
-                answers.append("waits")
-            else:
-                code = (result.get("extras") or {}).get("error_code")
-                answers.append(f"{result['status']}:{code}")
-    return answers[0], answers[1]
+) -> str:
+    """Call the operation: did it run, wait or get refused?"""
+    runs_before = len(RUNS)
+    uses_before = len(await grant_use_rows(grant_id))
+    result = await call(client, connector_id=connector_id, op_id=op_id, target=target)
+    if result["status"] == "ok":
+        assert len(RUNS) == runs_before + 1
+        assert len(await grant_use_rows(grant_id)) == uses_before + 1
+        return "runs"
+    assert len(RUNS) == runs_before, result
+    assert len(await grant_use_rows(grant_id)) == uses_before
+    if result["status"] == "awaiting_approval":
+        return "waits"
+    code = (result.get("extras") or {}).get("error_code")
+    return f"{result['status']}:{code}"
 
 
 async def test_case_7_a_live_grant_of_a_hard_to_undo_op_is_listed(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await register_op(_HALT, "stops", product="cowapi", version="1.x", impl_id="cowapi")
     await seed_target(_TARGET, product="cowapi", version="1.x")
     grant_id = await _grant(_COWAPI, _HALT)
 
     assert await _listed() == [(_COWAPI, _HALT)]
-    off, on = await _calls(
-        monkeypatch, client, grant_id=grant_id, connector_id=_COWAPI, op_id=_HALT, target=_TARGET
+    answer = await _call_answer(
+        client, grant_id=grant_id, connector_id=_COWAPI, op_id=_HALT, target=_TARGET
     )
-    assert (off, on) == ("runs", "waits")
+    assert answer == "runs"
 
 
 async def test_case_8_a_grant_on_a_connector_without_a_version_is_listed(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await register_op(_LITE_HALT, "stops", product="cowlite", version="", impl_id="")
     await seed_target(_LITE_TARGET, product="cowlite", version="")
     grant_id = await _grant(_COWLITE, _LITE_HALT)
 
     assert await _listed() == [(_COWLITE, _LITE_HALT)]
-    off, on = await _calls(
-        monkeypatch,
+    answer = await _call_answer(
         client,
         grant_id=grant_id,
         connector_id=_COWLITE,
         op_id=_LITE_HALT,
         target=_LITE_TARGET,
     )
-    assert (off, on) == ("runs", "waits")
+    assert answer == "runs"
 
 
 async def test_case_9_an_expired_grant_is_not_listed(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await register_op(_HALT, "stops", product="cowapi", version="1.x", impl_id="cowapi")
     await seed_target(_TARGET, product="cowapi", version="1.x")
     grant_id = await _grant(_COWAPI, _HALT, expires_at=datetime.now(UTC) - timedelta(days=1))
 
     assert await _listed() == []
-    off, on = await _calls(
-        monkeypatch, client, grant_id=grant_id, connector_id=_COWAPI, op_id=_HALT, target=_TARGET
+    answer = await _call_answer(
+        client, grant_id=grant_id, connector_id=_COWAPI, op_id=_HALT, target=_TARGET
     )
-    assert (off, on) == ("waits", "waits")
+    assert answer == "waits"
 
 
 async def test_case_10_a_revoked_grant_is_not_listed(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await register_op(_HALT, "stops", product="cowapi", version="1.x", impl_id="cowapi")
     await seed_target(_TARGET, product="cowapi", version="1.x")
     grant_id = await _grant(_COWAPI, _HALT, revoked_at=datetime.now(UTC))
 
     assert await _listed() == []
-    off, on = await _calls(
-        monkeypatch, client, grant_id=grant_id, connector_id=_COWAPI, op_id=_HALT, target=_TARGET
+    answer = await _call_answer(
+        client, grant_id=grant_id, connector_id=_COWAPI, op_id=_HALT, target=_TARGET
     )
-    assert (off, on) == ("waits", "waits")
+    assert answer == "waits"
 
 
 async def test_case_11_a_tenant_copy_without_the_field_is_not_listed(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await register_op(_RESET, "overwrites", product="cowapi", version="1.x", impl_id="cowapi")
     await _tenant_copy(_RESET, None)
@@ -260,14 +248,14 @@ async def test_case_11_a_tenant_copy_without_the_field_is_not_listed(
     grant_id = await _grant(_COWAPI, _RESET)
 
     assert await _listed() == []
-    off, on = await _calls(
-        monkeypatch, client, grant_id=grant_id, connector_id=_COWAPI, op_id=_RESET, target=_TARGET
+    answer = await _call_answer(
+        client, grant_id=grant_id, connector_id=_COWAPI, op_id=_RESET, target=_TARGET
     )
-    assert (off, on) == ("runs", "runs")
+    assert answer == "runs"
 
 
 async def test_case_12_a_tenant_copy_with_the_field_is_listed(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await register_op(_RESET, None, product="cowapi", version="1.x", impl_id="cowapi")
     await _tenant_copy(_RESET, "deletes")
@@ -275,14 +263,14 @@ async def test_case_12_a_tenant_copy_with_the_field_is_listed(
     grant_id = await _grant(_COWAPI, _RESET)
 
     assert await _listed() == [(_COWAPI, _RESET)]
-    off, on = await _calls(
-        monkeypatch, client, grant_id=grant_id, connector_id=_COWAPI, op_id=_RESET, target=_TARGET
+    answer = await _call_answer(
+        client, grant_id=grant_id, connector_id=_COWAPI, op_id=_RESET, target=_TARGET
     )
-    assert (off, on) == ("runs", "waits")
+    assert answer == "runs"
 
 
 async def test_case_18_a_grant_of_an_op_turned_off_for_the_tenant_is_listed(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await register_op(_OFF_HALT, "stops", product="cowoff", version="1.x", impl_id="cowoff")
     await _turn_off_for_tenant(_OFF_HALT, product="cowoff", version="1.x", impl_id="cowoff")
@@ -290,19 +278,18 @@ async def test_case_18_a_grant_of_an_op_turned_off_for_the_tenant_is_listed(
     grant_id = await _grant(_COWOFF, _OFF_HALT)
 
     assert await _listed() == [(_COWOFF, _OFF_HALT)]
-    off, on = await _calls(
-        monkeypatch,
+    answer = await _call_answer(
         client,
         grant_id=grant_id,
         connector_id=_COWOFF,
         op_id=_OFF_HALT,
         target=_OFF_TARGET,
     )
-    assert (off, on) == ("error:unknown_op", "error:unknown_op")
+    assert answer == "error:unknown_op"
 
 
 async def test_case_19_a_grant_of_a_destructive_op_is_listed(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     await register_op(
         _TOP_HALT,
@@ -316,8 +303,7 @@ async def test_case_19_a_grant_of_a_destructive_op_is_listed(
     grant_id = await _grant(_COWTOP, _TOP_HALT)
 
     assert await _listed() == [(_COWTOP, _TOP_HALT)]
-    off, on = await _calls(
-        monkeypatch,
+    answer = await _call_answer(
         client,
         grant_id=grant_id,
         connector_id=_COWTOP,
@@ -325,4 +311,4 @@ async def test_case_19_a_grant_of_a_destructive_op_is_listed(
         target=_TOP_TARGET,
     )
     # No grant covers a destructive call, so it never runs: without a preview first it is refused.
-    assert (off, on) == ("denied:preview_binding_required", "denied:preview_binding_required")
+    assert answer == "denied:preview_binding_required"

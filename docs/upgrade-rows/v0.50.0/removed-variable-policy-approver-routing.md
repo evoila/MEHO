@@ -1,0 +1,5 @@
+## Note
+MEHO no longer reads the install variable `POLICY_APPROVER_ROUTING`. The one approve rule and the `approvals` part of the policy file decide who may approve. **MEHO does not start while `POLICY_APPROVER_ROUTING` is set to a true value**; the start message names the variable. With any other value MEHO starts and writes one warning. What changes on an install that had it on, when the variable is taken out: the `routing` section of a policy file no longer limits who may approve, and no binding of a policy file changes the role of a login. So more people may approve a request than before, for example an Operator approves a `dangerous` change that the routing gave only to Admins.
+
+## Action
+Take `POLICY_APPROVER_ROUTING` out of the install settings in the same change that installs 0.50 (Helm: remove `config.policy.approverRouting` from your values file). Right after the upgrade, import a policy file with the higher roles: an entry under `approvals.levels` for a level (for example `dangerous: Admin`), and an entry under `approvals.operations` for one operation. Approve that import first, and approve no other request while it waits.

@@ -62,7 +62,7 @@ Backend-agnostic federation proof (#2231)
 The four-step chain above describes the Vault deployment — the default
 and, until #2230, the only credential backend. The proof is now
 dispatched on ``config.credentialBackend`` / ``CREDENTIAL_BACKEND``: a
-Vault install takes the unchanged ``vault.kv.read`` path
+Vault install takes the ``vault.kv.read_hidden`` path
 (:func:`_probe_vault_federation`, zero migration); any other backend
 (``gsm`` on a GCP-native install) reads its designated probe secret
 through the credential-backend seam (:func:`_probe_backend_federation`).
@@ -91,9 +91,6 @@ from meho_backplane.auth.approval_sign_in_flow import (
     ApprovalSignInStatus,
     read_approval_sign_in,
     read_web_approval_sign_in,
-    sign_in_level_for_status,
-    sign_in_level_warning,
-    web_sign_in_level_warning,
 )
 from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.jwt import verify_jwt_allow_unchosen
@@ -129,7 +126,6 @@ from meho_backplane.operations.addon_pairing import AddonPairingService
 from meho_backplane.operations.addon_pairing_contract import is_contract_compatible
 from meho_backplane.operations.catalog_release import catalog_release_status
 from meho_backplane.operations.unpriced_model import is_model_priced
-from meho_backplane.sandbox_mode import sandbox_mode_label
 from meho_backplane.settings import get_settings
 from meho_backplane.version import build_git_sha
 from meho_backplane.yolo_mode import yolo_mode_active, yolo_mode_label
@@ -150,6 +146,12 @@ _VAULT_BACKEND_KIND: str = "vault"
 #: which secret to read is explicitly out of scope for v0.1; product
 #: routes added post-Goal-2 will read different paths.
 _FEDERATION_PROOF_PATH: str = "meho/test/federation"
+
+#: The operation of the proof read. It logs in to Vault as the caller and
+#: reads the proof secret, and it answers with the key names and the version,
+#: never a value. So it is ``safe`` and runs at once; ``vault.kv.read`` can
+#: return values and waits for a person.
+_FEDERATION_PROOF_OP_ID: str = "vault.kv.read_hidden"
 
 #: GCP Secret Manager secret name the GSM-backend federation proof reads
 #: under ``Settings.gsm_project`` (``config.gsmProject`` / ``GSM_PROJECT``).
@@ -198,8 +200,15 @@ class OperatorIdentity(BaseModel):
     ``model_dump(mode="json")`` — the same wire shape the
     ``meho://tenant/<id>/info`` resource returns.
 
+    ``tenant_role`` is the role MEHO decides with
+    (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):
+    ``tenant_admin`` for a platform admin, whatever their role group in
+    the tenant is. It is the same value as ``operator_role`` of the tenant
+    info resource.
+
     ``tenants`` (#5239) lists every tenant of the person, with the role
-    in each, when the token carries a tenant list (empty otherwise). A
+    of the person's group in each, when the token carries a tenant list
+    (empty otherwise). A
     login with several tenants that chose none gets ``tenant_id`` and
     ``tenant_role`` as ``None``: the status answer then only lists the
     tenants.
@@ -231,8 +240,8 @@ def _operator_identity(operator: Operator) -> OperatorIdentity:
 
     def _entry_role(entry: TenantMembership) -> TenantRole:
         role = group_grant(entry.group).role
-        if in_agent_run and not role_at_least(operator.tenant_role, role):
-            return operator.tenant_role
+        if in_agent_run and not role_at_least(operator.effective_tenant_role, role):
+            return operator.effective_tenant_role
         return role
 
     return OperatorIdentity(
@@ -240,7 +249,7 @@ def _operator_identity(operator: Operator) -> OperatorIdentity:
         name=operator.name,
         email=operator.email,
         tenant_id=operator.tenant_id if chosen else None,
-        tenant_role=operator.tenant_role if chosen else None,
+        tenant_role=operator.effective_tenant_role if chosen else None,
         tenants=[
             TenantEntry(
                 tenant_id=entry.tenant_id,
@@ -355,28 +364,17 @@ class ApprovalsStatus(BaseModel):
     """The approval settings in force.
 
     ``custody`` is the state of the approval key: ``configured``,
-    ``missing`` or ``malformed``. ``effective_posture`` says whether a
-    second person must approve (``four_eyes_enforced``) or one operator
-    may approve their own request (``single_operator_break_glass``).
+    ``missing`` or ``malformed``.
     ``delegated_decision_posture`` says whether a decision made on
     someone else's instruction is allowed: ``lab_class_delegation_allowed``
     only while test mode (``YOLO_MODE``) is on, else
-    ``production_own_hand_only``. The first two values come from
-    :func:`meho_backplane.features.build_features_block`; all three are
+    ``production_own_hand_only``. ``custody`` comes from
+    :func:`meho_backplane.features.build_features_block`; both are
     state words only, never a key value. ``sign_in`` is the state of the
     approval client's own login flow in Keycloak
-    (:mod:`meho_backplane.auth.approval_sign_in_flow`). ``sign_in_level``
-    is the value of ``APPROVAL_SIGN_IN_LEVEL``: ``off``,
-    ``observe``, ``auto`` or ``required``. ``sign_in_level_in_force`` is
-    what MEHO does now with an approval sign-in that lacks the approval
-    level: ``off``, ``observe`` or ``required`` (``auto`` is ``observe``
-    only while ``sign_in`` shows for sure that the realm does not give the
-    level, and ``required`` when it is ``ok`` or its read failed).
-    ``web_sign_in`` and ``web_sign_in_level_in_force`` are the same for the
-    console's approval client: ``auto`` reads each client's
-    binding, so the two can differ. ``sign_in_level_warning`` is a short
-    sentence whenever the level is not required in practice for either
-    client or a read failed, else ``None``.
+    (:mod:`meho_backplane.auth.approval_sign_in_flow`), and ``web_sign_in``
+    the same for the console's approval client. Both are shown only: they
+    decide no approve.
     ``rights_change_admins`` is the number of tenant admins and platform
     admins of the caller's tenant together
     (:mod:`meho_backplane.auth.tenant_admins`), or ``None`` when MEHO cannot
@@ -386,14 +384,9 @@ class ApprovalsStatus(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     custody: str
-    effective_posture: str
     delegated_decision_posture: str
     sign_in: ApprovalSignInStatus | None = None
-    sign_in_level: str | None = None
-    sign_in_level_in_force: str | None = None
     web_sign_in: ApprovalSignInStatus | None = None
-    web_sign_in_level_in_force: str | None = None
-    sign_in_level_warning: str | None = None
     rights_change_admins: int | None = None
 
 
@@ -592,11 +585,6 @@ class HealthResponse(BaseModel):
     (:class:`SurfaceSummary`). Both have empty defaults so older response
     decoders keep working; the handler always fills them.
 
-    ``sandbox_mode`` (#4622) is ``"on"`` or ``"off"``: whether this
-    instance lets a standing grant made in the web console cover a delete
-    by a service principal. ``meho status`` prints one line when it is on.
-    The default ``"off"`` keeps older response decoders working.
-
     ``yolo_mode`` is ``"on"`` or ``"off"``: whether test mode
     (``YOLO_MODE``, :mod:`meho_backplane.yolo_mode`) is on for this
     install. With it on, one robot login approves waiting requests in the
@@ -643,7 +631,6 @@ class HealthResponse(BaseModel):
     pairings: list[PairingHealth] = []
     granted_scopes: list[str] = []
     surface_summary: SurfaceSummary = SurfaceSummary()
-    sandbox_mode: str = "off"
     yolo_mode: str = "off"
     readiness: ReadinessStatus | None = None
     approvals: ApprovalsStatus | None = None
@@ -739,11 +726,12 @@ async def _probe_vault_federation(
 ) -> VaultStatus:
     """Run the federation-proof Vault chain via the G0.6 dispatcher.
 
-    Dispatches the ``vault.kv.read`` typed op through
+    Dispatches the ``vault.kv.read_hidden`` typed op through
     :func:`~meho_backplane.operations.dispatch` so the route inherits the
     substrate's parameter validation, policy gate, audit-log write,
     broadcast publish, and JSONFlux wrapping in one place. The
-    connector's :func:`~meho_backplane.connectors.vault.ops.vault_kv_read`
+    connector's
+    :func:`~meho_backplane.connectors.vault.ops_kv_read_hidden.vault_kv_read_hidden`
     handler is module-level and is invoked by the dispatcher's typed
     branch directly — :class:`VaultConnector`'s ``execute`` shim is **not**
     in this call chain.
@@ -752,7 +740,7 @@ async def _probe_vault_federation(
     are conveyed through:
 
     * ``result.status == "ok"`` -> full success; ``result.result``
-      carries ``{"data": <secret>, "version": <int|None>}``.
+      carries the key names and the ``version`` of the secret, never a value.
     * ``result.status == "error"`` + ``error_code == "connector_error"``
       with ``exception_class`` in :data:`_VAULT_LOGIN_PHASE_EXCEPTION_CLASSES`
       -> login-phase failure (Vault unreachable, role denied, or any
@@ -764,20 +752,20 @@ async def _probe_vault_federation(
     controllable URL substrings never leak into a 200 response body
     or into a structlog payload.
     """
-    # The vault.kv.read handler reads the operator JWT from the
+    # The vault.kv.read_hidden handler reads the operator JWT from the
     # request-scoped Operator (G0.8-T3 #629), not a target row; the
     # connector is resolved by connector_id, so target is None.
     with log_without_store_text():
         result = await dispatch(
             operator=operator,
             connector_id="vault-1.x",
-            op_id="vault.kv.read",
+            op_id=_FEDERATION_PROOF_OP_ID,
             target=None,
             params={"path": _FEDERATION_PROOF_PATH},
         )
 
     if result.status == "ok":
-        # The handler returns ``{"data": <secret>, "version": <int|None>}``;
+        # The handler returns the key names and ``version`` (never a value);
         # the dispatcher's default reducer passes this small scalar dict
         # through as ``result.result`` unchanged.
         payload = result.result if isinstance(result.result, dict) else {}
@@ -908,7 +896,7 @@ async def _probe_federation(operator: Operator, log: Any) -> VaultStatus:
 
     On Vault (the default, ``config.credentialBackend == "vault"``) this is
     the unchanged :func:`_probe_vault_federation` dispatch path — same
-    ``vault.kv.read`` op, same audit / policy-gate / broadcast, zero
+    ``vault.kv.read_hidden`` op, same audit / policy-gate / broadcast, zero
     migration. Any other backend routes through
     :func:`_probe_backend_federation` over the credential-backend seam.
 
@@ -926,9 +914,11 @@ async def _federation_status_for(operator: Operator, log: Any) -> VaultStatus:
 
     A caller below :data:`_FEDERATION_CHECK_ROLE` gets
     :data:`_FEDERATION_NOT_CHECKED_FOR_ROLE`: no login to the credential
-    backend and no secret read, whatever the backend is.
+    backend and no secret read, whatever the backend is. The role is the
+    one every role check reads, so a platform admin holds it in every
+    tenant.
     """
-    if not role_at_least(operator.tenant_role, _FEDERATION_CHECK_ROLE):
+    if not role_at_least(operator.effective_tenant_role, _FEDERATION_CHECK_ROLE):
         return _FEDERATION_NOT_CHECKED_FOR_ROLE
     return await _probe_federation(operator, log)
 
@@ -1038,13 +1028,11 @@ def _approvals_and_features() -> tuple[ApprovalsStatus, list[FeatureStatus]]:
     block = build_features_block(settings)
     approvals = ApprovalsStatus(
         custody=block["approval_custody"]["custody"],
-        effective_posture=block["approval_queue"]["effective_posture"],
         delegated_decision_posture=(
             "lab_class_delegation_allowed"
             if yolo_mode_active(settings)
             else "production_own_hand_only"
         ),
-        sign_in_level=settings.approval_sign_in_level,
     )
     features = [
         FeatureStatus(
@@ -1060,25 +1048,8 @@ def _approvals_and_features() -> tuple[ApprovalsStatus, list[FeatureStatus]]:
 def _with_sign_in(
     approvals: ApprovalsStatus, sign_in: ApprovalSignInStatus, web_sign_in: ApprovalSignInStatus
 ) -> ApprovalsStatus:
-    """Add the state of both approval clients and what it means for the level (#6281, #6282)."""
-    mode = approvals.sign_in_level or "auto"
-    warnings = [
-        w
-        for w in (
-            sign_in_level_warning(mode, sign_in),
-            web_sign_in_level_warning(mode, web_sign_in),
-        )
-        if w
-    ]
-    return approvals.model_copy(
-        update={
-            "sign_in": sign_in,
-            "sign_in_level_in_force": sign_in_level_for_status(mode, sign_in),
-            "web_sign_in": web_sign_in,
-            "web_sign_in_level_in_force": sign_in_level_for_status(mode, web_sign_in),
-            "sign_in_level_warning": " ".join(warnings) or None,
-        }
-    )
+    """Add the state of both approval clients (#6280, #6282)."""
+    return approvals.model_copy(update={"sign_in": sign_in, "web_sign_in": web_sign_in})
 
 
 async def build_health_response(operator: Operator) -> HealthResponse:
@@ -1122,7 +1093,6 @@ async def build_health_response(operator: Operator) -> HealthResponse:
         pairings=await _pairing_health(operator.tenant_id),
         granted_scopes=sorted(operator.scopes),
         surface_summary=await _surface_summary(operator),
-        sandbox_mode=sandbox_mode_label(),
         yolo_mode=yolo_mode_label(),
         readiness=await _readiness_status(),
         approvals=approvals,

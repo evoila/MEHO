@@ -2,12 +2,13 @@
   "Admin, token / caution": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -25,9 +26,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -35,23 +34,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.caution",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=caution; a call made with a token runs only safe operations at once, so this waits for an approval click (#3980)",
+      "reason": "a person approves this call (level in force: caution; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Admin, token / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -69,9 +76,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -79,23 +84,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=dangerous; a call made with a token runs only safe operations at once, so this waits for an approval click (#3980)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Admin, token / destructive": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -113,9 +125,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -124,12 +134,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.destructive",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=destructive; mandatory human approval \u2014 every non-agent principal parks (routed to the approval queue), never auto-executes, and no standing grant can pre-clear it (#3183)",
+      "reason": "a destructive operation always waits for a person's approval (level in force: destructive; code_level; rule model:destructive_waits)",
       "verdict": "wait"
     }
   },
@@ -152,9 +168,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -173,12 +187,13 @@
   "Admin, token / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -196,9 +211,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -206,12 +219,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "the operation is set to always wait for approval",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
@@ -234,9 +253,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -255,11 +272,13 @@
   "Admin, web console / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -277,9 +296,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -287,23 +304,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=dangerous; in the web interface only safe and caution operations run at once, so this waits for an approval click (#3980)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Admin, web console / destructive": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -321,9 +345,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -332,12 +354,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.destructive",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=destructive; mandatory human approval \u2014 every non-agent principal parks (routed to the approval queue), never auto-executes, and no standing grant can pre-clear it (#3183)",
+      "reason": "a destructive operation always waits for a person's approval (level in force: destructive; code_level; rule model:destructive_waits)",
       "verdict": "wait"
     }
   },
@@ -360,9 +388,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -381,12 +407,13 @@
   "Admin, web console / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -404,9 +431,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -414,24 +439,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "the operation is set to always wait for approval",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Operator, token / caution": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -449,9 +481,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -459,23 +489,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.caution",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=caution; a call made with a token runs only safe operations at once, so this waits for an approval click (#3980)",
+      "reason": "a person approves this call (level in force: caution; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Operator, token / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -493,9 +531,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -503,23 +539,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=dangerous; a call made with a token runs only safe operations at once, so this waits for an approval click (#3980)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Operator, token / destructive": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -537,9 +580,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -548,12 +589,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.destructive",
+    "own_approval": {
+      "token": false,
+      "token_reason": "You cannot approve your own destructive change (rule approve:operator_up_to_dangerous). Only an Admin or a Platform Admin may approve it. They find it on the Approvals page of the web interface.",
+      "web": false,
+      "web_reason": "You cannot approve your own destructive change (rule approve:operator_up_to_dangerous). Only an Admin or a Platform Admin may approve it. They find it on the Approvals page of the web interface."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=destructive; mandatory human approval \u2014 every non-agent principal parks (routed to the approval queue), never auto-executes, and no standing grant can pre-clear it (#3183)",
+      "reason": "a destructive operation always waits for a person's approval (level in force: destructive; code_level; rule model:destructive_waits)",
       "verdict": "wait"
     }
   },
@@ -576,9 +623,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -597,12 +642,13 @@
   "Operator, token / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -620,9 +666,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -630,12 +674,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "the operation is set to always wait for approval",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
@@ -658,9 +708,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -679,11 +727,13 @@
   "Operator, web console / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -701,9 +751,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -711,23 +759,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=dangerous; in the web interface only safe and caution operations run at once, so this waits for an approval click (#3980)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Operator, web console / destructive": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -745,9 +800,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -756,12 +809,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.destructive",
+    "own_approval": {
+      "token": false,
+      "token_reason": "You cannot approve your own destructive change (rule approve:operator_up_to_dangerous). Only an Admin or a Platform Admin may approve it. They find it on the Approvals page of the web interface.",
+      "web": false,
+      "web_reason": "You cannot approve your own destructive change (rule approve:operator_up_to_dangerous). Only an Admin or a Platform Admin may approve it. They find it on the Approvals page of the web interface."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=destructive; mandatory human approval \u2014 every non-agent principal parks (routed to the approval queue), never auto-executes, and no standing grant can pre-clear it (#3183)",
+      "reason": "a destructive operation always waits for a person's approval (level in force: destructive; code_level; rule model:destructive_waits)",
       "verdict": "wait"
     }
   },
@@ -784,9 +843,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -805,12 +862,13 @@
   "Operator, web console / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -828,9 +886,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -838,24 +894,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "the operation is set to always wait for approval",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Platform admin, token / caution": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -873,9 +936,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -883,23 +944,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.caution",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=caution; a call made with a token runs only safe operations at once, so this waits for an approval click (#3980)",
+      "reason": "a person approves this call (level in force: caution; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Platform admin, token / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -917,9 +986,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -927,23 +994,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=dangerous; a call made with a token runs only safe operations at once, so this waits for an approval click (#3980)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Platform admin, token / destructive": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -961,9 +1035,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -972,12 +1044,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.destructive",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=destructive; mandatory human approval \u2014 every non-agent principal parks (routed to the approval queue), never auto-executes, and no standing grant can pre-clear it (#3183)",
+      "reason": "a destructive operation always waits for a person's approval (level in force: destructive; code_level; rule model:destructive_waits)",
       "verdict": "wait"
     }
   },
@@ -1000,9 +1078,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1021,12 +1097,13 @@
   "Platform admin, token / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1044,9 +1121,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1054,12 +1129,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "the operation is set to always wait for approval",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
@@ -1082,9 +1163,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1103,11 +1182,13 @@
   "Platform admin, web console / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1125,9 +1206,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1135,23 +1214,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=dangerous; in the web interface only safe and caution operations run at once, so this waits for an approval click (#3980)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "Platform admin, web console / destructive": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -1169,9 +1255,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1180,12 +1264,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.destructive",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=destructive; mandatory human approval \u2014 every non-agent principal parks (routed to the approval queue), never auto-executes, and no standing grant can pre-clear it (#3183)",
+      "reason": "a destructive operation always waits for a person's approval (level in force: destructive; code_level; rule model:destructive_waits)",
       "verdict": "wait"
     }
   },
@@ -1208,9 +1298,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1229,12 +1317,13 @@
   "Platform admin, web console / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1252,9 +1341,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1262,24 +1349,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "the operation is set to always wait for approval",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "agent login / caution": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1297,9 +1391,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1307,23 +1399,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.caution",
+    "own_approval": {
+      "token": false,
+      "token_reason": "Only a person can approve. AI tools and other machine logins never approve.",
+      "web": false,
+      "web_reason": "Only a person can approve. AI tools and other machine logins never approve."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "verdict=needs-approval; source=safety_level default (caution)",
+      "reason": "a person approves this call (level in force: caution; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "agent login / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1341,9 +1441,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1351,23 +1449,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": false,
+      "token_reason": "Only a person can approve. AI tools and other machine logins never approve.",
+      "web": false,
+      "web_reason": "Only a person can approve. AI tools and other machine logins never approve."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "verdict=needs-approval; source=safety_level default (dangerous)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "agent login / destructive": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -1385,9 +1490,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1396,12 +1499,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.destructive",
+    "own_approval": {
+      "token": false,
+      "token_reason": "Only a person can approve. AI tools and other machine logins never approve.",
+      "web": false,
+      "web_reason": "Only a person can approve. AI tools and other machine logins never approve."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "verdict=needs-approval; source=safety_level default (destructive)",
+      "reason": "a destructive operation always waits for a person's approval (level in force: destructive; code_level; rule model:destructive_waits)",
       "verdict": "wait"
     }
   },
@@ -1424,9 +1533,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1438,19 +1545,20 @@
     "target": null,
     "today": {
       "policy_verdict": "auto-execute",
-      "reason": "verdict=auto-execute; source=safety_level default (safe)",
+      "reason": null,
       "verdict": "run"
     }
   },
   "agent login / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1468,9 +1576,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1478,24 +1584,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": false,
+      "token_reason": "Only a person can approve. AI tools and other machine logins never approve.",
+      "web": false,
+      "web_reason": "Only a person can approve. AI tools and other machine logins never approve."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "verdict=auto-execute; source=safety_level default (safe); floored to needs-approval (descriptor.requires_approval)",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "hosted run, Admin, token / caution": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1513,9 +1626,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1523,23 +1634,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.caution",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "agent agent:hosted acting for adm-token: verdict=needs-approval; source=safety_level default (caution)",
+      "reason": "a person approves this call (level in force: caution; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "hosted run, Admin, token / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1557,9 +1676,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1567,24 +1684,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "agent agent:hosted acting for adm-token: verdict=needs-approval; source=safety_level default (dangerous)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "hosted run, Admin, token / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1602,9 +1726,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1612,24 +1734,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:admin_all). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "agent agent:hosted acting for adm-token: verdict=auto-execute; source=safety_level default (safe); floored to needs-approval (descriptor.requires_approval)",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "hosted run, Operator, token / caution": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1647,9 +1776,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1657,23 +1784,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.caution",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "agent agent:hosted acting for op-token: verdict=needs-approval; source=safety_level default (caution)",
+      "reason": "a person approves this call (level in force: caution; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "hosted run, Operator, token / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1691,9 +1826,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1701,24 +1834,31 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "agent agent:hosted acting for op-token: verdict=needs-approval; source=safety_level default (dangerous)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "hosted run, Operator, token / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Operator",
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": "default"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1736,9 +1876,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1746,24 +1884,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": true,
+      "token_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval.",
+      "web": true,
+      "web_reason": "This is your own change. You may approve it (rule approve:operator_up_to_dangerous). The audit log records it as a self-approval."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "agent agent:hosted acting for op-token: verdict=auto-execute; source=safety_level default (safe); floored to needs-approval (descriptor.requires_approval)",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "service login / caution": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -1781,9 +1925,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1791,23 +1933,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.caution",
+    "own_approval": {
+      "token": false,
+      "token_reason": "Only a person can approve. AI tools and other machine logins never approve.",
+      "web": false,
+      "web_reason": "Only a person can approve. AI tools and other machine logins never approve."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=caution mutating op; service-principal mutations park unless a standing grant covers them (#3152)",
+      "reason": "a person approves this call (level in force: caution; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "service login / dangerous": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -1825,9 +1974,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1835,23 +1982,30 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.dangerous",
+    "own_approval": {
+      "token": false,
+      "token_reason": "Only a person can approve. AI tools and other machine logins never approve.",
+      "web": false,
+      "web_reason": "Only a person can approve. AI tools and other machine logins never approve."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=dangerous; service-principal mutations park (routed to the approval queue) unless a standing grant covers them (#3152)",
+      "reason": "a person approves this call (level in force: dangerous; code_level; rule model:waits_for_person)",
       "verdict": "wait"
     }
   },
   "service login / destructive": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -1869,9 +2023,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1880,12 +2032,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.destructive",
+    "own_approval": {
+      "token": false,
+      "token_reason": "Only a person can approve. AI tools and other machine logins never approve.",
+      "web": false,
+      "web_reason": "Only a person can approve. AI tools and other machine logins never approve."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "safety_level=destructive; mandatory human approval \u2014 every non-agent principal parks (routed to the approval queue), never auto-executes, and no standing grant can pre-clear it (#3183)",
+      "reason": "a destructive operation always waits for a person's approval (level in force: destructive; code_level; rule model:destructive_waits)",
       "verdict": "wait"
     }
   },
@@ -1908,9 +2066,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1929,12 +2085,12 @@
   "service login / safe-marked": {
     "answer": "wait",
     "approvers": {
-      "floor": null,
-      "groups": [
-        "MEHO-Operators",
-        "MEHO-Admins"
+      "reason": null,
+      "roles": [
+        "Admin",
+        "Platform Admin"
       ],
-      "rule": null
+      "rule": "approve:admin_all"
     },
     "asker": {
       "groups": [],
@@ -1952,9 +2108,7 @@
     },
     "connector_id": "demo-1.x",
     "decided_by": "today",
-    "engine": "off",
     "error": null,
-    "evaluator": null,
     "extras": null,
     "file": false,
     "not_checked": [
@@ -1962,12 +2116,18 @@
       "connector_resolution"
     ],
     "op_id": "demo.vm.safe-marked",
+    "own_approval": {
+      "token": false,
+      "token_reason": "Only a person can approve. AI tools and other machine logins never approve.",
+      "web": false,
+      "web_reason": "Only a person can approve. AI tools and other machine logins never approve."
+    },
     "request": null,
     "status": "ok",
     "target": null,
     "today": {
       "policy_verdict": "needs-approval",
-      "reason": "the operation is set to always wait for approval",
+      "reason": "a person approves this call (level in force: dangerous; code_level, open_row_floor; rule model:waits_for_person)",
       "verdict": "wait"
     }
   }

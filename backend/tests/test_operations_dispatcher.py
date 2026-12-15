@@ -79,6 +79,8 @@ from meho_backplane.operations.ingest import (
 )
 from meho_backplane.operations.result_document import json_text_bytes
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._confirmed_facts import confirmed_facts
 from tests._result_store_helpers import MemoryResultStore
 
 # ---------------------------------------------------------------------------
@@ -150,6 +152,27 @@ def _make_operator(
         principal_kind=principal_kind,
         client_id=client_id,
     )
+
+
+#: The record of who asked that the card of the default test agent holds.
+_TEST_AGENT_RECORD = {
+    "sub": "op-test",
+    "principal_kind": "agent",
+    "client_id": None,
+    "tenant_role": "operator",
+    "platform_admin": False,
+    "act": None,
+    "mcp_profile": None,
+}
+
+
+async def _agent_has_a_grant() -> None:
+    """Give the default test agent the "read everything" grant.
+
+    An agent with no grant is refused. With this grant a ``safe`` call
+    runs, and every other level waits for a person.
+    """
+    await give_read_everything(UUID("00000000-0000-0000-0000-00000000a0a0"), "op-test")
 
 
 async def _seed_agent_deny_row(op_pattern: str, *, sub: str = "op-test") -> None:
@@ -654,6 +677,8 @@ async def test_dispatch_returns_unknown_op_when_descriptor_missing(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     operator = _make_operator()
     target = _FakeTarget(product="vault")
@@ -698,6 +723,8 @@ async def test_dispatch_returns_invalid_params_when_schema_violated(
         },
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator()
@@ -759,6 +786,8 @@ async def test_dispatch_invalid_params_never_echoes_the_rejected_value(
         },
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     result = await dispatch(
@@ -801,6 +830,8 @@ async def test_dispatch_invalid_params_caps_the_error_list(
         parameter_schema={"type": "object", "properties": properties},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     result = await dispatch(
@@ -868,6 +899,8 @@ async def test_dispatch_ingested_rejects_undeclared_param(
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("GET"),
     )
     session.add(descriptor)
     await session.commit()
@@ -924,6 +957,8 @@ async def test_dispatch_returns_invalid_op_schema_for_poisoned_descriptor(
         },
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator()
@@ -997,6 +1032,8 @@ async def test_dispatch_typed_invokes_handler_and_returns_result(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator()
@@ -1058,6 +1095,8 @@ async def test_dispatch_typed_handler_without_operator_param(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator()
@@ -1116,6 +1155,8 @@ async def test_dispatch_ingested_returns_no_connector_when_resolver_misses(
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("GET"),
     )
     session.add(descriptor)
     await session.commit()
@@ -1191,6 +1232,8 @@ async def test_no_connector_error_names_target_product_not_connector_id(
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("GET"),
     )
     session.add(descriptor)
     await session.commit()
@@ -1266,6 +1309,8 @@ async def test_no_connector_error_names_the_probe_again_fix_for_old_openbao_targ
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("GET"),
     )
     session.add(descriptor)
     await session.commit()
@@ -1333,6 +1378,8 @@ async def _add_ghost_ingested_op(
             custom_notes=None,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
+            # A person confirmed its facts, so the call does not wait for that.
+            **confirmed_facts("GET"),
         )
     )
     await session.commit()
@@ -1669,6 +1716,8 @@ async def test_dispatch_module_level_handler_no_target_still_dispatches(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator()
@@ -1786,6 +1835,8 @@ async def test_dispatch_ingested_returns_ambiguous_when_resolver_cant_tiebreak(
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("GET"),
     )
     session.add(descriptor)
     await session.commit()
@@ -1919,6 +1970,8 @@ async def test_dispatch_ingested_builds_request_via_request_json(
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("GET"),
     )
     session.add(descriptor)
     await session.commit()
@@ -2043,6 +2096,8 @@ def _gh_issue_create_descriptor(embedding: Any) -> Any:
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("POST"),
     )
 
 
@@ -2159,6 +2214,8 @@ def _gh_update_issue_descriptor(embedding: Any, *, verb: str) -> Any:
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts(verb),
     )
 
 
@@ -2287,6 +2344,8 @@ def _acme_thing_action_descriptor(embedding: Any) -> Any:
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("POST"),
     )
 
 
@@ -2408,6 +2467,8 @@ async def test_dispatch_composite_receives_dispatch_and_emits_child_row(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     # Composite descriptor: inserted directly because T4's register
     # helper only emits typed rows.
@@ -2443,6 +2504,8 @@ async def test_dispatch_composite_receives_dispatch_and_emits_child_row(
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
         await s.commit()
@@ -2532,6 +2595,8 @@ async def _register_module_composite(op_id: str, handler_ref: str, embedding: An
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
         await s.commit()
@@ -2974,6 +3039,8 @@ async def test_dispatch_invokes_reducer_pass_through_by_default(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     operator = _make_operator()
     target = _FakeTarget(product="vault")
@@ -3027,6 +3094,8 @@ async def test_dispatch_uses_swapped_reducer(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator()
@@ -3135,6 +3204,8 @@ async def test_dispatch_returns_handler_unreachable_when_import_fails(
             custom_notes=None,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
+            # A high-risk target: the made-up operation declares no change of rights.
+            changes_rights=False,
         )
     )
     await session.commit()
@@ -3176,6 +3247,8 @@ async def test_dispatch_returns_connector_error_when_handler_raises(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator()
@@ -3232,6 +3305,8 @@ async def test_dispatch_kv_write_forbidden_uses_write_identity_error(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator(sub="op-writer")
@@ -3296,6 +3371,8 @@ async def test_dispatch_denies_dangerous_op_by_agent_deny_row(
         safety_level="dangerous",
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator(principal_kind=PrincipalKind.AGENT)
@@ -3354,6 +3431,8 @@ async def test_dispatch_agent_deny_grant_on_client_id_denies_safe_op(
         safety_level="safe",
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     tenant_id = UUID("00000000-0000-0000-0000-00000000d795")
@@ -3407,13 +3486,14 @@ async def test_dispatch_agent_deny_grant_on_client_id_denies_safe_op(
 
 
 @pytest.mark.asyncio
-async def test_dispatch_pending_caution_op_no_permission_row(
+async def test_dispatch_pending_caution_op_with_read_everything_grant(
     stub_embedding_service: AsyncMock,
 ) -> None:
-    """``safety_level='caution'`` + no permission row → ``awaiting_approval`` (agent).
+    """``safety_level='caution'`` + the "read everything" grant → ``awaiting_approval`` (agent).
 
-    G11.2-T3: for an **agent** principal the ``caution`` default is
-    ``needs-approval``. G11.2-T4: that verdict now routes through the
+    G11.2-T3: for an **agent** principal with the "read everything" grant
+    a ``caution`` call waits for a person (an agent with no grant is
+    refused). G11.2-T4: that verdict now routes through the
     durable approval queue — the dispatcher writes an
     :class:`~meho_backplane.db.models.ApprovalRequest` pending row plus a
     synchronous ``approval.request`` audit row and returns an
@@ -3441,8 +3521,11 @@ async def test_dispatch_pending_caution_op_no_permission_row(
         safety_level="caution",
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
+    await _agent_has_a_grant()
     operator = _make_operator(principal_kind=PrincipalKind.AGENT)
     target = _FakeTarget(product="vault")
     result = await dispatch(
@@ -3520,6 +3603,8 @@ async def test_audit_row_stamps_policy_decision_per_verdict(
             safety_level=safety,
             when_to_use=None,
             embedding_service=stub_embedding_service,
+            # A high-risk target: the made-up operation declares no change of rights.
+            changes_rights=False,
         )
 
     target = _FakeTarget(product="vault")
@@ -3534,6 +3619,7 @@ async def test_audit_row_stamps_policy_decision_per_verdict(
     )
     assert auto.status == "ok", auto.error
 
+    await _agent_has_a_grant()
     parked = await dispatch(
         operator=_make_operator(principal_kind=PrincipalKind.AGENT),
         connector_id="vault-1.x",
@@ -3575,78 +3661,15 @@ async def test_audit_row_stamps_policy_decision_per_verdict(
     assert by_path["vault.kv.deny"].event_class == "policy_decision"
     assert by_path["approval.request"].event_class == "policy_decision"
 
-    # #6044: POLICY_ENGINE_SHADOW is off, so no row names a policy rule.
+    # Every row names the rule of the policy model that decided.
+    assert by_path["vault.kv.autoexec"].policy_rule == "model:safe_runs"
+    assert by_path["vault.kv.deny"].policy_rule == "model:agent_grant_refused"
+    assert by_path["approval.request"].policy_rule == "model:waits_for_person"
     for row in by_path.values():
-        assert (row.policy_rule, row.policy_version) == (None, None)
-    assert (parked_request.policy_rule, parked_request.policy_version) == (None, None)
-
-
-@pytest.mark.asyncio
-async def test_audit_rows_name_the_shadow_rule_when_the_switch_is_on(
-    stub_embedding_service: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """#6044: with POLICY_ENGINE_SHADOW on, each row names the evaluator's rule.
-
-    The rule is marked as not deciding: ``(shadow)`` on the audit row,
-    ``decided: false`` on the approval request. Today's verdicts stay.
-    """
-    from meho_backplane.db.models import ApprovalRequest
-
-    monkeypatch.setenv("POLICY_ENGINE_SHADOW", "true")
-    get_settings.cache_clear()
-    register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
-    for op_id, safety in (("vault.kv.autoexec", "safe"), ("vault.kv.needsapproval", "caution")):
-        await register_typed_operation(
-            product="vault",
-            version="1.x",
-            impl_id="vault",
-            op_id=op_id,
-            handler=_module_handler_returning_dict,
-            summary=f"{safety} op.",
-            description=f"A {safety} operation.",
-            parameter_schema={"type": "object"},
-            safety_level=safety,
-            when_to_use=None,
-            embedding_service=stub_embedding_service,
-        )
-    target = _FakeTarget(product="vault")
-
-    auto = await dispatch(
-        operator=_make_operator(),
-        connector_id="vault-1.x",
-        op_id="vault.kv.autoexec",
-        target=target,
-        params={},
-    )
-    assert auto.status == "ok", auto.error
-    parked = await dispatch(
-        operator=_make_operator(principal_kind=PrincipalKind.AGENT),
-        connector_id="vault-1.x",
-        op_id="vault.kv.needsapproval",
-        target=target,
-        params={},
-    )
-    assert parked.status == "awaiting_approval", parked.error
-
-    async with get_sessionmaker()() as fresh:
-        by_path = {row.path: row for row in (await fresh.execute(select(AuditLog))).scalars().all()}
-        parked_request = await fresh.get(
-            ApprovalRequest, UUID(parked.extras["approval_request_id"])
-        )
-        assert parked_request is not None
-
-    auto_row = by_path["vault.kv.autoexec"]
-    assert auto_row.policy_decision == "auto-execute"
-    assert auto_row.policy_rule == "default:person.safe (shadow)"
-    assert auto_row.policy_version is None
-    request_row = by_path["approval.request"]
-    assert request_row.policy_decision == "needs-approval"
-    assert request_row.policy_rule is not None
-    assert request_row.policy_rule.endswith(" (shadow)")
+        assert row.policy_version is None
     rule = parked_request.policy_rule
     assert rule is not None
-    assert rule["decided"] is False
-    assert request_row.policy_rule == f"{rule['source']}:{rule['rule_id']} (shadow)"
+    assert (rule["source"], rule["rule_id"], rule["decided"]) == ("model", "waits_for_person", True)
     assert parked_request.policy_version is None
 
 
@@ -3666,6 +3689,8 @@ async def _register_human_op(
         safety_level=safety_level,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 
@@ -3817,6 +3842,8 @@ async def test_dispatch_human_requires_approval_op_queues(
         requires_approval=True,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     result = await dispatch(
@@ -3837,9 +3864,10 @@ async def test_dispatch_agent_requires_approval_floors_safe_op_to_pending(
 ) -> None:
     """``requires_approval=True`` floors an agent's ``safe`` op to approval.
 
-    For an agent the resolver would auto-execute a ``safe`` op by default,
-    but ``requires_approval`` folds the verdict up to ``needs-approval``
-    so a connector-flagged op is never auto-executed by an agent
+    For an agent with the "read everything" grant the resolver would
+    auto-execute a ``safe`` op, but ``requires_approval`` folds the verdict
+    up to ``needs-approval`` so a connector-flagged op is never
+    auto-executed by an agent
     regardless of its ``safety_level`` (Major 5: ``requires_approval``
     stays a live enforcement signal for agents). G11.2-T4 routes that
     verdict to the durable approval queue → ``awaiting_approval``.
@@ -3858,8 +3886,11 @@ async def test_dispatch_agent_requires_approval_floors_safe_op_to_pending(
         requires_approval=True,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
+    await _agent_has_a_grant()
     result = await dispatch(
         operator=_make_operator(principal_kind=PrincipalKind.AGENT),
         connector_id="vault-1.x",
@@ -3908,9 +3939,12 @@ async def test_park_populates_proposed_effect_from_builder(
         requires_approval=True,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     register_preview_builder("vault.kv.preview_op", _preview)
     try:
+        await _agent_has_a_grant()
         result = await dispatch(
             operator=_make_operator(principal_kind=PrincipalKind.AGENT),
             connector_id="vault-1.x",
@@ -3967,8 +4001,11 @@ async def test_park_without_builder_uses_identifier_default(
         requires_approval=True,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
+    await _agent_has_a_grant()
     result = await dispatch(
         operator=_make_operator(principal_kind=PrincipalKind.AGENT),
         connector_id="vault-1.x",
@@ -3994,9 +4031,16 @@ async def test_park_without_builder_uses_identifier_default(
             "connector_id": "vault-1.x",
             "target_id": str(target.id),
             "op_class": "read",
-            "safety_level": "safe",
+            # The level in force: the floor of an open row raises the call (#7331).
+            "safety_level": "dangerous",
+            # The level of the operation's own row, next to the level in force.
+            "registered_level": "safe",
             "preview_populated": False,
             "preview_reason": "connector_did_not_populate",
+            "caller_kind": "service_agent",
+            "call_target": {"fqdn": None},
+            # The card shows who asked: the record of the agent.
+            "permission_preflight": {"requester": _TEST_AGENT_RECORD},
         }
         assert "preview" not in row.proposed_effect
 
@@ -4023,6 +4067,8 @@ async def test_park_keeps_the_catalog_risk_level_when_the_preview_build_fails(
         requires_approval=True,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     with patch(
@@ -4030,6 +4076,7 @@ async def test_park_keeps_the_catalog_risk_level_when_the_preview_build_fails(
         new_callable=AsyncMock,
         side_effect=RecursionError("too deep"),
     ):
+        await _agent_has_a_grant()
         result = await dispatch(
             operator=_make_operator(principal_kind=PrincipalKind.AGENT),
             connector_id="vault-1.x",
@@ -4049,8 +4096,13 @@ async def test_park_keeps_the_catalog_risk_level_when_the_preview_build_fails(
             "target_id": str(target.id),
             "op_class": "write",
             "safety_level": "dangerous",
+            "registered_level": "dangerous",
             "preview_populated": False,
             "preview_failed": True,
+            "caller_kind": "service_agent",
+            "call_target": {"fqdn": None},
+            # The card shows who asked: the record of the agent.
+            "permission_preflight": {"requester": _TEST_AGENT_RECORD},
         }
 
 
@@ -4101,9 +4153,12 @@ async def test_park_merges_permission_preflight_onto_identifier_default(
         requires_approval=True,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     register_permission_preflight("vault.kv.preflight_op", _preflight)
     try:
+        await _agent_has_a_grant()
         result = await dispatch(
             operator=_make_operator(principal_kind=PrincipalKind.AGENT),
             connector_id="vault-1.x",
@@ -4161,6 +4216,8 @@ async def test_park_params_echo_masks_secret_named_params(
         requires_approval=True,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     secret_values = ["FAKE-root-pw-0001", "FAKE-nsx-pw-0002", "FAKE-api-key-0003"]
     params: dict[str, Any] = {
@@ -4249,9 +4306,12 @@ async def test_park_refused_when_preflight_says_write_will_be_denied(
         requires_approval=True,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     register_permission_preflight("vault.kv.warn_op", _preflight)
     try:
+        await _agent_has_a_grant()
         result = await dispatch(
             operator=_make_operator(principal_kind=PrincipalKind.AGENT),
             connector_id="vault-1.x",
@@ -4349,6 +4409,8 @@ async def _seed_gated_composite(
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
         await s.commit()
@@ -4486,29 +4548,16 @@ async def test_composite_parent_row_keeps_its_own_verdict_after_step_gate(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("switch", "parent_rule"),
-    [
-        ("POLICY_ENGINE_SHADOW", "default:person.safe (shadow)"),
-        ("CUSTOM_POLICY", "default:person.safe"),
-    ],
-)
 async def test_composite_step_row_names_the_step_rule_and_the_parent_keeps_its_own(
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
-    switch: str,
-    parent_rule: str,
 ) -> None:
-    """#6044: the step gate binds the step's rule only for its own rows.
+    """The step gate binds the step's rule only for its own rows.
 
-    The step's ``denied`` row names the rule the evaluator matched for the
-    step; the parent's row names the parent's. With CUSTOM_POLICY on, the
-    parent's rule decided; the step's rule is still marked ``(shadow)``.
+    The step's ``denied`` row names the rule of the policy model that decided
+    the step; the parent's row names the parent's.
     """
     from meho_backplane.operations._preview import _PERMISSION_PREFLIGHTS
 
-    monkeypatch.setenv(switch, "true")
-    get_settings.cache_clear()
     register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
     await _seed_gated_composite(
         stub_embedding_service.encode_one.return_value,
@@ -4533,8 +4582,8 @@ async def test_composite_step_row_names_the_step_rule_and_the_parent_keeps_its_o
     assert len(step_rows) == 1
     assert len(parent_rows) == 1
     assert step_rows[0].policy_rule is not None
-    assert step_rows[0].policy_rule.endswith(" (shadow)")
-    assert parent_rows[0].policy_rule == parent_rule
+    assert step_rows[0].policy_rule.startswith("model:")
+    assert parent_rows[0].policy_rule == "model:safe_runs"
     assert step_rows[0].policy_rule != parent_rows[0].policy_rule
 
 
@@ -4757,6 +4806,8 @@ async def test_reingest_repairs_pre_fix_row_through_dispatch_validation(
                 embedding=[0.5] * 384,
                 custom_description=None,
                 custom_notes=None,
+                # A person confirmed its facts, so the call does not wait for that.
+                **confirmed_facts("POST"),
             )
         )
         await session.commit()
@@ -4906,6 +4957,8 @@ async def test_dispatch_ingested_write_with_person_token_waits(
             custom_notes=None,
             created_at=now,
             updated_at=now,
+            # A person confirmed its facts, so the call does not wait for that.
+            **confirmed_facts(proto.method),
         )
     )
     await session.commit()

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -42,10 +41,8 @@ from meho_backplane.connectors.vault.tenant_scope import (
 )
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import Tenant
-from meho_backplane.operations.approval_queue import (
-    ApprovalRule,
-    _check_self_approval,
-)
+from meho_backplane.operations.approval_queue import approver_role
+from meho_backplane.policy.approve_rule import may_approve
 from meho_backplane.settings import get_settings
 from tests.conftest import make_rsa_keypair, mint_token, mock_discovery_and_jwks, public_jwks
 
@@ -394,15 +391,14 @@ async def test_platform_admin_unknown_tenant_is_refused_and_makes_no_row() -> No
 
 
 async def test_platform_admin_approves_own_change_as_an_admin() -> None:
-    """There the person has the ``tenant_admin`` role, and admins may self-approve (#5969)."""
+    """There the person has the ``tenant_admin`` role, and an Admin approves their own change."""
     await _seed_tenant(_TENANT_C, "team3")
     picked = await select_current_tenant(
         _operator(platform_admin=True, meho_tenants=[_ENTRY_A_READERS]), "team3"
     )
     assert picked.self_approver is False
-    request = SimpleNamespace(id=uuid.uuid4(), principal_sub=picked.sub, proposed_effect={})
-    rule = _check_self_approval(picked, request)  # type: ignore[arg-type]
-    assert rule == ApprovalRule.SA_OPERATOR_SELF_APPROVAL
+    assert approver_role(picked) == "Platform Admin"
+    assert may_approve(approver_role(picked), "destructive", relation="own").yes
 
 
 async def test_platform_admin_role_is_noted_on_audit_rows() -> None:
@@ -421,13 +417,20 @@ async def test_platform_admin_role_is_noted_on_audit_rows() -> None:
 
 
 async def test_platform_admin_role_payload_for_writers_with_their_own_payload() -> None:
-    """Audit writers that do not read the contextvars get the same marker."""
+    """Audit writers that do not read the contextvars get the same marker.
+
+    A platform admin whose role group in the tenant is lower than
+    ``tenant_admin`` (here Readers in lab-a) gets it too: the role helper
+    gives them ``tenant_admin`` from the platform admin group.
+    """
     await _seed_tenant(_TENANT_C, "team3")
     picked = await select_current_tenant(
         _operator(platform_admin=True, meho_tenants=[_ENTRY_A_READERS]), "team3"
     )
     assert tenant_role_source_payload(picked) == {"tenant_role_source": "platform_admin"}
-    assert tenant_role_source_payload(await select_current_tenant(picked, "lab-a")) == {}
+    assert tenant_role_source_payload(await select_current_tenant(picked, "lab-a")) == {
+        "tenant_role_source": "platform_admin"
+    }
     assert tenant_role_source_payload(_operator()) == {}
 
 

@@ -4,9 +4,10 @@
 """Behavioural tests for Alembic migration ``0115_add_sandbox_mode`` (#4622).
 
 * **An existing database** (upgraded from ``0114``, with no rows at all)
-  gets the stored mode ``false``; a start with the mode on is refused.
+  gets the stored mode ``false``.
 * **A new database** (the whole chain in one upgrade) gets no stored
-  mode; the first start stores it.
+  mode. MEHO no longer reads or writes the stored mode: the table stays,
+  because a database step only adds.
 * ``sandbox_delete_grant`` exists with the same four indexes as
   ``service_principal_grant``; ``audit_log.sandbox_mode`` is not null,
   defaults to ``false``, and a row inserted without the column (as an
@@ -19,7 +20,6 @@ Every step targets this migration's own revision (``0115``) and its
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -32,7 +32,6 @@ from sqlalchemy import inspect, text
 
 from meho_backplane.db.engine import reset_engine_for_testing
 from meho_backplane.db.migrations import alembic_config
-from meho_backplane.sandbox_mode import SandboxModeConfigError, store_or_check_sandbox_mode
 from meho_backplane.settings import get_settings
 
 _REVISION = "0115"
@@ -43,7 +42,6 @@ _OLD_BUILD_AUDIT_INSERT = (
     "INSERT INTO audit_log (id, occurred_at, operator_sub, method, path, status_code, payload) "
     "VALUES ('{id}', CURRENT_TIMESTAMP, 'old', 'GET', '{path}', 200, '{{}}')"
 )
-_SANDBOX_HOST = "meho.sandbox.test"
 
 
 @pytest.fixture
@@ -56,9 +54,7 @@ def alembic_cfg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tup
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("BACKPLANE_URL", f"https://{_SANDBOX_HOST}")
-    monkeypatch.delenv("MEHO_SANDBOX_MODE", raising=False)
-    monkeypatch.delenv("MEHO_SANDBOX_MODE_CONFIRM", raising=False)
+    monkeypatch.setenv("BACKPLANE_URL", "https://meho.test")
     get_settings.cache_clear()
     reset_engine_for_testing()
 
@@ -117,9 +113,8 @@ def _stored_mode(sync_url: str) -> list[Any]:
     return _fetch(sync_url, "SELECT id, sandbox_mode FROM sandbox_mode_state")
 
 
-def test_existing_database_stores_off_and_refuses_the_mode_on(
+def test_existing_database_stores_off(
     alembic_cfg: tuple[Config, str],
-    monkeypatch: pytest.MonkeyPatch,
     copy_migrated_db: Callable[[Config, str], None],
 ) -> None:
     """A database at the previous revision, with no rows at all, is not a new install."""
@@ -128,26 +123,12 @@ def test_existing_database_stores_off_and_refuses_the_mode_on(
     command.upgrade(cfg, _REVISION)
     assert _stored_mode(sync_url) == [(1, False)]
 
-    monkeypatch.setenv("MEHO_SANDBOX_MODE", "true")
-    monkeypatch.setenv("MEHO_SANDBOX_MODE_CONFIRM", _SANDBOX_HOST)
-    get_settings.cache_clear()
-    with pytest.raises(SandboxModeConfigError, match="installed with sandbox mode off"):
-        asyncio.run(store_or_check_sandbox_mode(get_settings()))
 
-
-def test_new_database_stores_nothing_until_the_first_start(
-    alembic_cfg: tuple[Config, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The whole chain in one upgrade: no stored mode; the first start stores it."""
+def test_new_database_stores_nothing(alembic_cfg: tuple[Config, str]) -> None:
+    """The whole chain in one upgrade: no stored mode."""
     cfg, sync_url = alembic_cfg
     command.upgrade(cfg, _REVISION)
     assert _stored_mode(sync_url) == []
-
-    monkeypatch.setenv("MEHO_SANDBOX_MODE", "true")
-    monkeypatch.setenv("MEHO_SANDBOX_MODE_CONFIRM", _SANDBOX_HOST)
-    get_settings.cache_clear()
-    assert asyncio.run(store_or_check_sandbox_mode(get_settings())) is True
-    assert _stored_mode(sync_url) == [(1, True)]
 
 
 def test_state_table_holds_one_row(

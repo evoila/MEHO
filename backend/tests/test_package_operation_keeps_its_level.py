@@ -10,10 +10,10 @@ fact, two declare all nine facts and sit below the rule table, and one is a
 control with all nine facts at the table.
 
 Each is called by a person in the web console (``dispatch``), a person's
-token and an agent's token (REST ``/api/v1/operations/call``), with the
-switch ``CUSTOM_POLICY`` off and on. A plain read runs; a write with the
-approval mark waits: the caller gets ``awaiting_approval``, one approval
-request is stored, and the handler does not run. The answers are the
+token and an agent's token (REST ``/api/v1/operations/call``). A plain
+read runs; a write with the approval mark waits: the caller gets
+``awaiting_approval``, one approval request is stored, and the handler
+does not run. The answers are the
 answers of the same calls without the level check.
 """
 
@@ -36,12 +36,13 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
 from meho_backplane.operations import dispatch, register_typed_operation
 from meho_backplane.operations.ingest.schemas import SafetyLevel
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 from tests._hard_to_undo_helpers import (
     RUNS,
     TENANT,
     _StubConnector,
-    custom_policy,
     finish,
     seed_target,
     service_client,
@@ -122,7 +123,6 @@ _CALLERS = ("person-console", "person-token", "agent-token")
 @pytest.fixture(autouse=True)
 def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     start(monkeypatch)
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "off")
     monkeypatch.setattr(op_classes, "_PER_CALL_APPROVAL", set(op_classes._PER_CALL_APPROVAL))
     monkeypatch.setattr(op_classes, "_WAIT_WHEN_SET", dict(op_classes._WAIT_WHEN_SET))
     cls = type(
@@ -208,7 +208,8 @@ async def _in_the_console(op_id: str) -> str:
         web_session=True,
     )
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, TENANT, _TARGET)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, TENANT, _TARGET)
     result = await dispatch(
         operator=operator, connector_id=_CONNECTOR, op_id=op_id, target=target, params={}
     )
@@ -221,13 +222,11 @@ async def _requests() -> int:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("on", [False, True], ids=["switch-off", "switch-on"])
 @pytest.mark.parametrize("caller", _CALLERS)
 @pytest.mark.parametrize("name", list(_OPS))
 async def test_a_call_gets_the_answer_of_the_declared_level(
-    monkeypatch: pytest.MonkeyPatch, client: Any, name: str, caller: str, on: bool
+    client: Any, name: str, caller: str
 ) -> None:
-    custom_policy(monkeypatch, on=on)
     op = _OPS[name]
     row = await _register(op)
     assert row is not None
@@ -239,6 +238,8 @@ async def test_a_call_gets_the_answer_of_the_declared_level(
     elif caller == "person-token":
         status = await _by_token(client, kind=None, sub="person-token", op_id=op.op_id)
     else:
+        # An agent needs a grant. With it, its call gets the answer of the level.
+        await give_read_everything(TENANT, "agent-token")
         status = await _by_token(client, kind="agent", sub="agent-token", op_id=op.op_id)
 
     if op.answer == "runs":

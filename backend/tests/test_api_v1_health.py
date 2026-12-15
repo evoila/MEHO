@@ -108,7 +108,7 @@ def _isolated_jwks_cache() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _registered_vault_substrate(_settings_env: None) -> Iterator[None]:
-    """Re-establish the v2 connector entry + the ``vault.kv.read`` descriptor row.
+    """Re-establish the v2 connector entry + the Vault descriptor rows (the proof read too).
 
     The TestClient fixture intentionally does **not** use the
     ``with TestClient(app) as client`` form (entering it would re-run
@@ -205,7 +205,13 @@ class _FakeKVv2:
         return {
             "data": {
                 "data": self.secret,
-                "metadata": {"version": self.version, "path": path},
+                # The metadata of a real KV v2 read: the proof read checks each part.
+                "metadata": {
+                    "version": self.version,
+                    "created_time": "2026-01-01T00:00:00.000000Z",
+                    "deletion_time": "",
+                    "destroyed": False,
+                },
             }
         }
 
@@ -391,14 +397,13 @@ def test_happy_path_returns_full_federation_response(
         "approval_custody",
         "vault_tenant_scope",
         "mcp",
-        "policy",
     ]
     assert all({"name", "configured", "missing_env"} == set(entry) for entry in features)
     # #4830: the approval key comes from the test env (conftest), so pin the
     # state words, not one value. The default postures are env-independent.
     approvals = body.pop("approvals")
     assert approvals["custody"] in {"configured", "missing"}
-    assert approvals["effective_posture"] == "four_eyes_enforced"
+    assert "effective_posture" not in approvals
     assert approvals["delegated_decision_posture"] == "production_own_hand_only"
 
     # #5019: the release that wrote the operation rows. This TestClient
@@ -443,8 +448,6 @@ def test_happy_path_returns_full_federation_response(
         "db": {"migrated": True, "revision": head, "head": head, "detail": f"revision={head}"},
         "mcp_session_id_capture": "when_negotiated",
         "mcp_protocol_version": PROTOCOL_VERSION,
-        # #4622: the instance's sandbox mode; off on every ordinary instance.
-        "sandbox_mode": "off",
         "yolo_mode": "off",
         # #5036: the plain image carries no connector packages.
         "connector_packages": [],
@@ -689,7 +692,7 @@ def test_vault_malformed_payload_returns_200_with_read_failed_detail(
     fake = _install_fake_vault(monkeypatch)
     # Override the fake's read to return a structurally-broken payload —
     # ``data`` exists but ``metadata`` (and ``version``) do not. The
-    # _extract_version unwrap raises KeyError on this shape.
+    # proof read refuses this shape and names the part, never a value.
     monkeypatch.setattr(
         fake.secrets.kv.v2,
         "read_secret_version",
@@ -707,7 +710,7 @@ def test_vault_malformed_payload_returns_200_with_read_failed_detail(
     body = response.json()
     assert body["vault"]["reachable"] is True
     assert body["vault"]["read_ok"] is False
-    assert body["vault"]["detail"] == "read_failed: KeyError"
+    assert body["vault"]["detail"] == "read_failed: VaultKvAnswerShapeError"
 
 
 # ---------------------------------------------------------------------------

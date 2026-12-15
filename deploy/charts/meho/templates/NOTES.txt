@@ -84,16 +84,6 @@ Built-in core: what this install made
   and open https://{{ .Values.ingress.host }}/ready for the server side.
 {{- end }}
 
-{{- if .Values.sandboxMode.enabled }}
-
-WARNING: sandbox mode is ON (sandboxMode.enabled=true, confirmed for host {{ .Values.sandboxMode.confirmHost }}).
-  On this instance a tenant admin may give a service principal a standing grant that
-  also covers deletes, made in the web console and expiring within 30 days. Agents
-  may then delete systems here without a person's approval. Keep only disposable
-  test systems on this instance, with no network route to any other system.
-  The mode is fixed for the life of the database.
-{{- end }}
-
 Next steps:
   1. Watch the rollout:
        kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "meho.fullname" . }}
@@ -123,6 +113,7 @@ First login (built-in Keycloak):
   {{ printf "%s-core-first-login" .Release.Name }} holds its user name and password; it keeps the name
   from the first install even when coreKeycloak.firstLogin changes later.
   (keys: admin_username, admin_password)
+  If you made this Secret before the install, the password is the one you set: skip the commands below.
   Read a user name with:
        kubectl -n {{ .Release.Namespace }} get secret {{ printf "%s-core-first-login" .Release.Name }} -o jsonpath='{.data.admin_username}' | base64 -d
   Copy a password to the clipboard (use the line for your desktop):

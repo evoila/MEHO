@@ -147,8 +147,8 @@ backup at the same path: that older backup is gone, so `backup` declares
 `cannot_be_undone`.
 
 For `mssql.backup.database` and `mssql.backup.restore`, `path` is an address
-from the caller: it can be a network share that SQL Server connects to. So a
-standing grant does not cover them, and a person approves each call.
+from the caller: it can be a network share that SQL Server connects to.
+Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
 
 Every list op returns the `{rows, total}` envelope the JSONFlux reducer keys
 on (it detects the single `rows` collection and materialises it into a result

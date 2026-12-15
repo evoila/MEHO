@@ -4,16 +4,16 @@
 """The console approval sign-in token on the session row (#6282).
 
 The console signs a person in once more with its own approval client
-before an approve
+before it shows a secret value
 (:mod:`meho_backplane.ui.auth.approval_sign_in_routes`). The access token
 of that sign-in stays on the person's ``web_session`` row, encrypted with
 the same key as the session's own tokens
 (``UI_SESSION_ENCRYPTION_KEY``). The browser never holds it.
 
 :func:`approval_operator` reads it back and checks it again through the
-JWT chain, so an expired or changed token is never a proof. The approve
-check itself is
-:func:`~meho_backplane.auth.web_approval_sign_in.check_web_approval_sign_in`.
+JWT chain, so an expired or changed token is never a proof. The check of
+the fresh sign-in itself is
+:func:`~meho_backplane.ui.routes.secret_values.sign_in.is_fresh_secret_sign_in`.
 """
 
 from __future__ import annotations

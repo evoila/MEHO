@@ -37,7 +37,7 @@ import ssl
 import tempfile
 import threading
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, get_args
@@ -49,7 +49,6 @@ import hvac.exceptions
 import pytest
 from aiohttp import web
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
 from meho_backplane.api.v1 import targets as targets_api
@@ -75,6 +74,8 @@ from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.mssql import session as mssql_session
 from meho_backplane.connectors.schemas import ProbeFailureReason
 from meho_backplane.db.models import Target as TargetORM
+from meho_backplane.settings import get_settings
+from tests._probe_store_session import stored_probe_session
 
 from .test_probe_reason_by_kind import _self_signed
 
@@ -251,6 +252,17 @@ class _StandIns:
         }
 
 
+@pytest.fixture(autouse=True)
+def _settings_for_the_stored_target(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The settings a real session needs; the probe stores its result through one."""
+    monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
+    monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho")
+    monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture(scope="module")
 def stand_ins() -> Iterator[_StandIns]:
     systems = _StandIns()
@@ -268,13 +280,6 @@ class _FakeStore:
         self, secret_ref: str, operator: Any, *, target_name: str, mount: str
     ) -> dict[str, object]:
         return self._systems.secret()
-
-
-class _Session(AsyncSession):
-    """A session of the right type that stores nothing; the probe only calls ``flush``."""
-
-    async def flush(self, objects: Sequence[Any] | None = None) -> None:
-        return None
 
 
 def _port(cls: type[Connector], systems: _StandIns) -> int:
@@ -380,9 +385,14 @@ def test_an_unusable_answer_is_stored_with_a_reason(
 
     async def _probe() -> None:
         # The stored result, as with the switch ``TARGETS_PROBE_REASON`` on.
-        await targets_api.probe_and_store_fingerprint(
-            _Session(), target, operator=operator, store_target_errors=True
-        )
+        async with stored_probe_session(target, operator) as session:
+            await targets_api.probe_and_store_fingerprint(
+                session,
+                target,
+                operator=operator,
+                asked_as=target.name,
+                store_target_errors=True,
+            )
 
     with capture_logs() as logs:
         try:

@@ -24,6 +24,7 @@ from meho_backplane.connectors.inventory.source_hyperv import hyperv_migration_i
 from meho_backplane.connectors.inventory.source_k8s import k8s_migration_inventory
 from meho_backplane.connectors.inventory.source_proxmox import proxmox_migration_inventory
 from meho_backplane.operations.attribute_rules import Credential
+from meho_backplane.operations.governed_subops import register_governed_subops
 from meho_backplane.operations.typed_register import register_composite_operation
 
 if TYPE_CHECKING:
@@ -137,6 +138,8 @@ class SourceAdapter(NamedTuple):
     summary: str
     description: str
     when_to_call: str
+    #: The operations of the same connector that the handler calls with ``read_child``.
+    steps: tuple[str, ...] = ()
     # What a call does. None means "not declared"; every adapter declares all six.
     effect: Literal["read", "change"] | None = None
     deletes: bool | None = None
@@ -168,6 +171,14 @@ SOURCE_ADAPTERS: Final[tuple[SourceAdapter, ...]] = (
             "cluster, call it once per node; the VM id keeps each VM to one record "
             "when the inventories are merged."
         ),
+        steps=(
+            "hyperv.vms.list",
+            "hyperv.vms.guest.list",
+            "hyperv.vms.config",
+            "hyperv.disks.vm.list",
+            "hyperv.disks.vhd.get",
+            "hyperv.checkpoints.list",
+        ),
         effect="read",
         deletes=False,
         cannot_be_undone=False,
@@ -195,6 +206,7 @@ SOURCE_ADAPTERS: Final[tuple[SourceAdapter, ...]] = (
             "Call to collect a Proxmox VE cluster's virtual machines for a "
             "migration assessment. Templates are counted and left out."
         ),
+        steps=("proxmox.api.get",),
         effect="read",
         deletes=False,
         cannot_be_undone=False,
@@ -222,6 +234,10 @@ SOURCE_ADAPTERS: Final[tuple[SourceAdapter, ...]] = (
             "Call for a physical Linux server, or a Linux VM on a platform MEHO "
             "does not read, that belongs in a migration assessment."
         ),
+        steps=(
+            "linux.about",
+            "linux.file.read",
+        ),
         effect="read",
         deletes=False,
         cannot_be_undone=False,
@@ -247,6 +263,11 @@ SOURCE_ADAPTERS: Final[tuple[SourceAdapter, ...]] = (
         when_to_call=(
             "Call for a physical Windows server, or a Windows VM on a platform MEHO "
             "does not read, that belongs in a migration assessment."
+        ),
+        steps=(
+            "winsrv.system.os-info",
+            "winsrv.system.hardware",
+            "winsrv.storage.disk.list",
         ),
         effect="read",
         deletes=False,
@@ -275,6 +296,12 @@ SOURCE_ADAPTERS: Final[tuple[SourceAdapter, ...]] = (
             "Call to collect a Kubernetes cluster's workloads for a migration "
             "assessment. Nodes carry their BIOS UUID, so a node that is a VM "
             "matches the hypervisor's record and is not counted twice."
+        ),
+        steps=(
+            "k8s.node.list",
+            "k8s.workload.list",
+            "k8s.pod.list",
+            "k8s.persistentvolumeclaim.list",
         ),
         effect="read",
         deletes=False,
@@ -311,7 +338,13 @@ async def register_source_adapters(
     *,
     embedding_service: EmbeddingService | None = None,
 ) -> None:
-    """Upsert the five source adapters into ``endpoint_descriptor``. Safe to run twice."""
+    """Upsert the five source adapters into ``endpoint_descriptor``. Safe to run twice.
+
+    Each adapter also declares the steps its handler calls
+    (:func:`~meho_backplane.operations.governed_subops.register_governed_subops`),
+    here and not at import, so a run of the registrars declares them again
+    after a test cleared the step lists.
+    """
     for adapter in SOURCE_ADAPTERS:
         await register_composite_operation(
             product=adapter.product,
@@ -339,4 +372,9 @@ async def register_source_adapters(
             caller_address=adapter.caller_address,
             llm_instructions=_llm_instructions(adapter),
             embedding_service=embedding_service,
+        )
+        register_governed_subops(
+            composite_op_id=adapter.op_id,
+            connector_id=f"{adapter.impl_id}-{adapter.version}",
+            sub_op_ids=adapter.steps,
         )

@@ -44,6 +44,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import select
 
+from meho_backplane.agents.grant_sets import StartingGrants, StartingGrantSet
 from meho_backplane.agents.schemas import AgentDefinitionCreate, AgentModelTier
 from meho_backplane.agents.service import AgentDefinitionService
 from meho_backplane.auth.jwt import clear_jwks_cache
@@ -181,6 +182,7 @@ async def _seed_agent_definition(
         tenant_id=tenant_id,
         created_by_sub="seed-admin",
         payload=AgentDefinitionCreate(
+            starting_grants=StartingGrants(set=StartingGrantSet.READ_EVERYTHING),
             name=name,
             identity_ref=client_id,
             model_tier=AgentModelTier.STANDARD,

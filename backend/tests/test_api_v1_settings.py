@@ -35,12 +35,14 @@ from typing import Any
 import pytest
 import respx
 import yaml
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, update
 
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.conventions.schemas import ConventionKind
 from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.migrations import alembic_config
 from meho_backplane.db.models import (
     AuditLog,
     InstanceSettingsRevision,
@@ -277,7 +279,10 @@ async def test_export_shape_and_no_secrets(client: TestClient) -> None:
     assert doc["apiVersion"] == "meho.evoila.com/v1"
     assert doc["kind"] == "Settings"
     assert set(doc["metadata"]) == {"exportedAt", "exportedFrom"}
-    assert doc["metadata"]["exportedFrom"]["migrationHead"] == "0205"
+    # The newest database step, read from Alembic: a new step needs no change here.
+    newest_step = ScriptDirectory.from_config(alembic_config()).get_current_head()
+    assert newest_step is not None
+    assert doc["metadata"]["exportedFrom"]["migrationHead"] == newest_step
     (tenant,) = doc["spec"]["tenants"]
     assert tenant["id"] == str(_TENANT)
     assert tenant["policies"] == {

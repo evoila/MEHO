@@ -44,8 +44,6 @@ from meho_backplane.operations._preview import approved_preview
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
     ResumeRequester,
-    SelfApprovalForbiddenError,
-    approve_request,
     composite_resume_binding,
     resume_requester_var,
 )
@@ -60,6 +58,8 @@ from meho_backplane.operations.composite import (
     enforce_subop_policy,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._run_after_approval_helpers import as_the_asker
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000024a4")
 _CONNECTOR_ID = "vmware-rest-9.0"
@@ -114,7 +114,8 @@ async def test_gated_subop_queues_for_approval(session: AsyncSession) -> None:
     :class:`ApprovalRequest` and returns ``awaiting_approval`` — the
     handler returns that verbatim, so no write happens.
     """
-    result = await enforce_subop_policy(
+    result = await as_the_asker(
+        enforce_subop_policy,
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id=_SUB_OP_ID,
@@ -152,7 +153,8 @@ async def test_gated_subop_queues_for_approval(session: AsyncSession) -> None:
 @pytest.mark.asyncio
 async def test_safe_subop_auto_executes(session: AsyncSession) -> None:
     """A ``safe`` non-approval sub-op clears the gate (returns ``None``)."""
-    result = await enforce_subop_policy(
+    result = await as_the_asker(
+        enforce_subop_policy,
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id="GET:/vcenter/vm",
@@ -169,16 +171,18 @@ async def test_safe_subop_auto_executes(session: AsyncSession) -> None:
 
 
 @pytest.mark.asyncio
-async def test_dangerous_subop_waits_for_agent_without_grant(
+async def test_dangerous_subop_is_refused_for_agent_without_grant(
     session: AsyncSession,
 ) -> None:
-    """A ``dangerous`` sub-op with no grant waits for a person (#3980).
+    """A ``dangerous`` sub-op of an agent with no grant is refused.
 
-    For an agent principal the ``dangerous`` safety default is
-    ``needs-approval``. The seam parks the step, so the write never runs
-    before a person approves it.
+    An agent with no grant is refused on every level. The seam refuses the
+    step with ``agent_no_grant``, so the write never runs and no approval
+    request is written. With a grant the step waits for a person, see
+    ``test_dangerous_subop_waits_outside_an_approved_run``.
     """
-    result = await enforce_subop_policy(
+    result = await as_the_asker(
+        enforce_subop_policy,
         operator=_operator(principal_kind=PrincipalKind.AGENT),
         connector_id=_CONNECTOR_ID,
         op_id="DELETE:/vcenter/vm/{vm}",
@@ -188,11 +192,12 @@ async def test_dangerous_subop_waits_for_agent_without_grant(
         params={"vm": "vm-42"},
     )
     assert result is not None
-    assert result.status == "awaiting_approval"
+    assert result.status == "denied"
+    assert result.extras["error_code"] == "agent_no_grant"
     assert result.op_id == "DELETE:/vcenter/vm/{vm}"
 
     count = await session.scalar(select(func.count()).select_from(ApprovalRequest))
-    assert count == 1
+    assert count == 0
 
 
 async def _seed_needs_approval_grant(op_pattern: str) -> None:
@@ -228,7 +233,8 @@ async def test_needs_approval_grant_parks_agent_but_not_user(session: AsyncSessi
     await _seed_needs_approval_grant(op_pattern="GET:/vcenter/*")
 
     # Agent-kind principal: the grant is consulted → the dispatch parks.
-    agent_result = await enforce_subop_policy(
+    agent_result = await as_the_asker(
+        enforce_subop_policy,
         operator=_operator(principal_kind=PrincipalKind.AGENT),
         connector_id=_CONNECTOR_ID,
         op_id=op_id,
@@ -243,7 +249,8 @@ async def test_needs_approval_grant_parks_agent_but_not_user(session: AsyncSessi
     # User-kind principal: the grant is NOT consulted → the safe op
     # auto-executes (the seam returns None), and no approval row is written
     # for it.
-    user_result = await enforce_subop_policy(
+    user_result = await as_the_asker(
+        enforce_subop_policy,
         operator=_operator(principal_kind=PrincipalKind.USER),
         connector_id=_CONNECTOR_ID,
         op_id=op_id,
@@ -268,7 +275,8 @@ async def test_seam_persists_no_descriptor_row(session: AsyncSession) -> None:
     land as an ``endpoint_descriptor`` row.
     """
     before = await session.scalar(select(func.count()).select_from(EndpointDescriptor))
-    await enforce_subop_policy(
+    await as_the_asker(
+        enforce_subop_policy,
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id=_SUB_OP_ID,
@@ -301,7 +309,8 @@ async def test_subop_park_captures_parent_composite_for_resume(
     parent_params = {"folder_name": "prod", "name": "web-01", "guest_os": "UBUNTU_64"}
     token = composite_dispatch_var.set((parent_op_id, parent_params))
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_SUB_OP_ID,
@@ -319,7 +328,7 @@ async def test_subop_park_captures_parent_composite_for_resume(
     row = await session.get(ApprovalRequest, request_id)
     assert row is not None
     # The parent composite is captured verbatim so the resume re-enters it.
-    assert row.resume_parent == {"op_id": parent_op_id, "params": parent_params}
+    assert row.resume_parent == {"op_id": parent_op_id, "params": parent_params, "target": None}
 
 
 @pytest.mark.asyncio
@@ -335,7 +344,8 @@ async def test_subop_resume_var_clears_matching_gate(session: AsyncSession) -> N
     before = await session.scalar(select(func.count()).select_from(ApprovalRequest))
     token = composite_resume_var.set((_SUB_OP_ID, compute_params_hash(_SUB_PARAMS)))
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_SUB_OP_ID,
@@ -371,7 +381,8 @@ async def test_subop_resume_var_ignores_non_matching_subop(
     """
     token = composite_resume_var.set(("POST:/vcenter/vm/{vm}/power?action=start", "deadbeef"))
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_SUB_OP_ID,
@@ -409,7 +420,8 @@ async def test_second_waiting_step_during_a_resume_waits_again(session: AsyncSes
     # The approved sub-op already cleared and consumed ``composite_resume_var``.
     resume_token = composite_resume_var.set(None)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_SUB_OP_ID,
@@ -450,7 +462,8 @@ async def test_after_main_effect_park_saves_its_state_on_the_row(session: AsyncS
     """The park stores the saved state and the ``after_main_effect`` mark (#4217)."""
     token = composite_dispatch_var.set((_PARENT_OP_ID, _PARENT_PARAMS))
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_RENAME_OP_ID,
@@ -473,6 +486,7 @@ async def test_after_main_effect_park_saves_its_state_on_the_row(session: AsyncS
         "params": _PARENT_PARAMS,
         "state": _SAVED_STATE,
         "after_main_effect": True,
+        "target": None,
     }
 
 
@@ -495,7 +509,8 @@ async def test_after_main_effect_without_saved_state_is_refused(
         else None
     )
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_RENAME_OP_ID,
@@ -528,12 +543,26 @@ async def test_after_main_effect_step_may_wait_during_a_resume(session: AsyncSes
     but the new row names the requester of the request being re-run.
     """
     approved = ("POST:/vcenter/ovf/library-item/{ovfLibraryItemId}?action=deploy", "approved")
+    # The agent that acts in the run has a grant: an agent with no grant is refused.
+    await give_read_everything(_TENANT_ID, "agent-x")
     before = await _approval_count(session)
     dispatch_token = composite_dispatch_var.set((_PARENT_OP_ID, _PARENT_PARAMS))
     scope_token = composite_resume_scope_var.set(approved)
     resume_token = composite_resume_var.set(None)  # the approved deploy already cleared
     requester_token = resume_requester_var.set(
-        ResumeRequester(sub="svc-blueprint", act="agent-x", name="Blueprint")
+        ResumeRequester(
+            sub="svc-blueprint",
+            act="agent-x",
+            name="Blueprint",
+            subject={
+                "sub": "svc-blueprint",
+                "principal_kind": "service",
+                "tenant_role": "operator",
+                "client_id": None,
+                "mcp_profile": None,
+            },
+            caller_kind="service_agent",
+        )
     )
     try:
         result = await enforce_subop_policy(
@@ -588,7 +617,8 @@ async def test_resume_refuses_an_earlier_write_before_the_approved_step(
         CompositeResumeState(op_id=_PARENT_OP_ID, state=_SAVED_STATE, after_main_effect=True)
     )
     try:
-        deploy = await enforce_subop_policy(
+        deploy = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id="POST:/vcenter/ovf/library-item/{ovfLibraryItemId}?action=deploy",
@@ -597,7 +627,8 @@ async def test_resume_refuses_an_earlier_write_before_the_approved_step(
             target=None,
             params={"ovfLibraryItemId": "li-1"},
         )
-        rename = await enforce_subop_policy(
+        rename = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_RENAME_OP_ID,
@@ -608,7 +639,8 @@ async def test_resume_refuses_an_earlier_write_before_the_approved_step(
             resume_state=_SAVED_STATE,
             after_main_effect=True,
         )
-        later = await enforce_subop_policy(
+        later = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id="POST:/vcenter/vm/{vm}/power?action=start",
@@ -629,8 +661,10 @@ async def test_resume_refuses_an_earlier_write_before_the_approved_step(
     assert deploy.extras["approved_op_id"] == _RENAME_OP_ID
     assert deploy.extras["composite_op_id"] == _PARENT_OP_ID
     assert rename is None, "the approved step clears"
-    assert later is None, "after the approved step, a user's dangerous write auto-executes"
-    assert await _approval_count(session) == before
+    # The later write is not on the card of the approved step: it waits.
+    assert later is not None
+    assert later.status == "awaiting_approval"
+    assert await _approval_count(session) == before + 1
 
 
 @pytest.mark.asyncio
@@ -714,53 +748,6 @@ def test_resume_binding_hands_the_approved_preview_to_the_parked_op() -> None:
 
 
 @pytest.mark.asyncio
-async def test_self_approval_of_dangerous_composite_subop_refused_under_break_glass(
-    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Self-approval of a parked dangerous sub-op is refused even under break-glass.
-
-    The composite-seam analogue of
-    ``test_approval_queue.py::test_self_approval_refused_on_no_break_glass_tier_even_with_break_glass``.
-    The seam now stamps ``safety_level="dangerous"`` on the row via the
-    dispatcher's ``_build_proposed_effect`` (#294), so the tier-keyed carve-out
-    (#3290) fires and the requester cannot clear their own park even with
-    ``APPROVAL_ALLOW_SELF_APPROVAL=true``. Before the fix the row's
-    identifier-only envelope carried no ``safety_level``, so
-    ``_check_self_approval`` read ``None``, treated the row as
-    break-glass-eligible, and let the requester self-approve their own
-    dangerous write.
-    """
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
-
-    requester = _operator()
-    result = await enforce_subop_policy(
-        operator=requester,
-        connector_id=_CONNECTOR_ID,
-        op_id=_SUB_OP_ID,
-        safety_level="dangerous",
-        requires_approval=True,
-        target=None,
-        params=_SUB_PARAMS,
-    )
-    assert result is not None
-    assert result.status == "awaiting_approval"
-    request_id = uuid.UUID(result.extras["approval_request_id"])
-
-    # Requester == approver: refused unconditionally on the dangerous tier,
-    # even though break-glass is on.
-    async with get_sessionmaker()() as s2:
-        with pytest.raises(SelfApprovalForbiddenError):
-            await approve_request(s2, request_id, operator=requester, params=_SUB_PARAMS)
-
-    # A refused self-approval is not a decision -- the row stays pending.
-    async with get_sessionmaker()() as s3:
-        row = await s3.get(ApprovalRequest, request_id)
-        assert row is not None
-        assert row.status == ApprovalRequestStatus.PENDING.value
-
-
-@pytest.mark.asyncio
 async def test_destructive_subop_refused_without_preview_binding(
     session: AsyncSession,
 ) -> None:
@@ -773,7 +760,8 @@ async def test_destructive_subop_refused_without_preview_binding(
     than writing an identifier-only row the tier guards would misread. No shipped
     composite passes ``destructive`` today; this is the defense-in-depth floor.
     """
-    result = await enforce_subop_policy(
+    result = await as_the_asker(
+        enforce_subop_policy,
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
         op_id="DELETE:/vcenter/datacenter/{datacenter}",
@@ -809,7 +797,8 @@ async def test_destructive_subop_refusal_writes_one_denied_audit_row(
     parent_audit_id = uuid.uuid4()
     token = parent_audit_id_var.set(parent_audit_id)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=op_id,
@@ -866,7 +855,8 @@ async def test_subop_park_refused_when_preflight_says_write_will_be_denied(
 
     register_permission_preflight(op_id, _preflight)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=op_id,
@@ -907,7 +897,11 @@ async def test_dangerous_subop_waits_outside_an_approved_run(
     operator = _operator(principal_kind=principal_kind).model_copy(
         update={"web_session": web_session}
     )
-    result = await enforce_subop_policy(
+    if principal_kind is PrincipalKind.AGENT:
+        # The agent has a grant: an agent with no grant is refused.
+        await give_read_everything(_TENANT_ID, "ops-operator-sub")
+    result = await as_the_asker(
+        enforce_subop_policy,
         operator=operator,
         connector_id=_CONNECTOR_ID,
         op_id=_SUB_OP_ID,
@@ -922,19 +916,19 @@ async def test_dangerous_subop_waits_outside_an_approved_run(
 
 @pytest.mark.parametrize("web_session", [False, True])
 @pytest.mark.asyncio
-async def test_approved_run_covers_a_dangerous_subop(
+async def test_a_run_flag_with_no_bound_approval_card_does_not_cover_a_dangerous_subop(
     session: AsyncSession, web_session: bool
 ) -> None:
-    """Inside an approved run a ``dangerous`` step goes ahead, no second request.
+    """The run flag alone, with no bound approval card, covers no step.
 
-    The run was approved by a person (``dispatch(..., _approved=True)``
-    binds ``approved_run_var``), so the step does not wait again, whether
-    the reviewer runs it from the web interface or the command line.
+    A real approved run binds its approval; a step is covered only when it
+    is on that approval's card. Here no approval is bound, so the step waits.
     """
     operator = _operator().model_copy(update={"web_session": web_session})
     token = approved_run_var.set(True)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=operator,
             connector_id=_CONNECTOR_ID,
             op_id=_SUB_OP_ID,
@@ -945,8 +939,9 @@ async def test_approved_run_covers_a_dangerous_subop(
         )
     finally:
         approved_run_var.reset(token)
-    assert result is None
-    assert await _approval_count(session) == 0
+    assert result is not None
+    assert result.status == "awaiting_approval"
+    assert await _approval_count(session) == 1
 
 
 @pytest.mark.parametrize(
@@ -960,7 +955,8 @@ async def test_approved_run_does_not_cover_a_requires_approval_subop(
     """A step marked ``requires_approval`` keeps its own approval in an approved run."""
     token = approved_run_var.set(True)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_SUB_OP_ID,
@@ -991,7 +987,8 @@ async def test_approved_run_keeps_an_agent_deny_row(session: AsyncSession) -> No
         await s.commit()
     token = approved_run_var.set(True)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(principal_kind=PrincipalKind.AGENT),
             connector_id=_CONNECTOR_ID,
             op_id=_SUB_OP_ID,
@@ -1007,19 +1004,22 @@ async def test_approved_run_keeps_an_agent_deny_row(session: AsyncSession) -> No
 
 
 @pytest.mark.asyncio
-async def test_resume_scope_covers_a_second_dangerous_subop(session: AsyncSession) -> None:
-    """During the re-entry of an approved step, a later ``dangerous`` step goes ahead.
+async def test_resume_scope_does_not_cover_a_second_step_off_the_card(
+    session: AsyncSession,
+) -> None:
+    """During the re-entry of an approved step, a later ``dangerous`` step waits.
 
-    The approved step already cleared. A token reviewer (no web session)
-    would make the later step wait; the approval of the run covers it, so
-    the resume does not wait a second time.
+    The approved step already cleared. The later step is not on the card of
+    the step's approval (and here no approval is bound), so it waits for its
+    own approval.
     """
     approved = ("POST:/vcenter/vm/{vm}/power?action=start", "approvedhash")
     dispatch_token = composite_dispatch_var.set(("vmware.composite.vm.create", {"name": "vm-x"}))
     scope_token = composite_resume_scope_var.set(approved)
     resume_token = composite_resume_var.set(None)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=_operator(),
             connector_id=_CONNECTOR_ID,
             op_id=_SUB_OP_ID,
@@ -1032,5 +1032,6 @@ async def test_resume_scope_covers_a_second_dangerous_subop(session: AsyncSessio
         composite_resume_var.reset(resume_token)
         composite_resume_scope_var.reset(scope_token)
         composite_dispatch_var.reset(dispatch_token)
-    assert result is None
-    assert await _approval_count(session) == 0
+    assert result is not None
+    assert result.status == "awaiting_approval"
+    assert await _approval_count(session) == 1

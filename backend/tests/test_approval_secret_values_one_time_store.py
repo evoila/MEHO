@@ -330,8 +330,13 @@ async def test_a_step_keeps_the_parent_params_with_a_password_off_the_row(
     assert row.op_id == h.STEP_A
     assert row.params is None
     assert row.resume_parent is not None
-    assert set(row.resume_parent) <= {"op_id", "request_sent"}
+    assert set(row.resume_parent) <= {"op_id", "request_sent", "target"}
     assert row.resume_parent["op_id"] == d.PARENT_OP_ID
+    # The parent's target record holds the target id, its host and its check
+    # value, and nothing from the params.
+    record = row.resume_parent["target"]
+    assert record is None or set(record) == {"id", "fqdn", "hash"}
+    assert "vm-1" not in str(record)
     assert row.execution_handle is not None
     assert _SECRET not in _row_text(row)
 
@@ -344,7 +349,7 @@ async def test_a_step_keeps_the_parent_params_with_a_password_off_the_row(
 
     after = await h.request(row.id)
     assert after.resume_parent is not None
-    assert set(after.resume_parent) <= {"op_id", "request_sent"}
+    assert set(after.resume_parent) <= {"op_id", "request_sent", "target"}
     assert _SECRET not in _row_text(after)
     assert await _store_entries(row.id) == 0
 

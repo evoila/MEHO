@@ -55,6 +55,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirmed_facts
 
 from ._vault_fakes import install_fake_client
 
@@ -203,6 +204,8 @@ async def _seed_descriptor(session: AsyncSession, embedding: list[float]) -> Non
         custom_notes=None,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("GET"),
     )
     session.add(descriptor)
     await session.commit()

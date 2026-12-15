@@ -4,13 +4,15 @@
 """The ``policy.classify`` operation: change one classification entry of a tenant.
 
 A classification entry gives connectors, operation groups or operations
-(matched by pattern) a category, labels or the "always wait" mark. A
-category decides who may approve, so every such change is a change of
-rights:
+(matched by pattern) a category or labels. An entry can also hold the
+"always wait" mark of an older release: it decides nothing, a new one is
+refused, and this operation can take it off. A category and labels are
+stored as data: who may approve a call comes from the one approve rule and
+the entries under ``approvals`` of the policy file. MEHO treats every such
+change as a change of rights:
 
-* an admin's call in the web console runs at once
-  (:mod:`~meho_backplane.operations.rights_change_console`);
-* every other call waits: the operation is ``dangerous`` and always waits
+* every call waits, also an admin's own call in the web console: the
+  operation is ``dangerous`` and always waits
   for approval, and a person approves each call: no standing grant and no
   run approval covers it (:func:`~meho_backplane.op_classes.declare_per_call_approval`);
 * every request carries the rights-change mark
@@ -22,26 +24,21 @@ rights:
 
 * only a person asks (no agent, service login or hosted agent run):
   :func:`policy_classify_requester_refusal`. The policy gate checks this
-  on every path, the approval card records who asked
+  on every path, the approval card shows who asked
   (:func:`~meho_backplane.connectors.policy.apply.record_policy_apply_requester`),
-  and the run checks it again. A run without an approval changes nothing,
-  unless an admin ran it in the web console.
+  and the run checks MEHO's own record of who asked again. A run without
+  an approval changes nothing.
 
 The approval card shows how many operations the entry matches now, the
 first of them, and that a pattern also matches operations added later
 (:func:`build_policy_classify_preview`).
 
-The change runs after that approval, or at once for an admin in the web
-console. It is checked again when it runs
+The change runs after that approval. It is checked again when it runs
 (:func:`~meho_backplane.policy.store.set_classification`): an unknown
 category, or two entries of the same level that would give one operation
 different categories, refuse it and nothing is written.
 
-The operation exists only while the ``POLICY_CLASSIFICATION`` switch is
-on. With the switch off, the registrar deletes the operation and its
-group if an earlier start wrote them, so nobody finds or calls it and no
-request waits for an approval that cannot run. The handler also refuses
-a call when the switch is off.
+The operation is registered on every install.
 """
 
 from __future__ import annotations
@@ -55,10 +52,7 @@ from meho_backplane.operations.secondary_target_policy import (
     approved_requester_sub,
     approved_requester_subject,
 )
-from meho_backplane.operations.typed_register import (
-    register_typed_operation,
-    remove_built_in_connector_rows,
-)
+from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.bulk import (
     ClassificationPreview,
     edit_from_params,
@@ -67,12 +61,10 @@ from meho_backplane.policy.bulk import (
 )
 from meho_backplane.policy.classification import has_wildcard
 from meho_backplane.policy.store import (
-    SWITCH_OFF_REFUSAL,
+    ALWAYS_WAIT_FIELD_TEXT,
     ClassificationEdit,
-    classification_enabled,
     set_classification,
 )
-from meho_backplane.policy.switches import classification_on_in_environment
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
@@ -88,7 +80,6 @@ __all__ = [
     "PARAMETER_SCHEMA",
     "POLICY_CLASSIFY_OP_ID",
     "POLICY_REGISTRY_CONNECTOR_ID",
-    "SWITCH_OFF_REFUSAL",
     "build_policy_classify_preview",
     "classify_card",
     "policy_classify",
@@ -108,11 +99,10 @@ CLASSIFY_NEEDS_PERSON: Final[str] = (
     "`meho connector classify` or the REST API with your own login."
 )
 
-#: Why a classification change did not run: it was not approved, and no admin ran it in the console.
+#: Why a classification change did not run: no admin approved it in the console.
 CLASSIFY_NEEDS_APPROVAL: Final[str] = (
-    "A classification change runs at once only for an admin in the web console. Any "
-    "other change waits until an admin approves it in the web console. Ask for the "
-    "change again."
+    "A classification change waits until an admin approves it in the web console. "
+    "Ask for the change again."
 )
 
 #: How many matched operations the approval card names; it counts the rest.
@@ -179,14 +169,7 @@ PARAMETER_SCHEMA: Final[dict[str, Any]] = {
                 "description": "The value of one label.",
             },
         },
-        "always_wait": {
-            "type": "boolean",
-            "description": (
-                "true: every call of a matched operation waits for approval. false: back "
-                "to the operation's own value, never below it. false is refused when the "
-                "install's policy makes a matched operation always wait."
-            ),
-        },
+        "always_wait": {"type": "boolean", "description": ALWAYS_WAIT_FIELD_TEXT},
     },
     "examples": [
         {
@@ -194,7 +177,7 @@ PARAMETER_SCHEMA: Final[dict[str, Any]] = {
             "category": "network",
             "labels": {"team": "<team-name>"},
         },
-        {"match": {"op": "<op-id-pattern>"}, "always_wait": True},
+        {"match": {"op": "<op-id-pattern>"}, "category": "storage"},
     ],
 }
 
@@ -217,23 +200,29 @@ RESPONSE_SCHEMA: Final[dict[str, Any]] = {
 
 GROUP_KEY = "policy"
 GROUP_WHEN_TO_USE = (
-    "Change how MEHO classifies operations for your tenant: the category, free "
-    "labels and the always-wait mark of connectors, operation groups and operations. "
-    "A category decides who may approve, so every change here is a change of rights: "
+    "Change how MEHO classifies operations for your tenant: the category and free "
+    "labels of connectors, operation groups and operations. "
+    "A category and labels are stored as data: who may approve a call comes from the "
+    "one approve rule and the entries under approvals of the policy file. "
+    "MEHO treats every change here as a change of rights: "
     "a call with a token waits until a tenant admin approves it in the web console. "
     "Run the dry run first."
 )
 
 _DESCRIPTION = (
-    "Set the category, labels or always-wait mark of one classification entry of "
+    "Set the category or labels of one classification entry of "
     "your tenant, matched by connector, group or operation pattern. A change of "
-    "rights: a call with a token waits until a tenant admin approves it in the web console."
+    "rights: a call with a token waits until a tenant admin approves it in the web console. "
+    "It makes no call wait."
 )
 
 _LLM_INSTRUCTIONS: Final[dict[str, Any]] = {
     "when_to_call": (
         "A tenant admin wants connectors, groups or operations in a category (for "
-        "example network), wants labels on them, or wants them to always wait."
+        "example network) or wants labels on them. Do not call it to make an "
+        "operation wait: a category, labels and the stored always-wait mark decide "
+        "nothing. For that, name the operation in the part approvals.operations of "
+        "the policy file, or raise its level."
     ),
     "preconditions": (
         "Needs the tenant_admin role. A call with a token waits for approval: a tenant "
@@ -256,15 +245,13 @@ async def policy_classify(
     Op-id: ``policy.classify``. Targetless. The tenant comes from
     *operator*, never from *params*.
 
-    It runs after an approval, or at once for an admin in the web console
-    (:func:`~meho_backplane.operations.rights_change_console.runs_at_once_in_console`).
-    A run by the person who asked (also a re-run of a failed approved
+    It runs after an approval. The policy gate makes every call wait, also
+    an admin's own call in the web console. A run by the person who asked
+    (the admin approved their own request, or a re-run of a failed approved
     request) writes only for an admin in the web console. Any other run
     writes nothing. After an approval, the card's record of who asked is
     checked again: it must be a person.
     """
-    if not classification_enabled():
-        raise ValueError(SWITCH_OFF_REFUSAL)
     requester = approved_requester_sub()
     if requester is None or requester == operator.sub:
         if not (operator.web_session and operator.may_approve_rights_change()):
@@ -359,17 +346,7 @@ async def register_policy_classify_operation(
     *,
     embedding_service: EmbeddingService | None = None,
 ) -> None:
-    """Upsert the ``policy.classify`` typed op; delete it while the switch is off.
-
-    Reads the switch from the environment, with the same parsing as
-    :class:`~meho_backplane.settings.Settings`: a registrar runs also where
-    the other settings are not set (registry checks in tests).
-    """
-    if not classification_on_in_environment():
-        await remove_built_in_connector_rows(
-            product="policy", version="1.x", impl_id="policy-registry"
-        )
-        return
+    """Upsert the ``policy.classify`` typed op."""
     await register_typed_operation(
         product="policy",
         version="1.x",
@@ -386,7 +363,7 @@ async def register_policy_classify_operation(
         handler=policy_classify,
         group_key=GROUP_KEY,
         when_to_use=GROUP_WHEN_TO_USE,
-        summary="Set the category, labels or always-wait mark of a classification entry.",
+        summary="Set the category or labels of a classification entry.",
         description=_DESCRIPTION,
         parameter_schema=PARAMETER_SCHEMA,
         response_schema=RESPONSE_SCHEMA,

@@ -67,8 +67,9 @@ The import refuses a binding of an agent or a service to a kind that may
 approve, any binding of a runner, an unknown category, and bindings in the
 install's file (:func:`binding_mistakes`).
 
-Everything here runs only while the ``POLICY_APPROVER_ROUTING`` switch is
-on. With the switch off, the login path is today's path.
+The login path does not ask the bindings: a login keeps the kind MEHO
+works out from its token. The import still checks the ``bindings`` of a
+file (:func:`binding_mistakes`), and the file stores them as data.
 """
 
 from __future__ import annotations
@@ -78,22 +79,17 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import select
 
 from meho_backplane.auth.operator import (
     Operator,
     PrincipalKind,
     RoleGroup,
-    TenantRole,
     group_grant,
     is_human_principal,
 )
-from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import TenantPolicy
 from meho_backplane.policy.classification import Scope, Taxonomy
 from meho_backplane.policy.document import ACCEPTED_KINDS, ALL_CATEGORIES, GROUP_KINDS, read_kind
-from meho_backplane.policy.switches import approver_routing_on
-from meho_backplane.settings import Settings, get_settings
+from meho_backplane.settings import Settings
 
 __all__ = [
     "GROUPS_CLAIM",
@@ -101,10 +97,8 @@ __all__ = [
     "BindingEntry",
     "BoundKindConflictError",
     "bind",
-    "bind_current_tenant",
     "binding_mistakes",
     "bindings_from_document",
-    "routing_enabled",
     "shipped_binding_documents",
     "shipped_bindings",
     "token_groups",
@@ -130,13 +124,6 @@ _APPROVING_KINDS: Final[frozenset[str]] = frozenset(GROUP_KINDS) - {RoleGroup.RE
 #: Where a shipped binding came from (:func:`shipped_bindings`).
 _SHIPPED: Final[str] = "shipped:"
 
-#: The kind with the fewest rights for each base level.
-_LOWEST_KIND: Final[dict[TenantRole, RoleGroup]] = {
-    TenantRole.READ_ONLY: RoleGroup.READERS,
-    TenantRole.OPERATOR: RoleGroup.OPERATORS,
-    TenantRole.TENANT_ADMIN: RoleGroup.ADMINS,
-}
-
 
 class BoundKindConflictError(ValueError):
     """The bindings that match a login give it more than one group kind."""
@@ -149,11 +136,6 @@ class BoundKindConflictError(ValueError):
             f"kinds ({names}) in this tenant. A login gets one kind per tenant. Ask your "
             "admin to change the bindings of the policy file or your groups."
         )
-
-
-def routing_enabled() -> bool:
-    """True when ``POLICY_APPROVER_ROUTING`` or ``CUSTOM_POLICY`` is on."""
-    return approver_routing_on(get_settings())
 
 
 @dataclass(frozen=True)
@@ -386,50 +368,6 @@ def _with_kind(operator: Operator, kind: RoleGroup, categories: frozenset[str]) 
             "bound_categories": categories,
         }
     )
-
-
-async def _tenant_document(operator: Operator) -> Any:
-    """The stored policy document of the operator's tenant, or ``None``."""
-    async with get_sessionmaker()() as session:
-        return (
-            await session.execute(
-                select(TenantPolicy.document).where(TenantPolicy.tenant_id == operator.tenant_id)
-            )
-        ).scalar_one_or_none()
-
-
-async def bind_current_tenant(operator: Operator, claims: Mapping[str, Any]) -> Operator:
-    """Apply the bindings of *operator*'s current tenant (:func:`bind`).
-
-    Does nothing while the switch is off, or for a status answer without
-    a chosen tenant. When the tenant has no stored bindings, the shipped
-    bindings count only for a login without a tenant list
-    (``meho_tenants``); a login with a list keeps the kind of its list
-    entry. When the stored bindings cannot be read, the login
-    gets the kind with the fewest rights of its base level and no
-    category, and an error is logged.
-    """
-    if not routing_enabled() or not operator.tenant_chosen:
-        return operator
-    document = await _tenant_document(operator)
-    settings = get_settings()
-    try:
-        entries = bindings_from_document(document)
-    except ValueError as exc:
-        structlog.get_logger(__name__).error(
-            "policy_bindings_unreadable",
-            operator_sub=operator.sub,
-            tenant_id=str(operator.tenant_id),
-            reason=str(exc),
-        )
-        return _with_kind(operator, _LOWEST_KIND[operator.tenant_role], frozenset())
-    if not entries:
-        if settings.jwt_tenants_claim_name in claims:
-            # The ``groups`` claim is not per tenant: a group of another
-            # tenant must not decide the kind here. The list entry decides.
-            return operator
-        entries = shipped_bindings(settings)
-    return bind(operator, claims, entries)
 
 
 def binding_mistakes(document: Mapping[str, Any], *, scope: Scope, taxonomy: Taxonomy) -> list[str]:

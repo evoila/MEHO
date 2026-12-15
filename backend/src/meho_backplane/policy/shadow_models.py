@@ -3,9 +3,10 @@
 
 """The tables of a shadow run of the policy evaluator.
 
-With ``POLICY_ENGINE_SHADOW`` on, :mod:`meho_backplane.policy.shadow`
-compares the evaluator's answer with the answer in force. These two tables
-keep what it found, so the result outlives the log and a restart:
+A shadow run (:mod:`meho_backplane.policy.shadow`)
+compared the evaluator's answer with the answer in force. MEHO runs none
+any more. These two tables
+keep what an earlier release found, so the result outlives the log and a restart:
 
 * :class:`PolicyShadowCount`: per tenant, hour, kind and caller, how many
   answers were compared, how many differed and how many compares failed.

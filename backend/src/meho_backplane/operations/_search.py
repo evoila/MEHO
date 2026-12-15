@@ -730,7 +730,6 @@ async def _hydrate_hits(
         session,
         tenant_id=tenant_id,
         rows=[descriptor for descriptor, _ in by_id.values()],
-        group_keys={descriptor_id: group_key for descriptor_id, (_, group_key) in by_id.items()},
     )
     # Off: the handler of each hit is not even imported (#4331).
     call_hints = search_hit_call_hints()

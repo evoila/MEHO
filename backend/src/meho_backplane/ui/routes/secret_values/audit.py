@@ -73,6 +73,9 @@ SECRET_VALUE_AUDIT_PATH: Final[str] = "secret_value.web_console"
 #: The ``shown_in`` value of every row.
 SHOWN_IN_WEB_CONSOLE: Final[str] = "web_console"
 
+#: The Vault read: only its fields under ``data`` hold a value.
+_VAULT_READ: Final[str] = "vault.kv.read"
+
 #: The outcomes of a try.
 RELEASED: Final[str] = "released"
 REFUSED: Final[str] = "refused"
@@ -185,7 +188,8 @@ def shown_field_names(op_id: str, answer: Any) -> list[str]:
     in the spelling of the redaction manifest (``data.password``,
     ``items.0.token``), and the top-level fields with a value that only the
     caller gets (``register_caller_only_fields``, for example the one-time
-    ``handoff_token``). The values are not kept.
+    ``handoff_token``). The values are not kept. For ``vault.kv.read``,
+    ``version`` never counts: it holds no secret value of the read.
     """
     if answer is None:
         return []
@@ -196,7 +200,10 @@ def shown_field_names(op_id: str, answer: Any) -> list[str]:
         if isinstance(answer, dict)
         else []
     )
-    return sorted({*fingerprinted_paths(hidden), *caller_only})
+    names = {*fingerprinted_paths(hidden), *caller_only}
+    if op_id == _VAULT_READ:
+        names.discard("version")
+    return sorted(names)
 
 
 async def write_secret_value_row(

@@ -31,17 +31,16 @@ from meho_backplane.connectors.keycloak.rights_changes import (
     NOT_RIGHTS_CHANGE_OPS,
     RIGHTS_CHANGE_OPS,
 )
-from meho_backplane.db.models import ApprovalRequestStatus, PermissionVerdict
+from meho_backplane.db.models import ApprovalRequestStatus
 from meho_backplane.op_classes import needs_per_call_approval
 from meho_backplane.operations._preview import build_proposed_effect
-from meho_backplane.operations._validate import _service_grant_verdict
 from meho_backplane.operations.approval_queue import ApprovalRoleFloorError
 from meho_backplane.operations.grant_approval import (
     FOR_LOGIN,
     GRANT_REASON_CHANGED,
     grant_changed_since_request,
 )
-from meho_backplane.operations.grant_cover_check import GRANT_COVER_REFUSAL
+from meho_backplane.operations.grant_cover_check import GRANT_COVER_REFUSAL, grant_cover_refusal
 from meho_backplane.policy.fixed_rules import fixed_rule_for
 from tests.test_api_v1_approvals_fresh_sign_in import (
     _settings_env,  # noqa: F401 -- autouse fixture: pins the env these tests need
@@ -97,33 +96,20 @@ def test_the_writes_without_a_per_call_mark_are_known() -> None:
     assert "keycloak.group.create" in _NO_MARK
 
 
-async def _verdict(
-    monkeypatch: pytest.MonkeyPatch,
-    fake_keycloak: _FakeKeycloak,
-    op_id: str,
-    realm: str,
-    *,
-    path: str,
-) -> tuple[PermissionVerdict | None, str | None, list[str]]:
-    """The verdict of a service login that holds a standing grant or a run approval."""
-    used: list[str] = []
+async def _cover_refusal(
+    monkeypatch: pytest.MonkeyPatch, fake_keycloak: _FakeKeycloak, op_id: str, realm: str
+) -> str | None:
+    """What the check of both covers answers for a service login's write in *realm*.
 
-    async def _grant(**_kwargs: Any) -> uuid.UUID | None:
-        used.append("standing grant")
-        return _GRANT_ID if path == "standing grant" else None
-
-    async def _run_approval(**_kwargs: Any) -> uuid.UUID | None:
-        used.append("run approval")
-        return _GRANT_ID if path == "run approval" else None
+    A standing grant and a run approval both ask
+    :func:`~meho_backplane.operations.grant_cover_check.grant_cover_refusal`
+    before they cover a call. A sentence means that no cover is looked up;
+    ``None`` means that the level of the call decides.
+    """
 
     async def _resolve(_descriptor: Any, _target: Any) -> tuple[Any, None, None]:
         return fake_keycloak.connector(), None, None
 
-    monkeypatch.setattr("meho_backplane.operations.service_grants.consult_and_record_grant", _grant)
-    monkeypatch.setattr(
-        "meho_backplane.operations.run_approval_gate.consult_and_record_run_approval",
-        _run_approval,
-    )
     monkeypatch.setattr(
         "meho_backplane.operations.dispatcher._resolve_connector_instance", _resolve
     )
@@ -139,33 +125,24 @@ async def _verdict(
         method="POST",
         tags=[],
     )
-    verdict, reason = await _service_grant_verdict(
-        operator=_person("service-login"),
-        descriptor=descriptor,  # type: ignore[arg-type]
-        target=_ctx(op_id, {}, realm=fake_keycloak.realm).target,
-        connector_id="keycloak-1.x",
-        gate_reason="safety_level=caution",
-        target_id_str=None,
-        params=params,
-        decide_only=True,
+    return await grant_cover_refusal(
+        _person("service-login"),
+        descriptor,
+        _ctx(op_id, {}, realm=fake_keycloak.realm).target,
+        "keycloak-1.x",
+        params,
     )
-    return verdict, reason, used
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["standing grant", "run approval"])
 @pytest.mark.parametrize("op_id", _NO_MARK)
 async def test_in_the_login_realm_no_grant_clears_the_write(
     fake: _FakeKeycloak,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     op_id: str,
-    path: str,
 ) -> None:
-    verdict, reason, used = await _verdict(monkeypatch, fake, op_id, _REALM, path=path)
+    refusal = await _cover_refusal(monkeypatch, fake, op_id, _REALM)
 
-    assert verdict is None
-    assert reason is not None and GRANT_COVER_REFUSAL in reason
-    assert used == []
+    assert refusal is not None and GRANT_COVER_REFUSAL in refusal
 
 
 def test_the_writes_under_a_fixed_rule_are_known() -> None:
@@ -184,54 +161,29 @@ def test_the_writes_under_a_fixed_rule_are_known() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["standing grant", "run approval"])
-@pytest.mark.parametrize("op_id", sorted(_FIXED_RULE))
-async def test_in_another_realm_no_grant_clears_a_write_under_a_fixed_rule(
+@pytest.mark.parametrize("op_id", _NO_MARK)
+async def test_in_another_realm_the_level_of_the_call_decides(
     fake: _FakeKeycloak,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     op_id: str,
-    path: str,
 ) -> None:
-    verdict, _reason, used = await _verdict(monkeypatch, fake, op_id, _OTHER_REALM, path=path)
-
-    assert verdict is None
-    assert used == []
+    """Outside MEHO's own login realm the check refuses no cover: the level decides."""
+    assert await _cover_refusal(monkeypatch, fake, op_id, _OTHER_REALM) is None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["standing grant", "run approval"])
-@pytest.mark.parametrize("op_id", _GRANTABLE)
-async def test_in_another_realm_a_grant_clears_the_write(
-    fake: _FakeKeycloak,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-    op_id: str,
-    path: str,
-) -> None:
-    verdict, reason, _used = await _verdict(monkeypatch, fake, op_id, _OTHER_REALM, path=path)
-
-    assert verdict is PermissionVerdict.AUTO_EXECUTE
-    assert reason is not None and str(_GRANT_ID) in reason
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["standing grant", "run approval"])
 async def test_when_meho_cannot_read_its_login_realms_no_grant_clears_the_write(
     fake: _FakeKeycloak,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
-    path: str,
 ) -> None:
     def _broken() -> set[str]:
         raise RuntimeError("settings unreadable")
 
     monkeypatch.setattr(_LOGIN_REALMS, _broken)
 
-    verdict, reason, used = await _verdict(
-        monkeypatch, fake, "keycloak.group.create", _OTHER_REALM, path=path
-    )
+    refusal = await _cover_refusal(monkeypatch, fake, "keycloak.group.create", _OTHER_REALM)
 
-    assert verdict is None
-    assert reason is not None and GRANT_COVER_REFUSAL in reason
-    assert used == []
+    assert refusal is not None and GRANT_COVER_REFUSAL in refusal
 
 
 # ---------------------------------------------------------------------------

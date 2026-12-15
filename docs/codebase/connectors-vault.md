@@ -739,7 +739,13 @@ All eleven register into operation group `kv`.
 **What `vault.kv.read` returns.** The answer keeps the key names under
 `data` and the `version`. Every value is hidden as
 `[REDACTED:secret_value]` (`operations/_secret_values.py`,
-`_VALUE_HIDING_OPS`). MEHO shows secret values only in the web console,
+`_VALUE_HIDING_OPS`). A `version` that is not a whole number or `null` is
+hidden like a value under `data`, and on the value page `version` never
+counts as a field with a value. A deleted version has no data: the answer is
+`data: null` with the version number, and nothing is hidden. MEHO keeps
+this answer only in its exact shape: the two fields `data` and `version`
+and no other, `data` is `null`, and `version` is a whole number or
+`null`. MEHO shows secret values only in the web console,
 to a signed-in person: a call with `reveal_secret: true` from a token, a
 service principal or an agent is refused and does not run. The op is
 registered `safe`, so a call without the flag runs at
@@ -800,9 +806,8 @@ metadata. It never returns a value.
 random password that meets a product's rules and stores it in one KV field.
 Other operations then use it by reference (path and field). Its class is
 `credential_mint` (`_CREDENTIAL_MINT_OPS` in `broadcast/events.py`): it
-makes a credential, so each call waits for a person, and no standing grant,
-agent grant or run approval covers it
-([service-principal-grants.md](service-principal-grants.md#credential-calls)).
+makes a credential. Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call"); on a target marked high risk (MEHO's own
+secret store) it is `destructive`, and no grant covers it.
 
 - Params: `mount`, `path`, `field` (default `password`), `length` (default
   24), `min_upper`, `min_lower`, `min_digits` (default 1 each), `min_special`

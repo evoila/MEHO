@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Tests for the ``targets.remove`` typed op on ``targets-registry-1.x`` (#4623).
+"""Tests for the ``targets.remove`` typed op on ``targets-registry-1.x``.
 
 * **Registration** -- ``dangerous`` with ``requires_approval: true``, and
   the op id matches a delete pattern, so the rules for deletes apply.
@@ -11,15 +11,15 @@
 * **Topology check** -- the shared delete service refuses a target that
   ``graph_node`` rows point at unless ``force`` is set.
 * **Role** -- like the REST route, only a ``tenant_admin`` login removes a
-  target; after approval, the approver's role counts. One exception
-  (#5480): in sandbox mode a service principal whose call runs at once
-  under a delete grant needs no ``tenant_admin``.
-* **Policy** -- a person waits for a second person and cannot approve the
-  own request; an agent login waits for a person (#3980), also in sandbox
-  mode, where a delete grant does not cover an agent; a service
-  principal waits and cannot get a standing grant (422); in sandbox mode a
-  delete grant lets a service principal run it at once, also with the
-  switch ``CUSTOM_POLICY`` on.
+  target, for every caller; after approval, the approver's role counts.
+* **Policy** -- an Operator or an Admin may ask, and a Reader is refused;
+  every call waits until an Admin approves it; an Admin may approve the
+  own request, and an Operator approves neither the own request nor
+  another person's; an agent login waits for a person; a service principal
+  waits, also with a stored row in the old delete-grant table, and cannot
+  get a standing grant (422).
+* **Texts** -- the description and the agent instructions say who may ask,
+  who approves and when a person may approve the own request.
 * **Preview** -- names the target, its product and the ``graph_node`` count.
 * **Audit** -- every call writes a row with op id ``targets.remove``.
 """
@@ -41,6 +41,7 @@ from sqlalchemy import select
 
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.connectors.targets import ops as ops_module
 from meho_backplane.connectors.targets.ops import (
     TARGETS_REGISTRY_CONNECTOR_ID,
     TARGETS_REMOVE_OP_ID,
@@ -52,6 +53,7 @@ from meho_backplane.db.models import (
     AuditLog,
     EndpointDescriptor,
     GraphNode,
+    SandboxDeleteGrant,
     Tenant,
 )
 from meho_backplane.db.models import Target as TargetORM
@@ -59,18 +61,16 @@ from meho_backplane.delete_names import DELETE_SHAPED_OP_ID_PATTERNS
 from meho_backplane.main import app
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations.approval_queue import (
+    SelfApprovalForbiddenError,
+    UnauthorizedApprovalError,
     approve_request,
     resume_dispatch_after_approval,
 )
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.role_floors import READER_CHANGE_SENTENCE
 from meho_backplane.settings import get_settings
-from tests._sandbox_mode_helpers import (
-    grant_use_rows,
-    seed_delete_grant,
-    turn_sandbox_mode_off,
-    turn_sandbox_mode_on,
-)
+from tests._agent_grants import give_read_everything
+from tests._grant_rows import grant_use_rows, seed_grant_row, soon
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import (
@@ -94,7 +94,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_JWKS_CACHE_TTL_SECONDS", "300")
     monkeypatch.setenv("KEYCLOAK_JWT_LEEWAY_SECONDS", "30")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
     get_settings.cache_clear()
     clear_jwks_cache()
     reset_dispatcher_caches()
@@ -178,7 +177,7 @@ async def _audit_rows() -> list[AuditLog]:
 
 
 async def _run_approved(operator: Operator, target_id: uuid.UUID | str, **params: Any) -> Any:
-    """Run the op the way MEHO runs it after a second person approved it."""
+    """Run the op the way MEHO runs it after a person approved it."""
     return await dispatch(
         operator=operator,
         connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
@@ -267,6 +266,32 @@ async def test_a_second_run_gives_unchanged() -> None:
     assert second.result["status"] == "unchanged"
 
 
+async def test_the_removal_locks_the_row_it_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The row is read with a lock, so the row that is checked is the row that is removed.
+
+    With the lock a change of the target in another transaction waits until
+    the removal commits. The statement of the locked read is checked in
+    ``test_targets_extras_changes.py`` (``FOR UPDATE`` on PostgreSQL).
+    """
+    row = await _seed("locked")
+    real_lookup = ops_module.resolve_target_by_id
+    lock_flags: list[bool] = []
+
+    async def lookup(
+        session: Any, tenant_id: uuid.UUID, target_id: uuid.UUID, *, for_update: bool = False
+    ) -> TargetORM | None:
+        lock_flags.append(for_update)
+        return await real_lookup(session, tenant_id, target_id, for_update=for_update)
+
+    monkeypatch.setattr(ops_module, "resolve_target_by_id", lookup)
+
+    result = await _run_approved(_operator("op-person"), row.id)
+
+    assert lock_flags == [True]
+    assert result.result["status"] == "removed"
+    assert await _is_removed(row.id)
+
+
 async def test_a_bad_target_id_is_an_error() -> None:
     result = await _run_approved(_operator("op-person"), "not-a-uuid")
     assert result.status == "error", result
@@ -297,18 +322,13 @@ async def test_topology_records_block_the_removal_unless_force() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("sandbox", [False, True])
 @pytest.mark.parametrize("kind", [PrincipalKind.USER, PrincipalKind.SERVICE])
 @pytest.mark.parametrize("role", [TenantRole.OPERATOR, TenantRole.READ_ONLY])
 async def test_a_caller_without_tenant_admin_is_refused(
-    monkeypatch: pytest.MonkeyPatch, role: TenantRole, kind: PrincipalKind, sandbox: bool
+    role: TenantRole, kind: PrincipalKind
 ) -> None:
     # A call that runs after approval keeps the role check, also for a
-    # service principal in sandbox mode (#5480).
-    if sandbox:
-        turn_sandbox_mode_on(monkeypatch)
-    else:
-        turn_sandbox_mode_off(monkeypatch)
+    # service principal.
     row = await _seed(f"role-{role.value}")
     result = await _run_approved(_operator("op-person", kind=kind, role=role), row.id)
     assert result.status == "error", result
@@ -334,22 +354,6 @@ async def test_a_reader_cannot_ask_to_remove_a_target() -> None:
 
     assert call["status"] == "denied", call
     assert READER_CHANGE_SENTENCE in str(call.get("error"))
-    assert await _is_removed(row.id) is False
-
-
-@pytest.mark.parametrize("asker_role", [TenantRole.OPERATOR])
-async def test_the_target_stays_when_an_operator_approves(asker_role: TenantRole) -> None:
-    row = await _seed(f"asked-by-{asker_role.value}")
-    asker = _operator("op-asker", role=asker_role)
-    # A MEHO-SA-Operator may approve the change (#3328), but the removal
-    # still needs the tenant_admin role when it runs.
-    approver = _operator("op-approver", role=TenantRole.OPERATOR).model_copy(
-        update={"self_approver": True}
-    )
-
-    result = await _ask_and_approve(asker, approver, row.id)
-    assert result.status == "error", result
-    assert "tenant_admin" in str(result.extras.get("exception_message"))
     assert await _is_removed(row.id) is False
 
 
@@ -386,21 +390,48 @@ async def test_a_person_waits_and_an_admin_may_approve_the_own_request() -> None
     assert await _audit_rows()
 
 
-@pytest.mark.parametrize("sandbox", [False, True])
-async def test_an_agent_login_waits_for_a_person(
-    monkeypatch: pytest.MonkeyPatch, sandbox: bool
-) -> None:
+@pytest.mark.parametrize("own", [True, False], ids=["own", "other"])
+async def test_an_operator_cannot_approve_a_removal(own: bool) -> None:
+    row = await _seed(f"operator-approves-{own}")
+    asker = _operator("op-asker", role=TenantRole.OPERATOR)
+    approver = asker if own else _operator("op-other", role=TenantRole.OPERATOR)
+
+    call = await call_operation(asker, _args(row.id))
+    assert call["status"] == "awaiting_approval", call
+    request_id = uuid.UUID(str(call["extras"]["approval_request_id"]))
+
+    async with get_sessionmaker()() as session:
+        with pytest.raises((UnauthorizedApprovalError, SelfApprovalForbiddenError)) as refused:
+            await approve_request(session, request_id, operator=approver)
+        request = await session.get(ApprovalRequest, request_id)
+    assert "Only an Admin or a Platform Admin may approve it." in str(refused.value)
+    assert request is not None
+    assert request.status == "pending"
+    assert await _is_removed(row.id) is False
+
+
+async def test_the_texts_say_who_may_ask_and_who_approves() -> None:
+    async with get_sessionmaker()() as session:
+        row = (
+            await session.execute(
+                select(EndpointDescriptor).where(EndpointDescriptor.op_id == TARGETS_REMOVE_OP_ID)
+            )
+        ).scalar_one()
+    instructions = row.llm_instructions
+    texts = " ".join([row.description, instructions["preconditions"], instructions["next_step"]])
+    assert "second person" not in texts
+    assert "An Operator or an Admin may ask." in row.description
+    assert "Every call waits until an Admin (`tenant_admin`) approves it" in row.description
+    assert "an Admin may approve their own request" in row.description
+    assert "An Operator or an Admin may ask; a Reader is refused." in instructions["preconditions"]
+    assert "an Operator's request needs an Admin" in instructions["next_step"]
+    assert "the approver's login, which needs the `tenant_admin` role" in instructions["next_step"]
+
+
+async def test_an_agent_login_waits_for_a_person() -> None:
     row = await _seed("agent-asks")
-    if sandbox:
-        turn_sandbox_mode_on(monkeypatch)
-        await seed_delete_grant(
-            tenant_id=_TENANT_ID,
-            principal_sub="agent-1",
-            op_id=TARGETS_REMOVE_OP_ID,
-            connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
-        )
-    else:
-        turn_sandbox_mode_off(monkeypatch)
+    # An agent needs a grant. With it, the call waits for a person.
+    await give_read_everything(_TENANT_ID, "agent-1")
 
     call = await call_operation(_operator("agent-1", kind=PrincipalKind.AGENT), _args(row.id))
     assert call["status"] == "awaiting_approval", call
@@ -413,17 +444,16 @@ async def test_an_agent_login_waits_for_a_person(
 
 
 @pytest.mark.parametrize("role", [TenantRole.OPERATOR, TenantRole.TENANT_ADMIN])
-async def test_a_service_principal_waits_for_a_person(
-    monkeypatch: pytest.MonkeyPatch, role: TenantRole
-) -> None:
-    # Outside sandbox mode a delete grant row is never read (#5480).
-    turn_sandbox_mode_off(monkeypatch)
+async def test_a_service_principal_waits_for_a_person(role: TenantRole) -> None:
+    # A stored row in the old delete-grant table is never read.
     row = await _seed("service-asks")
-    await seed_delete_grant(
+    await seed_grant_row(
+        model=SandboxDeleteGrant,
         tenant_id=_TENANT_ID,
         principal_sub=_SERVICE_SUB,
         op_id=TARGETS_REMOVE_OP_ID,
         connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
+        expires_at=soon(),
     )
     call = await call_operation(
         _operator(_SERVICE_SUB, kind=PrincipalKind.SERVICE, role=role), _args(row.id)
@@ -452,107 +482,7 @@ def test_a_standing_grant_for_the_op_is_refused() -> None:
             },
         )
     assert response.status_code == 422, response.text
-    assert "delete-shaped" in response.json()["detail"]
-
-
-@pytest.mark.parametrize("role", [TenantRole.OPERATOR, TenantRole.TENANT_ADMIN])
-@pytest.mark.parametrize("with_grant", [True, False])
-async def test_sandbox_mode_runs_a_service_call_only_under_a_delete_grant(
-    monkeypatch: pytest.MonkeyPatch, with_grant: bool, role: TenantRole
-) -> None:
-    # A service login has the ``operator`` role; the delete grant is enough (#5480).
-    turn_sandbox_mode_on(monkeypatch)
-    row = await _seed("sandbox-target")
-    grant_id = None
-    if with_grant:
-        grant_id = await seed_delete_grant(
-            tenant_id=_TENANT_ID,
-            principal_sub=_SERVICE_SUB,
-            op_id=TARGETS_REMOVE_OP_ID,
-            connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
-        )
-
-    call = await call_operation(
-        _operator(_SERVICE_SUB, kind=PrincipalKind.SERVICE, role=role), _args(row.id)
-    )
-    if with_grant:
-        assert call["status"] == "ok", call
-        assert call["result"]["status"] == "removed"
-        assert await _is_removed(row.id) is True
-        (use,) = await grant_use_rows(grant_id)
-        assert use.payload["delete_grant"] is True
-        assert use.payload["op_id"] == TARGETS_REMOVE_OP_ID
-        (audit,) = [r for r in await _audit_rows() if r.method == "DISPATCH"]
-        assert audit.policy_decision == "auto-execute"
-        assert audit.sandbox_mode is True
-    else:
-        assert call["status"] == "awaiting_approval", call
-        assert await _is_removed(row.id) is False
-        assert await grant_use_rows() == []
-    assert await _audit_rows()
-
-
-def _custom_policy_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
-    get_settings.cache_clear()
-    reset_dispatcher_caches()
-
-
-async def test_with_custom_policy_on_a_delete_grant_still_runs_a_service_call_in_sandbox_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The op changes rights inside MEHO; the delete grant still covers it, and
-    # the service login's operator role passes by the handler's exception (#5480).
-    turn_sandbox_mode_on(monkeypatch)
-    _custom_policy_on(monkeypatch)
-    row = await _seed("sandbox-custom-policy")
-    grant_id = await seed_delete_grant(
-        tenant_id=_TENANT_ID,
-        principal_sub=_SERVICE_SUB,
-        op_id=TARGETS_REMOVE_OP_ID,
-        connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
-    )
-
-    call = await call_operation(
-        _operator(_SERVICE_SUB, kind=PrincipalKind.SERVICE, role=TenantRole.OPERATOR),
-        _args(row.id),
-    )
-
-    assert call["status"] == "ok", call
-    assert call["result"]["status"] == "removed"
-    assert await _is_removed(row.id) is True
-    (use,) = await grant_use_rows(grant_id)
-    assert use.payload["delete_grant"] is True
-
-
-@pytest.mark.parametrize(
-    ("sub", "kind", "with_grant"),
-    [
-        (_SERVICE_SUB, PrincipalKind.SERVICE, False),
-        ("person-1", PrincipalKind.USER, True),
-        ("agent-1", PrincipalKind.AGENT, True),
-    ],
-    ids=["service-without-grant", "person", "agent"],
-)
-async def test_with_custom_policy_on_other_calls_still_wait_in_sandbox_mode(
-    monkeypatch: pytest.MonkeyPatch, sub: str, kind: PrincipalKind, with_grant: bool
-) -> None:
-    turn_sandbox_mode_on(monkeypatch)
-    _custom_policy_on(monkeypatch)
-    row = await _seed(f"sandbox-waits-{kind.value}")
-    if with_grant:
-        await seed_delete_grant(
-            tenant_id=_TENANT_ID,
-            principal_sub=sub,
-            op_id=TARGETS_REMOVE_OP_ID,
-            connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
-        )
-
-    call = await call_operation(_operator(sub, kind=kind), _args(row.id))
-
-    assert call["status"] == "awaiting_approval", call
-    assert await _is_removed(row.id) is False
-    assert await grant_use_rows() == []
+    assert "is destructive" in response.json()["detail"]
 
 
 # ---------------------------------------------------------------------------

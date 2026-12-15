@@ -22,6 +22,7 @@ import pytest
 import meho_backplane.connectors.loki  # noqa: F401  (declares where the entry time is)
 from meho_backplane.redaction import (
     RedactionPolicy,
+    RedactionResult,
     apply_connector_boundary_redaction,
     get_default_policy,
     redact,
@@ -29,7 +30,8 @@ from meho_backplane.redaction import (
 from meho_backplane.redaction.entry_time import entry_time_key, time_order
 from meho_backplane.redaction.flight_recorder._content import _CONTENT_POLICY, scrub_content
 from meho_backplane.redaction.flight_recorder.span import redact_span
-from tests._time_limits import check_time_limit, wallclock_limit
+from tests._time_limits import check_time_limit, fastest_times, wallclock_limit
+from tests.test_redaction_engine import _timed
 
 _TAIL: Final = "[REDACTED:pem_private_key_tail]"
 _BLOCK: Final = "[REDACTED:pem_private_key]"
@@ -596,13 +598,22 @@ def test_large_newest_first_answer_is_scanned_in_time() -> None:
     for index in range(4000):
         lines.extend([_key_line("BEGIN"), f"madeupbody{index}", _key_line("END"), f"line {index}"])
     answer = _answer(_pairs(lines, newest_first=True))
-    started = time.perf_counter()
-    redacted = redact(answer, get_default_policy(), op="loki.query_range").redacted
-    elapsed = time.perf_counter() - started
-    out = _lines(redacted)  # type: ignore[arg-type]
+    results: list[RedactionResult] = []
+    # Up to three scans, all with the collector off; the fastest one counts.
+    # A pause of the runner or a collection of the whole test process is
+    # then not in the time. A scan that is slow each time still fails.
+    [seconds], _ = _timed(
+        lambda: fastest_times(
+            [lambda: results.append(redact(answer, get_default_policy(), op="loki.query_range"))],
+            lambda fastest: fastest[0] < wallclock_limit(2.0),
+        )
+    )
+    out = _lines(results[-1].redacted)  # type: ignore[arg-type]
     assert out[0] == "line 3999"
     assert out[-2] == _BLOCK
-    assert elapsed < wallclock_limit(2.0), f"scan took {elapsed:.2f}s"
+    assert seconds < wallclock_limit(2.0), (
+        f"the fastest of {len(results)} scans took {seconds:.2f}s"
+    )
 
 
 @pytest.mark.slow_runner_tolerant

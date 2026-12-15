@@ -21,13 +21,18 @@ import (
 
 // classifyNote is the help text shared by every command that changes a
 // classification.
-const classifyNote = "A category decides who may approve, so a change of category,\n" +
-	"labels or \"always wait\" is a change of rights: it waits until\n" +
-	"a tenant admin approves it in the web console. It needs\n" +
-	"the CUSTOM_POLICY or POLICY_CLASSIFICATION setting on the\n" +
-	"backplane. Each older switch (POLICY_CLASSIFICATION,\n" +
-	"POLICY_ENGINE_SHADOW, POLICY_APPROVER_ROUTING) still turns on\n" +
-	"its own part alone.\n"
+const classifyNote = "A category and labels are stored as data. Who may approve a call\n" +
+	"comes from the one approve rule and the entries under `approvals` of\n" +
+	"the policy file. MEHO treats a change of category or labels as a\n" +
+	"change of rights: it waits until\n" +
+	"a tenant admin approves it in the web console.\n"
+
+// alwaysWaitNote says what the stored "always wait" mark does, and what
+// to use to make an operation wait.
+const alwaysWaitNote = "The \"always wait\" mark of an entry decides nothing: no call waits\n" +
+	"because of it, and MEHO refuses a new one. To make every direct call of\n" +
+	"an operation wait, name the operation under `approvals.operations` of\n" +
+	"the policy file (`meho policy import`).\n"
 
 // newClassifyCmd returns the `meho connector classify` command.
 //
@@ -55,15 +60,16 @@ func newClassifyCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "classify",
-		Short: "Set the category, labels or \"always wait\" of operations, one at a time or by pattern",
+		Short: "Set the category or labels of operations, one at a time or by pattern",
 		Long: "classify gives one operation, one group, one connector, or many\n" +
-			"operations by pattern a category, labels or the \"always wait\" mark.\n" +
+			"operations by pattern a category or labels.\n" +
 			"In a pattern, `*` is any text and `?` is one character; without a\n" +
 			"wildcard the value must match exactly. Every flag you give must match.\n\n" +
 			"Without --apply the command is a dry run: it lists every operation\n" +
 			"the match finds, with its values before and after, and writes nothing.\n" +
 			"Check the list, then run the same command with --apply.\n\n" +
 			classifyNote + "\n" +
+			alwaysWaitNote + "\n" +
 			"Examples:\n" +
 			"  meho connector classify --op 'k8s.deployment.*' --category compute\n" +
 			"  meho connector classify --connector <connector-id> --label team=<team-name> --apply\n\n" +
@@ -84,9 +90,10 @@ func newClassifyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&groupFlag, "group", "", "operation group key pattern")
 	cmd.Flags().StringVar(&opFlag, "op", "", "operation id pattern, for example 'k8s.deployment.*'")
 	addClassificationFlags(cmd, &category, &labels)
-	cmd.Flags().BoolVar(&alwaysWait, "always-wait", false, "every call of a matched operation waits for approval")
+	cmd.Flags().BoolVar(&alwaysWait, "always-wait", false,
+		"keep the stored \"always wait\" mark of the entry; it makes no call wait, and a new mark is refused (use `approvals.operations` of the policy file)")
 	cmd.Flags().BoolVar(&noAlwaysWait, "no-always-wait", false,
-		"back to the operation's own approval value (never below it); refused when the install's policy makes a matched operation always wait")
+		"take the stored \"always wait\" mark off the entry; refused when the install's policy sets the mark on a matched operation")
 	cmd.Flags().BoolVar(&apply, "apply", false, "ask for the change (without it: dry run only)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false,
 		"emit machine-readable JSON to stdout instead of the human summary")

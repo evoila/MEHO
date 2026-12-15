@@ -65,6 +65,7 @@ _STEPS = {
         "hyperv.vms.guest.list",
         "hyperv.vms.config",
         "hyperv.disks.vm.list",
+        "hyperv.disks.vhd.get",
         "hyperv.checkpoints.list",
     ),
 }
@@ -134,6 +135,11 @@ async def hyperv_disks_vm_list(target: Any, params: dict[str, Any]) -> dict[str,
     return {"rows": [], "total": 0}
 
 
+async def hyperv_disks_vhd_get(target: Any, params: dict[str, Any]) -> dict[str, Any]:
+    await _note("hyperv.disks.vhd.get")
+    return {}
+
+
 async def hyperv_checkpoints_list(target: Any, params: dict[str, Any]) -> dict[str, Any]:
     await _note("hyperv.checkpoints.list")
     return {"rows": [], "total": 0}
@@ -146,6 +152,7 @@ _HANDLERS = {
     "hyperv.vms.guest.list": hyperv_vms_guest_list,
     "hyperv.vms.config": hyperv_vms_config,
     "hyperv.disks.vm.list": hyperv_disks_vm_list,
+    "hyperv.disks.vhd.get": hyperv_disks_vhd_get,
     "hyperv.checkpoints.list": hyperv_checkpoints_list,
 }
 
@@ -212,6 +219,10 @@ async def _register(op_id: str, embedding: AsyncMock) -> None:
             when_to_use=None,
             tags=["read-only"],
             safety_level="safe",
+            # A declared read, as the real step is: the operation has no write step.
+            effect="read",
+            changes_rights=False,
+            credential="none",
             embedding_service=embedding,
         )
     await register_source_adapters(embedding_service=embedding)

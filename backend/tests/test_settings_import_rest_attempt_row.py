@@ -50,7 +50,7 @@ from .test_ui_settings_file import (
 
 _TENANT = uuid.UUID(DEFAULT_TENANT_ID)
 _URL = "/api/v1/settings/import"
-_MIDDLEWARE_KEYS = {"broadcast_detail_origin", "broadcast_detail_effective", "client"}
+_MIDDLEWARE_KEYS = {"broadcast_detail_origin", "broadcast_detail_effective", "client", "caller"}
 _ATTEMPT_PAYLOAD_KEYS = {key.removeprefix("audit_") for key in ATTEMPT_AUDIT_KEYS}
 
 

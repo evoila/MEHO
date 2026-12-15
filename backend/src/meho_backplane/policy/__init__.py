@@ -3,7 +3,7 @@
 
 """Configurable policy: categories, labels and "always wait" on operations.
 
-Everything here is read only when the ``POLICY_CLASSIFICATION`` switch is
-on. See :mod:`meho_backplane.policy.classification` and
+The categories and labels are data: no call reads them.
+See :mod:`meho_backplane.policy.classification` and
 ``docs/codebase/policy-classification.md``.
 """

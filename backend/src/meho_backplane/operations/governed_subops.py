@@ -33,6 +33,28 @@ only holds op-id → child-op-id tuples a connector declared. Three parts:
   **un-grantable** on the discovery surface exactly as it would be refused at
   grant-create time — telling the operator up front that a partial failure of
   that composite will still require a human.
+
+Two or more lists for one operation id
+--------------------------------------
+
+The rule:
+
+    When two or more connectors declare steps for the same operation id,
+    MEHO cannot tell which list a call runs, so it counts the stricter
+    answer: the steps of every declared list count for the call, each step
+    is checked on the connector of the call and on the connector its list
+    names, and the higher level counts. A step is left off the card as
+    'waits for its own approval' only when it waits on every connector it
+    is checked on. A declaration that an operation has no steps counts only
+    when no connector declared a list for that operation id; it never
+    cancels a list.
+
+On the same level, the check that waits on every call counts.
+
+For each step, each connector gives its own answer with its own rule for a
+missing row; the step counts as a write when either connector says write,
+its level is the higher of the two, and it waits on every call when either
+says so.
 """
 
 from __future__ import annotations
@@ -91,9 +113,12 @@ class SubopGrantability(NamedTuple):
     ungrantable_reason: str | None
 
 
-#: Process-wide registry of composite op_id -> its governed child-op surface.
-#: Populated at connector import/registration time.
-_REGISTRY: Final[dict[str, GovernedSubopSurface]] = {}
+#: Every declared step list: by composite op id, then by the connector that
+#: declared it, in the order of registration. Populated at connector
+#: import/registration time. Two connectors can declare a list for the same
+#: op id (for example two versions of one product): every list is kept, and
+#: the module text says how they count.
+_REGISTRY: Final[dict[str, dict[str, GovernedSubopSurface]]] = {}
 
 
 def register_governed_subops(
@@ -116,25 +141,29 @@ def register_governed_subops(
     # both the REST and vim manifest halves of one composite).
     deduped = tuple(dict.fromkeys(sub_op_ids))
     surface = GovernedSubopSurface(connector_id=connector_id, sub_op_ids=deduped)
-    existing = _REGISTRY.get(composite_op_id)
+    lists = _REGISTRY.setdefault(composite_op_id, {})
+    existing = lists.get(connector_id)
     if existing is not None and existing != surface:
         _log.warning(
             "governed_subop_surface_reregistered",
             composite_op_id=composite_op_id,
-            previous_connector_id=existing.connector_id,
-            new_connector_id=connector_id,
+            connector_id=connector_id,
         )
-    _REGISTRY[composite_op_id] = surface
+    lists[connector_id] = surface
 
 
-def governed_subops_for(composite_op_id: str) -> GovernedSubopSurface | None:
-    """Return the registered governed child-op surface for *composite_op_id*."""
-    return _REGISTRY.get(composite_op_id)
+def governed_subops_for(composite_op_id: str) -> tuple[GovernedSubopSurface, ...]:
+    """Every step list declared for *composite_op_id*, in the order of registration.
+
+    ``()`` when no connector declared one. Each list keeps the connector
+    that declared it. The module text says how two lists count.
+    """
+    return tuple(_REGISTRY.get(composite_op_id, {}).values())
 
 
-def registered_governed_subop_surfaces() -> dict[str, GovernedSubopSurface]:
-    """Return a snapshot copy of the whole registry (keyed by composite op_id)."""
-    return dict(_REGISTRY)
+def registered_governed_subop_surfaces() -> dict[str, tuple[GovernedSubopSurface, ...]]:
+    """Return a snapshot copy of the whole registry: every list, keyed by composite op_id."""
+    return {op_id: tuple(lists.values()) for op_id, lists in _REGISTRY.items()}
 
 
 def reset_governed_subop_registry() -> None:
@@ -192,39 +221,25 @@ def classify_subop_grantability(op_id: str) -> SubopGrantability:
     — the exact rule ``ServicePrincipalGrantService.create`` refuses on — so
     an un-grantable rollback / delete leg is flagged on the discovery surface
     identically to how it would be refused at grant-create time. Op-id only
-    here (no descriptor lookup): a configured pattern or a vendor delete
+    here (no descriptor lookup): a name pattern of the built-in list
+    (:data:`~meho_backplane.delete_names.STANDING_GRANT_DELETE_PATTERNS`)
+    or a vendor delete
     action name such as ``POST:/VirtualMachine/{moId}/Destroy_Task`` (#4632).
     A child that reads, writes or makes a credential is never grantable
     either (:func:`~meho_backplane.operations.service_grants.credential_grant_reason`,
-    by op id: a step has no stored row). The one exception is in sandbox
-    mode, for a child a connector marked with
-    :func:`~meho_backplane.op_classes.declare_sandbox_delete_grant`: a
-    delete grant covers it, so it is grantable there.
-    The caller layers a best-effort descriptor ``safety_level`` on top. On
-    an instance in sandbox mode (#4622) a delete-shaped child is grantable
-    (with a delete grant, made in the web console), so it is not flagged.
+    by op id: a step has no stored row).
+    The caller layers a best-effort descriptor ``safety_level`` on top.
     """
+    from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
     from meho_backplane.operations.service_grants import (
-        _sandbox_delete_exception,
         credential_grant_reason,
         delete_shaped_refusal_reason,
     )
-    from meho_backplane.sandbox_mode import sandbox_mode_active
-    from meho_backplane.settings import get_settings
 
     credential = credential_grant_reason(op_id)
     if credential is not None:
-        if _sandbox_delete_exception(op_id, None, None):
-            # A delete grant, made in the web console, covers this step.
-            return SubopGrantability(op_id=op_id, grantable=True, ungrantable_reason=None)
         return SubopGrantability(op_id=op_id, grantable=False, ungrantable_reason=credential)
-    reason = delete_shaped_refusal_reason(
-        op_id, get_settings().service_grant_delete_shaped_patterns
-    )
-    if reason is not None and sandbox_mode_active():
-        # #4622: on a sandbox instance a delete step takes a delete grant,
-        # made in the web console. The step is grantable there.
-        return SubopGrantability(op_id=op_id, grantable=True, ungrantable_reason=None)
+    reason = delete_shaped_refusal_reason(op_id, STANDING_GRANT_DELETE_PATTERNS)
     return SubopGrantability(op_id=op_id, grantable=reason is None, ungrantable_reason=reason)
 
 
@@ -276,19 +291,23 @@ async def build_governed_subops_response(
     vim sub-op with no descriptor) and a ``grantable`` flag from the
     delete-shaped classifier (an un-grantable rollback / delete leg carries
     its refusal reason). ``None`` when *op_id* has no registered child
-    surface — the caller maps that to a 404.
+    surface — the caller maps that to a 404. When more than one connector
+    declared a list, every declared step is listed once.
     """
     from meho_backplane.operations._lookup import lookup_descriptor, parse_connector_id
 
-    surface = governed_subops_for(op_id)
-    if surface is None:
+    lists = governed_subops_for(op_id)
+    if not lists:
         return None
 
-    effective_connector_id = connector_id_override or surface.connector_id
+    # Every declared list counts (the module text): each step once, in
+    # the order of registration.
+    child_op_ids = tuple(dict.fromkeys(step for surface in lists for step in surface.sub_op_ids))
+    effective_connector_id = connector_id_override or lists[0].connector_id
     product, version, impl_id = parse_connector_id(effective_connector_id)
 
     subops: list[GovernedSubop] = []
-    for child_op_id in surface.sub_op_ids:
+    for child_op_id in child_op_ids:
         grantability = classify_subop_grantability(child_op_id)
         descriptor = await lookup_descriptor(
             tenant_id=tenant_id,

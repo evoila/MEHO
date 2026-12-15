@@ -58,6 +58,12 @@ from meho_backplane.operations.approval_rerun import (
     rerun_failed_request,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._run_after_approval_helpers import (
+    approve_as_an_admin,
+    store_made_up_operation,
+    with_card_levels,
+)
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000559")
 _REQUESTER_SUB = "agent:requester"
@@ -96,6 +102,19 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_required_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, _REQUESTER_SUB)
+
+
+@pytest.fixture(autouse=True)
+async def _operation(_required_settings_env: None) -> None:
+    """The operation of the requests, stored as the re-run looks it up."""
+    await store_made_up_operation(_CONNECTOR_ID, _OP_ID)
+    await store_made_up_operation(_FGT_CONNECTOR_ID, _FGT_OP_ID)
+
+
 def _requester() -> Operator:
     return Operator(
         sub=_REQUESTER_SUB,
@@ -108,16 +127,21 @@ def _requester() -> Operator:
     )
 
 
-def _reviewer() -> Operator:
+def _reviewer(role: TenantRole = TenantRole.OPERATOR) -> Operator:
     return Operator(
         sub=_REVIEWER_SUB,
         name="Reviewer",
         email=None,
         raw_jwt="<test-raw-jwt>",
         tenant_id=_TENANT_ID,
-        tenant_role=TenantRole.OPERATOR,
+        tenant_role=role,
         principal_kind=PrincipalKind.USER,
     )
+
+
+def _admin_reviewer() -> Operator:
+    """The stored test request has no level on its card, so only an Admin may reject it."""
+    return _reviewer(TenantRole.TENANT_ADMIN)
 
 
 class _FakeDispatch:
@@ -193,19 +217,19 @@ async def _park(
             target=target,
             params={} if old_row else params,
             params_hash=compute_params_hash(params),
+            proposed_effect=with_card_levels(None),
         )
         if old_row:
             request.params = params
-        if approved:
-            request.status = ApprovalRequestStatus.APPROVED.value
-            request.reviewed_by = _REVIEWER_SUB
-            request.decided_at = datetime.now(UTC)
         if release_id is not None:
             request.release_id = release_id
         if expires_at is not None:
             request.expires_at = expires_at
         await s.commit()
-        return request.id
+        request_id = request.id
+    if approved:
+        await approve_as_an_admin(request_id, _REVIEWER_SUB)
+    return request_id
 
 
 async def _stored_params(request_id: uuid.UUID) -> dict[str, Any] | None:
@@ -330,7 +354,7 @@ async def test_rejected_request_keeps_no_numeric_password() -> None:
     request_id = await _park(_NUMERIC_PARAMS)
 
     async with get_sessionmaker()() as s:
-        await reject_request(s, request_id, operator=_reviewer(), reason="wrong spec")
+        await reject_request(s, request_id, operator=_admin_reviewer(), reason="wrong spec")
         await s.commit()
 
     assert await _stored_params(request_id) == _HIDDEN_NUMERIC_PARAMS
@@ -359,7 +383,7 @@ async def test_rejected_request_keeps_no_secret_values() -> None:
     request_id = await _park(_SPEC_PARAMS)
 
     async with get_sessionmaker()() as s:
-        await reject_request(s, request_id, operator=_reviewer(), reason="wrong spec")
+        await reject_request(s, request_id, operator=_admin_reviewer(), reason="wrong spec")
         await s.commit()
 
     _assert_hidden(await _stored_params(request_id))
@@ -675,7 +699,7 @@ async def test_rejected_apply_of_a_secret_keeps_no_secret_value(k8s_rules: None)
     request_id = await _park_apply(_SECRET_MANIFEST_PARAMS)
 
     async with get_sessionmaker()() as s:
-        await reject_request(s, request_id, operator=_reviewer(), reason="wrong manifest")
+        await reject_request(s, request_id, operator=_admin_reviewer(), reason="wrong manifest")
         await s.commit()
 
     await _assert_no_secret_value(request_id)

@@ -426,6 +426,8 @@ async def test_a_run_approval_does_not_clear_the_wait(monkeypatch: pytest.Monkey
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-admin",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await session.commit()
@@ -497,9 +499,7 @@ async def test_an_edit_that_turns_approval_off_is_refused(op_id: str) -> None:
                 safety_level=None,
                 requires_approval=False,
                 reason="fixture: try to turn approval off",
-                person_present=True,
                 tighten_only=False,
-                max_age_seconds=300,
             )
         overrides = (await session.execute(select(OperationPolicyOverride))).scalars().all()
 

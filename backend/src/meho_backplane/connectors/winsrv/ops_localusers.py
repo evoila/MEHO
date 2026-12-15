@@ -477,7 +477,7 @@ def _localuser_set_sentence(params: Mapping[str, Any]) -> str:
     if not commands:
         return (
             "MEHO refuses this call and sends nothing: it needs at least one of full_name, "
-            "description, password_never_expires or enabled. MEHO cannot undo this change."
+            "description, password_never_expires or enabled."
         )
     return (
         "MEHO checks that the call sets at least one of full_name, description, "

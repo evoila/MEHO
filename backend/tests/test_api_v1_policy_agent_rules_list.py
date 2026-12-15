@@ -168,8 +168,8 @@ _Setup = Callable[[], Coroutine[Any, Any, None]]
 
 _CASES: dict[str, tuple[_Setup, bool]] = {
     "no-edit": (_nothing, True),
+    # An "approval on" edit is stored as this raise, so it is the same case.
     "raised-to-destructive": (lambda: _override(safety_level="destructive"), False),
-    "per-call-approval-on": (lambda: _override(requires_approval=True), False),
     "tenant-a-turns-it-off": (lambda: _turn(h.TENANT, False), False),
     "tenant-b-turns-it-off": (lambda: _turn(_TENANT_B, False), True),
     "tenant-a-copy-of-the-connector": (_tenant_copy, True),
@@ -226,7 +226,7 @@ async def test_an_operation_off_for_the_install_and_on_for_the_tenant_is_listed(
         ("inslim.vm.grant", {"rights_change": True}),
         ("inslim.vm.addmember", {"per_call": True}),
         ("inslim.vm.batch", {"composite": True}),
-        ("inslim.vm.pinned", {"always_wait": True}),
+        ("inslim.vm.pinned", {"waits_by_policy": True}),
         ("inslim.vm.delete", {}),
     ],
     ids=lambda value: value if isinstance(value, str) else None,
@@ -241,11 +241,14 @@ async def test_an_operation_that_always_waits_is_in_no_list(
     await h.setup_ops(embedding)
     await a.set_limit("dangerous")
     level = extra.get("level", "caution")
+    # Without its policy entry, the operation of this case would be listed.
+    declared = {"effect": "change", **h.DECLARED_FACTS} if extra.get("waits_by_policy") else {}
     await _register(
         op_id,
         level,
         hard_to_undo=extra.get("hard_to_undo"),
         requires_approval=level == "destructive",
+        **declared,
     )
     if extra.get("root_shell"):
         monkeypatch.setattr(op_classes, "_ROOT_SHELL", {op_id})
@@ -260,12 +263,9 @@ async def test_an_operation_that_always_waits_is_in_no_list(
                 .where(EndpointDescriptor.op_id == op_id)
                 .values(source_kind="composite")
             )
-    pinned = (
-        f"  - {{match: {{op: {op_id}}}, always_wait: true}}\n" if extra.get("always_wait") else ""
-    )
-    content = _file(roles="Reader, Operator, Admin").replace(
-        "category: network}\n", "category: network}\n" + pinned
-    )
+    content = _file(roles="Reader, Operator, Admin")
+    if extra.get("waits_by_policy"):
+        content += f"approvals:\n  operations:\n    - {{op_id: {op_id}, approver: Admin}}\n"
 
     lists = _preview(client, content)
 
@@ -275,22 +275,27 @@ async def test_an_operation_that_always_waits_is_in_no_list(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("switch_on")
-async def test_the_plain_always_ask_mark_is_listed_only_under_a_rule_that_allows_dangerous(
+async def test_the_always_ask_mark_counts_only_for_an_operation_that_leaves_out_a_fact(
     client: TestClient, embedding: AsyncMock
 ) -> None:
+    """The gate decides a fully declared operation by its level, so the card lists it.
+
+    An operation with the mark that leaves out a fact waits as before the
+    policy model: no agent rule counts for it, so it is in no list.
+    """
     await h.setup_ops(embedding)
     await a.set_limit("dangerous")
     await _register("inslim.vm.resize", requires_approval=True)
+    await _register("inslim.vm.rename", requires_approval=True, effect="change", **h.DECLARED_FACTS)
 
-    caution = _preview(client, _file("caution"))
-    dangerous = _preview(client, _file("dangerous"))
-
-    assert _listed(caution, "inslim.vm.resize") == {"Reader": [], "Operator": [], "Admin": []}
-    assert _listed(dangerous, "inslim.vm.resize") == {
-        "Reader": [],
-        "Operator": [],
-        "Admin": ["dangerous"],
-    }
+    for up_to in ("caution", "dangerous"):
+        lists = _preview(client, _file(up_to))
+        assert _listed(lists, "inslim.vm.resize") == {"Reader": [], "Operator": [], "Admin": []}
+        assert _listed(lists, "inslim.vm.rename") == {
+            "Reader": [],
+            "Operator": ["caution"],
+            "Admin": ["caution"],
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +309,7 @@ async def test_the_list_holds_only_what_the_import_changes(
     client: TestClient, embedding: AsyncMock
 ) -> None:
     await h.setup_ops(embedding)
-    await _register("inslim.vm.migrate", "dangerous")
+    await _register("inslim.vm.migrate", "dangerous", effect="change", **h.DECLARED_FACTS)
     await a.set_limit("dangerous")
     stored = _file("caution")
     assert (await a.dispatch_tenant_apply(h.person("admin-a"), stored)).status == "ok"

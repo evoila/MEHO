@@ -34,8 +34,6 @@ def _built_in_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     from tests.cross.test_approval_table_snapshot import _use_built_in_settings
 
     _use_built_in_settings(monkeypatch)
-    # policy.op_edit registers only while CUSTOM_POLICY is on.
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
     get_settings.cache_clear()
     clear_typed_op_snapshot()
     yield

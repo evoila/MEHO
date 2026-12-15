@@ -906,6 +906,8 @@ async def test_register_composite_dispatches_end_to_end_with_parent_audit(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     # The composite under test, registered via the new helper.
@@ -926,6 +928,8 @@ async def test_register_composite_dispatches_end_to_end_with_parent_audit(
         requires_approval=False,
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator()

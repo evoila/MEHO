@@ -13,6 +13,11 @@ rights map to the tenant roles of the login (``read_only`` < ``operator``
 * ``delete``, ``read_quarantine`` and ``set_retention`` -- ``tenant_admin``
   only.
 
+The role is the one every role check reads
+(:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`): a
+platform admin has every right in every tenant, whatever their role group
+there is.
+
 Only a person may use the store: an agent, service or runner login gets
 ``403`` (``require_human_principal``).
 """
@@ -57,4 +62,4 @@ RIGHT_FLOORS: Final[dict[SessionRight, TenantRole]] = {
 
 def has_right(operator: Operator, right: SessionRight) -> bool:
     """Whether *operator* has *right* in its current tenant."""
-    return _ORDER.index(operator.tenant_role) >= _ORDER.index(RIGHT_FLOORS[right])
+    return _ORDER.index(operator.effective_tenant_role) >= _ORDER.index(RIGHT_FLOORS[right])

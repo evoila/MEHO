@@ -35,7 +35,7 @@ from sqlalchemy import select, update
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog, SandboxDeleteGrant, ServicePrincipalGrant
+from meho_backplane.db.models import AuditLog, ServicePrincipalGrant
 from meho_backplane.main import app
 from meho_backplane.operations.role_floors import READER_CHANGE_SENTENCE
 from meho_backplane.settings import get_settings
@@ -43,7 +43,6 @@ from meho_backplane.settings import get_settings
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
 from ._oidc_jwt_helpers import make_rsa_keypair, mint_token, mock_discovery_and_jwks, public_jwks
-from ._sandbox_mode_helpers import turn_sandbox_mode_on
 
 _TENANT_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _BASE = "/api/v1/service-principals/grants"
@@ -530,24 +529,3 @@ def test_live_grant_still_blocks_a_second_one(client: TestClient) -> None:
         duplicate = client.post(_BASE, headers=headers, json=body)
     assert duplicate.status_code == 422, duplicate.text
     assert "already exists; revoke it first" in duplicate.json()["detail"]
-
-
-def test_ended_delete_grant_does_not_block_a_new_one(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Sandbox mode, delete grants allowed over REST: an ended delete grant frees its key."""
-    turn_sandbox_mode_on(monkeypatch)
-    monkeypatch.setenv("MEHO_SANDBOX_DELETE_GRANTS_FROM_API", "true")
-    get_settings.cache_clear()
-    key = make_rsa_keypair("kid-ended-delete")
-    with respx.mock as r:
-        mock_discovery_and_jwks(r, public_jwks(key))
-        token = mint_token(
-            key,
-            sub="op-admin",
-            tenant_role=TenantRole.TENANT_ADMIN.value,
-            tenant_id=str(_TENANT_A),
-        )
-        headers = {"Authorization": f"Bearer {token}"}
-        body = _shape_body("targetless", "vault.sys.policy.delete")
-        _assert_ended_grant_is_replaced(client, headers, body, SandboxDeleteGrant)

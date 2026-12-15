@@ -14,8 +14,7 @@ the text says:
 * one that needs approval previews, except ``targets.register`` at its
   built-in risk level with the switch off;
 * one that needs no approval previews only with the switch on, and only when
-  it is not marked ``safe``. A write marked ``safe``
-  (``gh.composite.issue_create``) gets no preview.
+  it is not marked ``safe``. A write marked ``safe`` gets no preview.
 
 A preview is an answer with ``status="ok"`` and a ``preview_hash``. An
 operation the text promises a preview for is called with a valid input: the
@@ -57,6 +56,7 @@ from meho_backplane.operations.preview_needs_switch import preview_needs_switch
 from meho_backplane.operations.typed_register import clear_typed_op_snapshot
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests.approval_table import register_all_descriptors
 from tests.mcp_test_fixtures import build_operator
 from tests.test_effect_sentences import _CASES as _EFFECT_CASES
@@ -95,7 +95,7 @@ _TEXT_SAYS: dict[tuple[bool, bool], tuple[str, ...]] = {
         'One with no safe preview of its own stays `status="unavailable"`, unless it is '
         "destructive.",
         'A typed op marked `safe` that needs no approval stays `status="unavailable"`, also '
-        "when it writes (for example `gh.composite.issue_create`).",
+        "when it writes.",
     ),
     (True, True): (
         'A typed operation gives `status="unavailable"`, except a write or an approval-gated one:',
@@ -114,6 +114,8 @@ _EXAMPLE_IS_NOT_A_VALID_INPUT = frozenset(
         "azure.role.assignment.create",
         "azure.role.assignment.delete",
         "gh.composite.branch_commit_files",
+        "gh.composite.issue_comment",
+        "gh.composite.issue_create",
         "keycloak.role_mapping.client.remove",
         "keycloak.user.credential.delete",
         "keycloak.user.disable",
@@ -123,6 +125,7 @@ _EXAMPLE_IS_NOT_A_VALID_INPUT = frozenset(
         "pfsense.openvpn.rule.sync",
         "pfsense.openvpn.user.create",
         "pfsense.openvpn.user.delete",
+        "policy.apply",
     }
 )
 
@@ -142,6 +145,12 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     clear_typed_op_snapshot()
     get_settings.cache_clear()
     reset_dispatcher_caches()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT, "agent:preview")
 
 
 def _tool_text(monkeypatch: pytest.MonkeyPatch, *, short: bool) -> str:
@@ -321,8 +330,7 @@ async def test_an_operation_the_text_promises_no_preview_for_answers_unavailable
         assert answer["status"] == "unavailable", row.op_id
         assert "preview_hash" not in answer, row.op_id
         checked.add(row.op_id)
-    # A write marked ``safe`` that needs no approval is one of them.
-    assert "gh.composite.issue_create" in checked
+    assert checked
 
 
 @pytest.mark.asyncio

@@ -74,7 +74,6 @@ from meho_backplane.api.v1.agent_principals import (
 )
 from meho_backplane.api.v1.agent_runs import router as api_v1_agent_runs_router
 from meho_backplane.api.v1.agents import router as api_v1_agents_router
-from meho_backplane.api.v1.approval_reveal import router as api_v1_approval_reveal_router
 from meho_backplane.api.v1.approvals import router as api_v1_approvals_router
 from meho_backplane.api.v1.ask_docs import router as api_v1_ask_docs_router
 from meho_backplane.api.v1.audit import router as api_v1_audit_router
@@ -255,6 +254,7 @@ from meho_backplane.operations.ingest import (
     validate_shipped_artifacts,
 )
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
+from meho_backplane.operations.old_policy_rows import convert_old_policy_rows
 from meho_backplane.operations.operation_run_reaper import (
     start_operation_run_reaper,
     stop_operation_run_reaper,
@@ -277,6 +277,7 @@ from meho_backplane.operations.stored_answer_retention import (
 )
 from meho_backplane.operations.stored_credential_values import clear_stored_credential_values
 from meho_backplane.operations.unpriced_model import warn_if_model_unpriced
+from meho_backplane.removed_variables import check_removed_variables
 from meho_backplane.request_body_limit import RequestBodyLimitMiddleware
 from meho_backplane.request_usage.retention import (
     start_request_usage_retention_sweeper,
@@ -287,7 +288,6 @@ from meho_backplane.retrieval.embedding_state import (
     check_embedding_model_at_start,
     embedding_model_probe,
 )
-from meho_backplane.sandbox_mode import assert_sandbox_mode_consistent
 from meho_backplane.scheduler import start_scheduler, stop_scheduler
 from meho_backplane.session_store.config import load_config as load_session_store_config
 from meho_backplane.session_store.retention import (
@@ -295,6 +295,7 @@ from meho_backplane.session_store.retention import (
     stop_session_store_cleanup,
 )
 from meho_backplane.settings import get_settings, parse_bool_env
+from meho_backplane.targets.caller_view import SYSTEM, bound_target_view
 from meho_backplane.topology import (
     start_topology_history_retention_sweeper,
     start_topology_refresh_scheduler,
@@ -575,13 +576,10 @@ async def _run_lifespan_startup() -> None:
     # Eager engine construction (G2.3-T2 #258); validates ``DATABASE_URL``
     # at startup so first-request latency doesn't absorb the pool build.
     get_engine()
-    # Sandbox mode (#4622): check the two settings against the host name,
-    # then store or check the mode in the database, before MEHO serves a
-    # request or starts a background task. A wrong setting or a stored
-    # mode that differs from the setting refuses the start with a plain
-    # message. The first database step of the boot, so a mismatch is
-    # found before any other work writes to the database.
-    await assert_sandbox_mode_consistent(get_settings())
+    # Install variables MEHO no longer reads: one warning for each that is
+    # still set. Three of them stop the start while they are set to a true
+    # value, before MEHO serves a request or starts a background task.
+    check_removed_variables()
     # Test mode (YOLO_MODE): refuse an empty robot login, and with test mode
     # on write one audit row and one warning line. Nothing is stored.
     await start_yolo_mode(get_settings())
@@ -684,14 +682,18 @@ async def _run_lifespan_startup() -> None:
     await _preload_embedding_model()
     # Warn when the stored vectors come from another model than the set one.
     # The readiness check is added only then, and only with the switch
-    # EMBEDDING_MODEL_HEALTH_CHECK on, so by default the health answer (and
-    # so meho_status) stays as it was.
+    # EMBEDDING_MODEL_HEALTH_CHECK on (the default). With the same model, or
+    # with the switch off, the health answer (and so meho_status) has no
+    # such check.
     model_differs = await check_embedding_model_at_start()
     if model_differs and get_settings().embedding_model_health_check:
         register_probe("embedding_model", embedding_model_probe)
     # #5030: an approval covers one exact release. End every waiting
     # approval made under another release before MEHO serves a request.
     await _expire_approvals_from_older_release()
+    # An edit or delete grant of the old policy model that 0.49 stored after
+    # migration 0206 is converted here. A failure stops the start.
+    await convert_old_policy_rows()
     # A request that ended without a run, or an approved request of another
     # release, keeps no secret value and no encrypted handoff row.
     await _hide_values_of_requests_that_cannot_run()
@@ -941,10 +943,15 @@ async def _start_background_tasks_or_none() -> _BackgroundTasks:
     (#5019). A start that raises here rolls that transaction back, and
     this function makes sure no loop from the failed start keeps running
     against rows that were never committed.
+
+    Every loop starts with the view of MEHO's own work bound
+    (:data:`~meho_backplane.targets.caller_view.SYSTEM`): a task keeps the
+    view bound when it was made, so a target read in a loop has a view.
     """
     started: list[asyncio.Task[None]] = []
     try:
-        return _start_background_tasks(started)
+        with bound_target_view(SYSTEM):
+            return _start_background_tasks(started)
     except BaseException:
         for task in started:
             task.cancel()
@@ -1573,8 +1580,6 @@ app.include_router(api_v1_checks_dashboard_files_router)
 # (T5) so a ``broadcast_watch`` operator session learns of pending
 # requests without polling. Operator-level; tenant-scoped via the JWT.
 app.include_router(api_v1_approvals_router)
-# The person who asked fetches the value of an approved secret reveal once.
-app.include_router(api_v1_approval_reveal_router)
 # #3151 -- operator-managed standing scoped auto-approval grants for
 # service principals (the persistent form of an approve decision).
 app.include_router(api_v1_service_grants_router)

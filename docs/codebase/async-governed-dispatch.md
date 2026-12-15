@@ -97,8 +97,9 @@ Async submit (`POST /operations/call`, `async: true`):
 Who may read a run's result: only the person who started the run
 (`operation_run.identity_sub`; for an async approve, the person who
 approved). `run_result_visible_to` in `operation_run_service.py` is the one
-rule. A run result can hold a secret (a new credential, or a value read
-with `reveal_secret`). So for anyone else in the tenant
+rule. A run result can hold data that only its caller should see. It never
+holds a value asked for with `reveal_secret`: such a call does not run in
+the background. So for anyone else in the tenant
 `GET /operations/runs/{handle}` answers with `result: null`, and the MCP
 run check answers `unknown_run`. `GET /operations/runs` lists no results
 for anyone.

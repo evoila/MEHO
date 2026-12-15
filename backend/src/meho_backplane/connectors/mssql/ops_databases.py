@@ -136,6 +136,10 @@ DATABASE_OPS: tuple[MssqlOp, ...] = (
         credential="none",
         changes_rights=False,
         caller_address=False,
+        level_reason=(
+            "creates a database on a shared server; set on purpose, a move down "
+            "needs the owner's word"
+        ),
         llm_instructions={
             "when_to_use": (
                 "Create a new database. dangerous + requires approval — the "

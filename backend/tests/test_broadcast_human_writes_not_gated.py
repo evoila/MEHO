@@ -138,6 +138,8 @@ async def _register_write_op() -> None:
         when_to_use=None,
         embedding_service=embedding,
         safety_level="caution",
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 

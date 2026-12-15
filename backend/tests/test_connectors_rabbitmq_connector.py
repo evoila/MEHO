@@ -4,7 +4,7 @@
 """Connector-level unit tests for RabbitMqConnector (#2233).
 
 Exercises the connector primitives directly (no dispatcher / DB): the
-HTTP Basic auth header, the read-only method gate (AC: a non-GET/HEAD op
+HTTP Basic auth header, the GET/HEAD method gate (AC: a non-GET/HEAD op
 is refused with no upstream call), and the fingerprint round-trip against
 a recorded overview + nodes fixture (AC: returns version / cluster / node
 / erlang fields). An injected credentials loader stands in for the Vault
@@ -98,7 +98,7 @@ async def test_auth_headers_rejects_unsupported_auth_model() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Read-only method gate (AC #2)
+# GET/HEAD method gate (AC #2)
 # ---------------------------------------------------------------------------
 
 

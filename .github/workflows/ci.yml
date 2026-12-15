@@ -4282,7 +4282,7 @@ jobs:
         # go-lint-test lane.
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           check-latest: true
           cache-dependency-path: cli/go.sum
 
@@ -4815,7 +4815,7 @@ jobs:
           # check-latest: the runner image can cache an older 1.26.x,
           # and setup-go uses a cached match unless asked to check for
           # a newer one.
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           check-latest: true
           cache-dependency-path: cli/go.sum
 
@@ -5017,7 +5017,7 @@ jobs:
         if: steps.cli.outputs.changed == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           check-latest: true
           cache-dependency-path: cli/go.sum
 
@@ -5059,7 +5059,7 @@ jobs:
         # shape as the go-lint-test lane.
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           check-latest: true
           cache-dependency-path: cli/go.sum
 

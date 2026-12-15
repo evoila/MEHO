@@ -112,15 +112,15 @@ async def _waiting_ops() -> list[str]:
 _NEW = {"name": "new-vc", "product": "vault", "host": "vault-c.example"}
 
 
-async def test_a_granted_call_without_the_fields_waits_too(
+async def test_a_granted_call_without_the_fields_runs_under_its_grant(
     _service_client: TestClient, _granted: None
 ) -> None:
+    """The call is ``dangerous`` and sets no marked field: a standing grant covers it."""
     body = _register(_service_client, _NEW)
 
-    result = body["result"]
-    assert result["structuredContent"]["status"] == "awaiting_approval", body
-    assert await _target_names() == []
-    assert await _waiting_ops() == [TARGETS_REGISTER_OP_ID]
+    assert "error" not in body, body
+    assert await _target_names() == ["new-vc"]
+    assert await _waiting_ops() == []
 
 
 @pytest.mark.parametrize(

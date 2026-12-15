@@ -37,6 +37,7 @@ from meho_backplane.connectors.linux.script_preview import (
 )
 from meho_backplane.main import app
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests._time_limits import coverage_time_limit
 from tests.test_connectors_linux_write import (
     _CONNECTOR_ID,
@@ -179,7 +180,8 @@ async def _dispatch_script(script: str) -> dict[str, Any]:
     from meho_backplane.targets.resolver import resolve_target
 
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,

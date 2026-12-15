@@ -379,12 +379,10 @@ async def test_row_stored_with_lower_values_is_raised_at_dispatch(embedding: Asy
 
 
 @pytest.mark.asyncio
-async def test_classification_runs_before_the_floor(
-    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+async def test_a_stored_classification_entry_does_not_remove_the_floor(
+    embedding: AsyncMock,
 ) -> None:
-    """With ``POLICY_CLASSIFICATION`` on, an entry asking for less does not remove the floor."""
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    get_settings.cache_clear()
+    """A stored classification entry that asks for less does not remove the floor."""
     await _register_typed(embedding)
     async with get_sessionmaker()() as session:
         session.add(
@@ -529,9 +527,7 @@ async def test_edit_that_turns_approval_off_is_refused(embedding: AsyncMock) -> 
                 safety_level=None,
                 requires_approval=False,
                 reason="fixture: try to turn approval off",
-                person_present=True,
                 tighten_only=False,
-                max_age_seconds=300,
             )
         overrides = (await session.execute(select(OperationPolicyOverride))).scalars().all()
 

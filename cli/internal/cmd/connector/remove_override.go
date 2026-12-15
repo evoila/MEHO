@@ -25,7 +25,8 @@ import (
 //	  [--tenant <uuid>] [--reason <text>] [--json] [--backplane <url>]
 //
 // Hits DELETE /api/v1/connectors/<connector_id>/operation-overrides/<op_id>.
-// tenant_admin role required.
+// tenant_admin role required. The backplane answers 202: the removal waits
+// until an admin approves it in the web console.
 func newRemoveOverrideCmd() *cobra.Command {
 	var (
 		tenant            string
@@ -35,23 +36,27 @@ func newRemoveOverrideCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "remove-override <connector_id> <op_id>",
-		Short: "Remove one operator change to an operation's risk level or approval",
+		Short: "Ask to remove one operator change to an operation's risk level or approval",
 		Long: "remove-override calls DELETE /api/v1/connectors/<id>/operation-overrides/<op_id>\n" +
-			"and removes one change an operator made to an operation's risk level or\n" +
-			"approval flag. The value in code applies again in that scope.\n\n" +
+			"and asks to remove one change an operator made to an operation's risk\n" +
+			"level or approval flag. After the removal the value in code applies\n" +
+			"again in that scope.\n\n" +
 			"Pick the change with `meho connector overrides`: --tenant <uuid> names a\n" +
-			"tenant's change; without --tenant the install-wide change is removed.\n" +
-			"A platform admin can remove any tenant's change. A tenant admin can\n" +
-			"remove only their own tenant's.\n\n" +
-			"When the removal ends approval in that scope, it needs platform_admin,\n" +
-			"a --reason, and a fresh sign-in: run `meho login` and retry within five\n" +
-			"minutes. That is the same rule as turning approval off.\n\n" +
+			"tenant's change; without --tenant the install-wide change is named.\n" +
+			"You can name only a change of the tenant you are signed in to, or the\n" +
+			"install-wide change. MEHO refuses another tenant's change (403), also\n" +
+			"for a platform admin: sign in to that tenant and ask there.\n\n" +
+			"The removal does not run at once. MEHO checks the request, and then it\n" +
+			"waits until an admin approves it in the web console. Only a platform\n" +
+			"admin approves a removal that ends approval or that removes the\n" +
+			"install-wide change. The command prints the approval request id. The\n" +
+			"request needs no new sign-in: the click in the web console is the\n" +
+			"proof. Only a person can ask: MEHO refuses an agent or service login.\n\n" +
+			"When the removal ends approval in that scope, the request needs\n" +
+			"platform_admin and a --reason. That is the same rule as turning\n" +
+			"approval off.\n\n" +
 			"A reason never holds a secret. MEHO refuses a --reason that looks\n" +
 			"like a secret and writes nothing.\n\n" +
-			"When the backplane runs with CUSTOM_POLICY on, the removal does not\n" +
-			"run at once. It waits until an admin approves it in the web console;\n" +
-			"a platform admin approves a removal that ends approval. The command\n" +
-			"prints the approval request id.\n\n" +
 			"Role: tenant_admin.",
 		Args:          cobra.ExactArgs(2),
 		SilenceUsage:  true,
@@ -68,7 +73,7 @@ func newRemoveOverrideCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&tenant, "tenant", "",
-		"the tenant whose change to remove (a UUID); leave it out for the install-wide change")
+		"the tenant whose change to remove (a UUID); it must be the tenant you are signed in to; leave it out for the install-wide change")
 	cmd.Flags().StringVar(&reason, "reason", "",
 		"why you remove it; written to the audit row and required when the removal ends approval")
 	cmd.Flags().BoolVar(&jsonOut, "json", false,
@@ -156,10 +161,10 @@ func runRemoveOverride(cmd *cobra.Command, opts removeOverrideOptions) error {
 }
 
 // deleteOverride drives the typed-client remove-override endpoint with
-// a one-shot 401-retry. The route returns 204 No Content. With
-// CUSTOM_POLICY on it returns 202: the removal waits for an admin's click
-// in the web console, and the decoded answer is returned. Any other
-// status surfaces as *httpResponseError.
+// a one-shot 401-retry. The route returns 202: the removal waits for an
+// admin's click in the web console, and the decoded answer is returned.
+// An older backplane may still answer 204 No Content. Any other status
+// surfaces as *httpResponseError.
 func deleteOverride(
 	ctx context.Context,
 	backplaneURL, connectorID, opID string,

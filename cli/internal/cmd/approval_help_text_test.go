@@ -19,7 +19,8 @@ import (
 // approve the own call at every risk level. So a help text or a message
 // that every caller sees says only that the call waits for approval.
 var secondPersonClaim = regexp.MustCompile(
-	`(?i)second person(?:'s)? (?:must approve|approves|approval)|until a second person`)
+	`(?i)second person(?:'s)? (?:must approve|approves|approved|approval|to approve)` +
+		`|(?:until|for|by|of|needs?) a second person`)
 
 // TestNoHelpTextSaysASecondPersonMustApprove walks every command of the
 // CLI and fails when its help text, or the help of one of its flags,
@@ -65,6 +66,11 @@ func TestSecondPersonClaimMatchesTheOldTexts(t *testing.T) {
 		"Delete a Keycloak user (destructive, a second person must approve)",
 		"The request then waits until a second person approves it.",
 		"A read that shows a secret value waits for a second person's approval.",
+		"Read the output of an approved run after a second person approved it.",
+		"A destructive call needs a second person.",
+		"The delete runs when it is approved by a second person.",
+		"The call waits for a second person to approve.",
+		"Showing the value needs the approval of a second person.",
 	} {
 		if !secondPersonClaim.MatchString(old) {
 			t.Errorf("the pattern misses %q", old)

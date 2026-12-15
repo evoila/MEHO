@@ -41,10 +41,9 @@ from meho_backplane.db.models import (
 )
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
-    ApprovalRule,
+    ApprovalGroupForbiddenError,
+    ApprovePolicy,
     RightsChangeApprovalError,
-    SelfApprovalForbiddenError,
-    UnknownRequesterApprovalError,
     approve_request,
     create_pending_request,
     record_approval_step_event,
@@ -59,6 +58,7 @@ from meho_backplane.policy.approve import may_approve
 from meho_backplane.policy.shadow import approval_ask_of, asker_of
 from meho_backplane.settings import get_settings
 from meho_backplane.web_push.send import _snapshot as push_snapshot
+from tests._fresh_sign_in_proof import fresh_proof
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-0000000b0101")
 _AGENT_SUB = "agent-sa-sub"
@@ -73,7 +73,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("APPROVAL_ALLOW_SELF_APPROVAL", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -131,7 +130,7 @@ async def _park(requester: Operator, *, level: str = "caution", rights: bool = F
             target=None,
             params=_PARAMS,
             params_hash=compute_params_hash(_PARAMS),
-            proposed_effect={"op_id": "x.write", "safety_level": level},
+            proposed_effect={"op_id": "x.write", "safety_level": level, "registered_level": level},
             rights_change=rights,
         )
         await session.commit()
@@ -147,8 +146,15 @@ async def _load(request_id: uuid.UUID) -> ApprovalRequest:
 
 
 async def _approve(request_id: uuid.UUID, approver: Operator) -> ApprovalRequest:
+    """Approve as *approver*, signed in just now.
+
+    A person behind the agent that asked for a change of rights needs a
+    fresh sign-in, like for their own change.
+    """
     async with get_sessionmaker()() as session:
-        decided = await approve_request(session, request_id, operator=approver, params=_PARAMS)
+        decided = await approve_request(
+            session, request_id, operator=approver, params=_PARAMS, approval_auth=fresh_proof()
+        )
         await session.commit()
         return decided
 
@@ -156,10 +162,16 @@ async def _approve(request_id: uuid.UUID, approver: Operator) -> ApprovalRequest
 async def _surfaces_agree(request_id: uuid.UUID, approver: Operator) -> bool:
     """The "may I approve?" answers, web push and the policy evaluator; they must agree."""
     row = await _load(request_id)
-    right = approve_right(approver, row)
-    assert approve_right_any_status(approver, row).may_approve == right.may_approve
+    right = approve_right(approver, row, policy=ApprovePolicy())
+    assert (
+        approve_right_any_status(approver, row, policy=ApprovePolicy()).may_approve
+        == right.may_approve
+    )
     push_copy = push_snapshot(_TENANT, row)
-    assert approve_right_any_status(approver, push_copy).may_approve == right.may_approve
+    assert (
+        approve_right_any_status(approver, push_copy, policy=ApprovePolicy()).may_approve
+        == right.may_approve
+    )
     allowed, _ = may_approve(asker_of(approver), approval_ask_of(approver, row))
     assert allowed == right.may_approve
     return right.may_approve
@@ -168,20 +180,20 @@ async def _surfaces_agree(request_id: uuid.UUID, approver: Operator) -> bool:
 # --- Agent with its own login -------------------------------------------------------
 
 
-async def test_the_person_who_registered_the_agent_cannot_approve_as_an_operator() -> None:
+async def test_the_person_who_registered_the_agent_approves_it_as_their_own_agents_request() -> (
+    None
+):
+    """Operator / ``caution`` / own_agent = yes: the request counts as their own agent's."""
     await _register_agent()
     request_id = await _park(_agent())
     setter_up = _login(_SETTER_UP)
 
-    assert not await _surfaces_agree(request_id, setter_up)
-    assert approve_right(setter_up, await _load(request_id)).reason is (
+    assert await _surfaces_agree(request_id, setter_up)
+    assert approve_right(setter_up, await _load(request_id), policy=ApprovePolicy()).reason is (
         ApproveRightReason.OWN_CHANGE
     )
-    with pytest.raises(SelfApprovalForbiddenError) as excinfo:
-        await _approve(request_id, setter_up)
-    assert excinfo.value.behind is True
-    assert "counts as your own change" in excinfo.value.reason_text
-    assert "APPROVAL_ALLOW_SELF_APPROVAL" not in excinfo.value.reason_text
+    decided = await _approve(request_id, setter_up)
+    assert decided.status == "approved"
 
 
 async def test_an_admin_behind_the_agent_approves_it_as_an_own_change() -> None:
@@ -193,7 +205,7 @@ async def test_an_admin_behind_the_agent_approves_it_as_an_own_change() -> None:
     decided = await _approve(request_id, admin)
 
     assert decided.status == "approved"
-    assert decided._approval_rule == ApprovalRule.SA_OPERATOR_SELF_APPROVAL  # type: ignore[attr-defined]
+    assert str(decided.__dict__["_approval_rule"]) == "approve:admin_all"
     async with get_sessionmaker()() as session:
         rows = (
             await session.scalars(select(AuditLog).where(AuditLog.path == "approval.decision"))
@@ -246,7 +258,7 @@ async def test_an_admin_behind_the_agent_approves_its_change_of_rights_in_the_co
     assert await _surfaces_agree(request_id, in_the_console)
     decided = await _approve(request_id, in_the_console)
     assert decided.status == "approved"
-    assert decided._approval_rule == ApprovalRule.SA_OPERATOR_SELF_APPROVAL  # type: ignore[attr-defined]
+    assert str(decided.__dict__["_approval_rule"]) == "approve:admin_all"
 
 
 # --- Nobody known behind the login ----------------------------------------------------
@@ -260,7 +272,7 @@ async def test_only_an_admin_approves_when_nobody_is_known_behind_the_agent() ->
     admin = _login("some-admin", role=TenantRole.TENANT_ADMIN)
 
     assert not await _surfaces_agree(request_id, operator)
-    with pytest.raises(UnknownRequesterApprovalError):
+    with pytest.raises(ApprovalGroupForbiddenError):
         await _approve(request_id, operator)
     assert await _surfaces_agree(request_id, admin)
     assert (await _approve(request_id, admin)).status == "approved"
@@ -320,7 +332,7 @@ async def test_only_an_admin_approves_when_only_a_machine_login_set_up_the_agent
     admin = _login("some-admin", role=TenantRole.TENANT_ADMIN)
 
     assert not await _surfaces_agree(request_id, operator)
-    with pytest.raises(UnknownRequesterApprovalError):
+    with pytest.raises(ApprovalGroupForbiddenError):
         await _approve(request_id, operator)
     assert await _surfaces_agree(request_id, admin)
     assert (await _approve(request_id, admin)).status == "approved"
@@ -378,7 +390,7 @@ async def test_only_an_admin_approves_when_a_hosted_scheduled_run_handed_over_th
     admin = _login("some-admin", role=TenantRole.TENANT_ADMIN)
 
     assert not await _surfaces_agree(request_id, operator)
-    with pytest.raises(UnknownRequesterApprovalError):
+    with pytest.raises(ApprovalGroupForbiddenError):
         await _approve(request_id, operator)
     assert await _surfaces_agree(request_id, admin)
     assert (await _approve(request_id, admin)).status == "approved"
@@ -420,7 +432,12 @@ async def test_a_scheduled_agent_counts_the_schedule_and_definition_people() -> 
     request_id = await _park(_agent())
 
     for person in ("definition-author", "definition-editor", "schedule-maker"):
-        assert not await _surfaces_agree(request_id, _login(person)), person
+        # Operator / own_agent = yes: the person behind counts, and approves.
+        assert await _surfaces_agree(request_id, _login(person)), person
+        assert (
+            approve_right(_login(person), await _load(request_id), policy=ApprovePolicy()).reason
+            is ApproveRightReason.OWN_CHANGE
+        )
     assert await _surfaces_agree(request_id, _login(_OTHER))
 
 
@@ -440,7 +457,12 @@ async def test_a_runbook_step_counts_who_started_and_handed_over_the_run() -> No
     request_id = await _park(_agent())
 
     for person in ("run-starter", "run-handover"):
-        assert not await _surfaces_agree(request_id, _login(person)), person
+        # Operator / own_agent = yes: the person behind counts, and approves.
+        assert await _surfaces_agree(request_id, _login(person)), person
+        assert (
+            approve_right(_login(person), await _load(request_id), policy=ApprovePolicy()).reason
+            is ApproveRightReason.OWN_CHANGE
+        )
 
 
 async def test_a_service_login_counts_the_giver_of_its_standing_grant() -> None:
@@ -456,7 +478,11 @@ async def test_a_service_login_counts_the_giver_of_its_standing_grant() -> None:
     )
     request_id = await _park(_login("svc-sub", kind=PrincipalKind.SERVICE))
 
-    assert not await _surfaces_agree(request_id, _login("grant-giver"))
+    assert await _surfaces_agree(request_id, _login("grant-giver"))
+    assert (
+        approve_right(_login("grant-giver"), await _load(request_id), policy=ApprovePolicy()).reason
+        is ApproveRightReason.OWN_CHANGE
+    )
     assert await _surfaces_agree(request_id, _login(_OTHER))
 
 
@@ -474,22 +500,16 @@ async def test_a_runner_login_counts_its_owner() -> None:
     runner = _login("runner-sa", kind=PrincipalKind.RUNNER, client_id="runner:edge")
     request_id = await _park(runner)
 
-    assert not await _surfaces_agree(request_id, _login("runner-owner"))
+    assert await _surfaces_agree(request_id, _login("runner-owner"))
+    assert (
+        approve_right(
+            _login("runner-owner"), await _load(request_id), policy=ApprovePolicy()
+        ).reason
+        is ApproveRightReason.OWN_CHANGE
+    )
 
 
 # --- A person's own request ------------------------------------------------------------
-
-
-async def test_a_person_or_delegated_request_keeps_todays_rule() -> None:
-    await _register_agent()
-    request_id = await _park(_login(_SETTER_UP))
-    row = await _load(request_id)
-
-    assert row.people_behind is None
-    with pytest.raises(SelfApprovalForbiddenError) as excinfo:
-        await _approve(request_id, _login(_SETTER_UP))
-    assert excinfo.value.behind is False
-    assert await _surfaces_agree(request_id, _login(_OTHER))
 
 
 # --- A step that waits again ------------------------------------------------------------
@@ -508,11 +528,19 @@ async def test_a_step_that_waits_again_keeps_the_people_of_the_first_request() -
             target=None,
             params=_PARAMS,
             params_hash=compute_params_hash(_PARAMS),
-            proposed_effect={"op_id": "x.step", "safety_level": "caution"},
+            proposed_effect={
+                "op_id": "x.step",
+                "safety_level": "caution",
+                "registered_level": "caution",
+            },
             requester=requester_of(first),
         )
         await session.commit()
         second_id = second.id
 
     assert (await _load(second_id)).people_behind == first.people_behind
-    assert not await _surfaces_agree(second_id, _login(_SETTER_UP))
+    assert await _surfaces_agree(second_id, _login(_SETTER_UP))
+    assert (
+        approve_right(_login(_SETTER_UP), await _load(second_id), policy=ApprovePolicy()).reason
+        is ApproveRightReason.OWN_CHANGE
+    )

@@ -25,8 +25,9 @@ every Keycloak write (:data:`~.rights_changes.RIGHTS_CHANGE_OPS` and
   ``platform_admin`` with the reason :data:`REASON_KEYS`.
 
 The approval check (:mod:`meho_backplane.operations.grant_approval`) then
-asks for a platform admin. A write without a per-call mark is never cleared
-by a standing grant or a run approval in the login realm
+asks for a platform admin. A write without a per-call mark never runs at
+once in the login realm: no rule, no agent rule, no standing grant and no
+run approval lets it run, for every kind of caller
 (:mod:`meho_backplane.operations.grant_cover_check`), so it reaches the
 approval card too. The same step runs again on the card built
 right before the approved change runs, so a change that now needs a
@@ -63,6 +64,7 @@ from meho_backplane.connectors.keycloak.ops_write_platform_reach import (
     SCOPE_MAPPER_UPDATE,
     agent_cards_on,
 )
+from meho_backplane.connectors.keycloak.realm_params import realm_fence_problem
 from meho_backplane.connectors.keycloak.rights_changes import (
     NOT_RIGHTS_CHANGE_OPS,
     RIGHTS_CHANGE_OPS,
@@ -172,6 +174,11 @@ async def _changes_login_realm(op_id: str, ctx: PreviewContext) -> bool:
 
 def _grant_cover_check(op_id: str) -> Any:
     async def _check(ctx: PreviewContext) -> bool:
+        if realm_fence_problem(op_id, ctx.params, ctx.target) is not None:
+            # A realm other than the target's managed realm: the check before the
+            # wait for approval refuses the call (``realm_fence_park_check``). No
+            # grant covers it, and MEHO asks Keycloak nothing about that realm.
+            return True
         if sets_only_harmless_keys(op_id, ctx.params):
             return False
         return await _changes_login_realm(op_id, ctx)
@@ -214,9 +221,10 @@ def register_login_realm_rule() -> None:
     A write with no ``grant`` block of its own is registered for the
     approval check here. It is marked for a person's approval call by call
     when it is a change of rights (:data:`~.rights_changes.RIGHTS_CHANGE_OPS`).
-    A write without that mark is not cleared by a standing grant or a run
-    approval when it changes the login realm (:func:`_grant_cover_check`);
-    in other realms a standing grant or a run approval covers it.
+    A write without that mark never runs at once when it changes the login
+    realm (:func:`_grant_cover_check`): it waits for a person. In other
+    realms the policy decides, and a standing grant or a run approval can
+    cover it.
     """
     for op_id in (*RIGHTS_CHANGE_OPS, *NOT_RIGHTS_CHANGE_OPS):
         register_preview_last_step(op_id, _last_step(op_id))

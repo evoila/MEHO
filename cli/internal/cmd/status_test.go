@@ -173,7 +173,6 @@ func upgradeHealthBody(db map[string]any) []byte {
 		},
 		"approvals": map[string]any{
 			"custody":                    "configured",
-			"effective_posture":          "four_eyes_enforced",
 			"delegated_decision_posture": "production_own_hand_only",
 		},
 		"features": []map[string]any{

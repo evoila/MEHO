@@ -319,7 +319,12 @@ def test_a_document_over_the_limit_without_aliases_is_refused() -> None:
     assert _TOO_LARGE in problem.text()
 
 
-async def test_the_preview_parses_the_manifest_once(cluster: AsyncMock) -> None:
+async def test_the_preview_parses_the_manifest_once(
+    cluster: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The dry run of the preview (on by default) reads the manifest once more.
+    monkeypatch.setenv("K8S_APPLY_PREVIEW_DRY_RUN", "false")
+    get_settings.cache_clear()
     manifest = _grows_by_aliases(3)
     with patch.object(
         apply_manifest, "_parse_documents", wraps=apply_manifest._parse_documents

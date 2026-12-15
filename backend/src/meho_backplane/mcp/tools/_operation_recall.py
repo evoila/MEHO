@@ -41,6 +41,7 @@ from meho_backplane.recall import (
     unavailable_block,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import NoTargetViewError
 
 __all__ = ["RECALL_OUTPUT_SCHEMA", "recall_schema_for_settings", "with_recall"]
 
@@ -109,6 +110,9 @@ async def with_recall(
             arguments.get("target"),
             bind_audit_target=False,
         )
+    except NoTargetViewError:
+        # A path that binds no view of the targets is a fault of MEHO: loud.
+        raise
     except Exception:
         _log.warning(
             "recall_target_lookup_failed", tenant_id=str(operator.tenant_id), exc_info=True

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -345,6 +345,65 @@ async def test_probe_ambiguous_connector_returns_409(client: TestClient) -> None
     # and the remediation step.
     assert "preferred_impl_id" in detail
     assert "kclash" in detail
+
+
+@pytest.mark.asyncio
+async def test_probe_of_a_target_removed_during_the_probe_answers_like_a_fresh_probe(
+    client: TestClient,
+) -> None:
+    """The target is removed while MEHO probes it: the 404 is the one a new probe of the name gets.
+
+    It names the name of the path and the visible near-miss names, built by
+    the same answer as the ``targets.probe`` operation.
+    """
+    from meho_backplane.connectors.base import Connector
+    from meho_backplane.connectors.registry import register_connector_v2
+    from meho_backplane.connectors.schemas import FingerprintResult, OperationResult
+    from meho_backplane.db.engine import get_sessionmaker
+    from meho_backplane.db.models import Target as TargetORM
+
+    tenant_id = DEFAULT_TENANT_ID
+    gone = await _insert_target(
+        tenant_id=uuid.UUID(tenant_id), name="kgone-site", product="kgone", host="10.0.0.8"
+    )
+    await _insert_target(
+        tenant_id=uuid.UUID(tenant_id), name="kgone-site-b", product="kgone", host="10.0.0.9"
+    )
+
+    class _RemovesTarget(Connector):
+        product = "kgone"
+
+        async def probe(self, target: Any) -> ProbeResult:
+            raise NotImplementedError
+
+        async def fingerprint(self, target: Any, operator: Any = None) -> FingerprintResult:
+            async with get_sessionmaker()() as session, session.begin():
+                stored = await session.get(TargetORM, gone.id)
+                assert stored is not None
+                stored.deleted_at = datetime.now(UTC)
+            return FingerprintResult(
+                vendor="example-vendor",
+                product="kgone",
+                reachable=True,
+                probed_at=datetime.now(UTC),
+                probe_method="test",
+            )
+
+        async def execute(self, target: Any, op_id: str, params: dict[str, Any]) -> OperationResult:
+            raise NotImplementedError
+
+    register_connector_v2(product="kgone", version="", impl_id="kgone", cls=_RemovesTarget)
+    key = make_rsa_keypair("kid-A")
+    headers = {"Authorization": f"Bearer {_operator_token(key, tenant_id)}"}
+    with respx.mock as mock_router:
+        mock_discovery_and_jwks(mock_router, public_jwks(key))
+        during = client.post("/api/v1/targets/kgone-site/probe", headers=headers)
+        fresh = client.post("/api/v1/targets/kgone-site/probe", headers=headers)
+
+    assert during.status_code == fresh.status_code == 404
+    assert during.json() == fresh.json()
+    assert "kgone-site-b" in during.text
+    assert str(gone.id) not in during.text
 
 
 @pytest.mark.asyncio
@@ -3276,3 +3335,24 @@ async def test_the_saved_probe_s_own_product_decides_if_the_realm_name_note_show
     expected = own if shown else {"other": 1}
     assert detail.json()["fingerprint"]["extras"] == expected
     assert row["fingerprint"]["extras"] == expected
+
+
+_PLUS_TWO = timezone(timedelta(hours=2))
+
+
+def test_a_time_with_a_zone_and_the_same_moment_with_none_compare_equal() -> None:
+    """The probe compares the change time as one moment in UTC; a time with no zone is UTC."""
+    from meho_backplane.api.v1.targets import utc_moment
+
+    with_zone = datetime(2026, 12, 12, 2, 30, tzinfo=_PLUS_TWO)
+
+    assert utc_moment(with_zone) == utc_moment(datetime(2026, 12, 12, 0, 30))
+    assert utc_moment(None) is None
+
+
+def test_two_different_moments_do_not_compare_equal() -> None:
+    from meho_backplane.api.v1.targets import utc_moment
+
+    with_zone = datetime(2026, 12, 12, 2, 30, tzinfo=_PLUS_TWO)
+
+    assert utc_moment(with_zone) != utc_moment(datetime(2026, 12, 12, 2, 30))

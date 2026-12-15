@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Shadow mode: the policy evaluator runs next to today's checks and decides nothing.
+"""Shadow mode of the old policy evaluator. No code of MEHO calls this module.
 
-With the ``POLICY_ENGINE_SHADOW`` switch on:
+The shadow never runs: MEHO has no switch for it, and no call path asks
+these functions. The module stays until the old evaluator is removed.
+
+What the functions do when a test calls them:
 
 * :func:`shadow_call` runs after today's policy gate
   (:func:`~meho_backplane.operations._validate.policy_gate`). It builds
@@ -26,27 +29,26 @@ The counts and every difference are also kept in the database
 (:mod:`meho_backplane.policy.shadow_results`), so they outlive the log and
 a restart. A difference row holds no parameter value and no secret.
 
-With the switch off, nothing here runs.
-
 :func:`shadow_call` also keeps the rule the evaluator matched
-(:func:`~meho_backplane.policy.stamp.take_rule`). The dispatcher takes it right after the gate
-and writes it on the audit row and the approval request, marked as a rule
-that did not decide (#6044). With ``CUSTOM_POLICY`` on, the dispatcher
-names the deciding rule instead (:func:`~meho_backplane.policy.stamp.row_rule`).
+(:func:`~meho_backplane.policy.stamp.take_rule`), marked as a rule
+that did not decide (#6044).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import structlog
 from prometheus_client import Counter
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from meho_backplane.auth.delegation import resolve_actor_sub
+from meho_backplane.auth.delegation import acting_agent_login, resolve_actor_sub
 from meho_backplane.auth.operator import Operator, PrincipalKind, is_human_principal
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor, PermissionVerdict
+from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
+from meho_backplane.policy.approvals_part import Stricter
 from meho_backplane.policy.approve import ApprovalAsk, may_approve
 from meho_backplane.policy.evaluate import (
     Asked,
@@ -61,8 +63,6 @@ from meho_backplane.policy.evaluate import (
 )
 from meho_backplane.policy.shadow_results import Difference, Outcome, record, record_soon
 from meho_backplane.policy.stamp import RuleStamp, forget_rule, keep_rule
-from meho_backplane.policy.switches import engine_shadow_on
-from meho_backplane.settings import get_settings
 
 __all__ = [
     "POLICY_SHADOW_COMPARED_TOTAL",
@@ -74,7 +74,6 @@ __all__ = [
     "evaluate_call",
     "shadow_approval",
     "shadow_call",
-    "shadow_enabled",
 ]
 
 _log = structlog.get_logger(__name__)
@@ -116,11 +115,6 @@ _FROM_TODAY: dict[PermissionVerdict, Verdict] = {
 }
 
 
-def shadow_enabled() -> bool:
-    """True when ``POLICY_ENGINE_SHADOW`` or ``CUSTOM_POLICY`` is on."""
-    return engine_shadow_on(get_settings())
-
-
 def asker_of(operator: Operator, *, acting_agent: str | None = None) -> Asker:
     """The :class:`Asker` of *operator*; *acting_agent* is the agent of a hosted run."""
     roles = {operator.tenant_role.value}
@@ -148,7 +142,6 @@ def _op_class(descriptor: EndpointDescriptor, params: dict[str, Any] | None) -> 
     from meho_backplane.operations.rights_change_console import params_write_credential
     from meho_backplane.operations.role_floors import asks_for_change
     from meho_backplane.operations.service_grants import (
-        _sandbox_delete_exception,
         delete_grant_reason,
         descriptor_credential_reason,
         descriptor_credential_waits,
@@ -156,7 +149,7 @@ def _op_class(descriptor: EndpointDescriptor, params: dict[str, Any] | None) -> 
     from meho_backplane.policy.floors import ASKS_FOR_CHANGE
 
     op_id = descriptor.op_id
-    patterns = get_settings().service_grant_delete_shaped_patterns
+    patterns = STANDING_GRANT_DELETE_PATTERNS
     marks = {
         "root_shell": is_root_shell(op_id),
         "per_call_approval": needs_per_call_approval(
@@ -168,9 +161,6 @@ def _op_class(descriptor: EndpointDescriptor, params: dict[str, Any] | None) -> 
         ),
         "delete_shaped": delete_grant_reason(op_id, patterns, descriptor) is not None,
         "classified_always_wait": descriptor.policy_always_wait,
-        "sandbox_delete_grant": _sandbox_delete_exception(
-            op_id, getattr(descriptor, "op_class", None), descriptor
-        ),
         "rights_change": is_rights_change_op(op_id),
         ASKS_FOR_CHANGE: asks_for_change(descriptor, params),
     }
@@ -234,6 +224,8 @@ async def _service_lookups(
     (:func:`~meho_backplane.operations.grant_cover_check.grant_cover_refusal`),
     neither is looked up, the same as in the policy gate.
     """
+    from meho_backplane.operations.approval_queue import load_approve_policy
+    from meho_backplane.operations.call_level import call_level
     from meho_backplane.operations.grant_cover_check import grant_cover_refusal
     from meho_backplane.operations.run_approval_gate import consult_and_record_run_approval
     from meho_backplane.operations.service_grants import consult_and_record_grant
@@ -246,23 +238,25 @@ async def _service_lookups(
         return found
     if await grant_cover_refusal(operator, descriptor, target, connector_id, params) is not None:
         return {**found, "standing_grant": None, "run_approval": None}
-    # A real destructive call uses a delete grant only with the hash of its
-    # preview; without one, today's gate never uses the grant.
     if decide_only or descriptor.safety_level != "destructive" or preview_hash is not None:
         grant_id = await consult_and_record_grant(
             operator=operator,
             descriptor=descriptor,
             target=target,
             connector_id=connector_id,
-            preview_hash=preview_hash,
             record=False,
         )
         found["standing_grant"] = str(grant_id) if grant_id is not None else None
+    # This evaluator has no decision of its own to take the level and the
+    # policy from, so it reads both as the policy gate does.
+    level = await call_level(operator.tenant_id, descriptor, target, params)
     run_id = await consult_and_record_run_approval(
         operator=operator,
         descriptor=descriptor,
         target=target,
         connector_id=connector_id,
+        level=level.level,
+        policy=await load_approve_policy(operator.tenant_id),
         record=False,
     )
     found["run_approval"] = str(run_id) if run_id is not None else None
@@ -280,21 +274,14 @@ async def evaluate_call(
     params: dict[str, Any] | None = None,
 ) -> Decision:
     """Do the lookups for one call and return the evaluator's decision. Writes nothing."""
-    from meho_backplane.sandbox_mode import sandbox_mode_active
-
     actor_sub = resolve_actor_sub()
     asker = asker_of(operator, acting_agent=actor_sub)
     asked = asked_of(descriptor, connector_id=connector_id, target=target, params=params)
-    found: dict[str, Any] = {
-        "sandbox": sandbox_mode_active(),
-        "agent_grant_required": get_settings().agent_grant_required,
-    }
+    found: dict[str, Any] = {}
     if asker.kind == "agent":
         found["agent_grant"] = await _agent_grant(operator, descriptor.op_id, target)
     if actor_sub is not None:
-        agent = operator.model_copy(
-            update={"sub": actor_sub, "principal_kind": PrincipalKind.AGENT, "client_id": actor_sub}
-        )
+        agent = acting_agent_login(operator, actor_sub)
         found["acting_agent_grant"] = await _agent_grant(agent, descriptor.op_id, target)
     if asker.kind == "service":
         found.update(
@@ -351,11 +338,8 @@ async def shadow_call(
 
     Keeps the rule the evaluator matched
     (:func:`~meho_backplane.policy.stamp.keep_rule`).
-    Does nothing while the ``POLICY_ENGINE_SHADOW`` switch is off.
     """
     forget_rule()
-    if not shadow_enabled():
-        return
     try:
         decision = await evaluate_call(
             operator=operator,
@@ -455,7 +439,6 @@ def approval_ask_of(operator: Operator, request: ApprovalRequest) -> ApprovalAsk
         waits_because=waits_because if isinstance(waits_because, str) else None,
         rights_change=is_rights_change(request),
         grant_refusal=grant_refusal,
-        break_glass=get_settings().approval_allow_self_approval,
         people_behind=behind_subs(request.people_behind),
         requester_unknown=people_behind_unknown(request.principal_kind, request.people_behind),
     )
@@ -467,17 +450,18 @@ def shadow_approval(
     *,
     today: bool,
     after: AsyncSession | None = None,
+    stricter: Stricter | None = None,
 ) -> None:
     """Compare the evaluator with today's answer *today* to "may approve?". Never raises.
 
     With *after*, the result is stored only when the session *after* is
     closed (:func:`~meho_backplane.policy.shadow_results.record_soon`).
-    Does nothing while the ``POLICY_ENGINE_SHADOW`` switch is off.
+    *stricter* are the stricter entries of the stored policy files that
+    the decision read; the evaluator asks the approve rule with them.
     """
-    if not shadow_enabled():
-        return
     try:
-        allowed, rule = may_approve(asker_of(operator), approval_ask_of(operator, request))
+        ask = replace(approval_ask_of(operator, request), stricter=stricter)
+        allowed, rule = may_approve(asker_of(operator), ask)
     except Exception:
         _log.exception("policy_shadow_failed", kind="approval", op_id=request.op_id)
         POLICY_SHADOW_FAILED_TOTAL.labels(kind="approval").inc()

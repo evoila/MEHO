@@ -277,8 +277,7 @@ def build_vault_writes_router() -> APIRouter:
         ``hx-headers`` echo lines up after the HTMX swap rotated it. An
         OPERATOR may ask for a put -- no tenant_admin step; on dispatch the
         policy gate sets the ``requires_approval`` op to ``awaiting_approval``.
-        The put is ``dangerous``, so only a tenant admin approves another
-        person's put.
+        The put is ``dangerous``, so it waits for approval.
         """
         return await _render_confirm(
             request,

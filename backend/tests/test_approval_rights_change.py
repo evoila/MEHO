@@ -8,8 +8,8 @@ admin or a platform admin) approves it, and only with a click in the web
 console. The admin may be the person who asked; that is recorded as a
 self-approval. The command line and REST are refused with "approve this
 change of rights in the web console", also for another admin's request.
-No other group approves it, at any risk level and with the break-glass
-switch on. The same check serves the approve and the "may I approve?" sign.
+No other group approves it, at any risk level. The same check serves the
+approve and the "may I approve?" sign.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
-    ApprovalRule,
+    ApprovePolicy,
     RightsChangeApprovalError,
     UnauthorizedApprovalError,
     approve_request,
@@ -41,13 +41,15 @@ from meho_backplane.operations.grant_approval import (
     is_rights_change,
 )
 from meho_backplane.ui.routes.approvals.render import project_request_to_view
+from tests._fresh_sign_in_proof import fresh_proof
+from tests._switches_off import same_call_reuse_off  # noqa: F401 — pytest-discovered fixture
 from tests.test_api_v1_approvals_fresh_sign_in import (
     _TENANT_A,
     _client,  # noqa: F401 -- fixture: the REST test client and its signing key
     _fake_resume,  # noqa: F401 -- fixture: records the re-dispatch after approval
     _settings_env,  # noqa: F401 -- autouse fixture: pins the env these tests need
 )
-from tests.test_approval_group_rules import _PARAMS, _REQUESTER, _break_glass_on, _post, _rest_token
+from tests.test_approval_group_rules import _PARAMS, _REQUESTER, _post, _rest_token
 
 _GRANT_OP = "demo.group.add"
 _LEVELS = ["safe", "caution", "dangerous", "destructive"]
@@ -99,7 +101,11 @@ async def _park(
     effect: dict[str, Any] | None = None,
     requester: str = _REQUESTER,
 ) -> uuid.UUID:
-    proposed = effect if effect is not None else {"op_id": op_id, "safety_level": level}
+    proposed = (
+        effect
+        if effect is not None
+        else {"op_id": op_id, "safety_level": level, "registered_level": level}
+    )
     async with get_sessionmaker()() as session:
         request = await create_pending_request(
             session,
@@ -118,8 +124,15 @@ async def _park(
 
 
 async def _approve(request_id: uuid.UUID, operator: Operator) -> ApprovalRequest:
+    """Approve in a console session that signed in just now.
+
+    A person who approves their own change of rights needs a fresh
+    sign-in, so the helper brings the proof of one.
+    """
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=operator, params=_PARAMS)
+        request = await approve_request(
+            session, request_id, operator=operator, params=_PARAMS, approval_auth=fresh_proof()
+        )
         await session.commit()
         return request
 
@@ -156,7 +169,9 @@ async def test_an_admin_approves_their_own_marked_request_in_the_console(
     request = await _approve(request_id, _ADMINS[group])
 
     assert request.status == ApprovalRequestStatus.APPROVED.value
-    assert request._approval_rule == ApprovalRule.SA_OPERATOR_SELF_APPROVAL  # type: ignore[attr-defined]
+    # A platform admin approves as a Platform Admin, also with the Operator role in this tenant.
+    rule = "approve:admin_all"
+    assert str(request.__dict__["_approval_rule"]) == rule
     assert request.reviewed_by == request.principal_sub
 
 
@@ -191,25 +206,7 @@ async def test_an_admin_with_a_token_gets_the_console_sentence(group: str, own: 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("level", ["safe", "caution"])
-@pytest.mark.parametrize("group", list(_NOT_ADMINS))
-async def test_the_break_glass_switch_does_not_clear_the_mark(
-    group: str, level: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _break_glass_on(monkeypatch)
-    request_id = await _park(level)
-
-    with pytest.raises(UnauthorizedApprovalError):
-        await _approve(request_id, _NOT_ADMINS[group])
-
-    assert (await _row(request_id)).status == ApprovalRequestStatus.PENDING.value
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("level", ["safe", "caution"])
-async def test_the_break_glass_switch_does_not_clear_the_console_rule(
-    level: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _break_glass_on(monkeypatch)
+async def test_a_low_level_does_not_clear_the_console_rule(level: str) -> None:
     request_id = await _park(level)
 
     with pytest.raises(RightsChangeApprovalError) as exc:
@@ -221,20 +218,21 @@ async def test_the_break_glass_switch_does_not_clear_the_console_rule(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "approver",
+    ("approver", "rule"),
     [
-        _person("person-admin", role=TenantRole.TENANT_ADMIN),
-        _person("person-platform", platform_admin=True),
+        (_person("person-admin", role=TenantRole.TENANT_ADMIN), "approve:admin_all"),
+        # A platform admin approves as a Platform Admin, also with the Operator role here.
+        (_person("person-platform", platform_admin=True), "approve:admin_all"),
     ],
     ids=["tenant-admin", "platform-admin"],
 )
-async def test_another_admin_approves_a_marked_request(approver: Operator) -> None:
+async def test_another_admin_approves_a_marked_request(approver: Operator, rule: str) -> None:
     request_id = await _park("caution")
 
     request = await _approve(request_id, approver)
 
     assert request.status == ApprovalRequestStatus.APPROVED.value
-    assert request._approval_rule == ApprovalRule.REVIEWER  # type: ignore[attr-defined]
+    assert str(request.__dict__["_approval_rule"]) == rule
 
 
 @pytest.mark.asyncio
@@ -282,7 +280,11 @@ async def test_a_group_or_role_change_in_the_login_realm_is_marked_at_park(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(_GRANT_OPS, _GRANT_OP, _GrantOp(("user_id",), ()))
-    effect = {"safety_level": "dangerous", "preview": {"grant": {"login_realm": True}}}
+    effect = {
+        "safety_level": "dangerous",
+        "registered_level": "dangerous",
+        "preview": {"grant": {"login_realm": True}},
+    }
 
     request_id = await _park(rights_change=False, op_id=_GRANT_OP, effect=effect)
 
@@ -294,7 +296,11 @@ async def test_a_group_or_role_change_outside_the_login_realm_is_not_marked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(_GRANT_OPS, _GRANT_OP, _GrantOp(("user_id",), ()))
-    effect = {"safety_level": "dangerous", "preview": {"grant": {"login_realm": False}}}
+    effect = {
+        "safety_level": "dangerous",
+        "registered_level": "dangerous",
+        "preview": {"grant": {"login_realm": False}},
+    }
 
     request_id = await _park(rights_change=False, op_id=_GRANT_OP, effect=effect)
 
@@ -332,11 +338,11 @@ def test_the_sign_says_who_must_approve(
         status=ApprovalRequestStatus.PENDING.value,
         principal_sub=_REQUESTER,
         op_id="demo.change",
-        proposed_effect={"safety_level": "caution"},
+        proposed_effect={"safety_level": "caution", "registered_level": "caution"},
         rights_change=True,
     )
 
-    right = approve_right(operator, row)
+    right = approve_right(operator, row, policy=ApprovePolicy())
 
     assert right.may_approve is False
     assert right.reason == reason
@@ -361,11 +367,11 @@ def test_the_sign_allows_an_admin_in_the_console(
         status=ApprovalRequestStatus.PENDING.value,
         principal_sub=_REQUESTER,
         op_id="demo.change",
-        proposed_effect={"safety_level": "caution"},
+        proposed_effect={"safety_level": "caution", "registered_level": "caution"},
         rights_change=True,
     )
 
-    right = approve_right(operator, row)
+    right = approve_right(operator, row, policy=ApprovePolicy())
 
     assert right.may_approve is True
     assert right.reason == reason
@@ -380,6 +386,7 @@ def test_an_unmarked_row_is_not_a_rights_change_and_the_views_say_so() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_the_rest_and_web_views_show_the_mark() -> None:
     marked = await _row(await _park())
     plain = await _row(await _park(rights_change=False))

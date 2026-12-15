@@ -448,6 +448,7 @@ update_meho() {
     write_install_record "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         "$HOSTNAME_FQDN" "$PUBLIC_ADDRESS" "$FIRST_TENANT_ID" "$ADMIN_USER" \
         "$CLUSTER_CIDR" "$SERVICE_CIDR" "$JOIN_ADDRESS" "$TARGET_NETWORKS" "$RECORD_FROM_DISK"
+    refresh_console_banner "$DOWNLOAD_DIR"
     print_update_result "$HOSTNAME_FQDN" "$installed_version"
 }
 

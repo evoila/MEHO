@@ -53,6 +53,7 @@ from meho_backplane.operations.ingest.safety_floors import (
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 from meho_backplane.redaction.flight_recorder import classify_body_exclusion
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirmed_facts
 
 _PRODUCT = "clientscalls"
 _IMPL_ID = "clientscalls-rest"
@@ -153,6 +154,9 @@ async def _ingest(
         row.is_enabled = True
         if waits:
             row.safety_level, row.requires_approval = "dangerous", False
+        # A person confirmed its facts, so only its class or its level makes a call wait.
+        for name, value in confirmed_facts(row.method).items():
+            setattr(row, name, value)
         assert row.op_class == op_class
         return row
 
@@ -245,13 +249,11 @@ async def test_stored_credential_read_waits_for_a_person_and_the_audit_row_says_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("op_class", "status"), [("credential_read", "awaiting_approval"), (None, "ok")]
-)
-async def test_a_standing_grant_does_not_cover_a_stored_credential_read(
+@pytest.mark.parametrize(("op_class", "status"), [("credential_read", "ok"), (None, "ok")])
+async def test_a_standing_grant_covers_a_dangerous_read_with_and_without_a_stored_class(
     stub_embedding_service: AsyncMock, op_class: str | None, status: str
 ) -> None:
-    """The grant covers the ``dangerous`` row with no class, not the one with the class."""
+    """The grant covers the ``dangerous`` row by its level; a stored credential class is no bar."""
     await _ingest(stub_embedding_service, op_class, waits=True)
     _Connector.calls = []
     operator = _operator(PrincipalKind.SERVICE)
@@ -278,14 +280,9 @@ async def test_a_standing_grant_does_not_cover_a_stored_credential_read(
             .scalars()
             .all()
         )
-    if op_class is None:
-        assert _Connector.calls == ["GET:/clients"]
-        assert len(grant_uses) == 1
-        return
-    assert _Connector.calls == []
-    assert grant_uses == []
-    payloads = await _audit_payloads()
-    assert {payload["op_class"] for payload in payloads} == {"credential_read"}
+    # The grant covers the call by level, with or without a stored credential class.
+    assert _Connector.calls == ["GET:/clients"]
+    assert len(grant_uses) == 1
 
 
 @pytest.mark.asyncio

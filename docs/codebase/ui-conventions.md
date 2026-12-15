@@ -136,9 +136,14 @@ branch that reads correctly — because the branch *is* correct. Restart
 the server. **A 500 naming a template variable right after a branch
 change is almost always a stale process, not broken code.**
 
-A second, related failure: `dev.db` drifting behind `main`. The symptom
-is an `OperationalError` naming a column that exists in the models and
-not in the database. `alembic upgrade head` is always the fix.
+A second, related failure: the dev database (`backend/dev/meho-dev.db`)
+drifting behind `main`. The symptom is an `OperationalError` naming a
+column that exists in the models and not in the database.
+`backend/dev/run.sh` migrates the database on every start, so restart it
+after you pull; see
+[Run the web console](../../backend/README.md#after-you-pull-or-switch-branches).
+If you start the server by hand instead, run `uv run alembic upgrade head`
+in `backend/` first.
 
 ### Six DaisyUI classes compile to nothing
 

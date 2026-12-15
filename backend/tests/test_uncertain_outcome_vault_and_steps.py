@@ -24,18 +24,30 @@ import requests.exceptions
 
 import meho_backplane.connectors._shared.vault_creds as vault_creds_module
 import meho_backplane.operations.dispatcher as dispatcher_module
-from meho_backplane.auth.operator import Operator
+from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.vault import VaultUnreachableError
 from meho_backplane.connectors._shared.wrapped_creds import WrappedCredentialError
 from meho_backplane.connectors.adapters import ssh as ssh_module
 from meho_backplane.connectors.pfsense import ops_openvpn_user
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.connectors.schemas import OperationResult
+from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.operations import dispatch, register_typed_operation
-from meho_backplane.operations.approval_queue import ApprovalResultState, approval_result_state
+from meho_backplane.operations._validate import compute_params_hash
+from meho_backplane.operations.approval_queue import (
+    ApprovalResultState,
+    approval_result_state,
+    approve_request,
+    create_pending_request,
+)
 from meho_backplane.operations.approval_rerun import RerunNotAllowedError, rerun_failed_request
+from meho_backplane.operations.approved_run_rights import bind_approved_run
 from meho_backplane.operations.typed_register import register_composite_operation
 from meho_backplane.operations.uncertain_outcome import connection_lost_after_send
+from tests._run_after_approval_helpers import asked_by
+from tests._step_lists import declare_steps
+from tests._target_hash_helpers import record_target_hash
 from tests.test_uncertain_outcome_any_connection import (
     _CONNECTOR_ID,
     _PARAMS,
@@ -284,6 +296,32 @@ _STEPS = [
 ]
 
 
+async def _approved_multi_run(target: Any) -> ApprovalRequest:
+    """A real approval of the multi-step run on *target* at ``dangerous``, given by an Admin."""
+    params = dict(_PARAMS)
+    async with get_sessionmaker()() as session:
+        request = await create_pending_request(
+            session,
+            operator=_operator(),
+            connector_id=_CONNECTOR_ID,
+            op_id=_MULTI_OP,
+            target=target,
+            params=params,
+            params_hash=compute_params_hash(params),
+            proposed_effect={"safety_level": "dangerous", "registered_level": "dangerous"},
+        )
+        await session.commit()
+        request_id = request.id
+    admin = _operator().model_copy(
+        update={"sub": "multi-approver", "tenant_role": TenantRole.TENANT_ADMIN}
+    )
+    async with get_sessionmaker()() as session:
+        await approve_request(session, request_id, operator=admin, params=params)
+        await session.commit()
+    # The target is a stand-in, not a stored row (record_target_hash).
+    return await record_target_hash(request_id, target)
+
+
 async def _ok_handler(operator: Operator, target: Any, params: dict[str, Any]) -> dict[str, Any]:
     return {"checked": True}
 
@@ -388,8 +426,19 @@ async def test_failed_multi_step_run_with_an_uncertain_step_is_uncertain(
     run_capped = _command_sent_then(None)
     monkeypatch.setattr(ssh_module, "run_capped", run_capped)
     await _register_multi(handler, stub_embedding_service)
+    # The run declares its two steps, so they are on the card of its approval.
+    declare_steps(monkeypatch, _MULTI_OP, _CONNECTOR_ID, (_READ_STEP, _CHANGE_STEP))
 
-    result = await _dispatch_approved(_MULTI_OP)
+    target = _Target()
+    with bind_approved_run(await _approved_multi_run(target)), asked_by(_operator()):
+        result = await dispatch(
+            operator=_operator(),
+            connector_id=_CONNECTOR_ID,
+            op_id=_MULTI_OP,
+            target=target,
+            params=dict(_PARAMS),
+            _approved=True,
+        )
 
     assert run_capped.sent == ["rndc reload example.test"]
     _assert_uncertain(result)

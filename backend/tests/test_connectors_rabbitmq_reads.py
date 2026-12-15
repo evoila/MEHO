@@ -17,9 +17,12 @@ Coverage matrix (per Task #2233 acceptance criteria):
   payload whose ``amqp://u:p@h`` userinfo + ``password`` values are blanked.
 * **Vhost scoping** — a topology op forwards ``vhost`` into a
   percent-encoded path segment.
-* **Registration shape (AC #1/#2)** — every op is ``safety_level="safe"`` +
-  ``requires_approval=False``, carries a ``read-only`` tag and a RabbitMQ
-  user tag, and its parameter schema disallows additional properties.
+* **Registration shape (AC #1/#2)** — every curated op is
+  ``safety_level="safe"`` + ``requires_approval=False`` and carries the
+  ``read-only`` tag. The ``rabbitmq.request`` passthrough is declared as a
+  change: it is ``caution``, needs approval and carries no ``read-only``
+  tag. Every op carries a RabbitMQ user tag, and its parameter schema
+  disallows additional properties.
 * **search_operations visibility (AC #5)** — the topology ops are
   retrievable by connector_id.
 
@@ -32,12 +35,13 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
 import respx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.operator import Operator, TenantRole
@@ -53,8 +57,10 @@ from meho_backplane.connectors.registry import (
     register_connector_v2,
 )
 from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import reset_handler_cache
+from meho_backplane.operations.embed import build_embedding_text
 from meho_backplane.operations.meta_tools import search_operations
 from meho_backplane.settings import get_settings
 
@@ -363,11 +369,15 @@ def test_ops_table_is_the_expected_set() -> None:
 
 
 @pytest.mark.parametrize("op_id", sorted(_EXPECTED_OP_IDS))
-def test_every_op_is_safe_read_only_and_tagged(op_id: str) -> None:
+def test_every_op_has_its_level_and_tags(op_id: str) -> None:
     op = next(o for o in RABBITMQ_OPS if o.op_id == op_id)
-    assert op.safety_level == "safe"
-    assert op.requires_approval is False
-    assert "read-only" in op.tags
+    # The passthrough declares a change (one GET path declares a queue), so
+    # the rule table gives it ``caution``.
+    assert op.safety_level == ("caution" if op_id == "rabbitmq.request" else "safe")
+    assert op.requires_approval is (op_id == "rabbitmq.request")
+    # The tag follows the declared effect: only a declared read carries it.
+    assert ("read-only" in op.tags) is (op.effect == "read")
+    assert "rabbitmq" in op.tags
     # Exactly one RabbitMQ user tag documents the required broker tag.
     assert len(_USER_TAGS & set(op.tags)) == 1
     assert op.parameter_schema.get("additionalProperties") is False
@@ -404,10 +414,14 @@ def test_redacted_op_ids_match_credential_bearing_surfaces() -> None:
     )
 
 
-def test_no_write_or_mutating_op_is_registered() -> None:
-    """This connector ships read-only — no write/mutating op."""
+def test_every_op_has_its_risk_level_and_no_write_tag_or_write_name() -> None:
+    """Each op: its risk level, no ``write`` tag, no write word in its name.
+
+    ``rabbitmq.request`` is ``caution``, the 15 curated ops are ``safe``.
+    The op id has no ``.create``, ``.delete``, ``.set`` or ``.update`` part.
+    """
     for op in RABBITMQ_OPS:
-        assert op.safety_level == "safe"
+        assert op.safety_level == ("caution" if op.op_id == "rabbitmq.request" else "safe")
         assert "write" not in op.tags
         assert not any(tok in op.op_id for tok in (".create", ".delete", ".set", ".update"))
 
@@ -446,6 +460,92 @@ def test_passthrough_is_declared_as_a_change_and_no_text_says_read_only() -> Non
     }
     assert offending == {}
     assert "aliveness test" in op.description
+
+
+def test_passthrough_is_the_one_op_without_the_read_only_tag() -> None:
+    """The tag of an op never says the opposite of its declared effect."""
+    without_tag = {op.op_id for op in RABBITMQ_OPS if "read-only" not in op.tags}
+    assert without_tag == {"rabbitmq.request"}
+    op = next(o for o in RABBITMQ_OPS if o.op_id == "rabbitmq.request")
+    assert op.tags == ("rabbitmq", "monitoring")
+    # Tags are part of the text that the meaning search ranks.
+    search_text = build_embedding_text(
+        summary=op.summary, description=op.description, custom_description=None, tags=op.tags
+    )
+    assert "read-only" not in search_text.lower()
+
+
+def test_op_helper_gives_the_read_only_tag_to_a_declared_read_only() -> None:
+    """An op with no declared effect counts as a change, so it gets no tag."""
+
+    def tags_for(effect: Literal["read", "change"] | None) -> tuple[str, ...]:
+        return _op(
+            op_id="rabbitmq.example",
+            handler_attr="overview",
+            summary="Example.",
+            description="Example.",
+            group_key="rabbitmq-cluster",
+            user_tag="monitoring",
+            when_to_use="Example.",
+            output_shape="Example.",
+            safety_level="caution",
+            requires_approval=True,
+            effect=effect,
+        ).tags
+
+    assert tags_for("read") == ("read-only", "rabbitmq", "monitoring")
+    assert tags_for("change") == ("rabbitmq", "monitoring")
+    assert tags_for(None) == ("rabbitmq", "monitoring")
+
+
+async def _stored_passthrough_tags() -> list[str]:
+    async with get_sessionmaker()() as fresh:
+        row = (
+            await fresh.execute(
+                select(EndpointDescriptor).where(
+                    EndpointDescriptor.impl_id == _IMPL_ID,
+                    EndpointDescriptor.op_id == "rabbitmq.request",
+                )
+            )
+        ).scalar_one()
+        return list(row.tags)
+
+
+@pytest.mark.asyncio
+async def test_start_takes_the_stored_read_only_tag_off_the_passthrough_row(
+    _stub_embedding: AsyncMock,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row stored by an older release loses the tag at the next start.
+
+    The row is embedded again, because tags are part of the search text.
+    The rows of the other ops are not: their tags did not change.
+    """
+    await _register_ops()
+    assert await _stored_passthrough_tags() == ["rabbitmq", "monitoring"]
+
+    row = (
+        await session.execute(
+            select(EndpointDescriptor).where(
+                EndpointDescriptor.impl_id == _IMPL_ID,
+                EndpointDescriptor.op_id == "rabbitmq.request",
+            )
+        )
+    ).scalar_one()
+    row.tags = ["read-only", "rabbitmq", "monitoring"]
+    await session.commit()
+    assert await _stored_passthrough_tags() == ["read-only", "rabbitmq", "monitoring"]
+
+    encode = AsyncMock(return_value=[0.2] * 384)
+    monkeypatch.setattr("meho_backplane.operations.typed_register.encode_endpoint_text", encode)
+    await _register_ops()
+
+    assert await _stored_passthrough_tags() == ["rabbitmq", "monitoring"]
+    assert encode.await_count == 1
+    embedded_text = encode.await_args.args[0]
+    assert embedded_text.startswith("GET/HEAD an arbitrary Management API path")
+    assert "read-only" not in embedded_text.lower()
 
 
 def test_op_helper_has_no_default_for_safety_level_or_requires_approval() -> None:

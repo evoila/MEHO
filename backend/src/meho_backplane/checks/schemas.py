@@ -26,8 +26,16 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
+from pydantic_core import PydanticCustomError
 
 from meho_backplane.checks.assertions import AssertionSpec, CheckState
 from meho_backplane.db.models import SensorCadenceKind, SensorSeverity, SensorStatus
@@ -35,6 +43,11 @@ from meho_backplane.input_refusal import FixedMessageError
 from meho_backplane.operations._secret_values import REVEAL_SECRET_PARAM
 from meho_backplane.scheduler.cron import is_valid_cron_expr, resolve_timezone
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.host_name import (
+    TARGET_HOST_INVALID,
+    TARGET_HOST_RULE,
+    is_plain_host_name,
+)
 
 __all__ = [
     "SensorConnectorFit",
@@ -198,6 +211,14 @@ class SensorCreate(BaseModel):
     #: product and version. Without it such a create is refused with
     #: ``sensor_connector_mismatch``. Not stored on the row.
     force: bool = False
+
+    @field_validator("target")
+    @classmethod
+    def _target_host_is_plain(cls, value: dict[str, object] | None) -> dict[str, object] | None:
+        """Refuse a per-call ``fqdn`` that is not a plain host name, with one reason code."""
+        if value is not None and not is_plain_host_name(value.get("fqdn")):
+            raise PydanticCustomError(TARGET_HOST_INVALID, TARGET_HOST_RULE)
+        return value
 
     @model_validator(mode="after")
     def _validate_cadence_and_assertion(self) -> SensorCreate:

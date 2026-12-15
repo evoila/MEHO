@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -29,7 +28,7 @@ import meho_backplane.operations.dispatcher as dispatcher_module
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
+from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
     approval_result_state,
@@ -42,6 +41,12 @@ from meho_backplane.operations.approval_rerun import (
     rerun_failed_request,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._run_after_approval_helpers import (
+    approve_as_an_admin,
+    store_made_up_operation,
+    with_card_levels,
+)
 
 _TENANT_ID = uuid.UUID("f393984b-08c4-401e-adc1-aaf75bbdf70b")
 _REQUESTER_SUB = "agent:requester"
@@ -72,6 +77,18 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_required_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, _REQUESTER_SUB)
+
+
+@pytest.fixture(autouse=True)
+async def _operation(_required_settings_env: None) -> None:
+    """The operation of the requests, stored as the re-run looks it up."""
+    await store_made_up_operation(_CONNECTOR_ID, _OP_ID)
 
 
 def _operator(sub: str, kind: PrincipalKind) -> Operator:
@@ -130,13 +147,13 @@ async def _park_approved(params: dict[str, Any]) -> uuid.UUID:
             target=None,
             params={},
             params_hash=compute_params_hash(params),
+            proposed_effect=with_card_levels(None),
         )
         request.params = params
-        request.status = ApprovalRequestStatus.APPROVED.value
-        request.reviewed_by = _REVIEWER_SUB
-        request.decided_at = datetime.now(UTC)
         await s.commit()
-        return request.id
+        request_id = request.id
+    await approve_as_an_admin(request_id, _REVIEWER_SUB)
+    return request_id
 
 
 async def _set_stored_params(request_id: uuid.UUID, params: dict[str, Any]) -> None:

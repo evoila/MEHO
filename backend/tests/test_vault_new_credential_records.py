@@ -46,6 +46,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.operation_run_service import OperationRunService
 from meho_backplane.settings import get_settings
 
+from ._agent_grants import give_read_everything
 from ._vault_fakes import _FakeClient, install_fake_client
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-00000000c7ed")
@@ -263,6 +264,7 @@ async def test_an_agent_gets_the_same_secret_id_answer_as_a_person(
         principal_kind=PrincipalKind.AGENT,
         client_id="agent-client",
     )
+    await give_read_everything(_TENANT_ID, agent.sub)
     answers = []
     for caller in (agent, _operator("requester")):
         result = await dispatch(

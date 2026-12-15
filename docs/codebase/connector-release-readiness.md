@@ -274,18 +274,21 @@ The fourteen rules (the rule name is in brackets):
 9. Every `destructive` operation has a preview builder
    (`register_preview_builder`). Without one it can never wait for
    approval. (`preview_builder`)
-10. A `safe` operation has no write word in its id. The write words
+10. A `safe` operation is no write. It passes only when its row has the
+    effect `read` and its id has no write word. The write words
     (`create`, `delete`, `set`, `start`, `power`, `save`, ...) are
-    `WRITE_WORDS` in `backend/src/meho_backplane/delete_names.py`, the
-    same module that holds the delete signs the standing-grant check and
-    the sandbox-mode decision use. The test
-    `backend/tests/test_delete_names.py` proves that every delete sign is
-    also a write word. The rule matches whole words between `.`, `_` and
+    `WRITE_WORDS` in `backend/tests/_write_words.py`. Only tests read
+    this list: no code of MEHO reads a name to decide what an operation
+    does. The test
+    `backend/tests/test_delete_names.py` proves that every delete sign
+    (`backend/src/meho_backplane/delete_names.py`) is also a write word. The rule matches whole words between `.`, `_` and
     `-`, so "set" inside "settings" does not count. A real read whose id
     holds a write word (for example `mssql.ha.sync-health`) goes into
     `READS_WITH_A_WRITE_WORD` at the top of the test, with a one-line
-    reason. A write that is `safe` on purpose goes into
-    `SAFE_WRITES_ON_PURPOSE`, with its decision record. (`write_name`)
+    reason. The rule has no exception for a write: the test reads the
+    row and nothing else. A `safe` row with another effect than `read`
+    fails and is named, also when its connector marked the operation with
+    `declare_safe_writes`. (`write_name`)
 11. No example value looks real, because agents copy example values into
     real calls. A value fails when it holds an IPv4 or IPv6 address outside
     the documentation ranges (192.0.2.0/24, 198.51.100.0/24,

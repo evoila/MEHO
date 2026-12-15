@@ -205,6 +205,8 @@ async def _register_composite(stub_embedding_service: AsyncMock) -> None:
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     async with get_sessionmaker()() as s:
         s.add(
@@ -233,6 +235,8 @@ async def _register_composite(stub_embedding_service: AsyncMock) -> None:
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
         await s.commit()

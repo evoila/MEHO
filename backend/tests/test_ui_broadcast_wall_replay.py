@@ -37,6 +37,7 @@ import asyncio
 import html
 import json
 import shutil
+import socket
 import subprocess
 import time
 import uuid
@@ -53,6 +54,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,6 +72,7 @@ from meho_backplane.auth.delegation import actor_delegation
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.broadcast import (
+    archive_reader,
     get_broadcast_client,
     reset_broadcast_client_for_testing,
 )
@@ -167,6 +170,22 @@ def _bff_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     clear_discovery_cache()
     clear_jwks_cache()
     reset_engine_for_testing()
+
+
+class _DownValkey:
+    """The Valkey client of the stream tests: its wake-up call fails at once, with no name lookup.
+
+    A stream of these tests lives for one second. Its wait for new rows
+    first asks Valkey for the newest stream entry. With the made-up Valkey
+    address of :func:`_bff_env`, that call starts with a name lookup, and
+    how long the lookup takes depends on the resolver of the machine. A
+    lookup of more than one second ends the stream with nothing sent. The
+    stand-in fails like a Valkey that is down, without the network, so the
+    stream goes on to read the archive at once and waits by polling, as it
+    does when the lookup fails. Only :func:`_stream_text` uses it.
+    """
+
+    xrevrange = AsyncMock(side_effect=RedisConnectionError("no Valkey in this test"))
 
 
 def _build_app() -> FastAPI:
@@ -487,8 +506,6 @@ class TestHistoryReplay:
 
     def test_history_does_not_need_valkey(self) -> None:
         """The pane reads the archive; a Valkey outage does not affect it."""
-        from redis.exceptions import ConnectionError as RedisConnectionError
-
         session_id = _seed_session_sync(tenant_id=_TENANT_A)
         _seed(_TENANT_A, activity="stored while valkey is down")
         broadcast_client = get_broadcast_client()
@@ -682,24 +699,8 @@ class TestLivePreload:
         assert decode_watch_checkpoint(since, _TENANT_A) == newest_seq
 
         _seed(_TENANT_A, activity="stored after the preload")
-        reader = Operator(
-            sub="op-test",
-            raw_jwt="<test-raw-jwt>",
-            tenant_id=_TENANT_A,
-            tenant_role=TenantRole.OPERATOR,
-        )
 
-        async def _collect() -> list[str]:
-            frames = announcement_feed_frames(
-                reader,
-                start=resolve_feed_start(reader, None, since),
-                flt=AnnouncementFilter(),
-                surface="ui",
-                liveness=StreamLiveness(ends_at=time.monotonic() + 1.0),
-            )
-            return [frame async for frame in frames]
-
-        sent = "".join(asyncio.run(_collect()))
+        sent = _stream_text(since, AnnouncementFilter())
         assert "stored after the preload" in sent
         assert "newest preloaded row" not in sent
 
@@ -932,7 +933,28 @@ def _stream_text(since: str | None, flt: AnnouncementFilter) -> str:
         )
         return [frame async for frame in frames]
 
-    return "".join(asyncio.run(_collect()))
+    with patch.object(archive_reader, "get_broadcast_client", _DownValkey):
+        return "".join(asyncio.run(_collect()))
+
+
+def test_the_stream_sends_a_stored_row_with_no_name_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The one-second stream asks no resolver, so a slow resolver cannot end it with no row."""
+    lookups: list[str] = []
+    real_lookup = socket.getaddrinfo
+
+    def _noted_lookup(host: Any, *args: Any, **kwargs: Any) -> Any:
+        lookups.append(str(host))
+        return real_lookup(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", _noted_lookup)
+    _seed(_TENANT_A, activity="a stored row")
+
+    sent = _stream_text(encode_watch_checkpoint(_TENANT_A, 0), AnnouncementFilter())
+
+    assert "a stored row" in sent
+    assert lookups == []
 
 
 async def _store_announcement(admission: AgentAdmission, activity: str) -> None:

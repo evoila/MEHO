@@ -64,7 +64,6 @@ _HEALTH_FIELDS = {
     "operator",
     "pairings",
     "readiness",
-    "sandbox_mode",
     "sensor_runner",
     "server_time",
     "surface_summary",
@@ -74,14 +73,9 @@ _HEALTH_FIELDS = {
 _APPROVALS_FIELDS = {
     "custody",
     "delegated_decision_posture",
-    "effective_posture",
     "rights_change_admins",
     "sign_in",
-    "sign_in_level",
-    "sign_in_level_in_force",
-    "sign_in_level_warning",
     "web_sign_in",
-    "web_sign_in_level_in_force",
 }
 
 

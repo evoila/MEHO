@@ -620,6 +620,16 @@ class BannerTests(FirstStartTestCase):
             self.assertIn(f"/var/lib/meho/{path}\n", banner)
         self.assertEqual(0o644, self.vm.mode("/etc/issue"))
 
+    def test_the_banner_names_the_connector_packages_or_none(self) -> None:
+        self.assert_succeeds(self.vm.run())
+        record = self.vm.host_path("/etc/meho/install.json")
+
+        self.assertIn("  Connectors: none\n", self.vm.banner())
+
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text('{\n  "connector_packages": "vmware-connectors 0.2.0",\n}\n')
+        self.assertIn("  Connectors: vmware-connectors 0.2.0\n", self.vm.banner())
+
     def test_a_deleted_one_time_file_is_no_longer_listed(self) -> None:
         self.assert_succeeds(self.vm.run())
         self.vm.host_path("/var/lib/meho/bootloader-password").unlink()

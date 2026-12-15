@@ -472,8 +472,8 @@ ISSUE_CREATE_LLM_INSTRUCTIONS: dict[str, Any] = {
     "preconditions": (
         "Search first with gh.composite.issue_search, so you do not file the same issue "
         "twice. owner and repo must be the target's own repository; another repository "
-        "is refused. The connector's identity needs write access to issues there. The "
-        "call runs at once, with no approval. Labels and assignees need push access; "
+        "is refused. The connector's identity needs write access to issues there. "
+        "Labels and assignees need push access; "
         "without it GitHub drops them without an error."
     ),
     "parameter_hints": {
@@ -545,7 +545,7 @@ ISSUE_COMMENT_LLM_INSTRUCTIONS: dict[str, Any] = {
         "Read the issue first with gh.composite.issue_view, so the comment fits the "
         "discussion. owner and repo must be the target's own repository; another "
         "repository is refused. The connector's identity needs write access to issues "
-        "there. The call runs at once, with no approval."
+        "there."
     ),
     "output_shape": "{status: 'commented', issue_number, comment_id, html_url, created_at}.",
     "next_step": (

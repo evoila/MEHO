@@ -51,9 +51,11 @@ from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
     approval_result_state,
     get_request,
+    refuse_resume_if_asker_blocked,
 )
 from meho_backplane.operations.approved_reveal import (
     WAITING_FOR_REQUESTER,
+    result_waiting_for_requester,
     runs_when_called_again,
     waits_for_requester,
 )
@@ -109,10 +111,17 @@ def _state(result_state: str, run: OperationRun | None, *, polling: bool) -> dic
 
 
 def _waiting_for_requester(row: ApprovalRequest) -> dict[str, Any]:
-    """The approve ran nothing; ``calls_again``: the one who asked sends the call once more."""
+    """The approve ran nothing; ``calls_again``: the one who asked sends the call once more.
+
+    ``next_step`` is the next step of the approve answer
+    (:func:`~meho_backplane.operations.approved_reveal.result_waiting_for_requester`).
+    For a request that shows secret values it names the button and the
+    value page of the request, and the card prints it.
+    """
     return {
         **_state(WAITING_FOR_REQUESTER, None, polling=False),
         "calls_again": (runs_when_called_again(row)),
+        "next_step": result_waiting_for_requester(row).extras["next_step"],
     }
 
 
@@ -263,7 +272,12 @@ async def start_approved_run(operator: Operator, approval: ApprovalRequest) -> d
     # gets, runs only for the person who asked (``approved_reveal``), so the
     # approve starts no run.
     if waits_for_requester(approval):
-        return _waiting_for_requester(approval)
+        # A block of the asker that came after the approve refuses the
+        # request, and the refusal is its result.
+        if await refuse_resume_if_asker_blocked(operator, approval, fresh=True) is None:
+            return _waiting_for_requester(approval)
+        refused = live_run(await _load(operator.tenant_id, approval.id), None)
+        return refused or _state(ApprovalResultState.FAILED.value, None, polling=False)
     service = get_operation_run_service()
     run_id = await service.submit_approval_resume(operator, approval, params=None)
     run_row = await service.poll(operator, run_id)

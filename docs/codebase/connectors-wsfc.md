@@ -53,8 +53,7 @@ approval, also a person's call in the web console. The paragraph "When
 `wsfc.groups.move` waits for approval" below gives the rule for the move. An
 agent's call of any op that is not `safe` waits
 for a person (`auth/permissions.py`). An op with a caller-address field
-(`wsfc.witness.set`) waits for a person on every call, and no standing grant
-covers it (`operations/caller_address.py`).
+(`wsfc.witness.set`) counts by its risk level since release 0.50: a standing grant or a run approval covers it by its risk level, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
 
 | op | safety | approval | cmdlet(s) |
 | --- | --- | --- | --- |
@@ -113,8 +112,7 @@ covers the call. Every other call that policy allows waits for approval.
 Examples: a person's call in the web console, a call with a person's token from
 the CLI, MCP or REST, and an agent call. When the matching agent grant says `deny`, MEHO refuses the agent call and
 asks no person to approve it. So an agent grant can deny the move, but it cannot
-make the move run at once. When `AGENT_GRANT_REQUIRED` is `on`, an agent with no
-matching grant is refused. A person with the Admin role can make the op
+make the move run at once. An agent with no matching grant is refused. A person with the Admin role can make the op
 stricter: raise its risk level or require approval. No setting lowers the risk
 level. So no setting lets a person's token
 call or an agent call run at once.

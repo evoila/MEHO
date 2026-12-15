@@ -145,7 +145,7 @@ More: [Author and run runbooks](../guides/runbooks.md)
 
 ## Sandbox mode
 
-A setting for a MEHO install that holds only test systems you can throw away. There, an admin may let an automation login also run deletes without a wait.
+MEHO has no sandbox mode since release 0.50. Test mode replaces it.
 
 More: [Approvals and break-glass](../guides/approvals-and-break-glass.md)
 

@@ -189,6 +189,7 @@ class WsfcOp:
     interrupts_service: bool | None = None
     credential: Credential | None = None
     caller_address: bool | None = None
+    level_reason: str | None = None
 
 
 def normalise_json_rows(payload: Any) -> list[dict[str, Any]]:

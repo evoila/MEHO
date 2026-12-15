@@ -6,7 +6,7 @@
 * ``approvals``: the parser, the checks (never lower than the default, a
   tenant never looser than the install, a known op id or a named action),
   the diff, the export, and the two readers.
-* ``limits`` and ``agents`` are accepted with the ``CUSTOM_POLICY`` switch off.
+* ``limits`` and ``agents`` are accepted on every install.
 * No code in ``src/`` calls the new model in a decision yet.
 """
 
@@ -61,7 +61,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("CUSTOM_POLICY", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -250,10 +249,12 @@ def test_the_readers_take_the_stricter_of_install_and_tenant() -> None:
     )
 
 
-def test_a_stored_part_that_is_not_readable_adds_nothing() -> None:
+def test_a_stored_part_that_is_not_readable_counts_as_the_strictest_part() -> None:
     broken = {"approvals": {"levels": "Admin"}}
-    assert stricter_approvals(broken, None) == Stricter()
-    assert operation_rule_for("kb.create", broken, None) is None
+    assert stricter_approvals(broken, None) == Stricter(not_readable="the install")
+    rule = operation_rule_for("kb.create", broken, None)
+    assert rule is not None
+    assert (rule.approver, rule.not_readable) == ("Platform Admin", "the install")
 
 
 def test_the_diff_names_each_entry() -> None:
@@ -278,7 +279,7 @@ def test_the_diff_names_each_entry() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The import and the export, with CUSTOM_POLICY off
+# The import and the export
 # ---------------------------------------------------------------------------
 
 
@@ -289,7 +290,7 @@ _INSTALL_FILE = (
 
 
 @pytest.mark.asyncio
-async def test_limits_and_approvals_are_imported_and_exported_with_the_switch_off() -> None:
+async def test_limits_and_approvals_are_imported_and_exported() -> None:
     content = _INSTALL_FILE.encode()
     async with get_sessionmaker()() as session, session.begin():
         plan = await build_plan(session, scope="install", tenant_id=None, content=content)
@@ -344,7 +345,7 @@ async def test_an_approvals_part_with_only_empty_entries_imports_again_with_no_c
 
 
 @pytest.mark.asyncio
-async def test_a_tenant_file_with_agents_is_accepted_and_exported_with_the_switch_off() -> None:
+async def test_a_tenant_file_with_agents_is_accepted_and_exported() -> None:
     tenant_id = uuid.uuid4()
     rule = "  - {name: ops-robots, caller: service_agent, roles: [Admin], up_to: dangerous}\n"
     content = f"policy: v1\nclassifications: []\nagents:\n{rule}".encode()
@@ -379,7 +380,7 @@ async def test_a_tenant_file_with_agents_is_accepted_and_exported_with_the_switc
 
 
 @pytest.mark.asyncio
-async def test_with_the_switch_off_an_export_too_large_to_import_is_refused() -> None:
+async def test_an_export_too_large_to_import_is_refused() -> None:
     tenant_id = uuid.uuid4()
     rules = [
         {
@@ -428,11 +429,27 @@ def _imports(path: Path) -> set[str]:
     return found
 
 
-def test_no_code_in_src_imports_the_new_model() -> None:
+def test_only_the_decision_of_a_call_imports_the_new_model() -> None:
+    """The model decides through ``decide_call`` and ``call_level``, and nowhere else.
+
+    The one approve rule (``approve_rule``) decides who may approve, in the
+    approve of a request, of a run approval and in the shadow and explain rule,
+    and in the check of the person who approved, when the run goes on after an
+    approval. The list of who may decide a request (``approval_deciders``),
+    which explain and the web console show, asks it too.
+    """
     users = sorted(
         str(path.relative_to(_SRC))
         for path in _SRC.rglob("*.py")
         if path.stem not in {"level", "model", "approve_rule"} or path.parent.name != "policy"
         if _imports(path) & _NEW_MODEL
     )
-    assert users == []
+    assert users == [
+        "operations/approval_deciders.py",
+        "operations/approval_queue.py",
+        "operations/approved_run_rights.py",
+        "operations/call_level.py",
+        "operations/decide_call.py",
+        "operations/run_approvals.py",
+        "policy/approve.py",
+    ]

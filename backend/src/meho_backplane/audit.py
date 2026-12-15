@@ -175,6 +175,7 @@ from meho_backplane.operations._audit import (
     parse_command_header,
     work_ref_var,
 )
+from meho_backplane.policy.stamp import preview_rule_columns
 from meho_backplane.request_usage.collector import open_request_usage
 from meho_backplane.work_ref import WorkRefError
 
@@ -489,6 +490,7 @@ def _build_audit_row(
         duration_ms=Decimal(str(duration_ms)),
         payload=payload,
         **soft_fk_kwargs,
+        **preview_rule_columns(),
     )
 
 
@@ -1051,7 +1053,7 @@ class AuditMiddleware:
         # The ``client`` block of an earlier request on this task must not
         # reach this request's row (AUDIT_CLIENT_IDENTITY).
         reset_request_client()
-        # Nor the login of an earlier request (the kind of caller, CUSTOM_POLICY).
+        # Nor the login of an earlier request (the kind of caller).
         reset_request_caller()
 
         # work_ref I1-T2 (#1657), widened by #3804: bind the inbound

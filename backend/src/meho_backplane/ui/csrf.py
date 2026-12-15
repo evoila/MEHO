@@ -235,7 +235,7 @@ def _csrf_secret() -> bytes:
     Returns the key bytes verbatim -- :func:`hmac.new` accepts any
     bytes-like key.
     """
-    key = get_settings().ui_session_encryption_key
+    key = get_settings().ui_session_encryption_key.get_secret_value()
     if not key:
         raise EncryptionKeyMissingError(
             "UI_SESSION_ENCRYPTION_KEY is not set; the operator-console "

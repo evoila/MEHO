@@ -5,36 +5,37 @@
 
 The command line (``meho approvals list`` / ``show``, through the REST
 fields ``may_approve`` and ``may_approve_reason``) and the web interface
-(the sign and the Approve button in the request window) show, for each
-request, whether the person may approve it and why not.
+(the sign, the Approve button and the Deny button in the request window)
+show, for each request, whether the person may approve it and why not.
 
-:func:`approve_right` runs the same checks as
-:func:`~meho_backplane.operations.approval_queue.approve_request`, in the
-same order, so the sign never says something else than the approve does:
+:func:`approve_right` asks the function that
+:func:`~meho_backplane.operations.approval_queue.approve_request` and
+:func:`~meho_backplane.operations.approval_queue.reject_request` ask
+(:func:`~meho_backplane.operations.approval_queue.check_may_decide`), so
+the sign never says something else than the approve or the reject does:
 
 1. A machine login never approves (:func:`_check_reviewer_role`).
 2. A ``read_only`` person without the ``approver`` flag cannot decide.
    :func:`decide_refusal` gives these first two answers.
 3. Only a ``pending`` request can be approved.
-4. The group rule (:func:`_check_approver_group`): a change of rights only
-   for an admin, with a click in the web interface (the admin may be the
-   requester); an own change only for
-   a MEHO-Admin, with a click in the web interface when the
-   ``caution`` change waited only because it came with a token (#3980),
-   or a ``safe`` / ``caution`` change under the break-glass switch;
-   another person's ``dangerous`` or ``destructive`` change only for an admin.
-5. The role floor of the operation (:func:`_check_approver_role_floor`).
-6. With approver routing on, the install's routing as it is now, when the
-   caller passes it (:class:`~meho_backplane.policy.routing_floor.InstallFloor`),
-   and then the login group kinds the request stored as the ones that may
-   approve it (:func:`~meho_backplane.policy.routing.routing_refusal`).
+4. Who may decide (``check_may_decide``): a change of rights only for an
+   admin, with a click in the web interface; then
+   :func:`~meho_backplane.policy.approve_rule.may_approve` with the
+   person's role, the level in force, the person's relation to the request
+   and the stricter entries of the stored policy files; then the role
+   floor of the operation. The caller loads the policy files once
+   (:func:`~meho_backplane.operations.approval_queue.load_approve_policy`)
+   and passes them for every request it asks about.
+
+A person who may not approve a request may not reject it: the reject asks
+the same function. So the answer also says whether the person may reject.
 
 The answer is about the person and the request. It does not check what
 the approve checks at the moment of the click: the sign-in age, the
 deadline, the params and the preview binding. Those can change between
 the read and the click, and the approve still checks them.
 
-The answer is a read. It writes nothing and logs no break-glass warning.
+The answer is a read. It writes nothing.
 """
 
 from __future__ import annotations
@@ -45,20 +46,18 @@ from enum import StrEnum
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
 from meho_backplane.operations.approval_queue import (
+    POLICY_NOT_READABLE_RULE,
     ApprovalGroupForbiddenError,
     ApprovalRoleFloorError,
-    ApprovalRule,
+    ApproveDecision,
+    ApprovePolicy,
     NonHumanApprovalError,
     RightsChangeApprovalError,
     SelfApprovalForbiddenError,
     UnauthorizedApprovalError,
-    _check_approver_group,
-    _check_approver_role_floor,
     _check_reviewer_role,
+    check_may_decide,
 )
-from meho_backplane.policy.routing import routing_enabled, routing_refusal
-from meho_backplane.policy.routing_floor import InstallFloor
-from meho_backplane.policy.shadow import shadow_approval
 
 __all__ = [
     "WEB_APPROVAL_HINT",
@@ -67,6 +66,8 @@ __all__ = [
     "approve_right",
     "approve_right_any_status",
     "decide_refusal",
+    "refusal_when_change_cannot_run",
+    "right_when_card_cannot_be_read",
     "self_approval_confirmation",
 ]
 
@@ -83,13 +84,11 @@ class ApproveRightReason(StrEnum):
     The value is sent as ``may_approve_reason`` on the REST views.
 
     * ``ok`` — another person's change; this person may approve it.
-    * ``own_change`` — the person's own change. With ``may_approve`` true,
-      a self-approval is allowed (a MEHO-Admin, a web click on a
-      ``caution`` change that waited only for its token, or the
-      break-glass switch for a lower-risk change); with false, it is
-      refused.
-    * ``wrong_group`` — another person's ``dangerous`` or ``destructive``
-      change, and the person is not in a group that may approve it.
+    * ``own_change`` — the person's own change, or their own agent's. With
+      ``may_approve`` true the approve rule allows it; with false, it
+      refuses it.
+    * ``wrong_group`` — another person's or an agent's change, and the
+      approve rule does not let the person's role approve it.
     * ``role_too_low`` — the operation needs a higher role from the person
       who approves it.
     * ``rights_change`` — a change of rights, and the person is the
@@ -99,9 +98,12 @@ class ApproveRightReason(StrEnum):
     * ``not_a_person`` — an AI tool or another machine login.
     * ``not_pending`` — the request is already decided, expired or
       withdrawn.
-    * ``not_routed`` — approver routing is on, and the install's routing
-      or the request's stored routing sends it to other login groups than
-      the person's.
+    * ``cannot_tell`` — the stored approval card cannot be read, so MEHO
+      cannot tell who may approve. Only the request window of the web
+      console gives it (:func:`right_when_card_cannot_be_read`).
+    * ``policy_not_readable`` — a stored part of the policy cannot be read,
+      so only a Platform Admin may approve until a Platform Admin stores
+      the policy again.
     """
 
     OK = "ok"
@@ -112,24 +114,15 @@ class ApproveRightReason(StrEnum):
     NO_APPROVAL_ACCESS = "no_approval_access"
     NOT_A_PERSON = "not_a_person"
     NOT_PENDING = "not_pending"
-    NOT_ROUTED = "not_routed"
-
-
-#: The rules that allow a person to approve their own change.
-_SELF_RULES = frozenset(
-    {
-        ApprovalRule.SA_OPERATOR_SELF_APPROVAL,
-        ApprovalRule.TOKEN_CALL_SELF_APPROVAL,
-        ApprovalRule.BREAK_GLASS_SELF_APPROVAL,
-    }
-)
+    CANNOT_TELL = "cannot_tell"
+    POLICY_NOT_READABLE = "policy_not_readable"
 
 
 @dataclass(frozen=True)
 class ApproveRight:
     """The answer of :func:`approve_right`.
 
-    ``rule`` is the :class:`ApprovalRule` that would allow the approval,
+    ``rule`` is the :class:`ApproveDecision` that would allow the approval,
     or ``None`` when the person may not approve. ``message`` is plain text
     for the web interface. For a refusal it is the text the approve shows
     when it refuses: for an own change, who may approve it and where to ask.
@@ -137,38 +130,34 @@ class ApproveRight:
 
     may_approve: bool
     reason: ApproveRightReason
-    rule: ApprovalRule | None
+    rule: ApproveDecision | None
     message: str
 
     @property
     def self_approval(self) -> bool:
         """``True`` when the person may approve, and it is their own change."""
-        return self.rule in _SELF_RULES
+        return self.rule is not None and self.rule.self_approval
 
 
-def _allowed(rule: ApprovalRule) -> ApproveRight:
+def _allowed(decision: ApproveDecision) -> ApproveRight:
     """Build the answer for a person the checks allow."""
-    if rule == ApprovalRule.SA_OPERATOR_SELF_APPROVAL:
+    if decision.self_approval:
         message = (
-            "This is your own change. You may approve it, because members of "
-            "MEHO-Admins may approve their own changes. "
+            f"This is your own change. You may approve it (rule {decision.rule}). "
             "The audit log records it as a self-approval."
         )
-    elif rule == ApprovalRule.TOKEN_CALL_SELF_APPROVAL:
-        message = (
-            "This is your own change. It waits only because it came with a token, "
-            "so you may approve it here. The audit log records it as a self-approval."
-        )
-    elif rule == ApprovalRule.BREAK_GLASS_SELF_APPROVAL:
-        message = (
-            "This is your own change. You may approve it because "
-            "APPROVAL_ALLOW_SELF_APPROVAL is on. The audit log records it as a "
-            "self-approval."
-        )
+        reason = ApproveRightReason.OWN_CHANGE
     else:
         message = "You may approve this change."
-    reason = ApproveRightReason.OWN_CHANGE if rule in _SELF_RULES else ApproveRightReason.OK
-    return ApproveRight(may_approve=True, reason=reason, rule=rule, message=message)
+        reason = ApproveRightReason.OK
+    return ApproveRight(may_approve=True, reason=reason, rule=decision, message=message)
+
+
+def _reason_of(rule: str | None, otherwise: ApproveRightReason) -> ApproveRightReason:
+    """``policy_not_readable`` for a refusal by that rule, else *otherwise*."""
+    if rule == POLICY_NOT_READABLE_RULE:
+        return ApproveRightReason.POLICY_NOT_READABLE
+    return otherwise
 
 
 def _refused(reason: ApproveRightReason, message: str) -> ApproveRight:
@@ -176,88 +165,88 @@ def _refused(reason: ApproveRightReason, message: str) -> ApproveRight:
     return ApproveRight(may_approve=False, reason=reason, rule=None, message=message)
 
 
-def self_approval_confirmation(rule: ApprovalRule | None) -> str | None:
+def self_approval_confirmation(rule: ApproveDecision | None) -> str | None:
     """Return the confirmation line after a self-approval, else ``None``.
 
-    *rule* is the :class:`ApprovalRule` that allowed the approval. The web
-    interface shows this line after the click.
+    *rule* is the :class:`ApproveDecision` that allowed the approval. The
+    web interface shows this line after the click.
     """
-    if rule == ApprovalRule.SA_OPERATOR_SELF_APPROVAL:
-        return (
-            "You approved your own change, as a member of "
-            "MEHO-Admins. The audit log records it as a self-approval."
-        )
-    if rule == ApprovalRule.TOKEN_CALL_SELF_APPROVAL:
-        return (
-            "You approved your own change. It waited only because it came with a token. "
-            "The audit log records it as a self-approval."
-        )
-    if rule == ApprovalRule.BREAK_GLASS_SELF_APPROVAL:
-        return (
-            "You approved your own change because APPROVAL_ALLOW_SELF_APPROVAL is on. "
-            "The audit log records it as a self-approval."
-        )
-    return None
+    if rule is None or not rule.self_approval:
+        return None
+    return (
+        f"You approved your own change (rule {rule.rule}). "
+        "The audit log records it as a self-approval."
+    )
 
 
 def approve_right(
-    operator: Operator, request: ApprovalRequest, *, floor: InstallFloor | None = None
+    operator: Operator, request: ApprovalRequest, *, policy: ApprovePolicy
 ) -> ApproveRight:
     """Return whether *operator* may approve *request*, and why not.
 
-    Runs the checks of
-    :func:`~meho_backplane.operations.approval_queue.approve_request` in
-    the same order and turns each refusal into an answer. Raises nothing.
-    *floor* is the install's routing as it is now
-    (:func:`~meho_backplane.policy.routing_floor.current_install_floor`),
-    which the click checks first; pass it so the answer matches the click.
-    With the ``POLICY_ENGINE_SHADOW`` switch on, the policy evaluator
-    gives its own answer next to it and logs a difference
-    (:func:`~meho_backplane.policy.shadow.shadow_approval`). The evaluator
-    does not know approver routing, so it is compared before routing.
+    Asks :func:`~meho_backplane.operations.approval_queue.check_may_decide`,
+    as the approve and the reject do, and turns each refusal into an
+    answer. Raises nothing. A person who may not approve may not reject
+    either. *policy* is the stored policy files
+    (:func:`~meho_backplane.operations.approval_queue.load_approve_policy`),
+    loaded once by the caller, so the answer matches the click. The caller
+    must pass it: the files can hold stricter entries.
     """
-    right = _right(operator, request, check_pending=True)
-    shadow_approval(operator, request, today=right.may_approve)
-    return _routed(operator, request, right, floor)
+    return _right(operator, request, policy, check_pending=True)
 
 
 def approve_right_any_status(
-    operator: Operator,
-    request: ApprovalRequest,
-    *,
-    floor: InstallFloor | None = None,
-    place: bool = True,
+    operator: Operator, request: ApprovalRequest, *, policy: ApprovePolicy
 ) -> ApproveRight:
     """Like :func:`approve_right`, but without the "still pending" check.
 
     The push messages (:mod:`meho_backplane.web_push.recipients`) ask who
     may approve a request also after it was decided: its decision message
-    goes to the same people as its first message. With *place* ``False`` a
-    routing refusal does not name the places of routing entries in the
-    policy (``meho policy explain`` for a caller who is not an admin).
+    goes to the same people as its first message.
     """
-    right = _right(operator, request, check_pending=False)
-    return _routed(operator, request, right, floor, place=place)
+    return _right(operator, request, policy, check_pending=False)
 
 
-def _routed(
-    operator: Operator,
-    request: ApprovalRequest,
-    right: ApproveRight,
-    floor: InstallFloor | None,
-    *,
-    place: bool = True,
-) -> ApproveRight:
-    """*right*, or a refusal when the install's routing or the stored group kinds refuse."""
-    if not right.may_approve or not routing_enabled():
+#: The refusals the approve gives before it reads anything of the request.
+_BEFORE_THE_REQUEST: frozenset[ApproveRightReason] = frozenset(
+    {
+        ApproveRightReason.NOT_A_PERSON,
+        ApproveRightReason.NO_APPROVAL_ACCESS,
+        ApproveRightReason.NOT_PENDING,
+    }
+)
+
+
+def refusal_when_change_cannot_run(right: ApproveRight, refusal: str) -> ApproveRight:
+    """The refusal *right* with the text *refusal*, for a request nobody can approve.
+
+    *right* is the answer of :func:`approve_right` for a person it refuses.
+    *refusal* is the reason of
+    :func:`~meho_backplane.operations.approval_deciders.who_may_decide`
+    when it names no role (the change cannot run any more, the deadline
+    has passed, or MEHO cannot tell): nobody can approve. So the sign shows it
+    and names no approver, where the refusal of the role check would send
+    the person to a role that cannot approve either. An answer that allows
+    the person stays as it is (the caller shows the refusal next to it: the
+    person can still reject). So does a refusal the approve gives before it
+    reads the request: a machine login, no approval access, a request that
+    is not pending. And so does a refusal that already holds *refusal*: the
+    approve itself says it to this person.
+    """
+    if right.may_approve or right.reason in _BEFORE_THE_REQUEST or refusal in right.message:
         return right
-    refusal = floor.refusal(operator, request, place=place) if floor is not None else None
-    if refusal is not None:
-        return _refused(ApproveRightReason.NOT_ROUTED, refusal)
-    refusal = routing_refusal(operator, request.approver_roles, request.approver_rule, place=place)
-    if refusal is None:
-        return right
-    return _refused(ApproveRightReason.NOT_ROUTED, refusal)
+    return _refused(right.reason, refusal)
+
+
+def right_when_card_cannot_be_read(operator: Operator, refusal: str) -> ApproveRight:
+    """The refusal for a request whose stored approval card cannot be read.
+
+    The approve and the reject read the card, and they cannot read this
+    one. So nobody can approve the request, and nobody can reject it:
+    *refusal* says so and names no approver. A refusal the approve gives
+    before it reads the request stays (:func:`decide_refusal`).
+    """
+    return decide_refusal(operator) or _refused(ApproveRightReason.CANNOT_TELL, refusal)
 
 
 def decide_refusal(operator: Operator) -> ApproveRight | None:
@@ -277,13 +266,14 @@ def decide_refusal(operator: Operator) -> ApproveRight | None:
     except UnauthorizedApprovalError:
         return _refused(
             ApproveRightReason.NO_APPROVAL_ACCESS,
-            "Your role cannot decide approval requests "
-            "(operator role or the approver capability required).",
+            "Your role is too low to decide approval requests.",
         )
     return None
 
 
-def _right(operator: Operator, request: ApprovalRequest, *, check_pending: bool) -> ApproveRight:
+def _right(
+    operator: Operator, request: ApprovalRequest, policy: ApprovePolicy, *, check_pending: bool
+) -> ApproveRight:
     refusal = decide_refusal(operator)
     if refusal is not None:
         return refusal
@@ -293,14 +283,13 @@ def _right(operator: Operator, request: ApprovalRequest, *, check_pending: bool)
             f"This request is {request.status}. Only a pending request can be approved.",
         )
     try:
-        rule = _check_approver_group(operator, request, log_break_glass=False)
-        _check_approver_role_floor(operator, request)
+        decision = check_may_decide(operator, request, policy)
     except SelfApprovalForbiddenError as exc:
-        return _refused(ApproveRightReason.OWN_CHANGE, exc.reason_text)
+        return _refused(_reason_of(exc.rule, ApproveRightReason.OWN_CHANGE), exc.reason_text)
     except ApprovalGroupForbiddenError as exc:
-        return _refused(ApproveRightReason.WRONG_GROUP, exc.reason_text)
+        return _refused(_reason_of(exc.rule, ApproveRightReason.WRONG_GROUP), exc.reason_text)
     except RightsChangeApprovalError as exc:
         return _refused(ApproveRightReason.RIGHTS_CHANGE, exc.reason_text)
     except ApprovalRoleFloorError as exc:
         return _refused(ApproveRightReason.ROLE_TOO_LOW, exc.reason_text)
-    return _allowed(rule)
+    return _allowed(decision)

@@ -42,6 +42,7 @@ from typing import Final
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.principal_block import (
+    BLOCK_CACHE_SECONDS,
     PRINCIPAL_BLOCKED_MESSAGE,
     PrincipalBlockedStepError,
     PrincipalBlockUnavailableError,
@@ -52,7 +53,13 @@ from meho_backplane.auth.principal_block_run import not_removed, request_was_sen
 from meho_backplane.connectors import OperationResult
 from meho_backplane.operations.uncertain_outcome import UNCERTAIN_ADVICE, UNCERTAIN_OUTCOME
 
-__all__ = ["refusal_for_blocked_step", "refuse_if_principal_blocked", "refuse_step_if_blocked"]
+__all__ = [
+    "blocked_refusal",
+    "refusal_for_blocked_step",
+    "refuse_if_principal_blocked",
+    "refuse_step_if_blocked",
+    "unavailable_refusal",
+]
 
 BLOCKED_ERROR_CODE = "principal_blocked"
 UNAVAILABLE_ERROR_CODE = "principal_block_check_unavailable"
@@ -119,6 +126,16 @@ def _blocked(op_id: str, *, earlier_sent: bool = False) -> OperationResult:
     )
 
 
+def blocked_refusal(op_id: str, *, earlier_sent: bool = False) -> OperationResult:
+    """The refusal of a call whose login is blocked (*earlier_sent* as for the check)."""
+    return _blocked(op_id, earlier_sent=earlier_sent)
+
+
+def unavailable_refusal(op_id: str) -> OperationResult:
+    """The refusal of a call that did not start because the block list cannot be read."""
+    return _unavailable(op_id)
+
+
 async def refuse_if_principal_blocked(
     op_id: str,
     sub: str,
@@ -126,16 +143,19 @@ async def refuse_if_principal_blocked(
     *,
     earlier_sent: bool = False,
     agent_name: str | None = None,
+    fresh: bool = False,
 ) -> OperationResult | None:
     """Return a refusal when *sub* or the agent name *agent_name* is blocked, else ``None``.
 
     *earlier_sent* is true when an earlier step of the same operation was
     sent, also in the run before an approval. *agent_name* is
     :func:`~meho_backplane.auth.principal_block_agents.agent_name_of_token`
-    of the operator, when the caller has the operator.
+    of the operator, when the caller has the operator. With *fresh* the
+    block list is read from the database, not from this process's copy.
     """
+    max_age = 0.0 if fresh else BLOCK_CACHE_SECONDS
     try:
-        blocked = await is_principal_blocked(sub, tenant_id, agent_name=agent_name)
+        blocked = await is_principal_blocked(sub, tenant_id, agent_name=agent_name, max_age=max_age)
     except PrincipalBlockUnavailableError:
         return _unavailable(op_id, earlier_sent=earlier_sent)
     return _blocked(op_id, earlier_sent=earlier_sent) if blocked else None

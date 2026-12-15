@@ -78,8 +78,10 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, Target
 from meho_backplane.operations._branches import dispatch_composite, dispatch_typed
 from meho_backplane.operations._handler_resolve import import_handler, is_unbound_method
+from meho_backplane.operations.governed_subops import GovernedSubopSurface, governed_subops_for
 from meho_backplane.operations.typed_register import run_typed_op_registrars
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 READ_METHODS: Final[frozenset[str]] = frozenset({"GET", "HEAD"})
 
@@ -125,61 +127,72 @@ PROJECT_VIEW_DOCUMENTS: Final[tuple[str, ...]] = tuple(
     for root in _board._OWNER_TYPE_ROOT.values()
 )
 
-#: ``op_id`` -> the one non-GET request (method and path) the read may send, and
-#: why that request changes nothing on the target. Each entry is a vendor that
-#: reads by ``POST``.
-NON_GET_READS: Final[Mapping[str, tuple[str, str]]] = {
-    "azure.avs.quota.show": (
+#: (connector, op_id) of one declared read.
+ReadKey = tuple[str, str]
+
+_AZURE: Final[str] = "azure-arm-2026.10"
+_FREEIPA: Final[str] = "freeipa-jsonrpc-4.x"
+_K8S: Final[str] = "k8s-1.x"
+_NET: Final[str] = "net-probe-1.x"
+
+#: (connector, op_id) -> the one non-GET request (method and path) the read may
+#: send, and why that request changes nothing on the target. Each entry is a
+#: vendor that reads by ``POST``.
+NON_GET_READS: Final[Mapping[ReadKey, tuple[str, str]]] = {
+    ("azure-arm-2026.10", "azure.avs.quota.show"): (
         r"POST /subscriptions/[^/]+/providers/Microsoft\.AVS/.+/checkQuotaAvailability",
         "Azure VMware Solution answers the quota check by POST; it only reads the quota",
     ),
-    "azure.cost.forecast": (
+    ("azure-arm-2026.10", "azure.cost.forecast"): (
         r"POST /subscriptions/[^/]+/providers/Microsoft\.CostManagement/forecast",
         "Cost Management takes the forecast question in a POST body; it only reads",
     ),
-    "azure.cost.query": (
+    ("azure-arm-2026.10", "azure.cost.query"): (
         r"POST /subscriptions/[^/]+/providers/Microsoft\.CostManagement/query",
         "Cost Management takes the cost question in a POST body; it only reads",
     ),
     **dict.fromkeys(
         (
-            "azure.graph.query",
-            "azure.inventory.aks.list",
-            "azure.inventory.network.list",
-            "azure.inventory.summary",
-            "azure.inventory.vm.list",
-            "azure.patching.assessment.list",
-            "azure.patching.installation.list",
+            (_AZURE, op_id)
+            for op_id in (
+                "azure.graph.query",
+                "azure.inventory.aks.list",
+                "azure.inventory.network.list",
+                "azure.inventory.summary",
+                "azure.inventory.vm.list",
+                "azure.patching.assessment.list",
+                "azure.patching.installation.list",
+            )
         ),
         (
             r"POST /providers/Microsoft\.ResourceGraph/resources",
             "Azure Resource Graph takes the query in a POST body; it only reads",
         ),
     ),
-    "azure.policy.compliance.summary": (
+    ("azure-arm-2026.10", "azure.policy.compliance.summary"): (
         r"POST /subscriptions/[^/]+/providers/Microsoft\.PolicyInsights/.+/summarize",
         "Policy Insights sums up the compliance state by POST; it only reads",
     ),
-    "gcloud.iam.policy.read": (
+    ("gcloud-rest-1.0", "gcloud.iam.policy.read"): (
         r"POST /v1/projects/[^/]+:getIamPolicy",
         "Google reads an IAM policy by POST getIamPolicy; it changes nothing",
     ),
-    "gcloud.iam.service_accounts.policy.read": (
+    ("gcloud-rest-1.0", "gcloud.iam.service_accounts.policy.read"): (
         r"POST /v1/projects/[^/]+/serviceAccounts/[^/]+:getIamPolicy",
         "Google reads an IAM policy by POST getIamPolicy; it changes nothing",
     ),
-    "gh.composite.project_view": (
+    ("gh-rest-3", "gh.composite.project_view"): (
         r"POST /graphql",
         "GitHub reads a Projects board only by a GraphQL query sent by POST; a query only reads",
     ),
     **{
-        f"freeipa.{name}": (
+        (_FREEIPA, f"freeipa.{name}"): (
             r"POST /ipa/session/json",
             f"FreeIPA's JSON-RPC API takes every call by POST; {command} only reads",
         )
         for name, command in _FREEIPA_COMMANDS.items()
     },
-    "net.fingerprint": (
+    (_NET, "net.fingerprint"): (
         r"POST /sdk",
         "the vSphere SOAP API answers RetrieveServiceContent by POST; it only reads",
     ),
@@ -192,62 +205,72 @@ UNMARKED_LOGINS: Final[Mapping[str, str]] = {
     ),
 }
 
-#: Reads whose handler ran here and sent no request through ``httpx``, and why.
-NOT_REACHED: Final[Mapping[str, str]] = {
+#: The reason of a multi-step read that only calls other operations. Each of its
+#: declared steps must itself be a declared read that this test covers.
+ONLY_CALLS_STEPS: Final[str] = "the handler sends nothing itself, it only calls other operations"
+
+#: (connector, op_id) of reads whose handler ran here and sent no request
+#: through ``httpx``, and why.
+NOT_REACHED: Final[Mapping[ReadKey, str]] = {
     **dict.fromkeys(
         (
-            "k8s.about",
-            "k8s.admission_webhook.list",
-            "k8s.auth.can_i",
-            "k8s.auth.rules",
-            "k8s.configmap.info",
-            "k8s.configmap.list",
-            "k8s.cr.info",
-            "k8s.cr.list",
-            "k8s.crd.list",
-            "k8s.cronjob.list",
-            "k8s.deployment.info",
-            "k8s.deployment.list",
-            "k8s.event.list",
-            "k8s.ingress.list",
-            "k8s.job.info",
-            "k8s.job.list",
-            "k8s.logs",
-            "k8s.logs.read",
-            "k8s.ls",
-            "k8s.namespace.list",
-            "k8s.node.disk",
-            "k8s.node.images",
-            "k8s.node.list",
-            "k8s.persistentvolume.list",
-            "k8s.persistentvolumeclaim.list",
-            "k8s.pod.info",
-            "k8s.pod.list",
-            "k8s.secret.compare_to_ref",
-            "k8s.secret.info",
-            "k8s.secret.list",
-            "k8s.service.list",
-            "k8s.storageclass.list",
-            "k8s.workload.list",
+            (_K8S, op_id)
+            for op_id in (
+                "k8s.about",
+                "k8s.admission_webhook.list",
+                "k8s.auth.can_i",
+                "k8s.auth.rules",
+                "k8s.configmap.info",
+                "k8s.configmap.list",
+                "k8s.cr.info",
+                "k8s.cr.list",
+                "k8s.crd.list",
+                "k8s.cronjob.list",
+                "k8s.deployment.info",
+                "k8s.deployment.list",
+                "k8s.event.list",
+                "k8s.ingress.list",
+                "k8s.job.info",
+                "k8s.job.list",
+                "k8s.logs",
+                "k8s.logs.read",
+                "k8s.ls",
+                "k8s.namespace.list",
+                "k8s.node.disk",
+                "k8s.node.images",
+                "k8s.node.list",
+                "k8s.persistentvolume.list",
+                "k8s.persistentvolumeclaim.list",
+                "k8s.pod.info",
+                "k8s.pod.list",
+                "k8s.secret.compare_to_ref",
+                "k8s.secret.info",
+                "k8s.secret.list",
+                "k8s.service.list",
+                "k8s.storageclass.list",
+                "k8s.workload.list",
+            )
         ),
         "it sends through the Kubernetes client (kubernetes_asyncio over aiohttp), not httpx",
     ),
-    "net.dns_lookup": "a DNS query over a UDP socket, no HTTP",
-    "net.ntp_check": "an NTP query over a UDP socket, no HTTP",
-    "net.path_mtu": "UDP datagrams with the do-not-fragment flag, no HTTP",
-    "net.ping": "ICMP echo over a datagram socket, no HTTP",
-    "net.ssh_keyscan": "an SSH handshake over a TCP socket, no HTTP",
-    "net.tcp_check": "a TCP connect, no HTTP",
-    "net.tls_inspect": "a TLS handshake over a TCP socket, no HTTP",
-    "net.trace": "UDP datagrams with a growing TTL, no HTTP",
-    **dict.fromkeys(
-        ("k8s.migration.inventory", "proxmox.migration.inventory"),
-        "the handler sends nothing itself, it only calls other operations",
-    ),
-    "audit.loose_rows": "it reads MEHO's own audit table, no HTTP",
-    "inventory.export": "it reads an inventory MEHO stored, no HTTP",
-    "spaces.drift": "it reads MEHO's own space records, no HTTP",
-    "spaces.overview": "it reads MEHO's own space records, no HTTP",
+    (_NET, "net.dns_lookup"): "a DNS query over a UDP socket, no HTTP",
+    (_NET, "net.ntp_check"): "an NTP query over a UDP socket, no HTTP",
+    (_NET, "net.path_mtu"): "UDP datagrams with the do-not-fragment flag, no HTTP",
+    (_NET, "net.ping"): "ICMP echo over a datagram socket, no HTTP",
+    (_NET, "net.ssh_keyscan"): "an SSH handshake over a TCP socket, no HTTP",
+    (_NET, "net.tcp_check"): "a TCP connect, no HTTP",
+    (_NET, "net.tls_inspect"): "a TLS handshake over a TCP socket, no HTTP",
+    (_NET, "net.trace"): "UDP datagrams with a growing TTL, no HTTP",
+    (_K8S, "k8s.migration.inventory"): ONLY_CALLS_STEPS,
+    ("proxmox-api-8.x", "proxmox.migration.inventory"): ONLY_CALLS_STEPS,
+    ("audit-integrity-1.x", "audit.loose_rows"): "it reads MEHO's own audit table, no HTTP",
+    ("inventory-1.x", "inventory.export"): "it reads an inventory MEHO stored, no HTTP",
+    (
+        "policy-registry-1.x",
+        "policy.classify_preview",
+    ): "it reads MEHO's own operation rows and stored policy, no HTTP",
+    ("spaces-records-1.x", "spaces.drift"): "it reads MEHO's own space records, no HTTP",
+    ("spaces-records-1.x", "spaces.overview"): "it reads MEHO's own space records, no HTTP",
 }
 
 #: (read, connector, operation it calls that is declared a change) -> why the read
@@ -365,16 +388,18 @@ def _soap_action(body: bytes) -> str | None:
     return parts[0].tag if len(parts) == 1 else None
 
 
-#: ``op_id`` -> the exact body its allowed request must carry, of one fixed kind.
-BODY_RULES: Final[Mapping[str, Callable[[bytes], bool]]] = {
+#: (connector, op_id) -> the exact body its allowed request must carry, of one fixed kind.
+BODY_RULES: Final[Mapping[ReadKey, Callable[[bytes], bool]]] = {
     **{
-        f"freeipa.{name}": lambda body, command=command: (
+        (_FREEIPA, f"freeipa.{name}"): lambda body, command=command: (
             _json_object(body, {"method", "params", "id"}).get("method") == command
         )
         for name, command in _FREEIPA_COMMANDS.items()
     },
-    "net.fingerprint": lambda body: _soap_action(body) == "{urn:vim25}RetrieveServiceContent",
-    "gh.composite.project_view": lambda body: (
+    (_NET, "net.fingerprint"): lambda body: (
+        _soap_action(body) == "{urn:vim25}RetrieveServiceContent"
+    ),
+    ("gh-rest-3", "gh.composite.project_view"): lambda body: (
         _json_object(body, {"query", "variables"}).get("query") in PROJECT_VIEW_DOCUMENTS
     ),
 }
@@ -437,13 +462,14 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[SentRequest]:
 
 
 def check_requests(
-    op_id: str,
+    read: ReadKey,
     requests: list[SentRequest],
-    non_get_reads: Mapping[str, tuple[str, str]] = NON_GET_READS,
+    non_get_reads: Mapping[ReadKey, tuple[str, str]] = NON_GET_READS,
 ) -> list[str]:
-    """One message per request of *op_id* that can change something."""
-    allowed = non_get_reads.get(op_id)
-    body_rule = BODY_RULES.get(op_id, lambda _body: True)
+    """One message per request of the read *read* (connector, op_id) that can change something."""
+    op_id = read[1]
+    allowed = non_get_reads.get(read)
+    body_rule = BODY_RULES.get(read, lambda _body: True)
     failed = [
         f"{op_id} is declared a read but sends {request}, whose body stream failed"
         for request in requests
@@ -510,7 +536,8 @@ async def run_handler(
         )
     )
     try:
-        await asyncio.wait_for(run, HANDLER_TIME_LIMIT_S)
+        with bound_target_view(WHOLE_TENANT):
+            await asyncio.wait_for(run, HANDLER_TIME_LIMIT_S)
     except Exception as exc:  # the request record is the result, not the answer
         return list(sent), type(exc).__name__
     return list(sent), None
@@ -699,12 +726,13 @@ class RunReport:
     """What the run over every declared read found."""
 
     checked: Counter[str]
-    not_reached: dict[str, str]
-    non_get_seen: set[str]
+    not_reached: dict[ReadKey, str]
+    non_get_seen: set[ReadKey]
     problems: list[str]
     out_of_reach: Counter[str] = field(default_factory=Counter)
-    #: op_id -> its class: checked, not reached or out of reach.
-    classes: dict[str, str] = field(default_factory=dict)
+    #: Each read and its class, in the order the run gave them: checked, not
+    #: reached or out of reach. A read listed twice is a fault.
+    class_log: list[tuple[ReadKey, str]] = field(default_factory=list)
     #: (read, connector, operation it asked for through the stand-in).
     children: list[tuple[str, str, str]] = field(default_factory=list)
     #: (connector, operation) of every declared read of the registry.
@@ -714,7 +742,7 @@ class RunReport:
         lines = [f"Checked {sum(self.checked.values())} declared reads:"]
         lines += [f"  {impl_id}: {count}" for impl_id, count in sorted(self.checked.items())]
         lines.append(f"Not reached ({len(self.not_reached)}):")
-        lines += [f"  {op_id}: {why}" for op_id, why in sorted(self.not_reached.items())]
+        lines += [f"  {op_id} ({c}): {why}" for (c, op_id), why in sorted(self.not_reached.items())]
         lines.append(f"Out of reach ({sum(self.out_of_reach.values())}):")
         lines += [
             f"  {impl}: {count}, {OUT_OF_REACH[impl]}"
@@ -726,8 +754,15 @@ class RunReport:
             for (parent, connector, child), why in CHANGE_CHILDREN.items()
         ]
         lines.append(f"Allowed non-GET reads ({len(NON_GET_READS)}):")
-        lines += [f"  {op_id}: {why}" for op_id, (_, why) in sorted(NON_GET_READS.items())]
+        lines += [
+            f"  {op_id} ({c}): {why}" for (c, op_id), (_, why) in sorted(NON_GET_READS.items())
+        ]
         return "\n".join(lines)
+
+    @property
+    def classes(self) -> dict[ReadKey, str]:
+        """Each read and its class."""
+        return dict(self.class_log)
 
 
 async def run_every_declared_read(sent: list[SentRequest]) -> tuple[list[DeclaredRead], RunReport]:
@@ -736,9 +771,10 @@ async def run_every_declared_read(sent: list[SentRequest]) -> tuple[list[Declare
     report = RunReport(Counter(), {}, set(), [])
     report.declared = {(read.connector_id, read.op_id) for read in reads}
     for read in reads:
+        key = (read.connector_id, read.op_id)
         if read.impl_id in OUT_OF_REACH:
             report.out_of_reach[read.impl_id] += 1
-            report.classes[read.op_id] = "out of reach"
+            report.class_log.append((key, "out of reach"))
             continue
         handler, target, composite_of = _bound_handler(read)
         params = example_params(read.op_id, read.parameter_schema)
@@ -753,13 +789,13 @@ async def run_every_declared_read(sent: list[SentRequest]) -> tuple[list[Declare
         )
         report.children += [(read.op_id, *child) for child in children]
         # The one place where the recorded requests are judged, before any class.
-        report.problems += check_requests(read.op_id, requests)
+        report.problems += check_requests(key, requests)
         if any(r.method not in READ_METHODS and not r.login for r in requests):
-            report.non_get_seen.add(read.op_id)
+            report.non_get_seen.add(key)
         if not [request for request in requests if not request.login]:
-            report.classes[read.op_id] = "not reached"
-            reason = NOT_REACHED.get(read.op_id)
-            report.not_reached[read.op_id] = reason or f"not listed (error: {error})"
+            report.class_log.append((key, "not reached"))
+            reason = NOT_REACHED.get(key)
+            report.not_reached[key] = reason or f"not listed (error: {error})"
             if reason is None:
                 report.problems.append(
                     f"{read.op_id} sent no request (error: {error}); make it reach the "
@@ -767,7 +803,7 @@ async def run_every_declared_read(sent: list[SentRequest]) -> tuple[list[Declare
                 )
             continue
         report.checked[read.impl_id] += 1
-        report.classes[read.op_id] = "checked"
+        report.class_log.append((key, "checked"))
     return reads, report
 
 
@@ -778,14 +814,14 @@ def stale_list_entries(report: RunReport) -> list[str]:
         for impl_id in sorted(set(OUT_OF_REACH) - set(report.out_of_reach))
     ]
     messages += [
-        f"NOT_REACHED names {op_id}, which sends a request or is no declared read here; "
-        "take it off the list"
-        for op_id in sorted(set(NOT_REACHED) - set(report.not_reached))
+        f"NOT_REACHED names {op_id} ({connector}), which sends a request or is no declared "
+        "read here; take it off the list"
+        for connector, op_id in sorted(set(NOT_REACHED) - set(report.not_reached))
     ]
     messages += [
-        f"NON_GET_READS names {op_id}, which sends no request other than GET or HEAD; "
-        "take it off the list"
-        for op_id in sorted(set(NON_GET_READS) - report.non_get_seen)
+        f"NON_GET_READS names {op_id} ({connector}), which sends no request other than GET "
+        "or HEAD; take it off the list"
+        for connector, op_id in sorted(set(NON_GET_READS) - report.non_get_seen)
     ]
     messages += [
         f"CHANGE_CHILDREN names {parent} calling {child}, which it does not call or which "
@@ -807,6 +843,44 @@ def unexpected_children(report: RunReport) -> list[str]:
     ]
 
 
+def class_problems(reads: list[DeclaredRead], report: RunReport) -> list[str]:
+    """Every declared read is in exactly one class; the counts by class add up."""
+    keys = [key for key, _ in report.class_log]
+    messages = [
+        f"{op_id} ({connector}) is in a class {count} times"
+        for (connector, op_id), count in sorted(Counter(keys).items())
+        if count > 1
+    ]
+    by_class = Counter(kind for _, kind in report.class_log)
+    if sum(by_class.values()) != len(reads):
+        messages.append(f"{len(reads)} declared reads, but the classes count {dict(by_class)}")
+        messages += [
+            f"{read.op_id} ({read.connector_id}) is in no class"
+            for read in reads
+            if (read.connector_id, read.op_id) not in report.classes
+        ]
+    return messages
+
+
+def step_problems(report: RunReport) -> list[str]:
+    """A read that only calls other operations: each declared step is a covered declared read."""
+    messages: list[str] = []
+    for (connector, op_id), why in sorted(NOT_REACHED.items()):
+        if why != ONLY_CALLS_STEPS:
+            continue
+        lists = governed_subops_for(op_id)
+        if not any(surface.sub_op_ids for surface in lists):
+            messages.append(f"{op_id} ({connector}) declares no steps")
+            continue
+        for surface, step in ((s, step) for s in lists for step in s.sub_op_ids):
+            step_key = (surface.connector_id, step)
+            if step_key not in report.declared:
+                messages.append(f"{op_id} declares the step {step}, which is no declared read")
+            elif step_key not in report.classes:
+                messages.append(f"{op_id} declares the step {step}, which this test does not cover")
+    return messages
+
+
 @pytest.mark.asyncio
 async def test_declared_reads_send_no_change(sent: list[SentRequest]) -> None:
     """Every declared read of an HTTP connector sends only GET or HEAD, or is listed."""
@@ -814,15 +888,18 @@ async def test_declared_reads_send_no_change(sent: list[SentRequest]) -> None:
     print(report.text())
     assert report.checked, "no declared read of an HTTP connector was checked"
     messages = report.problems + stale_list_entries(report) + unexpected_children(report)
-    counted = sum(report.checked.values()) + len(report.not_reached)
-    if len(reads) != counted + sum(report.out_of_reach.values()):
-        messages += [f"{r.op_id} is in no class" for r in reads if r.op_id not in report.classes]
+    messages += class_problems(reads, report) + step_problems(report)
     assert not messages, "\n".join(messages)
 
 
 # ---------------------------------------------------------------------------
 # The check itself, with fake operations
 # ---------------------------------------------------------------------------
+
+
+#: A made-up declared read, and the one read whose body rule is a GraphQL query.
+_FAKE: Final[ReadKey] = ("fake-1.x", "fake.thing.list")
+_PROJECT_VIEW: Final[ReadKey] = ("gh-rest-3", "gh.composite.project_view")
 
 
 def _fake_read(
@@ -841,7 +918,7 @@ def _fake_read(
 async def test_a_read_that_sends_post_fails_and_is_named(sent: list[SentRequest]) -> None:
     requests, _ = await run_handler(_fake_read("POST"), target=None, params={}, sent=sent)
 
-    assert check_requests("fake.thing.list", requests, non_get_reads={}) == [
+    assert check_requests(_FAKE, requests, non_get_reads={}) == [
         "fake.thing.list is declared a read but sends POST /api/things"
     ]
 
@@ -851,10 +928,10 @@ async def test_a_read_that_sends_post_passes_on_the_allowed_list(
     sent: list[SentRequest],
 ) -> None:
     requests, _ = await run_handler(_fake_read("POST"), target=None, params={}, sent=sent)
-    allowed = {"fake.thing.list": (r"POST /api/things", "the vendor reads by POST")}
+    allowed = {_FAKE: (r"POST /api/things", "the vendor reads by POST")}
 
     assert requests
-    assert check_requests("fake.thing.list", requests, non_get_reads=allowed) == []
+    assert check_requests(_FAKE, requests, non_get_reads=allowed) == []
 
 
 @pytest.mark.asyncio
@@ -862,33 +939,37 @@ async def test_a_read_that_sends_only_get_passes(sent: list[SentRequest]) -> Non
     requests, _ = await run_handler(_fake_read("GET"), target=None, params={}, sent=sent)
 
     assert [(str(request), request.body) for request in requests] == [("GET /api/things", b"")]
-    assert check_requests("fake.thing.list", requests, non_get_reads={}) == []
+    assert check_requests(_FAKE, requests, non_get_reads={}) == []
 
 
 @pytest.mark.parametrize(
-    ("op_id", "path", "body"),
+    ("read", "path", "body"),
     [
-        ("freeipa.user.show", "/ipa/session/json", {"method": "user_del", "params": [[], {}]}),
-        ("gh.composite.project_view", "/graphql", {"query": "mutation { delete { x } }"}),
+        (
+            (_FREEIPA, "freeipa.user.show"),
+            "/ipa/session/json",
+            {"method": "user_del", "params": [[], {}]},
+        ),
+        (_PROJECT_VIEW, "/graphql", {"query": "mutation { delete { x } }"}),
         # A query, a comment, a carriage return, then the mutation the body selects.
         (
-            "gh.composite.project_view",
+            _PROJECT_VIEW,
             "/graphql",
             {"query": "query Q { a } # note\rmutation M { b }", "operationName": "M"},
         ),
-        ("gh.composite.project_view", "/graphql", {"method": "query", "query": "mutation M { b }"}),
-        ("fake.thing.list", "/api/things", {"query": {"id": 1}}),
+        (_PROJECT_VIEW, "/graphql", {"method": "query", "query": "mutation M { b }"}),
+        (_FAKE, "/api/things", {"query": {"id": 1}}),
     ],
 )
 @pytest.mark.asyncio
 async def test_a_write_body_on_an_allowed_path_fails(
-    sent: list[SentRequest], op_id: str, path: str, body: dict[str, Any]
+    sent: list[SentRequest], read: ReadKey, path: str, body: dict[str, Any]
 ) -> None:
     requests, _ = await run_handler(
         _fake_read("POST", path, body), target=None, params={}, sent=sent
     )
 
-    assert check_requests(op_id, requests) == [f"{op_id} is declared a read but sends POST {path}"]
+    assert check_requests(read, requests) == [f"{read[1]} is declared a read but sends POST {path}"]
 
 
 class _BrokenStream(httpx.AsyncByteStream):
@@ -908,7 +989,7 @@ async def test_a_failed_body_stream_fails(sent: list[SentRequest], method: str) 
     requests, error = await run_handler(handler, target=None, params={}, sent=sent)
 
     assert error == "OSError"
-    assert check_requests("fake.thing.list", requests, non_get_reads={}) == [
+    assert check_requests(_FAKE, requests, non_get_reads={}) == [
         f"fake.thing.list is declared a read but sends {method} /api/things/1, "
         "whose body stream failed"
     ]
@@ -941,15 +1022,54 @@ async def test_a_read_that_sends_only_a_login_is_judged(
                 await client.post("/login", content=_BrokenStream() if broken else b"{}")
 
     async def only_this_read() -> list[DeclaredRead]:
-        return [DeclaredRead("fake", "k8s.node.list", "fake.handler", {})]
+        return [DeclaredRead("fake", "k8s.node.list", "fake.handler", {}, connector_id=_K8S)]
 
     monkeypatch.setattr(f"{__name__}.declared_reads", only_this_read)
     monkeypatch.setattr(f"{__name__}.import_handler", lambda _ref: handler)
     _reads, report = await run_every_declared_read(sent)
 
-    assert report.classes == {"k8s.node.list": "not reached"}
+    assert report.classes == {(_K8S, "k8s.node.list"): "not reached"}
     assert report.problems == (
         ["k8s.node.list is declared a read but sends POST /login, whose body stream failed"]
         if broken
         else []
     )
+
+
+def test_a_read_in_two_classes_or_in_none_fails() -> None:
+    first = DeclaredRead("fake", "fake.a.list", "fake.handler", {}, connector_id="fake-1.x")
+    second = DeclaredRead("fake", "fake.b.list", "fake.handler", {}, connector_id="fake-1.x")
+    report = RunReport(Counter(), {}, set(), [])
+    report.class_log = [
+        (("fake-1.x", "fake.a.list"), "checked"),
+        (("fake-1.x", "fake.a.list"), "not reached"),
+    ]
+
+    assert class_problems([first, second], report) == [
+        "fake.a.list (fake-1.x) is in a class 2 times",
+    ]
+    report.class_log = [(("fake-1.x", "fake.a.list"), "checked")]
+    assert class_problems([first, second], report) == [
+        "2 declared reads, but the classes count {'checked': 1}",
+        "fake.b.list (fake-1.x) is in no class",
+    ]
+
+
+def test_a_read_that_only_calls_steps_needs_covered_declared_read_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def surface(op_id: str) -> tuple[GovernedSubopSurface, ...]:
+        if op_id == "proxmox.migration.inventory":
+            return (GovernedSubopSurface(connector_id="proxmox-api-8.x", sub_op_ids=("x.write",)),)
+        if op_id == "k8s.migration.inventory":
+            return (GovernedSubopSurface(connector_id=_K8S, sub_op_ids=("k8s.node.list",)),)
+        return ()
+
+    monkeypatch.setattr(f"{__name__}.governed_subops_for", surface)
+    report = RunReport(Counter(), {}, set(), [])
+    report.declared = {(_K8S, "k8s.node.list")}
+
+    assert step_problems(report) == [
+        "k8s.migration.inventory declares the step k8s.node.list, which this test does not cover",
+        "proxmox.migration.inventory declares the step x.write, which is no declared read",
+    ]

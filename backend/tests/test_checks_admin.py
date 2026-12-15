@@ -29,6 +29,7 @@ from uuid import UUID, uuid4
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from meho_backplane.auth.jwt import clear_jwks_cache
@@ -757,6 +758,37 @@ async def test_rest_create_with_reveal_secret_returns_422(client: TestClient) ->
         assert "reveal_secret" in result.text
     async with get_sessionmaker()() as session:
         assert (await session.execute(select(func.count()).select_from(Sensor))).scalar_one() == 0
+
+
+@pytest.mark.parametrize(
+    ("fqdn", "allowed"),
+    [
+        ("vhost.example.test", True),
+        ("[2001:db8::1]", True),
+        ("vhost.example.test:8443", False),
+        ("vhost.example.test/path", False),
+    ],
+)
+def test_a_stored_check_takes_a_per_call_host_only_as_a_plain_host_name(
+    fqdn: str, allowed: bool
+) -> None:
+    """Create, edit and import all build this body, so one check refuses for all three."""
+    target = {"name": "some-target", "fqdn": fqdn}
+    if allowed:
+        assert _create_payload(target=target).target == target
+        return
+    with pytest.raises(ValidationError) as refused:
+        _create_payload(target=target)
+    errors = refused.value.errors(include_input=False)
+    assert [error["type"] for error in errors] == ["target_host_invalid"]
+    assert fqdn not in str(errors)
+
+
+def test_a_stored_check_refuses_a_per_call_host_with_a_user_part() -> None:
+    value = "@".join((":".join(("someone", "x" * 6)), "vhost.example.test"))
+    with pytest.raises(ValidationError) as refused:
+        _create_payload(target={"name": "some-target", "fqdn": value})
+    assert [error["type"] for error in refused.value.errors()] == ["target_host_invalid"]
 
 
 def test_sensor_create_schema_refuses_reveal_secret_also_when_false() -> None:

@@ -284,9 +284,9 @@ cli/
     │   │   ├── list.go           # `meho connector list` (GET  /api/v1/connectors). List endpoint returns dict[str, list[dict]] (no response_model on the backend; per-row UUID serialisation), so a package-private listEntry decode lives here.
     │   │   ├── review.go         # `meho connector review <id>` (GET  /api/v1/connectors/{id}/review). `--prefer tenant|builtin|legacy` (#3799, #4889) is sent as `?prefer=` to pick a row when the id matches both a built-in and a tenant connector (`legacy` picks the tenant's old copy under a former product name); omitted, the 409 stays the default.
     │   │   ├── edit_group.go     # `meho connector edit-group <id> <key>` (PATCH groups/{key}).
-    │   │   ├── edit_op.go        # `meho connector edit-op <id> <op>` (PATCH operations/{op}). `--safety` takes all four levels and can only raise the level; `--reason` goes to the audit row and is required to turn approval off (#4711); a reason that looks like a secret is refused and nothing is written. A `401` with `approval_off_needs_fresh_sign_in` prints the server's message and says to run `meho login` again.
+    │   │   ├── edit_op.go        # `meho connector edit-op <id> <op>` (PATCH operations/{op}). `--safety` takes all four levels and can only raise the level; `--reason` goes to the audit row and is required to turn approval off (#4711); a reason that looks like a secret is refused and nothing is written. A `401` with `needs_fresh_sign_in` prints the server's message and says to run `meho login` again.
     │   │   ├── overrides.go      # `meho connector overrides [--reduced-approval]` (GET /api/v1/connectors/operation-overrides, #4711) — lists operator changes to risk levels and approval; `--reduced-approval` lists the operations running with approval turned off. The scope column shows the tenant id.
-    │   │   ├── remove_override.go # `meho connector remove-override <id> <op> [--tenant <uuid>] [--reason <text>]` (DELETE /api/v1/connectors/{id}/operation-overrides/{op_id}, #4711) — removes one tenant's or the install-wide change; ending approval needs platform_admin, a reason and a fresh sign-in.
+    │   │   ├── remove_override.go # `meho connector remove-override <id> <op> [--tenant <uuid>] [--reason <text>]` (DELETE /api/v1/connectors/{id}/operation-overrides/{op_id}, #4711) — asks to remove a change of the caller's own tenant, or the install-wide change; the removal waits until an admin approves it in the web console; ending approval needs platform_admin and a reason.
     │   │   ├── enable.go         # `meho connector enable <id>`  + shared transition factory + `disable` + `delete`.
     │   │   ├── confirm_group.go  # `meho connector confirm-group <id> <group> (--as-suggested | --file <answers.json>)` (POST /{id}/groups/{group}/confirm-attributes, #7327) — a person confirms the nine attributes of every imported operation of the group; a file's answers go out as they are, so the backplane refuses a missing one.
     │   │   ├── groups.go        # `meho connector groups [connector_id] [--unconfirmed] [--json]` (GET /api/v1/connectors/imported-groups) — lists every group with imported operations: who confirmed it and when, the counts of imported, switched-on and empty-facts operations, and the product (it tells apart a tenant's old copy under a former product name); below the table, the imported operations in no group per connector.
@@ -976,7 +976,6 @@ field, so a response from an older backplane prints as it always did.
 | `Readiness: …` | `readiness` | `Readiness: ready (keycloak, vault, db, broadcast, docs_backends ok)` |
 | `Approvals: …` | `approvals` | `Approvals: you may approve your own changes (a change of rights only with a click in the web console; in MEHO's own login realm a change of rights needs a platform admin, one you sent with a token needs a second person who is a platform admin, and so does one that can change the approval sign-in, which never runs alone, also not for a platform admin); MEHO refuses a change that resets or sets the password of your own login; decisions on someone else's instruction are refused; approval key configured` (the first part follows your role in the current tenant; with no tenant or an unknown role it is neutral, and a login with several tenants that chose none gets the neutral line too; a Reader, who gets the liveness answer, sees `Approvals: you cannot run changes`; for an Operator, the text "a few operations, for example registering a target, need the Admin role: you cannot run them or approve them" is added only with the switch `MEHO_STATUS_ROLE_FLOOR_EXAMPLE=1`, which is off by default until it is measured in #7007) |
 | `Features: …` | `features` | `Features: all configured` or `Features: not configured: agent_runtime (needs KEYCLOAK_ADMIN_CLIENT_ID)` |
-| `Sandbox mode: on …` | `sandbox_mode` | printed only when the mode is on (#4622) |
 | `Operation settings: written by release …` | `operation_catalog` | printed only when another release wrote the shared operation rows (#5019) |
 
 The DB line (`formatDB` in `internal/output/format.go`) uses the
@@ -2018,7 +2017,10 @@ narrow-waist contract.
   MCP-only. Whenever the op resolved, the human output also prints one
   plain line with the risk level and what MEHO would do with this call
   for this caller and target (#3973 / #4923) — for example "Risk level:
-  dangerous. This call waits for approval." The line names no approver:
+  dangerous. This call waits for approval." The level is the level in
+  force of the call, read from `policy_reason`; when the operation is
+  registered at another level, the line names it too ("Risk level:
+  dangerous (registered at caution)."). The line names no approver:
   an admin may approve the own call and an Operator may not, and the
   preview answer does not say which. `--json` carries
   `safety_level`, `requires_approval`, `policy_verdict` and
@@ -2435,8 +2437,10 @@ single-line edit.
   (check-and-set; only sent when explicitly passed). `delete` takes
   `--versions 3,4,5` (parsed client-side to `[]int` so a bad value is
   an argv error, not a backend schema-rejection round-trip). `read`
-  replaces the consumer's `_secret-read.sh secret/<mount>/<path>`
-  wrapper.
+  returns the key names and the version of the secret. Every value is
+  hidden as `[REDACTED:secret_value]`: MEHO shows a secret value only
+  in the web console
+  ([redaction.md](redaction.md#secret-named-fields-in-every-answer-reveal_secret-for-people-and-service-principals)).
 - `meho vault sys health|seal-status|mounts-list|auth-list` — read-
   only diagnostics (`vault.sys.*`, G3.3-T2 #546). No args, no params.
 - `meho vault auth userpass-list|userpass-read <user>|approle-list|approle-read <role>`

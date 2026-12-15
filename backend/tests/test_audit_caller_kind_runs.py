@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""With ``CUSTOM_POLICY`` on, the kind of caller of runs that MEHO starts or resumes.
+"""The kind of caller of runs that MEHO starts or resumes.
 
 Whole-path runs through the real dispatcher and gate, then the test reads
 the audit rows:
@@ -85,8 +85,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", AUDIENCE)
     monkeypatch.setenv("KEYCLOAK_JWT_LEEWAY_SECONDS", "30")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
-    monkeypatch.delenv("AGENT_GRANT_REQUIRED", raising=False)
     get_settings.cache_clear()
     clear_jwks_cache()
     yield
@@ -109,7 +107,7 @@ async def test_an_approved_call_runs_under_the_kind_of_who_runs_it(
     requester = _requester("agent")
     request_id = await _park(requester)
 
-    # With CUSTOM_POLICY on, the plain "always ask" mark counts as dangerous: an Admin approves.
+    # An Admin approves the request.
     response = await _approve_on_route(client, request_id, _ADMIN_SUB)
     assert response.status_code == 200, response.text
     assert response.json()["dispatch_status"] == "ok", response.text

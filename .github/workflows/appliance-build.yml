@@ -81,20 +81,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install gh and the SSH client
+      - name: Install gh, the SSH client and gpg
         # The lab runner image has no `gh` (#3171), and the first run of
         # this workflow stopped on that. build.sh also needs ssh, scp and
-        # ssh-keygen. scripts/ci/apt_install.sh tries again when the
-        # package mirror fails.
+        # ssh-keygen, and gpg for the public key of the OS-package file.
+        # scripts/ci/apt_install.sh tries again when the package mirror
+        # fails.
         run: |
           set -euo pipefail
           missing=()
           command -v gh >/dev/null 2>&1 || missing+=(gh)
+          command -v gpg >/dev/null 2>&1 || missing+=(gnupg)
           for tool in ssh scp ssh-keygen; do
             command -v "${tool}" >/dev/null 2>&1 || { missing+=(openssh-client); break; }
           done
           if [ "${#missing[@]}" -eq 0 ]; then
-            echo "gh and the SSH client are already installed"
+            echo "gh, the SSH client and gpg are already installed"
             exit 0
           fi
           scripts/ci/apt_install.sh "${missing[@]}"
@@ -169,6 +171,11 @@ jobs:
           MEHO_BUILD_ADDRESS: ${{ secrets.MEHO_BUILD_ADDRESS }}
           MEHO_BUILD_GATEWAY: ${{ secrets.MEHO_BUILD_GATEWAY }}
           MEHO_BUILD_DNS: ${{ secrets.MEHO_BUILD_DNS }}
+          # A release run (the same rule as the publish job) puts only the
+          # real public key of the OS-package file into the OVA: build.sh
+          # stops without it and on a test key. The fingerprint is public.
+          MEHO_RELEASE: ${{ (inputs.publish && github.ref == format('refs/tags/{0}', inputs.tag)) && '1' || '' }}
+          MEHO_OS_PACKAGES_KEY_FINGERPRINT: ${{ vars.MEHO_OS_PACKAGES_KEY_FINGERPRINT }}
         run: |
           set -euo pipefail
           # The lab's names and addresses stay out of the job log. A secret

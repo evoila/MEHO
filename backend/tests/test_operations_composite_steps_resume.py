@@ -396,6 +396,7 @@ async def test_change_before_a_waiting_credential_write_is_sent_once(
     assert waiting.resume_parent == {
         "op_id": s.CREDENTIAL_WRITE_WAIT_OP_ID,
         "request_sent": True,
+        "target": None,
     }
 
     second = await _approve_and_resume(first)

@@ -3,8 +3,8 @@
 
 """Check an agent's approved multi-step call again, on every resume path (#6314).
 
-With ``AGENT_GRANT_REQUIRED=on`` the dispatcher checks the write steps of an
-agent's multi-step call before the call waits for approval
+The dispatcher checks the write steps of an agent's multi-step call before
+the call waits for approval
 (:func:`~meho_backplane.operations._preview_steps.agent_step_refusal`). A
 grant can change while the call waits, so the steps are checked again when
 the approved call runs, before the first step.
@@ -28,11 +28,6 @@ readable record of the agent is refused when a person runs it from an
 approvals surface
 (:func:`~meho_backplane.operations.approved_run_rights.approved_run_refusal`).
 The agent must ask again.
-
-Only ``on`` checks again. ``observe`` already logged its "would deny" lines
-when the call was made. At resume it only marks them as written, so the
-step gate of the resumed call does not log them again: one line per call,
-whoever runs it. ``off`` changes nothing.
 """
 
 from __future__ import annotations
@@ -48,7 +43,6 @@ from meho_backplane.operations._preview_steps import (
     agent_acts,
     agent_step_refusal,
     has_steps_to_check,
-    mark_step_lines_logged,
 )
 from meho_backplane.operations.composite import COMPOSITE_DEPTH_TOP_LEVEL, composite_depth_var
 from meho_backplane.operations.deny_reasons import POLICY_DENIED
@@ -56,7 +50,6 @@ from meho_backplane.operations.secondary_target_policy import (
     approved_agent_requester,
     requester_subject,
 )
-from meho_backplane.settings import get_settings
 
 __all__ = ["approved_step_refusal", "requester_record"]
 
@@ -64,8 +57,8 @@ __all__ = ["approved_step_refusal", "requester_record"]
 def requester_record(operator: Operator) -> dict[str, Any] | None:
     """The requester record a park stores for an agent's call, else ``None``.
 
-    Only when an agent makes the call, whatever ``AGENT_GRANT_REQUIRED`` is.
-    An approvals surface rebuilds the agent from it to check the steps again
+    Only when an agent makes the call. An approvals surface rebuilds the
+    agent from it to check the steps again
     (:func:`approved_step_refusal`) and to check the agent's rights for the
     call (:mod:`~meho_backplane.operations.approved_run_rights`). The card
     keeps it under an internal key. The REST and MCP approval tools leave it
@@ -79,18 +72,11 @@ def requester_record(operator: Operator) -> dict[str, Any] | None:
 async def approved_step_refusal(
     *, operator: Operator, descriptor: EndpointDescriptor, connector_id: str, target: Any
 ) -> str | None:
-    """The refusal of an approved call's steps for the agent that asked, or ``None``.
-
-    With ``observe`` this refuses nothing. It marks the steps' "would deny"
-    lines as written, so the step gate of the resumed call does not write
-    them a second time (:func:`mark_step_lines_logged`).
-    """
-    mode = get_settings().agent_grant_required
-    if mode == "off" or composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL:
+    """The refusal of an approved call's steps for the agent that asked, or ``None``."""
+    if composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL:
         return None
-    check = agent_step_refusal if mode == "on" else mark_step_lines_logged
     if agent_acts(operator):
-        return await check(
+        return await agent_step_refusal(
             operator=operator, descriptor=descriptor, connector_id=connector_id, target=target
         )
     requester = approved_agent_requester()
@@ -98,7 +84,7 @@ async def approved_step_refusal(
         return None
     principal, act = requester
     if principal is None:
-        if mode != "on" or not has_steps_to_check(descriptor):
+        if not has_steps_to_check(descriptor):
             return None
         return (
             f"{POLICY_DENIED}: the agent's grants for the steps of {descriptor.op_id!r} "
@@ -106,6 +92,6 @@ async def approved_step_refusal(
             "The agent must ask again."
         )
     with structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: act}):
-        return await check(
+        return await agent_step_refusal(
             operator=principal, descriptor=descriptor, connector_id=connector_id, target=target
         )

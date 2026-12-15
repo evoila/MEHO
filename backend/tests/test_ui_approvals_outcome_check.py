@@ -314,7 +314,9 @@ def test_mark_as_checked_refusals_show_in_the_modal() -> None:
         return response.text
 
     assert "has no unknown outcome to check" in post(ran_ok, TenantRole.OPERATOR)
-    assert "Your role cannot mark" in post(uncertain, TenantRole.READ_ONLY)
+    refused = post(uncertain, TenantRole.READ_ONLY)
+    assert "Your role is too low to mark approval requests as checked." in refused
+    assert "approver capability" not in refused
     assert "Write what you checked" in post(uncertain, TenantRole.OPERATOR, note="  ")
     assert _load(uncertain).outcome_checked_at is None
 

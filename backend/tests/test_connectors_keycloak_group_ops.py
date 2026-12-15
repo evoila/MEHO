@@ -54,6 +54,7 @@ from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._preview import PreviewContext, build_proposed_effect
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests._keycloak_access_guard_helpers import platform_admins_not_counted
 
@@ -167,7 +168,8 @@ async def _dispatch(op_id: str, params: dict[str, Any], *, approved: bool) -> di
     """Dispatch an op by name; ``approved`` bypasses the write approval gate."""
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        resolved_target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            resolved_target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,

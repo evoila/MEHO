@@ -679,16 +679,17 @@ async def test_agent_grant_on_sub_still_applies() -> None:
 async def test_agent_token_without_azp_matches_sub_only() -> None:
     """A token with no clientId (no ``azp``) keeps sub-only matching.
 
-    A grant keyed on the clientId does not fire (client_id is None), so the
-    safe op falls back to auto-execute — the pre-#3795 behaviour.
+    A grant keyed on the clientId does not fire (client_id is None). So the
+    agent has no matching grant, and an agent with no grant is refused with
+    ``agent_no_grant``, not with the deny row of the clientId.
     """
     await _seed_tenant(_TENANT_ID, "t-agent-noazp")
     await _insert_permission(principal_sub=_AGENT_CLIENT_ID, op_pattern="vault.*", verdict="deny")
     verdict, reason = await _resolve_agent(
         op_id="vault.kv.read", safety_level="safe", client_id=None
     )
-    assert verdict == PermissionVerdict.AUTO_EXECUTE
-    assert "safety_level default" in reason
+    assert verdict == PermissionVerdict.DENY
+    assert reason.startswith("agent_no_grant:")
 
 
 async def test_agent_client_id_deny_ceiling_not_weakened_on_caution() -> None:
@@ -716,12 +717,13 @@ async def test_agent_client_id_grant_is_tenant_isolated() -> None:
         op_pattern="vault.*",
         verdict="deny",
     )
-    # A tenant-B agent token carrying the same clientId must not match it.
+    # A tenant-B agent token carrying the same clientId must not match it:
+    # it has no grant in tenant B, so it is refused with agent_no_grant.
     verdict, reason = await _resolve_agent(
         op_id="vault.kv.read", safety_level="safe", tenant_id=_OTHER_TENANT_ID
     )
-    assert verdict == PermissionVerdict.AUTO_EXECUTE
-    assert "safety_level default" in reason
+    assert verdict == PermissionVerdict.DENY
+    assert reason.startswith("agent_no_grant:")
 
 
 async def test_non_agent_operator_ignores_client_id() -> None:

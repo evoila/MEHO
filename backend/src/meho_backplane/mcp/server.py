@@ -1573,7 +1573,7 @@ async def _dispatch_parsed(
         if is_notification:
             return Response(status_code=202)
         return _error_response(jrpc.id, INVALID_REQUEST, tenant_not_chosen_detail(operator))
-    # The MCP client name for the rows of a personal agent (CUSTOM_POLICY).
+    # The MCP client name for the rows of a personal agent.
     await bind_tool_name(jrpc.method, jrpc.params, operator)
     # Request usage (#3734): label this request with its JSON-RPC method.
     # ``tools/call`` / ``resources/read`` narrow it to the tool or the
@@ -1641,16 +1641,16 @@ async def _audit_session_open(
 ) -> Response:
     """Write the ``mcp.session_open`` row of a new session, or fail the ``initialize``.
 
-    Runs only with ``AUDIT_CLIENT_IDENTITY`` or ``CUSTOM_POLICY`` on (the
-    row keeps the MCP client name, :mod:`~meho_backplane.mcp.caller_tool`),
-    and only when this ``initialize`` got a new session id (*issued*,
-    #6209); otherwise
-    *response* is returned as it is. The row commits before the response
-    returns. If the write fails, the client gets a JSON-RPC internal error
-    with no session id, as for every other MCP audit write.
+    The row is written when this ``initialize`` got a new session id
+    (*issued*, #6209) and the session has a chosen tenant; otherwise
+    *response* is returned as it is. The row keeps the MCP client name
+    (:mod:`~meho_backplane.mcp.caller_tool`). The row commits before the
+    response returns. If the write fails, the client gets a JSON-RPC
+    internal error with no session id, as for every other MCP audit write.
 
-    A session with no current tenant (#5239) writes no row: its tenant
-    fields hold only a placeholder, and no audit row may name it.
+    A login with several tenants can get a session id before it chooses a
+    tenant (#5239). Such a session writes no row: its tenant fields hold
+    only a placeholder, and no audit row may name it.
     """
     if issued is None or not operator.tenant_chosen:
         return response

@@ -213,12 +213,8 @@ async def test_target_with_no_connector_keeps_its_answer() -> None:
 
 
 @pytest.mark.asyncio
-async def test_every_row_of_a_granted_call_names_a_service_agent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """With ``CUSTOM_POLICY`` on and no login bound for a request, as in a scheduled run."""
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
-    get_settings.cache_clear()
+async def test_every_row_of_a_granted_call_names_a_service_agent() -> None:
+    """No login is bound for the request, as in a scheduled run."""
     await _register_op()
     grant_id = await _seed_name_grant()
 

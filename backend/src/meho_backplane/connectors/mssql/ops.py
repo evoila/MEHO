@@ -144,6 +144,7 @@ class MssqlOp:
     interrupts_service: bool | None = None
     credential: Credential | None = None
     caller_address: bool | None = None
+    level_reason: str | None = None
 
 
 # ---------------------------------------------------------------------------

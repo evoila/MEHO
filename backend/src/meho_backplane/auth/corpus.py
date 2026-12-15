@@ -1203,7 +1203,7 @@ def read_caller_id(operator: Operator) -> str:
             instead of sending an unkeyed (reversible) hash or no caller at
             all, which would put every caller behind one shared limit.
     """
-    key = get_settings().ui_session_encryption_key
+    key = get_settings().ui_session_encryption_key.get_secret_value()
     if not key:
         _log.warning("corpus_read_caller_key_missing")
         raise CorpusUnavailable("docs read is not configured on this backplane")

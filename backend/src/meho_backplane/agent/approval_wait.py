@@ -399,6 +399,32 @@ def _build_already_resumed_envelope(
     return annotated
 
 
+async def _stop_answer(
+    operator: Operator,
+    request: Any,
+    awaiting_envelope: dict[str, Any],
+    approval_request_id: uuid.UUID,
+) -> dict[str, Any]:
+    """The answer of the agent's wait at a stop signal, as the run after an approve gives it.
+
+    A block of the asker ends the request
+    (:func:`~meho_backplane.operations.approval_queue.stop_signal_result`).
+    When the claim is taken already (for example by the block's end step),
+    the answer is the stored outcome of the request, as for every lost claim
+    (:func:`_lost_claim_envelope`).
+    """
+    from meho_backplane.operations.approval_queue import stop_signal_result
+
+    result = await stop_signal_result(operator, request)
+    if result.status == "already_resumed":
+        return await _lost_claim_envelope(
+            operator=operator,
+            original_envelope=awaiting_envelope,
+            approval_request_id=approval_request_id,
+        )
+    return result.model_dump(mode="json")
+
+
 async def _lost_claim_envelope(
     *,
     operator: Operator,
@@ -511,12 +537,14 @@ async def _resume_approved_or_already_resumed(
     request was made, fails closed with a ``denied`` envelope: the refusal
     takes the one-resumer claim, drops the stored run input, writes one
     audit row and is stored as the run result, like the release refusal.
-    A per-call ``fqdn`` in the agent's original ``target`` dict is
-    applied to that loaded target again
-    (:func:`~meho_backplane.operations.meta_tools.apply_target_fqdn_override`),
-    as it was for the call that parked, so the approved call reaches the
-    same virtual host; the stored settings are checked first, and the row
-    is never changed. A request with a preview hash must still build the same preview
+    The loaded target carries the per-call host the request recorded, and a
+    step's parent runs again on its own recorded target
+    (:func:`~meho_backplane.operations.approval_queue.rehydrate_run_target`).
+    A per-call ``fqdn`` in the agent's call that is not the recorded host is
+    refused
+    (:func:`~meho_backplane.operations.approval_queue.refuse_resume_if_call_host_differs`).
+    The row is never changed. A request with a preview hash must
+    still build the same preview
     (:func:`~meho_backplane.operations.approval_queue.refuse_resume_if_preview_changed`);
     else the run is refused and the refusal is stored as its result.
 
@@ -530,16 +558,20 @@ async def _resume_approved_or_already_resumed(
     from meho_backplane.operations.approval_handoff import consume as consume_handoff
     from meho_backplane.operations.approval_handoff import discard as discard_handoff
     from meho_backplane.operations.approval_queue import (
+        ApprovalNotFoundError,
+        RunTargets,
         claim_resume,
         get_request,
         persist_resume_result,
+        refusal_if_claim_lost_to_a_block,
         refuse_resume_if_asker_blocked,
+        refuse_resume_if_call_host_differs,
         refuse_resume_if_parent_changed,
         refuse_resume_if_preview_changed,
         refuse_resume_if_release_changed,
+        refuse_resume_if_step_has_no_parent,
         refuse_resume_if_target_changed,
     )
-    from meho_backplane.operations.meta_tools import apply_target_fqdn_override
     from meho_backplane.operations.op_class_of import request_op_class
     from meho_backplane.operations.shutdown_drain import is_draining, shutting_down_result
 
@@ -548,7 +580,24 @@ async def _resume_approved_or_already_resumed(
     # run later.
     op_id = str(call_arguments.get("op_id") or awaiting_envelope.get("op_id") or "")
     if is_draining():
-        return shutting_down_result(op_id).model_dump(mode="json")
+        # The same answer as the run after an approve: a block of the asker,
+        # read from the database, ends the request; else the claim stays free.
+        try:
+            async with get_sessionmaker()() as session:
+                stopping = await get_request(
+                    session, tenant_id=operator.tenant_id, request_id=approval_request_id
+                )
+        except ApprovalNotFoundError:
+            return shutting_down_result(op_id).model_dump(mode="json")
+        except Exception as exc:
+            # The claim stays free; nothing runs. The line holds no error text.
+            _log.warning(
+                "approval_wait_stop_read_failed",
+                approval_request_id=str(approval_request_id),
+                error_type=type(exc).__name__,
+            )
+            return shutting_down_result(op_id).model_dump(mode="json")
+        return await _stop_answer(operator, stopping, awaiting_envelope, approval_request_id)
 
     # Load the parked row (tenant-isolated). Its pre-generated
     # ``approval.request`` audit id is bound below so the resumed dispatch
@@ -575,8 +624,9 @@ async def _resume_approved_or_already_resumed(
             )
         return release_refusal.model_dump(mode="json")
 
-    # The login that asked must not be blocked when the approved call runs.
-    blocked_refusal = await refuse_resume_if_asker_blocked(operator, request)
+    # The login that asked must not be blocked when the approved call runs:
+    # read the block list fresh right before the claim.
+    blocked_refusal = await refuse_resume_if_asker_blocked(operator, request, fresh=True)
     if blocked_refusal is not None:
         if blocked_refusal.status == "already_resumed":
             return await _lost_claim_envelope(
@@ -594,8 +644,9 @@ async def _resume_approved_or_already_resumed(
     # like the release refusal above, so the request never runs later. A
     # lost claim returns what the claim winner stored: its own refusal, or
     # the result of its run.
-    resolved_target, target_refusal = await refuse_resume_if_target_changed(operator, request)
-    if target_refusal is not None:
+    targets = await refuse_resume_if_target_changed(operator, request)
+    if not isinstance(targets, RunTargets):
+        target_refusal = targets
         if target_refusal.status == "already_resumed":
             return await _lost_claim_envelope(
                 operator=operator,
@@ -603,20 +654,42 @@ async def _resume_approved_or_already_resumed(
                 approval_request_id=approval_request_id,
             )
         return target_refusal.model_dump(mode="json")
-    # The agent's call may name a per-call ``fqdn`` (the virtual host the
-    # connector sends in the HTTP Host header and the TLS server name). The
-    # park ran with it, so the approved run must too. Applied after the
-    # stored settings were checked, in memory only, before the preview is
-    # built again and before the re-dispatch.
-    apply_target_fqdn_override(resolved_target, call_arguments.get("target"))
+    # A step's request with no recorded parent is not the agent's own call:
+    # the agent's wait refuses it, on any target.
+    step_refusal = await refuse_resume_if_step_has_no_parent(operator, request)
+    if step_refusal is not None:
+        if step_refusal.status == "already_resumed":
+            return await _lost_claim_envelope(
+                operator=operator,
+                original_envelope=awaiting_envelope,
+                approval_request_id=approval_request_id,
+            )
+        return step_refusal.model_dump(mode="json")
+    # The target carries the host the request recorded. A per-call ``fqdn``
+    # in the agent's call that is not that host is refused.
+    host_refusal = await refuse_resume_if_call_host_differs(
+        operator, request, targets.run, call_arguments.get("target")
+    )
+    if host_refusal is not None:
+        if host_refusal.status == "already_resumed":
+            return await _lost_claim_envelope(
+                operator=operator,
+                original_envelope=awaiting_envelope,
+                approval_request_id=approval_request_id,
+            )
+        return host_refusal.model_dump(mode="json")
 
     # #5024, checked again: the stop may have come during the lookups
     # above. The claim and the custody row come next, so this is the last
     # point at which both are still untouched.
     if is_draining():
-        return shutting_down_result(op_id).model_dump(mode="json")
+        return await _stop_answer(operator, request, awaiting_envelope, approval_request_id)
 
-    if not await claim_resume(approval_request_id):
+    # The claim asks in the same statement that the login that asked is not blocked.
+    if not await claim_resume(approval_request_id, asker=request):
+        blocked = await refusal_if_claim_lost_to_a_block(operator, request)
+        if blocked is not None:
+            return blocked.model_dump(mode="json")
         return await _lost_claim_envelope(
             operator=operator,
             original_envelope=awaiting_envelope,
@@ -628,6 +701,14 @@ async def _resume_approved_or_already_resumed(
     # A composite sub-op park whose row only names the parent consumes it,
     # because the parent's params live only in the encrypted copy. The
     # decrypted parent stays in a local and is never written to the ORM row.
+    # The params the checks of the request read: the agent's own call has the
+    # params of the call; a step has its own saved params, on the row or in
+    # the one-time store.
+    own_params: dict[str, Any] = (
+        call_arguments.get("params") or {}
+        if request.resume_parent is None
+        else dict(request.params or {})
+    )
     async with get_sessionmaker()() as session:
         resume_parent = request.resume_parent
         parent_from_store = False
@@ -637,6 +718,7 @@ async def _resume_approved_or_already_resumed(
                 session, request.execution_handle, request.id, request.tenant_id
             )
             resume_parent = cast("dict[str, Any] | None", handoff.get("resume_parent"))
+            own_params = dict(cast("dict[str, Any]", handoff.get("params") or {}))
         else:
             await discard_handoff(session, approval_request_id, operator.tenant_id)
         await session.commit()
@@ -649,7 +731,7 @@ async def _resume_approved_or_already_resumed(
         return parent_refusal.model_dump(mode="json")
 
     preview_refusal = await refuse_resume_if_preview_changed(
-        operator, request, resolved_target, call_arguments.get("params") or {}
+        operator, request, targets.own, own_params
     )
     if preview_refusal is not None:
         return preview_refusal.model_dump(mode="json")
@@ -661,7 +743,8 @@ async def _resume_approved_or_already_resumed(
         request=request,
         call_arguments=call_arguments,
         resume_parent=resume_parent,
-        resolved_target=resolved_target,
+        resolved_target=targets.run,
+        saved_step=(own_params, targets.own),
     )
     # #3486: store the outcome, as the operator resume does, so the list and
     # show views move the request from ``started`` to ``executed`` or
@@ -682,6 +765,7 @@ async def _redispatch_approved(
     call_arguments: dict[str, Any],
     resume_parent: dict[str, Any] | None,
     resolved_target: Any,
+    saved_step: tuple[dict[str, Any], Any] | None = None,
 ) -> dict[str, Any]:
     """Run the approved call once more on the agent's task and return its envelope.
 
@@ -691,8 +775,8 @@ async def _redispatch_approved(
     re-enters its parent composite with the approved sub-op cleared; a direct
     park (``resume_parent IS NULL``) re-dispatches the agent's original call
     with two changes: the target is *resolved_target*, the one the row saved
-    by id (with the per-call ``fqdn`` of the agent's call applied again by
-    the caller), and ``connector_id`` is the catalog the row stored. The park
+    by id with the host the request recorded, and ``connector_id`` is the
+    catalog the row stored. A parent runs again on its own recorded target. The park
     may have run on a sibling catalog of the one the agent named (#3600), and
     that stored catalog is the one policy checked and the approver saw. The
     dispatcher never switches catalogs on an approved call, so the resume
@@ -701,7 +785,11 @@ async def _redispatch_approved(
     """
     from meho_backplane.auth.principal_block import checking_logins_for_steps
     from meho_backplane.operations._audit import parent_audit_id_var
-    from meho_backplane.operations.approval_queue import composite_resume_binding, requester_of
+    from meho_backplane.operations.approval_queue import (
+        asker_agent_name,
+        composite_resume_binding,
+        requester_of,
+    )
     from meho_backplane.operations.approved_run_rights import bind_approved_run
     from meho_backplane.operations.meta_tools import call_operation_with_approval
 
@@ -709,9 +797,11 @@ async def _redispatch_approved(
     try:
         with (
             # Each step of the run also checks the person who asked.
-            checking_logins_for_steps(request.principal_sub, request.tenant_id),
+            checking_logins_for_steps(
+                request.principal_sub, request.tenant_id, asker_agent_name(request)
+            ),
             # The rights of who asked are checked again for the run.
-            bind_approved_run(request),
+            bind_approved_run(request, parent=resume_parent, step=saved_step),
             composite_resume_binding(
                 subop_op_id=request.op_id,
                 subop_params_hash=request.params_hash,

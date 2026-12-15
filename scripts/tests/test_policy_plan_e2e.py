@@ -33,7 +33,10 @@ import policy_plan_covers as covers_module
 import policy_plan_e2e as runner_module
 from policy_plan_e2e_fixture import (
     CLIENT_ID,
+    FAKE_MISSING,
+    LEVEL_OPS,
     LOGINS,
+    MISSING_OPS,
     PLAN,
     REFRESH,
     SECRET,
@@ -59,7 +62,7 @@ from policy_plan_install import (
     _fault,
     _open,
 )
-from policy_plan_standin import CALLER_KEYS, StandInError, load_stand_in
+from policy_plan_standin import CALLER_KEYS, RETIRED_RULES, StandInError, load_stand_in
 
 EXAMPLE = cases_module.ROOT / "scripts/acceptance/policy-plan-e2e.example.yaml"
 
@@ -91,7 +94,7 @@ def example_policy_files() -> list[dict[str, Any]]:
 
 
 def _cells(plan: dict[str, Any]) -> set[str]:
-    """Every cell of the five tables, read straight from the data file."""
+    """Every cell of the six tables, read straight from the data file."""
     cells = {
         f"default_policy:{row['level']}:{caller['id']}"
         for row in plan["default_policy"]
@@ -108,7 +111,12 @@ def _cells(plan: dict[str, Any]) -> set[str]:
         for row in plan["approve"]
         for relation in plan["relations"]
     }
-    cells |= {f"rule_table:{row['rule']}" for row in plan["rule_table"]}
+    cells |= {f"rule_table:{row['rule']}" for row in plan["rule_table"] if "level" in row}
+    cells |= {
+        f"missing_attribute:{row['id']}:{caller['id']}"
+        for row in plan["missing_attribute"]["rows"]
+        for caller in plan["callers"]
+    }
     cells |= {
         f"imported_level:{row['stored']}:{column}"
         for row in plan["imported_level"]["rows"]
@@ -118,8 +126,15 @@ def _cells(plan: dict[str, Any]) -> set[str]:
     return cells
 
 
-#: The five tables of the data file that the generator reads.
-TABLES = ("default_policy", "hard_limit", "approve", "rule_table", "imported_level")
+#: The six tables of the data file that the generator reads.
+TABLES = (
+    "default_policy",
+    "hard_limit",
+    "approve",
+    "rule_table",
+    "missing_attribute",
+    "imported_level",
+)
 
 
 def _one_more_imported_level(plan: dict[str, Any], level: str) -> None:
@@ -133,6 +148,24 @@ def _one_more_imported_level(plan: dict[str, Any], level: str) -> None:
 def _cover_cell(line: dict[str, Any]) -> bool:
     """Whether *line* is of an agent-rule or a standing-grant case."""
     return bool(line["cell"].endswith((":agent_rule", ":standing_grant")))
+
+
+def _no_params(data: dict[str, Any]) -> None:
+    """An edit of the stand-in file: no operation takes parameters, so explain can ask each call."""
+    for op in data["levels"].values():
+        op["params"] = {}
+
+
+def _waits(lines: list[dict[str, Any]], way: str) -> list[dict[str, Any]]:
+    """The lines of *way* of a default-policy or hard-limit case with no cover that must wait."""
+    return [
+        x
+        for x in lines
+        if x["way"] == way
+        and x["cell"].startswith(("default_policy:", "hard_limit:"))
+        and x["expected"]["answer"] == "wait"
+        and not _cover_cell(x)
+    ]
 
 
 class GeneratorTest(unittest.TestCase):
@@ -265,7 +298,7 @@ class GeneratorTest(unittest.TestCase):
         self.assertEqual(len(never), 33)
         # The cases of the level of an imported operation never run either.
         imported = [c for c in cases if c["table"] == "imported_level"]
-        self.assertEqual(len(cases) - len(never) - len(imported), 81)
+        self.assertEqual(len(cases) - len(never) - len(imported), 90)
         reader = {cell for cell, value in request.items() if value == "reader_never_waits"}
         self.assertEqual(
             reader,
@@ -302,6 +335,67 @@ class GeneratorTest(unittest.TestCase):
             cases["approve:Reader:caution:own"]["expect"]["request"], "reader_never_waits"
         )
 
+    def test_a_rule_of_a_fact_that_is_not_declared_has_no_rule_table_case(self) -> None:
+        cases = cases_module.generate(PLAN)["cases"]
+        rules = [c["rule"] for c in cases if c["table"] == "rule_table"]
+        self.assertEqual(len(rules), 10)
+        self.assertFalse([rule for rule in rules if rule.endswith("_not_declared")])
+        not_declared = [r for r in PLAN["rule_table"] if r["rule"].endswith("_not_declared")]
+        self.assertEqual(len(not_declared), 6)
+        self.assertFalse([row["rule"] for row in not_declared if "level" in row])
+
+    def test_each_row_of_missing_attribute_has_one_case_per_kind_of_caller(self) -> None:
+        cases = {
+            c["id"]: c
+            for c in cases_module.generate(PLAN)["cases"]
+            if c["table"] == "missing_attribute"
+        }
+        rows = PLAN["missing_attribute"]["rows"]
+        self.assertEqual(len(cases), 15)
+        self.assertEqual(len(rows), 5)
+        for row in rows:
+            for caller in ("person", "personal_agent", "service_agent"):
+                case = cases[f"missing_attribute:{row['id']}:{caller}"]
+                expect = {
+                    "answer": row[caller]["answer"],
+                    "rule": row[caller]["rule"],
+                    "caller_kind": caller,
+                    "level": row["level"],
+                }
+                if row["kind"] == "package":
+                    expect["registered"] = row["registered"]
+                self.assertEqual(case["expect"], expect, case["id"])
+                self.assertEqual((case["row"], case["caller"]), (row["id"], caller))
+                self.assertEqual(case["cover"], "none")
+                self.assertEqual(case["ways"], cases_module.WAYS[caller])
+        # The answers of the fake install are written by hand, not read from the plan.
+        self.assertEqual(sorted(FAKE_MISSING), sorted(row["id"] for row in rows))
+
+    def test_a_changed_cell_of_missing_attribute_changes_its_case(self) -> None:
+        plan = copy.deepcopy(PLAN)
+        row = next(r for r in plan["missing_attribute"]["rows"] if r["id"] == "package_caution")
+        row["level"] = "dangerous"
+        row["person"] = {"answer": "wait", "rule": "model:waits_for_person"}
+        cases = {c["id"]: c for c in cases_module.generate(plan)["cases"]}
+        self.assertEqual(
+            cases["missing_attribute:package_caution:person"]["expect"],
+            {
+                "answer": "wait",
+                "rule": "model:waits_for_person",
+                "caller_kind": "person",
+                "level": "dangerous",
+                "registered": "caution",
+            },
+        )
+
+    def test_a_missing_attribute_row_without_an_answer_or_a_rule_stops_the_generator(self) -> None:
+        for key in ("answer", "rule"):
+            with self.subTest(key=key):
+                plan = copy.deepcopy(PLAN)
+                del plan["missing_attribute"]["rows"][0]["service_agent"][key]
+                with self.assertRaisesRegex(ValueError, "package_caution_marked .* service_agent"):
+                    cases_module.generate(plan)
+
     def test_the_command_writes_json(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / "cases.json"
@@ -324,8 +418,15 @@ class ExampleStandInTest(unittest.TestCase):
             "PPE_SERVICE_TOKEN",
         ]
         env = {name: f"value-{i}" for i, name in enumerate(names)}
-        found = load_stand_in(EXAMPLE, env, Hider(), cases["levels"], rules)
+        rows = [row["id"] for row in PLAN["missing_attribute"]["rows"]]
+        found = load_stand_in(EXAMPLE, env, Hider(), cases["levels"], rules, rows)
         self.assertEqual(set(found.levels), set(PLAN["levels"]))
+        # The example names an operation for four of the five rows.
+        self.assertEqual(
+            list(found.missing_attribute),
+            ["package_caution_marked", "package_caution", "package_safe", "import_no_preview"],
+        )
+        self.assertFalse([op.op_id for op in found.missing_attribute.values() if op.params])
         self.assertEqual(found.callers["person"].name, "operator")
         self.assertTrue(all(op.may_run for op in found.levels.values()))
         self.assertEqual(set(found.callers), set(CALLER_KEYS))
@@ -455,13 +556,13 @@ def _summary_counts(test: unittest.TestCase, text: str) -> tuple[int, ...]:
     return tuple(int(n) for n in found.groups())
 
 
-class RunnerTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.install = self.enterContext(FakeInstall())
-        self.cases = self.folder / "cases.json"
-        self.cases.write_text(json.dumps(cases_module.generate(PLAN)), encoding="utf-8")
-        self.cli = write_cli(self.folder)
+class _RunsTheRunner:
+    """What a test class needs to run the runner on the made-up install."""
+
+    folder: Path
+    install: FakeInstall
+    cases: Path
+    cli: Path
 
     def run_runner(self, *, edit: Any = None) -> tuple[int, str, str, list[dict[str, Any]]]:
         data = json.loads(stand_in_text(self.install.url, str(self.cli)))
@@ -479,6 +580,15 @@ class RunnerTest(unittest.TestCase):
         if out.exists():
             lines = [json.loads(x) for x in out.read_text().splitlines()]
         return code, stdout.getvalue(), stderr.getvalue(), lines
+
+
+class RunnerTest(_RunsTheRunner, unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.install = self.enterContext(FakeInstall())
+        self.cases = self.folder / "cases.json"
+        self.cases.write_text(json.dumps(cases_module.generate(PLAN)), encoding="utf-8")
+        self.cli = write_cli(self.folder)
 
     def test_all_cases_pass_on_a_build_that_equals_the_plan(self) -> None:
         code, text, _, lines = self.run_runner()
@@ -632,18 +742,15 @@ class RunnerTest(unittest.TestCase):
     def test_a_missing_list_of_approvers_or_may_approve_fails(self) -> None:
         self.install.no_approvers = True
         self.install.no_may_approve = True
-        code, _, _, lines = self.run_runner()
+        code, _, _, lines = self.run_runner(edit=_no_params)
         self.assertEqual(code, 1)
-        waits = [
-            x
-            for x in lines
-            if x["way"] == "mcp_preview"
-            and x["expected"]["answer"] == "wait"
-            and not _cover_cell(x)
-        ]
+        # A line of an operation that leaves out a fact does not compare who approves.
+        waits = _waits(lines, "explain")
         self.assertTrue(waits)
-        self.assertTrue(all(x["result"] == "fail" for x in waits))
-        self.assertIn("no list of who may approve", waits[0]["note"])
+        for line in waits:
+            self.assertEqual(line["result"], "fail", line)
+            self.assertIn("no list of who may approve", line["note"])
+            self.assertNotIn("approvers", line["got"])
         reads = [x for x in lines if x["way"] == "approval_read" and x["result"] in RAN]
         self.assertTrue(reads)
         for x in reads:
@@ -920,7 +1027,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual([x["cell"] for x in others], [cell])
         # The four groups still add up to every cell: the cell counts as not covered.
         cells, equal, different, proven, not_covered, differs = _summary_counts(self, text)
-        self.assertEqual(cells, 130)
+        self.assertEqual(cells, 139)
         self.assertEqual(equal + different + proven + not_covered, cells)
         self.assertEqual((proven, differs), (32, 1))
 
@@ -1083,9 +1190,130 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(line["result"], "not covered")
         self.assertIn("a known role limit", line["note"])
 
+    def test_a_preview_answer_without_approvers_gives_a_passing_line(self) -> None:
+        code, text, _, lines = self.run_runner()
+        self.assertEqual(code, 0, text)
+        shown = self.install.preview({"op_id": LEVEL_OPS["dangerous"]}, "agent")
+        self.assertEqual(shown["policy_verdict"], "needs-approval")
+        self.assertNotIn("approvers", shown)
+        waits = _waits(lines, "mcp_preview")
+        self.assertEqual(
+            {x["cell"] for x in waits},
+            {
+                f"default_policy:{level}:{caller}"
+                for level in ("caution", "dangerous", "destructive")
+                for caller in ("personal_agent", "service_agent")
+            }
+            | {f"hard_limit:destructive:{c}:none" for c in ("personal_agent", "service_agent")},
+        )
+        for line in waits:
+            self.assertEqual(line["result"], "pass", line)
+            self.assertEqual(line["expected"], {"answer": "wait"})
+            self.assertEqual(line["got"], {"answer": "wait"})
+
+    def test_a_list_of_approvers_in_a_preview_answer_is_not_read(self) -> None:
+        # An answer that still has the field: a wrong list, no list, and a value of another kind.
+        for shown in (["Readers"], [], None, "Admins", {"groups": ["Readers"]}):
+            with self.subTest(shown=shown):
+                self.install.override = {"preview": {"approvers": shown}}
+                code, text, _, lines = self.run_runner()
+                self.assertEqual(code, 0, text)
+                waits = _waits(lines, "mcp_preview")
+                self.assertTrue(waits)
+                for line in waits:
+                    self.assertEqual(line["result"], "pass", line)
+                    self.assertEqual(line["got"], {"answer": "wait"})
+
+    def test_a_wrong_answer_of_a_preview_still_fails_its_line(self) -> None:
+        self.install.override = {"preview": {"policy_verdict": "auto-execute"}}
+        code, _, _, lines = self.run_runner()
+        self.assertEqual(code, 1)
+        waits = _waits(lines, "mcp_preview")
+        self.assertTrue(waits)
+        for line in waits:
+            self.assertEqual(line["result"], "fail", line)
+            self.assertIn("expected wait, got run", line["note"])
+
+    def test_an_explain_line_compares_who_may_approve(self) -> None:
+        code, text, _, lines = self.run_runner(edit=_no_params)
+        self.assertEqual(code, 0, text)
+        waits = _waits(lines, "explain")
+        self.assertIn("default_policy:dangerous:person", {x["cell"] for x in waits})
+        self.assertIn("default_policy:caution:service_agent", {x["cell"] for x in waits})
+        for line in waits:
+            self.assertEqual(line["result"], "pass", line)
+            self.assertTrue(line["expected"]["approvers"], line)
+            self.assertEqual(line["got"]["approvers"], line["expected"]["approvers"])
+
+    def test_an_explain_line_expects_the_roles_of_the_plan_in_order(self) -> None:
+        _, _, _, lines = self.run_runner(edit=_no_params)
+        expected = {x["cell"]: x["expected"]["approvers"] for x in _waits(lines, "explain")}
+        every = ["Operator", "Admin", "Platform Admin"]
+        self.assertEqual(expected["default_policy:dangerous:person"], every)
+        self.assertEqual(expected["default_policy:destructive:person"], every[1:])
+        # Explain asks about a service login with no known person behind it:
+        # the plan's column ``unknown_requester``, where an Operator may not approve.
+        self.assertEqual(expected["default_policy:caution:service_agent"], every[1:])
+
+    def test_the_answer_for_a_service_login_with_nobody_behind_it_passes(self) -> None:
+        code, text, _, lines = self.run_runner(edit=_no_params)
+        self.assertEqual(code, 0, text)
+        by_cell = {x["cell"]: x for x in _waits(lines, "explain")}
+        line = by_cell["default_policy:caution:service_agent"]
+        self.assertEqual(line["result"], "pass", line)
+        self.assertEqual(line["got"]["approvers"], ["Admin", "Platform Admin"])
+
+    def test_another_list_of_approvers_fails_the_explain_line(self) -> None:
+        self.install.approvers_echo = "Reader"
+        code, _, _, lines = self.run_runner(edit=_no_params)
+        self.assertEqual(code, 1)
+        waits = _waits(lines, "explain")
+        self.assertTrue(waits)
+        for line in waits:
+            self.assertEqual(line["result"], "fail", line)
+            self.assertEqual(line["got"]["approvers"], ["Reader"])
+            self.assertIn("who may approve: expected", line["note"])
+        # The preview lines of the same cells compare no list, so they pass.
+        previews = _waits(lines, "mcp_preview")
+        self.assertTrue(previews)
+        self.assertEqual({x["result"] for x in previews}, {"pass"})
+
+    def test_a_list_without_the_platform_admin_fails_the_explain_line(self) -> None:
+        self.install.approvers_without = "Platform Admin"
+        code, _, _, lines = self.run_runner(edit=_no_params)
+        self.assertEqual(code, 1)
+        waits = _waits(lines, "explain")
+        self.assertIn("default_policy:destructive:person", {x["cell"] for x in waits})
+        for line in waits:
+            self.assertEqual(line["result"], "fail", line)
+            self.assertEqual(line["expected"]["approvers"][-1], "Platform Admin")
+            self.assertEqual(line["got"]["approvers"], line["expected"]["approvers"][:-1])
+            self.assertIn("Admin", line["got"]["approvers"])
+            self.assertIn("who may approve: expected", line["note"])
+
+    def test_a_group_kind_in_place_of_a_role_fails_the_explain_line(self) -> None:
+        self.install.approvers_echo = "MEHO-Admins"
+        code, _, _, lines = self.run_runner(edit=_no_params)
+        self.assertEqual(code, 1)
+        waits = _waits(lines, "explain")
+        self.assertTrue(waits)
+        for line in waits:
+            self.assertEqual(line["result"], "fail", line)
+            self.assertEqual(line["got"]["approvers"], ["(str of length 11)"])
+
+    def test_the_roles_in_another_order_fail_the_explain_line(self) -> None:
+        self.install.approvers_reversed = True
+        code, _, _, lines = self.run_runner(edit=_no_params)
+        self.assertEqual(code, 1)
+        waits = _waits(lines, "explain")
+        self.assertTrue(waits)
+        for line in waits:
+            self.assertEqual(line["result"], "fail", line)
+            self.assertEqual(line["got"]["approvers"], line["expected"]["approvers"][::-1])
+
     def test_a_token_in_a_returned_list_is_hidden_in_the_summary_and_json(self) -> None:
         self.install.approvers_echo = SECRET
-        code, text, err, _ = self.run_runner()
+        code, text, err, _ = self.run_runner(edit=_no_params)
         self.assertEqual(code, 1, err)
         fails = [x for x in text.splitlines() if "who may approve" in x]
         self.assertTrue(fails, text)
@@ -1225,6 +1453,7 @@ class RunnerTest(unittest.TestCase):
     def test_a_run_with_no_covered_cell_ends_with_an_error_code(self) -> None:
         def nothing(data: dict[str, Any]) -> None:
             data["levels"], data["rules"], data["roles"] = {}, {}, {}
+            data["missing_attribute"] = {}
             del data["cli"]
 
         code, text, _, lines = self.run_runner(edit=nothing)
@@ -1262,8 +1491,9 @@ class RunnerTest(unittest.TestCase):
         cases = cases_module.generate(PLAN)
 
         def no_rules(data: dict[str, Any]) -> None:
-            # The stand-in file may name only rules that the cases file has.
+            # The stand-in file may name only rules and rows that the cases file has.
             data["rules"] = {}
+            data["missing_attribute"] = {}
 
         def run_with(kept: list[dict[str, Any]]) -> tuple[int, str, int]:
             self.cases.write_text(json.dumps({**cases, "cases": kept}), encoding="utf-8")
@@ -1551,7 +1781,14 @@ class RunnerTest(unittest.TestCase):
         code, text, _, lines = self.run_runner()
         self.assertEqual(code, 0, text)
         explain = [x for x in lines if x["way"] == "explain"]
-        with_params = [x for x in explain if ":safe:" not in x["cell"] and not _cover_cell(x)]
+        # The stand-in operations of an operation that leaves out a fact take no parameters.
+        with_params = [
+            x
+            for x in explain
+            if ":safe:" not in x["cell"]
+            and not _cover_cell(x)
+            and not x["cell"].startswith("missing_attribute:")
+        ]
         self.assertTrue(with_params)
         for line in with_params:
             self.assertEqual(
@@ -1746,6 +1983,366 @@ _CASE_PATHS = (
 )
 
 
+class MissingAttributeTest(_RunsTheRunner, unittest.TestCase):
+    """The cases of an operation that leaves out a fact, alone, on the made-up install."""
+
+    def setUp(self) -> None:
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.install = self.enterContext(FakeInstall())
+        self.cases = self.folder / "cases.json"
+        cases = cases_module.generate(PLAN)
+        cases["cases"] = [c for c in cases["cases"] if c["table"] == "missing_attribute"]
+        self.cases.write_text(json.dumps(cases), encoding="utf-8")
+        self.cli = write_cli(self.folder)
+
+    def run_cases(self, edit: Any = None) -> tuple[int, str, str, dict[tuple[str, str], Any]]:
+        """Run the cases. Gives the lines by (row and kind of caller, way in)."""
+
+        def no_rules(data: dict[str, Any]) -> None:
+            data["rules"] = {}
+            if edit is not None:
+                edit(data)
+
+        code, text, err, lines = self.run_runner(edit=no_rules)
+        return code, text, err, {(x["cell"].split(":", 1)[1], x["way"]): x for x in lines}
+
+    def test_every_case_passes_on_a_build_that_equals_the_plan(self) -> None:
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 0, text)
+        # 5 rows: a person has 2 ways in, each kind of agent has 4.
+        self.assertEqual(len(lines), 50)
+        for (cell, way), line in lines.items():
+            with self.subTest(cell=cell, way=way):
+                row, caller = cell.split(":")
+                answer, rule = FAKE_MISSING[row]["cells"][caller]
+                if way == "console":
+                    self.assertEqual(line["result"], "not covered")
+                    self.assertEqual(line["note"], runner_module.CONSOLE_WAY)
+                    continue
+                self.assertEqual((line["result"], line["note"]), ("pass", ""), line)
+                expected = {"answer": answer}
+                if way in ("rest", "mcp_call"):
+                    # A call carries no level in force: the answer and the audit row.
+                    expected.update(rule=rule, caller_kind=caller)
+                    self.assertTrue(line["audit_id"])
+                else:
+                    if answer == "wait":
+                        # Only the reason text of an answer that waits names them.
+                        expected.update(level=FAKE_MISSING[row]["level"], rule=rule)
+                    if way == "mcp_preview" and row.startswith("package_"):
+                        expected["registered"] = FAKE_MISSING[row]["shown"]
+                self.assertEqual(line["expected"], expected)
+                self.assertEqual(line["got"], expected)
+        self.assertIn("cells: 15; ran and equal: 15; ran and different: 0;", text)
+        # Every request that a waiting call made is rejected at the end.
+        self.assertTrue(self.install.requests)
+        self.assertEqual({r["status"] for r in self.install.requests.values()}, {"rejected"})
+
+    def test_an_answer_that_runs_compares_no_level_in_force(self) -> None:
+        _, _, _, lines = self.run_cases()
+        self.assertEqual(
+            lines[("package_safe:service_agent", "mcp_preview")]["expected"],
+            {"answer": "run", "registered": "safe"},
+        )
+        self.assertEqual(
+            lines[("package_safe:service_agent", "explain")]["expected"], {"answer": "run"}
+        )
+        self.assertEqual(
+            lines[("package_caution:person", "explain")]["expected"], {"answer": "run"}
+        )
+
+    def test_another_level_in_force_fails_the_preview_and_the_explain_lines(self) -> None:
+        # MEHO names caution where the plan says dangerous.
+        self.install.missing = {"package_caution_marked": {"level": "caution"}}
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 1, text)
+        note = "level in force: expected dangerous, got caution"
+        for (cell, way), line in lines.items():
+            with self.subTest(cell=cell, way=way):
+                of_row = cell.startswith("package_caution_marked:")
+                if of_row and way in ("mcp_preview", "explain"):
+                    self.assertEqual((line["result"], line["note"]), ("fail", note))
+                    self.assertEqual(line["got"]["level"], "caution")
+                elif way != "console":
+                    self.assertEqual(line["result"], "pass", line)
+        self.assertIn(
+            f"[FAIL] missing_attribute:package_caution_marked:person (explain): {note}", text
+        )
+
+    def test_a_waiting_answer_that_names_no_level_in_force_fails(self) -> None:
+        self.install.no_level_in_reason = True
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        for (cell, way), line in lines.items():
+            with self.subTest(cell=cell, way=way):
+                waits = line["expected"]["answer"] == "wait"
+                if waits and way in ("mcp_preview", "explain"):
+                    self.assertEqual(
+                        (line["result"], line["note"]),
+                        ("fail", "the answer names no level in force"),
+                    )
+                    self.assertNotIn("level", line["got"])
+                elif way != "console":
+                    self.assertEqual(line["result"], "pass", line)
+
+    def test_a_level_word_that_is_not_a_level_is_written_as_its_kind_only(self) -> None:
+        self.install.missing = {"import_no_preview": {"level": "strict"}}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        line = lines[("import_no_preview:service_agent", "mcp_preview")]
+        # The word has the form of a level, but it is not one of the four.
+        self.assertEqual(line["got"]["level"], "(str of length 6)")
+        self.assertEqual(line["note"], "level in force: expected dangerous, got (str of length 6)")
+
+    def test_another_registered_level_fails_the_preview_line_of_a_package_row(self) -> None:
+        self.install.missing = {"package_caution": {"shown": "dangerous"}}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        note = "registered level (safety_level): expected caution, got dangerous"
+        for caller in ("personal_agent", "service_agent"):
+            line = lines[(f"package_caution:{caller}", "mcp_preview")]
+            self.assertEqual((line["result"], line["note"]), ("fail", note))
+        failed = [key for key, line in lines.items() if line["result"] == "fail"]
+        self.assertEqual(len(failed), 2)
+
+    def test_the_stored_level_of_an_imported_row_is_not_compared(self) -> None:
+        # The plan names no stored level for an imported row.
+        self.install.missing = {"import_no_preview": {"shown": "safe"}}
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 0, text)
+        line = lines[("import_no_preview:service_agent", "mcp_preview")]
+        self.assertEqual(
+            line["got"], {"answer": "wait", "level": "dangerous", "rule": "model:always_waits"}
+        )
+
+    def test_a_wrong_rule_on_the_audit_row_fails_the_call_lines(self) -> None:
+        self.install.wrong_rule = ("import_no_preview", "service_agent")
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        note = "audit row rule: expected model:always_waits, got model:wrong"
+        for way in ("rest", "mcp_call"):
+            line = lines[("import_no_preview:service_agent", way)]
+            self.assertEqual((line["result"], line["note"]), ("fail", note))
+        failed = [key for key, line in lines.items() if line["result"] == "fail"]
+        self.assertEqual(len(failed), 2)
+
+    def test_only_another_rule_in_the_reason_fails_the_preview_and_the_explain_lines(self) -> None:
+        # The answer, the level in force and the audit row are right. Only the
+        # rule in the reason text of the answer that waits is another one.
+        for caller, ways in (
+            ("person", ("explain",)),
+            ("service_agent", ("mcp_preview", "explain")),
+        ):
+            with self.subTest(caller=caller):
+                self.install.wrong_reason_rule = ("package_caution_marked", caller)
+                code, text, _, lines = self.run_cases()
+                self.assertEqual(code, 1, text)
+                note = "rule: expected model:waits_for_person, got model:wrong"
+                for way in ways:
+                    line = lines[(f"package_caution_marked:{caller}", way)]
+                    self.assertEqual((line["result"], line["note"]), ("fail", note))
+                    self.assertEqual(line["got"]["answer"], "wait")
+                    self.assertEqual(line["got"]["level"], "dangerous")
+                    self.assertEqual(line["got"]["rule"], "model:wrong")
+                failed = [key for key, line in lines.items() if line["result"] == "fail"]
+                self.assertEqual(len(failed), len(ways))
+                self.assertIn("ran and equal: 14; ran and different: 1;", text)
+
+    def test_another_rule_of_the_plan_s_cell_fails_every_line_that_ran(self) -> None:
+        # MEHO waits at the right level, but by another rule, for every kind of caller.
+        other = ("wait", "model:always_waits")
+        self.install.missing = {
+            "package_caution_marked": {
+                "cells": dict.fromkeys(("person", "personal_agent", "service_agent"), other)
+            }
+        }
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 1, text)
+        for (cell, way), line in lines.items():
+            with self.subTest(cell=cell, way=way):
+                if way == "console":
+                    continue
+                if not cell.startswith("package_caution_marked:"):
+                    self.assertEqual(line["result"], "pass", line)
+                elif way in ("mcp_preview", "explain"):
+                    note = "rule: expected model:waits_for_person, got model:always_waits"
+                    self.assertEqual((line["result"], line["note"]), ("fail", note))
+                else:
+                    note = "audit row rule: expected model:waits_for_person, got model:always_waits"
+                    self.assertEqual((line["result"], line["note"]), ("fail", note))
+        self.assertIn("ran and equal: 12; ran and different: 3;", text)
+
+    def test_a_waiting_answer_that_names_no_rule_fails(self) -> None:
+        self.install.no_rule_in_reason = True
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        for (cell, way), line in lines.items():
+            with self.subTest(cell=cell, way=way):
+                waits = line["expected"]["answer"] == "wait"
+                if waits and way in ("mcp_preview", "explain"):
+                    self.assertEqual(
+                        (line["result"], line["note"]), ("fail", "the answer names no rule")
+                    )
+                    self.assertNotIn("rule", line["got"])
+                    self.assertEqual(line["got"]["level"], line["expected"]["level"])
+                elif way != "console":
+                    self.assertEqual(line["result"], "pass", line)
+
+    def test_a_rule_in_the_reason_that_is_not_a_rule_id_is_written_as_its_kind_only(self) -> None:
+        other = ("wait", "model:" + "x" * 80)
+        self.install.missing = {
+            "import_no_preview": {
+                "cells": {**FAKE_MISSING["import_no_preview"]["cells"], "service_agent": other}
+            }
+        }
+        _, _, _, lines = self.run_cases()
+        line = lines[("import_no_preview:service_agent", "explain")]
+        # Too long for a rule id: the reason text names no rule the runner reads.
+        self.assertEqual((line["result"], line["note"]), ("fail", "the answer names no rule"))
+        self.assertNotIn("x" * 80, json.dumps(line))
+
+    def test_another_answer_fails_every_line_of_its_cell(self) -> None:
+        # The package operation with no mark waits for a person in the console,
+        # and the safe read waits for a service agent.
+        waits = ("wait", "model:waits_for_person")
+        self.install.missing = {
+            "package_caution": {
+                "cells": {**FAKE_MISSING["package_caution"]["cells"], "person": waits}
+            },
+            "package_safe": {
+                "cells": {**FAKE_MISSING["package_safe"]["cells"], "service_agent": waits}
+            },
+        }
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        line = lines[("package_caution:person", "explain")]
+        self.assertEqual((line["result"], line["note"]), ("fail", "expected run, got wait"))
+        for way in ("rest", "mcp_call", "mcp_preview", "explain"):
+            line = lines[("package_safe:service_agent", way)]
+            self.assertEqual(line["result"], "fail", line)
+            self.assertIn("expected run, got wait", line["note"])
+        failed = [key for key, line in lines.items() if line["result"] == "fail"]
+        self.assertEqual(len(failed), 5)
+
+    def test_a_row_with_no_operation_in_the_stand_in_file_is_not_covered(self) -> None:
+        def no_import(data: dict[str, Any]) -> None:
+            del data["missing_attribute"]["import_with_preview"]
+
+        code, text, _, lines = self.run_cases(no_import)
+        self.assertEqual(code, 0, text)
+        note = runner_module.NO_MISSING_OPERATION.format(row="import_with_preview")
+        for (cell, way), line in lines.items():
+            with self.subTest(cell=cell, way=way):
+                if way == "console":
+                    self.assertEqual(line["note"], runner_module.CONSOLE_WAY)
+                elif cell.startswith("import_with_preview:"):
+                    self.assertEqual((line["result"], line["note"]), ("not covered", note))
+                else:
+                    self.assertEqual(line["result"], "pass", line)
+        self.assertIn("cells: 15; ran and equal: 12; ran and different: 0;", text)
+        self.assertFalse(
+            [x for x in self.install.log if MISSING_OPS["import_with_preview"] in str(x)]
+        )
+
+    def test_an_operation_that_may_not_run_is_asked_only_by_preview_and_explain(self) -> None:
+        def no_run(data: dict[str, Any]) -> None:
+            data["missing_attribute"]["package_safe"]["may_run"] = False
+
+        code, text, _, lines = self.run_cases(no_run)
+        self.assertEqual(code, 0, text)
+        for way in ("rest", "mcp_call"):
+            line = lines[("package_safe:service_agent", way)]
+            self.assertEqual(line["result"], "not covered")
+            self.assertIn("does not let demo.missing.package_safe run", line["note"])
+        self.assertEqual(lines[("package_safe:service_agent", "mcp_preview")]["result"], "pass")
+        self.assertEqual(lines[("package_safe:service_agent", "explain")]["result"], "pass")
+
+    def test_a_row_the_cases_file_does_not_have_is_refused_in_the_stand_in_file(self) -> None:
+        def other_row(data: dict[str, Any]) -> None:
+            data["missing_attribute"]["package_destructive"] = {
+                "connector": "demo-1.0",
+                "op_id": "demo.other",
+            }
+
+        code, _, err, lines = self.run_cases(other_row)
+        self.assertEqual(code, 2)
+        self.assertEqual(lines, {})
+        self.assertIn("missing_attribute (entry 6): not a known key; known: ", err)
+        self.assertNotIn("package_destructive", err)
+
+
+class RetiredRulesTest(_RunsTheRunner, unittest.TestCase):
+    """A stand-in file from before the rows of an operation that leaves out a fact."""
+
+    def setUp(self) -> None:
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.install = self.enterContext(FakeInstall())
+        self.cases = self.folder / "cases.json"
+        self.cases.write_text(json.dumps(cases_module.generate(PLAN)), encoding="utf-8")
+        self.cli = write_cli(self.folder)
+
+    def test_the_retired_entries_are_the_plan_s_rules_with_no_level(self) -> None:
+        no_level = [row["rule"] for row in PLAN["rule_table"] if "level" not in row]
+        self.assertEqual(list(RETIRED_RULES), no_level)
+        self.assertEqual(len(RETIRED_RULES), 6)
+        cases = cases_module.generate(PLAN)["cases"]
+        self.assertFalse(
+            {c["rule"] for c in cases if c["table"] == "rule_table"} & {*RETIRED_RULES}
+        )
+
+    def test_a_file_with_retired_entries_stops_the_run_before_any_case(self) -> None:
+        def old_file(data: dict[str, Any]) -> None:
+            # As before: one operation for each of two of the six rules, and no new part.
+            del data["missing_attribute"]
+            for rule in ("deletes_not_declared", "effect_not_declared"):
+                data["rules"][rule] = {"connector": "demo-1.0", "op_id": f"demo.rule.{rule}"}
+
+        code, text, err, lines = self.run_runner(edit=old_file)
+        self.assertEqual(code, 2)
+        self.assertEqual((text, lines), ("", []))
+        # Nothing was sent: the run stopped at the stand-in file.
+        self.assertEqual(self.install.log, [])
+        self.assertIn("the stand-in file cannot be used (StandInError): ", err)
+        # Each retired entry that the file has is named, in the order of the plan, and no other.
+        self.assertIn("rules.effect_not_declared, rules.deletes_not_declared: retired.", err)
+        self.assertNotIn("cannot_be_undone_not_declared", err)
+        # What replaces them: the part missing_attribute, one operation for each row.
+        self.assertIn(
+            "the part missing_attribute names one operation for each row of an operation "
+            "that leaves out a fact: package_caution_marked, package_caution, package_safe, "
+            "import_with_preview, import_no_preview",
+            err,
+        )
+        self.assertIn("Remove each of these entries.", err)
+
+    def test_each_retired_entry_alone_stops_the_run(self) -> None:
+        for rule in RETIRED_RULES:
+            with self.subTest(rule=rule):
+
+                def old_file(data: dict[str, Any], rule: str = rule) -> None:
+                    data["rules"][rule] = {"connector": "demo-1.0", "op_id": "demo.other"}
+
+                code, _, err, lines = self.run_runner(edit=old_file)
+                self.assertEqual((code, lines), (2, []))
+                self.assertIn(f"rules.{rule}: retired.", err)
+
+    def test_an_unknown_rule_name_keeps_its_error(self) -> None:
+        def other_rule(data: dict[str, Any]) -> None:
+            data["rules"]["erases_not_declared"] = {"connector": "demo-1.0", "op_id": "demo.other"}
+
+        code, _, err, lines = self.run_runner(edit=other_rule)
+        self.assertEqual((code, lines), (2, []))
+        self.assertIn("rules (entry 11): not a known key; known: read, change, ", err)
+        self.assertNotIn("retired", err)
+        self.assertNotIn("erases_not_declared", err)
+
+    def test_a_file_with_no_retired_entry_runs(self) -> None:
+        code, text, err, lines = self.run_runner()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("retired", err)
+        self.assertTrue(lines)
+
+
 class RenewalTest(unittest.TestCase):
     """A login with a refresh token renews its token during a long run."""
 
@@ -1842,6 +2439,7 @@ class RenewalTest(unittest.TestCase):
 
         def one_rule(data: dict[str, Any]) -> None:
             data["rules"] = {"deletes": data["rules"]["deletes"]}
+            data["missing_attribute"] = {}
 
         edit = _with(with_covers, one_rule, with_renewal(self.install.url))
         started: list[str] = []
@@ -2510,6 +3108,7 @@ class CoverTest(unittest.TestCase):
             "connector_code_not_installed",
             "operation_left_out",
             "ingested_ops_not_accepted",
+            "imported_under_another_name",
             "target_required",
             "target_connector_mismatch",
             "connector_not_allowed",
@@ -2981,8 +3580,12 @@ def _says(step: str, why: str, login: str) -> str:
 
 
 def _no_rules(data: dict[str, Any]) -> None:
-    """An edit of the stand-in file for a cases file without the rule table."""
+    """An edit of the stand-in file for a cases file without the rule table.
+
+    Such a cases file has no case of an operation that leaves out a fact either.
+    """
     data["rules"] = {}
+    data["missing_attribute"] = {}
 
 
 class Wire:

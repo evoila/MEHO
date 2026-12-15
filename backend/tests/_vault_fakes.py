@@ -420,7 +420,14 @@ class _FakeKVv2:
         return {
             "data": {
                 "data": self.secret,
-                "metadata": {"version": self.version, "path": path},
+                # The metadata of a real KV v2 read, so a read that checks each part passes.
+                "metadata": {
+                    "version": self.version,
+                    "path": path,
+                    "created_time": "2026-01-01T00:00:00.000000Z",
+                    "deletion_time": "",
+                    "destroyed": False,
+                },
             }
         }
 

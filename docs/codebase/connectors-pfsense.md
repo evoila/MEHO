@@ -351,8 +351,7 @@ approval, unless an operator gave a standing grant for this op.
 The 6 destructive ops (#3232 nat/alias; #3313 the three teardown-inverse ops;
 #3850 `filter.rule.delete`) are `safety_level="destructive"` /
 `requires_approval=True` — the governed-delete tier: mandatory human approval
-(no agent path, no standing grant except a delete grant on an instance in
-sandbox mode (`docs/decisions/sandbox-mode.md`), no self-approval even under
+(no agent path, no standing grant, no self-approval even under
 break-glass, no
 satellite mint), a #3197 preview-hash binding, and a mandatory blast-radius
 statement naming the exact object. Each acts on exactly one object by stable
@@ -1163,15 +1162,9 @@ the user has no certificate). They are in the group `vpn`.
 A call of `csc.sync` or `rule.sync` with `compare_only` also waits for
 approval, like any other call of these ops.
 
-`user.create` and `user.delete` give or take a login, so a person approves
-each call: a standing grant never covers them (`declare_per_call_approval` in
-`op_classes.py`). A platform admin can turn approval off for such an operation,
-for the whole install or for one tenant's own copy. Both the console and the
-REST API or CLI need a written reason; the REST API and the CLI also need a
-fresh sign-in. The edit is written to the audit log. `user.create` makes a
-credential, so it keeps its approval: the edit does not end its wait. `user.delete`
-is `dangerous`, so it still waits because of its risk level, and a standing
-grant or a run approval still does not cover it. None of the five ops makes a copy of `config.xml`: pfSense
+`user.create` and `user.delete` give or take a login, and carry the mark
+`declare_per_call_approval` (`op_classes.py`). Since release 0.50 that mark
+no longer decides: the risk level does, and a standing grant or a run approval covers it by its risk level, up to `dangerous` ([policy.md](policy.md), "The decision of a call"). None of the five ops makes a copy of `config.xml`: pfSense
 keeps its own history of the file (Diagnostics > Backup & Restore > Config
 History).
 

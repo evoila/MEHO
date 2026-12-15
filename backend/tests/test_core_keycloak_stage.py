@@ -1637,6 +1637,53 @@ async def test_first_login_secret_without_a_key_stops_the_stage(realm_file: Path
     assert '"admin_password"' in str(caught.value)
 
 
+@pytest.mark.parametrize(
+    "password",
+    ["P" * 15, " " + "P" * 20, "P" * 20 + " ", "P" * 20 + "\n", "\t" + "P" * 20],
+)
+async def test_a_first_password_the_person_set_badly_stops_the_stage(
+    realm_file: Path, password: str
+) -> None:
+    store = FakeStore(
+        existing={"rel-core-first-login": {"admin_username": "admin", "admin_password": password}}
+    )
+    kc = _fresh()
+
+    with pytest.raises(RealmStageError) as caught:
+        await finish_realm(_plan(realm_file), _ENV, kc, store)
+
+    assert '"rel-core-first-login"' in str(caught.value)
+    assert password.strip() not in str(caught.value), "the message never holds the password"
+    assert kc.users == {}
+
+
+async def test_a_first_password_of_16_characters_makes_the_admin(realm_file: Path) -> None:
+    store = FakeStore(
+        existing={"rel-core-first-login": {"admin_username": "admin", "admin_password": "P" * 16}}
+    )
+    kc = _fresh()
+
+    await finish_realm(_plan(realm_file), _ENV, kc, store)
+
+    assert kc.users["admin"]["credentials"][0]["value"] == "P" * 16
+    assert kc.users["admin"]["requiredActions"] == ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]
+
+
+async def test_an_existing_admin_is_kept_even_with_a_short_stored_password(
+    realm_file: Path,
+) -> None:
+    """An upgrade never fails on a temporary password that was already changed."""
+    store = FakeStore(
+        existing={"rel-core-first-login": {"admin_username": "admin", "admin_password": "short"}}
+    )
+    kc = _fresh()
+    kc.users["admin"] = {"id": "u1", "username": "admin", "groups": [], "requiredActions": []}
+
+    await finish_realm(_plan(realm_file), _ENV, kc, store)
+
+    assert kc.users["admin"]["requiredActions"] == []
+
+
 async def test_fresh_install_makes_the_console_admin_in_realm_master(
     realm_file: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:

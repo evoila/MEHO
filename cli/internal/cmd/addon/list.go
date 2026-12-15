@@ -26,8 +26,9 @@ func newListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List the add-on pairings of your tenant (operator)",
 		Long: "list calls GET /api/v1/addons/pairings and prints one row per " +
-			"pairing: name, client id, negotiated contract version, paired at, " +
-			"and last seen ('never' when the add-on has not reported yet). " +
+			"pairing: name, client id, negotiated contract version, whether the " +
+			"add-on may use operations, paired at, and last seen ('never' when " +
+			"the add-on has not reported yet). " +
 			"Role: operator.",
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
@@ -94,11 +95,11 @@ func printListTable(w io.Writer, r *api.PairedAddonListResponse) {
 		fmt.Fprintln(w, "no add-ons paired in this tenant")
 		return
 	}
-	fmt.Fprintf(w, "%-24s %-30s %-9s %-21s %s\n",
-		"NAME", "CLIENT ID", "CONTRACT", "PAIRED AT", "LAST SEEN")
+	fmt.Fprintf(w, "%-24s %-30s %-9s %-11s %-21s %s\n",
+		"NAME", "CLIENT ID", "CONTRACT", "OPERATIONS", "PAIRED AT", "LAST SEEN")
 	for _, e := range r.Items {
-		fmt.Fprintf(w, "%-24s %-30s %-9d %-21s %s\n",
-			e.Name, e.KeycloakClientId, e.ContractVersion,
+		fmt.Fprintf(w, "%-24s %-30s %-9d %-11s %-21s %s\n",
+			e.Name, e.KeycloakClientId, e.ContractVersion, yesNo(e.OperationsAccess),
 			formatTime(e.PairedAt), formatLastSeen(e.LastSeenAt))
 	}
 }

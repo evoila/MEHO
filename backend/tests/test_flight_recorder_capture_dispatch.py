@@ -49,6 +49,8 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._target_hash_helpers import record_target_hash
 
 
 @pytest.fixture(autouse=True)
@@ -232,6 +234,8 @@ async def _insert_composite_descriptor(
             custom_notes=None,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
+            # A high-risk target: the made-up operation declares no change of rights.
+            changes_rights=False,
         )
     )
     await session.commit()
@@ -281,6 +285,8 @@ async def test_composite_substeps_under_one_parent_trace(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     await _insert_composite_descriptor(
         session=session,
@@ -340,6 +346,8 @@ async def test_composite_returning_error_result_writes_parent_row(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     await _insert_composite_descriptor(
         session=session,
@@ -411,6 +419,8 @@ async def test_jsonflux_reduction_span_recorded(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     result = await dispatch(
@@ -453,6 +463,8 @@ async def test_trace_header_keeps_the_request_id_and_the_caller(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     request_id = uuid.uuid4()
     structlog.contextvars.bind_contextvars(request_id=str(request_id))
@@ -480,9 +492,11 @@ async def test_trace_of_an_approved_call_belongs_to_the_agent_that_asked(
     """A person approves and runs the call; the agent that asked reads its trace."""
     from meho_backplane.api.v1.audit import _load_trace_for
     from meho_backplane.auth.operator import PrincipalKind
-    from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
-    from meho_backplane.operations._preview import AGENT_REQUESTER_RECORD_KEY
-    from meho_backplane.operations.approval_queue import _dispatch_resume_with_bound_context
+    from meho_backplane.db.models import ApprovalRequest
+    from meho_backplane.operations.approval_queue import (
+        _dispatch_resume_with_bound_context,
+        approve_request,
+    )
 
     tenant_id = uuid.uuid4()
     async with get_sessionmaker()() as s:
@@ -508,39 +522,39 @@ async def test_trace_of_an_approved_call_belongs_to_the_agent_that_asked(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        requires_approval=True,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
-    request = ApprovalRequest(
-        id=uuid.uuid4(),
-        tenant_id=tenant_id,
-        run_id=None,
-        principal_sub="agent-1",
-        principal_kind="agent",
-        op_id="vault.kv.list",
+    agent = _make_operator(tenant_id).model_copy(
+        update={"sub": "agent-1", "principal_kind": PrincipalKind.AGENT}
+    )
+    await give_read_everything(tenant_id, "agent-1")
+    parked = await dispatch(
+        operator=agent,
         connector_id="vault-1.x",
-        target_id=None,
-        params_hash="0" * 64,
+        op_id="vault.kv.list",
+        target=_FakeTarget(),
         params={},
-        # The record of the agent that asked, as a park stores it.
-        proposed_effect={
-            AGENT_REQUESTER_RECORD_KEY: {
-                "sub": "agent-1",
-                "principal_kind": "agent",
-                "client_id": None,
-                "tenant_role": "operator",
-                "act": None,
-            }
-        },
-        status=ApprovalRequestStatus.APPROVED.value,
-        reviewed_by="person-approver",
-        created_at=datetime.now(UTC),
-        expires_at=datetime.now(UTC),
     )
-    approver = _make_operator(tenant_id).model_copy(update={"sub": "person-approver"})
+    assert parked.status == "awaiting_approval", parked.error
+    request_id = uuid.UUID(parked.extras["approval_request_id"])
+    approver = _make_operator(tenant_id).model_copy(
+        update={"sub": "person-approver", "tenant_role": TenantRole.TENANT_ADMIN}
+    )
+    async with get_sessionmaker()() as s:
+        await approve_request(s, request_id, operator=approver, params={})
+        await s.commit()
+        request = await s.get(ApprovalRequest, request_id)
+    assert request is not None
+    target = _FakeTarget(request.target_id)
+    # The target is a stand-in, not a stored row (record_target_hash).
+    request = await record_target_hash(request_id, target)
 
     result = await _dispatch_resume_with_bound_context(
         operator=approver,
         request=request,
-        resolved_target=_FakeTarget(),
+        resolved_target=target,
         effective_params={},
     )
 
@@ -580,6 +594,8 @@ async def test_f7_forced_record_trace_failure_leaves_dispatch_and_audit_intact(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     async def _boom(**_kwargs: Any) -> None:

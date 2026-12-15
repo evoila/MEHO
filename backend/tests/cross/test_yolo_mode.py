@@ -117,7 +117,12 @@ def test_settings_read_both_values(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_delegated_decision_setting_is_gone() -> None:
     assert "approval_allow_delegated_decision" not in type(get_settings()).model_fields
     pattern = re.compile(r"APPROVAL_ALLOW_DELEGATED_DECISION")
-    hits = [p for p in _SRC.rglob("*.py") if pattern.search(p.read_text(encoding="utf-8"))]
+    # ``removed_variables`` is the one module that names old variables.
+    hits = [
+        p
+        for p in _SRC.rglob("*.py")
+        if p.name != "removed_variables.py" and pattern.search(p.read_text(encoding="utf-8"))
+    ]
     assert hits == []
 
 

@@ -1125,16 +1125,23 @@ WRITE_OPS: tuple[PfSenseOp, ...] = (
 )
 
 
-def _route_static_add_defaults(params: Mapping[str, Any]) -> dict[str, Any]:
+def _route_network_as_sent(params: Mapping[str, Any]) -> Any:
+    """The network as MEHO sends it. A network that MEHO refuses shows as the caller wrote it."""
     try:
-        network = _validate_network_cidr(params.get("network"))
+        return _validate_network_cidr(params.get("network"))
     except ValueError:
-        network = str(params.get("network"))
-    return {"descr": f"meho: static route {network}"}
+        return params.get("network")
+
+
+def _route_static_add_defaults(params: Mapping[str, Any]) -> dict[str, Any]:
+    return {"descr": f"meho: static route {_route_network_as_sent(params)}"}
 
 
 def _route_static_add_sentence(params: Mapping[str, Any]) -> str:
-    network, gateway = params.get("network"), params.get("gateway")
+    network, gateway = _route_network_as_sent(params), params.get("gateway")
+    descr = params.get("descr")
+    if isinstance(descr, str):
+        descr = descr.strip()
     return (
         "MEHO checks the network, the gateway name and the description. When a check fails, "
         "MEHO refuses the call and sends nothing. Otherwise it reads config.xml on the "
@@ -1142,7 +1149,7 @@ def _route_static_add_sentence(params: Mapping[str, Any]) -> str:
         f"is not in it, or when a route to {network} uses another gateway. When a route to "
         f"{network} through {gateway} is there, it sends nothing more. Else it runs a "
         f"pfSsh.php script that adds the route to {network} through the gateway {gateway} "
-        f"with the description '{params.get('descr')}', saves the config (write_config) and "
+        f"with the description '{descr}', saves the config (write_config) and "
         "applies the routes (system_routing_configure). MEHO cannot undo this change."
     )
 

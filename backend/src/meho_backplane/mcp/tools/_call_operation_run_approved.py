@@ -58,7 +58,7 @@ _PROPERTY: Final[dict[str, Any]] = {
     "format": "uuid",
     "description": (
         "Only when the answer of your call had `extras.requester_runs_once: "
-        "true`: after a second person approved, send the same `connector_id` "
+        "true`: after the approval, send the same `connector_id` "
         "and `op_id` with this set to its `extras.approval_request_id`. MEHO "
         "runs your request once, as it was stored, and only you get the "
         "answer. A second call is refused."

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -39,6 +40,7 @@ from meho_backplane.db.models import AgentPermission, ApprovalRequest, AuditLog,
 from meho_backplane.operations import DispatchChild, dispatch, register_typed_operation
 from meho_backplane.operations.approval_queue import approve_request
 from meho_backplane.operations.composite import composite_resume_state, enforce_subop_policy
+from tests._agent_grants import give_read_everything
 
 TENANT_ID = UUID("00000000-0000-0000-0000-00000000427a")
 CONNECTOR_ID = "vault-1.x"
@@ -315,6 +317,9 @@ async def register_composite(
             custom_notes=None,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
+            # Every Vault target is high risk: the made-up operation declares
+            # that it changes no rights, so it keeps its own level there.
+            changes_rights=False,
         )
     )
     await session.commit()
@@ -326,7 +331,13 @@ async def register_composite(
 
 
 async def deny_step_for(who: Operator) -> None:
-    """Give *who* a ``deny`` row for the denied step (an agent's request would wait, #3980)."""
+    """Give *who* a ``deny`` row for the denied step (an agent's request would wait, #3980).
+
+    *who* also gets the "read everything" grant, so the call of the
+    operation itself is not refused for a missing grant. The ``deny`` row
+    names the step, so it decides for the step.
+    """
+    await give_read_everything(who.tenant_id, who.sub)
     async with get_sessionmaker()() as s:
         s.add(
             AgentPermission(
@@ -410,3 +421,50 @@ def assert_wait_row(found: AuditLog, result: OperationResult) -> None:
     assert found.payload["result_status"] == "awaiting_approval"
     assert found.payload["error"]["approval_request_id"] == result.extras["approval_request_id"]
     assert result.audit_id == found.id
+
+
+async def store_step_rows(
+    connector_id: str, step_ids: Iterable[str], *, level: str = "safe"
+) -> None:
+    """Store one operation row for each declared step of a multi-step operation.
+
+    The level code reads the stored row of each declared step. A declared
+    step with no stored row counts as ``destructive``, and then every call
+    of the whole operation waits. A test that needs its made-up operation
+    to run stores a row for each step first, as an install has one for each
+    real step. Each row is a typed operation at *level* that declares no
+    change of rights, so the whole operation keeps its own level and the
+    step gate decides the step. A step that has a row keeps it.
+    """
+    from meho_backplane.operations._lookup import parse_connector_id
+
+    product, version, impl_id = parse_connector_id(connector_id)
+    async with get_sessionmaker()() as session, session.begin():
+        for step_id in step_ids:
+            found = await session.scalar(
+                select(EndpointDescriptor.id).where(
+                    EndpointDescriptor.product == product,
+                    EndpointDescriptor.version == version,
+                    EndpointDescriptor.impl_id == impl_id,
+                    EndpointDescriptor.op_id == step_id,
+                )
+            )
+            if found is not None:
+                continue
+            session.add(
+                EndpointDescriptor(
+                    tenant_id=None,
+                    product=product,
+                    version=version,
+                    impl_id=impl_id,
+                    op_id=step_id,
+                    source_kind="typed",
+                    summary="A declared step.",
+                    description="A declared step of a made-up multi-step operation.",
+                    parameter_schema={"type": "object"},
+                    safety_level=level,
+                    requires_approval=False,
+                    is_enabled=True,
+                    changes_rights=False,
+                )
+            )

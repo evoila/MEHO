@@ -103,3 +103,38 @@ def test_non_numeric_limit_fails_at_install() -> None:
     result = _helm_template("--set", "config.dispatchRateLimitPerMinute=many")
     assert result.returncode != 0
     assert "dispatchRateLimitPerMinute" in result.stderr
+
+
+# The two per-person limits on approval steps. The defaults are the
+# defaults of the settings (``tests/test_approval_rate_limit.py``).
+
+
+def test_the_approval_step_limits_have_the_defaults_of_the_settings() -> None:
+    result = _helm_template()
+    assert result.returncode == 0, result.stderr
+    data = _config_map_data(result.stdout)
+    assert data["APPROVAL_TOUCH_START_LIMIT"] == "10"
+    assert data["APPROVAL_DECIDE_LIMIT"] == "60"
+
+
+def test_the_approval_step_limits_can_be_changed_and_turned_off() -> None:
+    result = _helm_template(
+        "--set-string",
+        "config.approvalTouchStartLimit=3",
+        "--set-string",
+        "config.approvalDecideLimit=0",
+    )
+    assert result.returncode == 0, result.stderr
+    data = _config_map_data(result.stdout)
+    assert data["APPROVAL_TOUCH_START_LIMIT"] == "3"
+    assert data["APPROVAL_DECIDE_LIMIT"] == "0"
+
+
+@pytest.mark.parametrize("name", ["approvalTouchStartLimit", "approvalDecideLimit"])
+@pytest.mark.parametrize("value", ["many", "-1", "1.5", ""])
+def test_an_approval_step_limit_that_is_not_a_whole_number_stops_the_render(
+    name: str, value: str
+) -> None:
+    result = _helm_template("--set-string", f"config.{name}={value}")
+    assert result.returncode != 0
+    assert name in result.stderr

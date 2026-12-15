@@ -45,7 +45,7 @@ from meho_backplane.main import app
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.registry import get_tool
 from meho_backplane.mcp.schemas import INVALID_PARAMS
-from tests._register_runs_as_approved import person_register_runs_as_approved  # noqa: F401
+from tests._agent_grants import give_read_everything
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
     client_with_operator,  # noqa: F401 — pytest-discovered fixture
@@ -53,10 +53,8 @@ from tests.mcp_test_fixtures import (
     required_settings_env,  # noqa: F401 — pytest-discovered autouse fixture
 )
 
-# MCP calls come with a token; these tests check executed writes (#3980).
-pytestmark = pytest.mark.usefixtures(
-    "person_token_writes_run_at_once", "person_register_runs_as_approved"
-)
+# MCP calls come with a token; these tests check executed writes.
+pytestmark = pytest.mark.usefixtures("person_token_runs_up_to_dangerous")
 
 _TOOL = "meho_targets_register"
 
@@ -359,6 +357,7 @@ async def test_agent_principal_parks_as_needs_approval(
 ) -> None:
     """An agent-principal registration parks; no target row lands."""
     client, _op = _agent_admin_client
+    await give_read_everything(OPERATOR_TENANT_ID, "agent:onboarder")
     result = _register_call(
         client, 1, {"name": "agent-rke2", "product": "vault", "host": "vault.example"}
     ).json()["result"]

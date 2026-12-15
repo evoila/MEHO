@@ -1328,10 +1328,26 @@ async def test_needs_approval_target_is_403_denied(client: TestClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_without_deny_row_uses_the_target_default(client: TestClient) -> None:
-    """An agent with no matching row is allowed: a docs lookup is a safe read."""
+async def test_agent_with_no_matching_row_is_403_denied(client: TestClient) -> None:
+    """An agent with no matching row is refused, also for a docs lookup, which is a safe read."""
     await _seed_global_collection(backend=_SOFT_SCOPE_ON)
     await _seed_target()
+    response, fake_corpus = _post_search(client, {"target": "vcenter-01"}, principal_kind="agent")
+
+    assert response.status_code == 403, response.text
+    detail = response.json()["detail"]
+    assert detail["error"] == "denied"
+    assert detail["query"] == "vcenter-01"
+    assert detail["reason"].startswith("agent_no_grant:")
+    fake_corpus.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_agent_with_an_auto_execute_row_uses_the_target_default(client: TestClient) -> None:
+    """An agent whose row runs the call at once is allowed, and the target sets the scope."""
+    await _seed_global_collection(backend=_SOFT_SCOPE_ON)
+    target_id = await _seed_target()
+    await _deny_target(target_id, principal_sub="op-target", verdict="auto-execute")
     response, fake_corpus = _post_search(client, {"target": "vcenter-01"}, principal_kind="agent")
 
     assert response.status_code == 200, response.text

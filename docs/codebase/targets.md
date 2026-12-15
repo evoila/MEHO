@@ -177,6 +177,58 @@ Only these four routes take an id. The `target` argument of
 `call_operation` and every other caller of `resolve_target` still take
 a name or an alias only. Tests: `tests/test_api_v1_targets_by_id.py`.
 
+## The view of the targets that every lookup uses
+
+A caller may see only some targets of its tenant. An MCP session with a
+profile that has a connector list sees only the targets of those
+connectors. A hosted agent with a connector list sees only the targets of
+its connectors. `targets/caller_view.py` holds this view, and the
+resolver (`targets/resolver.py`) uses it in every step:
+
+- a hit of the name or alias step outside the view is no hit, so the
+  next step runs as for a name that no target has;
+- the near-miss names of a `no_target` answer and the targets of an
+  `ambiguous_target` answer are only targets inside the view. When the view
+  can leave out targets, MEHO reads the candidates in pages of 50, by name,
+  and stops at 5 names inside the view, at the end of the rows, or after
+  10 pages;
+- `resolve_target_by_id` gives `None` for a target outside the view, also
+  after a row lock: the view is checked on the values the lock loaded.
+
+So a target outside the view gets the same answer, field by field, as a
+name or id that no target has. The view is applied first, and every
+answer or error text is built from the rows inside it.
+
+Each entrance binds one view on purpose:
+
+| Entrance | View |
+|---|---|
+| `dispatch`, `call_operation`, `preview_operation` (`binds_caller_view`) | The caller's: the MCP profile of the session, and a hosted agent's connector list. In the run of an approved request, the profile of the session that asked. |
+| The MCP tool call (`handle_tools_call`) and a hosted agent's tool | The caller's. |
+| The checks that open an approved run, the target the run loads, and the run (`asker_view`) | The view the request saved: the recorded profile and the connector list the request stored. |
+| A signed-in REST call (after the sign-in step, `_bind_operator`) | The whole tenant. REST has no MCP profile. |
+| A signed-in console page in a chosen tenant (`UISessionMiddleware`) | The whole tenant. |
+| MEHO's own background loops (`_start_background_tasks_or_none`) | MEHO's own work: the whole tenant. |
+
+A read of a target row with no bound view raises `NoTargetViewError`:
+MEHO cannot tell whose view counts, so it reads nothing. A request with
+no sign-in binds no view.
+
+Code that reads the target table itself, outside the resolver, is in a
+folder whose readers see the whole tenant (REST routes, console pages,
+MEHO's own jobs, the audit query, the topology graph) or on a reviewed
+list with its reason. `tests/cross/test_target_lookups_use_the_caller_view.py`
+reads every module of the package and fails on a read on no list. A few
+such reads keep only the rows inside the view themselves
+(`rows_in_view`): the Azure subscription set and the Azure inventory read,
+and the certificate pin of an HTTP probe.
+
+In tests, a test file that reads targets with no entrance is on one list,
+`tests/_target_view_test_default.py`, and gets the view of the whole
+tenant. Every other test gets no view, so a missing binding at an entrance
+fails its test. `tests/cross/test_target_view_test_default.py` keeps that list
+short. Tests: `tests/test_target_view_answers.py`.
+
 ## Key types
 
 | Symbol | Where | Role |
@@ -302,7 +354,8 @@ the operation answers with an invalid-parameters error that names the
 Every target stores `high_risk` (yes or no) and `high_risk_source`:
 who set the mark, `meho` or `admin`. Migration `0199` adds both
 columns; a CHECK allows only `meho`, `admin` or `NULL` as the source.
-The code is in `targets/high_risk.py`. No decision reads the mark yet.
+The code is in `targets/high_risk.py`. Since release 0.50 the decision of
+every call reads the mark (`decide_call`, through `level_in_force`).
 
 **MEHO marks its own components by itself**, with the source `meho`
 (`meho_own_reason`):
@@ -360,7 +413,9 @@ through these two functions. `apply_target_update` also calls
 `mark_meho_own` before the change, so a row from before the mark keeps
 its `meho` mark when its address changes.
 
-- A `meho` mark is never taken off, also when the address changes later.
+- A `meho` mark is never taken off, also when the address changes later
+  (`targets.unmark_high_risk` refuses it, see "Setting the mark and taking
+  it off").
 - A target at the same `host` or `fqdn` as a high-risk live target of
   the same tenant gets the mark with the source `admin`. A high-risk
   target here has the stored mark, or is one of MEHO's own components by
@@ -369,7 +424,8 @@ its `meho` mark when its address changes.
 - A fail-closed answer is not stored: a stored `meho` mark never goes
   away, and the reader gives the fail-closed answer by itself.
 
-**A target change never sets or clears the mark by a sent value.** It
+**A target change never sets or clears the mark by a sent value.** Only
+`targets.mark_high_risk` and `targets.unmark_high_risk` do. A target change
 only takes a lowering away when the address changes (see above). `high_risk` and
 `high_risk_source` are not fields of `TargetCreate` or `TargetUpdate`,
 so a body that sends them gets 422. The two names are refused as keys
@@ -396,6 +452,138 @@ off, these answers are as before.
 `vault` row, a `postgres` row at the host of the database it runs on,
 and a `keycloak` row at the host of the Keycloak addresses in its
 environment.
+
+### Setting the mark and taking it off
+
+Two typed operations of the target registry change the stored mark. The
+code is in `connectors/targets/high_risk_ops.py`; the module registers
+everything of the two operations by itself when it is imported.
+
+| Operation | What it does | Who may ask (a person) | Who approves |
+|---|---|---|---|
+| `targets.mark_high_risk(target_id)` | stores the mark with the source `admin` | Admin or Platform Admin | Admin or Platform Admin |
+| `targets.unmark_high_risk(target_id, reason)` | takes the stored mark off | Platform Admin | Platform Admin, in the web console |
+
+- Both are registered `destructive`, with a `level_reason`. Every call
+  waits for a person, needs a preview first (`preview_operation`, then the
+  call with its `preview_hash`), and no standing grant or run approval
+  covers it.
+- Both have the role floor `tenant_admin` (`register_role_floor`): a
+  person below it who asks is refused, and so is an approver below it. An
+  agent login or a service login below the role waits for a person.
+- Who approves is decided by the level, not by a rule of these two
+  operations. The mark raises the level of a call on the marked target
+  (`policy/level.py`, reason `high_risk_target`), and the two operations
+  are `destructive` themselves. The one approve rule (`may_approve` in
+  `policy/approve_rule.py`) then decides at that level: an Admin or a
+  Platform Admin approves a `destructive` call, an Operator does not. The
+  approve checks and the run after the approval read the role with
+  `Operator.effective_tenant_role`, so a Platform Admin counts as Admin in
+  every tenant, also with the Operator role group there, and no floor
+  limits them.
+- The check of the person who asks reads the same role
+  (`asker_floor_denial`), for both operations. So a Platform Admin whose
+  role group in the tenant is Operators or Readers can ask for a set, and
+  the request waits for approval like an Admin's.
+- The take-off has a requester check (`unmark_requester_refusal`): a
+  person who is not a Platform Admin is refused. An agent login, a service
+  login and a hosted agent run are not refused there: the call waits.
+- The take-off is registered as a change of rights
+  (`register_rights_change_op`), with
+  `register_platform_admin_approves`. So `check_rights_change_approval`
+  in `operations/grant_approval.py` refuses every approver who is not a
+  Platform Admin, and refuses every approve outside the web console (the
+  command line and REST). That is the one place of the check; every
+  approve path runs it (`_check_approver_group` in
+  `operations/approval_queue.py`).
+- The target is named by its id, never by its name. It is found only when
+  the caller may see it (`_find`): a target of another tenant, for a
+  hosted agent with a list of connectors a target of a connector outside
+  the list (`targets_within_limit`), and for an MCP session a target of a
+  connector outside its profile (`profile_target_denial`, as in
+  `list_targets`), counts as not there. That holds in the preview, before
+  the call waits and when it runs.
+- **A call that names two targets.** A call can carry a target of its own
+  (`target` of `call_operation`). It must be the target that `target_id`
+  names. Else the call is refused before it waits (also in
+  `preview_operation`) and again when it runs, and nothing changes.
+- **MEHO's policy for the target.** The dispatcher asks the policy gate
+  with the target of the call, and that is empty here. So the check before
+  the wait (`_before_wait_check`) asks the gate again with the found
+  target, and refuses the call when the gate refuses it. The one check of
+  the approved call runs in the dispatcher, once, on the call as it was
+  approved. The approved run then checks the call again on the found target
+  (`_refuse_if_asker_may_not_now`, with `approved_call_refusal_on`): the
+  rights of the login that asked on that target, and the level of the call
+  on that target against the approval. It does not take a second use of the
+  approval. So a rule for one target counts, for example an agent grant that
+  refuses the operation on it, also when the grant was made while the call
+  waited.
+- **An id that names no target the caller may see.** The preview answers
+  `ok`, shows no target, and says "no live target with this id in your
+  tenant". It holds no "what else is affected" block, so a call with its
+  hash does not wait: MEHO refuses it. A run fails with "no live target".
+  A target the caller may not see gets exactly these answers.
+- **Refused for everyone** (`take_off_refusal`): a take-off of a mark with
+  the source `meho`, of a target that is one of MEHO's own components now
+  (`meho_own_reason`, also when MEHO cannot read its settings), and of
+  every Keycloak target. A take-off on a Keycloak target needs a check of
+  the target's login keys, and no code reads them at a take-off yet, so
+  the target stays high risk. The refusal comes before the call waits
+  (`register_park_check`, also in `preview_operation`) and again on the
+  locked row when an approved call runs.
+- A set on a target that is one of MEHO's own components stores the
+  source `meho` (`mark_meho_own`). A set on a marked target keeps who set
+  the mark. A set on a lowered Keycloak target marks it again.
+- A take-off needs a `reason`. A missing reason and a reason that looks
+  like a secret (`reason_refusal`) are refused before the call waits.
+- **The preview** names the target (id, name, product, `host`, `fqdn`),
+  says what changes ("every call that changes rights, or that stores or
+  makes a credential, will need an Admin"; for a take-off: the extra need
+  for an Admin that the mark adds goes away, and every operation keeps its
+  own approval rules), and
+  holds the "what else is affected" block (`blast_radius`). Under
+  `target_now` it holds the target as it is at the request: name, product,
+  `host`, `port`, `fqdn`, `tls_server_name` and the stored mark. Right
+  before an approved call runs, MEHO reads the target again and refuses
+  the run when one of these changed (`register_state_pin`). The handler
+  compares once more, on the locked row and in the transaction that
+  changes the mark (`_refuse_if_changed_since_approval`, with the card
+  from `approved_preview`). So a change of the target that commits between
+  the first check and the lock changes nothing: the run is refused.
+- **Can the earlier state be brought back?** The preview says it for the
+  target of the call, in `undo` and in the `irreversibility` of the block.
+  A set on a plain target: "A Platform Admin can take the mark off again"
+  (`reversible`). A set on a Keycloak target, and on one of MEHO's own
+  components: it cannot be undone, because MEHO refuses the take-off there
+  (`permanent`). A take-off: "An Admin can set the mark again".
+- **The audit row of a run** names the target in `target_id`, also for a
+  refused run, so an audit query for the target finds it. The dispatcher
+  runs both operations with no target of their own; the handler names the
+  target with `name_changed_target`
+  (`operations/audit_changed_target.py`), and the audit writer stores it.
+  It comes before a target the call carries: it is the row the handler
+  changed.
+- **The audit rows of the approval request** (the request and the
+  decision) name the target too. Both operations register where their
+  card names it (`register_card_target`), and the audit writer of the
+  approval queue reads it (`card_target_id`). A run that MEHO refuses
+  before the handler, because the target is not the one on the card, gets
+  one `approval.resume` row with the target and the error code
+  (`refuse_resume_if_preview_changed` in `operations/approval_queue.py`).
+
+Ways in: `call_operation` on MCP and REST (no own MCP tool), the commands
+`meho targets mark-high-risk <name, alias or id>` and
+`meho targets unmark-high-risk <name, alias or id> --reason <text>`
+(`cli/internal/cmd/targets/high_risk.go`: they read the target's id,
+preview, then call with the preview hash, and print the id of the approval
+request), and two buttons in the target edit window of the console
+(`ui/routes/connectors/high_risk.py`). A click in the console makes the
+same operation call and waits like every other call.
+
+Tests: `tests/test_targets_high_risk_ops.py`,
+`tests/test_ui_target_high_risk.py`,
+`cli/internal/cmd/targets/high_risk_cmd_test.go`.
 
 ### Does a Keycloak address serve MEHO's own login keys?
 
@@ -451,14 +639,17 @@ server name). No product path calls them yet.
   `PS*` need an RSA key, `ES256` an EC key of the curve P-256 (and so on),
   `EdDSA` an OKP key of the curve Ed25519 or Ed448. Any other entry makes the list incomplete, whatever its `use`
   says. No entry makes the check fail with an error of its own.
-- Then only keys that can sign a login are compared, on both sides. A key
+- On MEHO's own side, only keys that can sign a login are kept. A key
   counts as a signing key only when it can sign: its key type is RSA or
   EC, or OKP with the curve Ed25519 or Ed448; and `use` is `sig` or
   absent, `key_ops` (when present) names `sign` or `verify`, and `alg`
-  (when present) is a signature algorithm. So a key marked
+  (when present) is a signature algorithm. So on MEHO's side a key marked
   `"use": "enc"`, a key with `key_ops: ["encrypt"]` and
   `alg: "RSA-OAEP"`, and an X25519 or X448 key (they only agree on a
   shared secret) are left out.
+- On the target, every read entry counts, whatever its `use`, `key_ops`
+  or `alg` says. An entry of the target with the key id and the public
+  parts of one of MEHO's signing keys is a match.
 - Keys are compared by key id and by their public parts only. MEHO's own
   code reads them from the entry: the modulus and the exponent of an RSA
   key, the curve and the public value of an EC or OKP key. The numbers
@@ -832,26 +1023,29 @@ params={"target_id": "<target-uuid>"})`. It is the opposite of
   `unchanged`.
 - **What stays.** Only MEHO's record goes. The system, its Vault secret and
   its checks stay.
-- **Role.** Only a login with the `tenant_admin` role can remove a target,
-  the same rule as the REST route. Any other role gets an error and the
-  target stays. A call that waits for approval runs, once approved, under
-  the login of the person who approved it, so that person's role counts.
-  One exception (#5480): in sandbox mode a service principal whose call
-  runs at once needs no `tenant_admin`. For this op that happens only under
-  a live delete grant. A service login has the `operator` role on purpose,
-  so without the exception the delete grant could never help. The handler
-  checks `sandbox_mode_active()`, the principal kind and the gate's verdict
-  (`policy_decision_var` is `auto-execute`). A call that ran after approval
-  keeps the role check.
+- **Who may ask.** An Operator or an Admin, as a person, an agent login
+  or a service login. A Reader is refused.
+- **Role at the run.** Only a login with the `tenant_admin` role can
+  remove a target, the same rule as the REST route. Any other role gets
+  an error and the target stays. The call runs, once approved, under the
+  login of the person who approved it, so that person's role counts.
+  The role is the one of the role helper,
+  `Operator.effective_tenant_role`: a Platform Admin counts as
+  `tenant_admin` in every tenant, whatever their role group there is.
+  `targets.probe` reads the same role for its own check (not a Reader).
+  The sandbox exception of #5480 (a service login under a live delete
+  grant) no longer happens: since release 0.50 MEHO makes no delete
+  grant.
 - **Approval.** `dangerous` with `requires_approval=True`; the name ends in
-  `.remove`, so the delete rules apply. A second person must approve every
-  call. See [`mcp.md`](mcp.md#admin-registry-writes-route-through-the-dispatcher).
+  `.remove`, so the delete rules apply. Every call waits until an Admin
+  or a Platform Admin approves it (the level in force is `destructive`).
+  An Admin may approve their own request; an Operator's request needs an
+  Admin. See [`mcp.md`](mcp.md#admin-registry-writes-route-through-the-dispatcher).
 - **A change of rights.** A removal counts as a change of rights inside
   MEHO (`changes_rights=True`): a target's address and sign-in settings
-  decide where MEHO sends its logins. With the switch `CUSTOM_POLICY` on,
-  the fixed rule `target_rights_waits` holds it. In sandbox mode a live
-  delete grant still lets a service login run it at once, also with the
-  switch on; a person's call and an agent's call still wait.
+  decide where MEHO sends its logins. Since release 0.50 it is
+  `destructive` (inside MEHO): every call waits for a person, and no grant
+  covers it.
 - **Preview.** `preview_operation` shows the target (id, name, host), its
   product and the `graph_node` count, and says whether the call would
   remove the target, fail, or return `unchanged`.
@@ -887,7 +1081,15 @@ and each register path says so and names the probe:
   caller's tenant) and then call `probe_and_store_fingerprint`, both in
   `api/v1/targets.py`. It picks the connector, asks the system, and stores
   the answer in `targets.fingerprint`. When something fails, nothing is
-  stored and the last answer stays.
+  stored and the last answer stays. When the connection settings of the
+  target, the fields that choose its connector (`preferred_impl_id`,
+  `version`), the stored detected product and version, or the time of its
+  last connection change (`connection_changed_at`, also a new credential
+  under the same `secret_ref`) changed while the probe ran, the probe
+  stores nothing and answers 409: probe the target again. A probe that
+  fails, or whose target is gone or outside the view, checks the view
+  first: a target the caller cannot see gets the answer of a new lookup
+  of the name, alias or id the caller typed.
 - **Policy on the named target.** The op is targetless: the dispatcher's
   policy gate runs with no target, so a grant that names one target does
   not match there. The handler checks MEHO's policy for `targets.probe` on
@@ -903,6 +1105,20 @@ and each register path says so and names the probe:
   target (`targets_probe_preflight`, through `requester_policy_preflight`),
   and the approved run checks the requester again. A deny for the target
   added while the request waited still stops it; nothing is stored then.
+  The approved run reads the saved record of who asked also when that
+  person approves the own request.
+- **The view of the caller.** The handler and the check when the call
+  starts to wait find the target as the caller may see it (`_seen_target`,
+  through `seen_by_caller`). A hosted agent with a connector list sees only
+  the targets of those connectors, and an MCP session with a profile only
+  the targets of the profile's connectors. In the run of an approved
+  request the profile is the one of the session that asked, whoever runs
+  the request. A target outside that view gets the `no_target` answer of a
+  name with no target: no probe is sent and nothing is stored. To store
+  the result, MEHO reads the target a second time under a row lock and
+  checks the view on the locked values. A target that left the
+  view, or was removed, while MEHO waited for the system gets the same
+  `no_target` answer, and nothing is stored.
 - **Result.** `{target_id, name, vendor, product, version, build, edition,
   reachable, probed_at, probe_method}`. The connector's `extras` are not in
   the result. An unreachable system that the connector reports as
@@ -1108,10 +1324,9 @@ with a token becomes a call of this op.
 
 - **A change of rights.** A change of a target counts as a change of
   rights inside MEHO (`changes_rights=True`): its address and sign-in
-  settings decide where MEHO sends its logins. With the switch
-  `CUSTOM_POLICY` on, the fixed rule `target_rights_waits` holds it, also
-  in sandbox mode: no grant covers it there either. Only the removal of a
-  target keeps the delete grant of sandbox mode.
+  settings decide where MEHO sends its logins. Since release
+  0.50 it is `destructive` (inside MEHO): every call waits for a person,
+  and no grant covers it.
 - **One code path.** The handler finds the target by id in the caller's
   tenant (`resolve_target_by_id` with `for_update=True`, which locks the
   row until the change commits) and hands that row to

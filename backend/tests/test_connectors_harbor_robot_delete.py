@@ -23,7 +23,7 @@ pattern list:
 * **A service principal can propose it** (#3478): the add-on's call parks, a
   human approves, and only the add-on reads the result back.
 * **The tier holds**: agent ``DENY``, no ``ServicePrincipalGrant``, no
-  self-approval under break-glass, no satellite mint, dispatch refused without a
+  self-approval, no satellite mint, dispatch refused without a
   matching preview hash.
 
 The Harbor HTTP transport is mocked by ``_RecordingHarborConnector`` (overriding
@@ -371,7 +371,9 @@ async def test_full_governed_flow_preview_park_approve_resume(_stub_embedding: A
 
     # 4) A DIFFERENT operator approves (four-eyes) — the binding re-verifies.
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         approved = await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -412,7 +414,9 @@ async def test_approved_delete_refuses_a_robot_outside_the_approved_project(
     assert call["status"] == "awaiting_approval", call
     request_id = UUID(call["extras"]["approval_request_id"])
 
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -478,7 +482,9 @@ async def test_service_principal_proposes_destroy_and_adopts_result(
 
     # 4) A distinct human approves; the DELETE runs under the approver.
     # A MEHO-SA-Operator may approve another person's high-risk change (#3328).
-    approver = _make_operator(sub="op-approver").model_copy(update={"self_approver": True})
+    approver = _make_operator(sub="op-approver").model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
     async with get_sessionmaker()() as s:
         await approve_request(s, request_id, operator=approver, params=None)
         await s.commit()
@@ -558,20 +564,15 @@ async def test_agent_principal_is_denied(_stub_embedding: AsyncMock) -> None:
 # ===========================================================================
 
 
-async def test_service_grant_refuses_via_single_source_not_pattern_list(
+async def test_service_grant_is_refused_by_the_destructive_level(
     _stub_embedding: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The grant is refused by ``safety_level="destructive"`` on the resolved
-    descriptor, not by an op-id pattern list.
+    """A standing grant for the operation is refused, and the refusal names ``destructive``.
 
-    ``harbor.robot.delete`` DOES carry a ``.delete`` suffix, so blank the
-    delete-shaped glob list to prove the tier fold — not the pattern list — is
-    what refuses (the #3213 single-source guard).
+    The level ``destructive`` on the stored operation refuses the grant.
     """
     recorder = _RecordingHarborConnector()
     await _bootstrap(recorder, _stub_embedding)
-    monkeypatch.setattr(get_settings(), "service_grant_delete_shaped_patterns", (), raising=False)
 
     svc = ServicePrincipalGrantService()
     payload = ServiceGrantCreate(
@@ -588,14 +589,11 @@ async def test_service_grant_refuses_via_single_source_not_pattern_list(
 
 
 # ===========================================================================
-# No self-approval, even under APPROVAL_ALLOW_SELF_APPROVAL
+# No self-approval
 # ===========================================================================
 
 
-async def test_no_self_approval_even_under_break_glass(
-    _stub_embedding: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_no_self_approval(_stub_embedding: AsyncMock) -> None:
     recorder = _RecordingHarborConnector()
     await _bootstrap(recorder, _stub_embedding)
     await _seed_target()
@@ -606,9 +604,6 @@ async def test_no_self_approval_even_under_break_glass(
     call = await call_operation(requester, {**args, "preview_hash": preview["preview_hash"]})
     request_id = UUID(call["extras"]["approval_request_id"])
 
-    # Break-glass ON — it does NOT reach the destructive tier.
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
-    get_settings.cache_clear()
     async with get_sessionmaker()() as s:
         with pytest.raises(SelfApprovalForbiddenError):
             await approve_request(s, request_id, operator=requester, params=None)

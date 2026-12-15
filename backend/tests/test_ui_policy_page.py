@@ -23,19 +23,16 @@ import httpx2
 import pytest
 import respx
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
-from starlette.routing import Match
 
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog
+from meho_backplane.db.models import TenantPolicy
 from meho_backplane.main import app as console_app
 from meho_backplane.policy import fixed_rules
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME
 from meho_backplane.ui.routes.policy import POLICY_NEEDS_ADMIN, build_policy_router
-from meho_backplane.ui.routes.policy import page as policy_page
 from tests._oidc_jwt_helpers import make_rsa_keypair, mint_token, public_jwks
 from tests.test_ui_auth_flow import _mock_oidc_metadata, _patch_oauth_token_transport
 from tests.test_ui_connectors_registry_review import (  # noqa: F401 -- the autouse fixture applies by import
@@ -52,12 +49,6 @@ from tests.test_ui_connectors_registry_review import (  # noqa: F401 -- the auto
 )
 
 _MENU_LINK = 'href="/ui/policy"'
-_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
-
-
-def _switch_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
-    get_settings_cache_clear()
 
 
 @contextmanager
@@ -123,17 +114,7 @@ def _get_as(
         return answers
 
 
-def _audit_row_count() -> int:
-    async def _count() -> int:
-        async with get_sessionmaker()() as session:
-            result = await session.execute(select(func.count()).select_from(AuditLog))
-            return int(result.scalar_one())
-
-    return asyncio.run(_count())
-
-
-def test_page_lists_every_fixed_rule_with_the_switch_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch_on(monkeypatch)
+def test_page_lists_every_fixed_rule(monkeypatch: pytest.MonkeyPatch) -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
     status, text = _get_as(monkeypatch, TenantRole.TENANT_ADMIN, "/ui/policy")
     assert status == 200, text
@@ -148,7 +129,6 @@ def test_page_lists_every_fixed_rule_with_the_switch_on(monkeypatch: pytest.Monk
 
 def test_fixed_rules_come_from_the_module_not_a_copy(monkeypatch: pytest.MonkeyPatch) -> None:
     """The page reads ``FIXED_RULES`` when it renders: a changed module shows on the page."""
-    _switch_on(monkeypatch)
     _seed_tenant(_TENANT_A, "tenant-a")
     monkeypatch.setattr(
         fixed_rules,
@@ -164,7 +144,6 @@ def test_fixed_rules_come_from_the_module_not_a_copy(monkeypatch: pytest.MonkeyP
 
 def test_page_lists_the_risk_level_edits(monkeypatch: pytest.MonkeyPatch) -> None:
     """An edit made with today's per-operation edit shows on the page, with reason, who and when."""
-    _switch_on(monkeypatch)
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_connector(tenant_id=_TENANT_A, safety_level="caution", requires_approval=True)
     with _signed_in(monkeypatch, TenantRole.TENANT_ADMIN) as (client, csrf):
@@ -192,7 +171,6 @@ def test_page_lists_the_risk_level_edits(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_page_has_no_save_and_no_form(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch_on(monkeypatch)
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_connector(tenant_id=_TENANT_A, safety_level="caution", requires_approval=True)
     with _signed_in(monkeypatch, TenantRole.TENANT_ADMIN) as (client, csrf):
@@ -218,55 +196,22 @@ def test_page_has_no_save_and_no_form(monkeypatch: pytest.MonkeyPatch) -> None:
     assert methods == {"GET"}
 
 
-def test_switch_off_hides_the_page_and_its_menu_entry(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With the switch off, a direct call answers as an address that does not exist."""
+def test_default_install_shows_the_page_and_its_menu_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a default install, a tenant admin has the page and its menu entry."""
     _seed_tenant(_TENANT_A, "tenant-a")
-    page_status, page_text, other_status, other_text, missing_status, missing_text = _get_as(
+    page_status, page_text, other_status, other_text, missing_status, _missing = _get_as(
         monkeypatch,
         TenantRole.TENANT_ADMIN,
         "/ui/policy",
         "/ui/connectors/overrides",
         "/ui/no-such-page",
     )
-    assert (page_status, page_text) == (missing_status, missing_text)
-    assert page_status == 404
-    assert "data-policy-page" not in str(page_text)
+    assert page_status == 200, page_text
+    assert "data-policy-page" in str(page_text)
+    assert _MENU_LINK in str(page_text)
     assert other_status == 200, other_text
-    assert _MENU_LINK not in str(other_text)
-
-
-def test_switch_on_shows_the_menu_entry(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch_on(monkeypatch)
-    _seed_tenant(_TENANT_A, "tenant-a")
-    status, text = _get_as(monkeypatch, TenantRole.TENANT_ADMIN, "/ui/connectors/overrides")
-    assert status == 200, text
-    assert _MENU_LINK in str(text)
-
-
-@pytest.mark.parametrize(
-    ("role", "sub", "platform_admin"),
-    [
-        pytest.param(TenantRole.READ_ONLY, _OP_OPERATOR, None, id="case1-reader"),
-        pytest.param(TenantRole.OPERATOR, _OP_OPERATOR, None, id="case2-operator"),
-        pytest.param(TenantRole.TENANT_ADMIN, _OP_ADMIN, None, id="case3-admin"),
-        pytest.param(TenantRole.TENANT_ADMIN, _OP_ADMIN, True, id="case4-platform-admin"),
-    ],
-)
-def test_switch_off_policy_address_answers_as_an_address_that_does_not_exist(
-    monkeypatch: pytest.MonkeyPatch, role: TenantRole, sub: str, platform_admin: bool | None
-) -> None:
-    """Switch off: every method gets the answer of ``/ui/no-such-page``, and no audit row."""
-    _seed_tenant(_TENANT_A, "tenant-a")
-    with _signed_in(monkeypatch, role, sub=sub, platform_admin=platform_admin) as (client, csrf):
-        headers = {"X-CSRF-Token": csrf}
-        for method in _METHODS:
-            missing = client.request(method, "/ui/no-such-page", headers=headers)
-            before = _audit_row_count()
-            page = client.request(method, "/ui/policy", headers=headers)
-            assert _audit_row_count() == before, method
-            assert page.status_code == missing.status_code, method
-            assert page.content == missing.content, method
-            assert page.status_code == 404, method
+    assert _MENU_LINK in str(other_text)
+    assert missing_status == 404
 
 
 @pytest.mark.parametrize(
@@ -283,10 +228,9 @@ def test_switch_off_policy_address_answers_as_an_address_that_does_not_exist(
         ),
     ],
 )
-def test_switch_on_policy_page_answers_by_role(
+def test_policy_page_answers_by_role(
     monkeypatch: pytest.MonkeyPatch, role: TenantRole, sub: str, status: int, marker: str
 ) -> None:
-    _switch_on(monkeypatch)
     _seed_tenant(_TENANT_A, "tenant-a")
     got_status, text = _get_as(monkeypatch, role, "/ui/policy", sub=sub)
     assert got_status == status, text
@@ -303,7 +247,6 @@ def test_page_is_refused_to_a_person_who_may_not_read_the_overrides(
     monkeypatch: pytest.MonkeyPatch, role: TenantRole, refusal: str
 ) -> None:
     """The same check as the override report: an Operator or a Reader gets 403 on both."""
-    _switch_on(monkeypatch)
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_connector(tenant_id=_TENANT_A, safety_level="caution", requires_approval=True)
     status, text, report_status, report_text = _get_as(
@@ -321,7 +264,6 @@ def test_page_is_refused_to_a_person_who_may_not_read_the_overrides(
 
 
 def test_fixed_rules_lead_line_says_what_a_fixed_rule_is(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch_on(monkeypatch)
     _seed_tenant(_TENANT_A, "tenant-a")
     status, text = _get_as(monkeypatch, TenantRole.TENANT_ADMIN, "/ui/policy")
     assert status == 200, text
@@ -338,7 +280,6 @@ def test_fixed_rules_lead_line_says_what_a_fixed_rule_is(monkeypatch: pytest.Mon
 def test_first_line_names_both_lists_and_says_the_page_changes_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _switch_on(monkeypatch)
     _seed_tenant(_TENANT_A, "tenant-a")
     status, text = _get_as(monkeypatch, TenantRole.TENANT_ADMIN, "/ui/policy")
     assert status == 200, text
@@ -351,15 +292,33 @@ def test_first_line_names_both_lists_and_says_the_page_changes_nothing(
     assert old_line not in words
 
 
-def test_another_address_does_not_read_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The policy route reads the settings only for its own address."""
+def _store_a_policy_that_cannot_be_read() -> None:
+    """Write the tenant's stored policy row by hand: no route can store a part MEHO cannot read."""
 
-    def _no_settings() -> None:
-        raise AssertionError("the policy route read the settings")
+    async def _do() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            session.add(
+                TenantPolicy(
+                    tenant_id=_TENANT_A,
+                    document={"approvals": {"levels": {"dangerous": 42}}},
+                    set_by_sub="fixture",
+                )
+            )
 
-    monkeypatch.setattr(policy_page, "get_settings", _no_settings)
-    (route,) = build_policy_router().routes
-    for path in ("/openapi.json", "/ui/no-such-page", "/api/v1/health"):
-        scope = {"type": "http", "method": "GET", "path": path, "root_path": ""}
-        match, _child = route.matches(scope)
-        assert match is Match.NONE, path
+    asyncio.run(_do())
+
+
+def test_page_says_when_the_stored_policy_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _signed_in(monkeypatch, TenantRole.TENANT_ADMIN) as (client, _csrf):
+        readable = client.get("/ui/policy")
+        _store_a_policy_that_cannot_be_read()
+        damaged = client.get("/ui/policy")
+    assert readable.status_code == 200
+    assert "data-policy-not-readable" not in readable.text
+    assert damaged.status_code == 200
+    page = " ".join(damaged.text.split())
+    assert "data-policy-not-readable" in page
+    assert "The stored policy of this tenant cannot be read." in page
+    assert "only a Platform Admin may approve it" in page
+    assert "A Platform Admin must store the policy again" in page
+    assert "data-policy-fixed-rules" in page

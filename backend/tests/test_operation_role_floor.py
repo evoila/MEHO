@@ -67,6 +67,7 @@ from meho_backplane.operations.approval_queue import (
     ApprovalGroupForbiddenError,
     ApprovalRoleFloorError,
     approve_request,
+    reject_request,
 )
 from meho_backplane.operations.approval_rerun import rerun_failed_request
 from meho_backplane.operations.meta_tools import preview_operation
@@ -77,6 +78,7 @@ from meho_backplane.operations.role_floors import (
 )
 from meho_backplane.operations.secondary_target_policy import bind_approved_requester
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._people_behind_helpers import give_known_person
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000000f1")
@@ -114,6 +116,12 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     clear_jwks_cache()
     reset_dispatcher_caches()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, "agent:a", "agent:helper")
 
 
 @pytest_asyncio.fixture
@@ -356,6 +364,23 @@ async def test_a_person_below_the_floor_cannot_approve_the_parked_call(
     assert row.reviewed_by is None
     assert await _decision_audit_rows() == []
     assert await _target_rows() == []
+
+
+async def test_an_operator_cannot_reject_the_parked_call_below_the_floor(
+    _registered_ops: None,
+) -> None:
+    """A reject asks the same check as an approve: the operation's role floor too."""
+    agent = _person(TenantRole.OPERATOR, kind=PrincipalKind.AGENT, sub="agent:a")
+    request_id = await _park_for_approval(agent)
+    operator = _person(TenantRole.OPERATOR, sub="approver")
+
+    with pytest.raises(ApprovalRoleFloorError):
+        async with get_sessionmaker()() as session:
+            await reject_request(session, request_id, operator=operator, reason="not now")
+
+    (row,) = await _approval_rows()
+    assert row.status == "pending"
+    assert row.reviewed_by is None
 
 
 async def test_a_tenant_admin_approves_and_the_agent_resume_runs(_registered_ops: None) -> None:

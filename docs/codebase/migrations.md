@@ -616,16 +616,20 @@ one more rule for data an older build must not act on, below):
 program, not the database, so a table a newer build writes stays in place
 and an older build reads whatever tables it knows. Where that would change
 a safety decision, the newer build keeps the data in a table of its own
-that older builds never read. The first case: delete grants in sandbox
-mode live in `sandbox_delete_grant` (migration `0115`), not in
+that older builds never read. The first case: the delete grants of the
+old sandbox mode were kept in `sandbox_delete_grant` (migration `0115`), not in
 `service_principal_grant`. So after a rollback to a build from before
 sandbox mode, **an older build sees no delete grant**, and every delete
 and every delete step waits for a person again. The same holds while old
-and new builds run side by side during an update, and on a newer build
-with the mode off. The stored mode in `sandbox_mode_state` and the audit
-column `audit_log.sandbox_mode` (database default `false`) are additive,
-so an older build still starts and writes audit rows against the newer
-schema; its rows carry the mark `false`.
+and new builds run side by side during an update. The stored mode in
+`sandbox_mode_state` and the audit column `audit_log.sandbox_mode`
+(database default `false`) are additive, so an older build still starts
+and writes audit rows against the newer schema; its rows carry the mark
+`false`. The current build makes no delete grant and reads or writes
+neither `sandbox_delete_grant` nor `sandbox_mode_state`. Its audit column
+`audit_log.sandbox_mode` records whether test mode (`YOLO_MODE`) was on,
+in the rows it writes. No database step changes a stored row, so a row
+written by an older release still says whether sandbox mode was on.
 
 Migration `0122` adds `operation_catalog_state`: one row that names the
 release whose start last wrote the built-in operation rows. The start

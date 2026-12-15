@@ -65,6 +65,7 @@ from ._oidc_jwt_helpers import make_rsa_keypair as _make_rsa_keypair
 from ._oidc_jwt_helpers import mint_token as _mint_token
 from ._oidc_jwt_helpers import mock_discovery_and_jwks as _mock_discovery_and_jwks
 from ._oidc_jwt_helpers import public_jwks as _public_jwks
+from ._switches_off import kb_plain_sentences_off  # noqa: F401 — pytest-discovered fixture
 
 # ---------------------------------------------------------------------------
 # Settings + JWKS cache fixtures
@@ -228,6 +229,7 @@ def test_retrieve_route_returns_200_with_hits_and_duration(
     assert len(eligibility.kinds) == 5
 
 
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 def test_retrieve_route_passes_source_and_kind_filters(
     retrieve_client: TestClient,
 ) -> None:
@@ -600,6 +602,7 @@ def test_admin_role_returns_200(retrieve_client: TestClient) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("kb_plain_sentences_off")
 async def test_audit_payload_carries_query_hash_not_raw_query(
     retrieve_client: TestClient,
 ) -> None:

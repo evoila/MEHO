@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,9 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.checks import evaluate_assertion
 from meho_backplane.checks.assertions import AssertionSpec
 from meho_backplane.checks.schemas import SensorCreate
+from meho_backplane.connectors.base import Connector
+from meho_backplane.connectors.registry import deregister_connector_v2, register_connector_v2
+from meho_backplane.connectors.schemas import FingerprintResult, OperationResult, ProbeResult
 from meho_backplane.connectors.spaces.common import SPACES_CONNECTOR_ID
 from meho_backplane.connectors.spaces.drift import DRIFT_KINDS, spaces_drift
 from meho_backplane.connectors.spaces.drift_template import drift_sensor_template
@@ -34,9 +38,11 @@ from meho_backplane.db.models import (
     Tenant,
 )
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
+from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.settings import get_settings
 from meho_backplane.spaces import store
 from meho_backplane.spaces.models import ResourceAssignment, Space
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 _ISSUER = "https://idp.example.test/realms/demo"
 _NOW = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
@@ -82,6 +88,7 @@ async def _add_target(
     *,
     fingerprint: dict[str, Any] | None = None,
     deleted: bool = False,
+    product: str = "demo-product",
 ) -> uuid.UUID:
     target_id = uuid.uuid4()
     async with get_sessionmaker()() as session, session.begin():
@@ -90,7 +97,7 @@ async def _add_target(
                 id=target_id,
                 tenant_id=tenant_id,
                 name=name,
-                product="demo-product",
+                product=product,
                 host="lab.example.test",
                 fingerprint=fingerprint,
                 deleted_at=_NOW if deleted else None,
@@ -149,7 +156,9 @@ async def world() -> AsyncIterator[_World]:
 
 
 async def _drift(w: _World) -> dict[str, Any]:
-    return await spaces_drift(_operator(w.tenant_a), None, {})
+    """The report, asked by the handler itself: the test binds the view of the whole tenant."""
+    with bound_target_view(WHOLE_TENANT):
+        return await spaces_drift(_operator(w.tenant_a), None, {})
 
 
 @pytest.mark.asyncio
@@ -585,7 +594,9 @@ async def test_another_tenant_is_never_read(world: _World) -> None:
     await _assign(world.tenant_b, world.space_b, target_id=uuid.uuid4(), name="demo-b-missing")
 
     assert (await _drift(world))["total_count"] == 0
-    assert (await spaces_drift(_operator(world.tenant_b), None, {}))["total_count"] == 3
+    with bound_target_view(WHOLE_TENANT):
+        found = await spaces_drift(_operator(world.tenant_b), None, {})
+    assert found["total_count"] == 3
 
 
 @pytest.mark.asyncio
@@ -669,3 +680,145 @@ def test_template_bounds_are_settable() -> None:
     spec = AssertionSpec.model_validate(body["assertion"])
     states = [evaluate_assertion(spec, {"total_count": n}, now=_NOW).state for n in (2, 3, 10, 11)]
     assert states == ["ok", "degraded", "degraded", "critical"]
+
+
+class _FenceConnector(Connector):
+    """A connector of the made-up product ``fence``; nothing is sent to it."""
+
+    product = "fence"
+    version = "1.0"
+    impl_id = "fence"
+
+    async def fingerprint(self, target: Any, operator: Any = None) -> FingerprintResult:
+        raise NotImplementedError
+
+    async def probe(self, target: Any) -> ProbeResult:
+        raise NotImplementedError
+
+    async def execute(self, target: Any, op_id: str, params: dict[str, Any]) -> OperationResult:
+        raise NotImplementedError
+
+
+async def _fence_profile_caller(world: _World, monkeypatch: pytest.MonkeyPatch) -> Operator:
+    """A session whose profile has Spaces and ``fence``; the operations are registered."""
+    profiles = {
+        "spaces-fence": {"tools": "operate", "connectors": ["spaces", "fence"], "read_only": True}
+    }
+    monkeypatch.setenv("MCP_PROFILE_CONNECTOR_LISTS", "true")
+    monkeypatch.setenv("MCP_CONNECTOR_PROFILES", json.dumps(profiles))
+    get_settings.cache_clear()
+    service = AsyncMock()
+    service.encode_one.return_value = [0.1] * 384
+    service.encode.return_value = [[0.1] * 384]
+    service.dimension = 384
+    await register_spaces_operations(embedding_service=service)
+    return _operator(world.tenant_a).model_copy(
+        update={"mcp_tool_profile": "spaces-fence", "web_session": False}
+    )
+
+
+async def _fence_drift(caller: Operator) -> dict[str, Any]:
+    """The report through ``call_operation``, with the ``fence`` connector registered."""
+    register_connector_v2(product="fence", version="1.0", impl_id="fence", cls=_FenceConnector)
+    try:
+        return await call_operation(
+            caller, {"connector_id": SPACES_CONNECTOR_ID, "op_id": "spaces.drift", "params": {}}
+        )
+    finally:
+        deregister_connector_v2(product="fence", version="1.0", impl_id="fence")
+
+
+@pytest.mark.asyncio
+async def test_a_built_in_profile_reports_the_same_missing_targets_as_no_profile(
+    world: _World,
+) -> None:
+    """A built-in profile limits no connector, so the report is the one of a session with none."""
+    service = AsyncMock()
+    service.encode_one.return_value = [0.1] * 384
+    service.encode.return_value = [[0.1] * 384]
+    service.dimension = 384
+    await register_spaces_operations(embedding_service=service)
+    gone_id = await _add_target(world.tenant_a, "demo-gone-built-in", deleted=True)
+    await _assign(world.tenant_a, world.space_a, target_id=gone_id, name="demo-gone-built-in")
+
+    counts = []
+    for profile in (None, "operate", "investigate"):
+        caller = _operator(world.tenant_a).model_copy(
+            update={"mcp_tool_profile": profile, "web_session": False}
+        )
+        answer = await call_operation(
+            caller, {"connector_id": SPACES_CONNECTOR_ID, "op_id": "spaces.drift", "params": {}}
+        )
+        assert answer["status"] == "ok", answer
+        counts.append(answer["result"]["counts"]["missing_targets"])
+
+    assert counts == [1, 1, 1]
+
+
+@pytest.mark.asyncio
+async def test_a_removed_target_outside_the_view_is_not_in_the_report(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A removed target is not in the view of a restricted caller; the whole tenant sees it missing.
+
+    Also a removed target of a connector of the profile is left out.
+    """
+    caller = await _fence_profile_caller(world, monkeypatch)
+    hidden_id = await _add_target(world.tenant_a, "demo-hidden-gone", deleted=True)
+    await _assign(world.tenant_a, world.space_a, target_id=hidden_id, name="demo-hidden-gone")
+    seen_id = await _add_target(world.tenant_a, "fence-seen-gone", product="fence", deleted=True)
+    await _assign(world.tenant_a, world.space_a, target_id=seen_id, name="fence-seen-gone")
+
+    answer = await _fence_drift(caller)
+    whole = await _drift(world)
+
+    assert answer["status"] == "ok", answer
+    report = answer["result"]
+    assert report["missing_targets"] == []
+    assert report["counts"]["missing_targets"] == 0
+    for gone_id, gone_name in ((hidden_id, "demo-hidden-gone"), (seen_id, "fence-seen-gone")):
+        assert gone_name not in json.dumps(answer)
+        assert str(gone_id) not in json.dumps(answer)
+    assert sorted(row["name"] for row in whole["missing_targets"]) == [
+        "demo-hidden-gone",
+        "fence-seen-gone",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_report_holds_only_targets_inside_the_view_of_the_caller(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A profile with Spaces and ``fence``: a target of another connector is left out."""
+    profiles = {
+        "spaces-fence": {"tools": "operate", "connectors": ["spaces", "fence"], "read_only": True}
+    }
+    monkeypatch.setenv("MCP_PROFILE_CONNECTOR_LISTS", "true")
+    monkeypatch.setenv("MCP_CONNECTOR_PROFILES", json.dumps(profiles))
+    get_settings.cache_clear()
+    register_connector_v2(product="fence", version="1.0", impl_id="fence", cls=_FenceConnector)
+    service = AsyncMock()
+    service.encode_one.return_value = [0.1] * 384
+    service.encode.return_value = [[0.1] * 384]
+    service.dimension = 384
+    await register_spaces_operations(embedding_service=service)
+    await _add_target(world.tenant_a, "fence-seen", product="fence")
+    hidden_id = await _add_target(world.tenant_a, "demo-hidden")
+    caller = _operator(world.tenant_a).model_copy(
+        update={"mcp_tool_profile": "spaces-fence", "web_session": False}
+    )
+
+    try:
+        answer = await call_operation(
+            caller, {"connector_id": SPACES_CONNECTOR_ID, "op_id": "spaces.drift", "params": {}}
+        )
+    finally:
+        deregister_connector_v2(product="fence", version="1.0", impl_id="fence")
+
+    assert answer["status"] == "ok", answer
+    report = answer["result"]
+    assert [row["name"] for row in report["unassigned_targets"]] == ["fence-seen"]
+    assert report["counts"]["unassigned_targets"] == 1
+    assert report["total_count"] == 1
+    assert "demo-hidden" not in json.dumps(answer)
+    assert str(hidden_id) not in json.dumps(answer)

@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from meho_backplane.main import app
 from meho_backplane.mcp.server import McpInvalidParamsError
 from meho_backplane.mcp.tools.agents import _create_handler, _edit_handler
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests.test_agent_starting_grants import (  # noqa: F401 -- the autouse fixtures apply by import
     _audit_rows,
     _definition,
@@ -32,7 +33,6 @@ from tests.test_agent_starting_grants import (  # noqa: F401 -- the autouse fixt
     _seed_tenants,
     _settings_env,
     _stub_vault_write,
-    _switch,
 )
 from tests.test_agent_starting_grants_edit import (
     _identity_ref,
@@ -53,10 +53,9 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
 
 @pytest.mark.asyncio
 async def test_patch_audit_row_names_the_agent_that_got_the_grants(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     _old, new = await _seed_definition()
-    _switch(monkeypatch, "on")
     resp = _send(
         client,
         "PATCH",
@@ -73,11 +72,10 @@ async def test_patch_audit_row_names_the_agent_that_got_the_grants(
 
 @pytest.mark.asyncio
 async def test_patch_without_a_pick_names_the_agent_too(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     _old, new = await _seed_definition()
     await _seed_grant(new)
-    _switch(monkeypatch, "on")
     resp = _send(client, "PATCH", "/api/v1/agents/triage", {"identity_ref": new})
     assert resp.status_code == 200, resp.text
     audit = (await _audit_rows())[-1].payload
@@ -87,10 +85,9 @@ async def test_patch_without_a_pick_names_the_agent_too(
 
 @pytest.mark.asyncio
 async def test_patch_unknown_target_says_nothing_was_changed(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
     old, new = await _seed_definition()
-    _switch(monkeypatch, "on")
     resp = _send(
         client,
         "PATCH",
@@ -105,15 +102,16 @@ async def test_patch_unknown_target_says_nothing_was_changed(
 
 
 @pytest.mark.asyncio
-async def test_mcp_edit_names_the_agent_and_says_nothing_was_changed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_mcp_edit_names_the_agent_and_says_nothing_was_changed() -> None:
     old, new = await _seed_definition()
-    _switch(monkeypatch, "on")
     structlog.contextvars.clear_contextvars()
-    with pytest.raises(McpInvalidParamsError, match=r"Nothing was changed\.$"):
+    with (
+        pytest.raises(McpInvalidParamsError, match=r"Nothing was changed\.$"),
+        bound_target_view(WHOLE_TENANT),
+    ):
         await _edit_handler(
-            _operator(), {"name": "triage", "identity_ref": new, "starting_grants": _UNKNOWN_TARGET}
+            _operator(),
+            {"name": "triage", "identity_ref": new, "starting_grants": _UNKNOWN_TARGET},
         )
     bound = structlog.contextvars.get_contextvars()
     assert bound["audit_op_id"] == "agent.edit"
@@ -133,11 +131,11 @@ async def test_mcp_edit_with_bad_arguments_still_names_the_operation() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_unknown_target_says_nothing_was_created(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_create_unknown_target_says_nothing_was_created() -> None:
     await _seed_tenants()
     sub = await _seed_principal("create-bot")
-    _switch(monkeypatch, "on")
-    with pytest.raises(McpInvalidParamsError, match=r"Nothing was created\.$"):
+    with (
+        pytest.raises(McpInvalidParamsError, match=r"Nothing was created\.$"),
+        bound_target_view(WHOLE_TENANT),
+    ):
         await _create_handler(_operator(), _definition(sub, _UNKNOWN_TARGET))

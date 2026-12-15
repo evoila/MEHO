@@ -1,18 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Whole-path tests of three fixed rules at the call gate.
+"""Whole-path tests of fixed rules at the call gate.
 
 * A ``destructive`` operation whose level on the row is ``dangerous`` (as an
   admin's lowering would make it) still waits. No standing grant and no
   run approval covers it, because its code level is still a delete sign.
-  In sandbox mode a delete grant still covers it for a service login.
 * A command that runs as root on a host waits for a service login, also
   with a run approval for it (``root_shell_waits``).
-* With the switch ``CUSTOM_POLICY`` on, an operation that changes rights in
-  a target system (``changes_rights``) waits: also for a person in the web
-  console, and also when a standing grant names it
-  (``target_rights_waits``). With the switch off it gets today's answer.
+* An operation that changes rights in a target system (``changes_rights``)
+  adds no wait by itself: a service login with a standing grant and a
+  person in the web console both run it.
 
 Each call goes over ``POST /api/v1/operations/call`` with a signed token,
 or through the dispatcher for the person in the web console, as the
@@ -34,7 +32,8 @@ from meho_backplane.db.models import ServicePrincipalGrant, Target
 from meho_backplane.op_classes import _ROOT_SHELL, declare_root_shell
 from meho_backplane.operations import dispatch
 from meho_backplane.operations import op_policy as op_policy_module
-from meho_backplane.policy.fixed_rules import FIXED_RULES, root_shell_rule
+from meho_backplane.policy.fixed_rules import root_shell_rule
+from tests._agent_grants import give_read_everything
 from tests._fixed_rules_helpers import (
     CONNECTOR,
     PRODUCT,
@@ -44,11 +43,11 @@ from tests._fixed_rules_helpers import (
     call_rows,
     register,
 )
+from tests._grant_rows import grant_use_rows, seed_grant_row
 from tests._hard_to_undo_helpers import (
     SERVICE,
     TENANT,
     add_connector,
-    custom_policy,
     finish,
     request_op_ids,
     run_approval_uses,
@@ -56,13 +55,6 @@ from tests._hard_to_undo_helpers import (
     seed_target,
     service_client,
     start,
-)
-from tests._sandbox_mode_helpers import (
-    grant_use_rows,
-    seed_delete_grant,
-    seed_grant_row,
-    turn_sandbox_mode_off,
-    turn_sandbox_mode_on,
 )
 
 _LOWERED = "rulebox.box.wipe"
@@ -78,7 +70,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     RUNS.clear()
     yield
     _ROOT_SHELL.discard(_ROOT)
-    turn_sandbox_mode_off(monkeypatch)
     RUNS.clear()
     finish()
 
@@ -131,16 +122,16 @@ async def _seed_lowered(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("on", [True, False], ids=["switch_on", "switch_off"])
 async def test_a_lowered_destructive_call_waits_and_no_grant_covers_it(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any], on: bool
+    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
 ) -> None:
-    custom_policy(monkeypatch, on=on)
     target_id = await _seed_lowered(monkeypatch)
     grant_id = await _grant(_LOWERED)
     approval_id = await seed_run_approval(
         target_id, work_ref="run-1", connector_id=CONNECTOR, op_ids=(_LOWERED,)
     )
+
+    await give_read_everything(TENANT, "agent:rule-bot")
 
     with_grant = await _service(client, _LOWERED)
     with_run_approval = await _service(client, _LOWERED, work_ref="run-1")
@@ -153,29 +144,6 @@ async def test_a_lowered_destructive_call_waits_and_no_grant_covers_it(
     assert await request_op_ids() == [_LOWERED] * 3
     assert await grant_use_rows(grant_id) == []
     assert await run_approval_uses(approval_id) == 0
-
-
-@pytest.mark.asyncio
-async def test_in_sandbox_mode_a_delete_grant_still_covers_a_lowered_destructive_call(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
-) -> None:
-    turn_sandbox_mode_on(monkeypatch)
-    await _seed_lowered(monkeypatch)
-    ordinary_id = await _grant(_LOWERED)
-    delete_grant_id = await seed_delete_grant(
-        tenant_id=TENANT,
-        principal_sub=SERVICE,
-        op_id=_LOWERED,
-        connector_id=CONNECTOR,
-        target_product="rulebox",
-    )
-
-    result = await _service(client, _LOWERED)
-
-    assert result["status"] == "ok", result
-    assert RUNS == ["ran"]
-    assert len(await grant_use_rows(delete_grant_id)) == 1
-    assert await grant_use_rows(ordinary_id) == []
 
 
 @pytest.mark.asyncio
@@ -195,7 +163,6 @@ async def test_a_root_command_waits_also_with_a_run_approval(
     assert await request_op_ids() == [_ROOT]
     assert await run_approval_uses(approval_id) == 0
     assert root_shell_rule(_ROOT) == "root_shell_waits"
-    assert "root" in FIXED_RULES["root_shell_waits"]
 
 
 def _person_in_the_console() -> Operator:
@@ -229,29 +196,9 @@ async def _console_call(target: Target) -> Any:
 
 
 @pytest.mark.asyncio
-async def test_with_the_switch_on_a_change_of_rights_in_a_target_waits(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
+async def test_a_change_of_rights_in_a_target_adds_no_wait(
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
-    custom_policy(monkeypatch, on=True)
-    grant_id, target = await _seed_rights_change()
-
-    service = await _service(client, _RIGHTS)
-    person = await _console_call(target)
-
-    assert service["status"] == "awaiting_approval", service
-    assert person.status == "awaiting_approval", person
-    assert RUNS == []
-    assert await request_op_ids() == [_RIGHTS, _RIGHTS]
-    assert await grant_use_rows(grant_id) == []
-    assert "target_rights_waits" in FIXED_RULES
-    assert [row.status_code for row in await call_rows(_RIGHTS)] == []
-
-
-@pytest.mark.asyncio
-async def test_with_the_switch_off_a_change_of_rights_in_a_target_gets_todays_answer(
-    monkeypatch: pytest.MonkeyPatch, client: tuple[httpx.AsyncClient, Any]
-) -> None:
-    custom_policy(monkeypatch, on=False)
     grant_id, target = await _seed_rights_change()
 
     service = await _service(client, _RIGHTS)

@@ -160,10 +160,14 @@ own disk.
 
       Console:  https://meho.example.com/ui/
       Address:  10.0.0.10
+      Connectors: none
       One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/first-login-passwords
       One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/unseal-key
       One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/bootloader-password
     ```
+
+    `Connectors:` lists evoila's connector packages in this appliance. The
+    open-source appliance shows `none`.
 
     When a step failed, the screen shows `First start stopped:` and one
     `[FAIL]` line with the fix for that step. Follow that fix. Change the

@@ -248,7 +248,7 @@ from meho_backplane.ui.routes.secret_values.sign_in import (
     has_fresh_secret_sign_in,
     secret_sign_in_link,
 )
-from meho_backplane.ui.routes.work_ref_form import form_work_ref
+from meho_backplane.ui.routes.work_ref_form import form_work_ref, mark_work_ref_refused
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["build_operations_router", "operations_page_path"]
@@ -484,6 +484,7 @@ def build_operations_router() -> APIRouter:
         op_id: str = Form(max_length=_MAX_OP_ID_LENGTH),
         target: str = Form(default="", max_length=_MAX_TARGET_LENGTH),
         params: str = Form(default="", max_length=_MAX_PARAMS_LENGTH),
+        work_ref: str = Form(default=""),
     ) -> HTMLResponse:
         """Render the read-only request **preview** fragment (no dispatch).
 
@@ -495,9 +496,14 @@ def build_operations_router() -> APIRouter:
         / ``redacted_body`` -- WITHOUT sending it and WITHOUT writing an
         audit row. Operator-input faults land inside the rendered envelope
         (``status="error"`` / ``"unavailable"``); a missing target name
-        surfaces as an inline ``400`` form error.
+        surfaces as an inline ``400`` form error. The run window sends its
+        ``work_ref`` field too. The preview checks it as the call does, and
+        shows a ticket id that breaks the rule as the rule text (status
+        ``422``).
         """
-        return await _render_preview(request, session, connector_id, op_id, target, params)
+        return await _render_preview(
+            request, session, connector_id, op_id, target, params, work_ref
+        )
 
     @router.get("/ui/operations/run/{descriptor_id}", response_class=HTMLResponse)
     async def operations_run(
@@ -813,6 +819,7 @@ async def _render_preview(
     op_id: str,
     target: str,
     params: str,
+    work_ref: str,
 ) -> HTMLResponse:
     """Render the read-only request-preview fragment for the drawer.
 
@@ -837,6 +844,17 @@ async def _render_preview(
         parsed_params = _parse_params_field(params)
     except ValueError as exc:
         return _render_preview_form_error(request, connector_id, op_id, target, params, str(exc))
+    # The ticket id of the form, as the call checks it. One that breaks the
+    # rule is a ``422`` with the rule text, which the page swaps in
+    # (``work-ref-refused.js``).
+    try:
+        form_work_ref(work_ref)
+    except HTTPException as exc:
+        refused = _render_preview_form_error(
+            request, connector_id, op_id, target, params, str(exc.detail)
+        )
+        mark_work_ref_refused(refused)
+        return refused
 
     arguments: dict[str, Any] = {
         "connector_id": connector_id,
@@ -844,7 +862,17 @@ async def _render_preview(
         "target": _form_target(target),
         "params": parsed_params,
     }
-    envelope = await preview_operation(operator, arguments)
+    # This page also sends the call, so a preview with ``reveal_secret: true``
+    # says what that call does here, in the order of the call. The ticket id
+    # of the form is checked above. Then the second sign-in: without a fresh
+    # one the call does not run and shows the link to sign in again; so does
+    # its preview.
+    if asks_reveal(parsed_params):
+        form = _CallForm(connector_id, op_id, _form_target(target), parsed_params, work_ref, "")
+        arguments = form.arguments()
+        if not await has_fresh_secret_sign_in(operator, session.session_id):
+            return _render_sign_in_needed(request, connector_id, op_id, form.target)
+    envelope = await preview_operation(operator, arguments, console_value_page=True)
     # #136: target-resolution failures now ride the envelope (``target_required``
     # / ``no_target``) instead of raising. Render them as the drawer's inline
     # form error rather than a preview result, preserving the pre-#136 UX; every

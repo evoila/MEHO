@@ -644,7 +644,7 @@ async def _show_template_handler(
     # structured ``-32603`` envelope instead of the dispatcher catch-all's
     # opaque ``internal error: ValidationError``.
     try:
-        if operator.tenant_role == TenantRole.TENANT_ADMIN:
+        if operator.effective_tenant_role == TenantRole.TENANT_ADMIN:
             try:
                 response = await template_service.show_template(
                     tenant_id=operator.tenant_id, slug=slug, version=requested_version

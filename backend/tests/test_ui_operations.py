@@ -102,6 +102,7 @@ from tests._secret_value_sign_in import (
     keep_second_sign_in,
     second_sign_in_token,
     secret_value_row_status_codes,
+    sign_in_clock_stopped,
     time_passes_during,
 )
 
@@ -110,6 +111,9 @@ _TENANT_A = uuid.UUID("11111111-1111-1111-1111-111111111111")
 _OP_OPERATOR = "op-operator"
 _OP_ADMIN = "op-admin"
 _OP_READ_ONLY = "op-read-only"
+
+# The fixture of the stopped sign-in clock runs for every test of this module (autouse).
+__all__ = ["sign_in_clock_stopped"]
 
 #: The per-op agent prompt text the operator-render must never carry. Used
 #: as the substring grep both ways in the RBAC drawer tests.
@@ -619,6 +623,23 @@ def _register_recording_gh_connector() -> _RecordingHttpConnector:
     return connector
 
 
+def _confirmed_facts(method: str) -> dict[str, Any]:
+    """The facts a person confirms for a plain imported read or change."""
+    facts: dict[str, Any] = dict.fromkeys(
+        (
+            "changes_rights",
+            "deletes",
+            "cannot_be_undone",
+            "runs_caller_code",
+            "turns_off_safeguard",
+            "interrupts_service",
+        ),
+        False,
+    )
+    facts["effect"] = "read" if method.upper() in ("GET", "HEAD") else "change"
+    return facts
+
+
 def _seed_ingested_op(
     *,
     tenant_id: uuid.UUID | None,
@@ -628,8 +649,13 @@ def _seed_ingested_op(
     parameter_schema: dict[str, Any] | None = None,
     safety_level: str = "caution",
     requires_approval: bool = False,
+    confirmed: bool = True,
 ) -> uuid.UUID:
     """Seed one enabled ``source_kind='ingested'`` gh-rest descriptor row.
+
+    *confirmed* stores the facts a person confirms (a read for ``GET``, a
+    change otherwise, nothing else), so the level in force is the level of
+    the rule table. An unconfirmed row waits on every call (release 0.50).
 
     Returns the descriptor id (so the drawer + preview / run forms can be
     exercised end to end through the BFF). The default schema models a
@@ -669,6 +695,7 @@ def _seed_ingested_op(
                     safety_level=safety_level,
                     requires_approval=requires_approval,
                     is_enabled=True,
+                    **(_confirmed_facts(method) if confirmed else {}),
                 )
             )
 
@@ -1838,6 +1865,7 @@ def test_operations_ui_run_call_awaiting_approval_deep_links_to_approvals() -> N
         op_id="POST:/repos/{owner}/{repo}/locks",
         path="/repos/{owner}/{repo}/locks",
         requires_approval=True,
+        safety_level="dangerous",
     )
     _seed_gh_target(tenant_id=_TENANT_A)
     client, mock, csrf = _client_with_role_and_csrf(
@@ -1888,6 +1916,7 @@ def test_operations_ui_run_call_second_step_of_change_ticket_links_to_ordered_vi
         op_id="POST:/repos/{owner}/{repo}/locks",
         path="/repos/{owner}/{repo}/locks",
         requires_approval=True,
+        safety_level="dangerous",
     )
     _seed_gh_target(tenant_id=_TENANT_A)
     client, mock, csrf = _client_with_role_and_csrf(
@@ -2284,6 +2313,7 @@ def test_operations_ui_run_modal_requires_approval_renders_safety_banner() -> No
     # The confirm gate is rendered for a requires_approval op.
     assert 'data-run-gate="confirm"' in body
     assert "data-run-requires-approval" in body
+    assert "can run at once" not in " ".join(body.split())
     # The confirm POST targets the call route and carries its own CSRF echo.
     assert 'hx-post="/ui/operations/call"' in body
     assert "X-CSRF-Token" in body

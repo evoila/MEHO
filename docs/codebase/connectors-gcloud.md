@@ -156,8 +156,7 @@ operation contract check), so the pool create waits for approval too.
 
 For `gcloud.iam.workload_identity_pools.providers.create`, `issuer_uri` is an
 address from the caller: Google fetches the signing keys there when `jwks` is
-left out. So a standing grant does not cover the call, and a person approves
-each call.
+left out. Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
 
 Source: metadata in `ops_workload_identity_write.py`
 (`WORKLOAD_IDENTITY_WRITE_OPS`, appended to `GCLOUD_OPS`); handlers in

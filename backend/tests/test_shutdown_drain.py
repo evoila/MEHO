@@ -266,6 +266,10 @@ async def test_approved_resume_is_refused_when_the_stop_comes_during_the_target_
         execution_handle=None,
         reveal_secret=False,
         tenant_id=_TENANT,
+        resume_parent=None,
+        target_id=None,
+        target_hash=None,
+        proposed_effect={"call_target": {"fqdn": None}},
     )
 
     result = await approval_queue.resume_dispatch_after_approval(
@@ -287,7 +291,13 @@ async def test_agent_approved_resume_is_refused_when_the_stop_comes_during_the_t
     monkeypatch.setattr(approval_handoff, "consume", custody)
     monkeypatch.setattr(approval_handoff, "discard", custody)
     request = MagicMock(
-        op_id="demo.thing.change", params={}, execution_handle=None, resume_parent=None
+        op_id="demo.thing.change",
+        params={},
+        execution_handle=None,
+        resume_parent=None,
+        target_id=None,
+        target_hash=None,
+        proposed_effect={"call_target": {"fqdn": None}},
     )
 
     async def _get_request(*_args: Any, **_kwargs: Any) -> MagicMock:

@@ -203,6 +203,8 @@ async def _register_op(embedding: AsyncMock, *, waits: bool = True) -> None:
         requires_approval=waits,
         when_to_use=None,
         embedding_service=embedding,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 
@@ -235,6 +237,8 @@ async def _seed_composite(embedding: list[float]) -> None:
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
         await s.commit()

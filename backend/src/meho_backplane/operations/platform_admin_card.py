@@ -10,6 +10,10 @@ approval tools, the web console) shapes it in one call of
 the parts that only a platform admin reads stay out for every other
 reader.
 
+No reader gets the MCP profile of the session that asked. It is part of
+the stored record that the run of the request uses
+(:func:`~meho_backplane.operations.secondary_target_policy.card_without_asker_profile`).
+
 Some cards hold data of other tenants. The card of an import of the
 install's policy file is one: it names each tenant whose stored policy
 the new file affects. MEHO stores the whole card. Each view that shows a
@@ -35,6 +39,7 @@ from typing import TYPE_CHECKING, Any
 from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.operator import is_human_principal
 from meho_backplane.operations._preview import card_with_params_echo_hidden
+from meho_backplane.operations.secondary_target_policy import card_without_asker_profile
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
@@ -96,10 +101,12 @@ def card_for_reader(op_id: str, effect: Any, *, reader: Operator | None, whole: 
     of the card hides each secret value by the rule of today, also on a
     card stored earlier
     (:func:`~meho_backplane.operations._preview.card_with_params_echo_hidden`).
+    The MCP profile of the session that asked is in no card a reader gets
+    (:func:`~meho_backplane.operations.secondary_target_policy.card_without_asker_profile`).
     """
     if not isinstance(effect, dict):
         return effect
-    effect = card_with_params_echo_hidden(effect)
+    effect = card_without_asker_profile(card_with_params_echo_hidden(effect))
     view = _VIEWS.get(op_id)
     if view is not None:
         effect = view(effect, whole)

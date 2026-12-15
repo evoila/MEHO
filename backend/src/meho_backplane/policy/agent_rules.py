@@ -16,7 +16,7 @@ admin writes the rules in the tenant's file::
         connectors: [vmware-rest-9.0]     # optional
         rights_changes: allow             # optional, only with connectors
 
-The part is accepted with any state of the ``CUSTOM_POLICY`` switch.
+The part is accepted on every install.
 
 * The install's file never holds ``agents``: it sets only the outer limits
   (:mod:`meho_backplane.policy.limits`).
@@ -29,18 +29,17 @@ The part is accepted with any state of the ``CUSTOM_POLICY`` switch.
   target systems of its ``connectors``. A rule without ``connectors``
   never allows them.
 
-The new policy model reads the rules as cells
-(:func:`~meho_backplane.policy.model.cells_of`). The import plan of the old
-personal agent rules reads only the ``personal_agent`` rules
-(:func:`rule_for`, :func:`runs_at_once_by_role`): a rule that names the
-connector wins over a rule without ``connectors``. Between rules that match
-equally, the stricter one wins: the lower ``up_to``; with the same
-``up_to``, the rule that does not allow changes of rights. What counts is
-the lowest of the rule, the outer limit and the role's own limit
-(:data:`ROLE_LIMITS`): a person's agent never gets more than the person.
+The policy model reads the rules as cells
+(:func:`~meho_backplane.policy.model.cells_of`), and the policy gate
+decides each call with them. The import card of a policy file asks the
+gate which calls the file lets run
+(:mod:`meho_backplane.policy.agent_rules_plan`); it names the rule of a
+role with :func:`rule_for`: a rule that names the connector wins over a
+rule without ``connectors``, and between rules that match equally the
+stricter one wins (the lower ``up_to``; with the same ``up_to``, the rule
+that does not allow changes of rights).
 
-No call decision reads the rules in this version of MEHO. A stored part
-that MEHO cannot read gives no rule.
+A stored part that MEHO cannot read gives no rule.
 
 Pure functions; no database, no settings.
 """
@@ -49,7 +48,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Final
 
@@ -57,7 +56,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from meho_backplane.instance_settings.schema import format_validation_errors
-from meho_backplane.policy.classification import RISK_LEVELS, Scope
+from meho_backplane.policy.classification import Scope
 from meho_backplane.policy.limits import LIMIT_LEVELS
 
 __all__ = [
@@ -66,16 +65,12 @@ __all__ = [
     "RULE_CALLERS",
     "RULE_ROLES",
     "AgentRule",
-    "RuleOp",
     "agent_rules_mistakes",
     "agents_diff",
-    "allowed_level",
     "rule_for",
-    "rule_lets_run",
     "rule_ref",
     "rules_above_limit",
     "rules_from_document",
-    "runs_at_once_by_role",
     "stored_agents",
 ]
 
@@ -329,98 +324,6 @@ def rule_for(rules: Iterable[AgentRule], role: str, connector_id: str) -> AgentR
     named = [rule for rule in of_role if connector_id in rule.connectors]
     candidates = named or [rule for rule in of_role if not rule.connectors]
     return min(candidates, key=_strictness, default=None)
-
-
-def allowed_level(rule: AgentRule, role: str, limit: str) -> str:
-    """The highest level *rule* lets run at once: the lowest of the rule, *limit* and the role."""
-    levels = (rule.up_to, limit, ROLE_LIMITS[role])
-    return min(levels, key=LIMIT_LEVELS.index)
-
-
-@dataclass(frozen=True)
-class RuleOp:
-    """What the rule check needs to know about one operation.
-
-    ``level`` is the level the rule compares with: the operation's risk
-    level, raised by the policy, and ``dangerous`` for an operation with
-    the plain "always ask" mark. ``keeps_waiting`` is true when a check
-    that no rule lowers makes every call wait (a fixed rule, a per-call
-    approval, "always wait", a root shell, an operation that is hard to
-    undo, a multi-step operation). ``lowest_role`` is the lowest role
-    (of :data:`RULE_ROLES`) that may call the operation at all.
-    """
-
-    connector_id: str
-    op_id: str
-    level: str
-    changes_rights: bool
-    keeps_waiting: bool
-    lowest_role: str = RULE_ROLES[0]
-
-
-def rule_lets_run(rule: AgentRule, role: str, limit: str, op: RuleOp) -> bool:
-    """True when *rule* lets a personal agent of *role* run *op* at once."""
-    if op.keeps_waiting or op.level not in LIMIT_LEVELS:
-        return False
-    if RULE_ROLES.index(role) < RULE_ROLES.index(op.lowest_role):
-        return False
-    if op.changes_rights and not (rule.rights_changes and op.connector_id in rule.connectors):
-        return False
-    return LIMIT_LEVELS.index(op.level) <= LIMIT_LEVELS.index(allowed_level(rule, role, limit))
-
-
-def runs_at_once_by_role(
-    rules: Sequence[AgentRule],
-    *,
-    limit: str,
-    ops: Iterable[RuleOp],
-    before: Sequence[AgentRule] = (),
-    before_ops: Iterable[RuleOp] | None = None,
-) -> dict[str, list[dict[str, str]]]:
-    """For each role, the operations that start to run at once under *rules*.
-
-    *ops* are the operations as the file classifies them, and *before_ops*
-    the same operations as the stored policy classifies them (*ops* when
-    ``None``). An operation that already runs at once under the stored
-    rules (*before*) and the stored classifications is not listed, so an
-    edit that changes neither the rules nor what waits lists none. Without
-    a rule, a personal agent runs only ``safe`` operations at once, so a
-    ``safe`` operation is never in the list. Each item names the
-    connector, the operation, its level and the rule (:func:`rule_ref`).
-    """
-
-    def _runs(of: Sequence[AgentRule], role: str, op: RuleOp) -> AgentRule | None:
-        rule = rule_for(of, role, op.connector_id)
-        return rule if rule is not None and rule_lets_run(rule, role, limit, op) else None
-
-    def _ran(role: str, op: RuleOp) -> bool:
-        if op.level == RISK_LEVELS[0]:
-            return not op.keeps_waiting
-        return _runs(before, role, op) is not None
-
-    new_ops = list(ops)
-    old_of = (
-        {(op.connector_id, op.op_id): op for op in before_ops} if before_ops is not None else None
-    )
-    out: dict[str, list[dict[str, str]]] = {role: [] for role in RULE_ROLES}
-    for op in new_ops:
-        if op.level == RISK_LEVELS[0]:
-            continue
-        old = op if old_of is None else old_of.get((op.connector_id, op.op_id))
-        for role in RULE_ROLES:
-            rule = _runs(rules, role, op)
-            if rule is not None and (old is None or not _ran(role, old)):
-                out[role].append(
-                    {
-                        "connector_id": op.connector_id,
-                        "op_id": op.op_id,
-                        "risk": op.level,
-                        "rule": rule_ref(rule),
-                    }
-                )
-    for items in out.values():
-        items.sort(key=lambda item: (item["connector_id"], item["op_id"]))
-    return out
 
 
 def rules_above_limit(document: Any, limit: str, *, place: str) -> list[str]:

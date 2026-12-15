@@ -24,7 +24,7 @@ Two-phase registration (same shape as
   invokes :func:`register_rabbitmq_typed_operations`, which delegates to
   :meth:`RabbitMqConnector.register_operations` (walks
   :data:`~meho_backplane.connectors.rabbitmq.ops.RABBITMQ_OPS` and upserts
-  the read-only descriptors). Async because the helper writes to the DB
+  the descriptors). Async because the helper writes to the DB
   and the embedding-text encode step is async. Idempotent on re-call.
 
 The v1 :func:`~meho_backplane.connectors.registry.register_connector`

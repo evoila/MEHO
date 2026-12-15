@@ -63,6 +63,7 @@ from meho_backplane.operations._preview import PreviewContext
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests.conftest import MehoLogs
 
 from ._vault_fakes import install_fake_client
@@ -1083,7 +1084,8 @@ async def test_the_approval_preview_shows_only_refs() -> None:
             "to": f"linux:{_TARGET_NAME}/home/seat/key#seat",
         },
     )
-    preview = await build_secret_move_preview(ctx)
+    with bound_target_view(WHOLE_TENANT):
+        preview = await build_secret_move_preview(ctx)
     assert preview is not None
     assert preview["sink"] == {
         "kind": "linux",

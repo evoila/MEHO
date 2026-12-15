@@ -14,8 +14,8 @@ browser:
 Both ops are registered ``requires_approval=True``
 (:mod:`meho_backplane.connectors.keycloak.ops_write`). Both ops are
 ``safety_level="dangerous"``. The protocol-mapper op wires the ``tenant_id`` /
-``tenant_role`` claims the backplane row-scopes on, so a tenant admin
-must approve it.
+``tenant_role`` claims the backplane row-scopes on, so it waits for
+approval.
 
 Why a session BFF, not a REST surface
 -------------------------------------
@@ -141,7 +141,7 @@ async def _resolve_keycloak_admin_or_403(
     if session_ctx is None:
         session_ctx = await require_ui_session(request)
     operator = await _lift_operator(session_ctx)
-    if operator.tenant_role != TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="keycloak authoring requires tenant_admin",

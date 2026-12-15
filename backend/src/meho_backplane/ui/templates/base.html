@@ -73,10 +73,8 @@
   ("vault", "/ui/vault", "lock", "Vault", "admin"),
   ("pairing", "/ui/pairing", "plug", "Pairing", "admin"),
   ("settings", "/ui/settings", "table", "Settings file", "admin"),
+  ("policy", "/ui/policy", "shield-check", "Policy", "admin"),
 ] %}
-{% if policy_menu | default(false) %}
-{% set nav_surfaces = nav_surfaces + [("policy", "/ui/policy", "shield-check", "Policy", "admin")] %}
-{% endif %}
 {% set _secondary_sections = [
   ("automation", "Automation & Monitoring"),
   ("knowledge", "Knowledge & Memory"),
@@ -315,18 +313,6 @@
       <div class="drawer-content flex min-h-[calc(100dvh-var(--meho-topbar-height))] flex-col">
         {# ---------- Test mode banner (YOLO_MODE) ---------- #}
         {% include "_yolo_banner.html" %}
-
-        {# ---------- Sandbox mode banner (#4622) ---------- #}
-        {% if sandbox_mode_active() %}
-        <div class="alert alert-warning rounded-none" role="status" data-sandbox-banner>
-          <span>
-            <strong>Sandbox mode:</strong> agents may delete systems here without a person's approval.
-            {% if sandbox_expiring_delete_grants is defined and sandbox_expiring_delete_grants %}
-            <a href="/ui/grants" class="link">{{ sandbox_expiring_delete_grants }} delete grant{% if sandbox_expiring_delete_grants != 1 %}s{% endif %} expire{% if sandbox_expiring_delete_grants == 1 %}s{% endif %} within 7 days.</a>
-            {% endif %}
-          </span>
-        </div>
-        {% endif %}
 
         {# ---------- Content slot ---------- #}
         <main class="mx-auto w-full max-w-[1500px] flex-1 px-5 py-6 lg:px-10 lg:py-9">

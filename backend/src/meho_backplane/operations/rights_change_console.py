@@ -1,112 +1,63 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""An admin's change of rights in the web console runs at once.
+"""The checks of a change of rights that the web console asks for.
 
 A change of rights is an operation registered with
 :func:`~meho_backplane.operations.grant_approval.register_rights_change_op`
 or :func:`~meho_backplane.operations.grant_approval.register_grant_op`
 (the Keycloak writes that change who has rights, ``policy.apply`` and
-``policy.classify``). Such a call waits for approval, except in one case:
-an admin (:meth:`~meho_backplane.auth.operator.Operator.may_approve_rights_change`)
-makes it with a click in the web console
-(:attr:`~meho_backplane.auth.operator.Operator.web_session`). Then it runs
-at once (:func:`runs_at_once_in_console`), after :func:`console_check`.
+``policy.classify``). Since the policy model of release 0.50 such a call
+gets the answer of every other call of its level, also when an Admin makes
+it with a click in the web console: it waits when its level in force or a
+rule of the policy file says so, and a person with the right role approves
+it.
 
-The call still waits when:
+What this module still holds:
 
-* it is ``destructive``: such a call always waits for a person;
-* it has the "always wait" mark (an override or a classification rule):
-  such a call always waits for a person;
-* it reads, writes or makes a credential
-  (:func:`~meho_backplane.operations.service_grants.descriptor_credential_waits`):
-  such a call always waits for a person;
-* its params carry a credential, such as a client secret or a password
-  (:func:`params_write_credential`, with a check that the connector
-  registers with :func:`register_credential_params_check`): such a call
-  always waits for a person;
-* it is a change of rights only because of its params (a ``secret.move``
-  with a Keycloak side, registered with
-  :func:`~meho_backplane.operations.grant_approval.register_rights_change_check`);
-* it comes with a token (the command line, REST, MCP), also the admin's
-  own token, or from an agent or a hosted agent run.
-
-:func:`console_check` makes the call wait when the console session lacks
-the sign-in a console approve needs, or when the approval card, built
-against the live system, does not build. Outside MEHO's own login realm
-the call also waits when the card does not say which one login or group
-the change gives rights to. Then it runs the check of who may make the
-change (:func:`~meho_backplane.operations.grant_approval.may_make_alone`,
-the same rule as the approve): in MEHO's own login realm only a platform
-admin makes a change of rights alone. Every other admin's call waits, and
-a platform admin approves it. A call that the op's own check refuses does
-not run.
-
-The audit row of such a run carries ``rights_change_run`` with the value
-:data:`CONSOLE_RUN_AUDIT_VALUE`: a change of rights that an admin ran at
-once in the web console. Its ``policy_rule`` column says the same
-(:data:`CONSOLE_RUN_POLICY_RULE`), so a reader of the main columns sees
-that no second person approved. It also carries ``approval_auth``, the sign-in
-proof of the run, in the form of the decision row of a console approve
-(:meth:`~meho_backplane.auth.approval_sign_in.ApprovalAuth.audit_payload`):
-among others the sign-in level (``acr``) and the sign-in time
-(``auth_time``).
+* :func:`params_write_credential`, with the check that a connector
+  registers with :func:`register_credential_params_check`: whether the
+  params of a call carry a credential, such as a client secret or a
+  password.
+* :func:`register_no_login_realm_op`: an operation that is a change of
+  rights but never writes a login realm.
+* :func:`console_check`: whether the console session has a fresh
+  sign-in, whether the approval card builds against the
+  live system and names who the change gives rights to, and whether the
+  admin may make the change alone
+  (:func:`~meho_backplane.operations.grant_approval.may_make_alone`). Only
+  the shadow run of the old evaluator asks it
+  (:mod:`meho_backplane.policy.shadow`); it decides no call.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from meho_backplane.auth.operator import Operator, is_human_principal
+from meho_backplane.auth.operator import Operator
 from meho_backplane.operations.grant_approval import (
     grant_facts,
-    is_rights_change_op,
     may_make_alone,
 )
-from meho_backplane.policy.stamp import RuleStamp
 
 if TYPE_CHECKING:
     from meho_backplane.auth.approval_sign_in import ApprovalAuth
     from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
 
 __all__ = [
-    "CONSOLE_RUN_AUDIT_VALUE",
-    "CONSOLE_RUN_POLICY_RULE",
-    "CONSOLE_RUN_REASON",
     "ConsoleCheck",
     "console_check",
-    "keep_console_run_sign_in",
     "params_write_credential",
     "register_credential_params_check",
     "register_no_login_realm_op",
-    "runs_at_once_in_console",
-    "take_console_run_sign_in",
 ]
 
 _log = structlog.get_logger(__name__)
-
-#: The policy gate's reason for such a call. The dispatcher marks the audit row by it.
-CONSOLE_RUN_REASON: Final[str] = (
-    "a change of rights that an admin made in the web console runs at once"
-)
-
-#: The value of ``rights_change_run`` on the audit row of such a run.
-CONSOLE_RUN_AUDIT_VALUE: Final[str] = "admin_in_web_console"
-
-#: The ``policy_rule`` column of the audit row of such a run.
-CONSOLE_RUN_POLICY_RULE: Final[RuleStamp] = RuleStamp(
-    source="default",
-    rule_id=f"rights_change.{CONSOLE_RUN_AUDIT_VALUE}",
-    text=CONSOLE_RUN_REASON,
-    decided=True,
-)
-
 
 #: op_id -> a check of the call's params: True when they carry a credential.
 #: The check reads the params only (no I/O).
@@ -116,8 +67,7 @@ _CREDENTIAL_PARAMS_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {}
 def register_credential_params_check(op_id: str, check: Callable[[dict[str, Any]], bool]) -> None:
     """Record that a call of *op_id* writes a credential when *check* passes on its params.
 
-    Such a call always waits for a person, also for an admin in the web
-    console (:func:`runs_at_once_in_console`).
+    Such a call always waits for a person.
     """
     _CREDENTIAL_PARAMS_CHECKS[op_id] = check
 
@@ -126,28 +76,6 @@ def params_write_credential(op_id: str, params: dict[str, Any] | None) -> bool:
     """True when the params of a call of *op_id* carry a credential. Reads no I/O."""
     check = _CREDENTIAL_PARAMS_CHECKS.get(op_id)
     return check is not None and isinstance(params, dict) and check(params)
-
-
-def runs_at_once_in_console(
-    operator: Operator, descriptor: EndpointDescriptor, *, params: dict[str, Any] | None
-) -> bool:
-    """True when *operator*'s call of *descriptor* is an admin's change of rights in the console.
-
-    Reads no I/O. The caller still runs :func:`console_check` before the
-    call runs.
-    """
-    from meho_backplane.operations.service_grants import descriptor_credential_waits
-
-    return (
-        is_rights_change_op(descriptor.op_id)
-        and descriptor.safety_level != "destructive"
-        and not getattr(descriptor, "policy_always_wait", False)
-        and not descriptor_credential_waits(descriptor)
-        and not params_write_credential(descriptor.op_id, params)
-        and operator.web_session
-        and is_human_principal(operator)
-        and operator.may_approve_rights_change()
-    )
 
 
 @dataclass(frozen=True)
@@ -162,24 +90,6 @@ class ConsoleCheck:
     waits: bool = False
     refusal: str | None = None
     sign_in: ApprovalAuth | None = None
-
-
-#: The sign-in proof of the console run that the policy gate let run now.
-_run_sign_in: ContextVar[ApprovalAuth | None] = ContextVar(
-    "rights_change_console_run_sign_in", default=None
-)
-
-
-def keep_console_run_sign_in(sign_in: ApprovalAuth | None) -> None:
-    """Keep *sign_in* as the proof of the console run the policy gate lets run now."""
-    _run_sign_in.set(sign_in)
-
-
-def take_console_run_sign_in() -> ApprovalAuth | None:
-    """The proof :func:`keep_console_run_sign_in` kept, then drop it."""
-    sign_in = _run_sign_in.get()
-    _run_sign_in.set(None)
-    return sign_in
 
 
 #: Operations that are a change of rights but never write a login realm,
@@ -242,10 +152,8 @@ async def console_check(
     * the op's own check before a wait for approval
       (:func:`~meho_backplane.operations._park_check.park_check_refusal`)
       refuses the call, as it would refuse a call that waits;
-    * the call waits when the console session lacks the sign-in a console
-      approve of a change of rights needs (a sign-in no older than the
-      approval window ``FRESH_SIGN_IN_MAX_AGE_SECONDS``, and the approval
-      sign-in level where ``APPROVAL_SIGN_IN_LEVEL`` asks for it);
+    * the call waits when the console session has no fresh sign-in (a
+      sign-in at most ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old);
     * the call waits when its approval card does not build against the
       live system. Outside MEHO's own login realm it also waits when the
       card does not name the one login or group the change gives rights

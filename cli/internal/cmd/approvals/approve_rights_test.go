@@ -146,7 +146,6 @@ func TestPrintListTableShowsTheApproveColumn(t *testing.T) {
 		{ptr(true), ptr("own_change"), "yes:own_change"},
 		{ptr(false), ptr("own_change"), "no:own_change"},
 		{ptr(false), ptr("wrong_group"), "no:wrong_group"},
-		{ptr(false), ptr("not_routed"), "no:not_routed"},
 		{ptr(false), ptr("not_pending"), "-"},
 		{nil, nil, "-"},
 	}
@@ -175,10 +174,10 @@ func TestPrintDetailShowsMayApprove(t *testing.T) {
 	}{
 		{ptr(true), ptr("ok"), "May approve:  yes\n"},
 		{ptr(true), ptr("own_change"), "May approve:  yes, your own change (a self-approval"},
-		{ptr(false), ptr("own_change"), "May approve:  no, it is your own change"},
-		{ptr(false), ptr("wrong_group"), "May approve:  no, another person's dangerous or destructive change needs a MEHO-Admin"},
-		{ptr(false), ptr("rights_change"), "May approve:  no, it is a change of rights: approve this change of rights in the web console"},
-		{ptr(false), ptr("not_routed"), "May approve:  no, approvals of this change go to other login groups"},
+		{ptr(false), ptr("own_change"), "May approve:  no, it is your own change, and your role may not approve a change at this risk level"},
+		{ptr(false), ptr("wrong_group"), "May approve:  no, your role may not approve a change at this risk level (the policy of this install or tenant sets the role that may)"},
+		{ptr(false), ptr("rights_change"), "May approve:  no, it is a change of rights: your role may not approve it, or it needs a click in the web console"},
+		{ptr(false), ptr("role_too_low"), "May approve:  no, the operation needs a higher role than yours"},
 		{ptr(false), ptr("something_new"), "May approve:  no (something_new)"},
 	}
 	for _, c := range cases {
@@ -196,6 +195,27 @@ func TestPrintDetailShowsMayApprove(t *testing.T) {
 	printDetail(cmd, &d)
 	if strings.Contains(stdout.String(), "May approve:") {
 		t.Errorf("show printed May approve without an answer from the server:\n%s", stdout.String())
+	}
+}
+
+// TestMayApproveReasonFitsAStricterPolicy checks that the reason of a
+// refusal by the approve rule names no fixed level and no group. A
+// stricter policy can refuse an Operator at caution, so "dangerous or
+// destructive" and "MEHO-Admin" would be wrong there.
+func TestMayApproveReasonFitsAStricterPolicy(t *testing.T) {
+	for _, reason := range []string{"own_change", "wrong_group"} {
+		got := approveRightText(ptr(false), ptr(reason))
+		if !strings.Contains(got, "your role may not approve a change at this risk level") {
+			t.Errorf("%s: the reason does not say the role may not approve the level: %q", reason, got)
+		}
+		if !strings.Contains(got, "the policy of this install or tenant sets the role that may") {
+			t.Errorf("%s: the reason does not name the policy: %q", reason, got)
+		}
+		for _, wrong := range []string{"dangerous", "destructive", "MEHO-Admin"} {
+			if strings.Contains(got, wrong) {
+				t.Errorf("%s: the reason names %q, which a stricter policy makes wrong: %q", reason, wrong, got)
+			}
+		}
 	}
 }
 
@@ -248,7 +268,7 @@ func TestSelfApprovalLineNeedsTheServerAnswer(t *testing.T) {
 
 // TestApproveHelpExplainsWhoMayApprove checks the --help texts.
 func TestApproveHelpExplainsWhoMayApprove(t *testing.T) {
-	for _, want := range []string{"a MEHO-Admin may approve their own change", "self-approval line", approveWebHint} {
+	for _, want := range []string{"an Operator approves up to dangerous", "An Admin and a Platform Admin approve every level", "self-approval line", approveWebHint} {
 		if !strings.Contains(newApproveCmd().Long, want) {
 			t.Errorf("approve --help is missing %q", want)
 		}

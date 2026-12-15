@@ -601,15 +601,15 @@ async def test_retrieve_serialises_metadata_filters_with_sorted_keys() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_kb_search_plain_sentences_is_off_by_default_and_reads_the_env(
+def test_kb_search_plain_sentences_is_on_by_default_and_reads_the_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("KB_SEARCH_PLAIN_SENTENCES", raising=False)
     get_settings.cache_clear()
-    assert get_settings().kb_search_plain_sentences is False
-    monkeypatch.setenv("KB_SEARCH_PLAIN_SENTENCES", "true")
-    get_settings.cache_clear()
     assert get_settings().kb_search_plain_sentences is True
+    monkeypatch.setenv("KB_SEARCH_PLAIN_SENTENCES", "false")
+    get_settings.cache_clear()
+    assert get_settings().kb_search_plain_sentences is False
 
 
 async def _word_search_calls(

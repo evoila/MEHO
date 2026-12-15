@@ -26,7 +26,7 @@ from __future__ import annotations
 import copy
 import uuid
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 import respx
@@ -46,12 +46,14 @@ from meho_backplane.operations._preview import (
 from meho_backplane.operations._validate import compute_params_hash, policy_gate
 from meho_backplane.operations.approval_queue import (
     ApprovalRoleFloorError,
+    ApprovePolicy,
     approve_request,
     create_pending_request,
 )
 from meho_backplane.operations.approval_rights import approve_right
 from meho_backplane.operations.approval_sign_in_writes import approval_sign_in_check
 from meho_backplane.operations.grant_approval import ASKED_IN_WEB_CONSOLE
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests.test_keycloak_login_realm_every_write import (
     _MAPPER_ID,
@@ -62,15 +64,12 @@ from tests.test_keycloak_login_realm_every_write import (
     _Write,
 )
 from tests.test_rights_change_console_run import (
-    _APPROVAL_OPERATOR,
     _CONNECTOR_ID,
     _KC_BASE_URL,
     _PLAIN_GROUP,
     _REALM,
     _TARGET_NAME,
     _TENANT_ID,
-    _add,
-    _approval_sign_in,
     _mount,
     _person,
     _required_settings_env,  # noqa: F401 -- autouse fixture: pins the env these tests need
@@ -267,7 +266,7 @@ async def test_a_platform_admin_with_a_fresh_sign_in_does_not_run_it_alone(
 
 
 @pytest.mark.asyncio
-async def test_a_mapper_of_another_claim_on_another_client_still_runs_alone(
+async def test_a_mapper_of_another_claim_on_another_client_waits_too(
     keycloak: KeycloakConnector,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -276,7 +275,7 @@ async def test_a_mapper_of_another_claim_on_another_client_still_runs_alone(
         {"client_id": "example-app", "representation": _mapper("team")},
     )
 
-    assert await _gate(monkeypatch, write, "example-app", _login()) == "auto-execute"
+    assert await _gate(monkeypatch, write, "example-app", _login()) == "needs-approval"
 
 
 @pytest.mark.asyncio
@@ -284,7 +283,8 @@ async def test_a_platform_admin_s_update_of_the_approval_client_writes_nothing(
     keycloak: KeycloakConnector,  # noqa: F811
 ) -> None:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     client_path = f"/admin/realms/{_REALM}/clients/{_CLIENT_UUID}"
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
@@ -331,7 +331,8 @@ async def test_the_sign_in_guard_refuses_a_flow_change_of_an_approval_client(
     overrides: dict[str, str],
 ) -> None:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     client_path = f"/admin/realms/{_REALM}/clients/{_CLIENT_UUID}"
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
@@ -367,7 +368,8 @@ async def test_the_sign_in_guard_refuses_a_new_login_flow_of_the_login_realm(
     keycloak: KeycloakConnector,  # noqa: F811
 ) -> None:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
         put = mock.put(f"/admin/realms/{_REALM}").respond(204)
@@ -499,7 +501,9 @@ async def test_the_login_that_asked_never_approves_it(
     with pytest.raises(ApprovalRoleFloorError) as exc:
         await _approve(request_id, _login())
     assert _SIGN_IN_TEXT in exc.value.reason_text
-    assert approve_right(_login(), await _row(request_id)).may_approve is False
+    assert (
+        approve_right(_login(), await _row(request_id), policy=ApprovePolicy()).may_approve is False
+    )
     assert (await _row(request_id)).status == ApprovalRequestStatus.PENDING.value
 
     await _approve(request_id, _login("platform-admin-b"))
@@ -531,43 +535,6 @@ async def test_a_card_that_does_not_say_what_changes_counts_as_such_a_write(
     )
 
     assert approval_sign_in_check(request) is True
-
-
-# -- the next change still needs the approval sign-in level ---------------------
-
-
-@pytest.mark.asyncio
-async def test_after_a_change_alone_the_next_one_still_needs_the_approval_level(
-    keycloak: KeycloakConnector,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from meho_backplane.settings import get_settings
-
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "required")
-    get_settings.cache_clear()
-    operator = _person(platform_admin=True).model_copy(update={"web_session_id": uuid.uuid4()})
-
-    with (
-        patch(
-            _APPROVAL_OPERATOR,
-            new_callable=AsyncMock,
-            return_value=_approval_sign_in(acr="meho-approve"),
-        ),
-        respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock,
-    ):
-        put = _mount(mock, group=_PLAIN_GROUP)
-        first = await _add(operator)
-    assert first["status"] == "ok", first
-    assert put.called
-
-    with (
-        patch(_APPROVAL_OPERATOR, new_callable=AsyncMock, return_value=_approval_sign_in(acr="1")),
-        respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock,
-    ):
-        put = _mount(mock, group=_PLAIN_GROUP)
-        second = await _add(operator)
-    assert second["status"] == "awaiting_approval", second
-    assert not put.called
 
 
 # -- the marker of where a change was asked stays inside MEHO --------------------

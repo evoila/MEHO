@@ -75,6 +75,7 @@ from meho_backplane.operations._preview import (
 )
 from meho_backplane.operations.typed_register import run_typed_op_registrars
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 _TENANT_ID: Final[uuid.UUID] = uuid.UUID(int=7881)
 
@@ -221,7 +222,8 @@ async def _effect(
         connector_id=f"{descriptor.impl_id}-{descriptor.version}",
         agent_preview=False,
     )
-    return await asyncio.wait_for(build_proposed_effect(ctx), _BUILDER_TIME_LIMIT_S)
+    with bound_target_view(WHOLE_TENANT):
+        return await asyncio.wait_for(build_proposed_effect(ctx), _BUILDER_TIME_LIMIT_S)
 
 
 def _with_block_on_top(effect: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -662,6 +664,15 @@ MARKED_CASES: Final[Mapping[str, BuilderCase]] = {
     "pfsense.route.static.delete": BuilderCase(
         _pfsense, _target("pfsense"), {"network": "198.51.100.0/24"}
     ),
+    # The two builders read the stored target, like ``targets.update``.
+    "targets.mark_high_risk": BuilderCase(
+        _no_connector, _target("example"), {"target_id": str(_STORED_TARGET_ID)}
+    ),
+    "targets.unmark_high_risk": BuilderCase(
+        _no_connector,
+        _target("example"),
+        {"target_id": str(_STORED_TARGET_ID), "reason": "the system is a plain test box"},
+    ),
     "vault.kv.metadata.delete": BuilderCase(_no_connector, _target("vault"), {}),
     "windns.record.remove": BuilderCase(_windns, _target("windns"), {"type": "A"}),
 }
@@ -697,17 +708,16 @@ UNMARKED_CASES: Final[Mapping[str, BuilderCase]] = {
     "keycloak.user.credential.delete": BuilderCase(
         _keycloak, _KC_TARGET, {"username": "old-user", "credential_type": "otp"}
     ),
-    # The four policy ops have no built-in row while the policy switches are
-    # off, so they run with a stand-in row and these params.
+    # The four policy ops run with a stand-in row and these params.
     "policy.apply": BuilderCase(
         _no_connector,
         _target("example"),
         {"scope": "tenant", "file": "policy: v1\nclassifications: []\n"},
     ),
     "policy.classify": BuilderCase(
-        _setting_on("POLICY_CLASSIFICATION"),
+        _no_connector,
         _target("example"),
-        {"match": {"op": _OVERRIDDEN_OP}, "always_wait": True},
+        {"match": {"op": _OVERRIDDEN_OP}, "category": "network"},
     ),
     "policy.op_edit": BuilderCase(
         _no_connector,
@@ -784,6 +794,7 @@ async def test_the_marked_ops_are_the_destructive_ops_and_each_gives_the_block(
         f"missing {sorted(marked - set(MARKED_CASES))}, extra {sorted(set(MARKED_CASES) - marked)}"
     )
 
+    await _store_records()
     problems: dict[str, str] = {}
     for op_id in sorted(marked):
         descriptor = descriptors[op_id]

@@ -1,0 +1,5 @@
+## Note
+The level of a multi-step operation is at least its own level, and the levels of its declared steps can raise it. A person approves it once, for the steps on the approval card: the operation and the steps it declares. In the run after that approval, a step on the card can go ahead with no second approval, up to `dangerous`. A step, also a step on the card, can still wait for its own approval, or be refused at once. In a run after an approval, the stored reason of a step's wait starts with `run_step_keeps_own_approval` and names the rule. The full rules are in https://github.com/evoila/meho/blob/main/docs/codebase/approvals.md, part "Steps of an approved multi-step operation"; the rule for the level is in https://github.com/evoila/meho/blob/main/docs/codebase/policy.md, part "The level in force". These rules hold on every install.
+
+## Action
+Nothing to do. A step that waits shows up as its own approval request. A step that is refused does not wait: it stores no new request, and the answer of the call says why.

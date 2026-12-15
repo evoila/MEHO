@@ -32,6 +32,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestKey, AuditLog
 from meho_backplane.operations import dispatch, register_typed_operation, reset_dispatcher_caches
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests.test_destructive_preview_binding import _operator
 
 from . import _reveal_fetch_helpers as reveal_helpers
@@ -55,7 +56,6 @@ def _settings_env(
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", _AUDIENCE)
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.setenv("APPROVAL_SAME_CALL_REUSE", "true" if request.param == "on" else "false")
-    monkeypatch.delenv("APPROVAL_ALLOW_SELF_APPROVAL", raising=False)
     get_settings.cache_clear()
     reset_dispatcher_caches()
     clear_registry()
@@ -109,6 +109,8 @@ async def _call(
     agent: str | None = None, run: uuid.UUID | None = None, key: str = _KEY
 ) -> uuid.UUID:
     """Call the dangerous operation for the person; the call waits for approval."""
+    if agent is not None:
+        await give_read_everything(_person().tenant_id, agent)
     with _as(agent, run):
         parked = await dispatch(
             operator=_person(),
@@ -255,18 +257,6 @@ async def test_the_retry_of_the_call_with_its_own_request_finds_that_request() -
     async with get_sessionmaker()() as session:
         links = (await session.execute(select(ApprovalRequestKey))).scalars().all()
     assert [(link.approval_request_id, link.idempotency_key) for link in links] == [(second, _KEY)]
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("vault_ops")
-async def test_the_person_behind_the_second_call_cannot_approve_it_but_another_person_can() -> None:
-    await _call()
-    second = await _call(_AGENT_A, _RUN_1)
-
-    with pytest.raises(approval_queue_module.SelfApprovalForbiddenError):
-        await _approve(second, _person())
-    await _approve(second, _person("person-q", TenantRole.TENANT_ADMIN))
-    assert [row.status for row in await _rows()] == ["pending", "approved"]
 
 
 @pytest.mark.asyncio

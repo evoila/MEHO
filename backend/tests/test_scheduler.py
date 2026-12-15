@@ -64,6 +64,7 @@ from meho_backplane.agent.run import (
     PydanticAgentRun,
     prompt_is_effectively_empty,
 )
+from meho_backplane.agents.grant_sets import StartingGrants, StartingGrantSet
 from meho_backplane.agents.schemas import AgentDefinitionCreate, AgentModelTier
 from meho_backplane.agents.service import AgentDefinitionService
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
@@ -88,6 +89,7 @@ from meho_backplane.db.models import (
     ScheduledTriggerKind,
     ScheduledTriggerStatus,
     Tenant,
+    TenantPolicy,
 )
 from meho_backplane.operations import (
     register_typed_operation,
@@ -381,6 +383,7 @@ async def _seed_tenant_and_agent(
         tenant_id=_TENANT_A,
         created_by_sub="seed-admin",
         payload=AgentDefinitionCreate(
+            starting_grants=StartingGrants(set=StartingGrantSet.READ_EVERYTHING),
             name=name,
             identity_ref=f"agent:{name}",
             model_tier=AgentModelTier.STANDARD,
@@ -823,13 +826,11 @@ async def test_dispatched_run_audit_rows_name_a_service_agent(
     _stub_embedding_service: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With ``CUSTOM_POLICY`` on, a scheduled run's rows are ``service_agent``.
+    """A scheduled run's rows are ``service_agent``.
 
     The run uses the agent's own login (a client credentials grant), so its
     tool call rows name the kind of an agent login.
     """
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
-    get_settings.cache_clear()
     # The shared token check reads an agent's client credentials token as
     # an agent login (``test_token_checked_whole_path.py``).
     monkeypatch.setattr(
@@ -1806,3 +1807,61 @@ async def test_corrupt_cron_park_stamps_skip_reason() -> None:
     assert parked.last_skip_reason is not None
     assert parked.last_skip_reason.startswith("invalid_cron_expr")
     assert parked.last_skipped_at is not None
+
+
+# ---------------------------------------------------------------------------
+# A stored policy part that cannot be read: MEHO starts no scheduled run
+# ---------------------------------------------------------------------------
+
+
+async def _damage_policy_of_tenant_a() -> None:
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            TenantPolicy(
+                tenant_id=_TENANT_A,
+                document={"approvals": {"levels": {"dangerous": 42}}},
+                set_by_sub="fixture",
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_start_while_the_stored_policy_cannot_be_read_is_not_started() -> None:
+    """The run's record ends failed with policy_not_readable; the model is never called."""
+    agent_id = await _seed_tenant_and_agent()
+    await _damage_policy_of_tenant_a()
+    await _create_one_off(agent_definition_id=agent_id, run_at=datetime(2026, 1, 1, tzinfo=UTC))
+
+    assert await run_one_tick(invoker=_make_no_call_invoker()) == 1
+
+    [run] = await _wait_for_agent_runs(1, trigger=AgentRunTrigger.SCHEDULED)
+    assert run.status == AgentRunStatus.FAILED.value
+    assert run.error is not None
+    assert run.error.startswith("policy_not_readable")
+    assert run.output is None
+
+
+@pytest.mark.asyncio
+async def test_an_investigator_start_while_the_stored_policy_cannot_be_read_is_not_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Sensor investigator starts its agent through the same scheduled start."""
+    import meho_backplane.checks.investigate as investigate
+
+    await _seed_tenant_and_agent()
+    await _damage_policy_of_tenant_a()
+    monkeypatch.setattr(investigate, "get_agent_invoker", _make_no_call_invoker)
+
+    outcome = await investigate._fire_investigation(
+        name="reporter",
+        client_id="agent:reporter",
+        secret="s",
+        work_ref="CHK-1",
+        briefing="Look at the failed check.",
+        group_key="group-1",
+        tenant_id=_TENANT_A,
+    )
+
+    assert outcome is not None
+    assert outcome.status == AgentRunStatus.FAILED
+    assert (outcome.error or "").startswith("policy_not_readable")

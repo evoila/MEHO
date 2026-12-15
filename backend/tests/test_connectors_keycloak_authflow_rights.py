@@ -67,6 +67,7 @@ from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 _FLOW_OP = "keycloak.authflow.ensure_approval_flow"
@@ -199,7 +200,8 @@ def _admin_writes(admin: respx.Route) -> list[str]:
 
 async def _dispatch(op_id: str, *, approved: bool = False) -> dict[str, Any]:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
@@ -437,7 +439,8 @@ async def test_wrong_password_makes_one_failed_sign_in(kc: KeycloakConnector) ->
 @pytest.mark.parametrize("op_id", _OPS)
 async def test_preview_says_the_check_runs_at_the_call(kc: KeycloakConnector, op_id: str) -> None:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         sign_in = mock.post(f"/realms/{_ADMIN_REALM}/protocol/openid-connect/token").respond(
             200, json={"access_token": _token_with([]), "expires_in": 300}
@@ -520,7 +523,8 @@ async def test_read_account_rights_never_raises(
         "meho_backplane.connectors.keycloak.ops_authflow_rights.resolve_realm_config", broken
     )
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     rights = await read_account_rights(kc, _operator(), target)
     assert rights == AccountRights(account=None, admin_realm=None, client=None, roles=None)
     text = rights_text(_PASSKEY_OP, ("manage-realm",), rights)

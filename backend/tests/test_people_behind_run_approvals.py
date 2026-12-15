@@ -24,8 +24,6 @@ import uuid
 import pytest
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
-from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AddonPairing
 from meho_backplane.operations.grant_approval import _GRANT_OPS, _GrantOp
 from meho_backplane.operations.run_approval_schemas import RunApprovalCreate, RunApprovalEntry
 from meho_backplane.operations.run_approvals import RunApprovalGroupError, RunApprovalService
@@ -73,15 +71,6 @@ async def _status(approval_id: uuid.UUID) -> str:
     return (await RunApprovalService().get(_TENANT_A, approval_id)).status
 
 
-async def test_the_giver_of_a_standing_grant_cannot_approve_as_an_operator() -> None:
-    await give_service_a_known_person(_TENANT_A, _PRINCIPAL, _GIVER)
-    approval_id = await _ask()
-
-    with pytest.raises(RunApprovalGroupError, match="own_change"):
-        await RunApprovalService().approve(_person(_GIVER), approval_id)
-    assert await _status(approval_id) == "pending"
-
-
 @pytest.mark.parametrize(
     "giver",
     [_person(_GIVER, sa=True), _person(_GIVER, role=TenantRole.TENANT_ADMIN)],
@@ -94,63 +83,10 @@ async def test_a_person_behind_who_may_approve_their_own_change_approves(giver: 
     assert (await RunApprovalService().approve(giver, approval_id)).status == "approved"
 
 
-async def test_the_pairing_owner_counts_too() -> None:
-    async with get_sessionmaker()() as session:
-        session.add(
-            AddonPairing(
-                tenant_id=_TENANT_A,
-                name="builder",
-                keycloak_client_id="addon:builder",
-                keycloak_internal_id="kc-builder",
-                service_account_sub=_PRINCIPAL,
-                owner_sub="pairing-owner",
-                contract_version=1,
-                addon_contract_version=1,
-                addon_min_backplane_version=1,
-                created_by_sub="pairing-owner",
-            )
-        )
-        await session.commit()
-    approval_id = await _ask()
-
-    with pytest.raises(RunApprovalGroupError, match="own_change"):
-        await RunApprovalService().approve(_person("pairing-owner"), approval_id)
-    assert (await RunApprovalService().approve(_person("someone-else"), approval_id)).status == (
-        "approved"
-    )
-
-
-async def test_a_pairing_without_a_service_account_id_is_found_by_the_client_id() -> None:
-    async with get_sessionmaker()() as session:
-        session.add(
-            AddonPairing(
-                tenant_id=_TENANT_A,
-                name="builder",
-                keycloak_client_id="addon:builder",
-                keycloak_internal_id="kc-builder",
-                service_account_sub=None,
-                owner_sub="pairing-owner",
-                contract_version=1,
-                addon_contract_version=1,
-                addon_min_backplane_version=1,
-                created_by_sub="pairing-owner",
-            )
-        )
-        await session.commit()
-    asker = _operator().model_copy(update={"client_id": "addon:builder"})
-    approval_id = await _ask(asker)
-
-    with pytest.raises(RunApprovalGroupError, match="own_change"):
-        await RunApprovalService().approve(_person("pairing-owner"), approval_id)
-    assert (await RunApprovalService().approve(_person("someone-else"), approval_id)).status == (
-        "approved"
-    )
-
-
 async def test_only_an_admin_approves_when_nobody_is_known_behind_the_login() -> None:
     approval_id = await _ask()
 
-    with pytest.raises(RunApprovalGroupError, match="requester_not_known"):
+    with pytest.raises(RunApprovalGroupError, match="Only an Admin or a Platform Admin"):
         await RunApprovalService().approve(_person("someone", sa=True), approval_id)
     admin = _person("an-admin", role=TenantRole.TENANT_ADMIN)
     assert (await RunApprovalService().approve(admin, approval_id)).status == "approved"
@@ -172,14 +108,3 @@ async def test_a_rights_change_list_is_refused_for_every_admin(
         await RunApprovalService().approve(
             _person("other-admin", role=TenantRole.TENANT_ADMIN), approval_id
         )
-
-
-async def test_a_list_that_waited_before_the_grant_is_checked_at_approve_time() -> None:
-    approval_id = await _ask()
-    await give_service_a_known_person(_TENANT_A, _PRINCIPAL, _GIVER)
-
-    with pytest.raises(RunApprovalGroupError, match="own_change"):
-        await RunApprovalService().approve(_person(_GIVER), approval_id)
-    assert (await RunApprovalService().approve(_person("someone-else"), approval_id)).status == (
-        "approved"
-    )

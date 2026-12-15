@@ -27,13 +27,15 @@ what it keeps.
 | --- | --- |
 | `deploy/appliance/build.sh` | Options, settings, the five steps, `--from-step`. |
 | `deploy/appliance/clean.sh` | Runs on the build VM as root, outside any SSH session: the deletions, the check (`--check` runs only that), the power-off. |
-| `deploy/appliance/os-packages.sh` | Makes `meho-appliance-<version>-os-packages.tar`, a flat apt repository with a signed `InRelease`. A release run (`MEHO_RELEASE=1`) reads the key only from `MEHO_OS_PACKAGES_SIGNING_KEY`, and refuses an empty key, a key whose user id holds `TEST KEY`, and a key whose fingerprint is not `MEHO_OS_PACKAGES_KEY_FINGERPRINT`. Each `.deb` file is named `<package>_<version>_<architecture>.deb` without the epoch, the names `install.sh --os-packages` accepts. |
-| `deploy/appliance/upload-release.sh` | Copies the OVA, the OS-package file, `SHA256SUMS` and its cosign bundle to `gs://<bucket>/<version>/`. Never creates a bucket, never overwrites. Stops on a missing bucket and on any `gcloud` error other than "no such file". Tested against a stand-in `gcloud` (`tests/test_release_files.py`). |
+| `deploy/appliance/os-packages.sh` | Makes `meho-appliance-<version>-os-packages.tar`, a flat apt repository with a signed `InRelease`. A release run (`MEHO_RELEASE=1`) reads the key only from `MEHO_OS_PACKAGES_SIGNING_KEY`, and refuses an empty key, a key whose user id holds `TEST KEY`, and a key whose fingerprint is not `MEHO_OS_PACKAGES_KEY_FINGERPRINT`. Each `.deb` file is named `<package>_<version>_<architecture>.deb` without the epoch, the names `install.sh --os-packages` accepts. It adds the package `meho-os-packages-keyring` (made by `os-packages-keyring.sh` from `os-packages-key.asc` or `MEHO_OS_PACKAGES_PUBLIC_KEY_FILE`) and stops when that keyring does not hold the signing key, or when the deb folder already has such a package. |
+| `deploy/appliance/os-packages-keyring.sh` | Checks the armored public key file (one key, or two during a key change; no secret part; one key with `MEHO_OS_PACKAGES_KEY_FINGERPRINT` when that is set; in a release no `TEST KEY` and no expiry date) and makes `meho-os-packages.gpg` and the package `meho-os-packages-keyring_<version>_all.deb`. The package installs only `/etc/apt/keyrings/meho-os-packages.gpg` (root, 0644), not as a configuration file, because `install.sh` upgrades with `--force-confold`. Its version is the MEHO version with `~` for the first `-`, so a pre-release sorts first. `build.sh` and `os-packages.sh` both call it. |
+| `deploy/appliance/os-packages-key.asc` | evoila's public key for the OS-package file, armored; during a key change also the next key. Step 3 puts it into the OVA, and every OS-package file brings it as the package `meho-os-packages-keyring`. ed25519, sign only, no expiry date, fingerprint `9890C588F75999F409F9F0417177C597B4C114E5` ([RELEASING.md](../RELEASING.md), "The public key in the OVA"). |
+| `deploy/appliance/upload-release.sh` | Copies the OVA, the OS-package file, `SHA256SUMS` and its cosign bundle to `gs://<bucket>/<version>/`. With a third argument `enterprise` it copies `meho-appliance-enterprise-<version>.ova`, `SHA256SUMS` and its bundle instead: the appliance with evoila's connectors, built in a private repository into a private bucket. Never creates a bucket, never overwrites. Stops when `SHA256SUMS` does not list a file it uploads or has a line `sha256sum --strict` cannot read, on a missing bucket and on any `gcloud` error other than "no such file". Tested against a stand-in `gcloud` (`tests/test_release_files.py`). |
 | `deploy/appliance/rewrite-ovf.sh` | Replaces the product section of an exported `.ovf` and declares the OVF transports. `awk` does the rewrite. |
 | `deploy/appliance/product-section.xml` | The wizard fields of the form-1 design, section 2, with `@VERSION@`. |
 | `deploy/appliance/firststart/` | The first-start service and the console banner that step 3 puts into the OVA ([appliance-firststart.md](appliance-firststart.md)). |
 | `deploy/appliance/cis/` | The OS hardening to CIS Ubuntu 24.04 Level 1 - Server that step 3 runs, its tailoring and its two lists ([appliance-cis.md](appliance-cis.md)). |
-| `deploy/appliance/tests/` | `test_clean.py` with `clean_harness.py` (a fake build VM), `test_rewrite_ovf.py`, `test_build.py` (`build.sh` against a stub `govc`), and the Ubuntu cloud image's own `.ovf` as the fixture. First start has its own tests; see [appliance-firststart.md](appliance-firststart.md). |
+| `deploy/appliance/tests/` | `test_clean.py` with `clean_harness.py` (a fake build VM), `test_rewrite_ovf.py`, `test_build.py` (`build.sh` against a stub `govc`), `test_os_packages_key.py` (the public key of the OS-package file), `test_release_files.py` (the OS-package file, the keyring package, a key change, the upload), and the Ubuntu cloud image's own `.ovf` as the fixture. First start has its own tests; see [appliance-firststart.md](appliance-firststart.md). |
 | `.github/workflows/appliance-build.yml` | The build on the lab runner, the release test, then signing and upload on a GitHub-hosted runner. |
 | `.github/workflows/release-test-appliance.yml` and `deploy/appliance/tests/release/` | The release test (#4816): two fresh imports of the OVA on the lab cluster, checked as an admin checks them. See "The release test" below. |
 | `.github/workflows/linux-server-test.yml` | shellcheck and the unit tests, on every pull request that touches `deploy/appliance/`. |
@@ -88,7 +90,30 @@ the tests set it, as `install.sh` does.
    under `/etc/systemd/system/`, both enabled. `banner.sh` gets the git
    commit of this checkout as `DOCS_REF`, for its link to the boot-menu
    steps (`main` when the checkout has no git). They run at the customer's
-   first boot; the build VM does not boot again. Then the OS hardening
+   first boot; the build VM does not boot again. Then evoila's public key
+   for the OS-package file (`install_os_packages_key`), which
+   `install.sh --os-packages` needs: `dpkg -i` installs the package
+   `meho-os-packages-keyring`, which puts the binary keyring at
+   `/etc/apt/keyrings/meho-os-packages.gpg`, owned by `root:root` with
+   mode 0644 (apt reads it as the user `_apt`). The build reads back that
+   the package is installed, and owner, mode and sha256 of the keyring,
+   and stops when they differ. The clean's check (step 4) reads it once
+   more, right before the power-off and the export: `build.sh` passes the
+   sha256 as `--os-packages-key-sha256`. As an installed package it is upgraded by
+   the newer keyring package of a later OS-package file, which is how an
+   installed appliance gets a new key ([RELEASING.md](../RELEASING.md),
+   "Change the key"). The package comes from `os-packages-key.asc` (or
+   `MEHO_OS_PACKAGES_PUBLIC_KEY_FILE` for a build by hand).
+   `prepare_os_packages_key` makes it with `os-packages-keyring.sh` before
+   step 1, so a bad key stops the build before the build VM exists: one
+   or two public keys, no secret part, one with the fingerprint of
+   `MEHO_OS_PACKAGES_KEY_FINGERPRINT` when that is set. A release build
+   (`MEHO_RELEASE=1`) also needs the file and the fingerprint and refuses
+   a user id with `TEST KEY`, the rules of `os-packages.sh`, and a key
+   with an expiry date (field 7 of the `pub` line): an appliance that
+   skips updates for a long time keeps its old keys. Without the file any
+   other build goes on without the
+   key and prints a `[note]` line. Then the OS hardening
    (`harden_os`, [appliance-cis.md](appliance-cis.md)): `build.sh`
    downloads the CIS content of ComplianceAsCode (pinned with its sha512,
    kept in the cache next to the base image), copies `cis/` and the data
@@ -213,7 +238,11 @@ the tests set it, as `install.sh` does.
    `config.yaml`, `meho-pss.yaml`, the preset file,
    `/opt/meho/appliance/download/install.sh`,
    `/etc/cloud/cloud-init.disabled`, the two first-start scripts and their
-   two unit files, and the links that enable the units.
+   two unit files, and the links that enable the units. With
+   `--os-packages-key-sha256 <sum>` (which `build.sh` passes when the OVA
+   gets the key) it also needs `/etc/apt/keyrings/meho-os-packages.gpg`,
+   owned by root, mode 0644, with that sha256. A key that a step after the
+   first read-back changed or removed so stops the build before the export.
 6. **Power off:** `sync`, `systemctl poweroff`.
 
 ### `rewrite-ovf.sh <file.ovf> <product-section.xml> <version>`
@@ -252,7 +281,11 @@ GitHub release and checks it the way `docs/RELEASING.md` says (the cosign
 signature of `SHA256SUMS-linux`, then the checksum), makes a new ed25519
 key for the build, runs `build.sh` and keeps the OVA, its unsigned
 checksum `SHA256SUMS-ova` and the CIS scan's result list as one artifact
-for 3 days. This `build` job has read rights only. A second job,
+for 3 days. This `build` job has read rights only. On a release run it
+passes `MEHO_RELEASE=1` and the repository variable
+`MEHO_OS_PACKAGES_KEY_FINGERPRINT` to `build.sh`, so a release OVA gets
+only the real public key of the OS-package file; it installs `gnupg` when
+the runner has no `gpg`. A second job,
 `release-test`, calls `release-test-appliance.yml` (below). A third job,
 `publish`, waits for it and runs on a GitHub-hosted runner: it checks the OVA checksum,
 signs `SHA256SUMS` with cosign and checks it, and on a release run (input
@@ -364,6 +397,12 @@ release updated in place with the OS-package file) is not built yet.
 - **The hardening** ran on the first real lab build. Its result and the
   fixes made since then are in [appliance-cis.md](appliance-cis.md),
   "Known issues".
+- **No OVA with the key is out yet.** `os-packages-key.asc` came with
+  evoila/meho#7971. OVAs built before it have no
+  `/etc/apt/keyrings/meho-os-packages.gpg` and cannot take an OS update.
+  The first OVA with the key installs it as the package
+  `meho-os-packages-keyring`, so no appliance has the key file without the
+  package.
 - **The cloud image's `ubuntu` user** is not made (no `default` in the
   user-data). If a later cloud-init version changes that rule, the check
   finds no such user; add it to `check_clean` if the first build shows one.
@@ -385,14 +424,35 @@ is already gone, so the pods must stop first.
 that a Secret that survives the delete stops the script before anything
 else is removed, that a failed `admin-network none` leaves the VM on, and
 that the build's host name is replaced, and that the check names each
-kind of leftover and each missing keep.
+kind of leftover and each missing keep. With the key option, a changed,
+missing or wrongly-moded key stops the clean before the power-off. The
+owner part runs only on a real machine: in the tests the owner is that
+of the temporary root folder.
 `test_rewrite_ovf.py` runs the rewrite on the Ubuntu cloud image's own
 descriptor and parses the result. `test_build.py` runs `build.sh` against
 a stub `govc` that refuses `vm.info`, as vCenter does for a login without
 rights on the host: the export's power-state check and the check for an
 existing build VM. It also runs the export on what the stub's
 `export.ovf` writes, opens the OVA, and checks the order of its files,
-the manifest's hashes and `SHA256SUMS`. The hardening has its own tests;
+the manifest's hashes and `SHA256SUMS`. `test_os_packages_key.py` runs
+step 3 with a test key made in the test, against a stub `ssh` and `scp`
+that keep the build VM's files in a folder: the stub `dpkg -i` unpacks
+the keyring package, the keyring lands at its path in binary form, and the checks of `install.sh --os-packages` (with real
+apt) accept an OS-package file that `os-packages.sh` signed with the test
+key, and refuse one signed with another key. It also pins that a release
+build stops before the build VM exists without the key, without the
+fingerprint, with the test key and with a key that expires, that the
+key file in the repository passes a release build with its fingerprint,
+that two keys go into the image, and that a secret key, three keys, a
+file that is not a key, another fingerprint, a keyring package that is not
+installed and a wrong read-back stop the build. `test_release_files.py`
+checks the keyring package (one file, root, 0644, no configuration file;
+the version order of a pre-release) and runs a key change with the
+checks of `install.sh --os-packages` and the real apt on a machine
+folder: K1, then a file signed with K1 that brings K1 and K2, then a file
+signed with K2 that brings K2 only, after which a file signed with K1 is
+refused. A file signed with a key the machine does not have is refused,
+and its keyring stays byte for byte the same. The hardening has its own tests;
 see [appliance-cis.md](appliance-cis.md).
 
 The tests need Linux bash 5; on macOS run them in Docker

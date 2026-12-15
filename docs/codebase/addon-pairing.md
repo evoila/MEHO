@@ -17,13 +17,11 @@ task — an add-on identifier is data (`op_id`, a DB row), never a tool name.
 Pairing does three things, all audited and reversible:
 
 1. **Identity** — provisions a confidential Keycloak client-credentials
-   client tagged `kind=service` (`principal_kind=service`,
-   `tenant_role=read_only`) and hands the add-on its one-time
-   `client_secret`. The add-on authenticates as this **service** principal.
-   It is scoped by construction: the non-agent policy gate parks every
-   mutating op for a service principal by default, so a paired add-on starts
-   with **no blanket admin** — operators widen it per-op via
-   `ServicePrincipalGrant` (`service-principal-grants.md`), never here.
+   client tagged `kind=service` (`principal_kind=service`) and hands the
+   add-on its one-time `client_secret`. The add-on authenticates as this
+   **service** principal. The person who pairs chooses whether the add-on
+   may use operations (see **The operations choice** below). Pairing never
+   gives the Admin role.
 2. **Versioned contract negotiation** — the add-on advertises the contract
    version it speaks and the oldest backplane it will accept; the backplane
    pins both directions (below) and persists the negotiated version.
@@ -38,6 +36,84 @@ kill switch) then hard-deletes the pairing row. The row is not soft-kept — an
 unpaired backplane is byte-identical to a never-paired one; the append-only
 `audit_log` retains the pair/unpair history. The name frees up for a clean
 re-pair.
+
+## The operations choice
+
+The person who pairs an add-on chooses whether it may use operations. The
+choice is stored in `addon_pairing.operations_access` and shown by
+`meho addon show` and `meho addon list` (and the `operations_access` field of
+the REST answers).
+
+| Choice | How to pair | Role of the add-on login | What the add-on may do |
+|---|---|---|---|
+| No operations (default) | `meho addon pair <name>` | Reader | Send its heartbeat, declare its capabilities, read its events, call `GET /api/v1/health/live`. |
+| Operations | `meho addon pair <name> --operations` (REST: `"operations_access": true`) | Operator | Also call `GET /api/v1/health`, search, preview and call operations and read stored results. A read runs inside its read scope. Every change waits for a person unless a standing grant or a run approval covers it. |
+
+The answer of pairing has the field `access`: one plain line that says what
+the choice means. An add-on with operations access can never approve, reject
+or make a grant: those routes are for people only.
+
+To change the choice, unpair the add-on and pair it with the other choice.
+There is no change in place. The new login has a new sub, so its read limits
+and standing grants are set for it. The steps, in order, are in the add-ons
+guide (`docs-site/guides/add-ons.md`, "Operations access"); the pair command
+takes `--owner-sub` so the owner stays the same. To go back to an older
+release, first unpair every add-on that has operations access: an older
+release does not know the short list and gives an add-on login with the
+Operator role every route of that role.
+
+### The short list of routes
+
+A paired add-on reaches only a short list of REST routes. The list is in one
+place: `backend/src/meho_backplane/auth/addon_routes.py`. It is
+default-deny: every route that is not on the list answers 403, also a route
+that is added later.
+
+MEHO knows a paired add-on from its pairing record: a service login whose
+`sub` is the login id (`service_account_sub`) of a row of `addon_pairing`.
+The client id counts only for a row with no recorded login id (a pairing
+from before that column). A token whose client id has the add-on form
+(`addon:<name>`, the form the pairing code makes) and that has no pairing
+record reaches no route: 403 `addon_login_not_paired`. A new pairing of the
+same name keeps the client id and gets a new login, so a token of the old
+login is refused this way after the unpair and after the new pairing; only
+the new login works. The check runs in the
+sign-in step of every REST route (`_bind_operator` in `middleware.py`),
+before the role check of the route. It changes nothing for a person, an agent
+login, a runner or a service login with no pairing.
+
+- **Every paired add-on** (`ADDON_ROUTES`): heartbeat, events, the
+  capability declaration and `GET /api/v1/health/live`.
+- **With operations access** (`ADDON_OPERATIONS_ROUTES`), also:
+  - `GET /api/v1/health` (its role check stays: it reads the secret store);
+  - operations: groups, search, governed sub-operations, preview, call,
+    result query, the state of its own run and the cancel of its own run;
+    `POST /api/v1/policy/explain` asking for itself (`me`) only;
+  - targets: list, show and probe (MEHO asks the policy of `targets.probe`
+    first);
+  - topology: the seven reads, and the refresh inside its read scope;
+  - connectors: the list;
+  - its own requests: ask for, show and end its own run approval; run its own
+    approved request again; read the result of, or withdraw, its own
+    approval request.
+
+The answers:
+
+| Caller | Route | Answer |
+|---|---|---|
+| Add-on without operations | on the operations list | 403 `{"detail": "insufficient_role", "message": "This login has no access to operations. Pair the add-on again with operations access."}` |
+| Any paired add-on | on no list | 403 `{"detail": "addon_route_closed", "message": "This route is not open to an add-on. ..."}` |
+| Add-on login with no pairing record | every route | 403 `{"detail": "addon_login_not_paired", "message": "This add-on login has no pairing. ..."}` |
+| Add-on with operations | the state of another login's run, another login's run approval | 404 |
+
+A new route is closed to add-ons. The guard test
+`backend/tests/cross/test_addon_routes_guard.py` calls every route of the app
+as both kinds of add-on. It fails for a signed-in route that is on no list:
+put the route on a list in `addon_routes.py`, or in
+`backend/tests/cross/addon_closed_routes.txt` to keep it closed.
+
+The MCP endpoint and the web console are not on the list: a paired add-on's
+token has the REST audience only, and it cannot sign in to the console.
 
 ## Contract negotiation and version skew
 
@@ -198,7 +274,8 @@ unit with pairing health. Key types:
 1. Validate the add-on name; `negotiate()` (cheap, side-effect-free — a skew
    rejection never provisions Keycloak).
 2. `KeycloakAdminClient.create_client(principal_kind="service",
-   kind_attribute="service", tenant_role="read_only")`, then read back the
+   kind_attribute="service", tenant_role=...)` with `read_only`, or
+   `operator` when `operations_access` is true; then read back the
    generated secret. Any failure after create rolls the client back (no
    orphaned, un-revocable identity).
 3. Insert the `addon_pairing` row (a DB failure rolls the Keycloak client
@@ -256,8 +333,10 @@ keep their separate role gates.
 - `KeycloakAdminClient` (`auth/keycloak_admin.py`) for client-credentials
   client lifecycle. Keycloak admin unconfigured → 503 at the pair/unpair
   boundary; other admin failures → 502.
-- The `service`-principal policy gate (`operations/_validate._non_agent_verdict`)
-  + `ServicePrincipalGrant` are what keep a paired add-on scoped.
+- The short list of routes (`auth/addon_routes.py`), the role chosen at
+  pairing, and for an add-on with operations access the policy decision with
+  `ServicePrincipalGrant`, run approvals and the read scope, are what keep a
+  paired add-on scoped.
 - Feature maturity: `addon_pairing` (experimental) in `FEATURE_MATURITY`,
   mapped by tag (`addon-pairing`) and console surface (`pairing`).
 

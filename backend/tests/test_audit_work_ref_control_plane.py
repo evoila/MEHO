@@ -329,12 +329,12 @@ async def test_connector_edit_op_action_row_found_by_work_ref_and_does_not_leak(
         mock_discovery_and_jwks(router, public_jwks(key))
         tagged = client.patch(
             "/api/v1/connectors/vmware-rest-9.0/operations/GET:/api/v1/group-0/0",
-            json={"safety_level": "dangerous"},
+            json={"is_enabled": False},
             headers=_admin_headers(key, extra=_WITH_REF),
         )
         untagged = client.patch(
             "/api/v1/connectors/vmware-rest-9.0/operations/GET:/api/v1/group-0/1",
-            json={"safety_level": "dangerous"},
+            json={"is_enabled": False},
             headers=_admin_headers(key),
         )
     assert tagged.status_code == 200, tagged.text

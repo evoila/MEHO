@@ -439,7 +439,7 @@ async def test_credential_read_that_stores_a_value_is_not_sent_again(
 async def test_child_credential_read_under_the_approval_of_the_run_is_sent_once(
     stub_embedding_service: AsyncMock, session: AsyncSession
 ) -> None:
-    """A child read the run's approval let go ahead is not sent again under a later approval."""
+    """The child read is not on the card of the first step's approval: it waits, and is not sent."""
     await _setup(
         stub_embedding_service,
         session,
@@ -454,13 +454,11 @@ async def test_child_credential_read_under_the_approval_of_the_run_is_sent_once(
 
     second = await _approve_and_resume(first)
 
-    assert second.status == "error", second
-    assert second.extras["error_code"] == "composite_resume_read_not_sent"
-    assert second.extras["blocked_op_id"] == c.CREDENTIAL_READ_STEP
-    assert c.SECOND_WAIT_STEP in (second.error or "")
-    assert c.sent == [c.WAIT_STEP, c.CREDENTIAL_READ_STEP], "the read reaches the target once"
-    (only,) = await _requests()
-    assert only.op_id == c.WAIT_STEP, "no approval is asked for the second wait"
+    assert second.status == "awaiting_approval", second
+    assert c.sent == [c.WAIT_STEP], "the read is not sent"
+    first_request, read_request = await _requests()
+    assert first_request.op_id == c.WAIT_STEP
+    assert read_request.op_id == c.CREDENTIAL_READ_STEP
 
 
 async def test_child_credential_read_is_sent_again_and_the_run_finishes(

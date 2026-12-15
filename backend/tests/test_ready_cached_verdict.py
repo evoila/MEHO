@@ -5,7 +5,7 @@
 
 The probes do live network calls and ``/ready`` needs no login, so a
 burst of calls must share one probe sweep. The cached part is the verdict
-and the checks; ``sandbox_mode`` and ``features`` are added per call.
+and the checks; ``features`` is added per call.
 """
 
 from __future__ import annotations
@@ -111,6 +111,5 @@ def test_empty_registry_is_not_ready_on_every_call() -> None:
     assert client.get("/ready").json() == {
         "status": "not_ready",
         "checks": [],
-        "sandbox_mode": "off",
         "features": client.get("/ready").json()["features"],
     }

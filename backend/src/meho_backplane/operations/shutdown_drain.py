@@ -123,7 +123,7 @@ class RunningOperation:
     step_id: str | None = None
     work_ref: str | None = None
     recorded: bool = False
-    #: The ``caller_kind`` column of the call's login (``CUSTOM_POLICY``),
+    #: The ``caller_kind`` column of the call's login,
     #: from :func:`~meho_backplane.auth.caller_record.caller_columns`.
     caller: dict[str, Any] = field(default_factory=dict)
     #: The payload block ``caller`` of a ``personal_agent`` call, saved when

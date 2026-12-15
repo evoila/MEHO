@@ -837,8 +837,15 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
   person or a service principal asked for the values:
   - `vault.kv.read` keeps the key names under `data` and hides every value
     (`[REDACTED:secret_value]`), whatever the key name is (`ssh_key`,
-    `value`, `pin`, a number). `version` stays. An answer of another shape
-    is hidden whole.
+    `value`, `pin`, a number). `version` stays when it is a whole number
+    or `null`; any other `version` is hidden like a value under `data`,
+    and on the value page it never counts as a field with a value
+    (`shown_field_names`). An answer of another shape
+    is hidden whole. A deleted version answers with `data: null` and its
+    version number: it has no value, so this answer stays as it is. MEHO
+    keeps it only in its exact shape: the two fields `data` and `version`
+    and no other, `data` is `null`, and `version` is a whole number or
+    `null` (`true` and `false` are not whole numbers here).
   - `vmware.composite.vm.guest.env.read` keeps each variable name and hides
     the value (`NAME=[REDACTED:secret_value]`).
   - Every other operation, a secret read (a `credential_read` op, a class
@@ -903,13 +910,17 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
     `<<: [*name]`) becomes an empty map `{}` when it names a hidden value
     or a value inside one. A map an alias names in an SNMP place is
     checked with the SNMP rule there. A text nested deeper than the
-    levels the pass reads, or too deep to parse, is hidden whole when it
+    levels the pass reads, too deep to parse, or with a character the
+    reader cannot encode (a lone surrogate), is hidden whole when it
     may hold a secret name. The dispatcher builds this view in a
     worker thread, like the redaction pass of a script, so a large text
     value does not hold up other requests. The audit copy
     then holds a fingerprint of the whole text. The
     reducer runs on this view, so the rows stored behind a result handle
-    and its sample rows are clean too.
+    and its sample rows are clean too. The approval card of a waiting call
+    runs the same text step, and a waiting call whose text param this step
+    changes keeps its params only in the encrypted one-time store
+    (`docs/codebase/approvals.md`).
 - **Plain fields** (`register_plain_fields(op_id, names)`, exported by
   `meho_backplane.operations`). Some names look like a secret but hold
   none: `password_expires_at` is a date, `secret_id_ttl` a number of
@@ -939,7 +950,9 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
   `console_value_page=True`, comes through a signed-in console session
   (`Operator.web_session`), from a person, and no agent acts for that
   person. Only the three value pages set the argument: the Operations page,
-  the Vault page and the value page of an approved request. The dispatcher
+  the Vault page and the value page of an approved request. The Operations
+  page sets it also on its preview of such a call
+  (`preview_operation`), which returns no value. The dispatcher
   asks the function in two places: before the policy gate, where a refused
   call stops, and in `_secret_view`, the one place that picks the
   `"revealed"` view. Every other call with the flag (a person's token, an
@@ -961,10 +974,17 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
   params send the flag is refused the same way, before the claim, and
   nothing runs. A call that is rate-limited, or has wrong params, gets that
   answer first. A call from a value page keeps the verdict of the gate.
+  A preview of a call with the flag (`preview_operation`) gives the answer
+  of the call: it runs the call's checks before the policy gate with the
+  call's own function, so it gets the same refusal with the same reason
+  code and text, at the same place in the order of checks. It writes no
+  audit row
+  ([dispatch-request-preview.md](dispatch-request-preview.md), "A preview
+  with `reveal_secret`").
   On a credential read that hides its values by
   default (`vault.kv.read`) the flag also raises the call to at least
   `caution` with approval (`operations/credential_read.py`), so a
-  person's reveal waits for a second person too. The people's call
+  person's reveal waits for approval too. The people's call
   sites are the three console value pages (`ui/routes/operations/routes.py`,
   `ui/routes/vault/routes.py`, `ui/routes/secret_values/routes.py`).
   A call that waits for approval keeps the choice: `create_pending_request`
@@ -995,46 +1015,62 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
     call with `reveal_secret: true` outside the web console is refused: it
     does not run and returns no value." and the sentence). The Operations
     page of the web console shows this description too, so it also says
-    that a signed-in person can ask there, and that after a second person
-    approves, the person who asked presses "Show value" on the value page
-    and sees the values once. The person who approved cannot: the value
+    that a signed-in person can ask there, and that after the request is
+    approved, the person who asked presses "Show value" on the value page
+    and sees the values once. It names no second person: the approve rule
+    gives the same answer for a person's own request, so a person whose
+    role may approve the level can approve their own request. Another
+    person who approved cannot see the values: the value
     page answers 404 to anyone but the person who asked. The other texts
     of the operation say that the values are hidden by default;
   - the short `params` text of `call_operation` under
     `MCP_SHORT_TOOL_TEXTS` (`REVEAL_FLAG_SHORT_TEXT`, a shorter form,
     because that text has a size limit);
   - the answer to a call with the flag and `async: true`
-    (`_secret_values.REVEAL_NOT_IN_BACKGROUND`), and the text of the
-    `approval_request_id` input while `MCP_REVEAL_FETCH` is on;
-  - the texts of `POST /api/v1/operations/call` and of `POST
-    /api/v1/approvals/{id}/reveal` in the OpenAPI file. Both are built
-    from the constant: the part of the call route is added to its
-    docstring (`_with_reveal_text` in `api/v1/operations.py`), and the
-    fetch route has a `description` that says the route gives no value
-    and that a fetch uses up nothing. The route refuses before it checks
-    the approval, so the text does not say whether the approval was used
-    or is too old: it names the value page, which shows whether the value
-    can still be seen. The refusal of `run_approved_request` on such a
-    request says the same ("this call used up nothing");
+    (`_secret_values.REVEAL_NOT_IN_BACKGROUND`);
+  - the text of `POST /api/v1/operations/call` in the OpenAPI file. It is
+    built from the constant: the part of the call route is added to its
+    docstring (`_with_reveal_text` in `api/v1/operations.py`). It names
+    both answers of a refused call to an operation that takes the flag:
+    `denied`, and `error` with `audit_commit_failed` and `retry: true`
+    when MEHO cannot save the audit record of the refusal. No REST
+    route fetches an approved value. The refusal of `run_approved_request`
+    on a request stored with `reveal_secret` comes before the check of
+    the status and of the approval, so its text does not say whether the
+    request is approved, or whether the approval was used or is too old:
+    it says "this call used up nothing" and the sentence. It names the
+    value page and says that the page shows the state of the request. It
+    says that the person who asked presses "Show value" in the web
+    console if the page shows it, and that the page then says whether
+    the value can still be seen. The page of a request that is not
+    approved has no "Show value". The value page shows the button of an
+    approved request also after the time limit; only a press gives the
+    answer;
   - the note of a run approval that lists `vault.kv.read`
     (`operations/run_approval_notes.py`).
 
   The forms say "refused" and "does not run", and nothing about reading,
   so they are true for every operation, also for one that changes
   something. The texts of an approved request (the answer to the approver,
-  the refusal of `run_approved_request`, the status answer on MCP and the
-  text of `meho_approvals_get`) name only the value page of the web
-  console, and the button on it: the operation runs when the person who
-  asked presses "Show value" there, not when the page is opened
-  (`approved_reveal.SHOW_VALUE_STEP`). The text an agent gets for a
+  the refusal of `run_approved_request` and the text of
+  `meho_approvals_get`) say the sentence and name only the value page of
+  the web console, and the button on it: the operation runs when the
+  person who asked presses "Show value" there, not when the page is opened
+  (`approved_reveal.SHOW_VALUE_STEP`). The status read on MCP of such a
+  request is refused with the refusal text above. The final confirmation
+  of the approval window in the web console uses the same words as its
+  banner: approving runs nothing. The text an agent gets for a
   refused call stays the one of release v0.49.0.
   `tests/cross/test_reveal_secret_texts.py` reads every text in the source
-  outside the console pages, every tool text under each mix of the four
+  outside the console pages, every tool text under each mix of the three
   switches that change it, and every text of the published API
   description (`cli/api/openapi.json`). It fails when a text says that a
   value is returned, shown, seen, read or fetched outside the web
   console, also when the sentence names the web console next to the
-  command line, REST or MCP. It also fails when the sentence is written a
+  command line, REST or MCP. A "no" word takes back such a promise only
+  when it is about the giving itself ("returns no value", "is never
+  shown"). A "no" word that widens the promise does not ("not only to
+  admins but also to operators", "not just", "no less than"). It also fails when the sentence is written a
   second time: in a text or a docstring of the source, or in a published
   text that is not the one the route has now. And it fails when a text
   names another person than the one who asked at "Show value", or when
@@ -1888,7 +1924,7 @@ exhaust; under-exclusion leaks.
 | --- | --- | --- |
 | secret-bearing (credential-read / -mint / -write) | **single-sourced** with `broadcast.events.classify_op` (`_CREDENTIAL_*_OPS`) | never |
 | secret-bearing (generic / tag-declared) | broadening `SECRET_FAMILY_PATTERNS` globs + case-insensitive `SECRET_FAMILY_WORDS` + token-split `SECRET_FAMILY_TAGS` | never |
-| destructive / delete-shaped | **single-sourced** with the grant guard's `Settings.service_grant_delete_shaped_patterns` + HTTP `DELETE` + `destructive` tag + a vendor delete action name (`Destroy`, `Delete`, `Remove`, `Unregister`, also after a vSAN prefix, or an `action=delete` query; the ingest parser's word list in `meho_backplane/delete_names.py`, #4632) | never |
+| destructive / delete-shaped | **single-sourced** with the grant guard's built-in list of delete names (`DELETE_SHAPED_OP_ID_PATTERNS` in `meho_backplane/delete_names.py`) + HTTP `DELETE` + `destructive` tag + a vendor delete action name (`Destroy`, `Delete`, `Remove`, `Unregister`, also after a vSAN prefix, or an `action=delete` query; the ingest parser's word list in `meho_backplane/delete_names.py`) | never |
 | everything else | — | yes (subject to F2.2) |
 
 The destructive family is **single-sourced** with the delete-shaped
@@ -2086,4 +2122,4 @@ be made (a body nested too deep), the agent gets no trace. Tests:
   Initiative [#3207](https://github.com/evoila/meho/issues/3207); library
   `backend/src/meho_backplane/redaction/flight_recorder/`; single-sourced
   destructive classifier `operations/service_grants.py`
-  (`Settings.service_grant_delete_shaped_patterns`).
+  (`DELETE_SHAPED_OP_ID_PATTERNS` in `delete_names.py`).

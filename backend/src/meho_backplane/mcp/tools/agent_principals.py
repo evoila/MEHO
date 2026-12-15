@@ -54,7 +54,11 @@ from typing import Any, Final
 import structlog
 from pydantic import ValidationError
 
-from meho_backplane.agents.grant_sets import StartingGrants, audit_fields
+from meho_backplane.agents.grant_sets import (
+    STARTING_GRANTS_JSON_SCHEMA,
+    StartingGrants,
+    audit_fields,
+)
 from meho_backplane.auth.agent_principals import (
     AgentPrincipalCreate,
     AgentPrincipalExistsError,
@@ -71,7 +75,6 @@ from meho_backplane.input_refusal import refusal_text
 from meho_backplane.mcp.human_only import ensure_human_mcp_caller
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpExecutionFailedError, McpInvalidParamsError
-from meho_backplane.mcp.tools._starting_grants import with_starting_grants
 from meho_backplane.scheduler.vault_credentials import (
     SCHEDULER_VAULT_TOKEN_INVALID_DETAIL,
     SCHEDULER_VAULT_WRITE_DENIED_DETAIL,
@@ -159,10 +162,13 @@ register_mcp_tool(
 # ---------------------------------------------------------------------------
 
 
-async def _register_handler(
-    operator: Operator,
-    arguments: dict[str, Any],
-) -> dict[str, Any]:
+def _register_caller_check(operator: Operator) -> None:
+    """Refuse a machine login on the register tool.
+
+    The dispatcher runs this before the input check (#5770), so a machine
+    login gets the people-only answer on the first try, also when its call
+    has no ``starting_grants``.
+    """
     ensure_human_mcp_caller(
         operator,
         "meho_agent_principals_register",
@@ -170,6 +176,13 @@ async def _register_handler(
         "CLI: `meho agent-principal register <name> --grants none` (or "
         "`--grants read-everything`, or `--grants read-targets --target <target>`).",
     )
+
+
+async def _register_handler(
+    operator: Operator,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    _register_caller_check(operator)
     name = _require_name(arguments)
     owner_sub: str | None = arguments.get("owner_sub") or None
     if owner_sub is not None and not isinstance(owner_sub, str):
@@ -229,7 +242,8 @@ register_mcp_tool(
             "and inserts a DB row. "
             "Returns the created principal record. "
             "409 when a principal with the same name already exists. "
-            "Requires tenant_admin."
+            "Requires tenant_admin. "
+            "starting_grants picks the agent's first grants; it is required."
         ),
         inputSchema={
             "type": "object",
@@ -260,15 +274,14 @@ register_mcp_tool(
                         "(kill-switch owner). Defaults to the caller's sub."
                     ),
                 },
+                "starting_grants": STARTING_GRANTS_JSON_SCHEMA,
             },
-            "required": ["name"],
+            "required": ["name", "starting_grants"],
             "additionalProperties": False,
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
-        for_settings=with_starting_grants(
-            "starting_grants picks the agent's first grants; it is required."
-        ),
+        caller_check=_register_caller_check,
     ),
     handler=_register_handler,
 )

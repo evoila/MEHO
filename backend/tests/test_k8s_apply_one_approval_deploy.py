@@ -4,7 +4,7 @@
 """One deploy through ``k8s.apply`` needs one approval.
 
 With the switch ``K8S_APPLY_ONE_APPROVAL_HINT`` on, the agent texts of
-``k8s.apply`` say two things: ``preview_operation`` needs no approval and shows
+``k8s.apply`` say two things: ``preview_operation`` asks nobody for approval and shows
 the manifest text that was sent, and all manifests of one deploy go in one
 ``k8s.apply`` call, as one manifest text with the documents split by ``---``.
 These tests run that path against a stand-in cluster:
@@ -324,7 +324,7 @@ async def test_search_operations_shows_the_texts_where_the_agent_reads_them(
     assert operation["summary"] == _SWITCH_ON_SUMMARY
     if guidance_switch:
         when_to_use = operation["guidance"]["when_to_use"]
-        assert "preview_operation needs no approval" in when_to_use
+        assert "preview_operation asks nobody for approval" in when_to_use
         assert "documents split by '---'" in when_to_use
         assert "still waits for approval" in operation["guidance"]["parameter_hints"]["dry_run"]
     else:

@@ -441,6 +441,8 @@ async def test_dispatch_default_reducer_leaves_handle_none(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     result = await dispatch(
@@ -500,6 +502,8 @@ async def test_dispatch_propagates_reducer_handle_onto_operation_result(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     set_default_reducer(_ReducingStub())
@@ -565,6 +569,8 @@ async def test_dispatch_passes_context_to_reducer(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     target_id = uuid4()
@@ -623,6 +629,8 @@ async def test_dispatch_returns_unavailable_delivery_when_reducer_raises(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     with patch("meho_backplane.operations.dispatcher._log") as mock_log:

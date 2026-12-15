@@ -55,6 +55,7 @@ from meho_backplane.operations.switch_params import (
 )
 from meho_backplane.operations.switch_registration import check_switch_names
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 _SWITCH = "FILE_REF_PARAMS"
 _TENANT = UUID("00000000-0000-0000-0000-00000000a0a0")
@@ -99,6 +100,12 @@ def _clean_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     reset_dispatcher_caches()
     clear_registry()
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_clean_state: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT, "op-test")
 
 
 @pytest.fixture

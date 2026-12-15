@@ -25,18 +25,15 @@ from datetime import UTC, datetime
 
 import pytest
 
-from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     EndpointDescriptor,
     OperationPolicyOverride,
-    ServicePrincipalGrant,
 )
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations._lookup import lookup_descriptor
 from meho_backplane.operations.caller_address import has_caller_address
 from meho_backplane.operations.service_grants import (
-    consult_and_record_grant,
     never_covered_reason,
 )
 from meho_backplane.operations.typed_register import clear_typed_op_snapshot
@@ -73,8 +70,6 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("CUSTOM_POLICY", "false")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
     get_settings.cache_clear()
     clear_typed_op_snapshot()
     yield
@@ -117,44 +112,6 @@ async def test_the_registered_row_declares_the_address_from_the_caller(
     never = never_covered_reason(row)
     assert never is not None
     assert never[0] == "caller_address"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("connector_id", "op_id", "field"), _ADDRESSES, ids=[c[1] for c in _ADDRESSES]
-)
-async def test_a_standing_grant_does_not_cover_a_call(
-    connector_id: str, op_id: str, field: str
-) -> None:
-    """A live grant row of the service principal for the op: the call waits."""
-    row = await _row(connector_id, op_id)
-    async with get_sessionmaker()() as session:
-        session.add(
-            ServicePrincipalGrant(
-                id=uuid.uuid4(),
-                tenant_id=_TENANT_ID,
-                principal_sub=_SERVICE_SUB,
-                op_id=op_id,
-                connector_id=connector_id,
-                target_id=None,
-                reason="test: a grant for an address operation",
-                created_by_sub="test-admin",
-            )
-        )
-        await session.commit()
-    operator = Operator(
-        sub=_SERVICE_SUB,
-        raw_jwt="header.payload.signature",
-        tenant_id=_TENANT_ID,
-        tenant_role=TenantRole.OPERATOR,
-        principal_kind=PrincipalKind.SERVICE,
-    )
-
-    grant_id = await consult_and_record_grant(
-        operator=operator, descriptor=row, target=None, connector_id=connector_id
-    )
-
-    assert grant_id is None
 
 
 #: The five operations with an address from the caller: the three above and

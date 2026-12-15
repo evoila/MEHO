@@ -170,6 +170,8 @@ CONSOLE_ADMIN_ACTIONS = ("UPDATE_PASSWORD", "CONFIGURE_TOTP")
 # The first admin sets a new password and an authenticator code at its
 # first login. An account that exists already keeps its actions.
 FIRST_LOGIN_ACTIONS = ("UPDATE_PASSWORD", "CONFIGURE_TOTP")
+# A first admin password the person sets before the install (#7759).
+FIRST_PASSWORD_MIN_LENGTH = 16
 # Keycloak keeps this prefix for the users behind service clients
 # (``service-account-meho-admin``); a person must not get one of those names.
 SERVICE_ACCOUNT_PREFIX = "service-account-"
@@ -656,6 +658,20 @@ def _check_chart_names(plan: Plan) -> None:
         _require_plain_user(username, "the chart")
 
 
+def _check_first_password(password: str, where: str) -> None:
+    """Refuse a first admin password the person set badly; never say the value."""
+    if len(password) < FIRST_PASSWORD_MIN_LENGTH:
+        problem = f"is shorter than {FIRST_PASSWORD_MIN_LENGTH} characters"
+    elif password != password.strip():
+        problem = "has a space or a line break at an end"
+    else:
+        return
+    raise RealmStageError(
+        f"{where}: admin_password {problem}; delete the Secret, make it again with a "
+        "correct password, and run the install again"
+    )
+
+
 async def _ensure_first_login(realm: _Realm, plan: Plan, store: SecretStore) -> None:
     fresh = {
         "admin_username": plan.admin_username,
@@ -665,6 +681,9 @@ async def _ensure_first_login(realm: _Realm, plan: Plan, store: SecretStore) -> 
     where = f'Secret "{plan.first_login_secret}"'
     _require_plain_user(data["admin_username"], where)
     _note_kept_name(plan.first_login_secret, data["admin_username"], fresh["admin_username"])
+    # Only before the user exists: an upgrade must not fail on a password already changed.
+    if await realm.user_id(data["admin_username"]) is None:
+        _check_first_password(data["admin_password"], where)
     await realm.ensure_user(
         data["admin_username"], data["admin_password"], ADMIN_GROUPS, FIRST_LOGIN_ACTIONS
     )

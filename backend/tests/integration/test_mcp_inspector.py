@@ -360,17 +360,20 @@ async def test_full_mcp_lifecycle_succeeds(
             assert unknown.json()["error"]["code"] == METHOD_NOT_FOUND
 
     # 9. Audit-row read-back — T5's per-op audit writer fires only on
-    # ``tools/call`` and ``resources/read``. The chassis
-    # ``AuditMiddleware`` path-excludes ``/mcp``, so no chassis-level
-    # rows land either. Total = 2 (step 4 + step 7).
+    # ``tools/call`` and ``resources/read``, and a new session writes its
+    # ``mcp.session_open`` row at ``initialize``: every audit row names the
+    # kind of its caller, and that row keeps the MCP client's name for the
+    # rows of the session. The chassis ``AuditMiddleware`` path-excludes
+    # ``/mcp``, so no chassis-level rows land either. Total = 3 (step 1 +
+    # step 4 + step 7).
     #
     # If a future change re-enables the chassis middleware over
     # ``/mcp``, this assertion catches the row-count inflation (would
     # land at 8 — one per request). If a per-op writer is removed, the
-    # count drops to 1 or 0. Either failure mode is a regression on the
+    # count drops. Either failure mode is a regression on the
     # G8-facing audit-granularity contract.
     audit_total = await count_audit_rows(async_pg_url)
-    assert audit_total == 2, f"expected 2 MCP audit rows, got {audit_total}"
+    assert audit_total == 3, f"expected 3 MCP audit rows, got {audit_total}"
 
 
 @_skip_no_docker

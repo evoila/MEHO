@@ -3,7 +3,7 @@
 
 """No view shows the install value recorded on a tenant import's card.
 
-With ``CUSTOM_POLICY`` on, the stored card of a tenant import records the
+The stored card of a tenant import records the
 hash of the install's ``limits`` and ``classifications``
 (``planned_with_install_limits``). Only the run reads it, from the stored
 card. No reader gets it in any view: the REST approvals answers (get and
@@ -129,7 +129,7 @@ async def test_no_rest_or_mcp_view_shows_the_recorded_install_value(
     for card in cards:
         assert "runs_at_once" in card["diff"]
         assert _KEY not in card
-        assert card["planned_with_custom_policy"] is True
+        assert "planned_with_custom_policy" not in card
     for answer in (mcp_got, mcp_listed, preview):
         assert not _shows_record(answer, sha), answer
     (request,) = await h.pending_requests()

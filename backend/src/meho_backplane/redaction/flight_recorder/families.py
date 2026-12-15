@@ -34,7 +34,8 @@ Per the decision record and its pending cross-ref amendment to
 delete-shaped** family also joins the hard-exclusion set. To keep the
 two lists from drifting, this module does **not** re-declare the
 delete-shaped patterns: it reads them from the same single source the
-grant guard uses -- ``Settings.service_grant_delete_shaped_patterns``
+grant guard uses --
+:data:`~meho_backplane.delete_names.STANDING_GRANT_DELETE_PATTERNS`
 (the ``_delete_shaped_reason_by_pattern`` seam at
 ``operations/service_grants.py``) -- and applies the same descriptor
 signals (HTTP ``DELETE`` method, ``destructive`` tag). The third sign is
@@ -82,7 +83,10 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
-from meho_backplane.delete_names import destructive_action_name_in_op_id
+from meho_backplane.delete_names import (
+    STANDING_GRANT_DELETE_PATTERNS,
+    destructive_action_name_in_op_id,
+)
 from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
 
 __all__ = [
@@ -298,9 +302,8 @@ def classify_body_exclusion(
     *stored_op_class* is the class stored on the row of an ingested op
     (a connector's safety floor sets it): a stored ``credential_read``
     records no body, like an op id that classifies as one.
-    *delete_shaped_patterns* defaults to the single source of truth,
-    ``Settings.service_grant_delete_shaped_patterns``, resolved lazily so
-    this stays a pure library in tests that pass an explicit tuple.
+    *delete_shaped_patterns* defaults to the built-in list of delete names
+    (:data:`~meho_backplane.delete_names.STANDING_GRANT_DELETE_PATTERNS`).
 
     Returns a :class:`BodyExclusion`. When ``excluded`` is ``True`` the
     caller records no body for this op; when ``uncertain`` is also
@@ -409,9 +412,7 @@ def _destructive_reason(
             "the ingest parser's word list); body never recorded"
         )
     if delete_shaped_patterns is None:
-        from meho_backplane.settings import get_settings
-
-        delete_shaped_patterns = get_settings().service_grant_delete_shaped_patterns
+        delete_shaped_patterns = STANDING_GRANT_DELETE_PATTERNS
     for pattern in delete_shaped_patterns:
         if fnmatchcase(op_id, pattern):
             return (

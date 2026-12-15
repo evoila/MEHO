@@ -94,7 +94,7 @@ from meho_backplane.api.v1.targets import (
     create_target,
     soft_delete_target,
 )
-from meho_backplane.auth.operator import PrincipalKind, TenantRole
+from meho_backplane.auth.operator import TenantRole
 from meho_backplane.connectors.targets.register_secret_ref import machine_secret_ref_refusal
 from meho_backplane.connectors.targets.schemas import (
     TARGETS_REGISTER_PARAMETER_SCHEMA,
@@ -105,15 +105,13 @@ from meho_backplane.connectors.targets.schemas import (
 from meho_backplane.connectors.targets.service_refusal import service_refusal_text
 from meho_backplane.connectors.vault.tenant_paths import tenant_secret_ref
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import PermissionVerdict
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.input_refusal import placed_path, refusal_entries, refusal_text
-from meho_backplane.operations._audit import policy_decision_var
 from meho_backplane.operations._preview import _redact_echoed_params
 from meho_backplane.operations._validate import params_problem, register_params_check
 from meho_backplane.operations.role_floors import register_role_floor
+from meho_backplane.operations.secondary_target_policy import seen_by_caller
 from meho_backplane.operations.typed_register import register_typed_operation
-from meho_backplane.sandbox_mode import sandbox_mode_active
 from meho_backplane.targets.keycloak_realm_warnings import keycloak_realm_warnings
 from meho_backplane.targets.resolver import resolve_target_by_id
 from meho_backplane.targets.schemas import NO_DESTINATION_SCREEN, TargetCreate
@@ -444,25 +442,21 @@ async def register_targets_registry_operations(
 # the row is soft-deleted (``deleted_at`` is stamped) and stops resolving.
 # The system itself and the Vault secret the target points to stay.
 #
-# Role: like the REST route, only a ``tenant_admin`` login can remove a
-# target. The handler checks the login it runs under. A call that runs at
-# once runs under the caller; a call that runs after approval runs under the
-# person who approved it (``resume_dispatch_after_approval``).
+# Who may ask: an Operator or an Admin, as a person, an agent login or a
+# service login. A Reader is refused.
 #
-# One exception (#5480): in sandbox mode a service principal may remove a
-# target without ``tenant_admin`` when its call runs at once. For this op
-# that happens only under a live delete grant, because the op needs
-# approval and no ordinary grant can cover a ``.remove`` op. A service
-# login keeps the ``operator`` role on purpose, so without this exception
-# the delete grant could never help.
+# Who approves: every call waits for a person. The level in force is
+# ``destructive`` (a removal cannot be undone, and it is a change of rights
+# inside MEHO), so by the one approve rule an Admin or a Platform Admin
+# approves it, and no standing grant covers it. An Admin may approve their
+# own request; an Operator's request needs an Admin. This is stricter than
+# targets.register on purpose: a removal makes every later call against
+# the target fail.
 #
-# Approval posture: ``safety_level="dangerous"`` + ``requires_approval=True``.
-# A person's call waits for a second person; an agent login is refused (the
-# ``dangerous`` default for agents); a service principal waits, and the
-# ``.remove`` name keeps a standing grant from covering it. In sandbox mode a
-# delete grant made in the web console lets a service principal run it at
-# once. This is stricter than targets.register on purpose: a removal makes
-# every later call against the target fail.
+# Role at the run: like the REST route, only a ``tenant_admin`` login can
+# remove a target. The handler checks the login it runs under: the call
+# runs after approval, under the person who approved it
+# (``resume_dispatch_after_approval``).
 #
 # ``changes_rights=True``: like ``targets.update``, a removal changes what
 # MEHO may reach and with which login, so it is a change of rights inside
@@ -476,8 +470,8 @@ async def register_targets_registry_operations(
 _REMOVE_DESCRIPTION = (
     "Remove one target of your tenant by its UUID, with the delete service "
     "of REST `DELETE /api/v1/targets/{name}`. Only MEHO's record goes. "
-    "Needs `tenant_admin`; a second person approves each call. In sandbox "
-    "mode a service principal with a delete grant runs it at once, with any role."
+    "An Operator or an Admin may ask. Every call waits until an Admin "
+    "(`tenant_admin`) approves it; an Admin may approve their own request."
 )
 
 # The policy gate checks the floor for a person on every path, and the
@@ -493,9 +487,7 @@ _REMOVE_LLM_INSTRUCTIONS: dict[str, Any] = {
         "secret stay."
     ),
     "preconditions": (
-        "Needs the `tenant_admin` role; any other role is refused. "
-        "One exception: in sandbox mode a service principal with a delete "
-        "grant for this op runs it at once with any role. "
+        "An Operator or an Admin may ask; a Reader is refused. "
         "Get the target's `id` from list_targets; do not pass a name. "
         "Preview the call first: the preview shows the target, its product "
         "and how many topology records point at it. When that count is not "
@@ -507,11 +499,10 @@ _REMOVE_LLM_INSTRUCTIONS: dict[str, Any] = {
     },
     "output_shape": "{'status': 'removed' | 'unchanged', 'target_id', 'name'}",
     "next_step": (
-        "The call waits until a second person approves it. It then runs "
-        "under that person's login, so that person needs `tenant_admin`. "
-        "In sandbox mode a delete grant lets a service principal skip the "
-        "wait. "
-        "After it runs, "
+        "Every call waits until an Admin approves it. It then runs under "
+        "the approver's login, which needs the `tenant_admin` role. An "
+        "Admin may approve their own request; an Operator's request needs "
+        "an Admin. After it runs, "
         "list_targets no longer shows the target. `unchanged` means there "
         "was nothing to remove in your tenant."
     ),
@@ -530,48 +521,42 @@ def _parse_target_id(params: dict[str, Any]) -> uuid.UUID:
         raise ValueError("target_id: the value is not a UUID (uuid_parsing)") from None
 
 
-def _sandbox_service_call(operator: Operator) -> bool:
-    """Whether a service principal's call runs at once in sandbox mode (#5480).
-
-    The policy gate lets a service principal run ``targets.remove`` at once
-    only under a live delete grant (sandbox mode, #4622): the op needs
-    approval, and an ordinary grant can never cover it. The gate's verdict
-    for this dispatch is in ``policy_decision_var``. A call that ran after
-    approval carries ``needs-approval`` there and keeps the role check.
-    """
-    return (
-        sandbox_mode_active()
-        and operator.principal_kind is PrincipalKind.SERVICE
-        and policy_decision_var.get() == PermissionVerdict.AUTO_EXECUTE.value
-    )
-
-
 async def targets_remove(operator: Operator, target: Any, params: dict[str, Any]) -> dict[str, Any]:
     """Remove one target of the operator's tenant, named by its id.
 
     Op-id: ``targets.remove``. Targetless typed op. The row is looked up in
-    the operator's tenant only (a target of another tenant is not found)
-    and handed to :func:`~meho_backplane.api.v1.targets.soft_delete_target`,
+    the operator's tenant only (a target of another tenant is not found),
+    locked until the removal commits, and handed to
+    :func:`~meho_backplane.api.v1.targets.soft_delete_target`,
     which owns the ``graph_node`` check. A missing target returns
-    ``unchanged`` instead of an error, so a retry is safe. Service
+    ``unchanged`` instead of an error, so a retry is safe. So does a target
+    the caller cannot see: for a hosted agent with a connector list a
+    target of another connector, for an MCP session with a profile a target
+    of a connector outside the profile, and in the run of an approved
+    request one outside the profile of the session that asked, whoever
+    runs it
+    (:func:`~meho_backplane.operations.secondary_target_policy.seen_by_caller`).
+    The lock makes a change of the target in another transaction wait, so
+    the row that is removed is the row that was checked.
+    Service
     exceptions are re-raised as :class:`ValueError`, like
     :func:`targets_register`.
 
     The REST route asks for ``tenant_admin``; so does this op. Any other
-    role is refused before the target is looked up, except for a service
-    principal whose call runs at once in sandbox mode
-    (:func:`_sandbox_service_call`, #5480).
+    role is refused before the target is looked up.
     """
-    if operator.tenant_role is not TenantRole.TENANT_ADMIN and not _sandbox_service_call(operator):
-        raise ValueError(
-            f"targets.remove needs the tenant_admin role; your role is {operator.tenant_role}"
-        )
+    role = operator.effective_tenant_role
+    if role is not TenantRole.TENANT_ADMIN:
+        raise ValueError(f"targets.remove needs the tenant_admin role; your role is {role}")
     target_id = _parse_target_id(params)
     force = bool(params.get("force", False))
     sessionmaker = get_sessionmaker()
     try:
         async with sessionmaker() as session, session.begin():
-            row = await resolve_target_by_id(session, operator.tenant_id, target_id)
+            row = await seen_by_caller(
+                operator,
+                await resolve_target_by_id(session, operator.tenant_id, target_id, for_update=True),
+            )
             if row is None:
                 return {"status": "unchanged", "target_id": str(target_id), "name": None}
             name = row.name
@@ -591,13 +576,16 @@ async def build_targets_remove_preview(ctx: PreviewContext) -> dict[str, Any] | 
 
     Names the target (id and name), its product (the link MEHO uses to pick
     a connector) and the ``graph_node`` count the delete service checks.
-    When no live target with the id exists in the caller's tenant, it says
-    so; the call would return ``unchanged``. Reads only.
+    When no live target with the id exists in the caller's tenant, or the
+    caller cannot see it, it says so; the call would return ``unchanged``.
+    Reads only.
     """
     target_id = _parse_target_id(ctx.params)
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        row = await resolve_target_by_id(session, ctx.operator.tenant_id, target_id)
+        row = await seen_by_caller(
+            ctx.operator, await resolve_target_by_id(session, ctx.operator.tenant_id, target_id)
+        )
         if row is None:
             return {
                 "action": TARGETS_REMOVE_OP_ID,

@@ -46,6 +46,7 @@ from meho_backplane.operations.approval_queue import (
 )
 from meho_backplane.operations.failed_call import FailedCallCapture, failed_call_capture_var
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirmed_facts
 from tests.test_operations_connector_auth_failed import (
     _FakeTarget,
     _Http401Connector,
@@ -322,6 +323,8 @@ async def _insert_descriptor(
             custom_notes=None,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
+            # A person confirmed the facts of an imported row, so the call does not wait for that.
+            **(confirmed_facts(method) if source_kind == "ingested" else {}),
         )
     )
     await session.commit()

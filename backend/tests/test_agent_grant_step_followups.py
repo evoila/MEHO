@@ -3,12 +3,9 @@
 
 """Follow-ups to the up-front step check of an agent's multi-step call (#6298).
 
-With ``AGENT_GRANT_REQUIRED=on``:
-
 * A multi-step operation that changes something and declares no steps is
   refused for an agent before it starts, with ``agent_steps_not_declared``.
-  ``observe`` only logs it; ``off`` and people and service logins are not
-  touched.
+  People and service logins are not touched.
 * The refusal for a step with a ``deny`` grant names the agent and says how
   an admin changes the grant.
 * An approved call that the agent resumes is checked again before the
@@ -30,7 +27,7 @@ from meho_backplane.auth.operator import Operator, PrincipalKind
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AgentPermission, ApprovalRequest
-from meho_backplane.operations import _preview_steps, composite, dispatch
+from meho_backplane.operations import composite, declared_effects, dispatch
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
@@ -46,6 +43,7 @@ from meho_backplane.operations.deny_reasons import (
 )
 from meho_backplane.operations.governed_subops import register_governed_subops
 from meho_backplane.operations.typed_register import register_composite_operation
+from tests._composite_wait_audit_helpers import store_step_rows
 from tests.test_agent_grant_required import (
     _AGENT,
     _MULTI_OP,
@@ -60,7 +58,6 @@ from tests.test_agent_grant_required import (
     _required_settings_env,
     _reset_state,
     _seed_vault_target,
-    _switch,
     stub_embedding_service,
 )
 from tests.test_operations_dispatcher import _FakeTarget, _NoOpVaultConnector
@@ -98,6 +95,8 @@ async def _register_undeclared_write(stub: AsyncMock) -> None:
         safety_level="dangerous",
         requires_approval=False,
         embedding_service=stub,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 
@@ -125,11 +124,10 @@ def _lines(calls: list[Any], event: str) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize("op_verdict", ["auto-execute", "needs-approval"])
-async def test_undeclared_steps_are_refused_up_front_when_on(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, op_verdict: str
+async def test_undeclared_steps_are_refused_up_front(
+    stub_embedding_service: AsyncMock, op_verdict: str
 ) -> None:
     """Refused before any step and before any approval request, with an audit row."""
-    _switch(monkeypatch, "on")
     await _register_undeclared_write(stub_embedding_service)
     await _grant(_UNDECLARED_OP, op_verdict)
 
@@ -152,45 +150,8 @@ async def test_undeclared_steps_are_refused_up_front_when_on(
     assert result.error == f"denied: {preview['policy_reason']}"
 
 
-async def test_undeclared_steps_are_only_logged_with_observe(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
-    _switch(monkeypatch, "observe")
-    await _register_undeclared_write(stub_embedding_service)
-    await _grant(_UNDECLARED_OP, "needs-approval")
-    spy = _log_spy(monkeypatch, _preview_steps)
-
-    result = await _dispatch(_operator(), _UNDECLARED_OP)
-
-    assert result.status == "awaiting_approval", result
-    lines = _lines(spy.info.call_args_list, "agent_steps_not_declared_would_deny")
-    assert lines == [
-        {"agent": _AGENT, "tenant_id": str(_operator().tenant_id), "op_id": _UNDECLARED_OP}
-    ]
-    preview = await _preview(_operator(), _UNDECLARED_OP)
-    assert preview["policy_verdict"] == "needs-approval", preview
-
-
-async def test_undeclared_steps_are_not_checked_when_off(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
-    await _register_undeclared_write(stub_embedding_service)
-    await _grant(_UNDECLARED_OP, "needs-approval")
-    spy = _log_spy(monkeypatch, _preview_steps)
-
-    result = await _dispatch(_operator(), _UNDECLARED_OP)
-
-    assert result.status == "awaiting_approval", result
-    assert spy.info.call_args_list == []
-    preview = await _preview(_operator(), _UNDECLARED_OP)
-    assert preview["policy_verdict"] == "needs-approval", preview
-
-
-async def test_declared_no_steps_is_not_refused(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
+async def test_declared_no_steps_is_not_refused(stub_embedding_service: AsyncMock) -> None:
     """An operation that declared its steps is left to the step check."""
-    _switch(monkeypatch, "on")
     await _register_undeclared_write(stub_embedding_service)
     register_governed_subops(
         composite_op_id=_UNDECLARED_OP, connector_id="vault-1.x", sub_op_ids=(_WRITE_STEP,)
@@ -205,19 +166,17 @@ async def test_declared_no_steps_is_not_refused(
 
 @pytest.mark.parametrize("kind", [PrincipalKind.USER, PrincipalKind.SERVICE])
 async def test_people_and_services_are_not_touched_by_undeclared_steps(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, kind: PrincipalKind
+    stub_embedding_service: AsyncMock, kind: PrincipalKind
 ) -> None:
-    """Switch on or off: the same answer and the same preview."""
+    """The call and its preview are not refused for the steps that are not declared."""
     await _register_undeclared_write(stub_embedding_service)
-    answers: dict[str, tuple[str, str, str | None]] = {}
-    for mode in ("off", "on"):
-        _switch(monkeypatch, mode)
-        result = await _dispatch(_operator(kind), _UNDECLARED_OP)
-        preview = await _preview(_operator(kind), _UNDECLARED_OP)
-        answers[mode] = (result.status, preview["policy_verdict"], preview["policy_reason"])
 
-    assert answers["on"] == answers["off"]
-    assert answers["on"][0] != "denied"
+    result = await _dispatch(_operator(kind), _UNDECLARED_OP)
+    preview = await _preview(_operator(kind), _UNDECLARED_OP)
+
+    assert result.status != "denied"
+    assert preview["policy_verdict"] != "deny"
+    assert AGENT_STEPS_NOT_DECLARED not in (preview["policy_reason"] or "")
 
 
 def test_the_code_is_worked_out_from_the_text() -> None:
@@ -231,9 +190,8 @@ def test_the_code_is_worked_out_from_the_text() -> None:
 
 
 async def test_denied_step_text_names_the_agent_and_how_to_change_the_grant(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
-    _switch(monkeypatch, "on")
     await _register_multi_step_op(stub_embedding_service)
     await _grant(_MULTI_OP, "auto-execute")
     await _grant(_WRITE_STEP, "deny")
@@ -294,10 +252,9 @@ async def _stored_result(request_id: uuid.UUID) -> dict[str, Any]:
 
 
 async def test_resumed_call_is_refused_when_a_step_grant_changed(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
     """A deny grant added while the call waited: refused before the first step."""
-    _switch(monkeypatch, "on")
     await _register_multi_step_op(stub_embedding_service)
     await _grant(_MULTI_OP, "needs-approval")
     await _grant(_WRITE_STEP, "auto-execute")
@@ -319,9 +276,8 @@ async def test_resumed_call_is_refused_when_a_step_grant_changed(
 
 
 async def test_resumed_call_runs_when_the_grants_did_not_change(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
-    _switch(monkeypatch, "on")
     await _register_multi_step_op(stub_embedding_service)
     await _grant(_MULTI_OP, "needs-approval")
     await _grant(_WRITE_STEP, "auto-execute")
@@ -331,22 +287,6 @@ async def test_resumed_call_runs_when_the_grants_did_not_change(
 
     assert result.status == "ok", result.error
     assert len(_MULTI_RUNS) == 1
-
-
-@pytest.mark.parametrize("mode", ["observe", "off"])
-async def test_resumed_call_is_not_checked_again_when_not_on(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, mode: str
-) -> None:
-    _switch(monkeypatch, mode)
-    await _register_multi_step_op(stub_embedding_service)
-    await _grant(_MULTI_OP, "needs-approval")
-    await _grant(_WRITE_STEP, "auto-execute")
-    request_id = await _park_and_approve()
-    await _change_step_grant_to_deny()
-
-    result = await _resume_as_agent(request_id)
-
-    assert result.status == "ok", result.error
 
 
 # --- A step that is not on the list ------------------------------------------------
@@ -370,9 +310,17 @@ async def _checks_an_unlisted_step(
     return {"ran": True}
 
 
-async def _register_step_checker(stub: AsyncMock, listed: tuple[str, ...]) -> None:
-    """A composite that checks ``_OTHER_STEP``; its list is *listed*."""
+async def _register_step_checker(
+    monkeypatch: pytest.MonkeyPatch, stub: AsyncMock, listed: tuple[str, ...]
+) -> None:
+    """A composite that checks ``_OTHER_STEP``; its list is *listed*.
+
+    The listed steps are declared reads, so the composite has no write step
+    and keeps its level ``safe``.
+    """
     _COMPOSITE_RUNS.clear()
+    for step in listed:
+        monkeypatch.setitem(declared_effects._READS, ("vault-1.x", step), True)
     register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
     await register_composite_operation(
         product="vault",
@@ -387,17 +335,22 @@ async def _register_step_checker(stub: AsyncMock, listed: tuple[str, ...]) -> No
         safety_level="safe",
         requires_approval=False,
         embedding_service=stub,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     register_governed_subops(
         composite_op_id=_UNDECLARED_OP, connector_id="vault-1.x", sub_op_ids=listed
     )
+    # The listed steps and the checked step have stored rows, as on an install: a
+    # step with none counts as destructive, and it takes its facts from its row.
+    await store_step_rows("vault-1.x", (*listed, _OTHER_STEP))
 
 
 @pytest.mark.parametrize("listed", [(_WRITE_STEP,), ()])
 async def test_a_step_not_on_the_list_logs_one_warning_and_goes_on(
     monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, listed: tuple[str, ...]
 ) -> None:
-    await _register_step_checker(stub_embedding_service, listed)
+    await _register_step_checker(monkeypatch, stub_embedding_service, listed)
     spy = _log_spy(monkeypatch, composite)
 
     result = await _dispatch(_operator(PrincipalKind.USER), _UNDECLARED_OP)
@@ -412,7 +365,7 @@ async def test_a_step_not_on_the_list_logs_one_warning_and_goes_on(
 async def test_a_step_on_the_list_logs_no_warning(
     monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
 ) -> None:
-    await _register_step_checker(stub_embedding_service, (_OTHER_STEP,))
+    await _register_step_checker(monkeypatch, stub_embedding_service, (_OTHER_STEP,))
     spy = _log_spy(monkeypatch, composite)
 
     result = await _dispatch(_operator(PrincipalKind.USER), _UNDECLARED_OP)

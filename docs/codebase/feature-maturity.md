@@ -117,7 +117,7 @@ in the same diff.
 ## Dependencies
 
 Stdlib `typing` (`Literal`, `TypedDict`, `NotRequired`),
-`cryptography.fernet.Fernet`, `meho_backplane.sandbox_mode` and
+`cryptography.fernet.Fernet`, `meho_backplane.yolo_mode` and
 `meho_backplane.settings.Settings`, plus lazy imports from `mcp`. Nothing outside the module
 may re-declare tier values; tests assert tiers structurally and derive
 expectations from the registry so a retier never requires a test edit.

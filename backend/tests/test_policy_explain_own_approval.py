@@ -3,10 +3,9 @@
 
 """``own_approval`` of ``POST /api/v1/policy/explain`` says what the approve does.
 
-For each caller, each risk level and both settings of
-``APPROVAL_ALLOW_SELF_APPROVAL``: explain through the real route, then the
-real call, then the real approve of that request by the same login, once
-with a click in the web console and once with a token. The approve must do
+For each caller and each risk level: explain through the real route, then
+the real call, then the real approve of that request by the same login,
+once with a click in the web console and once with a token. The approve must do
 what the part said: accepted, or refused with the same reason. For these
 operations the part is never ``null``.
 
@@ -18,8 +17,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 import respx
@@ -28,6 +28,8 @@ from fastapi.testclient import TestClient
 
 from meho_backplane.auth.delegation import ACTOR_SUB_KEY
 from meho_backplane.auth.operator import PrincipalKind, TenantRole
+from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.models import TenantPolicy
 from meho_backplane.main import app
 from meho_backplane.operations._preview import (
     _PREVIEW_BUILDERS,
@@ -35,10 +37,12 @@ from meho_backplane.operations._preview import (
     register_preview_builder,
 )
 from meho_backplane.operations._request_preview import preview_dispatch
-from meho_backplane.operations._validate import REQUIRES_APPROVAL_REASON
-from meho_backplane.operations.approval_queue import NonHumanApprovalError
+from meho_backplane.operations.approval_queue import ApprovePolicy, NonHumanApprovalError
 from meho_backplane.operations.approval_rights import approve_right
+from meho_backplane.operations.caller_address import CALLER_ADDRESS_MARKER
 from meho_backplane.operations.grant_approval import register_rights_change_op
+from meho_backplane.operations.typed_register import register_typed_operation
+from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.policy.explain import CallQuestion, explain_call
 from meho_backplane.settings import get_settings
 
@@ -54,6 +58,7 @@ from ._own_approval_cases import (
     OPS,
     SAFE_MARKED,
     SERVICE,
+    TENANT,
     Caller,
     Row,
     agrees,
@@ -66,7 +71,6 @@ from ._own_approval_cases import (
     register_levels,
     row_of,
     stored,
-    switches,
     table,
 )
 from ._targets_helpers import (
@@ -75,8 +79,6 @@ from ._targets_helpers import (
     _settings_env,  # noqa: F401
 )
 from ._vault_fakes import install_fake_vault
-
-_SETTINGS = ["false", "true"]
 
 
 @pytest.fixture(autouse=True)
@@ -124,55 +126,43 @@ async def _rows(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("self_approval", _SETTINGS)
 async def test_own_approval_says_what_the_approve_does(
     client: TestClient,
     embedding: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
-    self_approval: str,
 ) -> None:
-    switches(monkeypatch, CUSTOM_POLICY="true", APPROVAL_ALLOW_SELF_APPROVAL=self_approval)
     await register_levels(embedding)
-    key = make_rsa_keypair(f"kid-ownappr-{self_approval}")
+    key = make_rsa_keypair("kid-ownappr")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         rows = await _rows(client, key, ALL_CALLERS, tuple(op(name) for name in OPS))
-    print(f"\nAPPROVAL_ALLOW_SELF_APPROVAL={self_approval}\n{table(rows)}")
+    print(f"\n{table(rows)}")
     assert [line for row in rows for line in agrees(row)] == []
-    on = self_approval == "true"
     by = {(row.caller.name, row.op_id): row.own for row in rows}
     # A call that runs at once has no part.
     assert by[(OPERATOR_WEB.name, op("caution"))] is None
-    # A caution call that waits only for its token: a click approves it.
-    token_wait = by[(OPERATOR_TOKEN.name, op("caution"))]
-    assert token_wait is not None and token_wait["web"] is True and token_wait["token"] is on
-    # The own-approval setting never covers dangerous or destructive.
-    for level in ("dangerous", "destructive"):
-        own = by[(OPERATOR_TOKEN.name, op(level))]
-        assert own is not None and not own["web"] and not own["token"]
-    # With CUSTOM_POLICY on, a safe change with only the plain mark counts as
-    # dangerous, so the own-approval setting does not cover it either.
-    marked = by[(OPERATOR_TOKEN.name, op(SAFE_MARKED))]
-    assert marked is not None and not marked["web"] and not marked["token"]
-    # A MEHO-Admin approves their own change at every level.
+    # The approve rule: an Operator approves their own caution and dangerous call,
+    # on both ways.
+    for name in ("caution", "dangerous", SAFE_MARKED):
+        own = by[(OPERATOR_TOKEN.name, op(name))]
+        assert own is not None and own["web"] and own["token"], name
+    # An Operator never approves destructive, also their own.
+    own = by[(OPERATOR_TOKEN.name, op("destructive"))]
+    assert own is not None and not own["web"] and not own["token"]
+    # An Admin approves their own change at every level.
     admin = by[(ADMIN_TOKEN.name, op("destructive"))]
     assert admin is not None and admin["web"] and admin["token"]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("self_approval", _SETTINGS)
 @pytest.mark.parametrize("caller", [AGENT, SERVICE], ids=["agent", "service"])
 async def test_a_machine_login_reads_the_refusal_of_the_approve(
     client: TestClient,
     embedding: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
-    self_approval: str,
     caller: Caller,
 ) -> None:
     """The approve refuses a machine login; the part says the text of the approve sign."""
-    switches(monkeypatch, CUSTOM_POLICY="true", APPROVAL_ALLOW_SELF_APPROVAL=self_approval)
     await register_levels(embedding)
-    key = make_rsa_keypair(f"kid-ownappr-machine-{self_approval}")
+    key = make_rsa_keypair("kid-ownappr-machine")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         rows = await _rows(client, key, (caller,), tuple(op(name) for name in OPS))
@@ -191,32 +181,29 @@ async def test_a_machine_login_reads_the_refusal_of_the_approve(
                 "approval request — approval is a human decision (v0.1-spec §7; "
                 "rule floor:agent_never_approves)"
             )
-            sign = approve_right(caller.operator(web=web), request)
+            sign = approve_right(caller.operator(web=web), request, policy=ApprovePolicy())
             assert sign.may_approve is False
             assert row.own[way] is False, (row.where, way)
             assert row.own[f"{way}_reason"] == sign.message == NOT_A_PERSON, (row.where, way)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("self_approval", _SETTINGS)
 async def test_a_change_of_rights_for_every_call_says_what_the_approve_does(
     client: TestClient,
     embedding: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
-    self_approval: str,
 ) -> None:
     """Only an admin approves it, and only with a click in the web console."""
-    switches(monkeypatch, CUSTOM_POLICY="true", APPROVAL_ALLOW_SELF_APPROVAL=self_approval)
     isolate_registries(monkeypatch)
     ops = ("demo.rights.caution", "demo.rights.dangerous")
     for op_id in ops:
         register_rights_change_op(op_id)
         await register(embedding, op_id, op_id.rsplit(".", 1)[1])
-    key = make_rsa_keypair(f"kid-ownappr-rights-{self_approval}")
+    key = make_rsa_keypair("kid-ownappr-rights")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         rows = await _rows(client, key, ALL_CALLERS, ops)
-    print(f"\nAPPROVAL_ALLOW_SELF_APPROVAL={self_approval}\n{table(rows)}")
+    print(f"\n{table(rows)}")
     assert len(rows) == 16
     assert [line for row in rows for line in agrees(row)] == []
     by = {(row.caller.name, row.op_id): row.own for row in rows}
@@ -226,18 +213,14 @@ async def test_a_change_of_rights_for_every_call_says_what_the_approve_does(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("self_approval", _SETTINGS)
 @pytest.mark.parametrize("name", ["caution", "dangerous", SAFE_MARKED])
 @pytest.mark.parametrize("person", [OPERATOR_TOKEN, ADMIN_TOKEN], ids=["operator", "admin"])
 async def test_a_hosted_run_reads_what_the_approve_does(
     embedding: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
-    self_approval: str,
     name: str,
     person: Caller,
 ) -> None:
     """A person's login in a hosted agent run: the part says what the approve does."""
-    switches(monkeypatch, CUSTOM_POLICY="true", APPROVAL_ALLOW_SELF_APPROVAL=self_approval)
     await register_levels(embedding)
     with structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: "agent:hosted"}):
         answer = await explain_call(
@@ -251,25 +234,23 @@ async def test_a_hosted_run_reads_what_the_approve_does(
         done = await approve(person, request_id, web=web)
         assert getattr(own, way) is done.accepted, (way, own)
         assert getattr(own, f"{way}_reason") == done.reason or done.accepted, (way, own)
-    # The safe change with only the plain mark counts as dangerous (CUSTOM_POLICY on).
-    expected = person is ADMIN_TOKEN or (self_approval == "true" and name == "caution")
-    assert own.web is own.token is expected, own
+    # The approve rule: an Operator and an Admin approve their own caution and
+    # dangerous call (the plain-marked safe change counts as dangerous).
+    assert own.web is own.token is True, own
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("person", [OPERATOR_TOKEN, ADMIN_TOKEN], ids=["operator", "admin"])
 async def test_the_preview_of_a_waiting_call_names_no_approver(
     embedding: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
     person: Caller,
 ) -> None:
     """The preview reason of a waiting call is plain and true for every caller.
 
-    The admin may approve the own call and the Operator may not. The reason
+    The admin and the Operator may approve the own call. The reason
     promises no second person and holds no internal code, so it is true
     for both.
     """
-    switches(monkeypatch, APPROVAL_ALLOW_SELF_APPROVAL="false")
     await register_levels(embedding)
     preview = await preview_dispatch(
         operator=person.operator(),
@@ -280,20 +261,17 @@ async def test_the_preview_of_a_waiting_call_names_no_approver(
     )
     assert preview["policy_verdict"] == "needs-approval", preview
     reason = preview["policy_reason"]
-    assert reason == REQUIRES_APPROVAL_REASON == "the operation is set to always wait for approval"
+    assert "rule model:" in reason
     assert "second person" not in reason
     assert re.search(r"#\d|G\d+(\.\d+)*-T\d|requires_approval", reason) is None
     request_id = await park(person, op(SAFE_MARKED))
     for web in (True, False):
         done = await approve(person, request_id, web=web)
-        assert done.accepted is (person is ADMIN_TOKEN), (web, done.reason)
+        assert done.accepted is True, (web, done.reason)
 
 
 @pytest.mark.parametrize("approver", [False, True])
-def test_a_reader_cannot_ask_for_themselves(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, approver: bool
-) -> None:
-    switches(monkeypatch, CUSTOM_POLICY="true")
+def test_a_reader_cannot_ask_for_themselves(client: TestClient, approver: bool) -> None:
     reader = Caller(
         "Reader", "reader-a", PrincipalKind.USER, TenantRole.READ_ONLY, approver=approver
     )
@@ -305,23 +283,88 @@ def test_a_reader_cannot_ask_for_themselves(
     assert resp.json()["detail"] == "insufficient_role"
 
 
+async def _no_op(target: Any, params: dict[str, Any]) -> dict[str, Any]:
+    del target, params
+    return {}
+
+
+async def _store_stricter_dangerous() -> None:
+    """The tenant's policy file asks for an Admin at ``dangerous``."""
+    parsed = parse_policy_file(b"policy: v1\napprovals:\n  levels:\n    dangerous: Admin\n")
+    model = parsed.model
+    assert model is not None, parsed.mistakes
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(TenantPolicy(tenant_id=TENANT, document=document_of(model), set_by_sub="a"))
+
+
+@pytest.mark.asyncio
+async def test_the_part_asks_the_approve_rule_at_the_level_in_force(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """A ``caution`` operation that leaves out a fact and takes an address waits at ``dangerous``.
+
+    With a stored entry that asks for an Admin at ``dangerous``, the approve
+    refuses an Operator. The part says the same, with the same reason: it
+    asks at the level in force of the call, not at the row's own level.
+    """
+    marked = op("caution-with-address")
+    await register_typed_operation(
+        product="demo",
+        version="1.x",
+        impl_id="demo",
+        op_id=marked,
+        handler=_no_op,
+        summary="Fixture operation.",
+        description="Fixture operation that sends a request to an address the caller gives.",
+        parameter_schema={
+            "type": "object",
+            "properties": {"url": {"type": "string", CALLER_ADDRESS_MARKER: True}},
+        },
+        group_key="compute",
+        when_to_use="Fixture group.",
+        safety_level="caution",
+        embedding_service=embedding,
+    )
+    await _store_stricter_dangerous()
+    key = make_rsa_keypair("kid-ownappr-level-in-force")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        operator, admin = await _rows(client, key, (OPERATOR_TOKEN, ADMIN_TOKEN), (marked,))
+
+    assert operator.request_id is not None
+    card = (await stored(operator.request_id)).proposed_effect
+    assert (card["safety_level"], card["registered_level"]) == ("dangerous", "caution")
+    assert agrees(operator) == []
+    assert agrees(admin) == []
+    assert operator.own is not None
+    assert (operator.own["web"], operator.own["token"]) == (False, False)
+    assert "approve:stricter_level" in operator.own["web_reason"]
+    assert "dangerous" in operator.own["web_reason"]
+    assert admin.own is not None
+    assert (admin.own["web"], admin.own["token"]) == (True, True)
+
+
 @pytest.mark.asyncio
 async def test_the_check_finds_a_part_that_differs_from_the_approve(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, embedding: AsyncMock
 ) -> None:
-    """When the part forgets why a caution call waits, the comparison above fails."""
-    switches(monkeypatch, CUSTOM_POLICY="true", APPROVAL_ALLOW_SELF_APPROVAL="false")
+    """When the part gives another answer than the approve, the comparison above fails.
+
+    Both answers are real. The part comes from a call made with no stored
+    policy: an Operator may approve their own ``dangerous`` call. The approve
+    comes from the same call after the tenant stored an entry that asks for
+    an Admin at ``dangerous``: the approve rule refuses the Operator.
+    """
     await register_levels(embedding)
-    key = make_rsa_keypair("kid-ownappr-broken")
-    with (
-        patch(
-            "meho_backplane.policy.explain_own_approval.waits_only_for_token_call",
-            return_value=False,
-        ),
-        respx.mock as r,
-    ):
+    key = make_rsa_keypair("kid-ownappr-differs")
+    with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
-        rows = await _rows(client, key, (OPERATOR_TOKEN,), (op("caution"),))
-    assert any(
-        "Operator, token / demo.vm.caution: web" in line for row in rows for line in agrees(row)
-    )
+        (before,) = await _rows(client, key, (OPERATOR_TOKEN,), (op("dangerous"),))
+        await _store_stricter_dangerous()
+        (after,) = await _rows(client, key, (OPERATOR_TOKEN,), (op("dangerous"),))
+    assert agrees(before) == []
+    assert agrees(after) == []
+    assert before.own is not None and before.own["web"]
+    assert not after.done["web"].accepted
+    mixed = replace(after, own=before.own)
+    assert any("Operator, token / demo.vm.dangerous: web" in line for line in agrees(mixed))

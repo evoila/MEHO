@@ -143,7 +143,7 @@ def _run_token_key() -> str:
     :class:`EncryptionKeyMissingError` the CSRF helper and session store
     raise so the failure surfaces with one remediation pointer.
     """
-    key = get_settings().ui_session_encryption_key
+    key = get_settings().ui_session_encryption_key.get_secret_value()
     if not key:
         raise EncryptionKeyMissingError(
             "UI_SESSION_ENCRYPTION_KEY is not set; the agent run console "

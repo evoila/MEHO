@@ -4,15 +4,10 @@
 """The approval card of an install import, and the run after the click.
 
 * The card of a waiting import of the install's file shows the ``limits``
-  part of the plan (added, changed, removed), with any state of the
-  ``CUSTOM_POLICY`` switch. After the click the stored policy holds what the card
-  showed.
-* An import planned with the switch on (of the install's file or of a
-  tenant's file) holds ``planned_with_custom_policy: true``. A card planned
-  with the switch off has the keys it had before the switch existed, also in
-  ``meho_approvals_get`` and ``meho_approvals_list``. A card without the field was planned with the
-  switch off. When the switch at the run is not the same as on the card, the
-  run stores nothing and asks for a new preview.
+  part of the plan (added, changed, removed). After the click the stored
+  policy holds what the card showed.
+* No card records a switch, also not in ``meho_approvals_get`` and
+  ``meho_approvals_list``. The run after the click stores the plan.
 
 Every case asks with a token (``POST /api/v1/policy/import?scope=install``)
 and approves with a click in the web console
@@ -34,7 +29,6 @@ from meho_backplane.connectors.policy.apply import POLICY_APPLY_OP_ID
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import PolicyRevision
 from meho_backplane.mcp.tools.approvals import _get_handler, _list_handler
-from meho_backplane.policy.service import POLICY_CHANGED
 from meho_backplane.settings import get_settings
 
 from ._install_limits_helpers import (
@@ -70,13 +64,8 @@ _REMOVED: Final[dict[str, Any]] = {
 }
 
 
-def _switch(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
+def _settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "observe")
-    if on:
-        monkeypatch.setenv("CUSTOM_POLICY", "true")
-    else:
-        monkeypatch.delenv("CUSTOM_POLICY", raising=False)
     get_settings.cache_clear()
 
 
@@ -158,7 +147,7 @@ async def test_the_card_shows_the_limits_part_that_the_run_stores(
     card_limits: dict[str, Any],
     after: Any,
 ) -> None:
-    _switch(monkeypatch, True)
+    _settings(monkeypatch)
     await setup_ops(embedding)
     if stored is not None:
         assert (await dispatch_apply(person("admin-a"), stored)).status == "ok"
@@ -174,15 +163,14 @@ async def test_the_card_shows_the_limits_part_that_the_run_stores(
 
 
 @pytest.mark.asyncio
-async def test_with_the_switch_off_the_card_shows_the_limits_section(
+async def test_the_card_of_an_edit_shows_the_limits_section(
     client: TestClient,
     embedding: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _switch(monkeypatch, True)
+    _settings(monkeypatch)
     await setup_ops(embedding)
     assert (await dispatch_apply(person("admin-a"), FILE_P + _DANGEROUS)).status == "ok"
-    _switch(monkeypatch, False)
     key = make_rsa_keypair("kid-card-off")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
@@ -208,34 +196,23 @@ _RELEASED_KEYS = {
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("scope", "on", "field"),
-    [
-        pytest.param("tenant", False, None, id="15-tenant-off"),
-        pytest.param("install", False, None, id="16-install-off"),
-        pytest.param("install", True, True, id="17-install-on"),
-        pytest.param("tenant", True, True, id="18-tenant-on"),
-    ],
-)
-async def test_only_a_card_planned_with_the_switch_on_holds_the_field(
+@pytest.mark.parametrize("scope", ["tenant", "install"])
+async def test_no_card_records_the_switch(
     client: TestClient,
     embedding: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
     scope: str,
-    on: bool,
-    field: bool | None,
 ) -> None:
-    _switch(monkeypatch, on)
+    _settings(monkeypatch)
     await setup_ops(embedding)
     key = make_rsa_keypair("kid-card-keys")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         request_id, card = await _ask(client, key, FILE_P, scope=scope)
 
-    expected = _RELEASED_KEYS if field is None else _RELEASED_KEYS | {"planned_with_custom_policy"}
-    stored_keys = expected
-    if field is not None and scope == "tenant":
-        stored_keys = expected | {"planned_with_install_limits"}
+    stored_keys = _RELEASED_KEYS
+    if scope == "tenant":
+        stored_keys = _RELEASED_KEYS | {"planned_with_install_limits"}
     reader = person("admin-b")
     got = (await _get_handler(reader, {"approval_request_id": str(request_id)}))["proposed_effect"][
         "preview"
@@ -247,77 +224,32 @@ async def test_only_a_card_planned_with_the_switch_on_holds_the_field(
         if item["id"] == str(request_id)
     ]
     assert set(card) == stored_keys
-    for shown in (card, got, in_list):
-        assert set(shown) - {"planned_with_install_limits"} == expected
-        assert shown.get("planned_with_custom_policy") is field
     for shown in (got, in_list):
-        assert "planned_with_install_limits" not in shown
+        assert set(shown) == _RELEASED_KEYS
 
 
 # ---------------------------------------------------------------------------
-# The switch at the run is the same as on the card
+# The run stores the plan
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("at_ask", "at_run", "card_limits", "stores", "after"),
-    [
-        pytest.param(
-            False, True, _REMOVED, False, {"personal_agent_up_to": "dangerous"}, id="5-and-20"
-        ),
-        pytest.param(
-            True,
-            False,
-            {
-                "added": [],
-                "changed": [],
-                "removed": [{"key": "personal_agent_up_to", "value": "dangerous"}],
-            },
-            False,
-            {"personal_agent_up_to": "dangerous"},
-            id="6-and-21",
-        ),
-        pytest.param(
-            True,
-            True,
-            {
-                "added": [],
-                "changed": [],
-                "removed": [{"key": "personal_agent_up_to", "value": "dangerous"}],
-            },
-            True,
-            None,
-            id="7-and-22",
-        ),
-        pytest.param(False, False, _REMOVED, True, None, id="8-and-19"),
-    ],
-)
-async def test_the_run_stores_nothing_when_the_switch_is_not_the_same_as_on_the_card(
+async def test_the_run_stores_the_plan(
     client: TestClient,
     embedding: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
-    at_ask: bool,
-    at_run: bool,
-    card_limits: dict[str, Any] | None,
-    stores: bool,
-    after: Any,
 ) -> None:
-    _switch(monkeypatch, True)
+    _settings(monkeypatch)
     await setup_ops(embedding)
     assert (await dispatch_apply(person("admin-a"), FILE_P + _DANGEROUS)).status == "ok"
     revisions = await _revisions()
 
-    _switch(monkeypatch, at_ask)
     key = make_rsa_keypair("kid-card-switch")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         request_id, card = await _ask(client, key, _EDIT)
-        # A card planned with the switch off has no field, like a card that
-        # waited during an upgrade to this MEHO.
-        assert card.get("planned_with_custom_policy") is (True if at_ask else None)
-        assert card["diff"].get("limits") == card_limits
-        _switch(monkeypatch, at_run)
+        assert "planned_with_custom_policy" not in card
+        assert card["diff"].get("limits") == _REMOVED
         clicked = await console_approve(client, key, request_id, sub="admin-b")
     assert clicked.status_code == 200, clicked.text
 
@@ -326,14 +258,9 @@ async def test_the_run_stores_nothing_when_the_switch_is_not_the_same_as_on_the_
         for row in await audit_rows("DISPATCH", POLICY_APPLY_OP_ID)
         if row.operator_sub == "admin-b"
     ]
-    assert len(await requests()) == 1
-    assert await _stored_limits() == after
-    if stores:
-        assert [row.status_code for row in run_rows] == [200]
-        assert await _revisions() == revisions + 1
-        assert (await stored_install() or {}).get("description") == "an unrelated edit"
-    else:
-        assert run_rows == []
-        assert POLICY_CHANGED in clicked.text
-        assert await _revisions() == revisions
-        assert "description" not in (await stored_install() or {})
+    # Two requests: the import of the set-up, which the admin approved, and the edit.
+    assert len(await requests()) == 2
+    assert await _stored_limits() is None
+    assert [row.status_code for row in run_rows] == [200]
+    assert await _revisions() == revisions + 1
+    assert (await stored_install() or {}).get("description") == "an unrelated edit"

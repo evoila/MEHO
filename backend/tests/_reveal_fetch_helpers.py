@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Shared steps of the approved-reveal fetch tests (no-store headers, MCP fetch).
+"""Shared steps of the approved-reveal tests (no-store headers, the value page, MCP).
 
 A person asks to see a secret value of ``vault.kv.read``
 (``reveal_secret: true``) in the web console. The call waits for approval;
-a second person approves it, which runs nothing. The tests then fetch the value.
+a second person approves it, which runs nothing. The tests then fetch the
+value on the value page, or try another way and get none.
 """
 
 from __future__ import annotations
@@ -14,15 +15,12 @@ from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID
 
-import pytest
-
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.connectors.schemas import FingerprintResult, OperationResult, ProbeResult
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest
-from meho_backplane.operations import approval_queue, dispatch, register_typed_operation
+from meho_backplane.operations import dispatch, register_typed_operation
 from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
@@ -44,8 +42,6 @@ PLAIN_OP = "vault.app.config"
 #: An operation that makes a new credential and returns it. Its approved
 #: reveal answers with :data:`SECRET_VALUE` in ``secret_id``.
 MINT_OP = "vault.auth.approle.generate_secret_id"
-#: A path whose read fails: the approved run ends with an error and no value.
-BROKEN_PATH = "app/broken"
 
 
 class _VaultStub(Connector):
@@ -64,8 +60,6 @@ class _VaultStub(Connector):
 
 
 async def _read_handler(operator: Operator, target: Any, params: dict[str, Any]) -> dict[str, Any]:
-    if params.get("path") == BROKEN_PATH:
-        raise RuntimeError("the read failed")
     return {"data": {"password": SECRET_VALUE, "username": "app"}, "version": 1}
 
 
@@ -182,30 +176,6 @@ async def approved_reveal(requester: Operator, path: str | None = "app/db") -> U
     answer = await resume_dispatch_after_approval(operator=reviewer, request=approved, params=None)
     assert answer.status == WAITING_FOR_REQUESTER, answer
     assert SECRET_VALUE not in answer.model_dump_json()
-    return request_id
-
-
-async def run_without_value(monkeypatch: pytest.MonkeyPatch, requester: Operator, how: str) -> UUID:
-    """An approved reveal whose run gives no value: it *how* = ``failed`` or ``refused``.
-
-    ``failed``: the read runs and raises. ``refused``: the saved target
-    changed after the approval, so the run is refused and nothing runs.
-    """
-    if how == "failed":
-        return await approved_reveal(requester, BROKEN_PATH)
-    request_id = await approved_reveal(requester)
-
-    async def _target_changed(
-        operator: Operator, request: ApprovalRequest
-    ) -> tuple[Any, OperationResult | None]:
-        return None, OperationResult(
-            status="denied",
-            op_id=request.op_id,
-            error="target_changed_since_approval",
-            duration_ms=0.0,
-        )
-
-    monkeypatch.setattr(approval_queue, "refuse_resume_if_target_changed", _target_changed)
     return request_id
 
 

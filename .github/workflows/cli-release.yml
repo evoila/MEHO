@@ -144,7 +144,7 @@ jobs:
           # rebuild signal).
           # Bumped from 1.25 → 1.26 because Go 1.25 gets no more
           # security fixes. Read the current version from `cli/go.mod`.
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           # Same reason as ci.yml's go-lint-test lane: do not use an
           # older 1.26.x that the runner image has cached.
           check-latest: true

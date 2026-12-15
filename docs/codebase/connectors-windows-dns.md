@@ -289,8 +289,7 @@ are safe to run twice.
   other text is refused before the script runs. Clearing the list is not
   offered.
   `ip_addresses` is an address from the caller: the server sends queries
-  there. So a standing grant does not cover the call, and a person approves
-  each call.
+  there. Since release 0.50, a standing grant or a run approval covers it by its risk level, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
 
 Code: `ops_zone_settings.py`, `ops_forwarder.py`. Tests:
 `backend/tests/test_connectors_windows_dc_build_ops.py`.

@@ -20,9 +20,10 @@ from meho_backplane.operations.governed_subops import (
     classify_subop_grantability,
     governed_subops_for,
     register_governed_subops,
-    reset_governed_subop_registry,
+    registered_governed_subop_surfaces,
 )
 from meho_backplane.settings import get_settings
+from tests._step_lists import own_step_lists
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +31,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -38,9 +38,8 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _clean_registry() -> Iterator[None]:
-    reset_governed_subop_registry()
-    yield
-    reset_governed_subop_registry()
+    with own_step_lists():
+        yield
 
 
 def test_register_dedups_and_lookup() -> None:
@@ -50,8 +49,7 @@ def test_register_dedups_and_lookup() -> None:
         connector_id="x-rest-1.0",
         sub_op_ids=("POST:/a", "POST:/b", "POST:/a"),
     )
-    surface = governed_subops_for("x.composite.foo")
-    assert surface is not None
+    [surface] = governed_subops_for("x.composite.foo")
     assert surface.connector_id == "x-rest-1.0"
     assert surface.sub_op_ids == ("POST:/a", "POST:/b")
 
@@ -61,7 +59,41 @@ def test_register_empty_is_noop() -> None:
     register_governed_subops(
         composite_op_id="x.composite.bare", connector_id="x-1.0", sub_op_ids=()
     )
-    assert governed_subops_for("x.composite.bare") is None
+    assert governed_subops_for("x.composite.bare") == ()
+
+
+def test_own_step_lists_start_empty_and_put_the_old_lists_back() -> None:
+    """A test that needs its own step lists leaves the lists of before as they were."""
+    register_governed_subops(
+        composite_op_id="x.composite.kept", connector_id="x-1.0", sub_op_ids=("POST:/a",)
+    )
+    kept = governed_subops_for("x.composite.kept")
+
+    with own_step_lists():
+        assert governed_subops_for("x.composite.kept") == ()
+        register_governed_subops(
+            composite_op_id="x.composite.own", connector_id="x-1.0", sub_op_ids=("POST:/b",)
+        )
+
+    assert registered_governed_subop_surfaces() == {"x.composite.kept": kept}
+
+
+def _fail_inside_own_step_lists() -> None:
+    """Raise inside ``own_step_lists``, as a test that fails does."""
+    with own_step_lists():
+        raise RuntimeError("the test failed")
+
+
+def test_own_step_lists_put_the_old_lists_back_after_an_error() -> None:
+    register_governed_subops(
+        composite_op_id="x.composite.kept", connector_id="x-1.0", sub_op_ids=("POST:/a",)
+    )
+    kept = governed_subops_for("x.composite.kept")
+
+    with pytest.raises(RuntimeError, match="the test failed"):
+        _fail_inside_own_step_lists()
+
+    assert registered_governed_subop_surfaces() == {"x.composite.kept": kept}
 
 
 def test_classify_flags_delete_shaped() -> None:
@@ -78,14 +110,3 @@ def test_classify_flags_vendor_delete_action_names() -> None:
     assert destroy.grantable is False
     assert "vendor action name 'Destroy_Task'" in (destroy.ungrantable_reason or "")
     assert classify_subop_grantability("POST:/VirtualMachine/{moId}/Reset_Task").grantable is True
-
-
-def test_classify_vendor_delete_action_name_ignores_pattern_setting(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The action-name sign holds when SERVICE_GRANT_DELETE_SHAPED_PATTERNS is changed."""
-    monkeypatch.setenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", "acme.custom.nuke")
-    get_settings.cache_clear()
-    assert (
-        classify_subop_grantability("POST:/VirtualMachine/{moId}/Destroy_Task").grantable is False
-    )

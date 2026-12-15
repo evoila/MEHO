@@ -137,7 +137,6 @@ FOUND_ON_2026_11_28: tuple[str, ...] = (
     "tests/test_policy_model.py",
     "tests/test_policy_plan_tables.py",
     "tests/test_policy_routing.py",
-    "tests/test_policy_routing_old_kinds.py",
     "tests/test_policy_rule_sources_doc.py",
     "tests/test_policy_small_team_parity.py",
     "tests/test_policy_switch_texts.py",

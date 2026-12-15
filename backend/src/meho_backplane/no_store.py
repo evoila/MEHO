@@ -16,8 +16,8 @@ calls :func:`mark_answer_holds_secret`. An approved reveal that ran with
 (:func:`~meho_backplane.operations.approved_reveal.fetch_approved_reveal`).
 Each route that runs an operation for a person opens :func:`answer_scope`
 around the run and calls :func:`set_no_store` on its response only when the answer was marked:
-``POST /api/v1/operations/call``, ``POST /api/v1/approvals/{id}/reveal``,
-the MCP route, and the console's operation and Vault pages. So a run that
+``POST /api/v1/operations/call``, the MCP route, and the console's
+operation, Vault and value pages. So a run that
 was refused or ended with an error, and holds no value, keeps the usual
 headers.
 """

@@ -10,10 +10,9 @@ node with the same kind and name gets a new id, and the edges of the old
 node do not come back. Without the delete, a new annotate of the same edge
 brings the old edge row back.
 
-The other tests show the stored row and the call answers. With the switch
-``CUSTOM_POLICY`` on, a service login's call under a standing grant waits
-for a person. With the switch off it runs, as on main. A person's call
-answers the same with the switch off and on.
+The other tests show the stored row and the call answers. A service
+login's call under a standing grant waits for a person, and so does a
+person's call.
 """
 
 from __future__ import annotations
@@ -55,7 +54,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
     get_settings.cache_clear()
     clear_typed_op_snapshot()
     yield
@@ -250,12 +248,8 @@ async def _seed_grant(tenant_id: uuid.UUID) -> None:
         await session.commit()
 
 
-async def _call(
-    monkeypatch: pytest.MonkeyPatch, *, switch_on: bool, kind: PrincipalKind
-) -> tuple[dict[str, Any], bool, list[str]]:
+async def _call(*, kind: PrincipalKind) -> tuple[dict[str, Any], bool, list[str]]:
     """One call of the delete; the answer, whether the node is still there, the waiting ops."""
-    monkeypatch.setenv("CUSTOM_POLICY", "true" if switch_on else "false")
-    get_settings.cache_clear()
     await register_all_descriptors()
     tenant_id = await _tenant()
     node_id = await _node(tenant_id, "service", "svc-a")
@@ -275,48 +269,18 @@ async def _call(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_dispatch_caches")
-async def test_switch_off_a_service_login_with_a_standing_grant_runs_the_delete(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    answer, still_there, waiting = await _call(
-        monkeypatch, switch_on=False, kind=PrincipalKind.SERVICE
-    )
-
-    assert answer["status"] == "ok", answer
-    assert still_there is False
-    assert waiting == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("_dispatch_caches")
-async def test_switch_on_a_service_login_with_a_standing_grant_waits_for_a_person(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    answer, still_there, waiting = await _call(
-        monkeypatch, switch_on=True, kind=PrincipalKind.SERVICE
-    )
+async def test_a_service_login_with_a_standing_grant_waits_for_the_delete() -> None:
+    """The delete cannot be undone and has no "what else is affected" preview: it waits."""
+    answer, still_there, waiting = await _call(kind=PrincipalKind.SERVICE)
 
     assert answer["status"] == "awaiting_approval", answer
-    assert answer["extras"]["error_code"] == "awaiting_approval", answer
     assert still_there is True
-    assert waiting == [_OP_ID]
+    assert waiting == ["topology.delete_node"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_dispatch_caches")
-async def test_a_persons_call_answers_the_same_with_the_switch_off_and_on(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    off = await _call(monkeypatch, switch_on=False, kind=PrincipalKind.USER)
-    async with get_sessionmaker()() as session:
-        for request in await session.scalars(select(ApprovalRequest)):
-            await session.delete(request)
-        await session.commit()
-    on = await _call(monkeypatch, switch_on=True, kind=PrincipalKind.USER)
-
-    def _shape(result: tuple[dict[str, Any], bool, list[str]]) -> tuple[Any, ...]:
-        answer, still_there, waiting = result
-        return answer["status"], answer.get("extras", {}).get("error_code"), still_there, waiting
-
-    assert _shape(off) == _shape(on)
-    assert _shape(on) == ("awaiting_approval", "awaiting_approval", True, [_OP_ID])
+async def test_a_persons_call_waits_for_the_delete() -> None:
+    answer, still_there, waiting = await _call(kind=PrincipalKind.USER)
+    shape = (answer["status"], answer.get("extras", {}).get("error_code"), still_there, waiting)
+    assert shape == ("awaiting_approval", "awaiting_approval", True, [_OP_ID])

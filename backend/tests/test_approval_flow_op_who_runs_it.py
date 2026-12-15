@@ -30,8 +30,13 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequestStatus
 from meho_backplane.operations import dispatch
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE, _HANDLER_CACHE
-from meho_backplane.operations.approval_queue import ApprovalRoleFloorError, approve_request
+from meho_backplane.operations.approval_queue import (
+    ApprovalRoleFloorError,
+    ApprovePolicy,
+    approve_request,
+)
 from meho_backplane.operations.approval_rights import approve_right
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests.test_keycloak_login_realm_every_write import _FakeKeycloak
 from tests.test_rights_change_console_run import (
@@ -110,7 +115,8 @@ def runs(
 
 async def _call(operator: Operator) -> dict[str, Any]:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=operator, connector_id=_CONNECTOR_ID, op_id=_OP, target=target, params=_PARAMS
     )
@@ -125,14 +131,15 @@ async def _approve(request_id: Any, approver: Operator) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_platform_admin_in_the_web_console_runs_it_at_once(
+async def test_a_platform_admin_s_own_call_in_the_web_console_waits(
     runs: list[dict[str, Any]],
 ) -> None:
     result = await _call(_admin("platform-admin-a"))
 
-    assert result["status"] == "ok", result
-    assert runs == [_PARAMS]
-    assert await _requests() == []
+    assert result["status"] == "awaiting_approval", result
+    assert runs == []
+    (request,) = await _requests()
+    assert request.status == ApprovalRequestStatus.PENDING.value
 
 
 @pytest.mark.asyncio
@@ -149,14 +156,14 @@ async def test_asked_with_a_token_a_second_platform_admin_approves_it(
     asker_in_console = _admin("platform-admin-a")
     tenant_admin = _admin("tenant-admin-b", platform_admin=False)
     for refused in (asker_in_console, tenant_admin):
-        assert approve_right(refused, request).may_approve is False
+        assert approve_right(refused, request, policy=ApprovePolicy()).may_approve is False
         with pytest.raises(ApprovalRoleFloorError):
             await _approve(request.id, refused)
     (request,) = await _requests()
     assert request.status == ApprovalRequestStatus.PENDING.value
 
     second = _admin("platform-admin-c")
-    assert approve_right(second, request).may_approve is True
+    assert approve_right(second, request, policy=ApprovePolicy()).may_approve is True
     await _approve(request.id, second)
     (request,) = await _requests()
     assert request.status == ApprovalRequestStatus.APPROVED.value

@@ -11,9 +11,12 @@ stands for each risk level and each rule, and which logins make the calls.
 
 For each case and each way in, it checks the answer (runs, waits,
 refused), who may approve, and the audit row (the rule and the kind of
-caller). A line passes only when every check it expects was made. It
-writes one result line per case and way, prints a short summary, and at
-the end rejects every request of this run that may still wait.
+caller). Who may approve is checked on the explain lines and by the "who
+approves" cases: a preview answer has no list of who may approve, so a
+preview line compares none. A line passes only when every check it expects
+was made. It writes one result line per case and way, prints a short
+summary, and at the end rejects every request of this run that may still
+wait.
 
 It rejects only a request whose ID came back from its own call in this run
 and that carries that call's work reference; a read afterwards must show
@@ -55,6 +58,16 @@ step with its own reason, whatever else the calls gave.
 A case of the table ``imported_level`` (the level of an imported operation)
 is "not covered": no answer of MEHO shows the confirmed facts of an imported
 operation, so a run cannot tell which cell an operation stands for.
+
+A case of the table ``missing_attribute`` (an operation that leaves out a
+fact) runs with the operation that the stand-in file names for its row. A
+call line compares the answer and the audit row. A preview line and an
+explain line compare the answer and, when it waits, the level in force and
+the rule: only the reason text of an answer that waits names them. A
+preview line of a package row also compares ``safety_level`` with the level
+the package registered. An answer that runs, and a call, carry no level in
+force: there the line compares the answer, and a call line the rule of its
+audit row.
 
 A "who approves" case whose request can never wait (the cases say so) is
 "proven by test": no run can cover it, and its note names the tests in the
@@ -199,12 +212,20 @@ IMPORTED_LEVEL = (
 )
 
 #: The shapes of the fields a result line takes from an answer of MEHO.
+#: Why a line of ``missing_attribute`` is not covered when no operation stands for its row.
+NO_MISSING_OPERATION = "the stand-in file names no operation for missing_attribute.{row}"
+#: The level in force and the rule, as the reason text of an answer that waits names
+#: them (``_reason`` in ``backend/src/meho_backplane/operations/decide_call.py``).
+_LEVEL_IN_FORCE = re.compile(r"\(level in force: ([a-z]+); ")
+_RULE_IN_REASON = re.compile(r"; rule ([a-z]+:[a-z_]{1,60})\)$")
+_LEVELS = ("safe", "caution", "dangerous", "destructive")
+
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _RULE = re.compile(r"[a-z]+:[a-z_]{1,60}")
 _STATUSES = ("ok", "awaiting_approval", "denied", "error", "unavailable", "rate_limited")
 _ANSWERS = ("run", "wait", "refused")
 _KINDS = ("person", "personal_agent", "service_agent", "system", "runner")
-_GROUPS = ("Readers", "Operators", "Admins")
+_ROLES = ("Reader", "Operator", "Admin", "Platform Admin")
 _MODES = ("on", "off", "missing")
 _REQUEST_STATUSES = ("pending", "approved", "rejected", "expired", "withdrawn")
 #: ``principal_kind`` of a request: what kind of login made it (``PrincipalKind``
@@ -246,6 +267,7 @@ _ERROR_CODES = (
     "connector_package_not_installed",
     "operation_left_out",
     "ingested_ops_not_accepted",
+    "imported_under_another_name",
     "handler_unreachable",
     "license_read_off",
     "refused_before_approval",
@@ -277,7 +299,6 @@ _REASONS = (
     "no_approval_access",
     "not_a_person",
     "not_pending",
-    "not_routed",
 )
 
 
@@ -1656,6 +1677,37 @@ class Runner:
             line.fail(f"level {level} is below {least}")
         return [line]
 
+    # --- an operation that leaves out a fact ----------------------------------------
+
+    def _case_missing_attribute(self, case: dict[str, Any]) -> list[Line]:
+        """One line per way in, with the operation the stand-in file names for the case's row.
+
+        No agent rule changes these cells: MEHO reads the default cells for
+        a package operation that leaves out a fact, and the two imported
+        rows wait whatever an agent rule says.
+        """
+        key, login = self._login_of(case)
+        op = self.s.missing_attribute.get(case["row"])
+        for way in case["ways"]:
+            line = self._line = Line(case["id"], way, _expected_of(case["expect"], way))
+            if way == "console":
+                line.not_covered(CONSOLE_WAY)
+            elif login is None:
+                line.not_covered(f"the stand-in file names no login for callers.{key}")
+            elif op is None:
+                line.not_covered(NO_MISSING_OPERATION.format(row=case["row"]))
+            elif (never := self._never_tested(way, op)) is not None:
+                line.not_covered(never)
+            elif way == "explain":
+                self._explain(line, case["caller"], login, op)
+            elif way == "mcp_preview":
+                self._mcp_preview(line, login, op)
+            else:
+                # Its own key: no "who approves" case reads the request of this call.
+                self._real_call(line, case["id"], login, op, way)
+            self._save(line)
+        return []
+
     # --- the level of an imported operation -----------------------------------------
 
     def _case_imported_level(self, case: dict[str, Any]) -> list[Line]:
@@ -1752,9 +1804,21 @@ def _mark(line: Line, why: str) -> Line:
 
 
 def _expected_of(expect: dict[str, Any], way: str) -> dict[str, Any]:
-    """What one way in can show: a call its audit row, a preview and explain who approves."""
+    """What one way in can show: a call its audit row, explain who approves.
+
+    A preview answer has no list of who may approve, so a preview line
+    expects none. For a case that names a level in force, a preview and
+    explain also show that level and the rule, but only in the reason text
+    of an answer that waits. A preview shows the registered level
+    (``safety_level``).
+    """
     keep = ["answer"]
-    keep += ["rule", "caller_kind"] if way in ("rest", "mcp_call", "console") else ["approvers"]
+    if way in ("rest", "mcp_call", "console"):
+        keep += ["rule", "caller_kind"]
+    else:
+        keep += ["approvers"] if way == "explain" else []
+        keep += ["level", "rule"] if "level" in expect and expect["answer"] == "wait" else []
+        keep += ["registered"] if way == "mcp_preview" else []
     return {k: expect[k] for k in keep if k in expect}
 
 
@@ -1810,7 +1874,12 @@ def _proven_or_differs(line: Line, case: dict[str, Any], request: str) -> Line:
 
 
 def _check_answer(line: Line, reply: Reply, key: str) -> Line:
-    """Compare the answer, and who approves when the reply shows it.
+    """Compare the answer, and who approves when the line expects it.
+
+    Only an explain line expects who approves. The field ``approvers`` of
+    any other reply is not read. The roles are compared as explain names
+    them, the lowest first, with the roles of the case: the same roles in
+    the same order.
 
     Only shaped fields of the reply go into the line (:func:`shape`).
     """
@@ -1824,21 +1893,57 @@ def _check_answer(line: Line, reply: Reply, key: str) -> Line:
         # Only MEHO's own error code, from its fixed list: never the error text.
         code = _error_code(body)
         line.fail(f"expected {line.expected['answer']}, got {line.got['answer']} {code}".strip())
-    shown = body.get("approvers")
-    if isinstance(shown, dict):
-        shown = shown.get("groups")
     if "approvers" in line.expected and line.got["answer"] == "wait":
-        if not isinstance(shown, list):
+        shown = body.get("approvers")
+        roles = shown.get("roles") if isinstance(shown, dict) else None
+        if not isinstance(roles, list):
             line.fail("the answer shows no list of who may approve")
             return line
-        groups = {g.removeprefix("MEHO-") if isinstance(g, str) else g for g in shown}
-        line.got["approvers"] = sorted({shape(g, _GROUPS) for g in groups})
+        # The roles as explain names them, in its order: no role is merged
+        # with another one, so a missing role fails the line.
+        line.got["approvers"] = [shape(role, _ROLES) for role in roles]
         if line.got["approvers"] != line.expected["approvers"]:
             line.fail(
                 f"who may approve: expected {', '.join(line.expected['approvers'])}, "
                 f"got {', '.join(line.got['approvers'])}"
             )
+    _check_levels(line, body)
     return line
+
+
+def _check_levels(line: Line, body: Mapping[str, Any]) -> None:
+    """Compare the registered level, the level in force and the rule, where *line* expects them.
+
+    The registered level is the preview field ``safety_level``. The level in
+    force and the rule are in the reason text of an answer that waits:
+    ``policy_reason`` of a preview, ``today.reason`` of explain. Only the
+    level word and the rule id go into the line, never the reason text.
+    """
+    if "registered" in line.expected:
+        line.got["registered"] = shape(body.get("safety_level"), _LEVELS)
+        if line.got["registered"] != line.expected["registered"]:
+            line.fail(
+                f"registered level (safety_level): expected {line.expected['registered']}, "
+                f"got {line.got['registered']}"
+            )
+    if "level" not in line.expected or line.got["answer"] != "wait":
+        return
+    today = body.get("today")
+    reason = today.get("reason") if isinstance(today, dict) else body.get("policy_reason")
+    found = _LEVEL_IN_FORCE.search(reason) if isinstance(reason, str) else None
+    if found is None:
+        line.fail("the answer names no level in force")
+    else:
+        line.got["level"] = shape(found.group(1), _LEVELS)
+        if line.got["level"] != line.expected["level"]:
+            line.fail(f"level in force: expected {line.expected['level']}, got {line.got['level']}")
+    found = _RULE_IN_REASON.search(reason) if isinstance(reason, str) else None
+    if found is None:
+        line.fail("the answer names no rule")
+        return
+    line.got["rule"] = shape(found.group(1), pattern=_RULE)
+    if line.got["rule"] != line.expected["rule"]:
+        line.fail(f"rule: expected {line.expected['rule']}, got {line.got['rule']}")
 
 
 def cell_groups(cells: list[str], lines: list[Line]) -> dict[str, list[str]]:
@@ -1952,9 +2057,15 @@ def main(
         )
         return 2
     rules = [case["rule"] for case in cases["cases"] if case["table"] == "rule_table"]
+    of_missing = [case["row"] for case in cases["cases"] if case["table"] == "missing_attribute"]
     try:
         stand_in = load_stand_in(
-            args.stand_in, os.environ if env is None else env, hider, cases["levels"], rules
+            args.stand_in,
+            os.environ if env is None else env,
+            hider,
+            cases["levels"],
+            rules,
+            list(dict.fromkeys(of_missing)),
         )
     except StandInError as exc:
         _say(hider, str(exc))

@@ -22,6 +22,7 @@ import httpx
 import pytest
 import structlog
 import structlog.testing
+from pydantic import SecretStr
 
 import meho_backplane.auth.corpus as corpus_mod
 import meho_backplane.connectors._shared.dial_guard as dial_guard
@@ -93,7 +94,14 @@ def _pin_settings(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> Setti
     Builds the real Settings from the pinned env, then ``model_copy``-es
     the corpus knobs the test cares about, so each test states its corpus
     config explicitly without touching every other field.
+
+    ``model_copy`` skips validation, so a plain ``str`` for the session
+    key is wrapped here the way :func:`get_settings` wraps the env value.
     """
+    if isinstance(overrides.get("ui_session_encryption_key"), str):
+        overrides["ui_session_encryption_key"] = SecretStr(
+            str(overrides["ui_session_encryption_key"])
+        )
     settings = get_settings().model_copy(update=overrides)
     monkeypatch.setattr(corpus_mod, "get_settings", lambda: settings)
     return settings

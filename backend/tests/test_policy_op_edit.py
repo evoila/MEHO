@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""With ``CUSTOM_POLICY`` on, a risk level / approval edit with a token waits for an Admin's click.
+"""A risk level / approval edit with a token waits for an Admin's click.
 
 * A PATCH that sets ``safety_level`` or ``requires_approval`` and the
   DELETE of an override answer ``202`` and write nothing. After a click in
@@ -12,8 +12,8 @@
 * An agent login, a service login and a hosted agent run are refused
   before anything waits; an Operator is refused by the role, as today.
 * An agent, a service login and a runner never approve.
-* With the switch off the routes work as today and the two operations do
-  not exist.
+* On a default install the edit waits in the same way, and nothing is
+  written before the click.
 
 Drives the production ``meho_backplane.main:app``. DB is the autouse
 per-test SQLite + ``alembic upgrade head``.
@@ -32,6 +32,8 @@ import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from meho_backplane.auth.approval_sign_in import ApprovalAuth
+from meho_backplane.auth.approval_sign_in import test_mode_robot_auth as robot_auth
 from meho_backplane.auth.delegation import actor_delegation
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.policy.op_edit import (
@@ -53,8 +55,13 @@ from meho_backplane.db.models import (
 )
 from meho_backplane.mcp.server import McpInvalidParamsError
 from meho_backplane.mcp.tools.connector_admin import _edit_op_handler
-from meho_backplane.operations._preview import AGENT_REQUESTER_RECORD_KEY
-from meho_backplane.operations.approval_queue import UnauthorizedApprovalError
+from meho_backplane.operations._preview import AGENT_REQUESTER_RECORD_KEY, REQUESTER_RECORD_KEY
+from meho_backplane.operations.approval_queue import (
+    ApprovalSignInTooOldError,
+    UnauthorizedApprovalError,
+    approve_request,
+    resume_dispatch_after_approval,
+)
 from meho_backplane.operations.ingest import ReviewService
 from meho_backplane.operations.typed_register import (
     clear_typed_op_snapshot,
@@ -63,6 +70,7 @@ from meho_backplane.operations.typed_register import (
 )
 from meho_backplane.policy.fixed_rules import fixed_rule_for
 from meho_backplane.settings import get_settings
+from tests._switches_off import same_call_reuse_off  # noqa: F401 — pytest-discovered fixture
 
 from . import _install_limits_helpers as h
 from ._install_limits_helpers import (
@@ -178,9 +186,7 @@ def _person_in(tenant_id: uuid.UUID, sub: str, *, platform_admin: bool) -> Opera
 
 async def _install_approval_off(op_id: str) -> None:
     """A platform admin turns approval off for the whole install, at once."""
-    await ReviewService(h.person("platform-c")).edit_op(
-        _CONNECTOR, op_id, tenant_id=None, person_present=True, **_OFF
-    )
+    await ReviewService(h.person("platform-c")).edit_op(_CONNECTOR, op_id, tenant_id=None, **_OFF)
 
 
 async def _tenant_copy(op_id: str, **facts: Any) -> None:
@@ -372,12 +378,12 @@ async def test_a_platform_admins_approval_off_from_the_cli_waits_for_a_platform_
         assert asked.json()["message"].endswith("A platform admin approves it in the web console.")
         assert await _overrides(_STOP) == []
         (request,) = await h.requests()
-        assert request.proposed_effect["preview"]["ends_approval"] is True
+        # The edit stores no "approval off", so the card says that approval stays.
+        assert request.proposed_effect["preview"]["ends_approval"] is False
 
         clicked = await h.console_approve(client, key, request_id, sub="platform-b")
         assert clicked.status_code == 200, clicked.text
-    (override,) = await _overrides(_STOP)
-    assert (override.tenant_id, override.requires_approval) == (None, False)
+    assert await _overrides(_STOP) == []
 
 
 @pytest.mark.asyncio
@@ -424,6 +430,303 @@ async def test_a_removal_with_a_token_waits_then_the_override_is_gone(
     assert await _overrides(_RESTART) == []
     (run_row,) = await h.audit_rows("DISPATCH", POLICY_OP_REMOVE_OVERRIDE_OP_ID)
     assert run_row.operator_sub == "admin-b"
+
+
+# ---------------------------------------------------------------------------
+# Taking back a raise: the ask waits, the click needs a recent sign-in
+# ---------------------------------------------------------------------------
+
+#: The sign-in of a token: two hours old, no sign-in time, just now.
+_ASK_SIGN_INS = pytest.mark.parametrize(
+    "sign_in",
+    [
+        {"extra_claims": {"auth_time": int(time.time()) - 7200}},
+        {},
+        {"extra_claims": {"auth_time": int(time.time())}},
+    ],
+    ids=["two-hours-old", "no-sign-in-time", "fresh"],
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+@_ASK_SIGN_INS
+async def test_taking_back_a_raise_over_rest_waits_whatever_the_sign_in(
+    client: TestClient, embedding: AsyncMock, sign_in: dict[str, Any]
+) -> None:
+    """The ask checks no sign-in: the change and the removal both wait, and nothing changes."""
+    await _setup(embedding)
+    await _raise_now(h.person("admin-a", platform_admin=False), _RESTART, "dangerous")
+    key = make_rsa_keypair("kid-opedit-take-back")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, **sign_in)
+        _waits(_patch(client, bearer, _RESTART, {"safety_level": "caution"}))
+        _waits(_delete(client, bearer, _RESTART, tenant_id=str(h.TENANT)))
+    (override,) = await _overrides(_RESTART)
+    assert override.safety_level == "dangerous"
+
+
+async def _ask_removal_of_a_raise(client: TestClient, key: Any) -> uuid.UUID:
+    """A tenant admin's raise to dangerous, and a removal of it that waits."""
+    await _raise_now(h.person("admin-a", platform_admin=False), _RESTART, "dangerous")
+    return _waits(_delete(client, _token(key), _RESTART, tenant_id=str(h.TENANT)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_click_from_an_old_console_session_on_a_lowering_runs_nothing(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """The removal lowers the level: the Approve click needs a recent sign-in first."""
+    await _setup(embedding)
+    key = make_rsa_keypair("kid-opedit-old-click")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        request_id = await _ask_removal_of_a_raise(client, key)
+        old = await h.console_approve(
+            client, key, request_id, sub="admin-b", platform_admin=False, signed_in_ago=7200
+        )
+        assert [r.id for r in await h.pending_requests()] == [request_id], old.text
+        assert len(await _overrides(_RESTART)) == 1
+
+        fresh = await h.console_approve(
+            client, key, request_id, sub="admin-b", platform_admin=False
+        )
+        assert fresh.status_code == 200, fresh.text
+    assert await _overrides(_RESTART) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_the_approved_run_reads_the_sign_in_of_the_person_who_clicked(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """A run with an old sign-in of the clicker writes nothing and says why, not "changed"."""
+    await _setup(embedding)
+    key = make_rsa_keypair("kid-opedit-old-run")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        request_id = await _ask_removal_of_a_raise(client, key)
+    two_hours_ago = int(time.time()) - 7200
+    clicker = h.person("admin-b", platform_admin=False).model_copy(
+        update={"auth_time": two_hours_ago}
+    )
+
+    await h.approve(request_id, clicker)
+
+    (request,) = [r for r in await h.requests() if r.id == request_id]
+    said = json.dumps(request.resume_result)
+    assert "needs a person who signed in just now" in said
+    assert POLICY_CHANGED_REFUSAL not in said
+    assert len(await _overrides(_RESTART)) == 1
+
+
+def _two_hours_ago(operator: Operator) -> Operator:
+    return operator.model_copy(update={"auth_time": int(time.time()) - 7200})
+
+
+async def _approve_is_refused_for_an_old_sign_in(
+    request_id: uuid.UUID, approver: Operator, proof: ApprovalAuth
+) -> None:
+    """The approve with *proof* is refused, and the request stays pending."""
+    async with get_sessionmaker()() as session:
+        with pytest.raises(ApprovalSignInTooOldError):
+            await approve_request(session, request_id, operator=approver, approval_auth=proof)
+        await session.rollback()
+    assert [r.id for r in await h.pending_requests()] == [request_id]
+
+
+def _old_session_proof() -> ApprovalAuth:
+    return ApprovalAuth(channel="web", method="session", auth_time=int(time.time()) - 7200)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_removal_that_lowers_only_a_tenant_copy_waits_for_a_recent_sign_in(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """The card shows no lower level for the install; the approve still asks for the sign-in."""
+    await _setup(embedding)
+    await _tenant_copy(_STOP, safety_level="caution", requires_approval=False)
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            OperationPolicyOverride(
+                tenant_id=None,
+                product="opedit",
+                version="1.x",
+                impl_id="opedit",
+                op_id=_STOP,
+                safety_level="dangerous",
+                set_by_sub="fixture",
+            )
+        )
+    key = make_rsa_keypair("kid-opedit-copy-lowered")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, sub="platform-a", platform_admin=True)
+        request_id = _waits(_delete(client, bearer, _STOP))
+    approver = h.person("platform-b")
+
+    await _approve_is_refused_for_an_old_sign_in(
+        request_id, _two_hours_ago(approver), _old_session_proof()
+    )
+    assert len(await _overrides(_STOP)) == 1
+
+    await h.approve(request_id, approver)
+    assert await _overrides(_STOP) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_card_without_the_sign_in_answer_waits_for_a_recent_sign_in(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """A stored card of a policy edit with no ``needs_fresh_sign_in`` asks for the sign-in.
+
+    The edit is a raise, whose own card says no fresh sign-in is needed.
+    With the field gone from the stored card, the approve asks for it. The
+    approve with a fresh sign-in goes on; the run builds the card again,
+    with the field, so it differs from the stored one and writes nothing.
+    """
+    await _setup(embedding)
+    key = make_rsa_keypair("kid-opedit-card-without-answer")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        request_id = _waits(_patch(client, _token(key), _RESTART, {"safety_level": "dangerous"}))
+    async with get_sessionmaker()() as session, session.begin():
+        request = await session.get(ApprovalRequest, request_id)
+        assert request is not None
+        effect = dict(request.proposed_effect)
+        preview = dict(effect["preview"])
+        answer = preview.pop("needs_fresh_sign_in")
+        assert answer is False
+        request.proposed_effect = {**effect, "preview": preview}
+    approver = h.person("admin-b", platform_admin=False)
+
+    await _approve_is_refused_for_an_old_sign_in(
+        request_id, _two_hours_ago(approver), _old_session_proof()
+    )
+    assert await _overrides(_RESTART) == []
+
+    await h.approve(request_id, approver)
+    assert await h.pending_requests() == []
+    (request,) = await h.requests()
+    _refused_as_changed(request)
+    assert await _overrides(_RESTART) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_approval_off_that_the_code_keeps_on_waits_for_a_recent_sign_in(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """Approval stays on through the code, so the card ends nothing; the approve still asks."""
+    await _setup(embedding)
+    key = make_rsa_keypair("kid-opedit-off-kept")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, sub="platform-a", platform_admin=True, **_fresh())
+        request_id = _waits(_patch(client, bearer, _STOP, _OFF))
+    approver = h.person("platform-b")
+
+    await _approve_is_refused_for_an_old_sign_in(
+        request_id, _two_hours_ago(approver), _old_session_proof()
+    )
+
+    await h.approve(request_id, approver)
+    assert await h.pending_requests() == []
+    (run_row,) = await h.audit_rows("DISPATCH", POLICY_OP_EDIT_OP_ID)
+    assert run_row.operator_sub == "platform-b"
+    assert run_row.status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_the_test_mode_robot_approving_its_own_lowering_needs_a_recent_sign_in(
+    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test mode lifts the sign-in for the robot's own change of rights, not for a lowering."""
+    monkeypatch.setenv("YOLO_MODE", "true")
+    monkeypatch.setenv("YOLO_MODE_ROBOT_SUB", "robot-a")
+    get_settings.cache_clear()
+    await _setup(embedding)
+    await _raise_now(h.person("admin-a", platform_admin=False), _RESTART, "dangerous")
+    key = make_rsa_keypair("kid-opedit-robot")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, sub="robot-a")
+        request_id = _waits(_delete(client, bearer, _RESTART, tenant_id=str(h.TENANT)))
+    robot = h.person("robot-a", platform_admin=False)
+
+    old = _two_hours_ago(robot)
+    await _approve_is_refused_for_an_old_sign_in(request_id, old, robot_auth(old))
+    assert len(await _overrides(_RESTART)) == 1
+
+    # A session the robot signed in to just now approves, and the edit runs.
+    async with get_sessionmaker()() as session:
+        request = await approve_request(
+            session, request_id, operator=robot, approval_auth=robot_auth(robot)
+        )
+        await session.commit()
+    await resume_dispatch_after_approval(operator=robot, request=request)
+    assert await _overrides(_RESTART) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_rest_approve_of_a_lowering_is_refused_whatever_the_sign_in(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """A policy edit is a change of rights: only the web console approves it, at any sign-in age."""
+    await _setup(embedding)
+    await _raise_now(h.person("admin-a", platform_admin=False), _RESTART, "dangerous")
+    key = make_rsa_keypair("kid-opedit-rest-approve")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        request_id = _waits(_delete(client, _token(key), _RESTART, tenant_id=str(h.TENANT)))
+        (request,) = await h.requests()
+        for auth_time in (int(time.time()) - 7200, int(time.time())):
+            bearer = _token(
+                key, sub="admin-b", fresh_sign_in=True, extra_claims={"auth_time": auth_time}
+            )
+            refused = client.post(
+                f"/api/v1/approvals/{request_id}/approve",
+                json={"params": request.params},
+                headers={"Authorization": f"Bearer {bearer}"},
+            )
+            assert refused.status_code == 403, refused.text
+            assert refused.json()["detail"].startswith("rights_change_required")
+    assert [r.id for r in await h.pending_requests()] == [request_id]
+    assert len(await _overrides(_RESTART)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_a_click_from_an_old_session_on_an_edit_that_ends_approval_runs_nothing(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    """The card ends approval: the Approve click needs a recent sign-in first."""
+    await _setup(embedding)
+    await ReviewService(h.person("platform-c")).edit_op(
+        _CONNECTOR, _RESTART, tenant_id=None, requires_approval=True
+    )
+    key = make_rsa_keypair("kid-opedit-ends-approval")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = _token(key, sub="platform-a", platform_admin=True, **_fresh())
+        request_id = _waits(_patch(client, bearer, _RESTART, _OFF))
+        (request,) = await h.requests()
+        assert request.proposed_effect["preview"]["ends_approval"] is True
+        assert request.proposed_effect["preview"]["needs_fresh_sign_in"] is True
+
+        old = await h.console_approve(client, key, request_id, sub="platform-b", signed_in_ago=7200)
+        assert [r.id for r in await h.pending_requests()] == [request_id], old.text
+        assert len(await _overrides(_RESTART)) == 1
+
+        fresh = await h.console_approve(client, key, request_id, sub="platform-b")
+        assert fresh.status_code == 200, fresh.text
+    assert await _overrides(_RESTART) == []
 
 
 # ---------------------------------------------------------------------------
@@ -570,7 +873,8 @@ async def test_the_approved_run_refuses_when_the_policy_changed(
         )
         await h.console_approve(client, key, request_id, sub="admin-b", platform_admin=False)
     (override,) = await _overrides(_RESTART)
-    assert (override.safety_level, override.requires_approval) == (None, True)
+    # "Approval on" is stored as a raise to ``destructive``.
+    assert (override.safety_level, override.requires_approval) == ("destructive", None)
     (request,) = await h.requests()
     _refused_as_changed(request)
 
@@ -592,30 +896,6 @@ async def test_a_second_waiting_request_is_refused_after_the_first_is_approved(
     (override,) = await _overrides(_RESTART)
     assert override.safety_level == "dangerous"
     _refused_as_changed(next(r for r in await h.requests() if r.id == second))
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("switch_on")
-async def test_an_approval_off_kept_by_an_install_override_is_refused_when_it_goes(
-    client: TestClient, embedding: AsyncMock
-) -> None:
-    """The card says approval stays off; the install override goes; the click writes nothing."""
-    await _setup(embedding)
-    await _install_approval_off(_STOP)
-    key = make_rsa_keypair("kid-opedit-install-gone")
-    with respx.mock as r:
-        mock_discovery_and_jwks(r, public_jwks(key))
-        request_id = _waits(_patch(client, _token(key, **_fresh()), _STOP, _OFF))
-        (request,) = await h.requests()
-        card = request.proposed_effect["preview"]
-        assert (card["scope"], card["ends_approval"]) == ("tenant", False)
-        await ReviewService(h.person("platform-c")).remove_op_override(
-            _CONNECTOR, _STOP, override_tenant_id=None, reason="back to code", person_present=True
-        )
-        await h.console_approve(client, key, request_id, sub="platform-b")
-    assert await _overrides(_STOP) == []
-    (request,) = await h.requests()
-    _refused_as_changed(request)
 
 
 @pytest.mark.asyncio
@@ -671,6 +951,7 @@ async def test_a_copy_that_goes_after_the_run_starts_is_refused_in_the_write(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("switch_on")
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_the_second_of_two_waiting_removals_is_refused_as_changed(
     client: TestClient, embedding: AsyncMock
 ) -> None:
@@ -742,48 +1023,98 @@ async def test_a_removal_after_an_approved_raise_of_the_same_override_is_refused
     _refused_as_changed(next(r for r in await h.requests() if r.id == removal))
 
 
-async def _change_requester_record(request_id: uuid.UUID, record: dict[str, Any] | None) -> None:
-    """Replace the card's record of who asked; ``None`` removes it."""
+#: Marks the change "MEHO's own record of who asked, with the kind ``agent``".
+_OWN_RECORD_AS_AGENT = "own record as agent"
+
+_AGENT_RECORD: dict[str, Any] = {
+    "sub": "admin-a",
+    "principal_kind": PrincipalKind.AGENT.value,
+    "client_id": None,
+    "tenant_role": TenantRole.TENANT_ADMIN.value,
+    "act": None,
+    "mcp_profile": None,
+}
+
+
+async def _edit_card(request_id: uuid.UUID, change: dict[str, Any]) -> None:
+    """Write *change* into the stored card; a ``None`` value removes the key."""
     async with get_sessionmaker()() as session, session.begin():
         request = await session.get(ApprovalRequest, request_id)
         assert request is not None
         effect = dict(request.proposed_effect)
-        effect.pop(AGENT_REQUESTER_RECORD_KEY, None)
-        preflight = dict(effect.get("permission_preflight") or {})
-        preflight.pop("requester", None)
-        if record is not None:
-            effect[AGENT_REQUESTER_RECORD_KEY] = record
-            preflight["requester"] = record
-            request.principal_kind = record["principal_kind"]
-        effect["permission_preflight"] = preflight
+        for key, value in change.items():
+            if value is None:
+                effect.pop(key, None)
+            elif value == _OWN_RECORD_AS_AGENT:
+                effect[key] = {**effect[key], "principal_kind": "agent"}
+            else:
+                effect[key] = value
         request.proposed_effect = effect
+
+
+async def _own_click_on_a_changed_card(
+    client: TestClient, embedding: AsyncMock, kid: str, change: dict[str, Any]
+) -> uuid.UUID:
+    """The person who asked clicks Approve on their own request after *change* of its card."""
+    await _setup(embedding)
+    key = make_rsa_keypair(kid)
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        request_id = _waits(_patch(client, _token(key), _RESTART, {"safety_level": "dangerous"}))
+        await _edit_card(request_id, change)
+        await h.console_approve(client, key, request_id, sub="admin-a", platform_admin=False)
+    return request_id
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("switch_on")
-@pytest.mark.parametrize("record", ["missing", "agent"])
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        pytest.param(
+            {
+                "permission_preflight": None,
+                REQUESTER_RECORD_KEY: None,
+                AGENT_REQUESTER_RECORD_KEY: None,
+            },
+            "requester_record_missing",
+            id="the own record and the block are gone",
+        ),
+        pytest.param(
+            {REQUESTER_RECORD_KEY: _OWN_RECORD_AS_AGENT},
+            EDIT_NEEDS_PERSON,
+            id="the own record says an agent",
+        ),
+    ],
+)
 async def test_the_person_who_asked_clicks_and_the_record_is_checked(
-    client: TestClient, embedding: AsyncMock, record: str
+    client: TestClient, embedding: AsyncMock, change: dict[str, Any], reason: str
 ) -> None:
-    await _setup(embedding)
-    key = make_rsa_keypair(f"kid-opedit-own-click-{record}")
-    with respx.mock as r:
-        mock_discovery_and_jwks(r, public_jwks(key))
-        request_id = _waits(_patch(client, _token(key), _RESTART, {"safety_level": "dangerous"}))
-        changed = None
-        if record == "agent":
-            changed = {
-                "sub": "admin-a",
-                "principal_kind": PrincipalKind.AGENT.value,
-                "client_id": None,
-                "tenant_role": TenantRole.TENANT_ADMIN.value,
-                "act": None,
-            }
-        await _change_requester_record(request_id, changed)
-        await h.console_approve(client, key, request_id, sub="admin-a", platform_admin=False)
+    await _own_click_on_a_changed_card(client, embedding, "kid-opedit-own-click-refused", change)
     assert await _overrides(_RESTART) == []
     (request,) = await h.requests()
-    assert EDIT_NEEDS_PERSON in json.dumps(request.resume_result)
+    assert reason in json.dumps(request.resume_result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"permission_preflight": None}, id="the block of the operation is gone"),
+        pytest.param(
+            {"permission_preflight": {"requester": _AGENT_RECORD}},
+            id="the block of the operation says an agent",
+        ),
+    ],
+)
+async def test_a_card_whose_own_record_says_a_person_applies_the_edit(
+    client: TestClient, embedding: AsyncMock, change: dict[str, Any]
+) -> None:
+    """MEHO's own record of who asked decides; the block of the operation does not."""
+    await _own_click_on_a_changed_card(client, embedding, "kid-opedit-own-click-runs", change)
+    (override,) = await _overrides(_RESTART)
+    assert (override.tenant_id, override.safety_level) == (h.TENANT, "dangerous")
 
 
 @pytest.mark.asyncio
@@ -866,29 +1197,6 @@ async def test_a_removal_of_another_tenants_override_is_refused_before_it_waits(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("switch_on")
-async def test_a_removal_that_ends_approval_held_by_a_fixed_rule_is_refused_at_the_ask(
-    client: TestClient, embedding: AsyncMock
-) -> None:
-    """The install-wide approval reached a tenant copy that a fixed rule holds: nothing waits."""
-    await _setup(embedding)
-    await ReviewService(h.person("platform-c")).edit_op(
-        _CONNECTOR, _RESTART, tenant_id=None, requires_approval=True
-    )
-    await _tenant_copy(_RESTART, tags=["destructive"])
-    key = make_rsa_keypair("kid-opedit-fixed-rule-removal")
-    with respx.mock as r:
-        mock_discovery_and_jwks(r, public_jwks(key))
-        bearer = _token(key, sub="platform-a", platform_admin=True, **_fresh())
-        refused = _delete(client, bearer, _RESTART, reason="back to the code's value")
-    assert refused.status_code == 400, refused.text
-    assert "the fixed rule delete_waits holds" in refused.json()["detail"]
-    assert await h.requests() == []
-    (override,) = await _overrides(_RESTART)
-    assert (override.tenant_id, override.requires_approval) == (None, True)
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("switch_on")
 async def test_a_reason_that_looks_like_a_secret_is_refused_before_anything_waits(
     client: TestClient, embedding: AsyncMock, meho_logs: MehoLogs
 ) -> None:
@@ -912,38 +1220,21 @@ async def test_a_reason_that_looks_like_a_secret_is_refused_before_anything_wait
     assert_no_trace(secret, edited.text, removed.text, audit, meho_logs.text())
 
 
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("switch_on")
-async def test_the_switch_off_at_the_click_writes_nothing(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The switch goes off and the registrar runs before the click: the run is refused."""
-    await _setup(embedding)
-    key = make_rsa_keypair("kid-opedit-switch-off")
-    with respx.mock as r:
-        mock_discovery_and_jwks(r, public_jwks(key))
-        request_id = _waits(_patch(client, _token(key), _RESTART, {"safety_level": "dangerous"}))
-        monkeypatch.setenv("CUSTOM_POLICY", "false")
-        get_settings.cache_clear()
-        clear_typed_op_snapshot()
-        try:
-            async with operation_catalog_write(embedding_service=embedding):
-                pass
-        finally:
-            clear_typed_op_snapshot()
-        await h.console_approve(client, key, request_id, sub="admin-b", platform_admin=False)
-    assert await _overrides(_RESTART) == []
-    (request,) = await h.requests()
-    assert request.resume_result["status"] == "error", request.resume_result
-
-
 # ---------------------------------------------------------------------------
-# The switch off: as today
+# A default install
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(name="default_install")
+def default_install_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the approval sign-in check is eased, for the click."""
+    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "observe")
+    get_settings.cache_clear()
+
+
 @pytest.mark.asyncio
-async def test_with_the_switch_off_a_token_raise_runs_at_once_and_the_ops_do_not_exist(
+@pytest.mark.usefixtures("default_install")
+async def test_on_a_default_install_a_token_raise_waits_and_writes_nothing_before_the_click(
     client: TestClient, embedding: AsyncMock
 ) -> None:
     await _setup(embedding)
@@ -961,13 +1252,56 @@ async def test_with_the_switch_off_a_token_raise_runs_at_once_and_the_ops_do_not
                 )
             )
         )
-        assert list(rows.scalars()) == []
-    key = make_rsa_keypair("kid-opedit-off-switch")
+        assert sorted(rows.scalars()) == [POLICY_OP_EDIT_OP_ID, POLICY_OP_REMOVE_OVERRIDE_OP_ID]
+    key = make_rsa_keypair("kid-opedit-default")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
-        edited = _patch(client, _token(key), _RESTART, {"safety_level": "dangerous"})
-        assert edited.status_code == 200, edited.text
-        removed = _delete(client, _token(key), _RESTART, tenant_id=str(h.TENANT))
-        assert removed.status_code == 204, removed.text
+        asked = _patch(client, _token(key), _RESTART, {"safety_level": "dangerous"})
+        request_id = _waits(asked)
+        assert await _overrides(_RESTART) == []
+        (request,) = await h.requests()
+        assert (request.id, request.status) == (request_id, "pending")
+
+        clicked = await h.console_approve(
+            client, key, request_id, sub="admin-b", platform_admin=False
+        )
+        assert clicked.status_code == 200, clicked.text
+    (override,) = await _overrides(_RESTART)
+    assert (override.tenant_id, override.safety_level) == (h.TENANT, "dangerous")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("default_install")
+async def test_on_a_default_install_a_token_removal_waits_and_the_override_stays(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    await _setup(embedding)
+    await _raise_now(h.person("admin-a", platform_admin=False), _RESTART, "dangerous")
+    key = make_rsa_keypair("kid-opedit-default-remove")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        _waits(_delete(client, _token(key), _RESTART, tenant_id=str(h.TENANT)))
+    (override,) = await _overrides(_RESTART)
+    assert override.safety_level == "dangerous"
+    (request,) = await h.requests()
+    assert request.status == "pending"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("default_install")
+async def test_on_a_default_install_an_agent_login_is_refused_and_nothing_waits(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    await _setup(embedding)
+    key = make_rsa_keypair("kid-opedit-default-agent")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        refused = _patch(
+            client,
+            _token(key, principal_kind="agent"),
+            _RESTART,
+            {"safety_level": "dangerous"},
+        )
+    assert refused.status_code == 403, refused.text
     assert await h.requests() == []
     assert await _overrides(_RESTART) == []

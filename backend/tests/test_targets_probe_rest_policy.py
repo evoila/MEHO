@@ -26,6 +26,7 @@ from meho_backplane.connectors.targets.probe import TARGETS_PROBE_OP_ID
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ServicePrincipalReadScope
 
+from ._agent_grants import give_read_everything
 from ._oidc_jwt_helpers import (
     DEFAULT_TENANT_ID,
     make_rsa_keypair,
@@ -51,6 +52,8 @@ _KEY = make_rsa_keypair("kid-probe-rest-policy")
 async def _deny(kind: str, sub: str, target_id: uuid.UUID) -> None:
     """Deny *sub* the probe of *target_id*: a deny grant, or a read scope without it."""
     if kind == "agent":
+        # An agent needs a grant for the probe itself. The deny row of one target wins there.
+        await give_read_everything(uuid.UUID(DEFAULT_TENANT_ID), sub)
         await _deny_on_target(sub, target_id)
         return
     async with get_sessionmaker()() as session:
@@ -102,10 +105,13 @@ async def test_a_machine_login_denied_on_the_target_gets_403(kind: str) -> None:
     assert asked == []
     assert await _stored_fingerprint(denied.id) == _LAST
 
-    allowed = _rest_probe("other-system", sub=sub, kind=kind)
-    assert allowed.status_code == 200, allowed.text
-    assert asked == ["other-system"]
-    assert await _stored_fingerprint(other.id) is not None
+    # ``targets.probe`` is ``caution``: a machine login's call waits for a person,
+    # and this route starts no approval, so it answers 403 on the other target too.
+    waits = _rest_probe("other-system", sub=sub, kind=kind)
+    assert waits.status_code == 403, waits.text
+    assert "needs approval" in waits.json()["detail"]["message"]
+    assert asked == []
+    assert await _stored_fingerprint(other.id) is None
 
 
 async def test_a_person_probes_through_rest() -> None:

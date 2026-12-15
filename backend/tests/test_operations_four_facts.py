@@ -9,8 +9,7 @@ all four on their row; an operation that leaves them out stores NULL ("not
 declared"); registration refuses a value other than True, False or None,
 with a message that names the operation and the field; an operation with
 ``deletes=True`` and no ``cannot_be_undone`` answer is left out, with a log
-line that names it; and a step copy of a multi-step run carries the stored
-facts. No rule reads them yet.
+line that names it. No rule reads them yet.
 """
 
 from __future__ import annotations
@@ -28,7 +27,6 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations import _left_out
 from meho_backplane.operations._errors import result_operation_left_out
-from meho_backplane.operations.run_step_rules import _with_stored_facts
 from meho_backplane.operations.typed_register import (
     register_composite_operation,
     register_typed_operation,
@@ -272,35 +270,3 @@ async def test_an_op_that_does_not_delete_needs_no_undo_answer(
     op_id = f"facts-demo.widget.edit-{deletes}"
     await _register(session, embedding, "typed", op_id, deletes=deletes)
     assert await _stored(session, op_id) == (None, None, None, None)
-
-
-def test_a_step_copy_carries_the_stored_facts() -> None:
-    step = EndpointDescriptor(
-        product=_PRODUCT,
-        version=_VERSION,
-        impl_id=_IMPL,
-        op_id="facts-demo.widget.wipe",
-        source_kind="typed",
-        safety_level="caution",
-        requires_approval=False,
-    )
-    stored = EndpointDescriptor(
-        safety_level="dangerous",
-        parameter_schema={"type": "object"},
-        tags=[],
-        effect="change",
-        deletes=True,
-        cannot_be_undone=True,
-        runs_caller_code=False,
-        turns_off_safeguard=True,
-        interrupts_service=False,
-    )
-    copy = _with_stored_facts(step, stored)
-    assert (copy.effect, copy.deletes, *(getattr(copy, name) for name in _FIELDS)) == (
-        "change",
-        True,
-        True,
-        False,
-        True,
-        False,
-    )

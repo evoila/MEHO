@@ -47,6 +47,137 @@ uv run uvicorn meho_backplane.main:app --port 8000   # boot the app
 curl -s localhost:8000/ | jq .                       # → {"name":"meho-backplane","version":"0.1.0-dev"}
 ```
 
+This app has no login, so the web console under `/ui/` does not open on
+it. To work on the console, use the next section.
+
+## Run the web console
+
+`dev/run.sh` runs the console on your own machine with a dev login in
+place of Keycloak. It migrates a local SQLite database, starts the
+Tailwind watcher and starts the server on port 8800 with `--reload`.
+
+Run every command in this section in the `backend/` folder. From the
+repo root:
+
+```bash
+cd backend/
+```
+
+### What you need
+
+- **uv**, as in [Run locally](#run-locally).
+- **bash.** `run.sh` is a bash script. On Windows, use WSL and follow the
+  Linux steps.
+- **The standalone Tailwind binary**, version 4.3.0, the version the
+  `Dockerfile` builds with. Download it once into `dev/bin/` (ignored by
+  git). On a Mac with Apple silicon:
+
+  ```bash
+  curl -fsSL -o dev/bin/tailwindcss --create-dirs \
+    https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.0/tailwindcss-macos-arm64 \
+    && chmod +x dev/bin/tailwindcss
+  ```
+
+  On other machines, replace `tailwindcss-macos-arm64` with
+  `tailwindcss-macos-x64`, `tailwindcss-linux-x64` or
+  `tailwindcss-linux-arm64` (also for WSL).
+
+  Do not use the Homebrew `tailwindcss`. It is the npm package and runs
+  under Node, not the standalone binary, and it breaks on the DaisyUI
+  plugin the console keeps in the repo (`@plugin "./vendor/daisyui.js"`
+  in `static/src/styles.css`).
+- **Redis, optional.** The console starts and its pages load without it;
+  only the live event feed stays empty. For the feed, run Redis in Docker
+  on port 6380:
+
+  ```bash
+  docker run -d --name meho-redis-dev -p 6380:6379 redis:7-alpine
+  ```
+
+  `run.sh` tries to start this container again on every run. It says
+  nothing when that fails, for example when Docker is not running.
+  `docker ps` shows whether the container is up.
+
+### Steps
+
+1. Install the dependencies. The first time, this downloads Python 3.14
+   and every package, which can take a few minutes:
+
+   ```bash
+   uv sync
+   ```
+
+2. Copy the example environment file:
+
+   ```bash
+   cp dev/.env.dev.example dev/.env.dev
+   ```
+
+3. Make a key for the console session:
+
+   ```bash
+   uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   ```
+
+   Paste it after `UI_SESSION_ENCRYPTION_KEY=` in `dev/.env.dev`. Without
+   it the server starts, but the login fails. The file says what each of
+   the other values is for; the defaults work.
+4. Start the loop:
+
+   ```bash
+   bash dev/run.sh
+   ```
+
+   The script finds its own folder, so from the repo root
+   `bash backend/dev/run.sh` works too. The first start creates
+   `dev/meho-dev.db` and runs every migration, which takes about a
+   minute before the server answers.
+
+   Start-up logs some warnings that are expected in this dev setup, such
+   as `embedding_preload_failed`, `params_hash_key_missing` and
+   `approval_release_binding_off`. They do not stop the console from
+   working.
+5. Open <http://localhost:8800/ui/>. Use `localhost`, not `127.0.0.1`:
+   the console refuses forms from an address other than `BACKPLANE_URL`.
+   The page sends you through `/dev/login`, which makes a session for a
+   dev operator and brings you back.
+
+### The dev login
+
+- `/dev/login` signs you in as "Dev Operator".
+  `http://localhost:8800/dev/login?name=Ada%20Lovelace` picks another
+  display name. `?name=` gives a session with no name, like a login token
+  without a `name` claim; the top bar then shows "Account".
+- The session cookie is called `__Host-meho_session`. The `__Host-`
+  prefix needs a secure cookie, so use a browser that treats
+  `http://localhost` as secure, such as Chrome or Firefox. If the browser
+  drops the cookie, every page sends you back to the login and you get a
+  "too many redirects" error.
+- The dev login lives in `dev/devserver.py`, outside `src/`, so it is
+  never part of the package or the image.
+
+### After you pull or switch branches
+
+- `--reload` restarts the server when Python files change, but it does
+  not run `run.sh` again, so it does not migrate. After you pull new
+  migrations, stop `run.sh` and start it again. If you start the server
+  by hand instead of with `run.sh`, run `uv run alembic upgrade head`
+  first.
+- If you run the server without `--reload`, restart it after every branch
+  switch. Templates are read from disk on every page, but Python modules
+  load once at start, so an old process serves the new branch's templates
+  with the old branch's code. A 500 such as `'errors' is undefined` right
+  after a branch switch usually means an old process, not a bug on the
+  branch.
+- On a database that is ahead of the branch (after you switch to an
+  older branch), the migration prints `migration_skipped` and the server
+  starts anyway. If `run.sh` stops with `migration_failed`, your
+  `dev/meho-dev.db` no longer matches the migrations. Move it aside and
+  `run.sh` builds a new one.
+
+How to write console pages is in
+[CONTRIBUTING.md](../CONTRIBUTING.md#working-on-the-web-console).
+
 ## Build and run the container
 
 ```bash

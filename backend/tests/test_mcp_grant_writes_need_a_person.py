@@ -139,7 +139,7 @@ async def test_a_machine_login_with_tenant_admin_is_refused(kind: PrincipalKind,
 
 @pytest.mark.asyncio
 async def test_register_refusal_names_a_command_with_a_starting_grant() -> None:
-    """The CLI command in the text must work with every AGENT_GRANT_REQUIRED value."""
+    """The CLI command in the text names a starting grant, so it works as written."""
     for client in _client_for(_operator(PrincipalKind.SERVICE)):
         body = _call(client, "meho_agent_principals_register")
 

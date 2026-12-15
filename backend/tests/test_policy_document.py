@@ -65,7 +65,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -386,7 +385,7 @@ _FILE_A = (
     "taxonomy: {categories: [team-net]}\n"
     "classifications:\n"
     "  - {match: {connector: polfix-1.x}, category: compute}\n"
-    "  - {match: {op: polfix.vm.delete}, always_wait: true}\n"
+    "  - {match: {op: polfix.vm.delete}, labels: {team: db}}\n"
 )
 _FILE_B = (
     "policy: v1\n"
@@ -501,13 +500,13 @@ async def test_reordered_rules_and_categories_are_no_change(embedding: AsyncMock
         "taxonomy: {categories: [team-net, team-db]}\n"
         "classifications:\n"
         "  - {match: {connector: polfix-1.x}, category: network}\n"
-        "  - {match: {op: polfix.vm.delete}, always_wait: true}\n"
+        "  - {match: {op: polfix.vm.delete}, labels: {team: db}}\n"
     )
     reordered = (
         "policy: v1\n"
         "taxonomy: {categories: [team-db, team-net]}\n"
         "classifications:\n"
-        "  - {match: {op: polfix.vm.delete}, always_wait: true}\n"
+        "  - {match: {op: polfix.vm.delete}, labels: {team: db}}\n"
         "  - {match: {connector: polfix-1.x}, category: network}\n"
     )
     assert (await _apply(first))["applied"] is True

@@ -477,7 +477,6 @@ _START_STEPS_BEFORE_MOUNT_CHECK = (
     "_advise_vault_tenant_scope_unenforced",
 )
 _ASYNC_START_STEPS_BEFORE_MOUNT_CHECK = (
-    "assert_sandbox_mode_consistent",
     "stamp_catalog_profiled_connectors",
     "restore_ingested_profiled_connectors",
 )

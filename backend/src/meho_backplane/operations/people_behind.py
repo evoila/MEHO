@@ -57,7 +57,6 @@ from meho_backplane.db.models import (
     EventSource,
     RunbookRun,
     RunnerPrincipal,
-    SandboxDeleteGrant,
     ScheduledTrigger,
     ServicePrincipalGrant,
 )
@@ -178,18 +177,18 @@ async def _service_people(
         ),
     ):
         found += [(creator, "registered"), (owner, "owns")]
-    for model in (ServicePrincipalGrant, SandboxDeleteGrant):
-        for (giver,) in await _scalars(
-            session,
-            select(model.created_by_sub).where(
-                model.tenant_id == tenant_id,
-                model.principal_sub == sub,
-                model.revoked_at.is_(None),
-                model.replaced_at.is_(None),
-                or_(model.expires_at.is_(None), model.expires_at > now),
-            ),
-        ):
-            found.append((giver, "gave_grant"))
+    model = ServicePrincipalGrant
+    for (giver,) in await _scalars(
+        session,
+        select(model.created_by_sub).where(
+            model.tenant_id == tenant_id,
+            model.principal_sub == sub,
+            model.revoked_at.is_(None),
+            model.replaced_at.is_(None),
+            or_(model.expires_at.is_(None), model.expires_at > now),
+        ),
+    ):
+        found.append((giver, "gave_grant"))
     return found
 
 

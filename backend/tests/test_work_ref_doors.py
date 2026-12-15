@@ -81,6 +81,7 @@ _REST_OTHER_DOORS: dict[tuple[str, str], str] = {
     # shared rule. A blank field means "no ticket", so the type stays str.
     ("/ui/agents/{name}/run", "work_ref"): _CONSOLE_FORM,
     ("/ui/operations/call", "work_ref"): _CONSOLE_FORM,
+    ("/ui/operations/preview", "work_ref"): _CONSOLE_FORM,
     ("/ui/runbooks/runs", "work_ref"): _CONSOLE_FORM,
     ("/ui/scheduler/create", "work_ref"): _CONSOLE_FORM,
     # Console search boxes that check the value with the rule of the REST

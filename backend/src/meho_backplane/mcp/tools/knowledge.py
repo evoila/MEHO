@@ -442,7 +442,7 @@ async def _add_to_knowledge_handler(
             metadata,
             actor_sub=operator.sub,
             may_change_any=may_change_any,
-            may_set_curation_keys=operator.tenant_role == TenantRole.TENANT_ADMIN,
+            may_set_curation_keys=operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
             create_anyway=bool(arguments.get("create_anyway", False)),
             dry_run=bool(arguments.get("dry_run", False)),
             expected_revision=expected_revision,
@@ -456,7 +456,7 @@ async def _add_to_knowledge_handler(
             metadata=metadata,
             actor_sub=operator.sub,
             own_entries_only=not may_change_any,
-            may_set_curation_keys=operator.tenant_role == TenantRole.TENANT_ADMIN,
+            may_set_curation_keys=operator.effective_tenant_role == TenantRole.TENANT_ADMIN,
             may_confirm=may_confirm(operator),
             expected_revision=expected_revision,
         )

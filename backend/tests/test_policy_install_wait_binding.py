@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""An install-wide "always wait" is binding for every tenant; a tenant can only add.
+"""An install-wide "always wait" in a policy file: a tenant entry cannot set it back.
+
+No call reads these entries: they are data. The checks of a file and of
+an edit still compare install and tenant entries.
 
 * :func:`~meho_backplane.policy.classification.classify`: an install entry
   with ``always_wait: true`` wins over every tenant entry; a tenant entry
@@ -10,9 +13,8 @@
   mistake that names the install entry; the install file has no warning.
 * The single edit (``policy.classify``): the dry run shows the refusal, the
   request is refused, and the stored change is refused.
-* The upgrade case: a stored tenant entry that set the wait back no longer
-  does, and the export marks it "Has no effect".
-* The policy evaluator and its compare-only run read the same wait.
+* A stored tenant entry that sets the wait back: the export marks it "Has
+  no effect".
 """
 
 from __future__ import annotations
@@ -27,9 +29,7 @@ from sqlalchemy import select
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor, TenantPolicy
-from meho_backplane.operations._lookup import lookup_descriptor
-from meho_backplane.operations.op_policy import effective_policy_map
+from meho_backplane.db.models import TenantPolicy
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.bulk import (
     ClassificationEditError,
@@ -42,15 +42,12 @@ from meho_backplane.policy.classification import (
     Taxonomy,
     classify,
 )
-from meho_backplane.policy.evaluate import Asker, Lookups, Verdict, evaluate
 from meho_backplane.policy.service import build_plan, export_policy
-from meho_backplane.policy.shadow import asked_of
 from meho_backplane.policy.store import ClassificationEdit, set_classification
 from meho_backplane.policy.validate import KnownOp, check_document
 from meho_backplane.settings import get_settings
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-000000006401")
-_OTHER_TENANT = uuid.UUID("00000000-0000-0000-0000-000000006402")
 _FIX = {"product": "iwfix", "version": "1.x", "impl_id": "iwfix"}
 _CONNECTOR = "iwfix-1.x"
 _COORDS = OpCoordinates(_CONNECTOR, "vm", "iwfix.vm.stop")
@@ -76,7 +73,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -219,19 +215,6 @@ async def _store(tenant_id: uuid.UUID | None, document: dict[str, Any]) -> None:
         await session.commit()
 
 
-async def _waits(tenant_id: uuid.UUID) -> dict[str, tuple[bool, bool]]:
-    async with get_sessionmaker()() as session:
-        rows = list(
-            (
-                await session.execute(
-                    select(EndpointDescriptor).where(EndpointDescriptor.product == "iwfix")
-                )
-            ).scalars()
-        )
-        policies = await effective_policy_map(session, tenant_id=tenant_id, rows=rows)
-    return {k.op_id: (p.requires_approval, p.always_wait) for k, p in policies.items()}
-
-
 def _operator(tenant_id: uuid.UUID = _TENANT) -> Operator:
     return Operator(
         sub="admin-a",
@@ -240,38 +223,6 @@ def _operator(tenant_id: uuid.UUID = _TENANT) -> Operator:
         principal_kind=PrincipalKind.USER,
         raw_jwt="header.payload.signature",
     )
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("ops")
-async def test_an_install_wait_holds_in_two_tenants_and_after_the_upgrade() -> None:
-    await _store(None, _INSTALL_WAIT)
-    # Stored before the upgrade: this entry used to switch the wait off.
-    await _store(_TENANT, _TENANT_UNDO)
-    for tenant_id in (_TENANT, _OTHER_TENANT):
-        waits = await _waits(tenant_id)
-        assert waits["iwfix.vm.stop"] == (True, True), tenant_id
-        assert waits["iwfix.vm.list"] == (False, False), tenant_id
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("ops")
-async def test_the_evaluator_and_its_compare_run_see_the_install_wait() -> None:
-    await _store(None, _INSTALL_WAIT)
-    await _store(_TENANT, _TENANT_UNDO)
-    row = await lookup_descriptor(tenant_id=_TENANT, op_id="iwfix.vm.stop", **_FIX)
-    assert row is not None
-    asked = asked_of(row, connector_id=_CONNECTOR, target=None)
-    assert asked.always_wait is True
-    assert "classified_always_wait" in asked.op_class
-    asker = Asker(
-        kind="person",
-        sub="admin-a",
-        tenant_id=_TENANT,
-        roles=frozenset({"tenant_admin"}),
-        via="web",
-    )
-    assert evaluate(asker, asked, Lookups()).verdict == Verdict.WAIT
 
 
 @pytest.mark.asyncio
@@ -337,21 +288,6 @@ async def test_a_single_edit_that_sets_an_install_wait_back_is_refused() -> None
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("ops")
-async def test_a_single_edit_that_adds_a_wait_is_stored() -> None:
-    await _store(None, _INSTALL_WAIT)
-    edit = ClassificationEdit(
-        match={"op": "iwfix.vm.list"}, category=None, labels=None, always_wait=True
-    )
-    preview = await preview_classification_edit(_operator(), edit)
-    assert preview.conflict is None
-    async with get_sessionmaker()() as session, session.begin():
-        await set_classification(session, tenant_id=_TENANT, set_by_sub="a", edit=edit)
-    assert (await _waits(_TENANT))["iwfix.vm.list"] == (True, True)
-    assert (await _waits(_OTHER_TENANT))["iwfix.vm.list"] == (False, False)
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("ops")
 async def test_a_category_edit_on_an_old_entry_is_not_refused() -> None:
     """Only an edit that sets ``always_wait: false`` is refused, not one that keeps an old value."""
     await _store(None, _INSTALL_WAIT)
@@ -361,4 +297,3 @@ async def test_a_category_edit_on_an_old_entry_is_not_refused() -> None:
     )
     async with get_sessionmaker()() as session, session.begin():
         await set_classification(session, tenant_id=_TENANT, set_by_sub="a", edit=edit)
-    assert (await _waits(_TENANT))["iwfix.vm.stop"] == (True, True)

@@ -3,18 +3,14 @@
 
 """The ``limits`` part and the reserved keys through ``/api/v1/policy`` and ``policy.apply``.
 
-* With the switch off, a stored ``limits`` part is ignored: the export has
-  no ``limits``, the preview of that export is "No change.", and an
-  approved import keeps the stored part.
-* ``apply_policy`` plans with the switch value it is given: the run after
-  the approval refuses a file with ``limits`` while the switch is off.
-* The five refused keys, in any form, are refused with one sentence; with
-  ``CUSTOM_POLICY`` on, ``risk_levels`` gets the sentence of
+* A stored ``limits`` part is in the export, the preview of that export is
+  "No change.", and an approved import without it removes it.
+* The run after the approval stores a file with ``limits``.
+* The five refused keys, in any form, are refused with one sentence;
+  ``risk_levels`` gets the sentence of
   :mod:`meho_backplane.policy.risk_levels` instead.
 * A file that holds the key ``limits`` is refused whatever its value, where
   ``limits`` is not allowed; nothing waits.
-* The refusal is the same sentence whether the environment sets
-  ``CUSTOM_POLICY`` or not.
 
 Drives the production ``meho_backplane.main:app``. DB is the autouse
 per-test SQLite + ``alembic upgrade head``.
@@ -73,7 +69,7 @@ _TENANT = uuid.UUID(DEFAULT_TENANT_ID)
 
 _FILE_P = "policy: v1\nclassifications:\n  - {match: {connector: limapi-1.x}, category: network}\n"
 _FILE_L = _FILE_P + "limits: {personal_agent_up_to: dangerous}\n"
-_FILE_P2 = _FILE_P + "  - {match: {op: limapi.*}, always_wait: true}\n"
+_FILE_P2 = _FILE_P + "  - {match: {op: limapi.*}, category: network}\n"
 
 _TENANT_SENTENCE = (
     "`limits` belongs to the install's policy file. Only a platform admin sets the "
@@ -81,7 +77,7 @@ _TENANT_SENTENCE = (
 )
 
 
-#: The answer to ``risk_levels: {example-name: example-value-7}`` with the switch on.
+#: The answer to ``risk_levels: {example-name: example-value-7}``.
 _RISK_LEVELS_NOT_A_LIST = (
     f"Line 2: `risk_levels` is not the list of risk-level edits. {RISK_LEVELS_NOT_IN_THIS_VERSION}"
 )
@@ -92,8 +88,7 @@ def _not_read(key: str) -> str:
 
 
 @pytest.fixture
-def switch(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
+def no_fresh_sign_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "observe")
     get_settings.cache_clear()
     yield
@@ -190,7 +185,7 @@ async def _approve(request_id: uuid.UUID) -> Any:
     return await resume_dispatch_after_approval(operator=approver, request=request)
 
 
-async def _store_with_the_switch_on(content: str) -> None:
+async def _store(content: str) -> None:
     async with get_sessionmaker()() as session, session.begin():
         plan = await build_plan(
             session, scope="install", tenant_id=None, content=content.encode(), custom_policy=True
@@ -209,17 +204,17 @@ async def _store_with_the_switch_on(content: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# A stored ``limits`` part with the switch off
+# A stored ``limits`` part
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("switch")
-async def test_with_the_switch_off_a_stored_limit_is_exported_and_an_import_without_it_removes_it(
+@pytest.mark.usefixtures("no_fresh_sign_in")
+async def test_a_stored_limit_is_exported_and_an_import_without_it_removes_it(
     client: TestClient, embedding: AsyncMock
 ) -> None:
     await _setup(embedding)
-    await _store_with_the_switch_on(_FILE_L)
+    await _store(_FILE_L)
     key = make_rsa_keypair("kid-lim-stored")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
@@ -248,18 +243,18 @@ async def test_with_the_switch_off_a_stored_limit_is_exported_and_an_import_with
     stored = await _stored_install()
     assert stored is not None
     assert "limits" not in stored
-    assert {"match": {"op": "limapi.*"}, "always_wait": True} in stored["classifications"]
+    assert {"match": {"op": "limapi.*"}, "category": "network"} in stored["classifications"]
     assert personal_agent_limit(stored, custom_policy=True) == "safe"
 
 
 # ---------------------------------------------------------------------------
-# apply_policy plans with the switch value it is given
+# The approved run stores a file with ``limits``
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("switch")
-async def test_the_approved_run_stores_limits_with_the_switch_off(embedding: AsyncMock) -> None:
+@pytest.mark.usefixtures("no_fresh_sign_in")
+async def test_the_approved_run_stores_limits(embedding: AsyncMock) -> None:
     await _setup(embedding)
     async with get_sessionmaker()() as session:
         plan = await build_plan(session, scope="install", tenant_id=None, content=_FILE_P.encode())
@@ -307,7 +302,13 @@ def test_each_refused_key_in_each_form_is_one_sentence(client: TestClient, scope
                     resp = _post(client, path, token, content, scope=scope, **extra)
                     assert resp.status_code == 200, resp.text
                     assert resp.json()["ok"] is False
-                    assert resp.json()["mistakes"] == [_not_read(name)]
+                    (mistake,) = resp.json()["mistakes"]
+                    if name == "risk_levels":
+                        # The import reads this part to compare it (policy/risk_levels.py).
+                        assert mistake != _not_read(name)
+                        assert "`risk_levels" in mistake
+                    else:
+                        assert mistake == _not_read(name)
                     assert "example-value-7" not in resp.text
                     answers += 1
     assert answers == 5 * 4 * 2
@@ -321,7 +322,7 @@ _EMPTY_FORMS = ["limits: {}", "limits: null", "limits:", "limits: {personal_agen
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("switch")
+@pytest.mark.usefixtures("no_fresh_sign_in")
 @pytest.mark.parametrize(("scope", "sentence"), [("tenant", _TENANT_SENTENCE)])
 async def test_an_empty_limits_part_of_a_tenant_is_refused_and_nothing_waits(
     client: TestClient, embedding: AsyncMock, scope: str, sentence: str
@@ -347,7 +348,7 @@ async def test_an_empty_limits_part_of_a_tenant_is_refused_and_nothing_waits(
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("switch")
+@pytest.mark.usefixtures("no_fresh_sign_in")
 @pytest.mark.parametrize("scope", ["tenant", "install"])
 @pytest.mark.parametrize(
     ("form", "sentence"),
@@ -377,7 +378,7 @@ async def test_a_limits_part_of_the_wrong_type_is_refused(
 
 
 # ---------------------------------------------------------------------------
-# The five refused keys are one sentence with the switch on and off; ``limits`` is accepted
+# The five refused keys are one sentence each; ``limits`` is accepted
 # ---------------------------------------------------------------------------
 
 _SEVEN_FILES = {
@@ -387,16 +388,8 @@ _SEVEN_FILES = {
 }
 
 
-@pytest.mark.parametrize("environment", [None, "true"])
-def test_the_five_keys_are_refused_whatever_the_environment_and_limits_is_accepted(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, environment: str | None
-) -> None:
-    if environment is None:
-        monkeypatch.delenv("CUSTOM_POLICY", raising=False)
-    else:
-        monkeypatch.setenv("CUSTOM_POLICY", environment)
-    get_settings.cache_clear()
-    key = make_rsa_keypair(f"kid-lim-seven-{environment}")
+def test_the_five_keys_are_refused_and_limits_is_accepted(client: TestClient) -> None:
+    key = make_rsa_keypair("kid-lim-seven")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         install = _token(key, platform_admin=True)
@@ -409,17 +402,16 @@ def test_the_five_keys_are_refused_whatever_the_environment_and_limits_is_accept
                     assert resp.json()["mistakes"] == []
                 elif name == "agents":
                     assert resp.json()["mistakes"] == [AGENTS_IN_INSTALL_FILE]
-                elif name == "risk_levels" and environment == "true":
+                elif name == "risk_levels":
                     assert resp.json()["mistakes"] == [_RISK_LEVELS_NOT_A_LIST]
                 else:
                     assert resp.json()["mistakes"] == [_not_read(name)]
         tenant = _post(client, "validate", _token(key), f"policy: v1\n{_SEVEN_FILES['limits']}\n")
     assert tenant.json()["mistakes"] == [_TENANT_SENTENCE]
-    get_settings.cache_clear()
 
 
 @pytest.mark.asyncio
-async def test_the_install_file_holds_limits_with_any_state_of_the_switch() -> None:
+async def test_the_install_file_holds_limits() -> None:
     async with get_sessionmaker()() as session:
         for name in _FIVE:
             plan = await build_plan(
@@ -429,7 +421,7 @@ async def test_the_install_file_holds_limits_with_any_state_of_the_switch() -> N
                 content=f"policy: v1\n{_SEVEN_FILES[name]}\n".encode(),
                 custom_policy=True,
             )
-            # With the switch on, the import reads `risk_levels` (policy/risk_levels.py).
+            # The import reads `risk_levels` (policy/risk_levels.py).
             expected = _RISK_LEVELS_NOT_A_LIST if name == "risk_levels" else _not_read(name)
             assert plan.mistakes == [expected]
         content = f"policy: v1\n{_SEVEN_FILES['limits']}\n".encode()

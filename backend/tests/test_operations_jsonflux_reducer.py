@@ -1427,6 +1427,8 @@ async def _registered_typed_op(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     yield
 
@@ -2533,6 +2535,8 @@ async def _registered_set_shaped_op(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     yield
 
@@ -2623,6 +2627,8 @@ async def _registered_tail_ordered_op(
         when_to_use=None,
         llm_instructions={"result_ordering": {"sample": "tail"}},
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     yield
 
@@ -2706,6 +2712,8 @@ async def _registered_scalar_hinted_op(
             "result_scalars": {"keys": ["id", "description", "executionStatus", "resultStatus"]}
         },
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     yield
 
@@ -2800,6 +2808,8 @@ async def test_registered_descriptor_forwards_tls_identity_to_reducer(
             "result_objects": {"objects": {"leaf": ["subject", "san", "fingerprint_sha256"]}},
         },
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     store = _FakeStore()
     set_default_reducer(JsonFluxReducer(store=store))

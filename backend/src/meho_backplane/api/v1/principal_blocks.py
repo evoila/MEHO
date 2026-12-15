@@ -23,16 +23,20 @@ Routes (REST and CLI only; there is no MCP tool):
   ``unknown_login``. Every other text is a login id, and MEHO stores its
   block. The answer says in one sentence that the block is stored
   (``message``). The answer and the list name the agent of a block of an
-  agent name (``agent``).
+  agent name (``agent``). The block revokes every live run approval that
+  the person approved in the block's scope, and the answer says how many
+  (``run_approvals_ended``).
 * ``DELETE /api/v1/principals/blocked/{sub}`` -- unblock. 404 when there
   is no block the admin may remove. A tenant admin removes the blocks of
-  their tenant; a platform admin with ``tenant_admin`` removes every block
-  of another person's login. A platform admin whom a tenant admin blocked
+  their tenant; a platform admin removes every block of another person's
+  login, whatever their role group in the tenant is. A platform admin
+  whom a tenant admin blocked
   in this tenant removes that block on their own login: this is their
   way back, also on an install with one tenant. On their own login the
   call needs a reason (JSON body ``{"reason": "..."}``, 1 to 500
   characters, else 422 ``unblock_reason_required``) and a fresh approval
-  sign-in, the same check as an approve (else 401
+  sign-in: a token of the approval client, at most
+  ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old (else 401
   ``fresh_sign_in_required``). Both are checked before any block is read.
   The route then removes only the block of this tenant, and it reads the
   table first. A block that a platform admin made (every tenant) stays
@@ -41,8 +45,11 @@ Routes (REST and CLI only; there is no MCP tool):
   route removes it, the route removes nothing and answers 409
   ``principal_block_changed``.
 
-Block and list need ``tenant_admin``. Unblock needs ``tenant_admin``, or a
-platform admin who removes their own block. Every route needs a person's
+Block, list and unblock need ``tenant_admin``; a platform admin counts as
+one in every tenant
+(:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`). A
+platform admin who is blocked in this tenant still reaches the unblock
+route, and removes only their own block there. Every route needs a person's
 login: an agent, service or runner login is refused with 403. Block and
 unblock write one audit row each, with the admin, the login and the
 reason; the unblock of the caller's own login also holds the sign-in
@@ -63,7 +70,6 @@ from meho_backplane.auth.approval_sign_in import (
     check_fresh_approval_sign_in,
     fresh_sign_in_required,
 )
-from meho_backplane.auth.fresh_sign_in import has_fresh_sign_in
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.principal_block import (
     PRINCIPAL_BLOCKED_MESSAGE,
@@ -122,47 +128,26 @@ def _require_person_admin(operator: Operator = _require_admin) -> Operator:
 
 
 async def _require_unblock_caller(
-    sub: Annotated[str, Path(min_length=1, max_length=_SUB_MAX_LENGTH)],
     operator: Operator = Depends(verify_jwt_and_bind_platform_admin_way_back),
 ) -> Operator:
-    """A person with ``tenant_admin``, or a platform admin for their own login."""
+    """A person who is an Admin of the tenant. A platform admin is one in every tenant."""
     structlog.contextvars.bind_contextvars(audit_op_id="principal.unblock", audit_op_class="write")
-    admin = operator.tenant_role is TenantRole.TENANT_ADMIN
-    if not admin and not operator.platform_admin:
+    if operator.effective_tenant_role is not TenantRole.TENANT_ADMIN:
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="insufficient_role")
     ensure_human_principal(operator, remediation=_PEOPLE_ONLY)
-    if not admin and sub != operator.sub:
-        raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="insufficient_role")
     return operator
 
 
-async def _own_login_sign_in(operator: Operator) -> dict[str, Any]:
+def _own_login_sign_in(operator: Operator) -> dict[str, Any]:
     """The proof of a fresh approval sign-in, or the ``401`` challenge.
 
-    The same check as an approve (:func:`check_fresh_approval_sign_in`):
-    the approval client, credentials asked, the approval level, and a
-    sign-in no older than the approval window.
+    :func:`check_fresh_approval_sign_in`: a person's token of the approval
+    client, credentials asked, and a sign-in at most
+    ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` old.
     """
-    # Imported here: the check reads Keycloak through the Keycloak connector
-    # package, and loading that package registers the connector.
-    from meho_backplane.auth.approval_sign_in_flow import sign_in_level_in_force
-
-    settings = get_settings()
-    level = await sign_in_level_in_force(settings)
-    window = settings.fresh_sign_in_max_age_seconds
     proof = check_fresh_approval_sign_in(
-        operator,
-        settings,
-        level_in_force=level.in_force,
-        level_check_failed=level.check_failed,
-        remediation=_UNBLOCK_FRESH_SIGN_IN,
+        operator, get_settings(), remediation=_UNBLOCK_FRESH_SIGN_IN
     )
-    if not has_fresh_sign_in(operator, max_age_seconds=window):
-        raise fresh_sign_in_required(
-            reason="fresh_sign_in_required",
-            max_age_seconds=window,
-            remediation=_UNBLOCK_FRESH_SIGN_IN,
-        )
     return proof.audit_payload(operator.sub)
 
 
@@ -218,6 +203,9 @@ class BlockCreated(BlockRead):
     """Response of ``POST /api/v1/principals/blocked``."""
 
     message: str = Field(description="One sentence that says the block is stored.")
+    run_approvals_ended: int = Field(
+        description="How many run approvals that this person approved the block revoked."
+    )
 
 
 class BlockListResponse(BaseModel):
@@ -267,7 +255,7 @@ async def block_principal_route(
     """Block a login. Blocking again in the same scope updates the reason."""
     structlog.contextvars.bind_contextvars(audit_op_id="principal.block", audit_op_class="write")
     try:
-        person = await block_principal(operator, body.sub, body.reason)
+        person, ended = await block_principal(operator, body.sub, body.reason)
     except CannotBlockSelfError as exc:
         raise HTTPException(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -283,7 +271,11 @@ async def block_principal_route(
             status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="principal_block_check_unavailable",
         ) from exc
-    return BlockCreated(**_read(person).model_dump(), message=stored_sentence(person.sub))
+    return BlockCreated(
+        **_read(person).model_dump(),
+        message=stored_sentence(person.sub),
+        run_approvals_ended=ended,
+    )
 
 
 @router.delete("/{sub}", response_model=UnblockResponse)
@@ -300,7 +292,7 @@ async def unblock_principal_route(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=_REASON_REQUIRED_OWN if own_login else _REASON_REQUIRED_OTHER,
         )
-    sign_in = await _own_login_sign_in(operator) if own_login else None
+    sign_in = _own_login_sign_in(operator) if own_login else None
     # A caller who is blocked in this tenant may remove only their own
     # block, and only as a platform admin: a blocked tenant admin never
     # reaches this point.
@@ -317,9 +309,7 @@ async def unblock_principal_route(
         raise _blocked() from exc
     except SignInAlreadyUsedError as exc:
         raise fresh_sign_in_required(
-            reason="fresh_sign_in_already_used",
-            max_age_seconds=get_settings().fresh_sign_in_max_age_seconds,
-            remediation=_UNBLOCK_FRESH_SIGN_IN,
+            reason="fresh_sign_in_already_used", remediation=_UNBLOCK_FRESH_SIGN_IN
         ) from exc
     except PrincipalNotBlockedError as exc:
         raise HTTPException(

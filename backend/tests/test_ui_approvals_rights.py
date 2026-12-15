@@ -49,7 +49,11 @@ def _own_destructive_request() -> uuid.UUID:
         tenant_id=_TENANT_A,
         principal_sub=_REVIEWER_SUB,
         op_id="vsphere.vm.destroy",
-        proposed_effect={"op_id": "vsphere.vm.destroy", "safety_level": "destructive"},
+        proposed_effect={
+            "op_id": "vsphere.vm.destroy",
+            "safety_level": "destructive",
+            "registered_level": "destructive",
+        },
         preview_hash="preview-hash",
     )
 
@@ -69,55 +73,12 @@ def _approve_button(body: str) -> str:
     return body.split('data-action="approve"')[1].split("</button>")[0]
 
 
-def test_an_admin_sees_they_may_approve_their_own_change() -> None:
-    _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _own_destructive_request()
-
-    body = _modal(_admin(), rid)
-
-    assert 'data-approve-right="yes"' in body
-    assert 'data-approve-reason="own_change"' in body
-    assert "MEHO-Admins may approve their own changes." in body
-    assert "disabled" not in _approve_button(body)
-    # The armed approve confirm says it is a self-approval.
-    assert 'data-approval-confirm="self-approval"' in body
-    # No "you cannot approve" guidance for a person who may.
-    assert "you cannot approve it" not in body
-
-
-def test_a_token_call_caution_change_shows_yes_and_confirms_the_self_approval() -> None:
-    """#3980: an own ``caution`` change that waited only for its token, with a web click."""
+def test_another_persons_change_shows_yes_without_a_self_approval_line() -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
     rid = _seed_request(
         tenant_id=_TENANT_A,
-        principal_sub=_REVIEWER_SUB,
-        proposed_effect={
-            "op_id": "vsphere.vm.create",
-            "safety_level": "caution",
-            "waits_because": "token_call",
-        },
+        proposed_effect={"safety_level": "caution", "registered_level": "caution"},
     )
-    operator = _operator(tenant_id=_TENANT_A).model_copy(update={"web_session": True})
-
-    body = _modal(operator, rid)
-
-    assert 'data-approve-right="yes"' in body
-    assert 'data-approve-reason="own_change"' in body
-    assert "It waits only because it came with a token, so you may approve it here." in body
-    assert "disabled" not in _approve_button(body)
-    assert 'data-approval-confirm="self-approval"' in body
-
-    response = _post_decision(operator, rid)
-
-    assert response.status_code == 200, response.text  # type: ignore[attr-defined]
-    assert 'data-testid="approval-self-approved"' in response.text  # type: ignore[attr-defined]
-    assert "It waited only because it came with a token." in response.text  # type: ignore[attr-defined]
-    assert _request_status(rid) == ApprovalRequestStatus.APPROVED.value
-
-
-def test_another_persons_change_shows_yes_without_a_self_approval_line() -> None:
-    _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _seed_request(tenant_id=_TENANT_A, proposed_effect={"safety_level": "caution"})
 
     body = _modal(_operator(tenant_id=_TENANT_A), rid)
 
@@ -125,24 +86,6 @@ def test_another_persons_change_shows_yes_without_a_self_approval_line() -> None
     assert 'data-approve-reason="ok"' in body
     assert "You may approve this change." in body
     assert 'data-approval-confirm="self-approval"' not in body
-
-
-def test_the_wrong_group_sees_why_and_approve_is_disabled() -> None:
-    _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _seed_destructive_request()
-
-    body = _modal(_operator(tenant_id=_TENANT_A), rid)
-
-    assert 'data-approve-right="no"' in body
-    assert 'data-approve-reason="wrong_group"' in body
-    assert "You cannot approve this request" in body
-    assert "Only a MEHO-Admin may approve" in body
-    button = _approve_button(body)
-    assert "disabled" in button
-    assert "Only a MEHO-Admin may approve" in button
-    # No approve confirm state is reachable; Deny stays.
-    assert 'data-confirm="approve"' not in body
-    assert 'data-action="reject"' in body
 
 
 def test_an_admin_may_approve_another_persons_destructive_change() -> None:
@@ -156,14 +99,14 @@ def test_an_admin_may_approve_another_persons_destructive_change() -> None:
 
 
 def test_an_operator_cannot_approve_their_own_destructive_change() -> None:
-    """Break-glass does not help here, so the text does not name it."""
+    """Operator / ``destructive`` / own = no: the text names the rule and who may approve."""
     _seed_tenant(_TENANT_A, "tenant-a")
     rid = _own_destructive_request()
 
     body = _modal(_operator(tenant_id=_TENANT_A), rid)
 
     assert 'data-approve-reason="own_change"' in body
-    assert "You cannot approve your own change." in body
+    assert "You cannot approve your own destructive change" in body
     assert "disabled" in _approve_button(body)
 
 
@@ -173,7 +116,11 @@ def _rights_change_request() -> uuid.UUID:
         tenant_id=_TENANT_A,
         principal_sub=_REVIEWER_SUB,
         op_id="demo.change",
-        proposed_effect={"op_id": "demo.change", "safety_level": "caution"},
+        proposed_effect={
+            "op_id": "demo.change",
+            "safety_level": "caution",
+            "registered_level": "caution",
+        },
     )
 
     async def _mark() -> None:
@@ -198,7 +145,7 @@ def test_a_marked_request_says_only_an_admin_approves() -> None:
     body = _modal(_console(_operator(tenant_id=_TENANT_A, sub="person-op")), rid)
 
     assert "data-approval-rights-change" in body
-    assert "An admin approves it in the web console" in body
+    assert "An Admin approves it in the web console" in body
     assert 'data-approve-reason="rights_change"' in body
     assert "This is a change of rights. Only an admin may approve it." in body
     assert "disabled" in _approve_button(body)
@@ -255,19 +202,6 @@ def test_the_button_matches_what_the_click_does() -> None:
     resume_mock.assert_not_awaited()
 
 
-def test_a_self_approval_shows_a_confirmation_after_the_click() -> None:
-    _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _own_destructive_request()
-
-    response = _post_decision(_admin(), rid)
-
-    assert response.status_code == 200, response.text  # type: ignore[attr-defined]
-    body = response.text  # type: ignore[attr-defined]
-    assert 'data-testid="approval-self-approved"' in body
-    assert "You approved your own change, as a member of MEHO-Admins." in body
-    assert "The audit log records it as a self-approval." in body
-
-
 def test_an_ordinary_approval_shows_no_self_approval_line() -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
     rid = _seed_request(tenant_id=_TENANT_A)
@@ -276,43 +210,6 @@ def test_an_ordinary_approval_shows_no_self_approval_line() -> None:
 
     assert response.status_code == 200, response.text  # type: ignore[attr-defined]
     assert 'data-testid="approval-self-approved"' not in response.text  # type: ignore[attr-defined]
-
-
-def test_a_forced_own_destructive_approve_shows_the_refusal_text() -> None:
-    """The 403 text of the approve is shown as it is: who may approve, and where."""
-    _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _own_destructive_request()
-    resume_mock = AsyncMock(return_value=_dispatch_result())
-
-    response = _post_decision(_operator(tenant_id=_TENANT_A), rid, resume_mock=resume_mock)
-
-    body = response.text  # type: ignore[attr-defined]
-    assert "You cannot approve your own request" in body
-    assert "Ask another person in MEHO-Admins to approve it" in body
-    for word in ("APPROVAL_ALLOW_SELF_APPROVAL", "agent-requester", "break-glass", "re-park"):
-        assert word.lower() not in body.lower(), word
-    # The refusal says where to approve (#3329), after the refusal text.
-    assert 'data-testid="approval-refusal-hint"' in body
-    assert body.index("Ask another person in MEHO-Admins") < body.index(WEB_APPROVAL_HINT)
-    assert _request_status(rid) == ApprovalRequestStatus.PENDING.value
-    resume_mock.assert_not_awaited()
-
-
-def test_a_forced_wrong_group_approve_shows_the_refusal_text_and_the_hint() -> None:
-    """A 403 for another person's destructive change keeps its text and adds the hint."""
-    _seed_tenant(_TENANT_A, "tenant-a")
-    rid = _seed_destructive_request()
-    resume_mock = AsyncMock(return_value=_dispatch_result())
-
-    response = _post_decision(_operator(tenant_id=_TENANT_A), rid, resume_mock=resume_mock)
-
-    body = response.text  # type: ignore[attr-defined]
-    assert "Could not complete (403)" in body
-    assert "Only a MEHO-Admin may approve" in body
-    assert 'data-testid="approval-refusal-hint"' in body
-    assert WEB_APPROVAL_HINT in body
-    assert _request_status(rid) == ApprovalRequestStatus.PENDING.value
-    resume_mock.assert_not_awaited()
 
 
 def test_a_refused_reject_carries_no_web_hint() -> None:

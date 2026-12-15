@@ -83,6 +83,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -97,6 +98,7 @@ from sqlalchemy import select
 from structlog.testing import capture_logs
 
 import meho_backplane.auth.vault as _auth_vault
+from meho_backplane.auth.operator import TenantRole
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.connectors.vault import (
     OpenBaoConnector,
@@ -107,11 +109,13 @@ from meho_backplane.connectors.vault import (
     register_vault_typed_operations,
 )
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog
+from meho_backplane.db.models import ApprovalRequest, AuditLog
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations.approval_object_check import live_card
+from meho_backplane.operations.approval_queue import approve_request
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
+from meho_backplane.tenancy.ensure import ensure_tenant
 from tests._container_ready import start_test_container
 from tests.test_operations_dispatcher import _make_operator
 
@@ -530,15 +534,50 @@ async def _assert_audited(
 async def test_kv_read_against_dev_vault(
     vault_e2e: tuple[_VaultTarget, str],
 ) -> None:
-    """``vault.kv.read`` returns the seeded key names; audited; credential_read."""
+    """``vault.kv.read`` waits for a second person; the approved run returns the key names.
+
+    ``vault.kv.read`` is ``dangerous`` (a read that can hold a secret value), so
+    an Operator's call waits for a person's approval with the rule
+    ``model:waits_for_person``. A second person, an Admin, approves the stored request,
+    and the approved run reads the real Vault: the values stay hidden, and the
+    run is audited as ``credential_read``.
+    """
     target, _ = vault_e2e
     operator = _make_operator(sub="op-kv-read")
+    params = {"path": "app/config"}
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as session:
+        await ensure_tenant(operator.tenant_id, session)
+        await session.commit()
+    waiting = await dispatch(
+        operator=operator,
+        connector_id="vault-1.x",
+        op_id="vault.kv.read",
+        target=target,
+        params=params,
+    )
+    assert waiting.status == "awaiting_approval", waiting.error
+    request_id = uuid.UUID(waiting.extras["approval_request_id"])
+    async with sessionmaker() as session:
+        request = await session.get(ApprovalRequest, request_id)
+        assert request is not None
+        assert request.policy_rule is not None, request_id
+        rule = f"{request.policy_rule['source']}:{request.policy_rule['rule_id']}"
+        assert rule == "model:waits_for_person", request.policy_rule
+        # The second person is an Admin of the same tenant, as in the acceptance test.
+        approver = _make_operator(sub="op-kv-read-approver").model_copy(
+            update={"tenant_role": TenantRole.TENANT_ADMIN}
+        )
+        await approve_request(session, request_id, operator=approver, params=params)
+        await session.commit()
+
     result = await dispatch(
         operator=operator,
         connector_id="vault-1.x",
         op_id="vault.kv.read",
         target=target,
-        params={"path": "app/config"},
+        params=params,
+        _approved=True,
     )
     assert result.status == "ok", result.error
     # The values are hidden by default; the key names and the version stay.

@@ -126,7 +126,9 @@ job "Connector package template" (`.github/workflows/ci.yml`) copies the
 sample into the checkout, runs its tests and the operation contract check,
 and runs the overlay wheel checks on its wheel. It runs on every pull
 request that is not docs-only, so a kit change that breaks the sample fails
-in the same pull request.
+in the same pull request. From MEHO 0.50.0, a package test that looks up its
+own target binds the view of its operator around that lookup only, as
+the template's test helpers do (see its README).
 
 The folder's `__init__.py` can do five things when MEHO imports it. The
 first two are always needed:
@@ -867,12 +869,13 @@ it on to the core. Only the core's own function, which the built-in
 operations call, has the default `None` ("not declared"), so a built-in
 operation that leaves it out is left out at registration.
 
-The decisions that read `changes_rights` read an empty value of a pack
-operation as no: `changes_rights_in_force` (`policy/fixed_rules.py`), and
-through it the fixed rules, the rules for personal agents and the step
-rules of a run. `level_in_force` (`policy/level.py`) reads an empty value
-as yes for the high-risk raise, and no decision of MEHO calls it in this
-version.
+`level_in_force` (`policy/level.py`) reads an empty `changes_rights` of a
+pack operation as yes for the high-risk raise. A change of rights in a
+target system adds no wait by itself. Since release 0.50 the decision of every
+call uses it (`decide_call`). A pack operation that leaves out a fact is
+an open row: no agent rule counts for it, and its approval mark, a
+credential class, an address parameter or the root shell mark make it at
+least `dangerous`.
 
 From kit 1.17 `register_preview_builder` takes the optional
 `blast_radius` (given only by name, default `False`). A package sets it to

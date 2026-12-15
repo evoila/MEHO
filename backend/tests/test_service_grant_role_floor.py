@@ -11,8 +11,7 @@ the grant needs the same role:
 * REST: a person with the ``operator`` role gets 403
   ``role_floor_required`` and no grant is written. A tenant admin makes it.
 * An op without a floor keeps the ``operator`` role.
-* The service checks the floor on every path through its review: create
-  with no role given, and the renewal of delete grants.
+* The service checks the floor also on a create with no role given.
 """
 
 from __future__ import annotations
@@ -40,7 +39,7 @@ from meho_backplane.connectors.topology.ops import (
     TOPOLOGY_UNANNOTATE_OP_ID,
 )
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import SandboxDeleteGrant, ServicePrincipalGrant
+from meho_backplane.db.models import ServicePrincipalGrant
 from meho_backplane.operations.role_floors import role_floor_for
 from meho_backplane.operations.service_grant_schemas import ServiceGrantCreate
 from meho_backplane.operations.service_grants import (
@@ -48,7 +47,6 @@ from meho_backplane.operations.service_grants import (
     ServicePrincipalGrantService,
 )
 from tests._oidc_jwt_helpers import make_rsa_keypair, mock_discovery_and_jwks, public_jwks
-from tests._sandbox_mode_helpers import rows_in, seed_delete_grant, soon, turn_sandbox_mode_on
 from tests.test_api_v1_service_grants import (
     _BASE,
     _TENANT_A,
@@ -146,34 +144,6 @@ async def test_the_service_holds_a_caller_without_a_role_to_the_floor() -> None:
         await ServicePrincipalGrantService().create(_TENANT_A, "person-1", payload)
 
     assert await _grant_ops() == []
-
-
-@pytest.mark.asyncio
-async def test_a_renewal_checks_the_floor_of_each_grant(monkeypatch: pytest.MonkeyPatch) -> None:
-    turn_sandbox_mode_on(monkeypatch)
-    old_id = await seed_delete_grant(
-        tenant_id=_TENANT_A,
-        principal_sub=_PRINCIPAL,
-        op_id=TOPOLOGY_DELETE_NODE_OP_ID,
-        connector_id=TOPOLOGY_GRAPH_CONNECTOR_ID,
-        expires_at=soon(2),
-    )
-
-    with pytest.raises(GrantRoleFloorError, match="needs the tenant_admin role"):
-        await ServicePrincipalGrantService().renew_delete_grants(
-            _TENANT_A,
-            _PRINCIPAL,
-            "person-1",
-            expires_at=soon(20),
-            from_console=True,
-            creator_role=TenantRole.OPERATOR,
-        )
-
-    assert await rows_in(SandboxDeleteGrant) == 1
-    async with get_sessionmaker()() as session:
-        old = await session.get(SandboxDeleteGrant, old_id)
-    assert old is not None
-    assert old.revoked_at is None
 
 
 def test_floored_ops_are_registered() -> None:

@@ -3,8 +3,8 @@
 
 """``GET /api/v1/audit/policy-shadow`` -- the result of a shadow run of the policy evaluator.
 
-With ``POLICY_ENGINE_SHADOW`` on, MEHO compares the policy evaluator's
-answer with the answer in force and keeps the result
+An earlier release could compare the old policy evaluator's
+answer with the answer in force and keep the result
 (:mod:`meho_backplane.policy.shadow_results`). This route answers, for a
 time range, the three counts per kind (compared, differed, failed) and one
 page of the stored differences, newest first. ``next_cursor`` reads the

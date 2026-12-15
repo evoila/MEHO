@@ -19,12 +19,15 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import replace
+from dataclasses import asdict, replace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
+from structlog.testing import capture_logs
 
+from meho_backplane.connectors.inventory.ops import inventory_export
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations.attribute_rules import (
@@ -36,7 +39,11 @@ from meho_backplane.operations.attribute_rules import (
     lowest_level,
 )
 from meho_backplane.operations.caller_address import CALLER_ADDRESS_MARKER
-from meho_backplane.operations.typed_register import clear_typed_op_snapshot
+from meho_backplane.operations.level_fit import is_built_in
+from meho_backplane.operations.typed_register import (
+    clear_typed_op_snapshot,
+    register_typed_operation,
+)
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
 from tests.approval_table import register_all_descriptors
@@ -425,3 +432,128 @@ async def test_print_the_review_list() -> None:
     descriptors = await register_all_descriptors()
     assert descriptors
     print("\n" + review_list(descriptors))
+
+
+#: The built-in operations whose level is above the table, each with its reason.
+#: The key is the connector id and the op id: two connector versions may
+#: register the same op id.
+_ABOVE_THE_TABLE = {
+    ("mssql-tds-2022.x", "mssql.databases.create"): (
+        "creates a database on a shared server; set on purpose, a move down needs the owner's word"
+    ),
+    ("vault-1.x", "vault.sys.mounts.enable"): (
+        "turns on a new store for secrets; set on purpose, a move down needs the owner's word"
+    ),
+    ("wsfc-ssh-2022.x", "wsfc.groups.online"): (
+        "forcing a clustered role online can make two nodes run the same role; "
+        "the rule table has no fact for this"
+    ),
+}
+
+type _Key = tuple[str, str]
+
+
+def _reasons_by_operation(logs: list[dict[str, Any]]) -> dict[_Key, str | None]:
+    """The reason of each registered operation above the table, by connector id and op id.
+
+    The warning ``operation_level_above_table`` names only the op id. The
+    line that ends the same registration, ``operation_registered``, names the
+    connector too. So each warning is read together with the line that ends
+    its registration.
+    """
+    waiting: dict[str, str | None] = {}
+    reasons: dict[_Key, str | None] = {}
+    for entry in logs:
+        op_id = entry.get("op_id")
+        if entry["event"] == "operation_level_above_table":
+            assert op_id not in waiting, entry
+            waiting[op_id] = entry["level_reason"]
+        elif entry["event"] == "operation_left_out":
+            waiting.pop(op_id, None)
+        elif entry["event"] == "operation_registered" and op_id in waiting:
+            reasons[(f"{entry['impl_id']}-{entry['version']}", op_id)] = waiting.pop(op_id)
+    assert not waiting, waiting
+    return reasons
+
+
+def built_in_above_the_table(
+    descriptors: list[EndpointDescriptor], logs: list[dict[str, Any]]
+) -> dict[_Key, tuple[str, str | None]]:
+    """Each built-in operation above the table, with its level and the reason it gave.
+
+    Every row and every warning is matched by connector id and op id.
+    """
+    built_in = {
+        (connector_id_of(d), d.op_id): d
+        for d in descriptors
+        if d.tenant_id is None and is_built_in(d.handler_ref or "")
+    }
+    above = {
+        key: d.safety_level
+        for key, d in built_in.items()
+        if LEVELS.index(d.safety_level) > LEVELS.index(lowest_level(facts_of(d)).level)
+    }
+    reasons = {
+        key: reason for key, reason in _reasons_by_operation(logs).items() if key in built_in
+    }
+    assert set(reasons) == set(above)
+    return {key: (level, reasons[key]) for key, level in above.items()}
+
+
+@pytest.mark.asyncio
+async def test_every_built_in_operation_above_the_table_gives_its_reason() -> None:
+    """No built-in operation is left out, and each one above the table says why."""
+    with capture_logs() as logs:
+        descriptors = await register_all_descriptors()
+    assert not [entry for entry in logs if entry["event"] == "operation_left_out"]
+
+    above = built_in_above_the_table(descriptors, logs)
+    assert all(reason for _, reason in above.values()), above
+    assert {key: above.get(key) for key in _ABOVE_THE_TABLE} == {
+        key: ("dangerous", reason) for key, reason in _ABOVE_THE_TABLE.items()
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered_first", ["above the table", "at the table"])
+async def test_one_op_id_in_two_connector_versions_is_told_apart(registered_first: str) -> None:
+    """Version 1.x is above the table and version 2.x is at it, in both row orders."""
+    op_id = "inventory.widget.work"
+    embedding = AsyncMock()
+    embedding.encode_one.return_value = [0.1] * 384
+    change = {**asdict(_ALL_NO), "effect": "change"}
+    versions: dict[str, dict[str, Any]] = {
+        "1.x": {"safety_level": "dangerous", "level_reason": "A made-up reason."},
+        "2.x": {"safety_level": "caution"},
+    }
+    order = ["1.x", "2.x"] if registered_first == "above the table" else ["2.x", "1.x"]
+    with capture_logs() as logs:
+        for version in order:
+            await register_typed_operation(
+                product="facts-demo",
+                version=version,
+                impl_id="facts-demo",
+                op_id=op_id,
+                handler=inventory_export,
+                summary="Work on a widget.",
+                description="Works on one widget of a made-up product.",
+                parameter_schema={"type": "object", "properties": {}},
+                when_to_use=None,
+                embedding_service=embedding,
+                requires_approval=True,
+                **versions[version],
+                **change,
+            )
+    async with get_sessionmaker()() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(EndpointDescriptor).where(EndpointDescriptor.op_id == op_id)
+                )
+            ).scalars()
+        )
+    assert sorted(row.version for row in rows) == ["1.x", "2.x"]
+
+    expected = {("facts-demo-1.x", op_id): ("dangerous", "A made-up reason.")}
+    assert built_in_above_the_table(rows, logs) == expected
+    assert built_in_above_the_table(rows[::-1], logs) == expected

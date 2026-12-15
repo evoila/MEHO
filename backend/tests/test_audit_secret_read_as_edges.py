@@ -110,7 +110,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("VAULT_OIDC_ROLE", "meho-mcp")
     monkeypatch.setenv("VAULT_OIDC_MOUNT_PATH", "jwt")
     monkeypatch.setenv("VAULT_KV_TENANT_SCOPE_PREFIX", "")
-    monkeypatch.delenv("AUDIT_SECRET_READ_AS", raising=False)
+    monkeypatch.setenv("AUDIT_SECRET_READ_AS", "false")
     get_settings.cache_clear()
     reset_dispatcher_caches()
     clear_registry()
@@ -196,6 +196,7 @@ async def test_kv_read_of_a_deleted_latest_version_names_no_login(
         op_id="vault.kv.read",
         target=_Target(),
         params={"mount": _MOUNT, "path": _PATH},
+        _approved=True,  # the run after the approval: the read is dangerous
     )
     assert result.status == "ok", result.error
     assert len(fake.secrets.kv.v2.read_calls) == 1
@@ -422,6 +423,8 @@ async def _register(op_id: str, handler: Any, embedding: AsyncMock) -> None:
         when_to_use=None,
         embedding_service=embedding,
         safety_level="safe",
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 
@@ -486,6 +489,7 @@ async def test_service_login_sees_the_field_only_on_its_own_rows(
             op_id="vault.kv.read",
             target=_Target(),
             params={"mount": _MOUNT, "path": _PATH},
+            _approved=True,  # the run after the approval: the read is dangerous
         )
         assert result.status == "ok", result.error
 

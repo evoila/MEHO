@@ -4,9 +4,8 @@
 """An operation that sets ``changes_rights`` at the risk level ``safe`` is left out.
 
 The tests run the real start (:func:`run_typed_op_registrars`) with every
-built-in registrar plus a stand-in connector package ``cowkit``, with the
-switch ``CUSTOM_POLICY`` off and on. Each test reads the stored operation
-rows and the log after the start.
+built-in registrar plus a stand-in connector package ``cowkit``. Each test
+reads the stored operation rows and the log after the start.
 
 * The one operation that sets ``changes_rights`` at ``safe`` has no row,
   one ``operation_left_out`` log line names it and the reason, and a call
@@ -88,8 +87,6 @@ _TENANT = uuid.UUID("00000000-0000-0000-0000-00000000c0ce")
 #: Columns a start sets anew on every row it writes; every other column is compared.
 _VOLATILE = frozenset({"id", "created_at", "updated_at", "group_id"})
 
-_SWITCH = pytest.mark.parametrize("switch_on", [False, True], ids=["switch_off", "switch_on"])
-
 
 async def cowkit_handler(target: Any, params: dict[str, Any]) -> dict[str, Any]:
     return {"from": "cowkit"}
@@ -134,11 +131,6 @@ def embedding(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     service.dimension = 384
     monkeypatch.setattr("meho_backplane.operations._search.get_embedding_service", lambda: service)
     return service
-
-
-def _switch(monkeypatch: pytest.MonkeyPatch, *, on: bool) -> None:
-    monkeypatch.setenv("CUSTOM_POLICY", "true" if on else "false")
-    get_settings.cache_clear()
 
 
 _READ_FACTS: dict[str, Any] = {
@@ -280,21 +272,17 @@ async def _start_and_check(embedding: AsyncMock, *, composite_peek: bool) -> Non
     assert (await _call(_LIST)).status == "ok"
 
 
-@_SWITCH
 @pytest.mark.asyncio
 async def test_case20_21_a_safe_typed_op_with_changes_rights_is_left_out(
-    monkeypatch: pytest.MonkeyPatch, embedding: AsyncMock, switch_on: bool
+    embedding: AsyncMock,
 ) -> None:
-    _switch(monkeypatch, on=switch_on)
     await _start_and_check(embedding, composite_peek=False)
 
 
-@_SWITCH
 @pytest.mark.asyncio
 async def test_case22_23_a_safe_multi_step_op_with_changes_rights_is_left_out(
-    monkeypatch: pytest.MonkeyPatch, embedding: AsyncMock, switch_on: bool
+    embedding: AsyncMock,
 ) -> None:
-    _switch(monkeypatch, on=switch_on)
     await _start_and_check(embedding, composite_peek=True)
 
 
@@ -343,13 +331,11 @@ async def _ingest_spec(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-@_SWITCH
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_spec_shim")
 async def test_case24_a_generic_package_from_an_api_spec_keeps_its_rows(
-    monkeypatch: pytest.MonkeyPatch, embedding: AsyncMock, switch_on: bool
+    monkeypatch: pytest.MonkeyPatch, embedding: AsyncMock
 ) -> None:
-    _switch(monkeypatch, on=switch_on)
     await _ingest_spec(monkeypatch)
     before = _by_op(await _rows(), _SPEC_PRODUCT)
     assert len(before) == 2

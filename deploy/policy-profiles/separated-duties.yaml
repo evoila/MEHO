@@ -1,28 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 #
-# The "separated duties" policy file: network, storage, compute and
-# identity changes each go to their own approvers.
+# The "separated duties" policy file: a dangerous change needs an Admin.
 #
 # How to use it:
 #   meho policy validate separated-duties.yaml
 #   meho policy diff separated-duties.yaml
 #   meho policy import separated-duties.yaml
 #
-# The import waits until an admin approves it in the web console. Routing works only
-# while the switch CUSTOM_POLICY is on, or while the switches
-# POLICY_CLASSIFICATION (categories) and POLICY_APPROVER_ROUTING (routing)
-# are on. Each older switch (POLICY_CLASSIFICATION, POLICY_ENGINE_SHADOW,
-# POLICY_APPROVER_ROUTING) still turns on its own part alone.
+# The import waits until an admin approves it in the web console.
 #
-# In this version a team is one of the three login group kinds (Readers,
-# Operators, Admins). Routing only narrows: a
-# group never approves more than it may approve today.
+# The `approvals` part at the end decides who may approve. An entry there
+# can only ask for a higher role than MEHO's default.
+#
+# The categories are names for people: they say which kind of system a
+# connector belongs to. A category does not change who may approve a
+# change, and it does not change whether a call waits.
 policy: v1
 description: >-
-  Separated duties. Identity and secret changes only Admins approve.
-  Network and storage changes only Admins approve.
-  Compute changes follow today's rule.
+  Separated duties.
+  An Operator cannot approve a dangerous change: an Admin approves it.
 taxonomy:
   categories: [network, storage, compute, identity, secrets, other]
 classifications:
@@ -54,12 +51,6 @@ classifications:
   - {match: {connector: "msad-ssh-*"}, category: identity}
   # Secrets
   - {match: {connector: "vault-*"}, category: secrets}
-routing:
-  - match: {category: identity}
-    approvers: [Admins]
-  - match: {category: secrets}
-    approvers: [Admins]
-  - match: {category: network}
-    approvers: [Admins]
-  - match: {category: storage}
-    approvers: [Admins]
+approvals:
+  levels:
+    dangerous: Admin

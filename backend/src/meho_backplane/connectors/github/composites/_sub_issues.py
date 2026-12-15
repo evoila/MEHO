@@ -303,14 +303,14 @@ COMPOSITES: tuple[CompositeSpec, ...] = (
             "Parent and child are named by number and must both be in the "
             "target's own repository. A child that has a parent is refused. To "
             "move a child to another parent, use gh.composite.sub_issue_move. A "
-            "ticket write: runs at once, no approval."
+            "ticket write."
         ),
         parameter_schema=SUB_ISSUE_ADD_PARAMETER_SCHEMA,
         response_schema=SUB_ISSUE_ADD_RESPONSE_SCHEMA,
         group_key="issues",
         tags=["composite", "write", "issues", "sub_issue"],
-        safety_level="safe",
-        requires_approval=False,
+        safety_level="caution",
+        requires_approval=True,
         effect="change",
         deletes=False,
         cannot_be_undone=False,
@@ -365,10 +365,12 @@ def _move_sentence(params: Mapping[str, Any]) -> str:
     return (
         f"MEHO checks that {owner}/{repo} is the repository of the target. When a check "
         f"fails, MEHO refuses the call and sends nothing. Otherwise it reads #{child} on "
-        f"GitHub. When #{child} is a pull request or an issue of another repository, MEHO "
+        f"GitHub. When #{child} is a pull request or an issue of another repository, or "
+        "GitHub gives no database id for it, MEHO "
         "refuses the call and sends nothing more. Otherwise it sends POST "
         f"/repos/{owner}/{repo}/issues/{params.get('issue_number')}/sub_issues to GitHub "
-        f"with the issue #{child} and replace_parent=true. MEHO cannot undo this change."
+        f"with sub_issue_id set to the database id that GitHub gave for #{child}, and "
+        "replace_parent=true. MEHO cannot undo this change."
     )
 
 

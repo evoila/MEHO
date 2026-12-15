@@ -35,9 +35,12 @@ func newRegisterCmd() *cobra.Command {
 			"Returns 409 when a principal with the same name already exists. " +
 			"Requires tenant_admin.\n\n" +
 			"--grants picks the agent's first grants: none, read-everything, or " +
-			"read-targets with one --target <name> per target. Only safe " +
-			"operations run at once; everything else waits for a person's " +
-			"approval. The CLI never picks for you: when MEHO needs a pick and " +
+			"read-targets with one --target <name> per target. read-everything " +
+			"writes one grant for every operation on every target; read-targets " +
+			"writes one such grant for each target you name. Safe calls run at " +
+			"once. The policy decides if caution and dangerous calls wait; with " +
+			"the default policy they wait for a person. Destructive calls always " +
+			"wait. The CLI never picks for you: when MEHO needs a pick and " +
 			"--grants is missing, it prints the three choices and creates " +
 			"nothing. With --grants, the CLI shows the agent's grants after " +
 			"creation. --json always adds them as \"grants\" (an empty list " +

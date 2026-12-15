@@ -50,9 +50,7 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.delenv("APPROVAL_HANDOFF_ENCRYPTION_KEY", raising=False)
-    monkeypatch.delenv("APPROVAL_ALLOW_SELF_APPROVAL", raising=False)
     monkeypatch.delenv("YOLO_MODE", raising=False)
-    monkeypatch.delenv("APPROVAL_SIGN_IN_LEVEL", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -197,7 +195,6 @@ async def test_approvals_default_posture_and_missing_key() -> None:
     assert response.approvals is not None
     assert response.approvals.model_dump() == {
         "custody": "missing",
-        "effective_posture": "four_eyes_enforced",
         "delegated_decision_posture": "production_own_hand_only",
         "sign_in": {
             "state": "not_checked",
@@ -205,25 +202,12 @@ async def test_approvals_default_posture_and_missing_key() -> None:
             "client": "meho-cli-approve",
             "detail": "keycloak_admin_not_configured",
         },
-        "sign_in_level": "auto",
-        "sign_in_level_in_force": "observe",
         "web_sign_in": {
             "state": "not_checked",
             "flow": "meho approval sign-in level",
             "client": "meho-web-approve",
             "detail": "keycloak_admin_not_configured",
         },
-        "web_sign_in_level_in_force": "observe",
-        "sign_in_level_warning": (
-            "MEHO does not require the approval level: APPROVAL_SIGN_IN_LEVEL is auto and "
-            "approvals.sign_in is not_checked, not ok. Give MEHO its Keycloak admin client "
-            "(KEYCLOAK_ADMIN_URL, KEYCLOAK_ADMIN_CLIENT_ID, KEYCLOAK_ADMIN_CLIENT_SECRET; "
-            "keycloakAdmin in the chart). "
-            "The console does not require the approval level: APPROVAL_SIGN_IN_LEVEL is auto and "
-            "approvals.web_sign_in is not_checked, not ok. Give MEHO its Keycloak admin client "
-            "(KEYCLOAK_ADMIN_URL, KEYCLOAK_ADMIN_CLIENT_ID, KEYCLOAK_ADMIN_CLIENT_SECRET; "
-            "keycloakAdmin in the chart)."
-        ),
         "rights_change_admins": None,
     }
     by_name = {entry.name: entry for entry in response.features}
@@ -235,7 +219,6 @@ async def test_approvals_default_posture_and_missing_key() -> None:
         "approval_custody",
         "mcp",
         "vault_tenant_scope",
-        "policy",
     }
     assert by_name["approval_custody"].configured is False
     assert by_name["approval_custody"].missing_env == ["APPROVAL_HANDOFF_ENCRYPTION_KEY"]
@@ -247,9 +230,9 @@ async def test_approvals_follow_the_settings_and_never_carry_the_key(
 ) -> None:
     key = Fernet.generate_key().decode("ascii")
     monkeypatch.setenv("APPROVAL_HANDOFF_ENCRYPTION_KEY", key)
-    monkeypatch.setenv("APPROVAL_ALLOW_SELF_APPROVAL", "true")
     monkeypatch.setenv("YOLO_MODE", "true")
     monkeypatch.setenv("YOLO_MODE_ROBOT_SUB", "robot-sub")
+    # An install that still sets the removed variable: health shows no level.
     monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "required")
     get_settings.cache_clear()
 
@@ -257,7 +240,6 @@ async def test_approvals_follow_the_settings_and_never_carry_the_key(
     assert response.approvals is not None
     assert response.approvals.model_dump() == {
         "custody": "configured",
-        "effective_posture": "single_operator_break_glass",
         "delegated_decision_posture": "lab_class_delegation_allowed",
         "sign_in": {
             "state": "not_checked",
@@ -265,16 +247,12 @@ async def test_approvals_follow_the_settings_and_never_carry_the_key(
             "client": "meho-cli-approve",
             "detail": "keycloak_admin_not_configured",
         },
-        "sign_in_level": "required",
-        "sign_in_level_in_force": "required",
         "web_sign_in": {
             "state": "not_checked",
             "flow": "meho approval sign-in level",
             "client": "meho-web-approve",
             "detail": "keycloak_admin_not_configured",
         },
-        "web_sign_in_level_in_force": "required",
-        "sign_in_level_warning": None,
         "rights_change_admins": None,
     }
     by_name = {entry.name: entry for entry in response.features}

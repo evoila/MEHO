@@ -78,19 +78,10 @@ def test_destructive_floor_names_itself() -> None:
     assert (decision.rule.source, decision.rule.rule_id) == ("floor", "destructive_waits")
 
 
-def test_no_grant_loosens_a_destructive_floor_outside_sandbox() -> None:
+def test_no_grant_loosens_a_destructive_floor() -> None:
     found = Lookups(standing_grant="g-1", run_approval="r-1")
     decision = evaluate(_asker("service"), _asked("destructive"), found)
     assert decision.verdict is Verdict.WAIT
-
-
-def test_a_sandbox_delete_grant_clears_a_service_destructive_wait() -> None:
-    found = Lookups(standing_grant="g-1", sandbox=True)
-    decision = evaluate(
-        _asker("service"), _asked("destructive", op_class=frozenset({"delete_shaped"})), found
-    )
-    assert decision.verdict is Verdict.RUN
-    assert decision.rule.rule_id == "sandbox_delete_grant"
 
 
 def test_an_agent_grant_never_lifts_the_token_floor() -> None:
@@ -151,21 +142,16 @@ def test_runner_is_a_token_caller() -> None:
     assert evaluate(_asker("runner"), _asked("caution"), Lookups()).verdict is Verdict.WAIT
 
 
-@pytest.mark.parametrize(
-    ("risk", "expected"),
-    [
-        ("safe", Verdict.RUN),
-        ("caution", Verdict.WAIT),
-        ("destructive", Verdict.WAIT),
-        ("odd", Verdict.DENY),
-    ],
-)
-def test_agent_defaults(risk: str, expected: Verdict) -> None:
-    assert evaluate(_asker("agent"), _asked(risk), Lookups()).verdict is expected
+@pytest.mark.parametrize("risk", ["safe", "caution", "destructive", "odd"])
+def test_an_agent_without_a_grant_is_denied_on_every_level(risk: str) -> None:
+    decision = evaluate(_asker("agent"), _asked(risk), Lookups())
+    assert decision.verdict is Verdict.DENY
+    assert decision.rule.rule_id == "agent_no_grant"
 
 
 def test_read_only_ceiling_makes_an_agent_wait_also_on_safe() -> None:
-    decision = evaluate(_asker("agent", role="read_only"), _asked("safe"), Lookups())
+    found = Lookups(agent_grant=(Verdict.RUN, "row"))
+    decision = evaluate(_asker("agent", role="read_only"), _asked("safe"), found)
     assert decision.verdict is Verdict.WAIT
     assert decision.rule.rule_id == "read_only_ceiling"
 
@@ -189,12 +175,10 @@ def test_agent_grant_can_deny_and_can_run_a_safe_call() -> None:
     assert evaluate(_asker("agent"), _asked("odd"), run).verdict is Verdict.RUN
 
 
-def test_agent_grant_required_denies_an_agent_without_a_grant() -> None:
-    decision = evaluate(_asker("agent"), _asked("safe"), Lookups(agent_grant_required="on"))
+def test_an_agent_without_a_grant_is_denied() -> None:
+    decision = evaluate(_asker("agent"), _asked("safe"), Lookups())
     assert decision.verdict is Verdict.DENY
     assert decision.rule.rule_id == "agent_no_grant"
-    observe = Lookups(agent_grant_required="observe")
-    assert evaluate(_asker("agent"), _asked("safe"), observe).verdict is Verdict.RUN
 
 
 def test_read_scope_denies_a_service_read() -> None:
@@ -239,8 +223,10 @@ def test_no_connector_means_no_grant() -> None:
 
 def test_hosted_run_takes_the_stricter_answer() -> None:
     person = _asker(via="web", acting_agent="agent:helper")
+    # The agent has a grant: an agent with no grant is denied.
+    run = Lookups(acting_agent_grant=(Verdict.RUN, "row"))
     # The agent waits on caution; the person in the web would run it.
-    decision = evaluate(person, _asked("caution"), Lookups())
+    decision = evaluate(person, _asked("caution"), run)
     assert decision.verdict is Verdict.WAIT
     assert decision.rule.text.startswith("agent agent:helper acting for person-1")
     assert decision.waits_because is None
@@ -252,13 +238,17 @@ def test_hosted_run_takes_the_stricter_answer() -> None:
 def test_hosted_run_keeps_todays_skip_of_the_callers_role_floor() -> None:
     """When the agent waits and the caller is not an agent, today's gate stops there."""
     person = _asker(via="web", acting_agent="agent:helper")
-    assert evaluate(person, _asked("caution", op_id=_FLOOR_OP), Lookups()).verdict is Verdict.WAIT
-    assert evaluate(person, _asked("safe", op_id=_FLOOR_OP), Lookups()).verdict is Verdict.DENY
+    # The agent has a grant: an agent with no grant is denied.
+    run = Lookups(acting_agent_grant=(Verdict.RUN, "row"))
+    assert evaluate(person, _asked("caution", op_id=_FLOOR_OP), run).verdict is Verdict.WAIT
+    assert evaluate(person, _asked("safe", op_id=_FLOOR_OP), run).verdict is Verdict.DENY
 
 
 def test_hosted_run_of_an_agent_caller_uses_both_grants() -> None:
     agent = _asker("agent", acting_agent="agent:helper")
-    found = Lookups(agent_grant=(Verdict.DENY, "caller row"))
+    found = Lookups(
+        agent_grant=(Verdict.DENY, "caller row"), acting_agent_grant=(Verdict.RUN, "row")
+    )
     decision = evaluate(agent, _asked("caution"), found)
     assert decision.verdict is Verdict.DENY
     assert decision.rule.text == "caller row"
@@ -281,6 +271,11 @@ def test_unknown_role_falls_back_to_read_only() -> None:
 # ---------------------------------------------------------------------------
 
 
+#: The rule ids of the one approve rule (policy/approve_rule.py).
+_OPERATOR = "approve:operator_up_to_dangerous"
+_ADMIN = "approve:admin_all"
+
+
 def _ask(**kw: Any) -> ApprovalAsk:
     return ApprovalAsk(
         requester_sub=kw.pop("requester_sub", "someone"),
@@ -296,22 +291,22 @@ def _ask(**kw: Any) -> ApprovalAsk:
         (_asker("agent"), _ask(), False, "only_a_person_approves"),
         (_asker("service", role="tenant_admin"), _ask(), False, "only_a_person_approves"),
         (_asker(role="read_only"), _ask(), False, "no_approval_access"),
-        (_asker(role="read_only", flags={"approver"}), _ask(), True, "reviewer"),
+        (_asker(role="read_only", flags={"approver"}), _ask(), False, "approve:reader_never"),
         (_asker(), _ask(pending=False), False, "not_pending"),
-        (_asker(), _ask(risk="dangerous"), False, "wrong_group"),
-        (_asker(flags={"sa_operator"}), _ask(risk="destructive"), True, "sa_operator_or_admin"),
+        (_asker(), _ask(risk="dangerous"), True, _OPERATOR),
+        (_asker(flags={"sa_operator"}), _ask(risk="destructive"), False, _OPERATOR),
         (
             _asker(role="tenant_admin", tenant_chosen=False),
             _ask(risk="dangerous"),
             True,
-            "sa_operator_or_admin",
+            _ADMIN,
         ),
         (_asker(), _ask(rights_change=True), False, "rights_change"),
         (_asker(role="tenant_admin"), _ask(rights_change=True), False, "rights_change"),
-        (_asker(role="tenant_admin", via="web"), _ask(rights_change=True), True, "reviewer"),
-        (_asker(flags={"platform_admin"}, via="web"), _ask(rights_change=True), True, "reviewer"),
+        (_asker(role="tenant_admin", via="web"), _ask(rights_change=True), True, _ADMIN),
+        (_asker(flags={"platform_admin"}, via="web"), _ask(rights_change=True), True, _ADMIN),
         (_asker(), _ask(grant_refusal="for your own login"), False, "grant_change"),
-        (_asker(role="tenant_admin"), _ask(op_id=_FLOOR_OP), True, "reviewer"),
+        (_asker(role="tenant_admin"), _ask(op_id=_FLOOR_OP), True, _ADMIN),
         (_asker(), _ask(op_id=_FLOOR_OP), False, "role_floor"),
     ],
 )
@@ -323,30 +318,30 @@ def test_may_approve_others(asker: Asker, ask: ApprovalAsk, allowed: bool, rule_
 @pytest.mark.parametrize(
     ("asker", "ask", "allowed", "rule_id"),
     [
-        (_asker(sub="me"), _ask(), False, "own_change"),
+        (_asker(sub="me"), _ask(), True, _OPERATOR),
         (
             _asker(sub="me", flags={"sa_operator"}),
             _ask(risk="destructive"),
-            True,
-            "sa_operator_self_approval",
+            False,
+            _OPERATOR,
         ),
-        (_asker(sub="me", role="tenant_admin"), _ask(), True, "sa_operator_self_approval"),
-        (_asker(sub="me", role="tenant_admin", tenant_chosen=False), _ask(), False, "own_change"),
+        (_asker(sub="me", role="tenant_admin"), _ask(), True, _ADMIN),
+        (_asker(sub="me", role="tenant_admin", tenant_chosen=False), _ask(), True, _ADMIN),
         (
             _asker(sub="me", via="web"),
             _ask(waits_because=TOKEN_CALL_WAIT),
             True,
-            "token_call_self_approval",
+            _OPERATOR,
         ),
-        (_asker(sub="me"), _ask(waits_because=TOKEN_CALL_WAIT), False, "own_change"),
-        (_asker(sub="me"), _ask(break_glass=True), True, "break_glass_self_approval"),
-        (_asker(sub="me"), _ask(break_glass=True, risk="dangerous"), False, "own_change"),
+        (_asker(sub="me"), _ask(waits_because=TOKEN_CALL_WAIT), True, _OPERATOR),
+        (_asker(sub="me"), _ask(break_glass=True), True, _OPERATOR),
+        (_asker(sub="me"), _ask(break_glass=True, risk="dangerous"), True, _OPERATOR),
         (_asker(sub="me", role="tenant_admin"), _ask(rights_change=True), False, "rights_change"),
         (
             _asker(sub="me", role="tenant_admin", via="web"),
             _ask(rights_change=True),
             True,
-            "sa_operator_self_approval",
+            _ADMIN,
         ),
     ],
 )

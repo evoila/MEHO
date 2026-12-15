@@ -161,8 +161,8 @@ Two honest limits:
   With the backplane switch `PREVIEW_TYPED_WRITES` on (off by default),
   every typed or composite write previews, also one that waits for
   approval only for some callers, and `targets.register`. There are two
-  exceptions. A write that is marked `safe` and needs no approval (for
-  example `gh.composite.issue_create`) stays `status: "unavailable"`. A
+  exceptions. A write that is marked `safe` and needs no approval stays
+  `status: "unavailable"`. A
   typed or composite operation that writes, makes, reads or uses a
   credential, is not destructive and has no safe preview of its own
   stays `status: "unavailable"` and gives no `preview_hash`. One with its
@@ -344,7 +344,7 @@ do not approve their own requests. The rules are in the
 [decision record on approval groups](https://github.com/evoila/meho/blob/main/docs/decisions/approval-groups-and-self-approval.md).
 Parked requests expire on a TTL. Approve
 in the web interface (the normal place), or on the command line after a
-fresh sign-in. The full story — who may approve, and how a single
+sign-in in the browser. The full story — who may approve, and how a single
 operator approves their own change — is the
 [approvals & break-glass guide](approvals-and-break-glass.md).
 

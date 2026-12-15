@@ -342,15 +342,13 @@ def _a_real_start(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Tracked]:
     """Run every registrar for real, with every operation on, as a start does.
 
     The suite replays the rows of its first registration pass; that is off
-    here, so each start runs the register calls. The policy operations
-    register only while ``POLICY_CLASSIFICATION`` is on, so it is on. The
+    here, so each start runs the register calls. The
     test notes which registrar writes each row, so a row is matched to the
     definitions of its own registrar package.
     """
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
     monkeypatch.delenv("MEHO_TEST_AMORTIZE_TYPED_OP_REGISTRARS", raising=False)
     get_settings.cache_clear()
     clear_typed_op_snapshot()

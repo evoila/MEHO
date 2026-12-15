@@ -39,6 +39,7 @@ from meho_backplane.operations.approval_queue import expiry_operator
 from meho_backplane.operations.ingest.boot_stamp import _boot_operator
 from meho_backplane.operations.ingest.ingest_auth_store import _restore_operator
 from meho_backplane.operations.secondary_target_policy import _Requester, _requester_operator
+from meho_backplane.policy.agent_rules_plan import _personal_agent as _card_personal_agent
 from meho_backplane.policy.evaluate import AskerKind
 from meho_backplane.policy.explain_asker import what_if_operator
 from meho_backplane.policy.shadow import asker_of
@@ -162,9 +163,13 @@ def _session_ctx() -> Any:
 
 def _requester(kind: PrincipalKind) -> Operator:
     requester = _Requester(tenant_id=_TENANT, sub="requester-1", act=None, subject=None)
-    return _requester_operator(
-        requester, {"tenant_role": "operator", "principal_kind": kind.value, "client_id": None}
-    )
+    record = {
+        "tenant_role": "operator",
+        "principal_kind": kind.value,
+        "client_id": None,
+        "mcp_profile": None,
+    }
+    return _requester_operator(requester, record)
 
 
 def _runner_item() -> Operator:
@@ -339,6 +344,11 @@ _IN_CODE: dict[str, tuple[str, _Build, CallerKind]] = {
         _sync(lambda: _what_if("service", None)),
         "service_agent",
     ),
+    "import card, a person with a token": (
+        "policy/agent_rules_plan.py",
+        _sync(lambda: _card_personal_agent(uuid.uuid4(), "Operator")),
+        "personal_agent",
+    ),
     "web push recipient": ("web_push/recipients.py", _sync(_push_recipient), "person"),
     "console read operator": ("ui/routes/operator_read.py", _ui_read_operator, "person"),
     "console memory reader": (
@@ -440,6 +450,7 @@ _MAPPING: dict[str, tuple[CallerKind, AskerKind, str, str | None]] = {
     "explain asker, person with a token": ("personal_agent", "person", "token", None),
     "explain asker, agent": ("service_agent", "agent", "token", None),
     "explain asker, service": ("service_agent", "service", "token", None),
+    "import card, a person with a token": ("personal_agent", "person", "token", None),
     "web push recipient": ("person", "person", "web", None),
     "console read operator": ("person", "person", "token", None),
     "console memory reader": ("person", "person", "token", None),

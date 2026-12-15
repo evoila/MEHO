@@ -7,9 +7,8 @@ The caller passed to :meth:`RunbookRunService.next_step` is the identity
 the check call runs as: its principal kind, client id, role and token.
 So:
 
-* an agent's check is checked against the agent's grants (no grant with
-  ``AGENT_GRANT_REQUIRED=on`` and a ``deny`` grant both refuse it; a
-  matching grant lets it run);
+* an agent's check is checked against the agent's grants (no grant and a
+  ``deny`` grant both refuse it; a matching grant lets it run);
 * a service login's check is checked against its read scope;
 * the check follows the token rule on every path, also from the web
   console: for a person only a ``safe`` check runs at once, a ``caution``
@@ -116,7 +115,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.setenv("AUDIT_CLIENT_IDENTITY", "true")
-    monkeypatch.delenv("AGENT_GRANT_REQUIRED", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -146,11 +144,6 @@ def stub_embedding_service() -> AsyncMock:
     service.encode.return_value = [[0.0] * EMBEDDING_DIMENSION]
     service.dimension = EMBEDDING_DIMENSION
     return service
-
-
-def _switch(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", mode)
-    get_settings.cache_clear()
 
 
 def _agent() -> Operator:
@@ -343,10 +336,8 @@ def _secret_op_class(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_agent_without_grant_is_refused_and_step_fails(
     db_session: AsyncSession,
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Switch on, no grant: the check is refused like a direct call, with a clear text."""
-    _switch(monkeypatch, "on")
+    """No grant: the check is refused like a direct call, with a clear text."""
     agent = _agent()
     service, run_id, _ = await _start(agent, stub_embedding_service)
 
@@ -366,10 +357,8 @@ async def test_agent_without_grant_is_refused_and_step_fails(
 async def test_refused_check_fails_even_with_empty_expect(
     db_session: AsyncSession,
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A refused call never passes the step, also when ``expect`` is empty."""
-    _switch(monkeypatch, "on")
     agent = _agent()
     service, run_id, _ = await _start(agent, stub_embedding_service, expect={})
 
@@ -399,10 +388,8 @@ async def test_agent_with_deny_grant_is_refused(
 async def test_agent_with_grant_for_op_and_target_runs(
     db_session: AsyncSession,
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Switch on, a grant for the operation and the target: the check runs."""
-    _switch(monkeypatch, "on")
+    """A grant for the operation and the target: the check runs."""
     agent = _agent()
     service, run_id, target_id = await _start(agent, stub_embedding_service)
     await _grant(PermissionVerdict.AUTO_EXECUTE.value, target_scope=str(target_id))
@@ -417,10 +404,8 @@ async def test_agent_with_grant_for_op_and_target_runs(
 async def test_agent_step_audit_row_names_agent(
     db_session: AsyncSession,
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The audit row of an agent's check says kind ``agent`` and the agent's name."""
-    _switch(monkeypatch, "on")
     agent = _agent()
     service, run_id, target_id = await _start(agent, stub_embedding_service)
     await _grant(PermissionVerdict.AUTO_EXECUTE.value, target_scope=str(target_id))
@@ -569,10 +554,8 @@ async def test_token_person_caution_check_waits(
 async def test_agent_with_grant_for_other_target_only_is_refused(
     db_session: AsyncSession,
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Switch on, a grant for another target only: the check is refused."""
-    _switch(monkeypatch, "on")
+    """A grant for another target only: the check is refused."""
     agent = _agent()
     service, run_id, _ = await _start(agent, stub_embedding_service)
     await _grant(PermissionVerdict.AUTO_EXECUTE.value, target_scope=str(uuid.uuid4()))
@@ -607,14 +590,11 @@ async def test_service_login_inside_read_scope_runs(
 async def test_credential_read_check_never_runs_at_once(
     db_session: AsyncSession,
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
     kind: str,
 ) -> None:
     """A ``credential_read`` check waits for a person, an agent with a grant and a service login."""
     callers = {"person": _person(), "agent": _agent(), "service": _service()}
     caller = callers[kind]
-    if kind == "agent":
-        _switch(monkeypatch, "on")
     service, run_id, target_id = await _start(caller, stub_embedding_service, op_id=_SECRET_OP)
     if kind == "agent":
         await _grant(
@@ -637,10 +617,8 @@ async def test_credential_read_check_never_runs_at_once(
 async def test_waiting_check_approval_request_names_real_caller(
     db_session: AsyncSession,
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The approval request of a waiting agent check says kind ``agent`` and the agent's name."""
-    _switch(monkeypatch, "on")
     agent = _agent()
     service, run_id, target_id = await _start(agent, stub_embedding_service, op_id=_SECRET_OP)
     await _grant(
@@ -692,10 +670,8 @@ async def test_caller_from_another_tenant_is_refused(
 @pytest.mark.asyncio
 async def test_failed_step_message_keeps_the_reason(
     stub_embedding_service: AsyncMock,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The stored text of a failed step is the text that the advance raised."""
-    _switch(monkeypatch, "on")
     agent = _agent()
     service, run_id, _ = await _start(agent, stub_embedding_service)
     assert await service.get_failed_step_message(_TENANT, run_id) is None

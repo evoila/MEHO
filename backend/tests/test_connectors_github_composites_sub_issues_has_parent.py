@@ -121,7 +121,8 @@ async def test_dispatch_gives_the_caller_the_has_parent_refusal(
     _HasParentStub.get_calls.clear()
     _HasParentStub.post_calls.clear()
     result = await dispatch(
-        operator=_make_operator(),
+        # ``gh.composite.sub_issue_add`` is ``caution``: a person in the web console runs it.
+        operator=_make_operator().model_copy(update={"web_session": True}),
         connector_id="gh-rest-3",
         op_id=_ADD_OP_ID,
         target=_FakeTarget(),

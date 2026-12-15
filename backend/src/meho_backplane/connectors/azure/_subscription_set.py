@@ -50,6 +50,7 @@ from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations._lookup import lookup_descriptor
 from meho_backplane.operations._validate import policy_gate
+from meho_backplane.targets.caller_view import rows_in_view
 
 if TYPE_CHECKING:
     from meho_backplane.connectors.azure.connector import AzureConnector
@@ -222,7 +223,12 @@ async def _check_others(
 
 
 async def _live_targets(tenant_id: UUID, names: list[str]) -> dict[str, TargetORM]:
-    """The live targets of *tenant_id* with one of *names*, by name."""
+    """The live targets of *tenant_id* with one of *names*, by name.
+
+    Only the targets inside the view of the caller
+    (:func:`~meho_backplane.targets.caller_view.rows_in_view`): a name of a
+    target outside it is a name with no target.
+    """
     async with get_sessionmaker()() as session:
         result = await session.execute(
             select(TargetORM).where(
@@ -231,7 +237,7 @@ async def _live_targets(tenant_id: UUID, names: list[str]) -> dict[str, TargetOR
                 TargetORM.deleted_at.is_(None),
             )
         )
-        return {row.name: row for row in result.scalars()}
+        return {row.name: row for row in await rows_in_view(result.scalars().all())}
 
 
 def _shape_check(

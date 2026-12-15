@@ -6,7 +6,9 @@
 ``targets.register`` (#2861) and its opposite ``targets.remove`` (#4623),
 plus ``targets.probe``, which detects a target's product and version
 (``probe.py``), and ``targets.update``, which changes fields of one target
-(``update.py``).
+(``update.py``). ``targets.mark_high_risk`` and ``targets.unmark_high_risk``
+set the "high risk" mark of a target and take it off; their module
+(``high_risk_ops.py``) registers them by itself when it is imported.
 
 The third **synthetic** connector subpackage (after ``secret`` and
 ``topology``): no vendor connector backs it. Importing the package (the
@@ -38,6 +40,9 @@ it. REST calls made with a token become calls of these ops; the web console
 calls :func:`~meho_backplane.api.v1.targets.create_target` directly.
 """
 
+from meho_backplane.connectors.targets.high_risk_ops import (
+    register_targets_high_risk_operations,
+)
 from meho_backplane.connectors.targets.ops import (
     TARGETS_REGISTER_OP_ID,
     TARGETS_REMOVE_OP_ID,
@@ -94,6 +99,7 @@ register_card_warnings(TARGETS_UPDATE_OP_ID, targets_update_card_warnings)
 declare_wait_when_set(TARGETS_REGISTER_OP_ID, ("secret_field_map", "flight_recorder_capture"))
 
 __all__ = [
+    "register_targets_high_risk_operations",
     "register_targets_probe_operation",
     "register_targets_registry_operations",
     "register_targets_update_operation",

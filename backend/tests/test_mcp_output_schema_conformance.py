@@ -66,10 +66,11 @@ from meho_backplane.retrieval.retriever import RetrievalHit
 from meho_backplane.settings import RESULT_COMPLETE_RESPONSE_WIRE_MIN_BYTES, get_settings
 from meho_backplane.topology.resolvers import NodeNotFoundError
 from meho_backplane.topology.schemas import TopologyEdge, TopologyEdgeEndpoint
-from tests._register_runs_as_approved import person_register_runs_as_approved  # noqa: F401
+from tests._agent_grants import give_read_everything
 from tests._result_store_helpers import MemoryResultStore
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
+    approve_and_run,
     client_with_operator,  # noqa: F401 -- pytest-discovered fixture
     isolated_registry,  # noqa: F401 -- pytest-discovered autouse fixture
     post_mcp,
@@ -170,6 +171,27 @@ def _assert_conforms(tool_name: str, response: Any, *, is_error: bool = False) -
         format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER,
     )
     return structured
+
+
+async def _approved_conforms(tool_name: str, response: Any) -> dict[str, Any]:
+    """A write where every call waits: the waiting answer conforms, and so does the approved run.
+
+    A second admin approves the stored request, as in the console. The
+    answer of that run is checked against the same declared schema.
+    """
+    parked = _assert_conforms(tool_name, response)
+    result = await approve_and_run(parked)
+    assert result.status == "ok", result
+    assert isinstance(result.result, dict)
+    entry = mcp_registry.get_tool(tool_name)
+    assert entry is not None
+    jsonschema.validate(
+        instance=result.result,
+        schema=entry[0].outputSchema,
+        cls=jsonschema.Draft202012Validator,
+        format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER,
+    )
+    return result.result
 
 
 async def _seed_tenant() -> None:
@@ -635,23 +657,24 @@ def test_search_operations_admin_scores_conform(
     assert all("fused_score" in hit for hit in payload["hits"])
 
 
-@pytest.mark.usefixtures("marked_writes_run_at_once")
+@pytest.mark.usefixtures("person_token_runs_up_to_dangerous")
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
-def test_call_operation_ok_envelope_conforms(
+async def test_call_operation_ok_envelope_conforms(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
 ) -> None:
-    """Real end-to-end dispatch: a governed topology write through
+    """Real end-to-end dispatch: a governed registry write through
     ``call_operation`` returns the full ``OperationResult`` envelope
     (including the always-present ``handle`` key the pre-#2774 schema
     omitted)."""
     client, _op = client_with_operator
+    await _seed_tenant()
     response = _call(
         client,
         "call_operation",
         {
-            "connector_id": "topology-graph-1.x",
-            "op_id": "topology.create_node",
-            "params": {"kind": "vault-role", "name": "conf-call-op"},
+            "connector_id": "targets-registry-1.x",
+            "op_id": "targets.register",
+            "params": {"name": "conf-call-op", "product": "vault", "host": "vault.example"},
         },
     )
     payload = _assert_conforms("call_operation", response)
@@ -665,9 +688,9 @@ def test_call_operation_ok_envelope_conforms(
     assert payload["delivery"] == "complete"
 
 
-@pytest.mark.usefixtures("marked_writes_run_at_once")
+@pytest.mark.usefixtures("person_token_runs_up_to_dangerous")
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
-def test_call_operation_over_wire_ceiling_keeps_completed_status(
+async def test_call_operation_over_wire_ceiling_keeps_completed_status(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -687,6 +710,7 @@ def test_call_operation_over_wire_ceiling_keeps_completed_status(
     )
     get_settings.cache_clear()
     client, _op = client_with_operator
+    await _seed_tenant()
     real_dispatch = meta_tools.dispatch
 
     async def padded_dispatch(*args: Any, **kwargs: Any) -> OperationResult:
@@ -702,9 +726,13 @@ def test_call_operation_over_wire_ceiling_keeps_completed_status(
             client,
             "call_operation",
             {
-                "connector_id": "topology-graph-1.x",
-                "op_id": "topology.create_node",
-                "params": {"kind": "vault-role", "name": "conf-call-op-over-ceiling"},
+                "connector_id": "targets-registry-1.x",
+                "op_id": "targets.register",
+                "params": {
+                    "name": "conf-call-op-over-ceiling",
+                    "product": "vault",
+                    "host": "vault.example",
+                },
             },
         )
     payload = _assert_conforms("call_operation", response)
@@ -1031,11 +1059,10 @@ async def test_meho_automation_list_conforms(
 
 
 # ---------------------------------------------------------------------------
-# Topology writes (executed branch — human tenant_admin)
+# Topology writes (a human tenant_admin; every call waits, then the approved run)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("marked_writes_run_at_once")
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
 async def test_topology_annotate_and_unannotate_conform(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
@@ -1044,7 +1071,7 @@ async def test_topology_annotate_and_unannotate_conform(
     await _seed_tenant()
     await _seed_node(kind="service", name="svc-x")
     await _seed_node(kind="database", name="db-y")
-    annotated = _assert_conforms(
+    annotated = await _approved_conforms(
         "meho_topology_annotate",
         _call(
             client,
@@ -1053,7 +1080,7 @@ async def test_topology_annotate_and_unannotate_conform(
         ),
     )
     assert annotated["source"] == "curated"
-    removed = _assert_conforms(
+    removed = await _approved_conforms(
         "meho_topology_unannotate",
         _call(
             client,
@@ -1065,13 +1092,13 @@ async def test_topology_annotate_and_unannotate_conform(
     assert removed == {"edge_id": annotated["edge_id"]}
 
 
-@pytest.mark.usefixtures("marked_writes_run_at_once")
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
-def test_topology_create_node_conforms(
+async def test_topology_create_node_conforms(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
 ) -> None:
     client, _op = client_with_operator
-    payload = _assert_conforms(
+    await _seed_tenant()
+    payload = await _approved_conforms(
         "meho_topology_create_node",
         _call(
             client,
@@ -1083,7 +1110,6 @@ def test_topology_create_node_conforms(
     assert payload["source"] == "curated"
 
 
-@pytest.mark.usefixtures("marked_writes_run_at_once")
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
 async def test_topology_delete_node_conforms(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
@@ -1091,14 +1117,13 @@ async def test_topology_delete_node_conforms(
     client, _op = client_with_operator
     await _seed_tenant()
     node_id = await _seed_node(kind="vault-role", name="doomed", source="curated")
-    payload = _assert_conforms(
+    payload = await _approved_conforms(
         "meho_topology_delete_node",
         _call(client, "meho_topology_delete_node", {"node_id": str(node_id)}),
     )
     assert payload == {"node_id": str(node_id), "kind": "vault-role", "name": "doomed"}
 
 
-@pytest.mark.usefixtures("marked_writes_run_at_once")
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
 async def test_topology_bulk_import_dry_run_and_apply_conform(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
@@ -1117,7 +1142,7 @@ async def test_topology_bulk_import_dry_run_and_apply_conform(
     assert plan["dry_run"] is True
     assert plan["rows"][0]["edge_id"] is None
 
-    applied = _assert_conforms(
+    applied = await _approved_conforms(
         "meho_topology_bulk_import",
         _call(
             client,
@@ -1156,6 +1181,7 @@ async def test_topology_annotate_parked_branch_conforms(
     """
     client, _op = custom_client
     await _seed_tenant()
+    await give_read_everything(OPERATOR_TENANT_ID, "op-conformance")
     await _seed_node(kind="service", name="svc-x")
     await _seed_node(kind="database", name="db-y")
     payload = _assert_conforms(
@@ -1175,7 +1201,7 @@ async def test_topology_annotate_parked_branch_conforms(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("marked_writes_run_at_once", "person_register_runs_as_approved")
+@pytest.mark.usefixtures("person_token_runs_up_to_dangerous")
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
 async def test_meho_targets_register_executed_conforms(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
@@ -1225,6 +1251,7 @@ async def test_meho_targets_register_parked_branch_conforms(
     """
     client, _op = custom_client
     await _seed_tenant()
+    await give_read_everything(OPERATOR_TENANT_ID, "op-conformance")
     payload = _assert_conforms(
         "meho_targets_register",
         _call(

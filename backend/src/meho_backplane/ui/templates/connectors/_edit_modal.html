@@ -60,6 +60,61 @@
         </button>
       </div>
     </form>
+
+    {#- The "high risk" mark. Each button makes an operation call that waits
+        for approval; the answer is swapped in below. Each form sends the id
+        of the shown target, so a click never asks for another target that
+        took this name meanwhile. The buttons sit outside
+        the edit form, so "Save changes" never sends them. The part is left
+        out when the window is shown again after a field error: that render
+        does not read the mark. -#}
+    {% if target.get("high_risk") is not none %}
+    <section class="mt-4 border-t border-base-300 pt-3" aria-labelledby="connectors-high-risk-title" data-high-risk-section>
+      <h4 class="text-sm font-semibold" id="connectors-high-risk-title">High risk mark</h4>
+      {% if target.get("high_risk") %}
+        <p class="text-xs text-subtle">
+          This target is high risk ({{ "set by MEHO" if target.get("high_risk_source") == "meho" else "set by an admin" }}).
+          A call on it that changes rights, or that stores or makes a credential, needs an Admin.
+        </p>
+        <form
+          hx-post="/ui/connectors/{{ target.name | urlencode }}/high-risk/unmark"
+          hx-target="#connectors-high-risk-result"
+          hx-swap="innerHTML"
+          hx-disabled-elt="find button[type=submit]"
+          class="mt-2 flex items-end gap-2"
+        >
+          <input type="hidden" name="target_id" value="{{ target.get("id", "") }}" />
+          <label class="form-control grow">
+            <span class="label-text text-xs">Reason (no secret)</span>
+            <input type="text" name="reason" maxlength="500" required class="input input-sm input-bordered w-full" />
+          </label>
+          <button type="submit" class="btn btn-sm btn-outline" data-action="unmark-high-risk">
+            Remove the mark
+          </button>
+        </form>
+        <p class="mt-1 text-xs text-subtle">
+          Only a Platform Admin may ask for this, and only a Platform Admin approves it.
+        </p>
+      {% else %}
+        <p class="text-xs text-subtle">
+          On a high-risk target, a call that changes rights, or that stores or makes a credential, needs an Admin.
+        </p>
+        <form
+          hx-post="/ui/connectors/{{ target.name | urlencode }}/high-risk/mark"
+          hx-target="#connectors-high-risk-result"
+          hx-swap="innerHTML"
+          hx-disabled-elt="find button[type=submit]"
+          class="mt-2"
+        >
+          <input type="hidden" name="target_id" value="{{ target.get("id", "") }}" />
+          <button type="submit" class="btn btn-sm btn-outline" data-action="mark-high-risk">
+            Mark as high risk
+          </button>
+        </form>
+      {% endif %}
+      <div id="connectors-high-risk-result" class="mt-2" aria-live="polite"></div>
+    </section>
+    {% endif %}
   </div>
   <form method="dialog" class="modal-backdrop">
     <button>close</button>

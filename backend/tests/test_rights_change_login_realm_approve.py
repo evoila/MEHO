@@ -38,7 +38,6 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
     ApprovalRoleFloorError,
-    ApprovalRule,
     RightsChangeApprovalError,
     create_pending_request,
 )
@@ -85,7 +84,12 @@ def _card(op_id: str) -> dict[str, Any]:
                 "config": {"claim.name": "team"},
             },
         )
-    return {"op_id": op_id, "safety_level": "dangerous", "preview": preview}
+    return {
+        "op_id": op_id,
+        "safety_level": "dangerous",
+        "registered_level": "dangerous",
+        "preview": preview,
+    }
 
 
 async def _park(requester: Operator, op_id: str) -> uuid.UUID:
@@ -175,7 +179,7 @@ async def test_in_the_login_realm_only_a_platform_admin_behind_the_agent_approve
     assert await _surfaces_agree(request_id, platform_admin_behind)
     decided = await _approve(request_id, platform_admin_behind)
     assert decided.status == "approved"
-    assert decided._approval_rule == ApprovalRule.SA_OPERATOR_SELF_APPROVAL  # type: ignore[attr-defined]
+    assert str(decided.__dict__["_approval_rule"]) == "approve:admin_all"
 
 
 @pytest.mark.parametrize("op_id", ["x.write", _MEMBER_ADD])

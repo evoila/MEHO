@@ -22,11 +22,17 @@ Proves AC4 of G3.7-T8 #849: ``server.list`` returns a JSONFlux handle;
 ``result_describe`` / ``result_query`` resolve against it (the seam
 test proves the dispatcher is ready for the production reducer once it
 ships per Goal #214).
+
+``GET:/server`` is an imported operation. Until a person confirms its facts,
+every call of it waits for a person's approval (release 0.50). So the test
+first confirms the facts of the Robot groups through the product's own
+confirm path, as a platform admin does for an install import.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -42,6 +48,16 @@ from tests.acceptance._robot_canary_fixtures import (
     ROBOT_FORCE_HANDLE_PARAMS,
     IngestedRobotCanary,
 )
+from tests.acceptance.test_g37_robot_dispatch_smoke import _confirm_robot_facts
+
+
+@pytest.fixture
+async def ingested_robot_canary(
+    ingested_robot_canary: IngestedRobotCanary,
+) -> AsyncIterator[IngestedRobotCanary]:
+    """The Robot setup of the acceptance conftest, with the facts confirmed."""
+    await _confirm_robot_facts(ingested_robot_canary.operator)
+    yield ingested_robot_canary
 
 
 @pytest.fixture

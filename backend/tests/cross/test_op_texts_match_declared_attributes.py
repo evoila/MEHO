@@ -192,10 +192,9 @@ def _built_in_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
     get_settings.cache_clear()
     # The suite keeps the rows of its first registration, which may have run
-    # with other switches. Run a fresh one, and drop its rows after.
+    # with other settings. Run a fresh one, and drop its rows after.
     clear_typed_op_snapshot()
     yield
     clear_typed_op_snapshot()

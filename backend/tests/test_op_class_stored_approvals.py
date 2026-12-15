@@ -36,24 +36,25 @@ from meho_backplane.db.models import (
     DispatchTrace,
     DispatchTraceSpan,
     EndpointDescriptor,
-    PermissionVerdict,
     RunApproval,
     Tenant,
 )
 from meho_backplane.flight_recorder.config import reset_flight_recorder_config_cache_for_testing
 from meho_backplane.operations import dispatcher, reset_dispatcher_caches
 from meho_backplane.operations._audit import work_ref_var
-from meho_backplane.operations._validate import policy_gate
-from meho_backplane.operations.approval_queue import _dispatch_resume_with_bound_context
+from meho_backplane.operations.approval_queue import (
+    _dispatch_resume_with_bound_context,
+    approve_request,
+)
 from meho_backplane.operations.approved_reveal import is_write_reveal
 from meho_backplane.operations.ingest.safety_floors import _FLOORS
 from meho_backplane.operations.reducer import SECRET_REVEAL_CONTEXT_KEY
 from meho_backplane.operations.run_approval_schemas import RunApprovalCreate, RunApprovalEntry
 from meho_backplane.operations.run_approvals import (
     RunApprovalService,
-    RunApprovalValidationError,
 )
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirmed_facts
 from tests._stored_op_class_harness import (
     GET_CLIENTS,
     MADE_UP_VALUE,
@@ -63,6 +64,7 @@ from tests._stored_op_class_harness import (
     ingest,
     operator,
 )
+from tests._target_hash_helpers import record_target_hash
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-0000000065a1")
 _PRINCIPAL = "svc-sub-stored-class"
@@ -130,6 +132,8 @@ def _descriptor(stored: str | None) -> EndpointDescriptor:
         parameter_schema={},
         op_class=stored,
         tenant_id=None,
+        # A person confirmed its facts, so the call does not wait for that.
+        **confirmed_facts("POST"),
     )
 
 
@@ -159,58 +163,40 @@ async def _seed_live_run_approval() -> uuid.UUID:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await session.commit()
     return approval_id
 
 
-# -- a run approval never covers a stored credential_mint or credential_write ----------
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("stored", "verdict"),
-    [
-        ("credential_mint", PermissionVerdict.NEEDS_APPROVAL),
-        ("credential_write", PermissionVerdict.NEEDS_APPROVAL),
-        (None, PermissionVerdict.AUTO_EXECUTE),
-    ],
-)
-async def test_live_run_approval_never_covers_a_stored_secret_class(
-    run_ref: str, stored: str | None, verdict: PermissionVerdict
-) -> None:
-    await _seed_live_run_approval()
-
-    got, reason = await policy_gate(
-        operator=_service(),
-        descriptor=_descriptor(stored),
-        target=None,
-        connector_id=_CONNECTOR,
-    )
-
-    assert got is verdict, reason
+# -- a run approval request is checked by the level in force ------------------------------
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stored", ["credential_mint", "credential_write"])
-async def test_run_approval_request_with_a_stored_secret_class_says_each_call_waits(
+async def test_run_approval_request_with_a_stored_secret_class_is_checked_by_its_level(
     stored: str,
 ) -> None:
+    """The class does not refuse the request: the level in force does, as for a standing grant.
+
+    The operation is ``caution`` with confirmed facts, so a run approval may
+    list it.
+    """
     await _seed_descriptor(stored)
 
-    with pytest.raises(RunApprovalValidationError) as refused:
-        await RunApprovalService().request(
-            _service(),
-            RunApprovalCreate(
-                work_ref=_RUN,
-                entries=[RunApprovalEntry(connector_id=_CONNECTOR, op_id=_OP)],
-                reason="make a key",
-            ),
-        )
+    read = await RunApprovalService().request(
+        _service(),
+        RunApprovalCreate(
+            work_ref=_RUN,
+            entries=[RunApprovalEntry(connector_id=_CONNECTOR, op_id=_OP)],
+            reason="make a key",
+        ),
+    )
 
-    assert "entries[0]" in refused.value.message
-    assert "a person approves each call" in refused.value.message
+    assert read.status == "pending"
+    assert [entry.op_id for entry in read.entries] == [_OP]
 
 
 @pytest.mark.asyncio
@@ -296,14 +282,24 @@ async def test_approved_run_of_a_stored_credential_mint_keeps_no_copy(
     assert parked.status == "awaiting_approval", (parked.status, parked.error)
     async with get_sessionmaker()() as session:
         (request,) = (await session.execute(select(ApprovalRequest))).scalars().all()
+    admin = operator(tenant_id=tenant_id).model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
+    target = Target()
+    target.id = request.target_id
+    async with get_sessionmaker()() as session:
+        await approve_request(session, request.id, operator=admin, params={})
+        await session.commit()
+    # The target is a stand-in, not a stored row (record_target_hash).
+    approved = await record_target_hash(request.id, target)
     Clients.answer = [{"name": "client-1", "token": MADE_UP_VALUE}]
     _RecordingReducer.contexts = []
     monkeypatch.setattr(dispatcher, "_DEFAULT_REDUCER", _RecordingReducer())
 
     result = await _dispatch_resume_with_bound_context(
         operator=operator(tenant_id=tenant_id),
-        request=request,
-        resolved_target=Target(),
+        request=approved,
+        resolved_target=target,
         effective_params={},
     )
 

@@ -73,6 +73,7 @@ __all__ = [
     "DISPATCH_RATE_LIMIT_WINDOW_SECONDS",
     "acquire_dispatch_slot",
     "check_dispatch_rate_limit",
+    "dispatch_slots_retry_after",
     "rate_limited_read_envelope",
     "release_dispatch_slot",
     "resolve_dispatch_concurrency_cap",
@@ -296,6 +297,18 @@ async def acquire_dispatch_slot(
         DISPATCH_CONCURRENCY_LIMITED_TOTAL.inc()
         return DISPATCH_CONCURRENCY_RETRY_AFTER_SECONDS, None
     return None, key
+
+
+async def dispatch_slots_retry_after(tenant_id: UUID, principal_sub: str, cap: int) -> int | None:
+    """The retry-after a new call would get from the concurrent-op cap now, else ``None``.
+
+    Reads the counter and takes no slot: the preview of a call asks this. A
+    *cap* of ``0`` (or negative) is off, with no Valkey round-trip.
+    """
+    if cap <= 0:
+        return None
+    in_flight = await get_broadcast_client().get(_concurrency_key(tenant_id, principal_sub))
+    return DISPATCH_CONCURRENCY_RETRY_AFTER_SECONDS if int(in_flight or 0) >= cap else None
 
 
 async def release_dispatch_slot(key: str | None) -> None:

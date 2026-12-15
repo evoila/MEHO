@@ -1020,6 +1020,8 @@ async def test_initialize_issued_session_id_round_trips_to_audit_row(
     assert call.status_code == 200
 
     rows = await _audit_rows()
-    mcp_rows = [r for r in rows if r.method == "MCP"]
+    # The ``initialize`` that got the session id has a row of its own (it keeps
+    # the MCP client name for the caller record); this is the row of the call.
+    mcp_rows = [r for r in rows if r.method == "MCP" and r.path.endswith("/meho_status")]
     assert len(mcp_rows) == 1
     assert mcp_rows[0].agent_session_id == session_uuid

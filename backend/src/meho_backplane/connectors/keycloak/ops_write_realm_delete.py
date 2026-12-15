@@ -53,9 +53,7 @@ MEHO builds the card again and compares the realm id
 deleted and made again under the same name has a new id, so the run is
 refused and nothing is deleted. The handler's own read, right before the
 DELETE, compares the realm id once more with the id on the approval card.
-A call that a delete grant clears (sandbox mode) has no approval card: there
-the handler compares with the fresh preview MEHO built for that call. When
-the ids differ, or the card has no id, the call is refused with the
+When the ids differ, or the card has no id, the call is refused with the
 ``realm_id_changed`` code and no DELETE is sent.
 
 References
@@ -92,7 +90,7 @@ from meho_backplane.connectors.keycloak.session import (
     DEFAULT_ADMIN_REALM,
     resolve_realm_config,
 )
-from meho_backplane.operations._preview import approved_preview, grant_preview
+from meho_backplane.operations._preview import approved_preview
 from meho_backplane.targets.keycloak_realm_warnings import (
     backplane_login_realms as _backplane_login_realms,
 )
@@ -260,15 +258,10 @@ async def realm_blast_radius(
 def _check_approved_id(rep: dict[str, Any]) -> None:
     """Refuse a realm whose id is not the id MEHO showed for this call.
 
-    An approved run compares with the approval card. A run under a delete
-    grant compares with the fresh preview MEHO built for that call. With
-    neither, the delete is refused.
+    An approved run compares with the approval card. Without a card, the
+    delete is refused.
     """
     card = approved_preview(REALM_DELETE_OP)
-    shown_on = "the approval card"
-    if card is None:
-        card = grant_preview(REALM_DELETE_OP)
-        shown_on = "the preview MEHO built for this call"
     if card is None:
         raise KeycloakDeleteRefusedError(
             REALM_DELETE_OP,
@@ -283,7 +276,7 @@ def _check_approved_id(rep: dict[str, Any]) -> None:
         raise KeycloakDeleteRefusedError(
             REALM_DELETE_OP,
             "realm_id_changed",
-            f"Keycloak answered with another realm id than the one on {shown_on}. "
+            "Keycloak answered with another realm id than the one on the approval card. "
             "Nothing was deleted. Send a new request.",
         )
 

@@ -43,6 +43,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 from ._vault_fakes import _FakeClient, install_fake_client
@@ -196,7 +197,8 @@ async def test_harbor_robot_store_names_the_caller_of_the_patch_read(
 ) -> None:
     fake = _install_reading_patch(monkeypatch, item_exists=item_exists)
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT, _HARBOR_TARGET)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT, _HARBOR_TARGET)
 
     with respx.mock(assert_all_called=False) as mock:
         mock.post(f"https://{_HARBOR_HOST}/api/v2.0/robots").respond(

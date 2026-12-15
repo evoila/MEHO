@@ -34,7 +34,6 @@ from tests.test_ui_agent_starting_grants import (
     _capture_register,
     _create_form,
     _seed_target,
-    _switch,
 )
 from tests.test_ui_agent_starting_grants_edit import _patch, _seed_definition_and_new_agent
 from tests.test_ui_agents import (  # noqa: F401 -- the autouse fixtures apply by import
@@ -72,8 +71,7 @@ def _audit_row(op_id: str) -> dict[str, Any]:
     return rows[0]
 
 
-def test_edit_audit_row_names_the_set_and_targets(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch(monkeypatch, "on")
+def test_edit_audit_row_names_the_set_and_targets() -> None:
     _seed_definition_and_new_agent()
     _seed_target("alpha-vault")
     response = _patch(
@@ -87,8 +85,7 @@ def test_edit_audit_row_names_the_set_and_targets(monkeypatch: pytest.MonkeyPatc
     assert audit["starting_grant_targets"] == ["alpha-vault"]
 
 
-def test_edit_without_a_pick_records_not_chosen(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch(monkeypatch, "on")
+def test_edit_without_a_pick_records_not_chosen() -> None:
     _seed_definition_and_new_agent()
     response = _patch("agent-old")
     assert response.status_code == 204, response.text
@@ -137,10 +134,7 @@ def test_register_audit_row_names_the_set(monkeypatch: pytest.MonkeyPatch) -> No
     assert audit["starting_grants"] == "read-everything"
 
 
-def test_edit_audit_row_names_the_agent_that_got_the_grants(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+def test_edit_audit_row_names_the_agent_that_got_the_grants() -> None:
     _seed_definition_and_new_agent()
     response = _patch("agent-new", starting_grants="read-everything")
     assert response.status_code == 204, response.text
@@ -149,11 +143,8 @@ def test_edit_audit_row_names_the_agent_that_got_the_grants(
     assert audit["starting_grants"] == "read-everything"
 
 
-def test_edit_refused_before_the_service_names_the_operation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_edit_refused_before_the_service_names_the_operation() -> None:
     """Targets without "Read some targets" fail while the pick is read."""
-    _switch(monkeypatch, "on")
     _seed_definition_and_new_agent()
     response = _patch("agent-new", starting_grant_targets=["alpha-vault"])
     assert response.status_code == 422, response.text

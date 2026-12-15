@@ -63,6 +63,7 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.redaction.flight_recorder import classify_body_exclusion
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests.conftest import MehoLogs
 
@@ -215,7 +216,8 @@ async def kc(vault_reads: list[str]) -> AsyncIterator[KeycloakConnector]:
 
 async def _target() -> Any:
     async with get_sessionmaker()() as session:
-        return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
 
 
 async def _run(params: dict[str, Any]) -> Any:

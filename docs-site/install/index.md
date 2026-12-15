@@ -186,6 +186,28 @@ What a notification carries, and what leaves your network:
 
 ### Step 3 — Install the chart
 
+First choose the temporary password of the first Admin login, `admin`,
+so you never have to read it back from the cluster. Use at least 16
+characters, with no space at the start or the end. The prompt does not
+show what you type:
+
+```bash
+kubectl get namespace meho >/dev/null 2>&1 || kubectl create namespace meho
+printf 'Temporary password of admin (16 or more characters): '; IFS= read -rs ADMIN_PASSWORD; echo
+printf '%s' "$ADMIN_PASSWORD" \
+  | kubectl -n meho create secret generic meho-core-first-login \
+      --from-literal=admin_username=admin --from-file=admin_password=/dev/stdin
+unset ADMIN_PASSWORD
+kubectl -n meho label secret meho-core-first-login meho.evoila.com/managed-by=core-bootstrap
+```
+
+The install keeps this Secret. At the first sign-in, the login system
+asks for a new password and an authenticator code. If the password is
+too short or has a space at an end, the install stops and says so. Then
+delete the Secret, run this block again, and install again. If you skip
+this block, the install makes a random password in the same Secret
+(Step 5 says how to copy it).
+
 The chart is published as an OCI artefact. Install:
 
 ```bash
@@ -331,15 +353,17 @@ Have this ready:
 
 - **A one-time code app** on your phone, for example FreeOTP, Google
   Authenticator or Microsoft Authenticator.
-- **The admin's login.** The install made one Admin login with a
-  temporary password (`admin`, in `MEHO-Admins` and
-  `MEHO-Platform-Admins`). It is in the Secret `meho-core-first-login`.
+- **The admin's login.** The install made one Admin login, `admin`
+  (in `MEHO-Admins` and `MEHO-Platform-Admins`), with the temporary
+  password you set in Step 3.
 - **An email address, a first name and a last name** for the admin.
 - **A safe place** for a new password and for twelve recovery codes,
   for example your own key store.
 
-Read the admin's user name, and copy the password to the clipboard so it
-does not show on screen:
+Only if you skipped the password block of Step 3: the install made a
+random password in the Secret `meho-core-first-login`. Read the admin's
+user name, and copy the password to the clipboard so it does not show on
+screen:
 
 ```bash
 kubectl -n meho get secret meho-core-first-login \
@@ -729,7 +753,7 @@ realm needs:
    what browser-capable MCP clients use;
 4. a **confidential `meho-web`** client for the web UI;
 5. a **public `meho-cli-approve`** client with authorization-code +
-   PKCE — what `meho approvals approve` uses for its fresh sign-in;
+   PKCE — what `meho approvals approve` uses for its browser sign-in;
 6. eight **protocol mappers** and four **default client scopes** on the
    login clients, so issued tokens carry the claims MEHO validates;
 7. three **groups** (`MEHO-Readers`, `MEHO-Operators`,

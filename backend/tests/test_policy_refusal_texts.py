@@ -24,11 +24,9 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
 
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor, TenantPolicy
-from meho_backplane.operations.op_policy import effective_policy_map
+from meho_backplane.db.models import TenantPolicy
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.classification import (
     OpCoordinates,
@@ -67,7 +65,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -211,19 +208,6 @@ async def _store(tenant_id: uuid.UUID | None, document: dict[str, Any]) -> None:
         await session.commit()
 
 
-async def _stored_levels() -> dict[tuple[str, str], str]:
-    async with get_sessionmaker()() as session:
-        rows = list(
-            (
-                await session.execute(
-                    select(EndpointDescriptor).where(EndpointDescriptor.product == "rtfix")
-                )
-            ).scalars()
-        )
-        policies = await effective_policy_map(session, tenant_id=_TENANT, rows=rows)
-    return {(f"{k.impl_id}-{k.version}", k.op_id): p.safety_level for k, p in policies.items()}
-
-
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("ops")
 async def test_the_export_comment_and_the_import_mistake_are_the_same_text() -> None:
@@ -236,6 +220,3 @@ async def test_the_export_comment_and_the_import_mistake_are_the_same_text() -> 
     assert len(notes) == 1
     assert f"`{_STOP}` of connector `{_OLD}`" in notes[0]
     assert plan.mistakes == [notes[0].removeprefix("# Has no effect: ")]
-    levels = await _stored_levels()
-    assert levels[(_OLD, _STOP)] == "dangerous"
-    assert levels[(_NEW, _STOP)] == "destructive"

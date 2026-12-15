@@ -66,6 +66,7 @@ from meho_backplane.operations.ingest.connector_registration import (
 )
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirmed_facts
 
 _TENANT: UUID = UUID("00000000-0000-0000-0000-00000000c1a5")
 _PRODUCT = KeycloakConnector.product
@@ -209,6 +210,8 @@ async def _seed_ingested_delete(impl_id: str = _IMPL_ID) -> None:
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A person confirmed its facts, so the call does not wait for that.
+                **confirmed_facts("DELETE"),
             )
         )
         await s.commit()
@@ -439,7 +442,11 @@ async def test_approved_call_sends_no_request(
             target=target,
             params=_PARAMS,
             params_hash=compute_params_hash(_PARAMS),
-            proposed_effect={"op_id": _OP_ID, "safety_level": "dangerous"},
+            proposed_effect={
+                "op_id": _OP_ID,
+                "safety_level": "dangerous",
+                "registered_level": "dangerous",
+            },
         )
         await s.commit()
         request_id = request.id

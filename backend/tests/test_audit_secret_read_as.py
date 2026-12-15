@@ -93,7 +93,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", _MARKER_HOST)
     monkeypatch.setenv("VAULT_KV_TENANT_SCOPE_PREFIX", "")
-    monkeypatch.delenv("AUDIT_SECRET_READ_AS", raising=False)
+    monkeypatch.setenv("AUDIT_SECRET_READ_AS", "false")
     get_settings.cache_clear()
     reset_dispatcher_caches()
     clear_registry()
@@ -200,12 +200,15 @@ async def _read(
     fake = install_fake_vault(monkeypatch)
     fake.secrets.kv.v2.secret = {"password": "made-up-value-0zzz"}
     await register_vault_typed_operations(embedding_service=embedding)
+    # ``vault.kv.read`` is ``dangerous`` and waits for a person, so this is
+    # the run after the approval.
     result = await dispatch(
         operator=operator,
         connector_id="vault-1.x",
         op_id="vault.kv.read",
         target=_Target(),
         params={"mount": _MARKER_MOUNT, "path": _MARKER_PATH},
+        _approved=True,
     )
     assert result.status == "ok", result.error
     return await _row("vault.kv.read")
@@ -274,6 +277,7 @@ async def test_refused_read_after_a_passed_login_leaves_it_empty(
         op_id="vault.kv.read",
         target=_Target(),
         params={"mount": _MARKER_MOUNT, "path": _MARKER_PATH},
+        _approved=True,
     )
     assert result.status != "ok"
     assert len(fake.auth.jwt.login_calls) == 1
@@ -338,6 +342,8 @@ async def _dispatch_target_login(
         when_to_use=None,
         embedding_service=embedding,
         safety_level="safe",
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     return fake, operator
 

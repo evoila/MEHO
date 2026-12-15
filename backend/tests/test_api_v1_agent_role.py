@@ -27,6 +27,7 @@ import respx
 from httpx import ASGITransport
 from sqlalchemy import select
 
+from meho_backplane.agents.grant_sets import StartingGrants, StartingGrantSet
 from meho_backplane.auth.agent_principals import AgentPrincipalCreate, AgentPrincipalService
 from meho_backplane.auth.jwt import verify_jwt_for_audience
 from meho_backplane.auth.operator import TenantRole
@@ -217,7 +218,11 @@ async def test_new_agent_is_registered_with_the_operator_role(
         MagicMock(return_value=keycloak),
     ):
         await AgentPrincipalService().register(
-            _TENANT, "person-sub", AgentPrincipalCreate(name="deploy-bot")
+            _TENANT,
+            "person-sub",
+            AgentPrincipalCreate(
+                name="deploy-bot", starting_grants=StartingGrants(set=StartingGrantSet.NONE)
+            ),
         )
 
     assert keycloak.create_client.await_args is not None

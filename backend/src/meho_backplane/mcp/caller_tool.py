@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The MCP client name on the rows of a personal agent's MCP call (``CUSTOM_POLICY``).
+"""The MCP client name on the rows of a personal agent's MCP call.
 
 An MCP client sends its name once, in ``initialize`` (``clientInfo.name``).
-With ``CUSTOM_POLICY`` on, that call writes the ``mcp.session_open`` row of
+That call writes the ``mcp.session_open`` row of
 the new session, which keeps the name. A later call of the session reads
 the name from that row (:func:`~meho_backplane.auth.caller_record.session_tool_name`).
 :func:`bind_tool_name` binds the name for the rows of the request, so their

@@ -285,3 +285,18 @@ async def _audit_rows() -> list[AuditLog]:
     async with get_sessionmaker()() as session:
         result = await session.execute(select(AuditLog).where(AuditLog.path == KB_IMPORT_PATH))
         return list(result.scalars().all())
+
+
+def test_a_platform_admin_with_the_reader_group_may_import(client: TestClient) -> None:
+    """A platform admin counts as an Admin in every tenant, also with the Reader group."""
+    key = _make_rsa_keypair("kid-pa-import")
+    token = _mint_token(
+        key,
+        sub="person-platform-admin",
+        tenant_role=TenantRole.READ_ONLY.value,
+        tenant_id=str(uuid.uuid4()),
+        platform_admin=True,
+    )
+    with patch("meho_backplane.api.v1.kb.import_pages", AsyncMock(return_value=_result())):
+        response = _call(client, key, token, "POST", KB_IMPORT_PATH, {"pages": [PAGE]})
+    assert response.status_code == 200, response.text

@@ -577,6 +577,8 @@ async def test_list_operation_groups_includes_operation_count(
                     custom_notes=None,
                     created_at=datetime.now(UTC),
                     updated_at=datetime.now(UTC),
+                    # A high-risk target: the made-up operation declares no change of rights.
+                    changes_rights=False,
                 )
             )
 
@@ -792,6 +794,8 @@ async def test_search_operations_ranks_lexical_match_first(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     await register_typed_operation(
         product="vault",
@@ -804,6 +808,8 @@ async def test_search_operations_ranks_lexical_match_first(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator()
@@ -849,6 +855,8 @@ async def test_search_operations_scores_only_under_admin_opt_in(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     result = await search_operations(
         _make_operator(role=role),
@@ -918,6 +926,8 @@ async def test_search_operations_filters_by_group(
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
         s.add(
@@ -947,6 +957,8 @@ async def test_search_operations_filters_by_group(
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
 
@@ -1033,6 +1045,8 @@ async def test_search_operations_unknown_group_returns_empty_hits(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     operator = _make_operator()
     result = await search_operations(
@@ -1085,6 +1099,8 @@ async def test_search_operations_enforces_tenant_boundary(
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
         # Shared descriptor so the connector is known to every tenant —
@@ -1117,6 +1133,8 @@ async def test_search_operations_enforces_tenant_boundary(
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
 
@@ -1153,6 +1171,8 @@ async def test_search_operations_clamps_limit_to_max(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     operator = _make_operator()
     result = await search_operations(
@@ -1201,6 +1221,8 @@ async def _seed_foreign_tenant_op(*, tenant_id: UUID, op_id: str) -> None:
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
 
@@ -1425,6 +1447,8 @@ async def test_search_operations_negative_intent_abstains(
             parameter_schema={"type": "object"},
             when_to_use=None,
             embedding_service=stub_embedding_service,
+            # A high-risk target: the made-up operation declares no change of rights.
+            changes_rights=False,
         )
     operator = _make_operator()
 
@@ -1553,6 +1577,8 @@ async def test_call_operation_with_target_resolves_and_dispatches(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     # Seed a target row that resolve_target() can find by name.
     from datetime import UTC, datetime
@@ -1618,6 +1644,8 @@ async def test_call_operation_without_target_uses_none(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator(tenant_id=_TENANT_A)
@@ -1750,6 +1778,8 @@ async def test_call_operation_with_bare_string_target_resolves_and_dispatches(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     from datetime import UTC, datetime
 
@@ -1967,6 +1997,8 @@ async def test_call_operation_bare_string_and_dict_target_dispatch_identically(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     from datetime import UTC, datetime
 
@@ -2025,6 +2057,8 @@ async def test_call_operation_unknown_op_returns_structured_error(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     operator = _make_operator(tenant_id=_TENANT_A)
     result = await call_operation(
@@ -2103,6 +2137,8 @@ async def _register_exact_op(
         requires_approval=requires_approval,
         llm_instructions=llm_instructions,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
 
@@ -2270,6 +2306,8 @@ async def test_search_then_call_end_to_end(
         parameter_schema={"type": "object"},
         when_to_use=None,
         embedding_service=stub_embedding_service,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     operator = _make_operator(tenant_id=_TENANT_A)
@@ -2335,6 +2373,8 @@ async def test_describe_descriptor_returns_full_row_for_visible_descriptor(
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
 
@@ -2389,6 +2429,8 @@ async def test_describe_descriptor_cross_tenant_is_invisible() -> None:
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
 
@@ -2425,6 +2467,8 @@ async def test_real_descriptor_embedding_path(
         description="Reads a secret stored in the KV v2 mount.",
         parameter_schema={"type": "object"},
         when_to_use=None,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
     await register_typed_operation(
         product="vault",
@@ -2436,6 +2480,8 @@ async def test_real_descriptor_embedding_path(
         description="Reports the seal status and leader info.",
         parameter_schema={"type": "object"},
         when_to_use=None,
+        # A high-risk target: the made-up operation declares no change of rights.
+        changes_rights=False,
     )
 
     # The stored descriptor carries a real, non-zero embedding -- not the

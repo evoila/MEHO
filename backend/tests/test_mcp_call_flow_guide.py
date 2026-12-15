@@ -14,8 +14,7 @@ These tests check:
 * with the switch on, the text starts with the guide, and the guide names
   only tools on the session's tool list;
 * the approval step says the rule for ``reveal_secret: true``: the call is
-  refused and does not run. It says so with ``MCP_REVEAL_FETCH`` off and
-  on, and it never says how to get a value.
+  refused and does not run. It never says how to get a value.
 """
 
 from __future__ import annotations
@@ -68,9 +67,8 @@ def _named_tools(text: str) -> set[str]:
     return {name for name in _CODE.findall(text) if get_tool(name) is not None}
 
 
-def _set_switch(monkeypatch: pytest.MonkeyPatch, *, on: bool, reveal_fetch: bool = False) -> None:
+def _set_switch(monkeypatch: pytest.MonkeyPatch, *, on: bool) -> None:
     monkeypatch.setenv("MCP_CALL_FLOW_GUIDE", "true" if on else "false")
-    monkeypatch.setenv("MCP_REVEAL_FETCH", "true" if reveal_fetch else "false")
     get_settings.cache_clear()
 
 
@@ -197,22 +195,21 @@ def _approval_step(guide: str) -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reveal_fetch", [False, True], ids=["fetch-off", "fetch-on"])
 async def test_the_approval_step_says_a_reveal_call_is_refused(
-    monkeypatch: pytest.MonkeyPatch, reveal_fetch: bool
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _set_switch(monkeypatch, on=True, reveal_fetch=reveal_fetch)
+    _set_switch(monkeypatch, on=True)
     operator = _operator(TenantRole.OPERATOR)
     instructions = await _instructions(operator)
     assert instructions is not None
     step = _approval_step(instructions)
     assert step.endswith(REVEAL_FLAG_TEXT)
     assert "is refused and does not run" in step
-    # The step tells no way to a value, with the fetch switch off and on.
+    # The step tells no way to a value.
     assert "to get the value" not in step
     assert "gets the value" not in step
     assert "approval_request_id` to" not in step
     assert instructions.startswith(call_flow_guide(ALL_GUIDE_TOOLS))
-    # The switch still adds the input to the tool; the guide does not name it.
+    # The tool has no input that fetches a value.
     call_tool = next(defn for defn in all_tools_for(operator) if defn.name == "call_operation")
-    assert ("approval_request_id" in call_tool.inputSchema["properties"]) is reveal_fetch
+    assert "approval_request_id" not in call_tool.inputSchema["properties"]

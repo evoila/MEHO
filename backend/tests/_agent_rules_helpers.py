@@ -27,12 +27,10 @@ from meho_backplane.db.models import TenantPolicy
 from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.policy.document import file_sha256
 from meho_backplane.policy.service import build_plan
-from meho_backplane.policy.switches import custom_policy_on
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME
 from meho_backplane.ui.auth.session_store import create_session
 
-from ._install_limits_helpers import CONNECTOR, TENANT, store_install, token
+from ._install_limits_helpers import CONNECTOR, TENANT, approve_own_request, store_install, token
 
 RULE = (
     "  - name: helper\n"
@@ -88,16 +86,19 @@ def inslim(items: list[dict[str, str]]) -> list[str]:
 
 
 async def dispatch_tenant_apply(operator: Operator, content: str) -> Any:
-    """Call ``policy.apply`` for the tenant's file, planned with the switch as it is now."""
+    """Call ``policy.apply`` for the tenant's file, planned as the REST route plans it.
+
+    A console Admin also approves the own request, so the answer is the one of the run.
+    """
     async with get_sessionmaker()() as session:
         plan = await build_plan(
             session,
             scope="tenant",
             tenant_id=TENANT,
             content=content.encode(),
-            custom_policy=custom_policy_on(get_settings()),
+            custom_policy=True,
         )
-    return await dispatch(
+    result = await dispatch(
         operator=operator,
         connector_id=CONNECTOR,
         op_id=POLICY_APPLY_OP_ID,
@@ -109,6 +110,8 @@ async def dispatch_tenant_apply(operator: Operator, content: str) -> Any:
             "based_on": plan.based_on,
         },
     )
+    # In the web console the import waits; the Admin approves the own request, and it runs.
+    return await approve_own_request(result, operator)
 
 
 async def console_get(client: TestClient, key: Any, path: str, *, sub: str) -> Any:

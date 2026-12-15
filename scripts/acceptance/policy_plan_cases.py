@@ -5,7 +5,7 @@
 """Write the end-to-end test cases of the policy plan, from the plan's data file.
 
 The plan's tables are data in ``backend/tests/policy_plan/plan_tables.yaml``.
-This script turns each cell of five tables into one test case:
+This script turns each cell of six tables into one test case:
 
 * the default policy: one case per risk level and kind of caller;
 * the hard limit: one case per kind of caller, and for the agent columns
@@ -14,7 +14,10 @@ This script turns each cell of five tables into one test case:
   how the runner proves that an agent rule is in force (:data:`COVER_PROOF`);
 * who approves: one case per role, risk level and relation between the
   approver and the request;
-* the rule table: one case per rule;
+* the rule table: one case per rule that has a level. A rule of a fact that
+  is not declared has no level: its cells are the next table;
+* an operation that leaves out a fact (``missing_attribute``): one case per
+  row and kind of caller, with the answer, the rule and the level in force;
 * the level of an imported operation (``imported_level``): one case per
   stored level and level that the confirmed facts give.
 
@@ -93,11 +96,13 @@ GROUP_OF_ROLE: dict[str, str] = {
 }
 
 #: The relation between the approver and the request that each kind of
-#: caller's request has for an approver who is someone else.
+#: caller's request has for an approver who is someone else, as explain is
+#: asked. Explain asks about a service login by its groups: a made-up login
+#: with no known person behind it.
 _OTHER_RELATION: dict[str, str] = {
     "person": "other_person",
     "personal_agent": "any_agent",
-    "service_agent": "any_agent",
+    "service_agent": "unknown_requester",
 }
 
 
@@ -143,16 +148,25 @@ def _answer_of(row: dict[str, Any], caller: str) -> str:
 
 
 def _approvers(plan: dict[str, Any], level: str, relation: str) -> list[str]:
-    """The group kinds that may approve a request at *level* with *relation*."""
-    kinds = {
-        GROUP_OF_ROLE[row["role"]]
-        for row in plan["approve"]
-        if row["level"] == level and row[relation] == "yes"
+    """The roles that may approve a request at *level* with *relation*, the lowest first.
+
+    The order is the order of the plan's ``roles``. Explain names the same
+    roles in the same order, and the runner compares the two lists as they
+    are.
+    """
+    allowed = {
+        row["role"] for row in plan["approve"] if row["level"] == level and row[relation] == "yes"
     }
-    return sorted(kinds)
+    return [role for role in plan["roles"] if role in allowed]
 
 
 def _expect(plan: dict[str, Any], level: str, caller: str, answer: str) -> dict[str, Any]:
+    """What MEHO must answer for one cell.
+
+    ``approvers`` is for a way in that shows who may approve: explain. A
+    preview answer has no such list, so the runner expects none on a
+    preview line.
+    """
     expect: dict[str, Any] = {
         "answer": answer,
         "rule": _rule_of(level, caller, answer),
@@ -260,7 +274,11 @@ def approve_cases(plan: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def rule_table_cases(plan: dict[str, Any]) -> list[dict[str, Any]]:
-    """One case per rule: an operation that fits it gets at least its level."""
+    """One case per rule with a level: an operation that fits it gets at least that level.
+
+    A rule of a fact that is not declared has no level in the plan, and so
+    no case here: :func:`missing_attribute_cases` makes its cases.
+    """
     return [
         {
             "id": f"rule_table:{row['rule']}",
@@ -270,7 +288,47 @@ def rule_table_cases(plan: dict[str, Any]) -> list[dict[str, Any]]:
             "expect": {"min_level": row["level"]},
         }
         for row in plan["rule_table"]
+        if "level" in row
     ]
+
+
+def missing_attribute_cases(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """One case per row of ``missing_attribute`` and kind of caller.
+
+    Each case holds the answer and the rule of the plan's cell, and the
+    level in force of the row. A package row also holds the level the
+    package registered: a preview shows that one as ``safety_level``.
+    """
+    cases = []
+    for row in plan["missing_attribute"]["rows"]:
+        for caller in (c["id"] for c in plan["callers"]):
+            cell = row.get(caller) or {}
+            answer, rule = cell.get("answer"), cell.get("rule")
+            if not isinstance(answer, str) or not answer or not isinstance(rule, str) or not rule:
+                raise ValueError(
+                    f"the plan's row {row.get('id')} of missing_attribute has no answer "
+                    f"and rule for {caller}"
+                )
+            expect = {
+                "answer": answer,
+                "rule": rule,
+                "caller_kind": caller,
+                "level": row["level"],
+            }
+            if "registered" in row:
+                expect["registered"] = row["registered"]
+            cases.append(
+                {
+                    "id": f"missing_attribute:{row['id']}:{caller}",
+                    "table": "missing_attribute",
+                    "row": row["id"],
+                    "caller": caller,
+                    "cover": "none",
+                    "ways": WAYS[caller],
+                    "expect": expect,
+                }
+            )
+    return cases
 
 
 def imported_level_cases(plan: dict[str, Any]) -> list[dict[str, Any]]:
@@ -325,6 +383,7 @@ def generate(plan: dict[str, Any]) -> dict[str, Any]:
         + hard_limit_cases(plan)
         + approve_cases(plan)
         + rule_table_cases(plan)
+        + missing_attribute_cases(plan)
         + imported_level_cases(plan)
     )
     return {

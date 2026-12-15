@@ -35,7 +35,13 @@ from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
 from meho_backplane.mcp.tools.approvals import _get_handler, _list_handler, _row_to_dict
-from meho_backplane.operations.approved_reveal import SHOW_VALUE_STEP, WAITING_FOR_REQUESTER
+from meho_backplane.operations._secret_values import _CALLER_ONLY_FIELDS
+from meho_backplane.operations.approved_reveal import (
+    SHOW_VALUE_STEP,
+    WAITING_FOR_REQUESTER,
+    result_waiting_for_requester,
+)
+from meho_backplane.operations.requester_run_text import approved_step
 from meho_backplane.ui.routes.approvals import run_watch
 from meho_backplane.ui.routes.approvals.render import project_request_to_view
 from meho_backplane.ui.templating import get_templates
@@ -204,6 +210,32 @@ def test_modal_of_a_pending_plain_request_says_that_approving_runs_it() -> None:
     assert SHOW_VALUE_STEP not in banner
 
 
+def _approve_confirmation(body: str) -> str:
+    """The last text a person reads before the approve is sent, up to its buttons."""
+    return body.split('data-approval-confirm="approve"')[1].split("<button")[0]
+
+
+def test_final_confirmation_of_a_reveal_request_says_that_approving_runs_nothing() -> None:
+    """The same words as the banner: the person who asked runs it with "Show value"."""
+    confirmation = _one_line(html.unescape(_approve_confirmation(_modal(_seed(reveal=True)))))
+
+    assert "Approving runs nothing." in confirmation
+    assert f"runs once, when the person who asked {SHOW_VALUE_STEP}." in confirmation
+    assert "There is no un-approve." in confirmation
+    assert "Approving dispatches" not in confirmation
+    assert "immediately" not in confirmation
+
+
+def test_final_confirmation_of_a_plain_request_says_that_approving_runs_it() -> None:
+    confirmation = _one_line(html.unescape(_approve_confirmation(_modal(_seed(reveal=False)))))
+
+    assert "Approving dispatches" in confirmation
+    assert "immediately" in confirmation
+    assert "There is no un-approve." in confirmation
+    assert "Approving runs nothing" not in confirmation
+    assert SHOW_VALUE_STEP not in confirmation
+
+
 def test_modal_of_a_decided_reveal_request_still_names_it() -> None:
     rid = _seed(
         reveal=True,
@@ -244,6 +276,21 @@ def test_in_order_window_marks_only_the_reveal_step() -> None:
 
     assert response.status_code == 200, response.text
     assert response.text.count(_STEP_MARK) == 1
+    # The note of the step names the one way to the value: the button on the value page.
+    page = html.unescape(response.text)
+    assert f"It runs once, when the requester {SHOW_VALUE_STEP}." in page
+    assert "gets the hidden values" not in page
+    # The text above the list does not say that every approval runs at once.
+    opening = _one_line(page)
+    assert (
+        "Each approval runs the operation at once, with two exceptions. Approving such a "
+        "step runs nothing. A step that shows hidden values to the requester runs once, "
+        f"when the person who asked {SHOW_VALUE_STEP}. A step whose answer only the caller "
+        "gets (for example the export of a secret handoff) runs in the wait of a hosted "
+        "agent run that asked and still waits. Else it runs once, when the person who "
+        "asked sends the call once more."
+    ) in opening
+    assert "Each approval runs the operation at once. MEHO goes on" not in opening
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +321,117 @@ def test_console_approve_of_a_read_reveal_starts_no_run() -> None:
     )
     assert 'data-testid="approval-run-waiting-for-requester"' in body
     assert "You do not see the value" in body
+    # The card says the next step with the words of the approve answer: the
+    # button, and the value page of this request.
+    card = _one_line(html.unescape(body))
+    next_step = result_waiting_for_requester(row).extras["next_step"]
+    assert f"the person who asked {SHOW_VALUE_STEP} (`/ui/secret-values/{rid}`)" in next_step
+    assert state["next_step"] == next_step
+    assert f"{next_step} You do not see the value." in card
+    assert "fetches the value" not in card
     service.assert_not_called()
+
+
+def test_the_approved_card_of_a_call_again_request_names_both_ways_it_can_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A call whose answer only the caller gets: the card does not name the person alone.
+
+    It runs in the wait of a hosted agent run that asked and still waits.
+    Else the person who asked sends the call once more. The words are those
+    of the approve answer.
+    """
+    monkeypatch.setitem(_CALLER_ONLY_FIELDS, "secret.handoff.export", frozenset({"handoff_token"}))
+    rid = _seed_request(
+        tenant_id=_TENANT_A,
+        op_id="secret.handoff.export",
+        connector_id="secret-broker-1.x",
+        status_value=ApprovalRequestStatus.APPROVED.value,
+        reviewed_by=_REVIEWER_SUB,
+        decided_at=datetime.now(UTC),
+    )
+    row = _load(rid)
+    state = run_watch.live_run(row, None)
+    assert state is not None
+    assert state["result_state"] == WAITING_FOR_REQUESTER
+    assert state["calls_again"] is True
+
+    body = (
+        get_templates()
+        .get_template("approvals/_run_state.html")
+        .render(request=project_request_to_view(row), run=state, poll_seconds=5)
+    )
+    card = _one_line(html.unescape(body))
+
+    assert "Approved. The operation did not run." in card
+    assert approved_step(rid) in card
+    assert "You do not see" not in card
+    # The same words as the approve answer.
+    shared = "When a hosted agent run asked and still waits, it runs in that wait."
+    assert shared in approved_step(rid)
+    assert "The person who asked can now send the call once more." not in card
+
+
+def test_the_approved_card_is_true_when_the_one_who_asked_approved_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An Admin may approve their own request, and the one who asked gets the answer.
+
+    So the card prints the approve answer. It does not say "You do not see it".
+    """
+    monkeypatch.setitem(_CALLER_ONLY_FIELDS, "secret.handoff.export", frozenset({"handoff_token"}))
+    rid = _seed_request(
+        tenant_id=_TENANT_A,
+        op_id="secret.handoff.export",
+        connector_id="secret-broker-1.x",
+        principal_sub=_REVIEWER_SUB,
+        status_value=ApprovalRequestStatus.APPROVED.value,
+        reviewed_by=_REVIEWER_SUB,
+        decided_at=datetime.now(UTC),
+    )
+    row = _load(rid)
+    assert row.principal_sub == row.reviewed_by
+    state = run_watch.live_run(row, None)
+    assert state is not None
+    assert state["result_state"] == WAITING_FOR_REQUESTER
+    assert state["calls_again"] is True
+
+    body = (
+        get_templates()
+        .get_template("approvals/_run_state.html")
+        .render(request=project_request_to_view(row), run=state, poll_seconds=5)
+    )
+    card = _one_line(html.unescape(body))
+
+    assert "Approved. The operation did not run." in card
+    assert approved_step(rid) in card
+    assert "You do not see" not in card
+
+
+def test_the_decided_card_of_an_approved_reveal_names_the_button_and_the_value_page() -> None:
+    """The whole card after an approve, as the approver sees it."""
+    rid = _seed(
+        reveal=True,
+        status_value=ApprovalRequestStatus.APPROVED.value,
+        reviewed_by=_REVIEWER_SUB,
+        decided_at=datetime.now(UTC),
+    )
+    row = _load(rid)
+
+    body = (
+        get_templates()
+        .get_template("approvals/_decided.html")
+        .render(
+            request=project_request_to_view(row),
+            decision="approved",
+            run=run_watch.live_run(row, None),
+            poll_seconds=5,
+            self_approval_message=None,
+        )
+    )
+
+    card = _one_line(html.unescape(body))
+    assert f"the person who asked {SHOW_VALUE_STEP} (`/ui/secret-values/{rid}`)" in card
 
 
 def test_console_approve_of_a_plain_read_still_starts_its_run() -> None:

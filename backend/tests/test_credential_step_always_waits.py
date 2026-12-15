@@ -48,7 +48,9 @@ from meho_backplane.operations.approval_queue import approve_request, resume_dis
 from meho_backplane.operations.governed_subops import _REGISTRY, register_governed_subops
 from meho_backplane.operations.meta_tools import preview_operation
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
+from . import _composite_wait_audit_helpers as h
 from . import _credential_step_always_waits_helpers as s
 from ._composite_wait_audit_helpers import NoOpVaultConnector
 
@@ -87,6 +89,12 @@ def _state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_state: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT, "agent-login", "agent-standin")
+
+
+@pytest.fixture(autouse=True)
 async def _composite(_state: None) -> AsyncIterator[None]:
     register_connector_v2(product="vault", version="", impl_id="", cls=NoOpVaultConnector)
     async with get_sessionmaker()() as session:
@@ -116,6 +124,8 @@ async def _composite(_state: None) -> AsyncIterator[None]:
                 custom_notes=None,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
+                # A high-risk target: the made-up operation declares no change of rights.
+                changes_rights=False,
             )
         )
         await session.commit()
@@ -262,13 +272,15 @@ _GET_STEPS = {
 
 
 @pytest.fixture
-def _get_step_listed(request: pytest.FixtureRequest) -> Iterator[str]:
+async def _get_step_listed(request: pytest.FixtureRequest) -> AsyncIterator[str]:
     op_class: str = request.param
     step = _GET_STEPS[op_class]
     declare_op_classes(**{op_class: (step,)})
     register_governed_subops(
         composite_op_id=s.COMPOSITE_OP_ID, connector_id=s.CONNECTOR_ID, sub_op_ids=(step,)
     )
+    # The step has a stored row, as on an install: a step with none counts as destructive.
+    await h.store_step_rows(s.CONNECTOR_ID, (step,))
     yield step
     _REGISTRY.pop(s.COMPOSITE_OP_ID, None)
     _DECLARED.pop(step, None)

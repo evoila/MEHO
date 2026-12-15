@@ -76,6 +76,7 @@ writes are the separate follow-up #1452).
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
@@ -96,6 +97,7 @@ from meho_backplane.broadcast.events import (
 from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
 from meho_backplane.operations.op_class_of import descriptor_op_class
 from meho_backplane.redaction import apply_connector_boundary_redaction, get_default_policy, redact
+from meho_backplane.redaction.secret_text import hide_secret_text, hide_secret_text_leaves
 from meho_backplane.settings import parse_bool_env
 
 if TYPE_CHECKING:
@@ -124,8 +126,6 @@ __all__ = [
     "build_proposed_effect",
     "card_with_params_echo_hidden",
     "describe_preview_provenance",
-    "grant_preview",
-    "grant_preview_var",
     "has_blast_radius_preview",
     "has_permission_preflight",
     "has_preview_builder",
@@ -208,26 +208,6 @@ approved_preview_var: ContextVar[tuple[str, dict[str, Any]] | None] = ContextVar
 )
 
 
-#: The fresh preview MEHO built for a ``destructive`` call that a delete grant
-#: clears, as ``(op_id, preview)``. *preview* holds the ``blast_radius`` block
-#: of that preview, the shape of an approval card. Set by
-#: :func:`~meho_backplane.operations.dispatcher.destructive_binding_evidence`
-#: when its checks pass; each dispatch binds ``None`` first and puts the
-#: caller's value back when it ends. ``None`` for every other dispatch.
-grant_preview_var: ContextVar[tuple[str, dict[str, Any]] | None] = ContextVar(
-    "grant_preview",
-    default=None,
-)
-
-
-def grant_preview(op_id: str) -> dict[str, Any] | None:
-    """The fresh preview of *op_id* that cleared its delete grant, or ``None``."""
-    bound = grant_preview_var.get()
-    if bound is None or bound[0] != op_id:
-        return None
-    return bound[1]
-
-
 def approved_preview(op_id: str) -> dict[str, Any] | None:
     """The preview the approver saw for *op_id*, during the approved re-run of that op.
 
@@ -274,14 +254,22 @@ def preview_failure_reason(exc: Exception) -> str:
 
 
 def _redact_preview_message(message: str) -> str:
-    """Tier-1-redact one builder fault message; withhold it on any failure."""
+    """Hide the secrets of one builder fault message; withhold it on any failure.
+
+    The packaged engine runs first, then the text step of the answers.
+    """
     try:
         redacted = redact(message, get_default_policy()).redacted
     except Exception:  # fail-closed: this path must never leak and never raise
         return _PREVIEW_ERROR_WITHHELD
     if not isinstance(redacted, str):  # pragma: no cover -- str in, str out
         return _PREVIEW_ERROR_WITHHELD
-    return redacted
+    # The text step last: a connector can echo a manifest or a config file in
+    # its error, and the step hides a secret-named field in it.
+    try:
+        return hide_secret_text(redacted)
+    except Exception:  # fail-closed: this path must never leak and never raise
+        return _PREVIEW_ERROR_WITHHELD
 
 
 def _scrub_secret_param_keys(value: Any, *, in_snmp: bool = False) -> Any:
@@ -370,6 +358,11 @@ def _redact_echoed_params(
        secrets embedded in a string leaf. Run *after* the key-name pass so
        a masked sentinel is what the engine sees, never the raw secret.
 
+    The text step of the default view
+    (:func:`~meho_backplane.redaction.secret_text.hide_secret_text_leaves`)
+    runs over the card that uses this echo, after these two passes, so it
+    can only hide more.
+
     Returns a JSON-shaped dict (the engine normalises models / tuples).
     """
     key_scrubbed = _scrub_secret_param_keys(params)
@@ -401,11 +394,15 @@ def _generic_params_echo(ctx: PreviewContext, *, op_class: str) -> dict[str, Any
     tenant = str(ctx.operator.tenant_id) if ctx.operator.tenant_id is not None else None
     return {
         "op_class": op_class,
-        "params_echo": _redact_echoed_params(
-            ctx.params,
-            connector_id=ctx.connector_id,
-            tenant=tenant,
-            op_id=ctx.descriptor.op_id,
+        # The text step last: it hides a secret-named field inside a text
+        # param, on top of what the two passes hid.
+        "params_echo": hide_secret_text_leaves(
+            _redact_echoed_params(
+                ctx.params,
+                connector_id=ctx.connector_id,
+                tenant=tenant,
+                op_id=ctx.descriptor.op_id,
+            )
         ),
     }
 
@@ -766,7 +763,7 @@ def stored_requester_record(effect: Mapping[str, Any] | None) -> Any:
     """The requester record of a card, as stored; ``None`` when it has none.
 
     The internal record first, then the ``permission_preflight["requester"]``
-    record that a card shows when ``AGENT_GRANT_REQUIRED`` is not ``off``.
+    record that a card shows.
     The caller checks the shape.
     """
     if not effect:
@@ -879,8 +876,10 @@ def proposed_effect_for_agent(
         shown = {key: value for key, value in effect.items() if key not in _BUILDER_RESULT_KEYS}
         shown.pop("preview_reason", None)
         if params:
-            shown["params_echo"] = _redact_echoed_params(
-                dict(params), connector_id=connector_id, tenant=tenant, op_id=op_id
+            shown["params_echo"] = hide_secret_text_leaves(
+                _redact_echoed_params(
+                    dict(params), connector_id=connector_id, tenant=tenant, op_id=op_id
+                )
             )
         populated, reason = describe_preview_provenance(
             shown if params else None, op_id=op_id, stored_op_class=shown.get("op_class")
@@ -1049,7 +1048,9 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
         # No bespoke builder, not credential-class: fall back to the generic
         # params-echo default so every approval-gated op gets param-level
         # legibility for free.
-        return _generic_params_echo(ctx, op_class=op_class)
+        # In a worker thread, as the answer path: the text step of a large
+        # text param must not hold up other requests.
+        return await asyncio.to_thread(_generic_params_echo, ctx, op_class=op_class)
 
     try:
         preview = await builder(ctx)
@@ -1059,17 +1060,27 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
     except Exception as exc:
         # Fail-soft: a preview is a convenience, the park is the
         # safety-relevant action. Never let a dry-run fault block it.
-        marker = _preview_unavailable_marker(ctx, exc, op_id=op_id, op_class=op_class)
+        # In a worker thread: the hiding of a long error text must not hold
+        # up other requests.
+        marker = await asyncio.to_thread(
+            _preview_unavailable_marker, ctx, exc, op_id=op_id, op_class=op_class
+        )
         if not ctx.agent_preview:
-            marker.update(_preview_failure_keys(ctx, exc, op_id=op_id, marker=marker))
-        return marker
+            failure_keys = await asyncio.to_thread(
+                _preview_failure_keys, ctx, exc, op_id=op_id, marker=marker
+            )
+            marker.update(failure_keys)
+        # The keys a failed preview still shows can echo a text param.
+        return await asyncio.to_thread(hide_secret_text_leaves, marker)
 
     if preview is None:
         return None
 
+    # A builder copies params into its card as it likes: the text step
+    # hides a secret-named field inside a text it copied.
     return {
         "op_class": op_class,
-        "preview": preview,
+        "preview": await asyncio.to_thread(hide_secret_text_leaves, preview),
     }
 
 
@@ -1342,7 +1353,8 @@ async def _k8s_apply_preview(ctx: PreviewContext) -> dict[str, Any] | None:
         None
         if ctx.agent_preview
         else ApplySummaries(
-            read_live=ctx.operator.tenant_role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN)
+            read_live=ctx.operator.effective_tenant_role
+            in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN)
         )
     )
     token = apply_summaries_var.set(summaries)
@@ -1361,7 +1373,10 @@ async def _k8s_apply_preview(ctx: PreviewContext) -> dict[str, Any] | None:
     finally:
         apply_summaries_var.reset(token)
     shown = plain_copy(result)
-    return {**shown, **_k8s_apply_manifest_echo(ctx, shown, summaries)}
+    # In a worker thread, as the answer path: the hiding of a large
+    # manifest must not hold up other requests.
+    echo = await asyncio.to_thread(_k8s_apply_manifest_echo, ctx, shown, summaries)
+    return {**shown, **echo}
 
 
 def _name_objects_as_on_card(ctx: PreviewContext, exc: Exception) -> None:

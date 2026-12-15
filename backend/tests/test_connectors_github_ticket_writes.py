@@ -116,7 +116,7 @@ async def _run(handler: Handler, target: Any, params: dict[str, Any], connector:
 
 
 @pytest.mark.asyncio
-async def test_the_five_ticket_writes_are_safe_with_no_approval() -> None:
+async def test_the_five_ticket_writes_are_caution_with_the_approval_mark() -> None:
     service = AsyncMock()
     service.encode_one.return_value = [0.1] * 384
     service.encode.return_value = [[0.1] * 384]
@@ -135,7 +135,7 @@ async def test_the_five_ticket_writes_are_safe_with_no_approval() -> None:
             .all()
         )
     assert {row.op_id: (row.safety_level, row.requires_approval) for row in rows} == dict.fromkeys(
-        TICKET_WRITE_OP_IDS, ("safe", False)
+        TICKET_WRITE_OP_IDS, ("caution", True)
     )
 
 

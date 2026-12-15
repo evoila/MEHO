@@ -121,8 +121,6 @@ from meho_backplane.mcp.short_texts import with_short_text
 from meho_backplane.mcp.tools._connector_classification import (
     CLASSIFICATION_PROPERTIES,
     CLASSIFICATION_TEXT,
-    classification_for_settings,
-    drop_classification_fields,
     request_from_tool,
 )
 from meho_backplane.mcp.tools._connector_policy_edit import request_policy_edit_from_tool
@@ -597,7 +595,7 @@ async def _review_handler(
         # Unknown / cross-tenant label → -32602 connector_not_found
         # (#2481), not the dispatcher's bare -32603 class-name leak.
         raise_invalid_params_for_connector_not_found(exc)
-    return drop_classification_fields(_model_dump_json_safe(payload))
+    return _model_dump_json_safe(payload)
 
 
 async def _edit_group_handler(
@@ -698,7 +696,7 @@ async def _edit_op_handler(
     ``True``). Surfacing it here keeps MCP↔REST parity, the same
     discipline the ingest error envelopes follow (#1534 / #1610).
 
-    With ``CUSTOM_POLICY`` on, a call that sets ``safety_level`` or
+    A call that sets ``safety_level`` or
     ``requires_approval`` waits for an admin's click in the web console
     (:func:`~meho_backplane.mcp.tools._connector_policy_edit.request_policy_edit_from_tool`);
     it still refuses a looser edit before anything waits.
@@ -1045,7 +1043,6 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class=_OP_CLASS_WRITE,
-        for_settings=classification_for_settings,
     ),
     handler=_edit_group_handler,
 )
@@ -1114,7 +1111,6 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class=_OP_CLASS_WRITE,
-        for_settings=classification_for_settings,
     ),
     handler=_edit_op_handler,
 )

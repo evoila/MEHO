@@ -2365,3 +2365,31 @@ async def test_connect_timeout_reads_as_not_reached(
 
     assert evidence["dispatch_error"] == "connector_timeout: ConnectTimeout"
     assert _call_did_not_reach(evidence)
+
+
+@pytest.mark.asyncio
+async def test_a_missing_view_of_the_targets_is_not_an_unknown_check_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A path that binds no view of the targets is a fault of MEHO: it is not stored as ``unknown``.
+
+    The evaluation lets the error pass; the tick stores no check result.
+    """
+    from meho_backplane.targets.caller_view import NoTargetViewError
+
+    async def _no_view(**_kwargs: Any) -> OperationResult:
+        raise NoTargetViewError
+
+    monkeypatch.setattr("meho_backplane.checks.runner.dispatch", _no_view)
+    sensor_id = await _create_interval_sensor(interval_seconds=300)
+    await _force_due(sensor_id, datetime.now(UTC) - timedelta(seconds=1))
+    before = await _get_sensor(sensor_id)
+    assert before.last_evaluated_at is None
+
+    await run_one_sensor_tick()
+    await _drain_in_flight()
+
+    row = await _get_sensor(sensor_id)
+    assert row.last_state == before.last_state
+    assert row.last_evaluated_at is None
+    assert row.last_evidence is None

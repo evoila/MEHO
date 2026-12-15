@@ -94,6 +94,7 @@ from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors.registry import registered_product_tokens
 from meho_backplane.connectors.schemas import AuthModel
 from meho_backplane.db.models import GraphNode
+from meho_backplane.targets.high_risk import high_risk_view
 from meho_backplane.targets.resolver import resolve_target
 from meho_backplane.targets.schemas import TargetCreate, TargetUpdate
 from meho_backplane.ui.auth.middleware import UISessionContext
@@ -245,8 +246,14 @@ async def render_edit_modal(
     target = await resolve_target(db_session, session_ctx.tenant_id, target_name)
     csrf_token = mint_csrf_token(str(session_ctx.session_id))
     context = _build_form_context(csrf_token, mode="edit")
+    # The "high risk" part of the window shows the mark as every read shows it.
+    high_risk, high_risk_source = high_risk_view(target)
     context["target"] = {
         "name": target.name,
+        # The two "high risk" forms send it: the click is for this target only.
+        "id": str(target.id),
+        "high_risk": high_risk,
+        "high_risk_source": high_risk_source,
         # The aliases input is a comma-separated free-text field (parsed
         # back to a list by ``parse_aliases`` on submit), so pre-populate
         # it as the joined string rather than the list repr.

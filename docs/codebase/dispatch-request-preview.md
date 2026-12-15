@@ -97,10 +97,19 @@ sees, so it stays off until a before-and-after measurement shows it helps.
     `what_it_does` and `params_echo` (the params, with each default the
     call will use; `{}` for a call with no params). The text says what the
     call sends, what MEHO checks before it sends, and "MEHO cannot undo
-    this change." when the op declares `cannot_be_undone`. It promises
+    this change." when the op declares `cannot_be_undone`. The text of
+    `pfsense.route.static.add` shows the network address and the
+    description as MEHO sends them. A text that says only that MEHO refuses
+    the call (a `winsrv.localuser.set` with only a name, a
+    `mssql.backup.database` with a database name that MEHO does not take)
+    has no undo sentence. It promises
     nothing about what the target does later. The params go through the
     secret rule and the tenant's redaction rule first; the defaults are
-    built from that result. Nothing is read from the target. The approval
+    built from that result. The card of `mssql.backup.database` shows the
+    database name after these rules. It decides whether MEHO refuses the
+    name on the name as the caller wrote it, as the handler does
+    (`_backup_card` in `connectors/mssql/ops_backup.py`). Nothing is read
+    from the target. The approval
     request always holds this card. The agent gets it only while the
     switch is on. Off, the agent's preview and its read of the approval
     request (REST and MCP, list and single read) are the generic params
@@ -193,10 +202,21 @@ preview_dispatch(operator, connector_id, op_id, target, params)
         │       (same reason and target fields as dispatch, no audit row, #4984;
         │       a composite is refused here when the target is outside its
         │       connector's composite_supported_version_range)
+        ├─ params carry reveal_secret: true ? → the checks of the call before
+        │       its policy gate, with the call's own function
+        │       (dispatcher.stop_before_gate): wrong params → the audit row
+        │       cannot be stored → over the per-minute limit → all slots of
+        │       the limit on calls at the same time are taken → the reveal
+        │       does not come from a console value page. The first one that
+        │       stops the call is the answer (same answer and order as /call;
+        │       no audit row, both limits only read; see "A preview with
+        │       reveal_secret")
         ├─ not previewable (see _is_previewable: ingested, OR destructive,
         │       OR requires_approval AND not credential-class) ?
         │       → status=unavailable (not_ingested)     ◄── governed tiers pass (#3198/#3312)
         ├─ validate_params → errors ? → status=error error_code=invalid_params
+        │       (first the rule of every call: a text param with a NUL character is
+        │       bad input, operations/param_text_rule.py; validator=nul_character)
         │       (InvalidOpSchemaError ? → status=error error_code=invalid_op_schema, #3095)
         ├─ params_check_errors → a problem ? → status=error error_code=invalid_params
         │       (the op's own check from register_params_check; validator=params_check)
@@ -248,7 +268,7 @@ blast-radius builder declines rather than dialling out. A declined plan is
 not silent (#4028): the envelope carries `plan_shown=false` and a plain
 `plan_note` that says the plan is built at send time and shown on the
 approval request. Only `k8s.apply` reads its target in a preview, with
-`K8S_APPLY_PREVIEW_DRY_RUN` on (`register_preview_target_read` in
+`K8S_APPLY_PREVIEW_DRY_RUN` on (the default; `register_preview_target_read` in
 `_preview.py`; see [connectors-kubernetes.md](connectors-kubernetes.md)).
 Its builder sends a dry run: every request that can change something
 carries `dryRun=All`, and the only other requests are `GET` reads of the
@@ -271,35 +291,46 @@ plan with the `plan_note`. The policy gate (dispatch Step 4) runs in **decide-on
 mode (#4923): it returns the verdict and writes nothing — no audit row, no
 approval request, and no standing-grant use. A service principal whose
 standing grant would clear the call sees `auto-execute`, but the grant is
-not used until the real call. In sandbox mode a delete grant is consulted
-without building its evidence (that may read the target). A live delete
-grant on a `destructive` delete previews as `auto-execute` too (#5492);
-the reason names the grant and says that the call must send the
-`preview_hash` of this preview, because the real call checks the hash and
-the blast radius before it uses the grant. Without a live grant, the
-reason says that no delete grant covers the call and that it waits for
+not used until the real call. MEHO makes no delete grant, so no grant
+covers a `destructive` call, and its preview says that it waits for
 approval.
 
 **Steps (#5492).** A multi-step operation checks MEHO policy again before
 each write step, so a grant on the operation alone does not let it run.
 When the gate says `auto-execute`, the preview also checks the steps the
 connector lists for the operation (`governed_subops_for`, the list behind
-`GET /api/v1/operations/governed-subops`), in `_preview_steps.py`. It
-skips plain `GET` / `HEAD` reads and runs the same decide-only gate on
-each other step, with the step gate's facts (`dangerous`, no
-`requires_approval`). A `GET` / `HEAD` step whose declared class writes
-or makes a credential is checked too (`writes_a_credential`), because
-the step gate makes it wait (`apply_step_policy`). A denied step makes the verdict `deny`; a step that
+`GET /api/v1/operations/governed-subops`), in `_preview_steps.py`. Every
+list declared for the operation counts, and each step is checked on the
+connector of the call and on the connector its list names; the stricter
+answer counts (see [policy.md](policy.md)). It
+skips each step whose own registered row declares the effect `read`, no
+change of rights and no credential write or mint
+(`is_declared_read` in `operations/declared_effects.py`); the step's id
+does not decide, and a step with no row or no declared effect is checked.
+It runs the same decide-only gate on each checked step, at the level of
+the step gate's step check (`stricter_step_check` in
+`operations/step_level.py`): before the call runs, the stored row of the
+step's operation stands in for what its handler declares. A declared read step
+whose class writes or makes a credential is checked too
+(`writes_a_credential`), because the step gate makes it wait
+(`apply_step_policy`). A denied step makes the verdict `deny`; a step that
 would wait makes it `needs-approval`, and the reason names those steps.
 A step that is itself a multi-step operation with its own list is
 checked the same way, at every level, and each operation only once, so
 a list that loops back cannot run forever. The step check runs on every
-instance, not only in sandbox mode.
+instance.
 The list has every step the operation may run, also reads sent as `POST`
 and the steps of every way the connector can do the work. The preview
 cannot tell which ones the call will run, because it never contacts the
 target. So it can say "waits" for a call that then does not need a step,
-but it never says "runs at once" for a call whose step would wait. Both
+but it never says "runs at once" for a call whose step would wait.
+The preview does not know the params of a step either. A step that is a
+Keycloak write waits only in a protected realm (MEHO's own login realm,
+`master`, the admin realm of the target). When the policy lets such a
+step run, the preview says "waits", and the reason names the step and
+says both cases in one line: in an ordinary realm the realm check lets
+it pass and the other checks of the call still apply, in a protected
+realm a person approves it. Both
 surfaces stay `OPERATOR`-gated at the route / tool layer.
 
 ## Envelope shape
@@ -316,8 +347,84 @@ governance fields: it never runs (see `spec-ingestion.md`, "Ingested licence rea
 
 An ingested operation whose target resolves to a connector class that
 does not accept ingested operations answers `error` with
-`extras.error_code=ingested_ops_not_accepted`, like the call (see
-`spec-ingestion.md`, "Which connector class ingested operations run on").
+`extras.error_code=ingested_ops_not_accepted`, like the call. One whose
+import name is not a name that class registers answers
+`imported_under_another_name`, like the call (see `spec-ingestion.md`,
+"Which connector class ingested operations run on").
+
+**A preview with `reveal_secret`.** A call with `reveal_secret: true`
+returns secret values only from a value page of the web console, and every
+other such call is refused (see [redaction.md](redaction.md)). The preview
+of such a call gives the answer of the call. It runs the checks that the
+call runs before its policy gate, in the order of the call, with the
+functions the call uses:
+
+1. An `op_id` whose answer could not be delivered: `receipt_too_large`.
+2. A blocked login, then a MEHO instance that stops
+   (`dispatcher.new_call_refusal`): `principal_blocked`,
+   `meho_shutting_down`.
+3. The op and the target, as for every preview.
+4. The checks between the catalog choice and the policy gate
+   (`dispatcher.stop_before_gate`, the one function of the call and of this
+   preview):
+   - wrong params: `invalid_params` (or `invalid_op_schema`), with the
+     call's text, the first ten errors and `validation_errors_suppressed`.
+     An op that forbids the flag (`vault.kv.read_hidden`) answers here;
+   - an audit row that cannot be stored: `audit_row_invalid`;
+   - the per-minute limit: `rate_limited` with `kind: "rate"`;
+   - the limit on calls at the same time: `rate_limited` with
+     `kind: "concurrency"`;
+   - a reveal that does not come from a console value page: `denied`, with
+     the `error` text, `extras.reason_code` and `extras.reason` of the
+     call's refusal (`agent_reveal_refused` for an agent and a hosted agent
+     run, `reveal_console_only` for a person's token and a service login).
+5. The check of the session's MCP profile. The call makes it in its policy
+   gate, so it comes after the checks above.
+
+The first check that stops the call is the answer of the preview, with the
+`error` text and the `extras` of the call (`_stop_of_the_call` in
+`operations/_request_preview.py`). What is different from the call:
+
+- A preview has no status `denied`. A refused preview answers `error`, and
+  `extras.error_code` says what refused the call. A limit answers
+  `rate_limited`, with `error_code`, `kind`, `limit` and
+  `retry_after_seconds` also beside `extras`, as every preview over the
+  per-minute limit has them. The output schema that `tools/list` sends for
+  `preview_operation` lists the status `rate_limited`.
+- The preview writes no audit row and makes no approval request.
+- The per-minute limit counts the preview as one request, as it counts the
+  call (`check_dispatch_rate_limit`), at the same place: after the params
+  check and the audit row check. A call also takes one slot of the limit on
+  calls at the same time (`acquire_dispatch_slot`). The preview takes no
+  slot: it only reads that count (`dispatch_slots_retry_after`) and answers
+  what a call would get.
+
+When the reveal would be refused, the policy gate does not run, as it does
+not run for the call. So `policy_verdict` is `deny` and `policy_reason` is
+the text of the refusal, also when wrong params or the audit row stop the
+call first. `safety_level` and `requires_approval` are the ones of the op,
+without the raise of a reveal that waits. The MCP answer gets no team
+knowledge block for `reveal_console_only`, like the call.
+
+The Operations page of the web console sends the call that may return the
+values. So its preview passes `console_value_page=True`, and a signed-in
+person there gets the verdict of the gate, with the raised level of a
+reveal of a secret read. When an earlier check stops such a preview (for
+example wrong params), the two rules that raise the level of a call apply
+before the gate is asked, as in the call: the reveal
+(`raise_descriptor_for_reveal`) and a param that makes the call wait
+(`raise_descriptor_for_params`). So `safety_level`, `requires_approval` and
+`policy_verdict` beside the error are the ones of the repaired call.
+
+The page checks such a preview in the order of its call (`_render_preview`
+in `ui/routes/operations/routes.py`). First the ticket id of the form
+(`work_ref`), with the check of the call: one that breaks the rule is a
+`422`. Then the second sign-in: the page runs such a call only with a
+second sign-in of at most 5 minutes; without one the call shows the link to
+sign in again, and so does the preview. A ticket id that breaks the rule
+stops every preview of the page with status `422` and the rule text, also
+without `reveal_secret` or with `reveal_secret: false`. Every other preview
+without `reveal_secret`, or with `reveal_secret: false`, is not changed.
 
 When the op has its own check that runs before the wait for approval
 (`_park_check_envelope` in `operations/_request_preview.py`), the preview
@@ -339,7 +446,12 @@ carries, unhashed: `safety_level` (`safe` / `caution` / `dangerous` /
 policy gate for this caller and target, and `policy_reason` (the gate's
 reason, or `null` when it gives none — a person's call that runs at once).
 The CLI prints them as one plain line, for example
-"Risk level: dangerous. This call waits for approval." The line names no
+"Risk level: dangerous. This call waits for approval." The level in the
+line is the level in force of the call, which the approval card shows too.
+The CLI reads it from `policy_reason` ("level in force: dangerous"). When
+it differs from `safety_level`, the line names both: "Risk level: dangerous
+(registered at caution)." With no level in force in the reason, the line
+shows `safety_level`. The line names no
 approver: who may approve depends on the caller's role and the approve
 rule (an admin may approve the own call, an Operator may not), and the
 preview answer does not carry that. `meho policy explain` and
@@ -350,15 +462,11 @@ preview looked the same whether the call would run at once or wait for
 approval, and an operator in a lab only found out with a second command
 (`meho operation search --op-id`).
 
-**`policy_rule` and `approvers` (#6045).** Only with
-`POLICY_ENGINE_SHADOW` on (off by default), the governance fields also
-carry `policy_rule`, the rule the policy evaluator matched for the call's
-own gate (`{source, rule_id, text, decided: false}`, taken with
-`take_rule` right after the gate; `null` when the evaluator failed), and
-`approvers`, the login groups that may approve when `policy_verdict` is
-`needs-approval` (`policy/who_approves.py`), else `[]`, and `null` when
-the stored routing is not valid. Both are advisory and unhashed. With the switch off neither key is present, and
-the MCP `outputSchema` does not list them.
+**No `policy_rule` and no `approvers`.** The governance fields hold
+neither key, and the MCP `outputSchema` does not list them. The audit
+row of the preview names the rule of the final answer
+(`keep_preview_rule`). `meho policy explain` shows the rule and who may
+approve.
 
 Operator-input faults come back **inside** the envelope (not as
 exceptions), mirroring the dispatcher's never-raises contract so the REST

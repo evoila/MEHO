@@ -45,12 +45,6 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
 from meho_backplane.operations import dispatch
 from meho_backplane.operations._validate import _PARAMS_CHECKS, params_check_errors
-from meho_backplane.operations.approval_queue import (
-    ApprovalGroupForbiddenError,
-    RightsChangeApprovalError,
-    approval_risk_level,
-    approve_request,
-)
 from meho_backplane.operations.typed_register import run_typed_op_registrars
 from meho_backplane.settings import get_settings
 
@@ -374,31 +368,3 @@ async def test_the_guard_fails_for_a_name_that_is_in_no_list(
 # ---------------------------------------------------------------------------
 # The risk level of update_password
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.usefixtures("registered")
-async def test_update_password_is_dangerous_and_a_non_admin_may_not_approve_it(
-    vault: _RecordingVault,
-) -> None:
-    async with get_sessionmaker()() as session:
-        levels = (
-            await session.execute(
-                select(EndpointDescriptor.safety_level).where(
-                    EndpointDescriptor.op_id == "vault.auth.userpass.update_password"
-                )
-            )
-        ).scalars()
-        assert set(levels) == {"dangerous"}
-
-    result = await _dispatch(
-        "vault.auth.userpass.update_password", {"username": "alice", "password": "s3cret-value"}
-    )
-    assert result.status == "awaiting_approval", result
-    (row,) = await _approval_rows()
-    assert approval_risk_level(row) == "dangerous"
-
-    reviewer = _operator(TenantRole.OPERATOR, sub="op-reviewer")
-    async with get_sessionmaker()() as session:
-        with pytest.raises((ApprovalGroupForbiddenError, RightsChangeApprovalError)):
-            await approve_request(session, row.id, operator=reviewer)
-    assert vault.requests == []

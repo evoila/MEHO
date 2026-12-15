@@ -73,46 +73,6 @@ func TestApprovalSignInCheck(t *testing.T) {
 	}
 }
 
-func TestApprovalLevelCheck(t *testing.T) {
-	str := func(v string) *string { return &v }
-	cases := []struct {
-		name      string
-		approvals *api.ApprovalsStatus
-		status    string
-		detailHas string
-	}{
-		{"required", &api.ApprovalsStatus{SignInLevelInForce: str("required")}, doctorOK, "needs the approval level"},
-		{"auto, sign-in not ok", &api.ApprovalsStatus{
-			SignInLevelInForce: str("observe"),
-			SignInLevelWarning: str("MEHO does not require the approval level: APPROVAL_SIGN_IN_LEVEL is auto and approvals.sign_in is not_bound, not ok."),
-		}, doctorWarn, "approvals.sign_in is not_bound"},
-		{"off", &api.ApprovalsStatus{
-			SignInLevelInForce: str("off"),
-			SignInLevelWarning: str("MEHO does not require the approval level: APPROVAL_SIGN_IN_LEVEL is off."),
-		}, doctorWarn, "APPROVAL_SIGN_IN_LEVEL is off"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := &doctorReport{}
-			addApprovalLevelCheck(r, &api.HealthResponse{Approvals: tc.approvals})
-			c := findCheck(t, r, approvalLevelCheckName)
-			if c.Status != tc.status || !strings.Contains(c.Detail, tc.detailHas) {
-				t.Errorf("status/detail = %s/%q, want %s/%q", c.Status, c.Detail, tc.status, tc.detailHas)
-			}
-			if doctorExitCode(r) != 0 {
-				t.Errorf("exit code = %d, want 0", doctorExitCode(r))
-			}
-		})
-	}
-	r := &doctorReport{}
-	addApprovalLevelCheck(r, &api.HealthResponse{Approvals: &api.ApprovalsStatus{}})
-	if len(r.Checks) != 0 {
-		t.Errorf("an older backplane got a line: %v", r.Checks)
-	}
-}
-
-// A customer's own Keycloak without the binding: the doctor names the
-// operation that fixes it.
 func TestDoctor_ReportsAnUnboundApprovalSignIn(t *testing.T) {
 	xdg := withTempXDG(t)
 	stub := &mcpStub{liveStatus: 200, tools: []string{"meho_status"}, listed: []string{"meho_status"},

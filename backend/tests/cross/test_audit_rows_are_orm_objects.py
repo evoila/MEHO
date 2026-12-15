@@ -3,7 +3,7 @@
 
 """Every ``audit_log`` row is built as an ``AuditLog`` object.
 
-With ``CUSTOM_POLICY`` on, a row under MEHO's own ``system`` name gets the
+A row under MEHO's own ``system`` name gets the
 kind of caller ``system`` from an ``AuditLog`` ``init`` listener
 (:mod:`meho_backplane.auth.caller_record`). A Core insert into
 ``audit_log`` builds no object, so such a row would get no kind. This

@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The stricter of install and tenant counts, for the risk level and for "always wait".
+"""The stricter of install and tenant, for the risk level and "always wait" of a policy file.
+
+No call reads these entries: they are data. The checks of a file and of
+an edit still compare install and tenant entries.
 
 * :func:`~meho_backplane.policy.classification.classify`: an install risk
   level is a floor for every tenant; a tenant can raise it, not lower it.
@@ -9,17 +12,16 @@
   with ``always_wait: false``.
 * The policy file: a tenant entry that decides a lower risk level than a
   matching install entry is refused. The text names the install entry
-  and the operation, and keeps the level of a wide entry, which still
-  counts for its other operations. A more specific tenant entry with the
-  install's level or higher makes the wide entry fine. The same holds on
-  the REST import route.
-* A stored tenant entry with a lower level: its level does not count for
-  that operation, and the export marks only that part "Has no effect".
-* An install-wide wait with a standing grant and with a run approval of
-  a tenant: the call still waits, each time.
-* The single edit, on REST and on the admin MCP tool: a tenant wait under
-  an install ``false`` is stored and holds; ``always_wait: false`` under
-  an install wait is refused; a category edit is not refused.
+  and the operation. A more specific tenant entry with the install's
+  level or higher makes the wide entry fine. The REST import route
+  refuses such a file too.
+* A stored tenant entry with a lower level: the export marks only that
+  part "Has no effect".
+* A standing grant and a run approval clear a call when there is no
+  install entry.
+* The single edit, on REST and on the admin MCP tool: ``always_wait:
+  false`` under an install wait is refused; a category edit is not
+  refused.
 """
 
 from __future__ import annotations
@@ -41,7 +43,6 @@ from meho_backplane.connectors.policy.classify import register_policy_classify_o
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     ApprovalRequest,
-    EndpointDescriptor,
     PermissionVerdict,
     RunApproval,
     ServicePrincipalGrant,
@@ -53,9 +54,7 @@ from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._lookup import lookup_descriptor
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.composite import enforce_subop_policy
-from meho_backplane.operations.op_policy import effective_policy_map
 from meho_backplane.operations.typed_register import register_typed_operation
-from meho_backplane.policy.bulk import preview_classification_edit
 from meho_backplane.policy.classification import (
     ClassificationEntry,
     OpCoordinates,
@@ -63,7 +62,11 @@ from meho_backplane.policy.classification import (
     classify,
 )
 from meho_backplane.policy.service import build_plan, export_policy
-from meho_backplane.policy.store import ClassificationEdit, set_classification
+from meho_backplane.policy.store import (
+    NO_NEW_RISK_OR_WAIT,
+    ClassificationEdit,
+    set_classification,
+)
 from meho_backplane.policy.validate import KnownOp, check_document
 from meho_backplane.settings import get_settings
 
@@ -77,7 +80,6 @@ from ._oidc_jwt_helpers import (
 from ._vault_fakes import install_fake_vault
 
 _TENANT = uuid.UUID(DEFAULT_TENANT_ID)
-_OTHER_TENANT = uuid.UUID("00000000-0000-0000-0000-000000006463")
 _FIX = {"product": "irfix", "version": "1.x", "impl_id": "irfix"}
 _CONNECTOR = "irfix-1.x"
 _STOP = "irfix.vm.stop"
@@ -105,13 +107,6 @@ _NARROW_RISK_REFUSAL = (
 )
 _INSTALL_WAIT = {"classifications": [{"match": {"op": _STOP}, "always_wait": True}]}
 _TENANT_UNDO = {"classifications": [{"match": {"op": "irfix.vm.*"}, "always_wait": False}]}
-#: The install makes the group wait, and then sets one operation back.
-_INSTALL_FALSE = {
-    "classifications": [
-        {"match": {"group": "vm"}, "always_wait": True},
-        {"match": {"op": _STOP}, "always_wait": False},
-    ]
-}
 
 
 @pytest.fixture(autouse=True)
@@ -119,7 +114,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -330,21 +324,6 @@ async def _store(tenant_id: uuid.UUID | None, document: dict[str, Any]) -> None:
         await session.commit()
 
 
-async def _policies(tenant_id: uuid.UUID) -> dict[str, tuple[str, bool, bool]]:
-    async with get_sessionmaker()() as session:
-        rows = list(
-            (
-                await session.execute(
-                    select(EndpointDescriptor).where(EndpointDescriptor.product == "irfix")
-                )
-            ).scalars()
-        )
-        policies = await effective_policy_map(session, tenant_id=tenant_id, rows=rows)
-    return {
-        k.op_id: (p.safety_level, p.requires_approval, p.always_wait) for k, p in policies.items()
-    }
-
-
 def _admin(tenant_id: uuid.UUID = _TENANT) -> Operator:
     return Operator(
         sub="admin-a",
@@ -353,27 +332,6 @@ def _admin(tenant_id: uuid.UUID = _TENANT) -> Operator:
         principal_kind=PrincipalKind.USER,
         raw_jwt="header.payload.signature",
     )
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("ops")
-async def test_an_install_level_holds_in_two_tenants_and_after_the_upgrade() -> None:
-    await _store(None, _INSTALL_RISK)
-    # A stored tenant entry with a lower level: the install level holds.
-    await _store(_TENANT, _TENANT_LOWER)
-    for tenant_id in (_TENANT, _OTHER_TENANT):
-        policies = await _policies(tenant_id)
-        assert policies[_STOP] == ("destructive", True, False), tenant_id
-        assert policies[_LIST] == ("caution", False, False), tenant_id
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("ops")
-async def test_a_stored_tenant_wait_holds_under_an_install_false() -> None:
-    await _store(None, _INSTALL_FALSE)
-    await _store(_TENANT, {"classifications": [{"match": {"group": "vm"}, "always_wait": True}]})
-    assert (await _policies(_TENANT))[_STOP] == ("caution", True, True)
-    assert (await _policies(_OTHER_TENANT))[_STOP] == ("caution", False, False)
 
 
 @pytest.mark.asyncio
@@ -401,35 +359,6 @@ async def test_the_export_marks_only_the_part_that_has_no_effect() -> None:
         "  risk: caution\n"
     )
     assert plan.mistakes == [f"`classifications[0]` {_RISK_REFUSAL}"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("ops")
-async def test_a_wide_tenant_entry_still_counts_for_its_other_operations() -> None:
-    await _store(None, _INSTALL_RISK)
-    await _store(
-        _TENANT, {"classifications": [{"match": {"connector": _CONNECTOR}, "risk": "dangerous"}]}
-    )
-    async with get_sessionmaker()() as session:
-        text = await export_policy(session, scope="tenant", tenant_id=_TENANT)
-        plan = await build_plan(session, scope="tenant", tenant_id=_TENANT, content=text.encode())
-        fixed = text.replace(
-            "  risk: dangerous\n",
-            "  risk: dangerous\n- match:\n    op: irfix.vm.stop\n  risk: destructive\n",
-        )
-        fixed_plan = await build_plan(
-            session, scope="tenant", tenant_id=_TENANT, content=fixed.encode()
-        )
-    note = text.splitlines()[2]
-    assert note.startswith("# Has no effect: `classifications[0]` sets `risk: dangerous`")
-    assert "does not count for `irfix.vm.stop`" in note
-    assert "still counts for the other operations it matches" in note
-    assert "Remove" not in note
-    assert plan.mistakes == [note.removeprefix("# Has no effect: ")]
-    assert fixed_plan.mistakes == []
-    policies = await _policies(_TENANT)
-    assert policies[_STOP] == ("destructive", True, False)
-    assert policies[_LIST][0] == "dangerous"
 
 
 # ---------------------------------------------------------------------------
@@ -469,7 +398,9 @@ async def test_the_rest_import_refuses_a_lower_level(
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/yaml"},
         )
     assert resp.status_code == 422, resp.text
-    assert resp.json()["mistakes"] == [f"`classifications[0]` {_RISK_REFUSAL}"]
+    mistakes = resp.json()["mistakes"]
+    assert f"`classifications[0]` {_RISK_REFUSAL}" in mistakes
+    assert f"`classifications[0]`: {NO_NEW_RISK_OR_WAIT}" in mistakes
     async with get_sessionmaker()() as session:
         assert list((await session.execute(select(ApprovalRequest))).scalars()) == []
 
@@ -516,6 +447,8 @@ async def _seed_grant_and_run_approval() -> None:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await session.commit()
@@ -557,45 +490,9 @@ async def test_the_grant_and_run_approval_clear_the_call_without_an_install_poli
     assert await _step_status() is None
 
 
-@pytest.mark.parametrize(
-    ("install", "tenant", "step_status"),
-    [
-        pytest.param(_INSTALL_WAIT, _TENANT_UNDO, "awaiting_approval", id="install-wait"),
-        # A destructive step is refused under any grant: it never runs.
-        pytest.param(_INSTALL_RISK, _TENANT_LOWER, "denied", id="install-destructive"),
-    ],
-)
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("ops")
-async def test_an_install_floor_waits_each_time_despite_a_grant_and_a_run_approval(
-    install: dict[str, Any], tenant: dict[str, Any], step_status: str
-) -> None:
-    await _store(None, install)
-    await _store(_TENANT, tenant)
-    await _seed_grant_and_run_approval()
-    for _ in range(2):
-        assert await _gate() is PermissionVerdict.NEEDS_APPROVAL
-        assert await _step_status() == step_status
-
-
 # ---------------------------------------------------------------------------
 # The single edit and the admin MCP tool
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("ops")
-async def test_a_single_edit_adds_a_wait_under_an_install_false() -> None:
-    await _store(None, _INSTALL_FALSE)
-    edit = ClassificationEdit(match={"group": "vm"}, category=None, labels=None, always_wait=True)
-    preview = await preview_classification_edit(_admin(), edit)
-    assert preview.conflict is None
-    stop = next(op for op in preview.operations if op.op_id == _STOP)
-    assert (stop.before.always_wait, stop.after.always_wait) == (False, True)
-    async with get_sessionmaker()() as session, session.begin():
-        await set_classification(session, tenant_id=_TENANT, set_by_sub="a", edit=edit)
-    assert (await _policies(_TENANT))[_STOP] == ("caution", True, True)
-    assert (await _policies(_OTHER_TENANT))[_STOP] == ("caution", False, False)
 
 
 @pytest.mark.asyncio
@@ -630,7 +527,7 @@ async def test_the_rest_single_edit_refuses_ending_an_install_wait(
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("ops")
 async def test_a_category_edit_on_a_stored_lower_level_is_not_refused() -> None:
-    """Only a part an edit sets is checked; the stored lower level still does not count."""
+    """Only a part an edit sets is checked."""
     await _store(None, _INSTALL_RISK)
     await _store(_TENANT, _TENANT_LOWER)
     edit = ClassificationEdit(
@@ -638,7 +535,6 @@ async def test_a_category_edit_on_a_stored_lower_level_is_not_refused() -> None:
     )
     async with get_sessionmaker()() as session, session.begin():
         await set_classification(session, tenant_id=_TENANT, set_by_sub="a", edit=edit)
-    assert (await _policies(_TENANT))[_STOP] == ("destructive", True, False)
 
 
 @pytest.mark.asyncio
@@ -655,4 +551,3 @@ async def test_the_admin_mcp_tool_asks_for_a_category_under_an_install_floor() -
     )
     assert result["status"] == "awaiting_approval", result
     assert result["approval_request_id"]
-    assert (await _policies(_TENANT))[_STOP] == ("destructive", True, True)

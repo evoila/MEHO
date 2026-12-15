@@ -169,14 +169,6 @@ config:
   # Leave `""` on a chassis-only lab that dials no private-range targets.
   # See the target guard page in `docs/codebase/`.
   targetSsrfAllowlist: "10.0.0.0/8,192.168.0.0/16"
-  # SECURITY BASELINE (self-approval off). `approvalAllowSelfApproval`
-  # defaults to "false" (four-eyes enforced: the requester of a gated write
-  # may not approve it). This example leaves the secure default in place by
-  # not setting it. Set "true" ONLY as an audited, posture-wide emergency
-  # break-glass — it never reaches a dangerous/destructive op, and the
-  # endorsed single-operator answer is the MEHO-Admins group instead.
-  # See docs-site guides/approvals-and-break-glass.md.
-  # approvalAllowSelfApproval: "false"
 
 postgres:
   # Cluster-internal Postgres on the platform cluster .

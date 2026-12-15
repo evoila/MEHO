@@ -76,7 +76,6 @@ config:
   vaultOidcRole: meho-mcp
   vaultOidcMountPath: jwt-meho
   vaultTimeoutSeconds: "10.0"
-  approvalAllowSelfApproval: "true"
   databasePoolSize: "10"
   databasePoolTimeout: "30.0"
   retrievalEmbeddingModel: "BAAI/bge-small-en-v1.5"

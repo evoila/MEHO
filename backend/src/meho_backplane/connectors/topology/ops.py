@@ -41,8 +41,7 @@ Approval:
   owner, and no operation sets that back.
 * ``topology.delete_node`` sets ``hard_to_undo="deletes"``: a node made
   again later gets a new id, and the edges of the old node do not come
-  back. With the switch ``CUSTOM_POLICY`` on, a service login's call of it
-  under a standing grant waits for a person.
+  back.
 
 The handlers are module-level functions (no connector instance to bind),
 so the dispatcher resolves them with ``connector_instance=None`` and

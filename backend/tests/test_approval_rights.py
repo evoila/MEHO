@@ -22,23 +22,23 @@ from typing import Any
 
 import httpx
 import pytest
-from structlog.testing import capture_logs
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
-from meho_backplane.operations import approval_queue
 from meho_backplane.operations.approval_queue import (
     ApprovalError,
-    ApprovalGroupForbiddenError,
-    ApprovalRule,
+    ApproveDecision,
+    ApprovePolicy,
     approve_request,
+    approve_rule_refusal,
 )
 from meho_backplane.operations.approval_rights import (
     ApproveRightReason,
     approve_right,
     self_approval_confirmation,
 )
+from meho_backplane.policy.approvals_part import Stricter
 from tests._oidc_jwt_helpers import mint_token
 from tests.test_api_v1_approvals_fresh_sign_in import (
     _TENANT_A,
@@ -50,7 +50,6 @@ from tests.test_approval_group_rules import (
     _OTHER,
     _PARAMS,
     _REQUESTER,
-    _break_glass_on,
     _park,
     _person,
     _post,
@@ -68,7 +67,9 @@ def _row(
     op_id: str = "demo.change",
 ) -> ApprovalRequest:
     """An in-memory request; ``approve_right`` reads only its fields."""
-    effect = {} if level is None else {"op_id": op_id, "safety_level": level}
+    effect = (
+        {} if level is None else {"op_id": op_id, "safety_level": level, "registered_level": level}
+    )
     return ApprovalRequest(
         id=uuid.uuid4(),
         status=status,
@@ -80,7 +81,7 @@ def _row(
 
 #: (case name, approver, request level, requester, expected may_approve,
 #: expected reason, expected rule)
-_CASES: list[tuple[str, Operator, str | None, str, bool, str, ApprovalRule | None]] = [
+_CASES: list[tuple[str, Operator, str | None, str, bool, str, str | None]] = [
     (
         "operator, another person's caution change",
         _person(_OTHER),
@@ -88,7 +89,7 @@ _CASES: list[tuple[str, Operator, str | None, str, bool, str, ApprovalRule | Non
         _REQUESTER,
         True,
         "ok",
-        ApprovalRule.REVIEWER,
+        "approve:operator_up_to_dangerous",
     ),
     (
         "operator, another person's destructive change",
@@ -115,7 +116,7 @@ _CASES: list[tuple[str, Operator, str | None, str, bool, str, ApprovalRule | Non
         _REQUESTER,
         True,
         "ok",
-        ApprovalRule.SA_OPERATOR_OR_ADMIN,
+        "approve:admin_all",
     ),
     (
         "SA-Operator, another person's dangerous change",
@@ -124,25 +125,25 @@ _CASES: list[tuple[str, Operator, str | None, str, bool, str, ApprovalRule | Non
         _REQUESTER,
         True,
         "ok",
-        ApprovalRule.SA_OPERATOR_OR_ADMIN,
+        "approve:operator_up_to_dangerous",
     ),
     (
         "SA-Operator, own destructive change",
         _person(_REQUESTER, sa_operator=True),
         "destructive",
         _REQUESTER,
-        True,
+        False,
         "own_change",
-        ApprovalRule.SA_OPERATOR_SELF_APPROVAL,
+        None,
     ),
     (
         "operator, own caution change",
         _person(_REQUESTER),
         "caution",
         _REQUESTER,
-        False,
+        True,
         "own_change",
-        None,
+        "approve:operator_up_to_dangerous",
     ),
     (
         "admin, own dangerous change",
@@ -151,16 +152,16 @@ _CASES: list[tuple[str, Operator, str | None, str, bool, str, ApprovalRule | Non
         _REQUESTER,
         True,
         "own_change",
-        ApprovalRule.SA_OPERATOR_SELF_APPROVAL,
+        "approve:admin_all",
     ),
     (
         "operator, own dangerous change",
         _person(_REQUESTER),
         "dangerous",
         _REQUESTER,
-        False,
+        True,
         "own_change",
-        None,
+        "approve:operator_up_to_dangerous",
     ),
     (
         "read_only without approver flag",
@@ -194,15 +195,30 @@ def test_the_answer_follows_the_group_rules(
     requester: str,
     may: bool,
     reason: str,
-    rule: ApprovalRule | None,
+    rule: str | None,
 ) -> None:
-    right = approve_right(approver, _row(level, requester=requester))
+    right = approve_right(approver, _row(level, requester=requester), policy=ApprovePolicy())
 
     assert right.may_approve is may
     assert right.reason == reason
-    assert right.rule == rule
-    assert right.self_approval is (rule == ApprovalRule.SA_OPERATOR_SELF_APPROVAL)
+    assert (right.rule.rule if right.rule is not None else None) == rule
+    assert right.self_approval is (may and reason == "own_change")
     assert right.message
+
+
+def test_a_reader_reads_only_that_the_role_is_too_low() -> None:
+    """The text names no flag: the approver flag lets no Reader decide."""
+    row = _row("safe", requester=_REQUESTER)
+
+    reader = approve_right(_person(_OTHER, role=TenantRole.READ_ONLY), row, policy=ApprovePolicy())
+    flagged = approve_right(
+        _person(_OTHER, role=TenantRole.READ_ONLY, approver=True), row, policy=ApprovePolicy()
+    )
+
+    assert reader.may_approve is False
+    assert reader.message == "Your role is too low to decide approval requests."
+    assert flagged.may_approve is False
+    assert "approver" not in flagged.message
 
 
 @pytest.mark.asyncio
@@ -219,7 +235,7 @@ async def test_the_answer_matches_what_the_approve_does(
     async with get_sessionmaker()() as session:
         row = await session.get(ApprovalRequest, request_id)
         assert row is not None
-        assert approve_right(approver, row).may_approve is may
+        assert approve_right(approver, row, policy=ApprovePolicy()).may_approve is may
         try:
             await approve_request(session, request_id, operator=approver, params=_PARAMS)
         except ApprovalError:
@@ -231,50 +247,12 @@ async def test_the_answer_matches_what_the_approve_does(
 
 def test_a_refusal_shows_the_text_of_the_approve() -> None:
     row = _row("destructive")
-    right = approve_right(_person(_OTHER), row)
+    right = approve_right(_person(_OTHER), row, policy=ApprovePolicy())
 
-    expected = ApprovalGroupForbiddenError(
-        row.id, operator_sub=_OTHER, role="operator", safety_level="destructive"
-    ).reason_text
+    expected = approve_rule_refusal(
+        "destructive", "other_person", Stricter(), "approve:operator_up_to_dangerous"
+    )
     assert right.message == expected
-
-
-@pytest.mark.parametrize(
-    ("level", "groups"),
-    [
-        ("caution", "MEHO-Operators or MEHO-Admins"),
-        ("destructive", "MEHO-Admins"),
-    ],
-)
-def test_an_own_change_names_only_who_may_approve_and_where(level: str, groups: str) -> None:
-    right = approve_right(_person(_REQUESTER), _row(level))
-
-    assert right.may_approve is False
-    assert f"Ask another person in {groups} to approve it." in right.message
-    assert "Approvals page" in right.message
-    for word in ("APPROVAL_ALLOW_SELF_APPROVAL", "agent-requester", "break-glass", "re-park"):
-        assert word.lower() not in right.message.lower()
-
-
-@pytest.mark.parametrize(
-    ("stored", "expected"),
-    [
-        (["Admins", "Readers"], "Ask another person in MEHO-Admins to approve it."),
-        ([], "No group may approve this change, so it waits until it expires."),
-    ],
-)
-def test_an_own_change_names_the_routed_groups(
-    stored: list[str], expected: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With approver routing on, the refusal names the groups the request stored."""
-    monkeypatch.setattr(approval_queue, "routing_enabled", lambda: True)
-    row = _row("caution")
-    row.approver_roles = stored
-
-    right = approve_right(_person(_REQUESTER), row)
-
-    assert right.may_approve is False
-    assert expected in right.message
 
 
 def _token_call_row() -> ApprovalRequest:
@@ -284,50 +262,14 @@ def _token_call_row() -> ApprovalRequest:
     return row
 
 
-def test_a_web_click_may_approve_an_own_token_call_caution_change() -> None:
-    """#3980: yes with a web session, no on the command line and REST."""
-    web = _person(_REQUESTER).model_copy(update={"web_session": True})
-    cli = _person(_REQUESTER)
-
-    allowed = approve_right(web, _token_call_row())
-    refused = approve_right(cli, _token_call_row())
-
-    assert allowed.may_approve is True
-    assert allowed.reason == ApproveRightReason.OWN_CHANGE
-    assert allowed.rule == ApprovalRule.TOKEN_CALL_SELF_APPROVAL
-    assert allowed.self_approval is True
-    assert "came with a token" in allowed.message
-    assert refused.may_approve is False
-    assert refused.reason == ApproveRightReason.OWN_CHANGE
-    assert "click in the web interface" in refused.message
-    # The token reason does not help with a change marked requires_approval.
-    assert approve_right(web, _row("caution", requester=_REQUESTER)).may_approve is False
-
-
-def test_break_glass_allows_an_own_lower_risk_change_and_logs_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _break_glass_on(monkeypatch)
-
-    with capture_logs() as logs:
-        right = approve_right(_person(_REQUESTER), _row("caution"))
-        high = approve_right(_person(_REQUESTER), _row("dangerous"))
-
-    assert right.may_approve is True
-    assert right.reason == ApproveRightReason.OWN_CHANGE
-    assert right.rule == ApprovalRule.BREAK_GLASS_SELF_APPROVAL
-    assert right.self_approval is True
-    assert "APPROVAL_ALLOW_SELF_APPROVAL" in right.message
-    assert high.may_approve is False
-    assert not [e for e in logs if e["event"] == "approval_self_approval_break_glass"]
-
-
 @pytest.mark.parametrize(
     "status",
     [s.value for s in ApprovalRequestStatus if s != ApprovalRequestStatus.PENDING],
 )
 def test_a_request_that_is_not_pending_cannot_be_approved(status: str) -> None:
-    right = approve_right(_person(_OTHER, sa_operator=True), _row("safe", status=status))
+    right = approve_right(
+        _person(_OTHER, sa_operator=True), _row("safe", status=status), policy=ApprovePolicy()
+    )
 
     assert right.may_approve is False
     assert right.reason == ApproveRightReason.NOT_PENDING
@@ -337,8 +279,10 @@ def test_a_request_that_is_not_pending_cannot_be_approved(status: str) -> None:
 def test_a_role_too_low_for_the_operation_cannot_approve() -> None:
     row = _row("caution", op_id=_ROLE_FLOOR_OP)
 
-    operator = approve_right(_person(_OTHER), row)
-    admin = approve_right(_person(_OTHER, role=TenantRole.TENANT_ADMIN), row)
+    operator = approve_right(_person(_OTHER), row, policy=ApprovePolicy())
+    admin = approve_right(
+        _person(_OTHER, role=TenantRole.TENANT_ADMIN), row, policy=ApprovePolicy()
+    )
 
     assert operator.may_approve is False
     assert operator.reason == ApproveRightReason.ROLE_TOO_LOW
@@ -347,16 +291,11 @@ def test_a_role_too_low_for_the_operation_cannot_approve() -> None:
 
 
 def test_the_confirmation_line_names_the_self_approval_rule() -> None:
-    sa = self_approval_confirmation(ApprovalRule.SA_OPERATOR_SELF_APPROVAL)
-    token_call = self_approval_confirmation(ApprovalRule.TOKEN_CALL_SELF_APPROVAL)
-    break_glass = self_approval_confirmation(ApprovalRule.BREAK_GLASS_SELF_APPROVAL)
+    own = self_approval_confirmation(ApproveDecision("approve:admin_all", "Admin", "own"))
+    other = ApproveDecision("approve:operator_up_to_dangerous", "Operator", "other_person")
 
-    assert sa is not None and "MEHO-Admins" in sa and "MEHO-SA-Operators" not in sa
-    assert sa is not None and "audit log" in sa
-    assert token_call is not None and "came with a token" in token_call
-    assert break_glass is not None and "APPROVAL_ALLOW_SELF_APPROVAL" in break_glass
-    assert self_approval_confirmation(ApprovalRule.REVIEWER) is None
-    assert self_approval_confirmation(ApprovalRule.SA_OPERATOR_OR_ADMIN) is None
+    assert own is not None and "approve:admin_all" in own and "audit log" in own
+    assert self_approval_confirmation(other) is None
     assert self_approval_confirmation(None) is None
 
 
@@ -391,7 +330,8 @@ async def test_rest_list_and_show_carry_the_answer_for_the_caller(
 
     assert listed.status_code == 200, listed.text
     by_id = {row["id"]: row for row in listed.json()}
-    assert by_id[str(own)]["may_approve"] is False
+    # Operator / caution / own = yes.
+    assert by_id[str(own)]["may_approve"] is True
     assert by_id[str(own)]["may_approve_reason"] == "own_change"
     assert by_id[str(others)]["may_approve"] is False
     assert by_id[str(others)]["may_approve_reason"] == "wrong_group"
@@ -450,10 +390,10 @@ async def test_rest_decide_says_it_was_a_self_approval(
 
     assert self_approved.status_code == 200, self_approved.text
     assert self_approved.json()["self_approved"] is True
-    assert self_approved.json()["approval_rule"] == "sa_operator_self_approval"
+    assert self_approved.json()["approval_rule"] == "approve:admin_all"
     assert other_approved.status_code == 200, other_approved.text
     assert other_approved.json()["self_approved"] is False
-    assert other_approved.json()["approval_rule"] == "reviewer"
+    assert other_approved.json()["approval_rule"] == "approve:operator_up_to_dangerous"
 
 
 @pytest.mark.asyncio
@@ -472,99 +412,3 @@ async def test_rest_a_rejection_carries_no_self_approval_fields(
     assert response.status_code == 200, response.text
     assert response.json()["self_approved"] is None
     assert response.json()["approval_rule"] is None
-
-
-# The own-change refusal texts an agent can read: the REST and CLI 403 text
-# (``str`` of the error) and the "may I approve this?" message. Each entry is
-# the text on the main branch and the only changes this text has against it.
-# Every change removes or corrects text; nothing new is added for an agent.
-_MAIN_STEM = (
-    "You cannot approve your own change. Only members of the MEHO-SA-Operators "
-    "and MEHO-Admins groups may approve their own changes. "
-)
-_MAIN_REST_SUFFIX = (
-    " (set APPROVAL_ALLOW_SELF_APPROVAL=true for audited single-operator break-glass)"
-)
-_MAIN_RIGHTS_SUFFIX = (
-    " Or a deployment admin turns on APPROVAL_ALLOW_SELF_APPROVAL for an audited break-glass."
-)
-_MAIN_LOW_WHO = "Ask another operator, an admin or an approver to approve it."
-_MAIN_HIGH_WHO = (
-    "Ask a MEHO-SA-Operator or a MEHO-Admin to approve this dangerous or destructive change."
-)
-_MAIN_TOKEN_WHO = (
-    "This change waits only because it came with a token, so you may "
-    "approve it yourself with a click in the web interface."
-)
-_WHERE = " They find it on the Approvals page of the web interface."
-
-
-def _corrected_who(groups: str) -> str:
-    return f"Ask another person in {groups} to approve it.{_WHERE}"
-
-
-_LOW_GROUPS = "MEHO-Operators or MEHO-Admins"
-_NEW_STEM = (
-    "You cannot approve your own change. Only members of the MEHO-Admins "
-    "group may approve their own changes. "
-)
-_TEXT_CASES = {
-    # case: (main "who may approve" sentence, main has the switch hint, listed change)
-    "caution": (_MAIN_LOW_WHO, True, _corrected_who(_LOW_GROUPS)),
-    "destructive": (_MAIN_HIGH_WHO, False, _corrected_who("MEHO-Admins")),
-    "token-call": (_MAIN_TOKEN_WHO, True, _MAIN_TOKEN_WHO),
-    "routed": (_MAIN_LOW_WHO, True, _corrected_who("MEHO-Admins")),
-    "routed-none": (
-        _MAIN_LOW_WHO,
-        True,
-        "No group may approve this change, so it waits until it expires.",
-    ),
-}
-
-
-def _case_row(case: str) -> ApprovalRequest:
-    if case == "token-call":
-        return _token_call_row()
-    row = _row("destructive" if case == "destructive" else "caution")
-    if case == "routed":
-        row.approver_roles = ["Admins", "Readers"]
-    elif case == "routed-none":
-        row.approver_roles = []
-    return row
-
-
-@pytest.mark.parametrize("case", sorted(_TEXT_CASES))
-def test_own_change_texts_differ_from_main_only_by_the_listed_changes(
-    case: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Each agent-facing refusal text is main's text with only the listed changes.
-
-    The listed changes: the sentence on who may approve their own change names
-    only MEHO-Admins, the "who may approve" sentence names the groups the
-    approve check allows and the Approvals page (or says no group may
-    approve), and the setting hint is removed. Any other change fails here.
-    """
-    monkeypatch.setattr(approval_queue, "routing_enabled", lambda: case.startswith("routed"))
-    main_who, main_has_hint, who = _TEXT_CASES[case]
-    row = _case_row(case)
-    person = _person(_REQUESTER)
-
-    with pytest.raises(approval_queue.SelfApprovalForbiddenError) as refused:
-        approval_queue._check_self_approval(person, row)
-    right = approve_right(person, row)
-
-    prefix = f"operator {_REQUESTER!r} may not approve approval_request {row.id}: "
-    main_rest = prefix + _MAIN_STEM + main_who + (_MAIN_REST_SUFFIX if main_has_hint else "")
-    main_rights = _MAIN_STEM + main_who + (_MAIN_RIGHTS_SUFFIX if main_has_hint else "")
-    listed = [
-        (_MAIN_STEM, _NEW_STEM),
-        (main_who, who),
-        (_MAIN_REST_SUFFIX, ""),
-        (_MAIN_RIGHTS_SUFFIX, ""),
-    ]
-    for old, new in listed:
-        main_rest = main_rest.replace(old, new)
-        main_rights = main_rights.replace(old, new)
-
-    assert str(refused.value) == main_rest
-    assert right.message == main_rights

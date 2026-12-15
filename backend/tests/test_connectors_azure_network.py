@@ -47,7 +47,6 @@ from meho_backplane.db.models import (
     OperationGroup,
     Tenant,
 )
-from meho_backplane.delete_names import write_word_in_op_id
 from meho_backplane.flight_recorder.config import reset_flight_recorder_config_cache_for_testing
 from meho_backplane.jsonflux.query.contract import ResultQuerySpec
 from meho_backplane.operations import dispatch, reset_dispatcher_caches, set_default_reducer
@@ -70,6 +69,7 @@ from tests._azure_fixtures import (
     token_url,
 )
 from tests._result_store_helpers import MemoryResultStore
+from tests._write_words import write_word_in_op_id
 
 RG_HUB = "rg-hub"
 RG_SPOKE = "rg-spoke"

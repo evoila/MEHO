@@ -64,6 +64,7 @@ from ._oidc_jwt_helpers import (
     public_jwks,
 )
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
+from ._step_lists import own_step_lists
 
 
 @pytest.fixture(autouse=True)
@@ -1645,22 +1646,18 @@ def test_post_result_query_query_mode_bad_operator_is_422(
 @pytest.fixture
 def _governed_subop_registry() -> Iterator[None]:
     """Register a synthetic composite child-op surface; tear it down after."""
-    from meho_backplane.operations.governed_subops import (
-        register_governed_subops,
-        reset_governed_subop_registry,
-    )
+    from meho_backplane.operations.governed_subops import register_governed_subops
 
-    reset_governed_subop_registry()
-    register_governed_subops(
-        composite_op_id="vmware.composite.vm.create",
-        connector_id="vault-1.x",  # matches _seed_descriptor's connector natural key
-        sub_op_ids=(
-            "vault.kv.write",
-            "DELETE:/vcenter/vm/{vm}",  # rollback leg — delete-shaped
-        ),
-    )
-    yield
-    reset_governed_subop_registry()
+    with own_step_lists():
+        register_governed_subops(
+            composite_op_id="vmware.composite.vm.create",
+            connector_id="vault-1.x",  # matches _seed_descriptor's connector natural key
+            sub_op_ids=(
+                "vault.kv.write",
+                "DELETE:/vcenter/vm/{vm}",  # rollback leg — delete-shaped
+            ),
+        )
+        yield
 
 
 def test_governed_subops_lists_children_and_flags_rollback(

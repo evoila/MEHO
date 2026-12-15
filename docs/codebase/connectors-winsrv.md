@@ -49,8 +49,7 @@ once. A `caution` op without its own approval flag then waits for an approval
 click; in the web interface it runs at once (`_person_park_reason` in
 `operations/_validate.py`). An agent's call of any op that is not `safe` waits
 for a person (`auth/permissions.py`). An op with a caller-address field
-(`winsrv.storage.iscsi.connect`) waits for a person on every call, and no standing grant
-covers it (`operations/caller_address.py`).
+(`winsrv.storage.iscsi.connect`) counts by its risk level. Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
 
 | op | safety | approval | cmdlet(s) |
 | --- | --- | --- | --- |
@@ -95,8 +94,7 @@ ops return the settings read from the registry, the peers as a list, a
 can take a minute to change after a set.
 
 `peers` is an address from the caller: the server takes its time from those
-hosts. So a standing grant does not cover `winsrv.time.set`, and a person
-approves each call.
+hosts. Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
 
 The four `dangerous` ops (`power.reboot`, `power.shutdown`, `localuser.delete`,
 `feature.remove`) are `requires_approval=True` — a dispatch parks at

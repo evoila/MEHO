@@ -19,7 +19,9 @@
     request      -- dict: the projected request (id / op_id / ...)
     run          -- dict | None: ``result_state``, ``outcome``, ``polling``,
                     ``run_id`` (see ``run_watch.live_run``); None shows the
-                    plain approved card
+                    plain approved card. A run that waits for the requester
+                    also has ``calls_again`` and ``next_step`` (the next
+                    step of the approve answer)
     poll_seconds -- int: how often to ask again
 -#}
 {% from "_icons.html" import icon %}
@@ -175,25 +177,24 @@
     </p>
   {% elif run and run.result_state == "waiting_for_requester" %}
     {#- A secret reveal, or a call whose answer has a field only the caller
-        gets: the approve runs nothing. The person who asked runs it once,
-        and gets the answer in their own reply. -#}
+        gets: the approve runs nothing. The one who asked runs it once, and
+        gets the answer in their own reply. The card of the second case prints
+        the approve answer (``run.next_step``), so its words are right also
+        when the one who approves is the one who asked. -#}
     <span class="grid size-12 place-items-center rounded-full bg-success/15 text-success">
       {{ icon("check", class="size-6") }}
     </span>
     {% if run.calls_again %}
-    <h3 class="text-lg font-semibold">Approved. The person who asked can now send the call once more.</h3>
+    <h3 class="text-lg font-semibold">Approved. The operation did not run.</h3>
     <p class="text-sm text-subtle" data-testid="approval-run-waiting-for-requester">
-      <span class="font-mono">{{ request.op_id }}</span> did not run.
-      The person who asked sends the same call once more with this
-      approval, within a short time. It runs once, and only they get the
-      answer. You do not see it.
+      <span class="font-mono">{{ request.op_id }}</span>:
+      {{ run.next_step }}
     </p>
     {% else %}
     <h3 class="text-lg font-semibold">Approved. The person who asked can now get the value.</h3>
     <p class="text-sm text-subtle" data-testid="approval-run-waiting-for-requester">
-      <span class="font-mono">{{ request.op_id }}</span> did not run.
-      It runs once, when the person who asked fetches the value, within a
-      short time. You do not see the value.
+      <span class="font-mono">{{ request.op_id }}</span>:
+      {{ run.next_step }} You do not see the value.
     </p>
     {% endif %}
   {% elif run and run.result_state == "not_started" %}

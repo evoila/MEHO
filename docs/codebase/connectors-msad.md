@@ -124,27 +124,15 @@ this: a group can be named by name, DN, GUID or SID, and groups can be nested,
 so such a list would miss cases.
 
 A person approves each call of these two. The connector marks them with
-`declare_per_call_approval` (`connectors/msad/op_classes.py`), so no standing
-grant of a service login and no run approval of an automation run covers them.
-MEHO refuses to create such a grant or run approval, and at call time a stored
-one does not clear the wait.
-
-A platform admin can turn approval off for such an operation, for the whole
-install or for one tenant's own copy. Both the console and the REST API or CLI
-need a written reason; the REST API and the CLI also need a fresh sign-in. The
-edit is written to the audit log. After it, a person's call in the web
-console still waits, because these two are `dangerous`. A standing grant or a
-run approval does not cover them.
+`declare_per_call_approval` (`connectors/msad/op_classes.py`), Since release 0.50 that mark no longer decides for them: they are
+`dangerous`, so a person's call waits, and a standing grant or a run approval covers it by its risk level, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
 
 `ou.move` is `dangerous` and declares `changes_rights=True`. The object
 takes the rights it inherits from its new parent, so a move changes who has
 access to it. Its approval flag stays off, like `user.create`. A person's
 call in the web interface waits for an approval click, as for every
-`dangerous` op. A call made with a token waits too, with one difference:
-with the switch `CUSTOM_POLICY` off, a service login with a matching
-standing grant runs the move at once. With `CUSTOM_POLICY` on, the change
-of rights in the domain waits by the fixed rule `target_rights_waits`, and
-no standing grant covers it. A
+`dangerous` op. A call made with a token waits too. Since release 0.50, a standing grant or a run approval covers it by its risk level, up to `dangerous` ([policy.md](policy.md), "The decision of a call"); on a
+target marked high risk the move is `destructive` and always waits. A
 satellite runner does not run it.
 
 The three `dangerous` ops (`user.delete`, `group.delete`, `computer.delete`) are

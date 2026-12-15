@@ -117,7 +117,7 @@ What the command prints depends on your MEHO version:
     meho approvals approve <approval id>
     ```
 
-    The command opens your browser for a fresh sign-in. A tenant admin
+    The command opens your browser for a sign-in. A tenant admin
     may approve their own request. See
     [Approve on the command line](approvals-and-break-glass.md#approve-on-the-command-line).
     `meho approvals list` shows the requests that still wait.
@@ -219,6 +219,38 @@ the login and the connector. The command then exits with 0. A long list
 comes back as a link to the stored result (`result handle:`). See
 [Run your first operations](first-operations.md) for the rest of the
 ladder.
+
+## Multi-step operations wait for a person
+
+A multi-step operation runs other operations as its steps. MEHO looks
+for a stored row for each step: a known operation with its facts. The
+VMware connector package ships no stored rows for these steps. For an
+operation of a connector package, a step with no stored row counts as
+`dangerous`. The operation gets the highest level of itself and its
+steps. For an imported operation, a step with no stored row counts as
+`destructive`.
+
+On a target marked high risk, a step with no stored row counts as
+`destructive`, so the operation is `destructive` too.
+
+**Check one call.** Ask `meho policy explain` with the target of the
+call, for example
+`meho policy explain vmware-rest-9.0 vmware.composite.datastore.dir.create --me --target <target-name>`.
+The answer says if your call runs, waits for a person or is denied, and
+why. When the call waits, the answer also says who may approve it on
+your install.
+[Why does a call run, wait or fail?](policy-file.md#why-does-a-call-run-wait-or-fail-meho-policy-explain)
+explains the answer, how to ask for another login, and what the answer
+does not check.
+[Who is calling](who-is-calling.md) says which calls wait for which kind
+of caller.
+[Who may approve](approvals-and-break-glass.md#who-may-approve) says who
+approves a waiting call.
+`GET /api/v1/operations/governed-subops` lists the steps of an
+operation.
+
+**What comes later.** A later version of the VMware connector package
+ships the step rows with their facts.
 
 ## When it does not work
 

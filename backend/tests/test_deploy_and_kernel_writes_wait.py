@@ -70,6 +70,8 @@ from meho_backplane.operations.service_grants import (
 from meho_backplane.operations.wait_when_set import raise_descriptor_for_params
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
+from tests._run_after_approval_helpers import as_the_asker
 from tests.test_credential_calls_always_wait import (
     _AGENT,
     _SERVICE,
@@ -309,6 +311,10 @@ async def _verdict(
     )
     assert descriptor is not None, row.op_id
     raise_descriptor_for_params(descriptor, params)
+    # An agent needs a grant to ask at all. The "read everything" grant lets
+    # none of the calls that must wait run at once.
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(_TENANT, operator.sub)
     token = work_ref_var.set(_RUN)
     try:
         verdict, reason = await policy_gate(
@@ -358,7 +364,8 @@ async def test_a_step_of_an_approved_run_waits_under_a_grant(
     approved = approved_run_var.set(True)
     token = work_ref_var.set(_RUN)
     try:
-        result = await enforce_subop_policy(
+        result = await as_the_asker(
+            enforce_subop_policy,
             operator=operator,
             connector_id=connector_id_of(row),
             op_id=op_id,
@@ -376,18 +383,27 @@ async def test_a_step_of_an_approved_run_waits_under_a_grant(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("op_id", "params"), _PLAIN_CALLS, ids=_PLAIN_IDS)
-async def test_a_plain_call_keeps_its_grant(op_id: str, params: dict[str, Any]) -> None:
+async def test_a_plain_call_keeps_the_rules_of_the_operation(
+    op_id: str, params: dict[str, Any]
+) -> None:
+    """A plain call is no credential call: it waits by the operation's own rule.
+
+    Each of these operations cannot be undone and has no preview with the
+    "what else is affected" block, so every call of it waits for a person,
+    also under a grant (release 0.50). The reason names that rule, not the
+    credential rule.
+    """
     rows = await _register_all()
     row = _row(rows, op_id)
-    verdict, reason = await _verdict(_service(), row, params)
-    assert verdict is PermissionVerdict.NEEDS_APPROVAL, reason
     await _name_in_every_grant([row])
     verdict, reason = await _verdict(_service(), row, params)
-    assert verdict is PermissionVerdict.AUTO_EXECUTE, reason
+    assert verdict is PermissionVerdict.NEEDS_APPROVAL, reason
+    assert "no_blast_radius_preview" in reason, reason
+    assert "credential_call" not in reason, reason
 
 
 @pytest.mark.asyncio
-async def test_a_plain_sync_and_a_sysctl_grant_cover_the_plain_call_only() -> None:
+async def test_only_the_marked_sync_and_sysctl_call_gets_the_credential_rule() -> None:
     rows = await _register_all()
     calls = (
         ("argocd.app.sync", {"name": "web"}, {"name": "web", "revision": "v2"}),
@@ -401,9 +417,11 @@ async def test_a_plain_sync_and_a_sysctl_grant_cover_the_plain_call_only() -> No
     for op_id, plain, waiting in calls:
         row = _row(rows, op_id)
         verdict, reason = await _verdict(_service(), row, plain)
-        assert verdict is PermissionVerdict.AUTO_EXECUTE, (op_id, reason)
+        assert verdict is PermissionVerdict.NEEDS_APPROVAL, (op_id, reason)
+        assert "credential_call" not in reason, (op_id, reason)
         verdict, reason = await _verdict(_service(), row, waiting)
         assert verdict is PermissionVerdict.NEEDS_APPROVAL, (op_id, reason)
+        assert "credential_call" in reason, (op_id, reason)
 
 
 # ---------------------------------------------------------------------------

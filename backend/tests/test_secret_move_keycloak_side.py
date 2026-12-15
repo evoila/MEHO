@@ -59,6 +59,7 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.grant_approval import is_rights_change
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from tests._fresh_sign_in_proof import fresh_proof
 
 from ._vault_fakes import install_fake_client
 
@@ -223,8 +224,11 @@ async def _ask(params: dict[str, Any]) -> ApprovalRequest:
 
 
 async def _approve(request_id: uuid.UUID, operator: Operator) -> ApprovalRequest:
+    """Approve as *operator*, signed in just now (their own change of rights needs that)."""
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=operator)
+        request = await approve_request(
+            session, request_id, operator=operator, approval_auth=fresh_proof()
+        )
         await session.commit()
         return request
 
@@ -305,7 +309,8 @@ async def test_a_move_between_two_vault_places_is_not_a_change_of_rights(
 
     assert not row.rights_change
     assert not is_rights_change(row)
-    approved = await _approve(row.id, _PLAIN_REVIEWER)
+    # The move is destructive in force: an Admin approves it (Operator / destructive = no).
+    approved = await _approve(row.id, _OTHER_ADMIN)
     assert approved.status == ApprovalRequestStatus.APPROVED.value
 
 

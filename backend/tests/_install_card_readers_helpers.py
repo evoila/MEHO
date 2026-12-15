@@ -4,7 +4,7 @@
 """Shared parts of the tests of the install import card, per reader.
 
 Two made-up tenants: ``TENANT`` (where the import waits) and
-:data:`TENANT_B` (whose stored approver routing the card names).
+:data:`TENANT_B` (whose data a card can name).
 """
 
 from __future__ import annotations
@@ -70,8 +70,6 @@ PLATFORM_ADMIN = reader(TenantRole.TENANT_ADMIN, platform_admin=True)
 
 @pytest.fixture(name="switches")
 def switches_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
     monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "observe")
     get_settings.cache_clear()
     yield
@@ -114,9 +112,10 @@ async def _add_agents_part_for_b(request_id: uuid.UUID) -> None:
 async def ask(client: TestClient, key: Any, *, tenant_data: bool = True) -> uuid.UUID:
     """A platform admin asks for the install import by token; return the request id.
 
-    With *tenant_data* the card names tenant B in ``routing_floor`` and in
-    ``agents_above_limit``. Without it, the card's ``routing_floor`` is an
-    empty list.
+    With *tenant_data* the card names tenant B in ``agents_above_limit``
+    and in one warning, put there by hand. The plan itself names no other
+    tenant: the stored ``routing`` of tenant B decides nothing and is not
+    compared.
     """
     if tenant_data:
         await store_tenant_b_routing()
@@ -124,13 +123,10 @@ async def ask(client: TestClient, key: Any, *, tenant_data: bool = True) -> uuid
     assert asked.status_code == 202, asked.text
     (request,) = await pending_requests()
     card = request.proposed_effect["preview"]
-    if not tenant_data:
-        assert card["diff"]["routing_floor"] == []
-        assert not any(w.startswith(B_WARNING) for w in card["warnings"])
-        return request.id
-    assert [item["tenant_id"] for item in card["diff"]["routing_floor"]] == [B]
-    assert any(w.startswith(B_WARNING) for w in card["warnings"])
-    await _add_agents_part_for_b(request.id)
+    assert "routing_floor" not in card["diff"]
+    assert not any(w.startswith(B_WARNING) for w in card["warnings"])
+    if tenant_data:
+        await _add_agents_part_for_b(request.id)
     return request.id
 
 

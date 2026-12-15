@@ -54,16 +54,10 @@ _SENTINEL = "PLACEHOLDER"
 
 @pytest.fixture(autouse=True)
 def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Pin the settings env so ``get_settings()`` resolves in the classifier.
-
-    Mirrors the convention in ``test_service_grants.py`` -- the
-    delete-shaped branch is single-sourced with the grant guard's
-    ``Settings.service_grant_delete_shaped_patterns``.
-    """
+    """Pin the settings env so ``get_settings()`` resolves in the classifier."""
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -825,20 +819,6 @@ def test_destructive_tag_excludes_body() -> None:
     result = classify_body_exclusion("acme.thing.wipe", tags=["destructive"])
     assert result.excluded is True
     assert result.family == "destructive"
-
-
-def test_delete_shaped_is_single_sourced_with_grant_guard(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The classifier must read the *same* settings tuple the grant guard uses."""
-    monkeypatch.setenv("SERVICE_GRANT_DELETE_SHAPED_PATTERNS", "acme.custom.nuke")
-    get_settings.cache_clear()
-    # The custom pattern now excludes; a formerly delete-shaped default does not.
-    assert classify_body_exclusion("acme.custom.nuke").excluded is True
-    result_default = classify_body_exclusion("thing.remove")
-    # 'thing.remove' is not in the overridden set, and 'remove' is not a
-    # secret-family word -> no longer excluded, proving the source is settings.
-    assert result_default.excluded is False
 
 
 @pytest.mark.parametrize("op_id", ["vmware.vm.list", "GET:/vms", "nsx.segment.get"])

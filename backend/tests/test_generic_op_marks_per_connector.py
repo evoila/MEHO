@@ -63,6 +63,7 @@ from meho_backplane.operations.service_grants import (
 )
 from meho_backplane.policy.shadow import asked_of
 from meho_backplane.settings import get_settings
+from tests._confirmed_facts import confirm_imported_rows
 from tests._op_class_state import kept_op_class_state
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-00000000ab01")
@@ -202,6 +203,8 @@ async def _ingest() -> None:
         ).all()
         for row in rows:
             row.is_enabled = True
+    # A person confirmed the facts, so only a mark of this test makes a call wait.
+    await confirm_imported_rows()
 
 
 async def _start_step() -> int:
@@ -230,7 +233,7 @@ async def _stored_class(product: str, op_id: str) -> str | None:
 
 
 async def _set_approval_flag(product: str, op_id: str) -> None:
-    """Turn the stored approval flag on, so a call waits also without a mark."""
+    """Confirm the row as a delete, so it is ``dangerous`` and a call waits also without a mark."""
     async with get_sessionmaker()() as session, session.begin():
         row = await session.scalar(
             select(EndpointDescriptor).where(
@@ -239,6 +242,7 @@ async def _set_approval_flag(product: str, op_id: str) -> None:
         )
         assert row is not None
         row.requires_approval = True
+        row.deletes = True
 
 
 async def _stored_row(product: str, op_id: str) -> EndpointDescriptor:
@@ -584,23 +588,19 @@ async def test_per_call_mark_holds_for_its_own_connector_only() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mark", ["class", "per_call"])
-async def test_a_grant_stored_before_a_mark_does_not_cover_the_marked_connector(
-    mark: str,
-) -> None:
+async def test_a_grant_stored_before_a_per_call_mark_does_not_cover_the_marked_connector() -> None:
+    """The mark "a person approves each call" refuses the lookup; a class mark does not.
+
+    A grant may cover a ``dangerous`` credential write, so the class of a
+    connector decides nothing here (release 0.50).
+    """
     await _ingest()
     for product in ("alpha", "beta"):
         await _set_approval_flag(product, _CLUSTER)
     await _grant("alpha-rest-1.0", _CLUSTER)
     await _grant("beta-rest-1.0", _CLUSTER)
 
-    if mark == "class":
-        _declare_alpha_classes()
-        await _start_step()
-    else:
-        declare_per_call_approval(
-            ("PATCH:/v1/clusters/{id}",), product="alpha", impl_id="alpha-rest"
-        )
+    declare_per_call_approval(("PATCH:/v1/clusters/{id}",), product="alpha", impl_id="alpha-rest")
 
     assert await _grant_covers("alpha", _CLUSTER) is False
     assert await _grant_covers("beta", _CLUSTER) is True

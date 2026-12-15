@@ -100,11 +100,8 @@ of its own — the descriptor flag is the only knob the connector controls.
 
 The raw write can reach any path of the Proxmox API, also the ones that set
 a password or make an API token. So `op_classes.py` of the connector marks
-it with `declare_credential_capable`: each call waits for a person, and no
-standing grant, no agent grant and no run approval covers it. Grant create,
-agent grant create and run approval create refuse it, and an override does
-not turn its approval off
-([service-principal-grants.md](service-principal-grants.md#credential-calls)).
+it with `declare_credential_capable`: each call counts at least as
+`dangerous`. Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call"). Agent grant create refuses an `auto-execute` row for it.
 The approval card says in one line why the call waits.
 
 ### Reads that change something are refused
@@ -151,9 +148,8 @@ shared rule: a read follows a redirect on the same origin.
 
 Most `proxmox.api.get` calls run at once: nodes, VM lists, VM status and
 `config`, snapshots, storage, tasks. Some paths can return a secret, so
-such a call is a credential call: it waits for a person on every call, also
-for a person's own call, and no standing grant, no agent grant and no run
-approval covers it. `op_classes.py` of the connector tells them apart by
+such a call is a credential call: it counts at least as `dangerous`, so
+it waits for a person, also for a person's own call. Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call"). `op_classes.py` of the connector tells them apart by
 the path (`path_reads_guest_or_secret`, registered with
 `declare_credential_check`):
 

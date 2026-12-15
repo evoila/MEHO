@@ -100,6 +100,7 @@ import structlog
 from fastapi import Depends, HTTPException, Request, status
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from meho_backplane.auth.addon_routes import reject_paired_addon_off_its_routes
 from meho_backplane.auth.caller_record import bind_request_caller
 from meho_backplane.auth.client_identity import bind_request_client
 from meho_backplane.auth.conventions_drift_login import reject_conventions_drift_only_elsewhere
@@ -109,6 +110,7 @@ from meho_backplane.auth.machine_logins import note_machine_login
 from meho_backplane.auth.operator import Operator, PrincipalKind
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.metrics import HTTP_REQUEST_DURATION_SECONDS, HTTP_REQUESTS_TOTAL
+from meho_backplane.targets.caller_view import bind_signed_in_rest_view
 from meho_backplane.tenancy import ensure_tenant
 
 __all__ = [
@@ -609,7 +611,11 @@ async def _bind_operator(request: Request, operator: Operator) -> Operator:
     _reject_runner_outside_gateway(operator, request)
     _reject_kb_limited_login_elsewhere(operator, request)
     reject_conventions_drift_only_elsewhere(operator, request)
+    await reject_paired_addon_off_its_routes(operator, request)
     async with get_sessionmaker()() as session, session.begin():
         await ensure_tenant(operator.tenant_id, session)
         await note_machine_login(session, operator)
+    # Signed in, tenant known: the call reads the targets of the whole
+    # tenant. REST has no MCP profile and no agent connector list.
+    bind_signed_in_rest_view()
     return operator

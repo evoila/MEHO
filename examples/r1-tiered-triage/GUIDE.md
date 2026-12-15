@@ -88,9 +88,8 @@ You have, in this order:
    # expect: agent:r1-cheap-tier-classifier
    ```
    `--grants none` writes no grant: Step 3 adds the four grants of
-   [`permissions.json`](./permissions.json) by hand. With the server
-   setting `AGENT_GRANT_REQUIRED` at `observe` or `on`, MEHO needs this
-   pick. With `on`, the login runs nothing until Step 3 is done
+   [`permissions.json`](./permissions.json) by hand. MEHO always needs
+   this pick. The login runs nothing until Step 3 is done
    ([hosted agents guide](../../docs-site/guides/hosted-agents.md#what-the-agent-may-do-with-no-grants)).
    The `keycloak_client_id` field is the principal's OIDC `sub` —
    the registry sets it to `agent:<name>` so it matches the
@@ -137,8 +136,7 @@ meho agent create r1-deep-tier-investigator \
 ```
 
 `--grants none` again: the login still has no grant at this point, so
-MEHO asks for the pick when the switch is `observe` or `on`. The grants
-come in Step 3.
+MEHO asks for the pick. The grants come in Step 3.
 
 > Note on `--toolset @<path>` / `--output-schema @<path>`: each flag
 > uses `loadJSONObjectFlag` (see

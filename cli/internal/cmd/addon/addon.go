@@ -247,7 +247,16 @@ func printPairingFields(w io.Writer, e *api.PairedAddonRead) {
 	fmt.Fprintf(w, "  addon_contract_version:       %d\n", e.AddonContractVersion)
 	fmt.Fprintf(w, "  addon_min_backplane_version:  %d\n", e.AddonMinBackplaneVersion)
 	fmt.Fprintf(w, "  created_by_sub:               %s\n", e.CreatedBySub)
+	fmt.Fprintf(w, "  operations_access:            %s\n", yesNo(e.OperationsAccess))
 	fmt.Fprintf(w, "  paired_at:                    %s\n", formatTime(e.PairedAt))
 	fmt.Fprintf(w, "  last_seen_at:                 %s\n", formatLastSeen(e.LastSeenAt))
 	fmt.Fprintf(w, "  updated_at:                   %s\n", formatTime(e.UpdatedAt))
+}
+
+// yesNo prints a choice as "yes" or "no".
+func yesNo(value bool) string {
+	if value {
+		return "yes"
+	}
+	return "no"
 }

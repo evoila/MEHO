@@ -3,31 +3,37 @@
 
 """Demo-data seeder for the local UI-dev loop.
 
-Fills the dev SQLite DB + dev Redis stream with realistic-looking
-governance traffic so the operator-console redesign can be judged
-against content instead of empty states:
+Fills the dev database with realistic-looking governance traffic so the
+operator console can be judged against content instead of empty states:
 
 * 4 ``targets`` rows (vCenter / K8s / Vault / Hetzner Robot),
 * ~33 ``graph_node`` + ~44 ``graph_edge`` rows (a small but believable
   DC topology: hosts, VMs, datastores, VLANs, namespaces, pods),
-* ~60 ``audit_log`` rows spread over the last 24 h, each mirrored as a
-  :class:`BroadcastEvent` on the per-tenant stream — every op_class,
-  ok/error/denied statuses, and aggregate-only credential events so the
-  lock-marker path renders.
-
-Payload shapes go through the REAL ``classify_op`` + ``redact_payload``
-so what the feed shows is byte-for-byte what production would show.
+* ~60 ``audit_log`` rows spread over the last 24 h: every op_class and
+  ok/error/denied statuses. Operations are recorded in the audit log
+  only, as in production; the dashboard's "Recent operations", the
+  per-connector list and the Audit page read them from there.
+* a few agent announcements on Broadcast, published with the real
+  :func:`~meho_backplane.broadcast.publisher.publish_agent_announcement`
+  by the fictional ``agent:*`` principals. Each has a fixed
+  ``idempotency_key``, so a second run replays them instead of adding
+  copies. They are stored in the archive first; without a running
+  Valkey the stream wake-up fails soft (``delivery_pending``) and the
+  Broadcast page still shows them. The page shows the last
+  ``BROADCAST_RETENTION_HOURS`` (24 h by default), so after a day use
+  ``--reset`` to bring them back.
 
 Everything is tagged ``discovered_by="dev-seed"`` (nodes/edges) or uses
-the fictional ``*@example.test`` / ``agent:*`` principals (audit rows), so
-``--reset`` can cleanly remove it all.
+the fictional ``*@example.test`` / ``agent:*`` principals (audit rows,
+announcements), so ``--reset`` can cleanly remove it all.
 
-Usage (from ``backend/``, env sourced like devserver):
+Usage (from ``backend/``, env sourced like devserver, after
+``bash dev/run.sh`` has migrated the database):
 
     set -a; source dev/.env.dev; set +a
     uv run python -m dev.seed_demo            # one-shot seed (idempotent)
     uv run python -m dev.seed_demo --reset    # wipe dev-seed data, re-seed
-    uv run python -m dev.seed_demo --live     # + publish an event every 3-5 s
+    uv run python -m dev.seed_demo --live     # + one audit row every 3-5 s
 
 Never deployed; lives outside ``src/`` like ``devserver.py``.
 """
@@ -36,19 +42,32 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
+import json
 import random
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from dev.tenant import dev_tenant_id
 from sqlalchemy import delete, select
 
-from meho_backplane.broadcast.client import dispose_broadcast_client, get_broadcast_client
-from meho_backplane.broadcast.events import BroadcastEvent, classify_op, redact_payload
-from meho_backplane.broadcast.publisher import publish_event
+from meho_backplane.auth.agent_admission import AgentAdmission
+from meho_backplane.broadcast.agent_events import PlannedOpClass
+from meho_backplane.broadcast.announcement_claims import Phase, build_trusted_announcement
+from meho_backplane.broadcast.client import dispose_broadcast_client
+from meho_backplane.broadcast.events import classify_op
+from meho_backplane.broadcast.publisher import publish_agent_announcement
 from meho_backplane.db.engine import dispose_engine, get_sessionmaker
-from meho_backplane.db.models import AuditLog, GraphEdge, GraphNode, Target
+from meho_backplane.db.models import (
+    AgentAnnouncement,
+    AuditEventClass,
+    AuditLog,
+    GraphEdge,
+    GraphNode,
+    Target,
+)
 
 SEED_SOURCE = "dev-seed"
 
@@ -110,20 +129,96 @@ OP_TEMPLATES: tuple[tuple[str, str, str, str | None, dict[str, object]], ...] = 
 _RESULT_CHOICES = ("ok",) * 10 + ("error", "error") + ("denied",)
 
 
-def _build_event(
+@dataclass(frozen=True)
+class _Announcement:
+    """One step of a fictional agent's claim on Broadcast."""
+
+    agent: str
+    key: str
+    phase: Phase
+    activity: str
+    targets: tuple[str, ...]
+    planned_op_class: PlannedOpClass | None
+    ttl_minutes: int | None
+    age: timedelta
+
+
+# Steps of one claim share the key prefix; a completion continues the
+# start before it with the same prefix. Keys are fixed so a second run
+# replays the stored steps instead of opening new claims.
+ANNOUNCEMENTS: tuple[_Announcement, ...] = (
+    _Announcement(
+        agent="agent:patch-scout",
+        key="dev-seed:patch-scout:esx-fra1-02-firmware",
+        phase="start",
+        activity="draining esx-fra1-02 for a firmware update; VMs move to esx-fra1-01 and -03",
+        targets=("vcenter-fra1",),
+        planned_op_class="write",
+        ttl_minutes=120,
+        age=timedelta(hours=3),
+    ),
+    _Announcement(
+        agent="agent:patch-scout",
+        key="dev-seed:patch-scout:esx-fra1-02-firmware",
+        phase="completion",
+        activity="esx-fra1-02 is back in the cluster with the new firmware; VMs rebalanced",
+        targets=("vcenter-fra1",),
+        planned_op_class=None,
+        ttl_minutes=None,
+        age=timedelta(hours=2, minutes=10),
+    ),
+    _Announcement(
+        agent="agent:vm-rightsizer",
+        key="dev-seed:vm-rightsizer:prod-memory-review",
+        phase="start",
+        activity="reviewing memory on cache-prod-01 and api-prod-0*; any resize goes to approval",
+        targets=("vcenter-fra1",),
+        planned_op_class="read",
+        ttl_minutes=240,
+        age=timedelta(minutes=40),
+    ),
+    _Announcement(
+        agent="agent:cert-rotator",
+        key="dev-seed:cert-rotator:ingress-tls",
+        phase="start",
+        activity="rotating the ingress TLS certificates in k8s-prod; issuer key from vault-core",
+        targets=("k8s-prod", "vault-core"),
+        planned_op_class="credential_read",
+        ttl_minutes=60,
+        age=timedelta(minutes=8),
+    ),
+)
+AGENT_SUBS = tuple(s for s, _ in AGENTS)
+
+
+def _build_audit_row(
     tenant_id: uuid.UUID,
     rng: random.Random,
     occurred_at: datetime,
-    audit_id: uuid.UUID,
-) -> tuple[AuditLog, BroadcastEvent]:
-    """One coherent (audit row, broadcast event) pair from a template."""
+    target_ids: dict[str, uuid.UUID],
+) -> AuditLog:
+    """One audit row from a template, shaped like a dispatcher row.
+
+    A ran operation (ok or error) is an ``operation_execution`` row, the
+    class the dashboard's "Recent operations" and the per-connector list
+    read. A denied call is a ``policy_decision`` row: the gate stopped it
+    before it ran, so it shows on the Audit page only. Like the
+    dispatcher, the payload carries a hash of the parameters, not the
+    parameters.
+    """
     op_id, method, path, target_name, raw_params = rng.choice(OP_TEMPLATES)
     sub, name = rng.choice(HUMANS + AGENTS)
     result_status = rng.choice(_RESULT_CHOICES)
-    op_class = classify_op(op_id)
     status_code = {"ok": 200, "error": 502, "denied": 403}[result_status]
-    row = AuditLog(
-        id=audit_id,
+    event_class = (
+        AuditEventClass.POLICY_DECISION
+        if result_status == "denied"
+        else AuditEventClass.OPERATION_EXECUTION
+    )
+    params_hash = hashlib.sha256(json.dumps(raw_params, sort_keys=True).encode()).hexdigest()
+    return AuditLog(
+        id=uuid.uuid4(),
+        event_class=event_class,
         occurred_at=occurred_at,
         operator_sub=sub,
         method=method,
@@ -131,26 +226,37 @@ def _build_event(
         status_code=status_code,
         request_id=uuid.uuid4(),
         duration_ms=Decimal(str(round(rng.uniform(8, 900), 1))),
-        payload={"op_id": op_id, "params": raw_params},
+        payload={
+            "op_id": op_id,
+            "op_class": classify_op(op_id),
+            "result_status": result_status,
+            "principal_name": name,
+            "params_hash": params_hash,
+        },
         tenant_id=tenant_id,
+        target_id=target_ids.get(target_name) if target_name else None,
     )
-    event = BroadcastEvent(
-        event_id=uuid.uuid4(),
-        ts=occurred_at,
-        tenant_id=tenant_id,
-        principal_sub=sub,
-        principal_name=name,
-        target_name=target_name,
-        op_id=op_id,
-        op_class=op_class,
-        result_status=result_status,
-        audit_id=audit_id,
-        payload=redact_payload(op_class, raw_params, result_status),
-    )
-    return row, event
+
+
+async def _target_ids(maker, tenant_id: uuid.UUID) -> dict[str, uuid.UUID]:
+    """The ids of the seeded targets, by name."""
+    async with maker() as session:
+        rows = await session.execute(
+            select(Target.name, Target.id).where(
+                Target.tenant_id == tenant_id,
+                Target.name.in_(tuple(n for n, _, _ in TARGETS)),
+            )
+        )
+        return dict(rows.tuples().all())
 
 
 async def _reset(maker, tenant_id: uuid.UUID) -> None:
+    """Delete what the seeder wrote, in the database only.
+
+    The stream ``meho:feed:{tenant_id}`` is left alone: it only wakes
+    live watchers, and readers read the announcement archive. Deleting it
+    would also drop the wake-ups of announcements the seeder did not write.
+    """
     async with maker() as session, session.begin():
         await session.execute(
             delete(GraphEdge).where(
@@ -171,13 +277,17 @@ async def _reset(maker, tenant_id: uuid.UUID) -> None:
             )
         )
         await session.execute(
+            delete(AgentAnnouncement).where(
+                AgentAnnouncement.tenant_id == tenant_id,
+                AgentAnnouncement.owner_sub.in_(AGENT_SUBS),
+            )
+        )
+        await session.execute(
             delete(Target).where(
                 Target.tenant_id == tenant_id,
                 Target.name.in_(tuple(n for n, _, _ in TARGETS)),
             )
         )
-    client = get_broadcast_client()
-    await client.delete(f"meho:feed:{tenant_id}")
     print("[seed] reset complete")
 
 
@@ -293,61 +403,112 @@ async def _seed_topology(maker, tenant_id: uuid.UUID, rng: random.Random, now: d
 
 
 async def _seed_traffic(maker, tenant_id: uuid.UUID, rng: random.Random, now: datetime) -> int:
-    """Insert audit rows + mirror broadcast events; return the row count.
+    """Insert audit rows over the last 24 h; return the row count.
 
-    Chronological over the last 24 h so the history pane reads
-    naturally top-to-bottom.
+    Chronological, so the audit history reads naturally top-to-bottom.
     """
+    target_ids = await _target_ids(maker, tenant_id)
     offsets = sorted(rng.uniform(0, 24 * 3600) for _ in range(60))
     async with maker() as session, session.begin():
-        events: list[BroadcastEvent] = []
         for off in offsets:
             occurred_at = now - timedelta(seconds=24 * 3600 - off)
-            row, event = _build_event(tenant_id, rng, occurred_at, uuid.uuid4())
-            session.add(row)
-            events.append(event)
-    for event in events:
-        await publish_event(event)
+            session.add(_build_audit_row(tenant_id, rng, occurred_at, target_ids))
     return len(offsets)
+
+
+async def _seed_announcements(tenant_id: uuid.UUID, now: datetime) -> int:
+    """Publish :data:`ANNOUNCEMENTS`; return how many were new.
+
+    Safe to run again: a step whose key is stored replays, and a
+    completion continues the claim its start was stored with.
+    """
+    claims: dict[str, uuid.UUID | None] = {}
+    written = 0
+    for step in ANNOUNCEMENTS:
+        key = f"{step.key}:{step.phase}"
+        admission = AgentAdmission(
+            source="agent_principal",
+            owner_sub=step.agent,
+            principal_sub=step.agent,
+            actor_sub=None,
+            run_id=None,
+            work_ref=None,
+        )
+        event = build_trusted_announcement(
+            admission,
+            tenant_id=tenant_id,
+            activity=step.activity,
+            target=step.targets[0] if len(step.targets) == 1 else None,
+            targets=list(step.targets),
+            scope=None,
+            planned_op_class=step.planned_op_class,
+            ttl_minutes=step.ttl_minutes,
+            work_ref=None,
+            run_id=None,
+            phase=step.phase,
+            claim_id=claims.get(step.key),
+            idempotency_key=key,
+            ts=now - step.age,
+        )
+        result = await publish_agent_announcement(event, idempotency_key=key)
+        claims[step.key] = result.event.claim_id
+        if not result.replayed:
+            written += 1
+    return written
 
 
 async def _seed(maker, tenant_id: uuid.UUID, rng: random.Random) -> None:
     now = datetime.now(UTC)
     node_count = await _seed_topology(maker, tenant_id, rng, now)
-    event_count = await _seed_traffic(maker, tenant_id, rng, now)
-    print(f"[seed] {len(TARGETS)} targets, {node_count} nodes, ~44 edges, "
-          f"{event_count} audit rows + broadcast events")
+    row_count = await _seed_traffic(maker, tenant_id, rng, now)
+    print(f"[seed] {len(TARGETS)} targets, {node_count} nodes, ~44 edges, {row_count} audit rows")
+
+
+async def seed_demo(maker, *, reset: bool = False) -> uuid.UUID:
+    """Seed the ``default`` tenant; return its id.
+
+    Topology and audit rows are written once (``reset`` deletes them
+    first). The announcements are published on every run; their fixed
+    keys keep them from repeating.
+    """
+    async with maker() as session:
+        tenant_id = await dev_tenant_id(session)
+    if reset:
+        await _reset(maker, tenant_id)
+    if await _already_seeded(maker, tenant_id):
+        print("[seed] already seeded (use --reset to re-seed)")
+    else:
+        await _seed(maker, tenant_id, random.Random(42))
+    announced = await _seed_announcements(tenant_id, datetime.now(UTC))
+    print(f"[seed] {announced} new of {len(ANNOUNCEMENTS)} agent announcements")
+    return tenant_id
 
 
 async def _live(maker, tenant_id: uuid.UUID, rng: random.Random) -> None:
-    print("[seed] live mode: publishing one event every 3-5 s (Ctrl-C to stop)")
+    """Add one audit row every 3-5 s; "Recent operations" refreshes every 5 s."""
+    print("[seed] live mode: one audit row every 3-5 s (Ctrl-C to stop)")
+    target_ids = await _target_ids(maker, tenant_id)
     while True:
-        audit_id = uuid.uuid4()
-        row, event = _build_event(tenant_id, rng, datetime.now(UTC), audit_id)
+        row = _build_audit_row(tenant_id, rng, datetime.now(UTC), target_ids)
         async with maker() as session, session.begin():
             session.add(row)
-        await publish_event(event)
-        print(f"[live] {event.op_id} ({event.op_class}/{event.result_status}) by {event.principal_sub}")
+        payload = row.payload
+        print(
+            f"[live] {payload['op_id']} ({payload['op_class']}/{payload['result_status']}) "
+            f"by {row.operator_sub}"
+        )
         await asyncio.sleep(rng.uniform(3, 5))
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reset", action="store_true", help="delete dev-seed data first, then re-seed")
-    parser.add_argument("--live", action="store_true", help="after seeding, publish a synthetic event every 3-5 s")
+    parser.add_argument("--live", action="store_true", help="then add an audit row every 3-5 s")
     args = parser.parse_args()
 
     maker = get_sessionmaker()
-    rng = random.Random(42)
     try:
-        async with maker() as session:
-            tenant_id = await dev_tenant_id(session)
-        if args.reset:
-            await _reset(maker, tenant_id)
-        if await _already_seeded(maker, tenant_id):
-            print("[seed] already seeded (use --reset to re-seed)")
-        else:
-            await _seed(maker, tenant_id, rng)
+        tenant_id = await seed_demo(maker, reset=args.reset)
         if args.live:
             await _live(maker, tenant_id, random.Random())
     except KeyboardInterrupt:

@@ -58,6 +58,7 @@ from meho_backplane.mcp.server import McpInvalidParamsError
 from meho_backplane.mcp.tools import connector_admin
 from meho_backplane.mcp_profile_config import parse_connector_profiles
 from meho_backplane.operations._validate import policy_gate
+from meho_backplane.policy.stamp import take_rule
 from meho_backplane.settings import get_settings
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
@@ -418,19 +419,21 @@ def test_profile_denial(
 async def test_policy_gate_denies_before_the_person_rules(
     profile: str, connector_id: str, method: str
 ) -> None:
-    """The profile's deny wins, also for an admin, and no grant is read."""
-    with patch(
-        "meho_backplane.operations._validate._verdict_with_shadow", new=AsyncMock()
-    ) as person_rules:
-        verdict, reason = await policy_gate(
-            operator=_operator(profile, TenantRole.TENANT_ADMIN),
-            descriptor=_descriptor(method, "dangerous" if method != "GET" else "safe"),
-            target=None,
-            connector_id=connector_id,
-        )
+    """The profile's deny wins, also for an admin: the policy model is not asked.
+
+    The audit rule of the call names the profile refusal, not a rule of the
+    model, so no agent rule and no grant decided.
+    """
+    verdict, reason = await policy_gate(
+        operator=_operator(profile, TenantRole.TENANT_ADMIN),
+        descriptor=_descriptor(method, "dangerous" if method != "GET" else "safe"),
+        target=None,
+        connector_id=connector_id,
+    )
     assert verdict is PermissionVerdict.DENY
     assert reason is not None and profile in reason
-    person_rules.assert_not_awaited()
+    stamp = take_rule()
+    assert stamp is not None and stamp.label() == "gate:mcp_profile"
 
 
 # ---------------------------------------------------------------------------

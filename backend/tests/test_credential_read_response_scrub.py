@@ -39,12 +39,10 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import respx
-from fastapi import HTTPException, Response
 from httpx import ASGITransport
 from sqlalchemy import select, update
 
 from meho_backplane.api.v1 import approvals as approvals_api
-from meho_backplane.api.v1.approval_reveal import reveal_approved_request
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.broadcast.events import scrub_secret_named_values
 from meho_backplane.connectors import OperationResult
@@ -574,7 +572,9 @@ async def test_preview_of_a_reveal_reports_the_wait_of_the_real_call(
     assert (hidden["safety_level"], hidden["requires_approval"]) == ("safe", False)
     assert hidden["policy_verdict"] == "auto-execute"
 
-    revealed = await preview_dispatch(**call, params={"path": "app/db", "reveal_secret": True})
+    revealed = await preview_dispatch(
+        **call, params={"path": "app/db", "reveal_secret": True}, console_value_page=True
+    )
     assert (revealed["safety_level"], revealed["requires_approval"]) == ("caution", True)
     assert revealed["policy_verdict"] == "needs-approval"
     assert revealed["status"] != "error", revealed
@@ -957,26 +957,23 @@ async def test_read_op_http_error_body_hides_the_value_of_a_pair_with_an_escaped
     assert _REDACTED in json.dumps(row.payload["error"])
 
 
-async def test_rest_reveal_route_gives_the_link_and_uses_up_nothing(
+async def test_a_fetch_outside_the_value_page_is_refused_and_uses_up_nothing(
     stub_embedding_service: AsyncMock,
 ) -> None:
-    """``POST /api/v1/approvals/{id}/reveal``: 409 for the asker; 403 and 404 for others."""
+    """A fetch without the mark of the value page gives no value, also for the asker."""
     await _register_vault_read(stub_embedding_service)
     request_id = await _approved_reveal()
 
-    with pytest.raises(HTTPException) as forbidden:
-        await reveal_approved_request(request_id, Response(), operator=_REVIEWER)
-    assert forbidden.value.status_code == 403
-    with pytest.raises(HTTPException) as missing:
-        await reveal_approved_request(uuid4(), Response(), operator=_make_operator())
-    assert missing.value.status_code == 404
+    with pytest.raises(ResultAccessForbiddenError):
+        await fetch_approved_reveal(_REVIEWER, request_id)
+    with pytest.raises(ApprovalNotFoundError):
+        await fetch_approved_reveal(_make_operator(), uuid4())
 
     for _ in range(2):
-        with pytest.raises(HTTPException) as link:
-            await reveal_approved_request(request_id, Response(), operator=_make_operator())
-        assert link.value.status_code == 409
-        assert str(link.value.detail).startswith("reveal_console_only: ")
-        assert _PASSWORD_SECRET not in str(link.value.detail)
+        with pytest.raises(RevealFetchRefusedError) as refused:
+            await fetch_approved_reveal(_make_operator(), request_id)
+        assert refused.value.code == "console_only"
+        assert _PASSWORD_SECRET not in refused.value.message
 
     result = await _on_value_page(_make_operator(), request_id)
     assert result.result is not None

@@ -7,25 +7,19 @@ Each case asks over REST with a real token (``GET /api/v1/policy/export``,
 then ``POST /api/v1/policy/import`` with the exported text) and then reads
 the stored rows.
 
-* A tenant with no stored bindings: with approver routing on, the export
-  writes the shipped bindings only as a comment. The import answers
-  "No change.", nothing waits, and the stored row stays as it was. This
-  holds with ``CUSTOM_POLICY`` on, with ``POLICY_APPROVER_ROUTING`` on and
-  ``CUSTOM_POLICY`` off, and with routing off.
+* A tenant with no stored bindings: the export has no bindings and no
+  comment about them. The import answers "No change.", nothing waits, and
+  the stored row stays as it was.
 * A tenant with stored bindings: the export writes them as stored, and
   the import answers "No change.".
 * The guide's example of personal agent rules (no bindings) exports and
   imports again with "No change.".
-* With routing off, the export has no bindings and no comment about them,
-  as before.
 * A stored row with the old kinds ``SA-Operators`` and ``Approvers`` exports
-  them as stored, and the import answers "No change.": they mean
-  ``Operators`` and ``Readers``.
-* With every switch off, the preview compares an old kind as written, as
-  before: ``SA-Operators`` against ``Operators`` is one changed binding.
-* A file near the import's size limit: the comment gets shorter, so the
-  export still imports again with "No change.". This holds also for a group
-  name with a ``#``, a quote, a colon and a line break.
+  them as stored, and the import answers "No change.".
+* The preview compares an old kind as written: ``SA-Operators`` against
+  ``Operators`` is one changed binding.
+* A file near the import's size limit exports and imports again with
+  "No change.".
 
 Drives the production ``meho_backplane.main:app``. DB is the autouse
 per-test SQLite + ``alembic upgrade head``.
@@ -90,36 +84,14 @@ _BOUND: dict[str, Any] = {
     ],
 }
 
-#: The switch sets: CUSTOM_POLICY on; routing on and CUSTOM_POLICY off; routing off.
-#: The import needs POLICY_CLASSIFICATION when CUSTOM_POLICY is off.
-_CUSTOM = {"CUSTOM_POLICY": "true"}
-_ROUTING = {"POLICY_APPROVER_ROUTING": "true", "POLICY_CLASSIFICATION": "true"}
-_NO_ROUTING = {"POLICY_CLASSIFICATION": "true"}
-_SWITCH_NAMES = ("CUSTOM_POLICY", "POLICY_APPROVER_ROUTING", "POLICY_CLASSIFICATION")
 
-
-@pytest.fixture(name="switches")
-def switches_fixture(
-    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
-) -> Iterator[bool]:
-    """Set the switch set of the test's parameter; yields whether routing is on."""
-    values: dict[str, str] = request.param
-    for name in _SWITCH_NAMES:
-        monkeypatch.delenv(name, raising=False)
-    for name, value in values.items():
-        monkeypatch.setenv(name, value)
+@pytest.fixture
+def no_fresh_sign_in(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """An approve needs no fresh sign-in."""
     monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "observe")
     get_settings.cache_clear()
-    yield "POLICY_CLASSIFICATION" not in values or "POLICY_APPROVER_ROUTING" in values
+    yield
     get_settings.cache_clear()
-
-
-_ALL_SETS = pytest.mark.parametrize(
-    "switches",
-    [_CUSTOM, _ROUTING, _NO_ROUTING],
-    ids=["custom", "routing", "no-routing"],
-    indirect=True,
-)
 
 
 async def _store(document: dict[str, Any] | None) -> None:
@@ -170,10 +142,10 @@ def _assert_no_change(answer: Any) -> None:
 
 
 @pytest.mark.asyncio
-@_ALL_SETS
+@pytest.mark.usefixtures("no_fresh_sign_in")
 @pytest.mark.parametrize("stored", [None, _NO_BINDINGS], ids=["no-row", "row-without-bindings"])
 async def test_a_tenant_without_stored_bindings_imports_its_export_with_no_change(
-    client: TestClient, switches: bool, stored: dict[str, Any] | None
+    client: TestClient, stored: dict[str, Any] | None
 ) -> None:
     await _store(stored)
     before = await _rows()
@@ -185,17 +157,13 @@ async def test_a_tenant_without_stored_bindings_imports_its_export_with_no_chang
     parsed = parse_policy_file(text.encode())
     assert parsed.mistakes == [] and parsed.model is not None
     assert "bindings" not in document_of(parsed.model)
-    if switches:
-        assert _NOTE in text
-        assert "# - match:\n#     group: /MEHO-SA-Operators\n" in text
-    else:
-        assert "bindings" not in text
+    assert "bindings" not in text
 
 
 @pytest.mark.asyncio
-@_ALL_SETS
+@pytest.mark.usefixtures("no_fresh_sign_in")
 async def test_a_tenant_with_stored_bindings_imports_its_export_with_no_change(
-    client: TestClient, switches: bool
+    client: TestClient,
 ) -> None:
     await _store(_BOUND)
     before = await _rows()
@@ -209,9 +177,9 @@ async def test_a_tenant_with_stored_bindings_imports_its_export_with_no_change(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("switches", [_CUSTOM], ids=["custom"], indirect=True)
+@pytest.mark.usefixtures("no_fresh_sign_in")
 async def test_the_guide_example_of_agent_rules_imports_its_export_with_no_change(
-    client: TestClient, switches: bool
+    client: TestClient,
 ) -> None:
     # The example's rule allows `dangerous`: the install's outer limit must allow it too.
     await set_limit("dangerous")
@@ -225,17 +193,12 @@ async def test_the_guide_example_of_agent_rules_imports_its_export_with_no_chang
     _assert_no_change(answer)
     assert await _rows() == before
     assert "name: admins-assistant" in text
-    assert _NOTE in text
 
 
 @pytest.mark.asyncio
-async def test_with_every_switch_off_the_export_is_as_before(
+async def test_the_export_is_as_before(
     _settings_env: None,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for name in _SWITCH_NAMES:
-        monkeypatch.delenv(name, raising=False)
-    get_settings.cache_clear()
     await _store(None)
     async with get_sessionmaker()() as session:
         empty = await export_policy(session, scope="tenant", tenant_id=TENANT)
@@ -250,37 +213,9 @@ async def test_with_every_switch_off_the_export_is_as_before(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("switches", [_CUSTOM, _ROUTING], ids=["custom", "routing"], indirect=True)
-async def test_a_stored_row_with_the_old_kinds_imports_its_export_with_no_change(
-    client: TestClient, switches: bool
-) -> None:
-    # A row stored before the old kinds were read as the new ones keeps them as written.
-    old_kinds = {
-        **_NO_BINDINGS,
-        "bindings": [
-            {"match": {"group": "/MEHO-SA-Ops/Net"}, "kind": "SA-Operators", "categories": ["*"]},
-            {"match": {"group": "/MEHO-Approvers/Net"}, "kind": "Approvers", "categories": ["*"]},
-        ],
-    }
-    await _store(old_kinds)
-    before = await _rows()
-
-    text, answer = _round_trip(client)
-
-    _assert_no_change(answer)
-    assert await _rows() == before
-    assert "  kind: SA-Operators\n" in text
-    assert "  kind: Approvers\n" in text
-
-
-@pytest.mark.asyncio
-async def test_with_every_switch_off_the_preview_compares_an_old_kind_as_written(
+async def test_the_preview_compares_an_old_kind_as_written(
     client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for name in _SWITCH_NAMES:
-        monkeypatch.delenv(name, raising=False)
-    get_settings.cache_clear()
     old = {"match": {"group": "/T/G"}, "kind": "SA-Operators", "categories": ["*"]}
     new = {**old, "kind": "Operators"}
     stored = {**_NO_BINDINGS, "bindings": [old]}
@@ -331,40 +266,27 @@ def _big_document(count: int, description: str = "x") -> dict[str, Any]:
 
 
 async def _export_size(document: dict[str, Any]) -> int:
-    """The bytes of the tenant's export with routing off: the file without any note."""
+    """The bytes of the tenant's export."""
     await _store(document)
     async with get_sessionmaker()() as session:
         return len((await export_policy(session, scope="tenant", tenant_id=TENANT)).encode())
 
 
-async def _fill_to(monkeypatch: pytest.MonkeyPatch, room: int) -> None:
-    """Store a document whose export leaves *room* bytes free, then turn ``CUSTOM_POLICY`` on."""
-    # Size the file with routing off, so the export holds no note.
-    monkeypatch.delenv("CUSTOM_POLICY")
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    get_settings.cache_clear()
+async def _fill_to(room: int) -> None:
+    """Store a document whose export leaves *room* bytes free."""
     one = await _export_size(_big_document(1))
     per_entry = await _export_size(_big_document(2)) - one
     count = 1 + (MAX_POLICY_BYTES - room - 1000 - one) // per_entry
     description = "x" * (1 + MAX_POLICY_BYTES - room - await _export_size(_big_document(count)))
     assert await _export_size(_big_document(count, description)) == MAX_POLICY_BYTES - room
-    monkeypatch.setenv("CUSTOM_POLICY", "true")
-    get_settings.cache_clear()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("switches", [_CUSTOM], ids=["custom"], indirect=True)
-@pytest.mark.parametrize(
-    ("room", "short"), [(400, True), (20, False)], ids=["short-note", "no-room-for-a-note"]
-)
+@pytest.mark.usefixtures("no_fresh_sign_in")
 async def test_a_file_near_the_size_limit_imports_its_export_with_no_change(
     client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-    switches: bool,
-    room: int,
-    short: bool,
 ) -> None:
-    await _fill_to(monkeypatch, room)
+    await _fill_to(20)
     before = await _rows()
 
     text, answer = _round_trip(client)
@@ -373,30 +295,4 @@ async def test_a_file_near_the_size_limit_imports_its_export_with_no_change(
     assert await _rows() == before
     assert len(text.encode()) <= MAX_POLICY_BYTES
     assert _NOTE not in text
-    assert ("Shipped bindings in force:\n# - /MEHO-Readers (Readers)\n" in text) is short
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("switches", [_CUSTOM], ids=["custom"], indirect=True)
-async def test_the_short_note_writes_an_odd_group_name_so_the_export_imports_again(
-    client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-    switches: bool,
-) -> None:
-    # A group name with a `#`, a quote, a colon and a line break.
-    monkeypatch.setenv("JWT_ROLE_GROUPS", "MEHO-Readers,Net#1: 'a'\nb-Operators")
-    await _fill_to(monkeypatch, 400)
-    before = await _rows()
-
-    text, answer = _round_trip(client)
-
-    _assert_no_change(answer)
-    assert await _rows() == before
-    assert _NOTE not in text
-    note = text[text.index("# No bindings are stored") :]
-    assert note.startswith(
-        "# No bindings are stored for this tenant. Shipped bindings in force:\n"
-        "# - /MEHO-Readers (Readers)\n"
-    )
-    assert "Net#1: ''a''" in note
-    assert all(line.startswith("# ") or line == "#" for line in note.splitlines())
+    assert "Shipped bindings in force:\n# - /MEHO-Readers (Readers)\n" not in text

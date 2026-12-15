@@ -1,22 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Bindings without stored bindings change no login (``POLICY_APPROVER_ROUTING``).
+"""The login path applies no binding.
 
-A tenant without stored bindings uses the shipped bindings. For every
-login shape below, the switch on gives the same answer, the same role and
-the same approve flags as the switch off:
+No tenant below has stored bindings. For every login shape below, the
+login gets its answer, its role and its approve flags from the token, and
+no login notes a bound kind (``bound_kind`` stays ``None``):
 
-* They count only for a login without a tenant list (``meho_tenants``):
-  the ``groups`` claim is not per tenant, so for a login with a list the
-  list entry of the current tenant decides, as with the switch off.
-* A shipped binding counts only when its kind gives the same approve
-  flags as the token. So the group alone never gives or takes the
-  approve right.
+* For a login with a tenant list (``meho_tenants``), the list entry of the
+  current tenant decides.
+* A group alone never gives or takes the approve right.
 
-The one difference: a login without a tenant list that matches a shipped
-binding notes its kind and categories (``bound_kind``,
-``bound_categories``). See :mod:`meho_backplane.policy.bindings`.
+See :mod:`meho_backplane.policy.bindings`.
 """
 
 from __future__ import annotations
@@ -54,7 +49,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "JWT_ROLE_GROUPS",
         "JWT_SELF_APPROVER_GROUP",
         "JWT_TENANTS_CLAIM_NAME",
-        "POLICY_APPROVER_ROUTING",
     ):
         monkeypatch.delenv(name, raising=False)
     get_settings.cache_clear()
@@ -76,11 +70,6 @@ async def _no_stored_bindings(_settings_env: None, monkeypatch: pytest.MonkeyPat
         return _TENANT_C if wanted in ("lab-c", str(_TENANT_C)) else None
 
     monkeypatch.setattr(current_tenant, "_find_existing_tenant", _lookup)
-
-
-def _switch(monkeypatch: pytest.MonkeyPatch, *, on: bool) -> None:
-    monkeypatch.setenv("POLICY_APPROVER_ROUTING", "true" if on else "false")
-    get_settings.cache_clear()
 
 
 async def _login(
@@ -165,23 +154,20 @@ async def test_a_group_of_another_tenant_decides_no_kind_in_this_tenant(
     groups_b: str,
     want: tuple[bool, bool],
 ) -> None:
-    """Switch on, full group paths on, no stored bindings in tenant B."""
+    """Full group paths, no stored bindings in tenant B."""
     claims = _listed(
         [_entry(_TENANT_A, "lab-a", entry_a), _entry(_TENANT_B, "lab-b", entry_b)],
         groups=[groups_a, groups_b],
     )
-    _switch(monkeypatch, on=False)
-    off = await _login(monkeypatch, claims, "lab-b")
-    _switch(monkeypatch, on=True)
-    on = await _login(monkeypatch, claims, "lab-b")
-    assert isinstance(off, Operator) and isinstance(on, Operator)
-    assert on.tenant_id == _TENANT_B
-    assert (on.approver, on.self_approver) == (off.approver, off.self_approver) == want
-    assert on == off
+    login = await _login(monkeypatch, claims, "lab-b")
+    assert isinstance(login, Operator)
+    assert login.tenant_id == _TENANT_B
+    assert (login.approver, login.self_approver) == want
+    assert login.bound_kind is None
 
 
 # ---------------------------------------------------------------------------
-# Every login shape: switch on without stored bindings == switch off
+# Every login shape: no bound kind
 # ---------------------------------------------------------------------------
 
 _A_READERS = _entry(_TENANT_A, "lab-a", "Readers")
@@ -306,27 +292,15 @@ _SHAPES: list[Any] = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("claims", "header"), _SHAPES)
-async def test_without_stored_bindings_the_switch_changes_no_login(
+async def test_without_stored_bindings_no_login_notes_a_bound_kind(
     monkeypatch: pytest.MonkeyPatch, claims: dict[str, Any], header: str | None
 ) -> None:
-    """The same answer, the same role and the same approve flags as with the switch off.
-
-    The one difference: a login without a tenant list that matches a
-    shipped binding notes that binding's kind and categories
-    (``bound_kind``, ``bound_categories``). No code decides by them yet.
-    """
-    _switch(monkeypatch, on=False)
-    off = await _login(monkeypatch, claims, header)
-    _switch(monkeypatch, on=True)
-    on = await _login(monkeypatch, claims, header)
-    if isinstance(off, str) or isinstance(on, str):
-        assert on == off
+    """A login that passes notes no bound kind and no bound category."""
+    login = await _login(monkeypatch, claims, header)
+    if isinstance(login, str):
         return
-    noted = {"bound_kind", "bound_categories"}
-    assert on.model_dump(exclude=noted) == off.model_dump(exclude=noted)
-    assert on.may_self_approve is off.may_self_approve
-    if "meho_tenants" in claims:
-        assert on == off
+    assert login.bound_kind is None
+    assert login.bound_categories == frozenset()
 
 
 @pytest.mark.asyncio
@@ -335,15 +309,10 @@ async def test_a_custom_self_approval_group_next_to_an_operator_group_changes_no
 ) -> None:
     monkeypatch.setenv("JWT_SELF_APPROVER_GROUP", "Ops-Self-Approve")
     claims = _person(groups=["/MEHO-Operators", "/Ops-Self-Approve"])
-    _switch(monkeypatch, on=False)
-    off = await _login(monkeypatch, claims, None)
-    _switch(monkeypatch, on=True)
-    on = await _login(monkeypatch, claims, None)
-    assert isinstance(off, Operator) and isinstance(on, Operator)
-    assert off.self_approver is False
-    assert on.model_dump(exclude={"bound_kind", "bound_categories"}) == off.model_dump(
-        exclude={"bound_kind", "bound_categories"}
-    )
+    login = await _login(monkeypatch, claims, None)
+    assert isinstance(login, Operator)
+    assert login.self_approver is False
+    assert login.bound_kind is None
 
 
 @pytest.mark.asyncio
@@ -361,14 +330,10 @@ async def test_a_custom_self_approval_group_next_to_another_role_group_changes_n
     """The self-approval group is not a role group: the role group decides the kind."""
     monkeypatch.setenv("JWT_SELF_APPROVER_GROUP", "Ops-Self-Approve")
     claims = _person(groups=[group, "/Ops-Self-Approve"], tenant_role=role, **extra)
-    _switch(monkeypatch, on=False)
-    off = await _login(monkeypatch, claims, None)
-    _switch(monkeypatch, on=True)
-    on = await _login(monkeypatch, claims, None)
-    assert isinstance(off, Operator) and isinstance(on, Operator)
-    assert off.self_approver is False
-    noted = {"bound_kind", "bound_categories"}
-    assert on.model_dump(exclude=noted) == off.model_dump(exclude=noted)
+    login = await _login(monkeypatch, claims, None)
+    assert isinstance(login, Operator)
+    assert login.self_approver is False
+    assert login.bound_kind is None
 
 
 # ---------------------------------------------------------------------------
@@ -407,26 +372,9 @@ async def test_a_shipped_group_alone_gives_or_takes_no_approve_right(
 ) -> None:
     """No tenant list, full group paths, no stored bindings: no approver flag.
 
-    MEHO does not read the ``approver`` claim, with the switch on or off.
+    MEHO does not read the ``approver`` claim.
     """
-    _switch(monkeypatch, on=False)
-    off = await _login(monkeypatch, claims, None)
-    _switch(monkeypatch, on=True)
-    on = await _login(monkeypatch, claims, None)
-    assert isinstance(off, Operator) and isinstance(on, Operator)
-    assert off.approver is want_approver
-    noted = {"bound_kind", "bound_categories"}
-    assert on.model_dump(exclude=noted) == off.model_dump(exclude=noted)
-
-
-@pytest.mark.asyncio
-async def test_a_shipped_binding_that_agrees_with_the_token_is_noted(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The old group MEHO-Approvers is read as Readers, also with an approver claim."""
-    claims = _person(groups=["/MEHO-Approvers"], tenant_role="read_only", approver=True)
-    _switch(monkeypatch, on=True)
-    on = await _login(monkeypatch, claims, None)
-    assert isinstance(on, Operator)
-    assert on.approver is False
-    assert on.bound_kind is not None and on.bound_kind.value == "Readers"
+    login = await _login(monkeypatch, claims, None)
+    assert isinstance(login, Operator)
+    assert login.approver is want_approver
+    assert login.bound_kind is None

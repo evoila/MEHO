@@ -71,6 +71,7 @@ from meho_backplane.auth.principal_block import (
     PrincipalBlockUnavailableError,
     is_principal_blocked,
 )
+from meho_backplane.auth.principal_block_agents import agent_name_of_token
 from meho_backplane.auth.runner_write_allowlist import load_runner_allowlist
 from meho_backplane.db.models import (
     ApprovalRequest,
@@ -98,6 +99,7 @@ from meho_backplane.operations._validate import (
 )
 from meho_backplane.operations.approval_queue import (
     approval_release_changed,
+    claim_is_free,
     consume_remote_write_approval,
     end_run_input,
     find_remote_write_approval,
@@ -708,7 +710,7 @@ async def _asker_block_refusal(
     operator: Operator,
     refuse: Callable[[MintRefusalCode, str], Awaitable[MintResult]],
 ) -> MintResult | None:
-    """Refuse the mint when the login that asked is blocked.
+    """Refuse the mint when the login that asked is blocked, by its ``sub`` or its agent name.
 
     The mint stays refused and the approval stays unused: no claim is taken.
     *refuse* is :func:`_refuse_remote_write` with the call's values filled in,
@@ -717,7 +719,13 @@ async def _asker_block_refusal(
     ``ASKER_BLOCK_UNREADABLE``.
     """
     try:
-        blocked = await is_principal_blocked(operator.sub, operator.tenant_id)
+        # Fresh, not this process's copy: the mint uses up the approval.
+        blocked = await is_principal_blocked(
+            operator.sub,
+            operator.tenant_id,
+            agent_name=agent_name_of_token(operator),
+            max_age=0.0,
+        )
     except PrincipalBlockUnavailableError:
         return await refuse(
             MintRefusalCode.ASKER_BLOCK_UNREADABLE,
@@ -896,6 +904,17 @@ async def _mint_remote_write(
             # write lock, and the refusal audit row is written in its own
             # session. The UPDATE changed nothing, so end its transaction.
             await sqlite_driver.rollback()
+        if await claim_is_free(approval.id):
+            # The claim asks that the login that asked is not blocked: a free
+            # claim after a lost claim means a block refused it.
+            return await _refuse_remote_write(
+                MintRefusalCode.ASKER_BLOCKED,
+                f"remote-write op {op_id!r} refused: {PRINCIPAL_BLOCKED_MESSAGE}",
+                op_id=op_id,
+                operator=operator,
+                runner_id=runner_id,
+                approval_request_id=approval_request_id,
+            )
         return await _refuse_remote_write(
             MintRefusalCode.REMOTE_WRITE_GATE_UNSATISFIED,
             f"remote-write op {op_id!r} refused: the binding approval "

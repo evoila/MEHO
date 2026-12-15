@@ -17,9 +17,8 @@ floor makes each one wait for a human approval:
 
 All four also get ``requires_approval=True``. What that means per login:
 
-* A human waits for approval. The requester can never approve their own
-  ``dangerous`` or ``destructive`` request, not even with
-  ``APPROVAL_ALLOW_SELF_APPROVAL``.
+* A human waits for approval. The one approve rule decides who may
+  approve the request.
 * An agent is refused by default. An explicit agent permission lifts a
   ``dangerous`` op only to "waits for approval"; a ``destructive`` op is
   always refused for agents.

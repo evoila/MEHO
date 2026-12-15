@@ -9,15 +9,12 @@ approval (``resume_dispatch_after_approval``). Then a child call
 (``dispatch_child``) waits for its own approval request.
 
 * The child's request names the caller who started the run, for a service
-  login, a person and a hosted agent run that a person started, with
-  ``CUSTOM_POLICY`` off and on. An Admin approves it; the caller reads the
-  result, and the first approver may not read it.
+  login, a person and a hosted agent run that a person started. An Admin
+  approves it; the caller reads the result, and the first approver may not
+  read it.
 * Who may approve the child's request is checked against the caller who
-  started the run: the starter may not approve their own run's child call
-  (unless they are an Admin), and the first approver may approve it like
-  any other approver of that risk level.
-* A child call that waits after a re-run made with a token carries no
-  "token call" reason, so its starter may not approve it with a click.
+  started the run: the first approver may approve it like any other
+  approver of that risk level.
 * The permission check of a child call with a write on a second target
   names and checks the caller who started the run, and the child runs to
   the end after an Admin approves it.
@@ -53,16 +50,13 @@ from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
 from meho_backplane.operations import _preview
 from meho_backplane.operations._preview import PreviewContext
 from meho_backplane.operations.approval_queue import (
-    ApprovalGroupForbiddenError,
     ResultAccessForbiddenError,
-    SelfApprovalForbiddenError,
     approve_request,
     read_approval_result,
     resume_dispatch_after_approval,
 )
 from meho_backplane.operations.composite import (
     DispatchChild,
-    composite_resume_state,
     enforce_subop_policy,
 )
 from meho_backplane.operations.secondary_target_policy import (
@@ -73,23 +67,21 @@ from meho_backplane.operations.secondary_target_policy import (
 from tests import _composite_wait_audit_helpers as h
 from tests import _custom_policy_run_steps_helpers as c
 from tests._custom_policy_run_steps_helpers import Step
-from tests._people_behind_helpers import give_service_a_known_person
+from tests._people_behind_helpers import (
+    give_agent_a_known_person,
+    give_service_a_known_person,
+)
 
 pytestmark = pytest.mark.asyncio
 
-#: A child call that waits with the switch off only: the plain "always ask" mark.
+#: A child call that waits: it has the "always ask" mark.
 _CAUTION_CHILD = Step("probe.things.label", "caution", True)
-#: A child call that waits with the switch on: a fixed rule covers a delete name.
-_DANGEROUS_CHILD = Step("probe.things.delete", "dangerous", False)
-#: The child call that waits in each switch state.
-_CHILD_FOR = {False: _CAUTION_CHILD, True: _DANGEROUS_CHILD}
 
 _PERSON_SUB = "person-starter-5"
 _AGENT_SUB = "agent:probe-hosted"
 _ADMIN_SUB = "admin-probe-8"
 _OTHER_SUB = "person-other-9"
 _STARTERS = ("service", "person", "hosted")
-_BOTH_STATES = pytest.mark.parametrize("on", [False, True], ids=["switch-off", "switch-on"])
 
 
 @pytest.fixture(autouse=True)
@@ -122,6 +114,7 @@ async def _starter(kind: str, role: TenantRole) -> tuple[Operator, AbstractConte
         await give_service_a_known_person(h.TENANT_ID, c.SERVICE_SUB)
         return h.operator(sub=c.SERVICE_SUB, principal_kind=PrincipalKind.SERVICE), nullcontext()
     if kind == "hosted":
+        await give_agent_a_known_person(h.TENANT_ID, _AGENT_SUB)
         hosted = structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: _AGENT_SUB})
         return delegated_operator(_person(_PERSON_SUB, role)), hosted
     if kind == "console":
@@ -141,7 +134,6 @@ async def _child_waits(
     session: AsyncSession,
     stub: AsyncMock,
     *,
-    on: bool,
     starter: str = "service",
     role: TenantRole = TenantRole.OPERATOR,
     step: Step | None = None,
@@ -151,8 +143,7 @@ async def _child_waits(
 
     Returns the caller who started the run and the child's own request.
     """
-    c.switch(monkeypatch, on=on)
-    step = step or _CHILD_FOR[on]
+    step = step or _CAUTION_CHILD
     await c.register(session, stub, step, child=True)
     caller, binding = await _starter(starter, role)
     with binding:
@@ -181,18 +172,14 @@ async def _read_result(request_id: UUID, who: Operator) -> ApprovalRequest:
 
 
 @pytest.mark.parametrize("starter", _STARTERS)
-@_BOTH_STATES
 async def test_child_request_belongs_to_the_caller_who_started_the_run(
     monkeypatch: pytest.MonkeyPatch,
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     starter: str,
-    on: bool,
 ) -> None:
     """The child's request names the starter; after an Admin approves it, the starter reads it."""
-    caller, own = await _child_waits(
-        monkeypatch, session, stub_embedding_service, on=on, starter=starter
-    )
+    caller, own = await _child_waits(monkeypatch, session, stub_embedding_service, starter=starter)
 
     assert own.principal_sub == caller.sub
     assert own.principal_kind == caller.principal_kind.value
@@ -204,7 +191,7 @@ async def test_child_request_belongs_to_the_caller_who_started_the_run(
         operator=admin, request=approved, params=None
     )
     assert ran.status == "ok", ran.error
-    assert c.ran == [h.STEP_A, _CHILD_FOR[on].op_id]
+    assert c.ran == [h.STEP_A, _CAUTION_CHILD.op_id]
 
     read = await _read_result(own.id, caller)
     assert read.resume_result is not None
@@ -216,79 +203,18 @@ async def test_child_request_belongs_to_the_caller_who_started_the_run(
 # -- who may approve the child's request --------------------------------------------
 
 
-async def test_off_the_person_who_started_the_run_may_not_approve_its_caution_child(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, session: AsyncSession
-) -> None:
-    """An Operator who started the run is refused as a self-approval."""
-    caller, own = await _child_waits(
-        monkeypatch, session, stub_embedding_service, on=False, starter="person"
-    )
-
-    with pytest.raises(SelfApprovalForbiddenError):
-        await _approve(own.id, caller)
-
-
 @pytest.mark.parametrize("approver", [c.APPROVER_SUB, _OTHER_SUB])
-async def test_off_the_first_approver_or_another_operator_may_approve_the_caution_child(
+async def test_the_first_approver_or_another_operator_may_approve_the_caution_child(
     monkeypatch: pytest.MonkeyPatch,
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     approver: str,
 ) -> None:
     """The first approver is not the owner; like any Operator they may approve a caution child."""
-    _, own = await _child_waits(
-        monkeypatch, session, stub_embedding_service, on=False, starter="person"
-    )
+    _, own = await _child_waits(monkeypatch, session, stub_embedding_service, starter="person")
 
     approved = await _approve(own.id, _person(approver))
     assert approved.reviewed_by == approver
-
-
-@pytest.mark.parametrize("starter", ["person", "service"])
-async def test_on_an_operator_may_not_approve_the_dangerous_child(
-    monkeypatch: pytest.MonkeyPatch,
-    stub_embedding_service: AsyncMock,
-    session: AsyncSession,
-    starter: str,
-) -> None:
-    """The starter is refused as a self-approval; the first approver needs an Admin's rights."""
-    caller, own = await _child_waits(
-        monkeypatch, session, stub_embedding_service, on=True, starter=starter
-    )
-
-    if starter == "person":
-        with pytest.raises(SelfApprovalForbiddenError):
-            await _approve(own.id, caller)
-    with pytest.raises(ApprovalGroupForbiddenError):
-        await _approve(own.id, _person(c.APPROVER_SUB))
-
-
-async def test_on_an_admin_who_did_not_start_the_run_may_approve_the_dangerous_child(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, session: AsyncSession
-) -> None:
-    _, own = await _child_waits(
-        monkeypatch, session, stub_embedding_service, on=True, starter="person"
-    )
-
-    approved = await _approve(own.id, _person(_ADMIN_SUB, TenantRole.TENANT_ADMIN))
-    assert approved.reviewed_by == _ADMIN_SUB
-
-
-async def test_on_an_admin_who_started_the_run_may_approve_its_dangerous_child(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, session: AsyncSession
-) -> None:
-    """An Admin's self-approval rule covers the child call of their own run."""
-    caller, own = await _child_waits(
-        monkeypatch,
-        session,
-        stub_embedding_service,
-        on=True,
-        starter="person",
-        role=TenantRole.TENANT_ADMIN,
-    )
-
-    approved = await _approve(own.id, caller)
-    assert approved.reviewed_by == caller.sub
 
 
 # -- a run approved as a whole ------------------------------------------------------
@@ -304,66 +230,74 @@ async def whole_run(
     return await dispatch_child(connector_id=h.CONNECTOR_ID, op_id=_CAUTION_CHILD.op_id, params={})
 
 
-async def test_child_of_a_run_approved_as_a_whole_belongs_to_its_starter(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, session: AsyncSession
-) -> None:
-    """The run waits as a whole; after its approval the child's request names the starter."""
-    c.switch(monkeypatch, on=False)
-    await c.register(session, stub_embedding_service, _CAUTION_CHILD, child=True)
-    await h.register_composite(session, _WHOLE_RUN, "whole_run", module=__name__)
+async def _require_whole_approval(op_id: str) -> None:
+    """Make every call of the multi-step operation *op_id* wait for approval as a whole."""
     async with get_sessionmaker()() as s:
         await s.execute(
             update(EndpointDescriptor)
-            .where(EndpointDescriptor.op_id == _WHOLE_RUN)
+            .where(EndpointDescriptor.op_id == op_id)
             .values(requires_approval=True)
         )
         await s.commit()
-    caller = _person(_PERSON_SUB)
-    first = await h.run(_WHOLE_RUN, caller)
-    assert first.status == "awaiting_approval", first.error
 
+
+async def _approve_and_resume_whole_run(op_id: str, caller: Operator) -> tuple[Any, UUID]:
+    """*caller* starts the run, another person approves it as a whole, and it runs again."""
+    first = await h.run(op_id, caller)
+    assert first.status == "awaiting_approval", first.error
     approved = await h.approve(UUID(first.extras["approval_request_id"]), sub=c.APPROVER_SUB)
     resumed = await resume_dispatch_after_approval(
         operator=c.token_approver(), request=approved, params=None
     )
-
     assert resumed.status == "awaiting_approval", resumed.error
-    own = await h.request(UUID(resumed.extras["approval_request_id"]))
+    return resumed, approved.id
+
+
+async def _assert_the_starter_approves_as_their_own(own: ApprovalRequest, caller: Operator) -> None:
+    """The waiting request names the starter, so the starter's approve is of their own request."""
     assert own.op_id == _CAUTION_CHILD.op_id
-    assert own.principal_sub == _PERSON_SUB
-    with pytest.raises(SelfApprovalForbiddenError):
-        await _approve(own.id, caller)
+    assert own.principal_sub == caller.sub
+    approved = await _approve(own.id, caller)
+    assert approved.status == "approved"
+    assert approved.reviewed_by == caller.sub
+    [decision] = [
+        row.payload
+        for row in await h.rows("approval.decision")
+        if row.payload.get("approval_request_id") == str(own.id)
+    ]
+    assert decision["approver_relation"] == "own"
+    assert decision["self_approved"] is True
+    assert decision["approval_rule"] == "approve:operator_up_to_dangerous"
+
+
+async def test_child_of_a_run_approved_as_a_whole_belongs_to_its_starter(
+    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, session: AsyncSession
+) -> None:
+    """The run waits as a whole; after its approval the child's request names the starter."""
+    await c.register(session, stub_embedding_service, _CAUTION_CHILD, child=True)
+    await h.register_composite(session, _WHOLE_RUN, "whole_run", module=__name__)
+    await _require_whole_approval(_WHOLE_RUN)
+    caller = _person(_PERSON_SUB)
+
+    resumed, _ = await _approve_and_resume_whole_run(_WHOLE_RUN, caller)
+
+    own = await h.request(UUID(resumed.extras["approval_request_id"]))
+    await _assert_the_starter_approves_as_their_own(own, caller)
 
 
 async def test_child_of_a_run_approved_as_a_whole_with_a_waiting_step_belongs_to_its_starter(
     monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, session: AsyncSession
 ) -> None:
     """The run waits as a whole; a step that waits in the re-run names the starter."""
-    c.switch(monkeypatch, on=False)
     await h.register_child(stub_embedding_service)
     await h.register_composite(session, _WHOLE_STEP_RUN, "whole_step_run", module=__name__)
-    async with get_sessionmaker()() as s:
-        await s.execute(
-            update(EndpointDescriptor)
-            .where(EndpointDescriptor.op_id == _WHOLE_STEP_RUN)
-            .values(requires_approval=True)
-        )
-        await s.commit()
+    await _require_whole_approval(_WHOLE_STEP_RUN)
     caller = _person(_PERSON_SUB)
-    first = await h.run(_WHOLE_STEP_RUN, caller)
-    assert first.status == "awaiting_approval", first.error
 
-    approved = await h.approve(UUID(first.extras["approval_request_id"]), sub=c.APPROVER_SUB)
-    resumed = await resume_dispatch_after_approval(
-        operator=c.token_approver(), request=approved, params=None
-    )
+    _, first_id = await _approve_and_resume_whole_run(_WHOLE_STEP_RUN, caller)
 
-    assert resumed.status == "awaiting_approval", resumed.error
-    [own] = [row for row in await c.requests() if row.id != approved.id]
-    assert own.op_id == _CAUTION_CHILD.op_id
-    assert own.principal_sub == _PERSON_SUB
-    with pytest.raises(SelfApprovalForbiddenError):
-        await _approve(own.id, caller)
+    [own] = [row for row in await c.requests() if row.id != first_id]
+    await _assert_the_starter_approves_as_their_own(own, caller)
 
 
 _WHOLE_STEP_RUN = "vault.composite.step_after_whole_approval"
@@ -382,80 +316,6 @@ async def whole_step_run(
         target=target,
         params={},
     )
-
-
-# -- a child call that waits after a re-run made with a token -----------------------
-
-#: A delete name at ``caution`` without the approval flag: with the switch on,
-#: a fixed rule makes it wait.
-_CAUTION_DELETE = Step("probe.things.delete", "caution", False)
-
-
-async def _dangerous_first_step(operator: Operator, target: Any, composite_op_id: str) -> Any:
-    """A first step at ``dangerous``: it waits also for a person in the web console."""
-    if composite_resume_state(composite_op_id) is not None:
-        return None
-    gated = await enforce_subop_policy(
-        operator=operator,
-        connector_id=h.STEP_CONNECTOR_ID,
-        op_id=h.STEP_A,
-        safety_level="dangerous",
-        requires_approval=False,
-        target=target,
-        params={"name": "vm-1"},
-    )
-    if gated is None:
-        c.ran.append(h.STEP_A)
-    return gated
-
-
-@pytest.mark.parametrize("starter", ["person", "console", "hosted"])
-async def test_on_the_starter_may_not_approve_a_child_after_a_token_rerun_with_a_click(
-    monkeypatch: pytest.MonkeyPatch,
-    stub_embedding_service: AsyncMock,
-    session: AsyncSession,
-    starter: str,
-) -> None:
-    """The child's request has no "token call" reason; the starter's click is a self-approval."""
-    first_role = TenantRole.OPERATOR
-    if starter == "console":
-        # A person in the web console runs a ``caution`` step at once.
-        monkeypatch.setattr(c, "_first_step", _dangerous_first_step)
-        first_role = TenantRole.TENANT_ADMIN
-    _, own = await _child_waits(
-        monkeypatch,
-        session,
-        stub_embedding_service,
-        on=True,
-        starter=starter,
-        step=_CAUTION_DELETE,
-        first_role=first_role,
-    )
-
-    assert own.proposed_effect.get("waits_because") is None
-    click = _person(_PERSON_SUB).model_copy(update={"web_session": True})
-    with pytest.raises(SelfApprovalForbiddenError):
-        await _approve(own.id, click)
-
-
-async def test_on_an_admin_who_did_not_start_the_run_runs_the_child_after_a_token_rerun(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, session: AsyncSession
-) -> None:
-    _, own = await _child_waits(
-        monkeypatch,
-        session,
-        stub_embedding_service,
-        on=True,
-        starter="person",
-        step=_CAUTION_DELETE,
-    )
-
-    admin = _person(_ADMIN_SUB, TenantRole.TENANT_ADMIN)
-    approved = await _approve(own.id, admin)
-    ran = await resume_dispatch_after_approval(operator=admin, request=approved, params=None)
-
-    assert ran.status == "ok", ran.error
-    assert c.ran == [h.STEP_A, _CAUTION_DELETE.op_id]
 
 
 # -- the permission check of a child call with a write on a second target -----------
@@ -483,23 +343,19 @@ async def second_target_child(target: Any, params: dict[str, Any]) -> dict[str, 
 
 
 @pytest.mark.parametrize("starter", ["person", "service"])
-@_BOTH_STATES
 async def test_child_permission_check_names_and_checks_the_caller_who_started_the_run(
     monkeypatch: pytest.MonkeyPatch,
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     starter: str,
-    on: bool,
 ) -> None:
     """The child's record names the starter; it runs to the end after an Admin approves it."""
-    step = _CHILD_FOR[on]
+    step = _CAUTION_CHILD
     admin = _person(_ADMIN_SUB, TenantRole.TENANT_ADMIN)
     _REFUSALS.clear()
     monkeypatch.setattr(c, "child_handler", second_target_child)
     monkeypatch.setitem(_preview._PERMISSION_PREFLIGHTS, step.op_id, _second_target_preflight)
-    caller, own = await _child_waits(
-        monkeypatch, session, stub_embedding_service, on=on, starter=starter
-    )
+    caller, own = await _child_waits(monkeypatch, session, stub_embedding_service, starter=starter)
 
     record = own.proposed_effect["permission_preflight"]["requester"]
     assert record["sub"] == caller.sub
@@ -515,22 +371,17 @@ async def test_child_permission_check_names_and_checks_the_caller_who_started_th
 
 
 @pytest.mark.parametrize("starter", ["person", "service"])
-@_BOTH_STATES
 async def test_child_record_of_a_person_or_service_starter_stays_internal(
     monkeypatch: pytest.MonkeyPatch,
     stub_embedding_service: AsyncMock,
     session: AsyncSession,
     starter: str,
-    on: bool,
 ) -> None:
     """The starter's record stays under the internal key; the approval reads show no check."""
     from meho_backplane.api.v1.approvals import _proposed_effect_for
     from meho_backplane.mcp.tools.approvals import _effect_for
 
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "observe")
-    caller, own = await _child_waits(
-        monkeypatch, session, stub_embedding_service, on=on, starter=starter
-    )
+    caller, own = await _child_waits(monkeypatch, session, stub_embedding_service, starter=starter)
 
     stored = own.proposed_effect
     assert stored[_preview.REQUESTER_RECORD_KEY]["sub"] == caller.sub
@@ -566,26 +417,19 @@ async def further_child(target: Any, params: dict[str, Any]) -> dict[str, Any]:
     return {"done": True}
 
 
-async def _approve_and_run(row: ApprovalRequest, sub: str) -> OperationResult:
-    admin = _person(sub, TenantRole.TENANT_ADMIN)
-    approved = await _approve(row.id, admin)
-    return await resume_dispatch_after_approval(operator=admin, request=approved, params=None)
-
-
 async def test_further_child_of_an_old_first_request_is_never_checked_with_another_role(
     monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, session: AsyncSession
 ) -> None:
-    """A first request without the starter's record: the further child never uses the Admin's role.
+    """A first request without the starter's record: its child call is refused.
 
     An Admin approves and re-runs the first step of an Operator's run. The
-    child's card then holds the Admin's record, which is not the row's own.
-    So the further child's checks are of the starter's own record, or they
-    refuse with "ask again". They never check the starter with the Admin's role.
+    request has no readable record of who asked, so the child call cannot be
+    judged as the one who asked: it is refused, the answer asks for a new
+    request, and the starter is never checked with the Admin's role.
     """
     from meho_backplane.operations import secondary_target_policy as stp
     from meho_backplane.operations.typed_register import register_typed_operation
 
-    c.switch(monkeypatch, on=False)
     _REFUSALS.clear()
     roles: list[tuple[str, str]] = []
     rebuild = stp._requester_operator
@@ -641,22 +485,8 @@ async def test_further_child_of_an_old_first_request_is_never_checked_with_anoth
     resumed = await resume_dispatch_after_approval(
         operator=admin, request=await h.request(first_id), params=None
     )
-    assert resumed.status == "awaiting_approval", resumed.error
-    [mid] = [row for row in await c.requests() if row.op_id == _MID_RUN]
-    assert mid.principal_sub == _PERSON_SUB
-
-    ran_mid = await _approve_and_run(mid, "admin-other-6")
-    further = [row for row in await c.requests() if row.op_id == _FURTHER.op_id]
-    if further:
-        record = (further[0].proposed_effect.get("permission_preflight") or {}).get("requester")
-        if record is not None and record["sub"] == _PERSON_SUB:
-            assert record["tenant_role"] == TenantRole.OPERATOR.value
-        ran = await _approve_and_run(further[0], "admin-third-7")
-        outcome = f"{ran.status} {ran.error} {_REFUSALS}"
-    else:
-        outcome = f"{ran_mid.status} {ran_mid.error}"
-
+    assert resumed.status == "denied", resumed
+    assert resumed.extras["reason_code"] == "requester_record_missing"
+    assert "with a new request" in str(resumed.error)
+    assert [row for row in await c.requests() if row.op_id == _MID_RUN] == []
     assert (_PERSON_SUB, TenantRole.TENANT_ADMIN.value) not in roles
-    assert "ask again" in outcome or (
-        _REFUSALS == [None] and (_PERSON_SUB, TenantRole.OPERATOR.value) in roles
-    ), outcome

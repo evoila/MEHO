@@ -2013,7 +2013,8 @@ func TestApprovedStepNamesOnlyTheValuePage(t *testing.T) {
 	yes := true
 	export := &api.ApprovalRequestView{RevealSecret: &yes, OpId: "secret.handoff.export"}
 	read := &api.ApprovalRequestView{RevealSecret: &yes, OpId: "vault.kv.read"}
-	page := ", on the value page of the web console, /ui/secret-values/" + stubID + ". After"
+	page := `the person who asked presses "Show value" on its value page in the web console ` +
+		"(`/ui/secret-values/" + stubID + "`), within the time limit"
 	for _, d := range []*api.ApprovalRequestView{export, read, nil} {
 		text := approvedStep(nil, stubID, d)
 		if !strings.Contains(text, page) {

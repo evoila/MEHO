@@ -1,14 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""With ``CUSTOM_POLICY`` off, the explain answer is the one of main, value for value.
+"""The explain answer is the recorded one, value for value.
 
 For each caller and each risk level (and a ``safe`` operation marked to
 always wait), the whole answer of ``POST /api/v1/policy/explain`` is
-compared with the answer recorded from main
+compared with the recorded answer
 (``snapshots/policy_explain_switch_off.json``). So is the answer for a
-person in a hosted agent run. ``APPROVAL_ALLOW_SELF_APPROVAL`` is on, so a
-new part would have something to say.
+person in a hosted agent run.
+
+The ``approvers`` part of each answer is the list of the one approve rule:
+the roles that may approve, at the level in force of the call, and the
+rule that sets the lowest one. A service login with nobody known behind
+it needs an Admin at every level. The agent login has a known person
+behind it: the person who gave its grant (an agent with no grant is
+refused, so it could not ask). An answer of a call that
+waits also holds the ``own_approval`` part: may the person who asked
+approve the request of their own call.
 
 Fixture values are made up.
 """
@@ -46,7 +54,6 @@ from ._own_approval_cases import (
     embedding_service,
     op,
     register_levels,
-    switches,
 )
 from ._targets_helpers import (
     _empty_connector_registry,  # noqa: F401
@@ -55,7 +62,7 @@ from ._targets_helpers import (
 )
 from ._vault_fakes import install_fake_vault
 
-_MAIN = Path(__file__).parent / "snapshots" / "policy_explain_switch_off.json"
+_RECORDED = Path(__file__).parent / "snapshots" / "policy_explain_switch_off.json"
 
 
 @pytest.fixture(autouse=True)
@@ -113,15 +120,12 @@ async def _answers(client: TestClient, key: Any) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-async def test_with_the_switch_off_every_answer_is_the_one_of_main(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    switches(monkeypatch, CUSTOM_POLICY="false", APPROVAL_ALLOW_SELF_APPROVAL="true")
+async def test_every_answer_is_the_recorded_one(client: TestClient, embedding: AsyncMock) -> None:
     await register_levels(embedding)
     key = make_rsa_keypair("kid-ownappr-off")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         answers = await _answers(client, key)
-    main = json.loads(_MAIN.read_text())
-    assert len(main) == len(ALL_CALLERS) * len(OPS) + 6
-    assert answers == main
+    recorded = json.loads(_RECORDED.read_text())
+    assert len(recorded) == len(ALL_CALLERS) * len(OPS) + 6
+    assert answers == recorded

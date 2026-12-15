@@ -36,7 +36,6 @@ from meho_backplane.connectors.adapters.ssh import SshConnector
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequestStatus
 from meho_backplane.operations import (
     PassThroughReducer,
     dispatch,
@@ -48,6 +47,7 @@ from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
     approval_result_state,
+    approve_request,
     create_pending_request,
     get_request,
 )
@@ -62,6 +62,7 @@ from meho_backplane.operations.uncertain_outcome import (
     envelope_is_uncertain,
 )
 from meho_backplane.settings import get_settings
+from tests._run_after_approval_helpers import store_made_up_operation, with_card_levels
 
 _TENANT_ID = UUID("00000000-0000-0000-0000-00000000c0c0")
 _REQUESTER_SUB = "agent:requester"
@@ -364,14 +365,20 @@ async def _park_with_result(resume_result: dict[str, Any]) -> uuid.UUID:
             target=None,
             params=_PARAMS,
             params_hash=compute_params_hash(_PARAMS),
+            proposed_effect=with_card_levels(None),
         )
-        request.status = ApprovalRequestStatus.APPROVED.value
-        request.reviewed_by = "op:approver"
-        request.decided_at = datetime.now(UTC)
-        request.resumed_at = datetime.now(UTC)
-        request.resume_result = resume_result
         await s.commit()
-        return request.id
+        request_id = request.id
+    approver = _operator().model_copy(
+        update={"sub": "op:approver", "tenant_role": TenantRole.TENANT_ADMIN}
+    )
+    async with get_sessionmaker()() as s:
+        await approve_request(s, request_id, operator=approver, params=_PARAMS)
+        approved = await get_request(s, tenant_id=_TENANT_ID, request_id=request_id)
+        approved.resumed_at = datetime.now(UTC)
+        approved.resume_result = resume_result
+        await s.commit()
+    return request_id
 
 
 async def _row(request_id: uuid.UUID) -> Any:
@@ -471,6 +478,7 @@ async def test_failure_before_sending_can_run_again(
 async def test_rerun_that_loses_its_connection_is_stored_as_uncertain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    await store_made_up_operation(_CONNECTOR_ID, "sshdemo.zone.reload")
     request_id = await _park_with_result(
         {"status": "error", "op_id": "sshdemo.zone.reload", "error": "connector_error: x"}
     )

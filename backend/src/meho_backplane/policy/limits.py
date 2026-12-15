@@ -15,7 +15,7 @@ at once for that kind of agent. Without a key, the limit is ``safe``.
 The old key ``personal_agent_up_to`` still means ``personal_agent``; a file
 may not hold both.
 
-The part is accepted with any state of the ``CUSTOM_POLICY`` switch, and
+The part is accepted on every install, and
 the diff and the export always show it. A tenant's file that holds the key
 ``limits`` is refused.
 

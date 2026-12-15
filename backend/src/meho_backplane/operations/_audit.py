@@ -48,6 +48,7 @@ from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditEventClass, AuditLog, EndpointDescriptor
 from meho_backplane.operations._errors import status_code_for_result
+from meho_backplane.operations.audit_changed_target import changed_target_id
 from meho_backplane.operations.audit_row_safe import (
     AUDIT_FULL_ROW_LOST_TOTAL,
     AUDIT_TEXT_CHANGED_TOTAL,
@@ -295,8 +296,7 @@ policy_decision_var: ContextVar[str | None] = ContextVar(
 #: writers as :data:`policy_decision_var` read it, for
 #: ``audit_log.policy_rule`` and ``policy_version``; the approval queue
 #: writes it only on its "request" row and on the new ``approval_request``
-#: row. ``None`` while the ``POLICY_ENGINE_SHADOW`` switch is off and where
-#: no gate ran.
+#: row. ``None`` where no gate ran.
 policy_rule_var: ContextVar[RuleStamp | None] = ContextVar(
     "policy_rule",
     default=None,
@@ -340,9 +340,10 @@ def policy_rule_columns(result_status: str | None = None) -> dict[str, Any]:
 def policy_rule_payload(result_status: str | None = None) -> dict[str, str]:
     """``{"policy_rule_shadow": ...}`` when the gate decided against the evaluator.
 
-    Only with ``CUSTOM_POLICY`` on: the row's ``policy_rule`` is then
+    The row's ``policy_rule`` is then
     ``gate:<verdict>``, and this key keeps the evaluator's rule with the
-    ``(shadow)`` mark. Empty for every other row.
+    ``(shadow)`` mark. Empty for every other row; the old evaluator never
+    runs, so no new row has the key.
     """
     stamp = _row_stamp(result_status)
     if stamp is None or stamp.shadow is None:
@@ -877,7 +878,9 @@ async def write_audit_row(
         handle_metadata=handle_metadata,
     )
     payload = _add_handler_extras_and_error(dict(core), descriptor, error_extras)
-    target_id = _resolve_target_id(target)
+    # A handler can name the target it changed: that row comes before the
+    # target of the call.
+    target_id = changed_target_id() or _resolve_target_id(target)
     parent_audit_id = parent_audit_id_var.get()
     # The session this row belongs to (#4672): the agent run's id inside
     # MEHO's own agent loop (G11.4-T5 #1074), else the ``Mcp-Session-Id``
@@ -911,7 +914,7 @@ async def write_audit_row(
     if hasattr(AuditLog, "policy_decision"):
         runbook_kwargs["policy_decision"] = policy_decision_var.get()
     runbook_kwargs.update(policy_rule_columns(result_status))
-    # The kind of caller (CUSTOM_POLICY): of the login that runs the call, the
+    # The kind of caller: of the login that runs the call, the
     # same login as ``operator_sub``. On an approved run that is who runs it.
     runbook_kwargs.update(caller_columns(operator))
     row_fields: dict[str, Any] = {

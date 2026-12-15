@@ -362,11 +362,14 @@ async def test_request_stores_the_requester_client(switch_on: None) -> None:
 
 
 @pytest.mark.asyncio
-async def test_request_stores_nothing_with_the_switch_off() -> None:
+async def test_request_stores_no_client_with_the_switch_off() -> None:
+    """The card names the kind of caller, with no switch, and nothing about the client."""
     request = await _park(_operator(sub="op-requester", azp="meho-mcp"))
     assert without_internal_effect_keys(request.proposed_effect) == {
         "op_id": "vm.create",
         "connector_id": "vmware-rest-9.0",
+        "caller_kind": "system",
+        "call_target": {"fqdn": None},
     }
     assert "client" not in (await _row(request.request_audit_id)).payload
 

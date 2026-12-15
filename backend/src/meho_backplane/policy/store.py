@@ -11,15 +11,14 @@ Two places hold classification entries:
 * :class:`~meho_backplane.db.models.OperationPolicyOverride`: the
   ``category`` and ``labels`` of one operation, an exact operation entry.
 
-:func:`classify_rows` reads both and returns the classified values of
-each operation row (:func:`~meho_backplane.policy.classification.classify`).
-:func:`set_classification` changes one entry of a tenant's document. It
+:func:`load_classification` reads both. :func:`set_classification`
+changes one entry of a tenant's document. It
 runs after an admin approved the change, or at once for an admin in the
 web console (the
 ``policy.classify`` operation, :mod:`meho_backplane.connectors.policy`).
 
-Nothing here runs while the ``POLICY_CLASSIFICATION`` switch is off
-(:func:`classification_enabled`).
+The entries are data: no call reads them. A new entry that sets a risk
+level or "always wait" is refused (:data:`NO_NEW_RISK_OR_WAIT`).
 """
 
 from __future__ import annotations
@@ -44,30 +43,24 @@ from meho_backplane.db.models import (
 from meho_backplane.policy.classification import (
     LABEL_KEY_MAX,
     LABEL_VALUE_MAX,
-    Classification,
     ClassificationEntry,
     OpCoordinates,
     Scope,
     Taxonomy,
     check_no_conflict,
-    classify,
     entries_from_document,
     install_wait_text,
     install_wait_undone,
     label_text_ok,
     taxonomy_from_documents,
 )
-from meho_backplane.policy.switches import classification_on
-from meho_backplane.settings import get_settings
 
 __all__ = [
-    "SWITCH_OFF_REFUSAL",
+    "ALWAYS_WAIT_FIELD_TEXT",
+    "NO_NEW_RISK_OR_WAIT",
     "ClassificationEdit",
     "EditPlan",
     "InvalidStoredPolicyError",
-    "classification_enabled",
-    "classify_rows",
-    "classify_step",
     "connector_id_of",
     "load_classification",
     "plan_edit",
@@ -81,18 +74,21 @@ class InvalidStoredPolicyError(ValueError):
     """A stored policy document is not valid, so no operation can be classified."""
 
 
-#: What every surface says while the switch is off.
-SWITCH_OFF_REFUSAL: Final[str] = (
-    "Classification is off on this MEHO. An admin can turn it on in one of two ways. "
-    "The POLICY_CLASSIFICATION setting turns on classification only. The CUSTOM_POLICY "
-    "setting turns on all three policy parts: classification, the policy evaluator and "
-    "approver routing."
+#: What an import and an edit say to a new entry that sets a risk level or
+#: "always wait". Such an entry decides nothing, so MEHO takes no new one.
+NO_NEW_RISK_OR_WAIT: Final[str] = (
+    'A classification entry cannot set a risk level or "always wait": '
+    "use a raise of the operation's level."
 )
 
-
-def classification_enabled() -> bool:
-    """True when ``POLICY_CLASSIFICATION`` or ``CUSTOM_POLICY`` is on."""
-    return classification_on(get_settings())
+#: What every edit surface says about the field ``always_wait``.
+ALWAYS_WAIT_FIELD_TEXT: Final[str] = (
+    'The stored "always wait" mark of the entry. It decides nothing: no call waits '
+    "because of it. true is refused, unless the stored entry already has the mark. "
+    "false takes the mark off, and is refused when the install's policy sets the mark "
+    "on a matched operation. To make every direct call of an operation wait, name the "
+    "operation under `approvals.operations` of the policy file."
+)
 
 
 def connector_id_of(row: EndpointDescriptor) -> str:
@@ -167,109 +163,6 @@ def _stored_entries(
         ) from exc
 
 
-async def _group_keys(
-    session: AsyncSession,
-    rows: Sequence[EndpointDescriptor],
-    known: Mapping[UUID, str | None],
-) -> dict[UUID, str | None]:
-    """Return the group key of every row; one query for the ones *known* does not have."""
-    keys: dict[UUID, str | None] = {}
-    missing: set[UUID] = set()
-    for row in rows:
-        if row.id in known:
-            keys[row.id] = known[row.id]
-        elif row.group_id is None:
-            keys[row.id] = None
-        else:
-            missing.add(row.group_id)
-    if missing:
-        result = await session.execute(
-            select(OperationGroup.id, OperationGroup.group_key).where(
-                OperationGroup.id.in_(missing)
-            )
-        )
-        found = dict(result.tuples().all())
-        for row in rows:
-            if row.id not in keys:
-                keys[row.id] = found.get(row.group_id) if row.group_id is not None else None
-    return keys
-
-
-async def classify_rows(
-    session: AsyncSession,
-    *,
-    tenant_id: UUID | None,
-    rows: Sequence[EndpointDescriptor],
-    overrides: Sequence[Sequence[OperationPolicyOverride]],
-    group_keys: Mapping[UUID, str | None] | None = None,
-) -> list[Classification]:
-    """Return the classified values of each row in *rows*, in the same order.
-
-    *overrides* holds the override rows of each row, in the same order.
-    *group_keys* maps a row id to its group key when the caller already
-    has it (a lookup that joined the group); the rest are loaded here.
-    """
-    taxonomy, entries = await load_classification(session, tenant_id)
-    keys = await _group_keys(session, rows, group_keys or {})
-    results: list[Classification] = []
-    for row, row_overrides in zip(rows, overrides, strict=True):
-        connector_id = connector_id_of(row)
-        coords = OpCoordinates(connector_id, keys.get(row.id), row.op_id)
-        all_entries = [*entries, *_override_entries(row_overrides, connector_id)]
-        results.append(classify(coords, all_entries, taxonomy))
-    return results
-
-
-async def _stored_group_key(
-    session: AsyncSession, tenant_id: UUID | None, step: EndpointDescriptor
-) -> str | None:
-    """The group key of *step*'s stored row, or ``None`` when it has none.
-
-    The tenant's own row comes before a built-in one.
-    """
-    visible: ColumnElement[bool] = EndpointDescriptor.tenant_id.is_(None)
-    if tenant_id is not None:
-        visible = or_(visible, EndpointDescriptor.tenant_id == tenant_id)
-    stmt = (
-        select(OperationGroup.group_key)
-        .join(EndpointDescriptor, EndpointDescriptor.group_id == OperationGroup.id)
-        .where(
-            visible,
-            EndpointDescriptor.product == step.product,
-            EndpointDescriptor.version == step.version,
-            EndpointDescriptor.impl_id == step.impl_id,
-            EndpointDescriptor.op_id == step.op_id,
-        )
-        .order_by(EndpointDescriptor.tenant_id.is_(None))
-        .limit(1)
-    )
-    return (await session.execute(stmt)).scalar_one_or_none()
-
-
-async def classify_step(
-    session: AsyncSession,
-    *,
-    tenant_id: UUID | None,
-    step: EndpointDescriptor,
-    overrides: Sequence[OperationPolicyOverride] = (),
-) -> Classification:
-    """Return the classified values of one step of a multi-step operation.
-
-    *step* is the in-memory row the step gate builds; it is never stored.
-    Entries for the connector and the operation match it. The group key
-    comes from the step's stored row when one exists, so a group entry
-    matches too; without a stored row the step still runs, and only the
-    group entries do not match. *overrides* are the override rows of the
-    step's operation: their ``category`` and ``labels`` count as for a
-    direct call (:func:`classify_rows`).
-    """
-    taxonomy, entries = await load_classification(session, tenant_id)
-    group_key = await _stored_group_key(session, tenant_id, step)
-    connector_id = connector_id_of(step)
-    coords = OpCoordinates(connector_id, group_key, step.op_id)
-    return classify(coords, [*entries, *_override_entries(overrides, connector_id)], taxonomy)
-
-
 # ---------------------------------------------------------------------------
 # One edit of a tenant's classification
 # ---------------------------------------------------------------------------
@@ -285,11 +178,15 @@ class ClassificationEdit:
         category: str | None,
         labels: Mapping[str, str] | None,
         always_wait: bool | None,
+        risk: str | None = None,
     ) -> None:
         self.match = {k: match[k] for k in ("connector", "group", "op") if match.get(k)}
         self.category = category
         self.labels = dict(labels) if labels is not None else None
         self.always_wait = always_wait
+        #: A risk level the caller sent. An edit never stores one: it is
+        #: kept only so that :func:`plan_edit` can refuse it with its message.
+        self.risk = risk
 
     def check(self, taxonomy: Taxonomy) -> None:
         """Refuse an edit with no pattern, no value, an unknown category or bad labels."""
@@ -319,6 +216,16 @@ def _check_labels(labels: Mapping[str, str]) -> None:
                 f"Label {key!r}: a key may use only letters, digits and . _ / -, "
                 "and a value only printable characters with no line breaks."
             )
+
+
+def _already_waits(document: Mapping[str, Any] | None, match: Mapping[str, Any]) -> bool:
+    """True when *document* holds an entry with this *match* that says "always wait"."""
+    return any(
+        isinstance(entry, Mapping)
+        and entry.get("match") == match
+        and entry.get("always_wait") is True
+        for entry in (document or {}).get("classifications") or []
+    )
 
 
 def _merged_document(
@@ -442,7 +349,9 @@ async def plan_edit(
 ) -> EditPlan:
     """Work out what *edit* changes for *tenant_id*; write nothing.
 
-    Refuses (``ValueError``) an edit that is not valid. A conflict and an
+    Refuses (``ValueError``) an edit that is not valid, and an edit that
+    sets a risk level or newly sets "always wait"
+    (:data:`NO_NEW_RISK_OR_WAIT`). A conflict and an
     edit that sets back an install-wide "always wait" are not refused
     here: :func:`set_classification` refuses them, and a dry run shows
     them.
@@ -451,7 +360,11 @@ async def plan_edit(
     install_doc = install.document if install is not None else None
     tenant_doc = tenant.document if tenant is not None else None
     taxonomy = taxonomy_from_documents(install_doc, tenant_doc)
+    if edit.risk is not None:
+        raise ValueError(NO_NEW_RISK_OR_WAIT)
     edit.check(taxonomy)
+    if edit.always_wait and not _already_waits(tenant_doc, edit.match):
+        raise ValueError(NO_NEW_RISK_OR_WAIT)
     new_doc, index = _merged_document(tenant_doc, edit)
     install_entries = entries_from_document(install_doc, scope="install")
     overrides = await _override_entries_for(session, tenant_id)

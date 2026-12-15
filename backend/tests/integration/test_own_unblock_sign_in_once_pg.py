@@ -1,19 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Real-Postgres check: one sign-in removes the own block or approves, also at the same moment.
+"""Real-Postgres check: an own unblock and an approve with one sign-in, at the same moment.
 
-A fresh sign-in that removed the person's own block cannot approve a
-``destructive`` request, and a sign-in that approved a request cannot
-remove the person's own block. Both steps read the person's earlier audit
-rows (:func:`meho_backplane.auth.sign_in_use.earlier_sign_in_uses`). The two
-steps can run at the same moment, so each could read the audit log before
-the other writes. Both take the transaction-level advisory lock of the
-sign-in first, so the second step waits for the first to commit and then
-sees its audit row.
+A sign-in that approved a request cannot remove the person's own block:
+the unblock reads the person's earlier audit rows
+(:func:`meho_backplane.auth.sign_in_use.earlier_sign_in_uses`). An approve
+asks nothing about its sign-in. The two steps can run at the same moment,
+so the unblock could read the audit log before the approve writes. Both
+take the transaction-level advisory lock of the sign-in first, so the
+second step waits for the first to commit:
+
+* the approve first: the unblock waits, then sees the approve's audit row
+  and is refused;
+* the unblock first: the approve waits, then approves.
 
 The person is blocked in tenant A and approves in tenant B: in tenant A
-the block itself refuses the approve before the sign-in check. SQLite (the
+the block itself refuses the approve before anything else. SQLite (the
 unit-suite driver) has no advisory lock, so only a real Postgres can show
 this. Each test runs the production app with every middleware, through
 ``DELETE /api/v1/principals/blocked/{sub}`` and
@@ -37,11 +40,10 @@ from httpx import ASGITransport
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from meho_backplane.auth import principal_block, sign_in_use
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.auth.principal_block import reset_block_cache
-from meho_backplane.auth.sign_in_use import SignInUse
+from meho_backplane.auth.sign_in_use import SIGN_IN_LOCK_SCOPE
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus, PrincipalBlock
 from meho_backplane.main import app
@@ -176,40 +178,34 @@ async def _someone_waits_for_a_lock() -> bool:
         return (await session.execute(query)).scalar_one() > 0
 
 
-class _HeldScan:
-    """Hold the first step right after its read of the audit rows.
+class _HeldLock:
+    """Hold the first step right after it took the lock of the sign-in.
 
-    The first step goes on once the second step has read the audit rows
-    too, or once Postgres shows the second step waiting for a lock, or
-    after :data:`_WAIT_SECONDS`. So the second step reads the audit log
-    before the first step commits, unless a lock makes it wait.
+    The first step goes on once Postgres shows the second step waiting for
+    a lock, or after :data:`_WAIT_SECONDS`. So the second step runs while
+    the first step has not committed, unless the lock makes it wait.
     """
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.first_read = asyncio.Event()
-        self._second_read = asyncio.Event()
+        self.first_has_the_lock = asyncio.Event()
         self.second_waited = False
-        self._reads = 0
-        scan = sign_in_use.earlier_sign_in_uses
+        self._calls = 0
+        take = approval_queue.take_approval_lock
 
-        async def _scan_and_hold(session: AsyncSession, **kwargs: Any) -> list[SignInUse]:
-            uses = await scan(session, **kwargs)
-            self._reads += 1
-            if self._reads == 1:
-                self.first_read.set()
-                await self._until_the_second_step_reads_or_waits()
-            else:
-                self._second_read.set()
-            return uses
+        async def _take_and_hold(session: AsyncSession, scope: str, key: str) -> None:
+            await take(session, scope, key)
+            if scope != SIGN_IN_LOCK_SCOPE:
+                return
+            self._calls += 1
+            if self._calls == 1:
+                self.first_has_the_lock.set()
+                await self._until_the_second_step_waits()
 
-        monkeypatch.setattr(principal_block, "earlier_sign_in_uses", _scan_and_hold)
-        monkeypatch.setattr(approval_queue, "earlier_sign_in_uses", _scan_and_hold)
+        monkeypatch.setattr(approval_queue, "take_approval_lock", _take_and_hold)
 
-    async def _until_the_second_step_reads_or_waits(self) -> None:
+    async def _until_the_second_step_waits(self) -> None:
         deadline = asyncio.get_running_loop().time() + _WAIT_SECONDS
         while asyncio.get_running_loop().time() < deadline:
-            if self._second_read.is_set():
-                return
             if await _someone_waits_for_a_lock():
                 self.second_waited = True
                 return
@@ -217,20 +213,21 @@ class _HeldScan:
 
 
 @pytest.mark.parametrize("first", ["unblock", "approve"])
-async def test_one_sign_in_at_the_same_moment_removes_the_own_block_or_approves(
+async def test_an_own_unblock_and_an_approve_with_one_sign_in_run_one_after_the_other(
     _client: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
     """The own unblock in tenant A and a destructive approve in tenant B, one sign-in.
 
-    The step that starts first takes the lock and wins. The other step
-    waits, then sees the first step's audit row and is refused with
-    ``401 fresh_sign_in_already_used``.
+    The step that starts first takes the lock, and the other step waits.
+    After the approve, the unblock sees the approve's audit row and is
+    refused with ``401 fresh_sign_in_already_used``. After the unblock, the
+    approve passes: an approve asks nothing about its sign-in.
     """
     client, key = _client
     await _seed_block()
     request_id = await _park()
     token = _sign_in(key, int(time.time()))
-    held = _HeldScan(monkeypatch)
+    held = _HeldLock(monkeypatch)
 
     def _unblock() -> Any:
         return client.request(
@@ -250,18 +247,18 @@ async def test_one_sign_in_at_the_same_moment_removes_the_own_block_or_approves(
     steps = {"unblock": _unblock, "approve": _approve}
     second = "approve" if first == "unblock" else "unblock"
     first_task = asyncio.ensure_future(steps[first]())
-    await asyncio.wait_for(held.first_read.wait(), _WAIT_SECONDS)
+    await asyncio.wait_for(held.first_has_the_lock.wait(), _WAIT_SECONDS)
     second_task = asyncio.ensure_future(steps[second]())
     answers = await asyncio.wait_for(asyncio.gather(first_task, second_task), 2 * _WAIT_SECONDS)
-    won, refused = answers
+    first_answer, second_answer = answers
 
-    assert won.status_code == 200, won.text
-    assert refused.status_code == 401, refused.text
-    assert refused.json()["detail"].startswith("fresh_sign_in_already_used: ")
+    assert first_answer.status_code == 200, first_answer.text
+    assert await _status(request_id) == ApprovalRequestStatus.APPROVED.value
     if first == "unblock":
+        assert second_answer.status_code == 200, second_answer.text
         assert not await _blocked()
-        assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
     else:
+        assert second_answer.status_code == 401, second_answer.text
+        assert second_answer.json()["detail"].startswith("fresh_sign_in_already_used: ")
         assert await _blocked()
-        assert await _status(request_id) == ApprovalRequestStatus.APPROVED.value
     assert held.second_waited, "the second step did not wait for the lock of the sign-in"

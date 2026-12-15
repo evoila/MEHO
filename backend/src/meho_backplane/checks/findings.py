@@ -51,6 +51,7 @@ from meho_backplane.db.models import (
 from meho_backplane.memory.schemas import MemoryScope
 from meho_backplane.memory.service import MemoryService
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import NoTargetViewError
 
 __all__ = [
     "NOISE_SLUG_PREFIX",
@@ -258,11 +259,16 @@ async def record_finding_for_event(payload: dict[str, object]) -> bool:
     switch is off, the run did not succeed, a Dashboard event trigger did not
     start the run (:func:`_load_dashboard_run`), the answer is not a finding
     (any agent may answer in another shape), or this run's finding is already
-    stored (a replayed event). Never raises, so a bad run cannot stop the
-    drain loop.
+    stored (a replayed event). Raises only when no view of the targets is
+    bound (:class:`~meho_backplane.targets.caller_view.NoTargetViewError`):
+    the drain loop then keeps the event and logs the fault, so a finding is
+    never dropped without a trace. Any other fault is logged and gives
+    ``False``, so a bad run cannot stop the drain loop.
     """
     try:
         return await _record_finding_for_event(payload)
+    except NoTargetViewError:
+        raise
     except Exception:
         _log().warning("checks_event_finding_failed", run_id=payload.get("run_id"), exc_info=True)
         return False

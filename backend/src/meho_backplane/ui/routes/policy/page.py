@@ -12,15 +12,11 @@ The page shows two lists:
   (:func:`~meho_backplane.api.v1.operation_overrides.load_override_rows`,
   which calls :func:`~meho_backplane.operations.op_policy.list_overrides`).
 
-The page changes nothing. It has no form and no save.
+The page changes nothing. It has no form and no save. When a stored part of
+the policy cannot be read, the page says so first: every call waits, only a
+Platform Admin may approve, and a Platform Admin must store the policy again.
 
-With the switch ``CUSTOM_POLICY`` off
-(:func:`~meho_backplane.policy.switches.custom_policy_on`), the route does
-not match (:class:`_PolicySwitchRoute`). Every method and every caller then
-gets the same answer as an address that does not exist, and no check of the
-page runs.
-
-With the switch on, the checks, in this order:
+The checks, in this order:
 
 1. the read floor of every console page
    (:func:`~meho_backplane.ui.auth.middleware.require_ui_operator`): a
@@ -34,14 +30,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from fastapi.routing import APIRoute
-from starlette.routing import Match
-from starlette.types import Scope
 
 from meho_backplane.api.v1.operation_overrides import load_override_rows
+from meho_backplane.operations.approval_queue import load_approve_policy
 from meho_backplane.policy import fixed_rules
-from meho_backplane.policy.switches import custom_policy_on
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_operator
 from meho_backplane.ui.routes.connectors.operator import resolve_operator_or_403
 from meho_backplane.ui.templating import get_templates
@@ -52,21 +44,6 @@ __all__ = ["POLICY_NEEDS_ADMIN", "build_policy_router"]
 POLICY_NEEDS_ADMIN = "The policy page needs the tenant_admin role."
 
 _require_operator_dep = Depends(require_ui_operator)
-
-
-class _PolicySwitchRoute(APIRoute):
-    """A route that matches only with the switch ``CUSTOM_POLICY`` on.
-
-    The switch is read on each request to this address, so a change of the
-    setting needs no new router. A request to any other address never reads
-    the settings here.
-    """
-
-    def matches(self, scope: Scope) -> tuple[Match, Scope]:
-        match, child_scope = super().matches(scope)
-        if match is Match.NONE or not custom_policy_on(get_settings()):
-            return Match.NONE, {}
-        return match, child_scope
 
 
 async def _policy_page(
@@ -81,6 +58,8 @@ async def _policy_page(
             raise
         raise HTTPException(status_code=403, detail=POLICY_NEEDS_ADMIN) from exc
     rows = await load_override_rows(operator, reduced_approval=False)
+    # A stored part that cannot be read: the place in words, else "".
+    not_readable = (await load_approve_policy(operator.tenant_id)).not_readable_in()
     return get_templates().TemplateResponse(
         request,
         "policy/index.html",
@@ -91,6 +70,7 @@ async def _policy_page(
                 for rule_id, sentence in fixed_rules.FIXED_RULES.items()
             ],
             "rows": [row.model_dump() for row in rows],
+            "policy_not_readable": not_readable,
         },
     )
 
@@ -106,6 +86,5 @@ def build_policy_router() -> APIRouter:
         response_class=HTMLResponse,
         # An HTML page for the browser; it stays out of the API file and the Go client.
         include_in_schema=False,
-        route_class_override=_PolicySwitchRoute,
     )
     return router

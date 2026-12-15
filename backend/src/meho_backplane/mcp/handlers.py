@@ -152,6 +152,7 @@ from meho_backplane.request_usage.collector import (
     note_request_route,
     note_request_status,
 )
+from meho_backplane.targets.caller_view import caller_view
 
 __all__ = [
     "handle_resources_list",
@@ -486,7 +487,7 @@ async def handle_tools_call(
                 "mcp_tool_call_forbidden",
                 tool=name,
                 required=defn.required_role,
-                actual=operator.tenant_role,
+                actual=operator.effective_tenant_role,
             )
             status_code = 403
             raise McpInvalidParamsError(
@@ -631,7 +632,10 @@ async def handle_tools_call(
         # connector list, so only a session of the same profile reads it.
         profile_token = result_profile_var.set(result_profile_scope(operator.mcp_tool_profile))
         try:
-            result = await handler(operator, arguments)
+            # The tool reads targets with the view of the caller: the
+            # session's profile and nothing outside it.
+            with caller_view(operator):
+                result = await handler(operator, arguments)
         finally:
             result_profile_var.reset(profile_token)
         status_code, result_fields = _operation_result_audit(name, result)
@@ -989,7 +993,7 @@ def _operator_meets_required_role(
     """
     if isinstance(defn, ToolDefinition):
         return tool_role_gate_met(operator, defn)
-    return role_at_least(operator.tenant_role, defn.required_role)
+    return role_at_least(operator.effective_tenant_role, defn.required_role)
 
 
 # ---------------------------------------------------------------------------
@@ -1119,7 +1123,7 @@ async def handle_resources_read(
                 "mcp_resource_read_forbidden",
                 uri=uri,
                 required=defn.required_role,
-                actual=operator.tenant_role,
+                actual=operator.effective_tenant_role,
             )
             status_code = 403
             raise McpInvalidParamsError(

@@ -3,7 +3,7 @@
 
 """The key-word hint of ``search_knowledge``, and its switch.
 
-It is on only when the ``KB_SEARCH_WORD_HINT`` setting is on (off by
+It is on only when the ``KB_SEARCH_WORD_HINT`` setting is on (on by
 default). While it is off, nothing here changes the tool text or the answer.
 When it is on:
 

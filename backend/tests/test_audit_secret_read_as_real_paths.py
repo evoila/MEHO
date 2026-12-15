@@ -90,7 +90,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     monkeypatch.setenv("VAULT_KV_TENANT_SCOPE_PREFIX", "")
-    monkeypatch.delenv("AUDIT_SECRET_READ_AS", raising=False)
+    monkeypatch.setenv("AUDIT_SECRET_READ_AS", "false")
     get_settings.cache_clear()
     reset_dispatcher_caches()
     clear_registry()
@@ -133,7 +133,8 @@ async def _register_approved_op(embedding: AsyncMock) -> None:
         summary="Read one secret after approval.",
         description="Test op that reads a KV secret and always waits for approval.",
         parameter_schema={"type": "object"},
-        safety_level="safe",
+        # It reads a credential, so it is ``dangerous`` and waits for a person.
+        safety_level="dangerous",
         requires_approval=True,
         when_to_use=None,
         embedding_service=embedding,
@@ -143,7 +144,7 @@ async def _register_approved_op(embedding: AsyncMock) -> None:
         runs_caller_code=False,
         turns_off_safeguard=False,
         interrupts_service=False,
-        credential="none",
+        credential="read",
         changes_rights=False,
         caller_address=False,
     )
@@ -182,7 +183,10 @@ async def test_approved_call_names_the_approver_whose_login_read_the_secret(
     fake = _store(monkeypatch)
     await _register_approved_op(embedding)
     requester = _operator(_login("requester"))
-    approver = _operator(_login("approver"))
+    # The read is ``dangerous``: an Admin approves another person's call.
+    approver = _operator(_login("approver")).model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
 
     parked = await _park(requester)
     assert fake.auth.jwt.login_calls == []
@@ -208,7 +212,9 @@ async def test_agent_that_resumes_its_own_call_names_its_own_login(
     fake = _store(monkeypatch)
     await _register_approved_op(embedding)
     agent = _operator(_login("agent:reader"), PrincipalKind.AGENT)
-    reviewer = _operator(_login("reviewer"))
+    reviewer = _operator(_login("reviewer")).model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN}
+    )
 
     parked = await _park(agent)
     await _approve(uuid.UUID(parked.extras["approval_request_id"]), reviewer)
@@ -254,7 +260,9 @@ async def test_hosted_run_names_the_person_who_started_it(
     person = _operator(_login("person"))
     call = ToolCallPart(
         "call_operation",
-        {"connector_id": _CONNECTOR_ID, "op_id": "vault.kv.read", "params": dict(_PARAMS)},
+        # ``vault.kv.read`` is ``dangerous`` and no hosted run reaches that level. The
+        # read that never returns a value is ``safe``: it logs in and reads the same way.
+        {"connector_id": _CONNECTOR_ID, "op_id": "vault.kv.read_hidden", "params": dict(_PARAMS)},
     )
 
     invoker = AgentInvoker(runtime=PydanticAgentRun(model_factory=lambda: _call_then_answer(call)))
@@ -267,7 +275,7 @@ async def test_hosted_run_names_the_person_who_started_it(
                 await session.execute(
                     select(AuditLog).where(
                         AuditLog.agent_session_id == outcome.run_id,
-                        AuditLog.path == "vault.kv.read",
+                        AuditLog.path == "vault.kv.read_hidden",
                     )
                 )
             ).scalars()

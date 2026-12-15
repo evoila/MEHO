@@ -27,6 +27,8 @@ stripped by :func:`get_settings` so downstream Fernet /
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
@@ -130,12 +132,12 @@ def test_get_settings_strips_trailing_newline_from_ui_env_vars(
     try:
         settings = get_settings()
         assert settings.ui_keycloak_client_id == "meho-web"
-        assert settings.ui_keycloak_client_secret == "s3cr3t"
-        assert settings.ui_session_encryption_key == fernet_key
+        assert settings.ui_keycloak_client_secret.get_secret_value() == "s3cr3t"
+        assert settings.ui_session_encryption_key.get_secret_value() == fernet_key
         # Fernet construction round-trip proves the stripped key is the
         # 32-byte URL-safe base64 shape ``Fernet`` accepts -- the failure
         # mode this guard prevents in production.
-        Fernet(settings.ui_session_encryption_key.encode("ascii"))
+        Fernet(settings.ui_session_encryption_key.get_secret_value().encode("ascii"))
     finally:
         get_settings.cache_clear()
 
@@ -163,8 +165,48 @@ def test_get_settings_preserves_empty_string_default_for_unset_ui_env_vars(
     try:
         settings = get_settings()
         assert settings.ui_keycloak_client_id == ""
-        assert settings.ui_keycloak_client_secret == ""
-        assert settings.ui_session_encryption_key == ""
+        assert settings.ui_keycloak_client_secret.get_secret_value() == ""
+        assert settings.ui_session_encryption_key.get_secret_value() == ""
+    finally:
+        get_settings.cache_clear()
+
+
+# ---------------------------------------------------------------------------
+# The console's Keycloak client secret and session key never print
+# ---------------------------------------------------------------------------
+
+
+def _console_login_sentinels() -> tuple[str, str]:
+    """Two made-up values, built at run time so no file holds one."""
+    run = uuid.uuid4().hex[:8]
+    return "-".join(("console", "client", "sentinel", run)), "-".join(
+        ("console", "session", "sentinel", run)
+    )
+
+
+def test_console_login_secrets_never_print_from_the_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``repr``, ``str`` and the JSON dump of the settings hide both values.
+
+    The session key decrypts every OAuth token in ``web_session``, and the
+    client secret signs the console in at Keycloak. Neither may show where
+    the settings are printed: a log line, an error, a debug dump.
+    """
+    client_value, session_value = _console_login_sentinels()
+    _base_env(monkeypatch)
+    monkeypatch.setenv("UI_KEYCLOAK_CLIENT_SECRET", client_value)
+    monkeypatch.setenv("UI_SESSION_ENCRYPTION_KEY", session_value)
+    get_settings.cache_clear()
+    try:
+        settings = get_settings()
+        for shown in (repr(settings), str(settings), settings.model_dump_json()):
+            assert client_value not in shown
+            assert session_value not in shown
+        assert str(settings.ui_keycloak_client_secret) == "**********"
+        assert str(settings.ui_session_encryption_key) == "**********"
+        assert settings.ui_keycloak_client_secret.get_secret_value() == client_value
+        assert settings.ui_session_encryption_key.get_secret_value() == session_value
     finally:
         get_settings.cache_clear()
 

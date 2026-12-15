@@ -52,6 +52,7 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests._keycloak_access_guard_helpers import platform_admins_not_counted
 
@@ -153,7 +154,8 @@ async def kc() -> AsyncIterator[KeycloakConnector]:
 async def _run(op_id: str, params: dict[str, Any]) -> dict[str, Any]:
     """Run the op as an already-approved call (the handler path)."""
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=_operator(),
         connector_id=_CONNECTOR_ID,

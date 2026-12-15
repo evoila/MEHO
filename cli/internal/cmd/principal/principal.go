@@ -97,16 +97,28 @@ func newUnblockCmd() *cobra.Command {
 	var reason string
 	cmd := &cobra.Command{
 		Use:   "unblock <sub>",
-		Short: "Unblock a person in MEHO (tenant_admin; a platform admin for their own block)",
+		Short: "Unblock a person in MEHO (tenant_admin; a platform admin in every tenant)",
 		Long: "unblock calls DELETE /api/v1/principals/blocked/{sub}. A tenant admin " +
-			"removes the block of their own tenant. A platform admin with tenant_admin " +
-			"removes every block of another person's login. A platform admin whom a " +
+			"removes the block of their own tenant. A platform admin removes every " +
+			"block of another person's login, whatever their role group in the " +
+			"current tenant is. The Blocked people page of the web console does the " +
+			"same for another person's login. A platform admin who is " +
+			"blocked in the current tenant removes only their own block. A platform admin whom a " +
 			"tenant admin blocked removes that block on their own login, in the tenant " +
 			"of the block. This needs a reason (--reason) and a fresh sign-in in the " +
 			"browser: unblock opens your browser and asks you to sign in again. Your " +
 			"`meho login` token is not enough for it. A reason has 1 to 500 characters, " +
 			"with at least one character that is not a blank. MEHO writes the reason and the " +
 			"sign-in to the audit log.",
+		Annotations: map[string]string{
+			"docs-reference-note": "On another person's login, a tenant admin removes the block of " +
+				"their own tenant. A platform admin removes every block of that login, the block " +
+				"of the current tenant and a block in every tenant, whatever their role group in " +
+				"the current tenant is. The Blocked people page of the web console does the same " +
+				"for another person's login. On your own login (a platform admin whom a " +
+				"tenant admin blocked), the command removes only the block of the current tenant, " +
+				"with --reason and a fresh sign-in in the browser.",
+		},
 		Args:          cobra.ExactArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,

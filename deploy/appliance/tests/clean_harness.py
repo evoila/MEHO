@@ -52,6 +52,9 @@ REAL_TOOLS = (
     "mkdir",
     "sleep",
     "sed",
+    "stat",
+    "sha256sum",
+    "cut",
 )
 
 STUBS = {

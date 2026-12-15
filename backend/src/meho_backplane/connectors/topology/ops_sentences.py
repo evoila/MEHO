@@ -53,9 +53,12 @@ def _bulk_import(params: Mapping[str, Any]) -> str:
 
 
 def _create_node(params: Mapping[str, Any]) -> str:
+    name, kind = params.get("name"), params.get("kind")
     return (
-        f"Adds the node '{params.get('name')}' of kind {params.get('kind')} to MEHO's "
-        "topology graph. When that node is there, MEHO writes the note and the evidence "
+        f"MEHO checks that {kind} is a valid kind name, and that MEHO's topology graph does "
+        f"not hold the node '{name}' of that kind more than once. {_REFUSED} Otherwise it "
+        f"adds the node '{name}' of kind {kind} to the graph. "
+        "When that node is there, MEHO writes the note and the evidence "
         "link of this call onto it, and a node that MEHO found by itself becomes one that "
         f"a person owns. {_IN_MEHO}"
     )

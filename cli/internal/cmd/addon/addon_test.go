@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,8 @@ const (
 	// stubSecret is a made-up secret. It must appear exactly once in the
 	// pair output and nowhere else.
 	stubSecret = "made-up-secret-7f3a"
+	// stubAccess is the plain line of the pairing answer.
+	stubAccess = "This add-on has no access to operations."
 )
 
 func mustUUID(t *testing.T, s string) uuid.UUID {
@@ -107,6 +110,7 @@ func newPairResult(t *testing.T, name string) api.PairAddonResult {
 		ClientSecret:              stubSecret,
 		BackplaneContractVersion:  1,
 		NegotiatedContractVersion: 1,
+		Access:                    stubAccess,
 	}
 }
 
@@ -285,6 +289,9 @@ func TestPairSendsTypedBodyAndPrintsSecretOnce(t *testing.T) {
 	if seen.OwnerSub != nil {
 		t.Errorf("unset --owner-sub must send owner_sub null; got %q", *seen.OwnerSub)
 	}
+	if seen.OperationsAccess != nil {
+		t.Errorf("unset --operations must leave operations_access out; got %v", *seen.OperationsAccess)
+	}
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -293,6 +300,7 @@ func TestPairSendsTypedBodyAndPrintsSecretOnce(t *testing.T) {
 		"negotiated_contract_version:  1",
 		"client_secret:                " + stubSecret,
 		secretNote,
+		stubAccess,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout missing %q in:\n%s", want, out)
@@ -649,6 +657,68 @@ func TestListMaps401ToAuthExpired(t *testing.T) {
 	assertRenderedErrorCode(t, stderr, err, output.ErrCodeAuthExpired, "no refresh_token")
 }
 
+// TestPairWithOperationsSendsTheChoice: --operations sends
+// operations_access true in the body.
+func TestPairWithOperationsSendsTheChoice(t *testing.T) {
+	var seen api.PairAddonRequest
+	srv := mockBackplane(t, map[string]mockHandler{
+		"POST /api/v1/addons/pairings": func(w http.ResponseWriter, r *http.Request) {
+			seen = readJSONBody[api.PairAddonRequest](t, r)
+			writeJSON(t, w, http.StatusCreated, newPairResult(t, seen.Name))
+		},
+	})
+	defer srv.Close()
+	primeConfig(t, srv)
+	cmd, _, _ := newCapturingCmd(t)
+	opts := pairOpts(srv, false)
+	opts.Operations = true
+	if err := runPair(cmd, opts); err != nil {
+		t.Fatalf("runPair: %v", err)
+	}
+	if seen.OperationsAccess == nil || !*seen.OperationsAccess {
+		t.Errorf("--operations must send operations_access true; got %+v", seen.OperationsAccess)
+	}
+}
+
+// upgradeRowFile is the upgrade row that tells an admin how to pair an
+// add-on with operations access.
+const upgradeRowFile = "../../../../docs/upgrade-rows/v0.50.0/addon-pairing-operations-choice.md"
+
+// TestUpgradeRowPairCommandIsAccepted runs the pair command line of the
+// upgrade row, with its placeholders filled in, and checks that the CLI
+// accepts it and sends operations_access true.
+func TestUpgradeRowPairCommandIsAccepted(t *testing.T) {
+	text, err := os.ReadFile(upgradeRowFile)
+	if err != nil {
+		t.Fatalf("read the upgrade row: %v", err)
+	}
+	found := regexp.MustCompile("`meho addon (pair [^`]*--contract-version[^`]*)`").FindStringSubmatch(string(text))
+	if found == nil || !strings.Contains(found[1], "--operations") {
+		t.Fatalf("the upgrade row has no full `meho addon pair ... --operations` command")
+	}
+	line := strings.NewReplacer("<name>", "automation", "<v>", "1").Replace(found[1])
+	var seen api.PairAddonRequest
+	srv := mockBackplane(t, map[string]mockHandler{
+		"POST /api/v1/addons/pairings": func(w http.ResponseWriter, r *http.Request) {
+			seen = readJSONBody[api.PairAddonRequest](t, r)
+			writeJSON(t, w, http.StatusCreated, newPairResult(t, seen.Name))
+		},
+	})
+	defer srv.Close()
+	primeConfig(t, srv)
+	root := NewRootCmd()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	root.SetArgs(strings.Fields(line))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("%q: %v; stderr %q", line, err, stderr.String())
+	}
+	if seen.Name != "automation" || seen.OperationsAccess == nil || !*seen.OperationsAccess {
+		t.Errorf("%q sent %+v", line, seen)
+	}
+}
+
 // ---------- list ----------
 
 func TestListRendersTable(t *testing.T) {
@@ -672,7 +742,7 @@ func TestListRendersTable(t *testing.T) {
 	}
 	out := stdout.String()
 	for _, want := range []string{
-		"NAME", "CLIENT ID", "CONTRACT", "PAIRED AT", "LAST SEEN",
+		"NAME", "CLIENT ID", "CONTRACT", "OPERATIONS", "PAIRED AT", "LAST SEEN",
 		"automation", "addon:automation", "2026-10-24T09:30:00Z", "2026-10-25T08:00:00Z",
 		"ssp", "addon:ssp", "never",
 	} {
@@ -741,6 +811,7 @@ func TestShowRendersAllFields(t *testing.T) {
 		"addon_contract_version:       2",
 		"addon_min_backplane_version:  1",
 		"created_by_sub:               creator-sub",
+		"operations_access:            no",
 		"paired_at:                    2026-10-24T09:30:00Z",
 		"last_seen_at:                 never",
 		"updated_at:                   2026-10-24T09:30:00Z",

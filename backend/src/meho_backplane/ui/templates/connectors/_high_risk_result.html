@@ -1,0 +1,51 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  What MEHO answered to "Mark as high risk" or "Remove the mark" in the
+  target edit window. Swapped into ``#connectors-high-risk-result``.
+
+  The call never runs at once: the usual answer is ``awaiting_approval``,
+  with a link to the approval request. The link loads the request into the
+  approval dialog of the page (``#meho-approvals-modal-container`` in
+  ``base.html``), like the credential card of the target page does. Any other answer is shown as one
+  sentence, so a refusal never looks like success.
+
+  Context:
+    status      -- str | None: the status of the call's answer
+    approval_id -- str | None: the id of the approval request
+    error       -- str | None: why MEHO refused, in MEHO's words
+-#}
+{% if status == "awaiting_approval" %}
+  <div role="alert" class="alert alert-info items-start text-sm" data-high-risk-status="awaiting_approval">
+    <div>
+      <p class="font-semibold">Waiting for approval</p>
+      <p class="text-xs">Nothing is changed yet. The mark changes after a person approves the request.</p>
+      {% if approval_id %}
+        <p class="mt-1 text-xs">
+          <a
+            class="link"
+            href="/ui/approvals/{{ approval_id | urlencode }}"
+            hx-get="/ui/approvals/{{ approval_id | urlencode }}"
+            hx-target="#meho-approvals-modal-container"
+            hx-swap="innerHTML"
+            data-approval-request-id="{{ approval_id }}"
+          >
+            Open the approval request
+          </a>
+        </p>
+      {% endif %}
+    </div>
+  </div>
+{% elif status == "ok" %}
+  <div role="alert" class="alert alert-success text-sm" data-high-risk-status="ok">
+    <p>Done.</p>
+  </div>
+{% else %}
+  <div role="alert" class="alert alert-error items-start text-sm" data-high-risk-status="refused">
+    <div>
+      <p class="font-semibold">MEHO did not ask for this change</p>
+      <p class="text-xs [overflow-wrap:anywhere]">{{ error or "MEHO refused the call." }}</p>
+    </div>
+  </div>
+{% endif %}

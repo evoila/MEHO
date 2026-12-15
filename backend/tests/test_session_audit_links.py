@@ -541,6 +541,7 @@ async def test_with_the_switch_off_nothing_links_and_answers_are_unchanged(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("AUDIT_SESSION_LINKS", "false")
+    monkeypatch.setenv("AUDIT_SECRET_READ_AS", "false")
     get_settings.cache_clear()
     mcp_session = uuid.uuid4()
     row_id = await _audit_row(agent_session_id=mcp_session, work_ref="CHG-7")
@@ -550,7 +551,7 @@ async def test_with_the_switch_off_nothing_links_and_answers_are_unchanged(
     show = client.get(f"/api/v1/audit/show/{row_id}", headers=_headers())
     assert show.status_code == 200, show.text
     # ``secret_read_as`` has its own switch, off here. A row with no kind of
-    # caller (``CUSTOM_POLICY`` off) has no ``caller_kind`` field.
+    # caller has no ``caller_kind`` field.
     assert set(show.json()) == set(AuditEntry.model_fields) - {"secret_read_as", "caller_kind"}
     detail = client.get(f"/api/v1/sessions/{_SID}", headers=_headers()).json()
     assert "mcp_sessions" not in detail

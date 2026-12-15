@@ -9,7 +9,7 @@ agent run, and approves with a click in the web console
 (``POST /ui/approvals/{request_id}/approve``). The refusals read the audit
 row of the refused call and check that nothing waits.
 
-* With ``CUSTOM_POLICY`` on, a tenant file with ``agents`` is checked,
+* A tenant file with ``agents`` is checked,
   previewed, imported after an Admin's click, exported and imported again
   with "No change.".
 * ``caller: person`` and ``caller: service_agent`` are refused; a rule above
@@ -18,8 +18,8 @@ row of the refused call and check that nothing waits.
   the next import, and the install's plan lists the tenant.
 * An agent login, a service login and a hosted agent run are refused before
   anything waits.
-* With the switch off, a file with ``agents`` is refused with "needs
-  CUSTOM_POLICY"; a stored part is ignored and the export leaves it out.
+* The card of a file with ``agents`` shows the rules and, for each role,
+  what starts to run at once. A stored part is kept and exported.
 
 Drives the production ``meho_backplane.main:app``. DB is the autouse
 per-test SQLite + ``alembic upgrade head``.
@@ -37,7 +37,6 @@ from meho_backplane.auth.delegation import actor_delegation
 from meho_backplane.auth.operator import PrincipalKind
 from meho_backplane.connectors.policy.apply import IMPORT_NEEDS_PERSON, POLICY_APPLY_OP_ID
 from meho_backplane.policy.service import NO_CHANGE
-from meho_backplane.settings import get_settings
 
 from . import _agent_rules_helpers as a
 from . import _install_limits_helpers as h
@@ -267,17 +266,14 @@ async def test_a_hosted_agent_run_is_refused_before_anything_waits(embedding: As
 
 
 # ---------------------------------------------------------------------------
-# The switch off
+# The card and a stored part
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_with_the_switch_off_agents_is_checked_and_shown(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+async def test_agents_is_checked_and_the_card_lists_what_starts_to_run(
+    client: TestClient, embedding: AsyncMock
 ) -> None:
-    monkeypatch.delenv("CUSTOM_POLICY", raising=False)
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    get_settings.cache_clear()
     await h.setup_ops(embedding)
     key = make_rsa_keypair("kid-agents-off")
     with respx.mock as r:
@@ -292,22 +288,22 @@ async def test_with_the_switch_off_agents_is_checked_and_shown(
     assert checked.json()["mistakes"] == []
     diff = preview.json()["diff"]
     assert [item["entry"]["name"] for item in diff["agents"]["added"]] == ["helper"]
-    assert "runs_at_once" not in diff
+    # The gate reads the stored rules, so the card lists what starts to run.
+    assert {role: a.inslim(items) for role, items in diff["runs_at_once"].items()} == {
+        "Reader": [],
+        "Operator": ["inslim.vm.restart"],
+        "Admin": ["inslim.vm.restart"],
+    }
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("switch_on")
-async def test_with_the_switch_turned_off_again_a_stored_part_is_kept_and_shown(
-    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_stored_part_is_kept_and_shown(client: TestClient, embedding: AsyncMock) -> None:
     await h.setup_ops(embedding)
     await a.set_limit("dangerous")
     assert (await a.dispatch_tenant_apply(h.person("admin-a"), a.FILE_A)).status == "ok"
     stored = await a.stored_tenant()
 
-    monkeypatch.delenv("CUSTOM_POLICY")
-    monkeypatch.setenv("POLICY_CLASSIFICATION", "true")
-    get_settings.cache_clear()
     key = make_rsa_keypair("kid-agents-off-again")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
@@ -319,7 +315,8 @@ async def test_with_the_switch_turned_off_again_a_stored_part_is_kept_and_shown(
     assert "agents:" in exported.text
     assert "inslim-1.x" in exported.text
     assert again.json()["message"] == NO_CHANGE, again.text
-    assert "runs_at_once" not in again.json()["diff"]
+    # Nothing new starts to run: each role's list is empty.
+    assert not any(again.json()["diff"]["runs_at_once"].values())
     assert [item["entry"]["name"] for item in edited.json()["diff"]["agents"]["removed"]] == [
         "helper"
     ]

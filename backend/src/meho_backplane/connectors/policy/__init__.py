@@ -5,8 +5,7 @@
 
 A synthetic connector package, like ``targets``: no vendor system backs
 it, and the wire connector id is ``policy-registry-1.x``. Importing it
-queues the registrar of ``policy.classify`` (which registers the
-operation only while the ``POLICY_CLASSIFICATION`` switch is on), records
+queues the registrar of ``policy.classify``, records
 that a person needs the ``tenant_admin`` role for it, marks every request
 of it as a change of rights, and marks it for approval on each call (no
 standing grant and no run approval covers it). Only a person asks for it,
@@ -24,8 +23,7 @@ the tenants whose stored policy the file affects. Only a platform admin
 reads those parts
 (:mod:`meho_backplane.connectors.policy.apply_card_readers`).
 
-With the ``CUSTOM_POLICY`` switch on, ``policy.op_edit`` and
-``policy.op_remove_override`` change the risk level or approval of one
+``policy.op_edit`` and ``policy.op_remove_override`` change the risk level or approval of one
 operation (:mod:`meho_backplane.connectors.policy.op_edit`). They follow
 the same rules as ``policy.classify``. Only a platform admin approves one
 that ends approval or changes the whole install.
@@ -75,7 +73,6 @@ from meho_backplane.operations.grant_approval import (
     register_platform_admin_approves,
     register_rights_change_op,
 )
-from meho_backplane.operations.op_policy import register_policy_repair_op
 from meho_backplane.operations.platform_admin_card import (
     register_card_view,
     register_platform_admin_card_filter,
@@ -107,7 +104,6 @@ register_preview_builder(POLICY_APPLY_OP_ID, build_policy_apply_preview)
 register_card_view(POLICY_APPLY_OP_ID, policy_card_as_read)
 register_permission_preflight(POLICY_APPLY_OP_ID, record_policy_apply_requester)
 register_platform_admin_card_filter(POLICY_APPLY_OP_ID, card_without_tenant_parts)
-register_policy_repair_op("policy-registry", POLICY_APPLY_OP_ID)
 
 register_typed_op_registrar(register_policy_op_edit_operations)
 for _op_id, _card, _park_check in (

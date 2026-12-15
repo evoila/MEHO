@@ -42,7 +42,7 @@ import struct
 import tempfile
 import threading
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -58,7 +58,6 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from pymongo.errors import OperationFailure
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.api.v1 import targets as targets_api
 from meho_backplane.auth.operator import Operator, TenantRole
@@ -83,8 +82,10 @@ from meho_backplane.connectors.mongodb import session as mongo_session
 from meho_backplane.connectors.mssql import session as mssql_session
 from meho_backplane.connectors.phpipam.connector import PhpipamConnector
 from meho_backplane.db.models import Target as TargetORM
+from meho_backplane.settings import get_settings
 from meho_backplane.targets.ssrf_guard import TargetDestinationBlockedError
 from meho_backplane.ui.routes.connectors import connection_check
+from tests._probe_store_session import stored_probe_session
 
 _TENANT = UUID("00000000-0000-0000-0000-00000000aaaa")
 _REAL_UNRESOLVED = dial_guard._unresolved
@@ -241,6 +242,17 @@ class _RefusingSystems:
         return f"[127.0.0.1]:{port} {key}\n[up.test]:{port} {key}"
 
 
+@pytest.fixture(autouse=True)
+def _settings_for_the_stored_target(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The settings a real session needs; the probe stores its result through one."""
+    monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
+    monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho")
+    monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture(scope="module")
 def systems() -> Iterator[_RefusingSystems]:
     fakes = _RefusingSystems()
@@ -248,11 +260,16 @@ def systems() -> Iterator[_RefusingSystems]:
     fakes.close()
 
 
-class _Session(AsyncSession):
-    """A session of the right type that stores nothing; the probe only calls ``flush``."""
-
-    async def flush(self, objects: Sequence[Any] | None = None) -> None:
-        return None
+async def _probe_stored(target: Any, *, store_target_errors: bool) -> Any:
+    """The probe of the stored *target*, as the operator, in a real session."""
+    async with stored_probe_session(target, _operator()) as session:
+        return await targets_api.probe_and_store_fingerprint(
+            session,
+            target,
+            operator=_operator(),
+            asked_as=target.name,
+            store_target_errors=store_target_errors,
+        )
 
 
 def _operator() -> Operator:
@@ -463,7 +480,8 @@ def test_a_failed_probe_stores_and_shows_its_reason(
     )
 
     async def _run() -> Any:
-        return await connection_check._check_product(_Session(), _operator(), target)
+        async with stored_probe_session(target, _operator()) as session:
+            return await connection_check._check_product(session, _operator(), target)
 
     step = asyncio.run(asyncio.wait_for(_run(), 60))
     if kind == "kubernetes":
@@ -473,9 +491,14 @@ def test_a_failed_probe_stores_and_shows_its_reason(
         assert target.fingerprint is None
 
         async def _store() -> Any:
-            return await targets_api.probe_and_store_fingerprint(
-                _Session(), target, operator=_operator(), store_target_errors=True
-            )
+            async with stored_probe_session(target, _operator()) as session:
+                return await targets_api.probe_and_store_fingerprint(
+                    session,
+                    target,
+                    operator=_operator(),
+                    asked_as=target.name,
+                    store_target_errors=True,
+                )
 
         asyncio.run(asyncio.wait_for(_store(), 60))
 
@@ -524,11 +547,7 @@ def test_the_probe_route_and_the_operation_share_the_reason(
         verify_tls=True,
         extras={},
     )
-    fp = asyncio.run(
-        targets_api.probe_and_store_fingerprint(
-            _Session(), target, operator=_operator(), store_target_errors=False
-        )
-    )
+    fp = asyncio.run(_probe_stored(target, store_target_errors=False))
     assert fp.reason == "name_unresolved"
     assert fp.model_dump(mode="json")["reason"] == target.fingerprint["reason"]
 
@@ -731,11 +750,7 @@ def test_a_raw_certificate_error_in_harbor_is_stored_as_on_the_release(
         verify_tls=True,
         extras={},
     )
-    asyncio.run(
-        targets_api.probe_and_store_fingerprint(
-            _Session(), target, operator=_operator(), store_target_errors=store
-        )
-    )
+    asyncio.run(_probe_stored(target, store_target_errors=store))
     stored = target.fingerprint
     assert stored is not None
     assert (stored["reachable"], stored["reason"]) == (False, "tls_failed")

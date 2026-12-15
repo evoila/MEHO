@@ -11,6 +11,8 @@ These tests check:
   group, and each of them is a ``bool`` or an ``int``;
 * ``GET /version`` lists each switch by env name, sorted, with the value
   ``get_settings`` read from that env name;
+* with no env name set, the switches of ``ON_BY_DEFAULT`` are on and every
+  other agent-facing switch is off;
 * the answer holds only these names and ``true`` / ``false``, no secret
   and no host name;
 * ``meho_status`` and ``tools/list`` do not carry the list.
@@ -42,11 +44,11 @@ AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "agent_target_high_risk",
         "approval_retry_own_audit_row",
         "approval_same_call_reuse",
+        "audit_secret_read_as",
         "audit_session_links",
         "checks_agent_events",
         "checks_failed_call_details",
         "connector_list_product_aliases",
-        "custom_policy",
         "embedding_model_health_check",
         "group_listing_operations",
         "jsonflux_answer_ready",
@@ -66,12 +68,10 @@ AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "mcp_call_flow_guide",
         "mcp_own_request_status",
         "mcp_profile_connector_lists",
-        "mcp_reveal_fetch",
         "mcp_run_approved_request",
         "mcp_short_tool_texts",
         "mcp_topology_off_default_list",
         "operation_contract_guidance",
-        "policy_classification",
         "preview_typed_writes",
         "redirect_on_change_result",
         "retrieval_ivfflat_probes",
@@ -89,13 +89,29 @@ AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
     }
 )
 
+#: The ten agent-facing switches that are on when nothing sets them
+#: (release 0.50). Every other agent-facing switch is off.
+ON_BY_DEFAULT: frozenset[str] = frozenset(
+    {
+        "approval_retry_own_audit_row",
+        "approval_same_call_reuse",
+        "audit_secret_read_as",
+        "embedding_model_health_check",
+        "k8s_apply_one_approval_hint",
+        "k8s_apply_preview_dry_run",
+        "kb_search_plain_sentences",
+        "kb_search_word_hint",
+        "kb_wiki_filtered_search",
+        "kb_wiki_interleave",
+    }
+)
+
 #: Settings that do not change what an AI agent sees.
 NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
     {
         "agent_approval_wait_timeout_seconds",
         "agent_budget_degrade_threshold",
         "agent_default_model",
-        "agent_grant_required",
         "agent_invoke_max_depth",
         "agent_max_output_tokens",
         "agent_model_backend",
@@ -107,7 +123,7 @@ NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "agent_runs_disabled_tenants",
         "agent_sync_timeout_seconds",
         "anthropic_api_key",
-        "approval_allow_self_approval",
+        "approval_decide_limit",
         "approval_default_ttl_seconds",
         "approval_expiry_enabled",
         "approval_expiry_tick_interval_seconds",
@@ -117,9 +133,9 @@ NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "approval_presence_touch",
         "approval_presence_touch_valid_seconds",
         "approval_reveal_fetch_window_seconds",
-        "approval_sign_in_level",
+        "approval_touch_start_limit",
+        "approval_touch_window_seconds",
         "audit_client_identity",
-        "audit_secret_read_as",
         "audit_wrapper_rows_retired",
         "backplane_url",
         "bedrock_default_model",
@@ -170,7 +186,6 @@ NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "flight_recorder_reaper_max_per_tick",
         "flight_recorder_reaper_tick_interval_seconds",
         "flight_recorder_retention_days_default",
-        "fresh_sign_in_max_age_seconds",
         "gateway_deadman_enabled",
         "gateway_deadman_tick_interval_seconds",
         "gateway_runner_stale_after_multiplier",
@@ -245,8 +260,6 @@ NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "operation_search_store_query_text",
         "params_hash_key",
         "per_action_sign_in_max_age_seconds",
-        "policy_engine_shadow",
-        "policy_approver_routing",
         "raw_payload_prune_enabled",
         "raw_payload_prune_interval_seconds",
         "raw_payload_retention_days",
@@ -272,9 +285,6 @@ NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "retrieval_model_cache_dir",
         "runner_check_results_retention_days",
         "runner_enroll_rate_per_minute",
-        "sandbox_delete_grants_from_api",
-        "sandbox_mode",
-        "sandbox_mode_confirm",
         "satellite_write_allowlist",
         "satellite_write_signing_key",
         "satellite_write_verify_key",
@@ -286,7 +296,6 @@ NOT_AGENT_FACING_SETTINGS: frozenset[str] = frozenset(
         "sensor_runner_enabled",
         "sensor_runner_stall_after_ticks",
         "sensor_runner_tick_interval_seconds",
-        "service_grant_delete_shaped_patterns",
         "shutdown_drain_seconds",
         "spaces_enabled",
         "test_amortize_typed_op_registrars",
@@ -382,7 +391,7 @@ def test_only_bool_and_int_settings_are_marked() -> None:
     assert not wrong, f"only bool and int settings may be agent-facing: {wrong}"
 
 
-def test_version_lists_each_switch_off_by_default(
+def test_version_lists_each_switch_at_its_default(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -395,8 +404,44 @@ def test_version_lists_each_switch_off_by_default(
 
     expected = sorted(name.upper() for name in AGENT_FACING_SETTINGS)
     assert list(body["agent_switches"]) == expected
-    assert set(body["agent_switches"].values()) == {False}
+    on = {name for name, value in body["agent_switches"].items() if value}
+    assert on == {name.upper() for name in ON_BY_DEFAULT}
+    off_values = {
+        value for name, value in body["agent_switches"].items() if name.lower() not in ON_BY_DEFAULT
+    }
+    assert off_values == {False}
     assert {"git_sha", "build_date", "chart_version"} <= set(body)
+
+
+def test_on_by_default_names_are_known_settings() -> None:
+    assert len(ON_BY_DEFAULT) == 10
+    assert ON_BY_DEFAULT <= AGENT_FACING_SETTINGS
+    assert not ON_BY_DEFAULT & INT_SETTINGS
+
+
+def test_only_the_named_agent_facing_fields_have_the_default_on() -> None:
+    on = {name for name in AGENT_FACING_SETTINGS if Settings.model_fields[name].default}
+    assert on == set(ON_BY_DEFAULT)
+
+
+@pytest.mark.parametrize("name", sorted(ON_BY_DEFAULT))
+def test_switch_is_on_when_nothing_sets_it(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.delenv(name.upper(), raising=False)
+    get_settings.cache_clear()
+
+    assert Settings.model_fields[name].default is True
+    assert getattr(get_settings(), name) is True
+
+
+@pytest.mark.parametrize("name", sorted(ON_BY_DEFAULT))
+@pytest.mark.parametrize("value", ["false", "0"])
+def test_switch_can_still_be_turned_off(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name.upper(), value)
+    get_settings.cache_clear()
+
+    assert getattr(get_settings(), name) is False
 
 
 @pytest.mark.parametrize("name", sorted(AGENT_FACING_SETTINGS))

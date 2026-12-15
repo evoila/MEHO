@@ -41,7 +41,7 @@ async def drawer_rights(session: UISessionContext) -> tuple[bool, bool]:
     operator = await resolve_ui_operator(session)
     if operator is None:
         return False, False
-    return operator.tenant_role is TenantRole.TENANT_ADMIN, may_read_sessions(operator)
+    return operator.effective_tenant_role is TenantRole.TENANT_ADMIN, may_read_sessions(operator)
 
 
 async def stored_session_context(

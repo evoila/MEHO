@@ -11,10 +11,7 @@ operation the entry matches, with its category, labels, risk level and
 operations. REST, the CLI and the console show the same dry run
 (:mod:`meho_backplane.policy.bulk`).
 
-Like ``policy.classify`` it exists only while the
-``POLICY_CLASSIFICATION`` switch is on; its registrar deletes nothing
-itself, because the ``policy.classify`` registrar removes every row of
-the ``policy-registry`` connector while the switch is off.
+Like ``policy.classify`` it is registered on every install.
 """
 
 from __future__ import annotations
@@ -29,7 +26,6 @@ from meho_backplane.connectors.policy.classify import (
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.bulk import preview_classification_edit
 from meho_backplane.policy.store import ClassificationEdit
-from meho_backplane.policy.switches import classification_on_in_environment
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
@@ -160,9 +156,7 @@ async def register_policy_classify_preview_operation(
     *,
     embedding_service: EmbeddingService | None = None,
 ) -> None:
-    """Upsert the ``policy.classify_preview`` typed op while the switch is on."""
-    if not classification_on_in_environment():
-        return
+    """Upsert the ``policy.classify_preview`` typed op."""
     await register_typed_operation(
         product="policy",
         version="1.x",

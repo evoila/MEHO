@@ -198,7 +198,9 @@ async def test_a_step_whose_parent_params_changed_on_the_row_never_runs(
     ops: AsyncSession, parked: dict[str, Any], stored_parent: dict[str, Any]
 ) -> None:
     request = await _step_waits(parked)
-    request = await _set_row(request.id, resume_parent=stored_parent)
+    assert request.resume_parent is not None
+    recorded = {"target": request.resume_parent["target"]}
+    request = await _set_row(request.id, resume_parent={**stored_parent, **recorded})
 
     await _assert_refused(await _run(request), request.id)
 
@@ -213,9 +215,14 @@ async def test_a_step_request_with_no_parent_hash_never_runs(ops: AsyncSession) 
 async def test_a_step_with_a_plain_sha256_parent_hash_never_runs(ops: AsyncSession) -> None:
     request = await _step_waits(_PLAIN_PARENT)
     changed = {**_PLAIN_PARENT, "vm": "vm-2"}
+    assert request.resume_parent is not None
     request = await _set_row(
         request.id,
-        resume_parent={"op_id": d.PARENT_OP_ID, "params": changed},
+        resume_parent={
+            "op_id": d.PARENT_OP_ID,
+            "params": changed,
+            "target": request.resume_parent["target"],
+        },
         resume_parent_params_hash=_unkeyed_params_hash(changed),
     )
 
@@ -237,7 +244,7 @@ async def test_a_step_with_the_stored_parent_params_from_the_store_runs_once(
     ops: AsyncSession,
 ) -> None:
     request = await _step_waits(_SECRET_PARENT)
-    assert request.resume_parent == {"op_id": d.PARENT_OP_ID}
+    assert request.resume_parent == {"op_id": d.PARENT_OP_ID, "target": None}
     assert request.execution_handle is not None
     assert request.resume_parent_params_hash
 
@@ -296,7 +303,14 @@ async def test_the_agent_waiter_never_runs_a_step_whose_parent_params_changed(
     if where.startswith("row"):
         request = await _step_waits(_PLAIN_PARENT)
         changed = {**_PLAIN_PARENT, "vm": "vm-2"}
-        values: dict[str, Any] = {"resume_parent": {"op_id": d.PARENT_OP_ID, "params": changed}}
+        assert request.resume_parent is not None
+        values: dict[str, Any] = {
+            "resume_parent": {
+                "op_id": d.PARENT_OP_ID,
+                "params": changed,
+                "target": request.resume_parent["target"],
+            }
+        }
         if where == "row-with-plain-sha256":
             values["resume_parent_params_hash"] = _unkeyed_params_hash(changed)
         request = await _set_row(request.id, **values)

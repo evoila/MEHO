@@ -179,9 +179,7 @@ async def load_group_operations(
     )
     rows = list((await session.execute(stmt)).scalars().all())
     row_keys = {row.id: group_keys[row.group_id] for row in rows if row.group_id is not None}
-    policies = await effective_policy_map(
-        session, tenant_id=tenant_id, rows=rows, group_keys=row_keys
-    )
+    policies = await effective_policy_map(session, tenant_id=tenant_id, rows=rows)
     lines: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         policy = policies[OpKey.of(row)]

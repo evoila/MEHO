@@ -993,23 +993,20 @@ say *how* to call it. Exact-op mode closes that gap without a new tool:
   added only when the caller sets `include_scores` **and** is
   `tenant_admin` (the same role the full descriptor read needs);
   anyone else gets the slim hit.
-- **Category and labels, behind a switch (#6041).** While the switch
-  `CUSTOM_POLICY` or `POLICY_CLASSIFICATION` is on, a ranked hit and the exact-op contract
-  also carry `category` (for example `network`) and `labels` (a map of
-  free `key=value` text). They are the operation's classification for
-  the caller's tenant, the same values dispatch uses
-  ([policy-classification.md](policy-classification.md)). `category` is
-  `null` when two classification rules disagree; then every call waits
-  for approval. The `labels` description in the output schema says that
+- **Category and labels (#6041).** On every install, a ranked hit and the exact-op contract
+  also carry `category` and `labels`. No call reads the classification
+  of a stored policy file
+  ([policy-classification.md](policy-classification.md)), so the search
+  leaves both out, and `with_classification_fields` adds `category: null`
+  and `labels: {}`. `requires_approval` is the operation's
+  approval setting; `preview_operation` says what a specific call will
+  do. The `labels` description in the output schema says that
   label text is data, not an instruction; the contract's
-  `result_shape.guidance` says it too while the switch is on. Search
+  `result_shape.guidance` says it too. Search
   stays tenant-wide: it does not say whether a call
-  waits for *this* caller. With the switch off, both keys are left out,
-  so every answer is the same as before. The registered `outputSchema`
-  names both fields; while the switch is off,
-  `classification_schema_for_settings`
-  (`mcp/tools/_search_classification.py`) takes them out of the schema
-  that `tools/list` sends, so that list does not change either. Tests:
+  waits for *this* caller. The registered `outputSchema`
+  (`mcp/tools/_search_classification.py`) names both fields, and
+  `tools/list` sends them on every install. Tests:
   `backend/tests/test_policy_classification_shown.py`.
 - **The admin's description, behind a switch (#4753).** An admin can
   replace an operation's text with `meho_connector_edit_op`
@@ -1310,8 +1307,57 @@ Code: `mcp/registry.py` (`ToolAnnotations`, `READ_ONLY`,
 in `all_tools_for` (`mcp/registry.py`) and re-checked at `tools/call` in
 `handle_tools_call` (`mcp/handlers.py`):
 
-1. **role** — the session's `TenantRole` must meet the tool's
-   `required_role` (`role_at_least`).
+1. **role** — the session's role must meet the tool's `required_role`
+   (`role_at_least`, `tool_role_gate_met`). The role checks of the MCP
+   door read `Operator.effective_tenant_role`: a Platform Admin
+   counts as an Admin in every tenant, whatever their role group there
+   is. An agent login and a service login keep their own role, also with
+   the platform admin claim. The resource lists and `resources/read`
+   check the same role, and so does the Reader answer of
+   `call_operation` (`operations/reader_call.py`). The tools that ask
+   "is the caller an Admin of the tenant" read it too: the runbook run
+   tools (end or list the runs of other people), `meho_runbook_show_template`,
+   `add_to_knowledge` (the curation keys, the change of an entry that
+   another person created, and `status: confirmed`), and the status of a
+   built-in ingest job. Tests: `tests/test_mcp_door_platform_admin.py`.
+
+   The shared code behind the door reads the same role. So these tools
+   answer a Platform Admin as an Admin of the tenant too:
+   - `add_to_memory` and `meho_memory_promote`
+     (`MemoryRbacResolver.can_write` and `assert_can_promote` in
+     `memory/rbac.py`);
+   - the connector review tools, for a built-in connector
+     (`ReviewService` in `operations/ingest/service.py`);
+   - `search_operations` with `include_scores`
+     (`operations/meta_tools.py`);
+   - the operations `targets.probe` and `targets.remove` through
+     `call_operation` (`connectors/targets/probe.py`,
+     `connectors/targets/ops.py`).
+
+   Tests: `tests/test_shared_role_checks_platform_admin.py` and the
+   three files next to it.
+
+   The Vault check of `meho_status` reads the same role
+   (`_federation_status_for` in `api/v1/health.py`): it runs for a
+   Platform Admin, whatever their group is. Tests:
+   `tests/test_rest_role_checks_platform_admin_status.py`.
+
+   A guard test reads every module of `backend/src` and fails when code
+   reads `tenant_role` and not the helper
+   (`tests/cross/test_role_checks_read_the_helper.py`). The reads that stay
+   are in its list, each with its reason.
+
+   Two fields name the role of the caller. `operator_role` of the tenant
+   info resource (`meho://tenant/{tenant_id}/info`) is the role that the
+   role checks of the MCP door use. `tenant_role` in the answer of
+   `meho_status` is the same role: the two fields agree. For a Platform
+   Admin both are `tenant_admin` in the selected tenant, whatever their
+   group is. A login with several tenants that selected none gets
+   `tenant_role: null` in `meho_status`. When the
+   login token carries a tenant list (the `meho_tenants` claim), the
+   `tenants` list of `meho_status` keeps the role group of the person in
+   each tenant, for example `read_only`. A token without that list gives
+   an empty `tenants` list.
 2. **capability** — a tool declaring `required_capability` (only the
    `meho-docs` docs tools today) is absent unless the tenant provisioned
    that key (`capability_satisfied`).
@@ -1450,27 +1496,54 @@ What such a profile does (`mcp/profiles.py`):
   says "is not in your profile", with `reason: connector_not_in_profile`.
   The check compares the `connector_id` argument, so it also covers a
   raw `METHOD:/path` operation. A value that is not text is refused too.
+  This refusal comes first, whatever the target: through MCP, a
+  connector outside the profile is refused by the profile also with a
+  target the session cannot see.
 - `meho_connector_list` shows only the profile's connectors. The filter
   runs before the list becomes a result handle. It is the same filter the
   hosted agents use for their connector list (`keep_connector_rows` in
   `mcp/tools/connector_admin.py`).
-- A call runs on the connector that its target resolves to, and that
-  can differ from the `connector_id` argument. So the policy gate also
-  refuses a target whose connector is outside the profile, or whose
-  connector cannot be found (`profile_target_denial` in
-  `mcp/profiles.py`). This holds for a call, a preview, the steps of a
-  multi-step operation and the checks of a runbook, because they all ask
-  the policy gate. A preview on such a target is refused before it shows
-  the request (`denied`), and nothing is sent and no approval request is
-  made.
+- With a `connector_id` of the profile, a target whose connector is
+  outside the profile, or whose connector cannot be found
+  (`profile_target_denial` in `mcp/profiles.py`), is outside the view of
+  the session. The target lookup answers it like a name that no target
+  has (`no_target`), and the near-miss names come only from targets the
+  session can see; see "The view of the targets that every lookup uses"
+  in `docs/codebase/targets.md`. Nothing is sent and no approval request
+  is made. The policy gate also refuses such a target for the steps of a
+  multi-step operation and the checks of a runbook.
 - `list_targets` shows only the targets whose connector is in the
   profile, with and without a `connector_id` argument. Such a page can
   hold fewer targets than `limit` and still have a `next_cursor`.
+- A request that waits for approval records the profile of the session
+  that asked. The run after the approval looks at its target with that
+  profile, whoever runs it. A target that is outside the profile by then
+  is answered like a target that does not resolve; see "The view of the
+  one who asked" in `docs/codebase/approvals.md`. Two sessions of one
+  login with different profiles never share one waiting request. No
+  approvals read shows the recorded profile, and no reason text on an
+  approval card or in the refusal of a step of the run names it.
+- The operations of the target registry that name their target in their
+  params (`targets.update`, `targets.remove`, `targets.probe` and the two
+  "high risk" mark operations) find it with the same view, in a direct
+  call too: a target of a connector outside the profile gets the answer of
+  a missing target.
 - MEHO applies the stricter of the person's rules and the profile's
   rules. The policy gate (`policy_gate` in `operations/_validate.py`)
-  denies a connector outside the profile, and in a read-only profile
-  every operation that changes something (a method other than `GET` or
-  `HEAD`, or a typed operation that is not `safe`). The deny comes before
+  denies a connector outside the profile. In a read-only profile it
+  denies every call that a Reader may not ask for (`asks_for_change` in
+  `operations/role_floors.py`: for example an operation that declares an
+  `effect` other than `read`, a credential write in the params, a change
+  of rights, or a multi-step operation with a step that is not a declared
+  read), and every operation with a method other than `GET` or `HEAD` or
+  a typed operation that is not `safe`. A step of a multi-step operation
+  counts with the stored row of its own operation, as the tenant sees it
+  (the row a direct call of that operation finds: the tenant's copy of the
+  connector, its on/off setting, an installed package; a step whose
+  operation has a row the tenant may not use is never sent): its level, its
+  approval marks and its facts; the level its handler gives counts only
+  when it is stricter, and a step with no stored row counts as a change
+  (`step_as_stored` in `operations/call_level.py`). The deny comes before
   the person's grants are read.
 - A read-only profile also has no MEHO write tools (`add_to_memory`,
   `add_to_knowledge`, `meho_broadcast_announce`, the runbook run tools),
@@ -1490,9 +1563,11 @@ What such a profile does (`mcp/profiles.py`):
   (`operation_run.mcp_profile`, migration `0174`). Reading it with the
   `run_id` under another profile, or without a profile, gives
   `unknown_run` (`poll_call` in `mcp/tools/_call_operation_async.py`).
-- After a person approves a waiting request, the approved run is not
-  checked against the profile again. The approval runs outside the MCP
-  session, so its result is stored without the profile.
+- After a person approves a waiting request, the approved run is checked
+  as the one who asked, with the view that the request saved: the
+  recorded profile and the connector list a hosted agent's request
+  stored. The approval runs outside the MCP session, so its result is
+  stored without the profile.
 - `/ready` says only whether `MCP_PROFILE_CONNECTOR_LISTS` is on
   (`profile_connector_lists`). It needs no login, so it does not name
   the profiles.
@@ -1675,7 +1750,8 @@ add-on-family gate.
 
 **`meho_status` and the Vault check.** The tool is open to every role,
 but its Vault check runs only for a caller with the `operator` role or
-higher. That is the rule of `GET /api/v1/health`
+higher, or a Platform Admin, whatever their group. That is the rule of
+`GET /api/v1/health`
 (`_federation_status_for` in `api/v1/health.py`). The check logs in to
 Vault as the caller and reads a secret. A `read_only` caller gets every
 other part of the answer, and `vault.checked = false` with
@@ -1718,8 +1794,8 @@ session (on top of the Role + Extra-gate columns).
 | `meho_broadcast_overrides_set` | tenant_admin | — | Create a broadcast-detail override rule. |
 | `meho_connector_delete` | tenant_admin | — | Delete a connector's ingested rows / auto-registered shim. |
 | `meho_connector_disable` | tenant_admin | — | Disable every group of a connector (regression roll-back). |
-| `meho_connector_edit_group` | tenant_admin | — | Edit an operation group's `when_to_use` prose or name; with `CUSTOM_POLICY` or `POLICY_CLASSIFICATION` on, ask for its category or labels. |
-| `meho_connector_edit_op` | tenant_admin | — | Edit one operation's per-op overrides; with `CUSTOM_POLICY` or `POLICY_CLASSIFICATION` on, ask for its category or labels. |
+| `meho_connector_edit_group` | tenant_admin | — | Edit an operation group's `when_to_use` prose or name, or ask for its category or labels. |
+| `meho_connector_edit_op` | tenant_admin | — | Edit one operation's per-op overrides, or ask for its category or labels. A change of `safety_level` or `requires_approval` waits until an admin approves it in the web console. |
 | `meho_connector_enable` | tenant_admin | — | Enable every group of a connector. |
 | `meho_connector_enable_reads` | tenant_admin | — | Refused on every call: MEHO no longer switches on reads by the HTTP verb (confirm the group with `meho connector confirm-group`). |
 | `meho_connector_ingest` | tenant_admin | — | Ingest one or more OpenAPI specs into a connector. |
@@ -1949,7 +2025,7 @@ These synthetic connectors follow this mould (natural key
 | `topology-graph-1.x` | `topology.create_node` / `.annotate` / … | `meho_topology_create_node` / `_annotate` / … | #2537 |
 | `targets-registry-1.x` | `targets.register` | `meho_targets_register` | #2861 |
 | `targets-registry-1.x` | `targets.update` | `meho_targets_update` (`dangerous` + `requires_approval`; the same code as `PATCH /api/v1/targets/{name}`; the target is named by its id) | — |
-| `targets-registry-1.x` | `targets.remove` | (dispatch-only; `dangerous` + `requires_approval`, a second person approves) | #4623 |
+| `targets-registry-1.x` | `targets.remove` | (dispatch-only; `dangerous` + `requires_approval`, an Admin approves) | #4623 |
 | `targets-registry-1.x` | `targets.probe` | (dispatch-only; a `safe` op that detects a target's product and version and stores them, the same code as `POST /api/v1/targets/{name}/probe`) | #5653 |
 | `audit-integrity-1.x` | `audit.loose_rows` | (dispatch-only; a `safe` read a Sensor pins) | #4670 |
 | `spaces-records-1.x` | `spaces.assign`, `spaces.unassign`, `spaces.reassign`, `spaces.member.disable`, `spaces.overview`, `spaces.drift` | (dispatch-only; `spaces.assign` is `caution` + `requires_approval`, the other three writes are `dangerous` + `requires_approval`, and all four need `tenant_admin`; the overview and the drift check are `safe` reads) | #4933 |
@@ -1972,9 +2048,9 @@ logins keep their park-for-approval behaviour. `secret.move` and the
 `secret.handoff.*` ops need no floor: they are `dangerous` with
 `requires_approval=True`, so a person's call always waits for a second
 person, and no front door of theirs asks for a higher role.
-`targets.remove` checks `tenant_admin` inside its handler (see below),
-because its sandbox-mode exception for a service login under a delete
-grant needs the gate's verdict.
+`targets.remove` checks `tenant_admin` inside its handler (see below):
+the call runs after approval, under the login of the person who approved
+it.
 
 `meho_targets_register` (#2861,
 `mcp/tools/targets_register.py` + `connectors/targets/`) closes the last
@@ -1996,15 +2072,16 @@ dispatcher's `connector_error` maps them to `-32602` with a clean
 message.
 
 `targets.remove` (#4623) is the opposite write and does not follow the
-`caution` dial above. Like `DELETE /api/v1/targets/{name}`, it needs the
-`tenant_admin` role; after approval, the approver's role counts. It is
-`dangerous` with `requires_approval=True`, and
-its name ends in `.remove`, so the rules for deletes apply: a person's call
-waits until a second person approves it, an agent login is refused, a
-service principal waits for a person and cannot get a standing grant for
-it, and only in sandbox mode can a delete grant made in the web console let
-a service principal run it at once. That call needs no `tenant_admin`: a
-service login has the `operator` role, and the delete grant is enough (#5480). It is reached through
+`caution` dial above. An Operator or an Admin may ask, as a person, an
+agent login or a service login; a Reader is refused. It is
+`dangerous` with `requires_approval=True`, and a removal is a change of
+rights inside MEHO, so its level in force is `destructive`: every call
+waits for a person, and no standing grant covers it. By the one approve
+rule an Admin or a Platform Admin approves it. An Admin may approve their
+own request; an Operator's request needs an Admin. Like
+`DELETE /api/v1/targets/{name}`, the run needs the `tenant_admin` role:
+it runs under the approver's login, so the approver's role counts. It is
+reached through
 `call_operation` only; there is no `meho_*` tool for it. See
 [`targets.md`](targets.md#removing-a-target-targetsremove).
 
@@ -2133,58 +2210,55 @@ Claude does not get worse, and the answers grow by less than 10%. Then
 run once on the sandbox through the agent surface. A later pull request
 turns the switch on and links the numbers.
 
-Three switches take text away while they are off:
+Two switches take text away while they are off:
 
 | Switch (off by default) | Tool | With the switch off |
 | --- | --- | --- |
 | `KB_SIMILAR_CHECK` | `add_to_knowledge` | No text about the similar-entry check, no `create_anyway` input, and `dry_run` says nothing about similar entries (`mcp/tools/_kb_similar_text.py`). |
 | `TEAM_KNOWLEDGE_RECALL` | `call_operation`, `preview_operation` | No `team_knowledge` field in the `outputSchema` (`mcp/tools/_operation_recall.py`). |
-| `CUSTOM_POLICY` and `POLICY_ENGINE_SHADOW` | `preview_operation` | No `policy_rule` and no `approvers` field in the `outputSchema` (`mcp/tools/_preview_policy_fields.py`). |
-
-Each older switch (`POLICY_CLASSIFICATION`, `POLICY_ENGINE_SHADOW`, `POLICY_APPROVER_ROUTING`) still turns on its own part alone.
-
-With `CUSTOM_POLICY` or `POLICY_ENGINE_SHADOW` on, a `preview_operation` answer whose op
-resolved has two more fields (#6045):
-
-* `policy_rule`: the rule the policy evaluator matched for this call,
-  `{source, rule_id, text, decided}`. `decided` is `false`: the
-  evaluator runs in shadow mode, and today's checks decide the call.
-  `null` when the evaluator failed.
-* `approvers`: the login groups that may approve the call when
-  `policy_verdict` is `needs-approval` (for example
-  `["MEHO-Admins"]`), else `[]`. `null` when the
-  stored routing is not valid: the preview still answers.
-
-No new MCP tool: the default working surface stays the same. The person
-who wants every rule in order uses `meho policy explain`
-([policy-evaluator.md](policy-evaluator.md)). **Before turning the switch
-on by default** (measurement plan, tracked in #6518): compare the benchmark lane
-with the switch off and on, for a small model and for Claude, then one
-live run on the sandbox MEHO: preview a call that waits and one that runs,
-and check `policy_rule` and `approvers` against `meho policy explain`.
 
 `tests/cross/test_mcp_surface_conformance.py` checks both states of each switch.
-`preview_operation` follows two switches, so its listing is the registered
-one only when `TEAM_KNOWLEDGE_RECALL` is on and `CUSTOM_POLICY` or
-`POLICY_ENGINE_SHADOW` is on.
 
-A third switch works the other way: `MCP_SHORT_TOOL_TEXTS` (off by
+### What the policy shows on every install
+
+The policy parts below have no switch. Every install shows them:
+
+* `search_operations`: a ranked hit and the exact-op contract carry
+  `category` (`null`) and `labels` (`{}`)
+  (`mcp/tools/_search_classification.py`).
+* `search_operations` for the connector `policy-registry-1.x` lists the
+  policy operations: the import of a policy file, the classification edit
+  with its dry run, and the edit and the removal of a risk level change.
+  Only a person asks for a change with them, and each change waits until
+  an admin approves it in the web console.
+* The operator tools (they need the `mcp:admin` scope):
+  `meho_connector_edit_op` and `meho_connector_edit_group` take `category`
+  and `labels`, and `meho_connector_review` answers with them
+  (`mcp/tools/_connector_classification.py`). A call of
+  `meho_connector_edit_op` that sets `safety_level` or `requires_approval`
+  asks through `policy.op_edit` and waits for an admin's click
+  (`mcp/tools/_connector_policy_edit.py`). An edit that turns approval off
+  or lowers a level is refused before anything waits.
+* `preview_operation` has no `policy_rule` and no `approvers` field. The
+  rule that decided is on the audit row of the preview. The person who
+  wants the rule and who may approve uses `meho policy explain`
+  ([policy-evaluator.md](policy-evaluator.md)).
+
+No new MCP tool: the default working surface stays the same.
+
+Another switch works the other way: `MCP_SHORT_TOOL_TEXTS` (off by
 default) gives the biggest tools a short text while it is on. One session
 can also ask for these texts. See "Short tool texts" below.
 
-A fourth switch adds an input while it is on: `MCP_REVEAL_FETCH` (off by
-default). With it on, `call_operation` has the input
+A fourth switch adds an input while it is on: `MCP_OWN_REQUEST_STATUS`
+(off by default). With it on, `call_operation` has the input
 `approval_request_id` and a paragraph about it, added after the short
-text, so both switches can be on. With it off, the tool is the registered
-one and a call that sends the input is refused with `-32602`. See "Getting
-an approved secret value on MCP" below.
+text, so both switches can be on. The input reads the state of the
+caller's own approval request. With it off, the tool is the registered
+one and a call that sends the input is refused with `-32602`. See
+"Reading the state of your own approval request" below.
 
-A fifth switch, `MCP_OWN_REQUEST_STATUS` (off by default), adds the same
-input for another use: reading the state of the caller's own approval
-request. When both switches are on, the input has one text that covers
-both. See "Reading the state of your own approval request" below.
-
-A sixth switch changes an answer: `APPROVAL_SAME_CALL_REUSE` (off by
+A fifth switch changes an answer: `APPROVAL_SAME_CALL_REUSE` (on by
 default). With it on, a call that must wait for approval gets the request
 that already waits, when the same login in the same tenant sent the same
 call. The answer has that request's `approval_request_id` and
@@ -2193,15 +2267,15 @@ acting agent must be the same too, and the check of a step of a
 multi-step operation never uses the reuse. A retry key that was linked to a
 request while the switch was on keeps finding that request after it is
 turned off. No tool and no input changes. See
-[approvals.md](approvals.md#the-same-call-without-the-same-key-approval_same_call_reuse-off-by-default).
+[approvals.md](approvals.md#the-same-call-without-the-same-key-approval_same_call_reuse-on-by-default).
 
-A seventh switch changes the `audit_id` of an answer: `APPROVAL_RETRY_OWN_AUDIT_ROW`
-(off by default). With it on, a retry with the same `idempotency_key` that
+A sixth switch changes the `audit_id` of an answer: `APPROVAL_RETRY_OWN_AUDIT_ROW`
+(on by default). With it on, a retry with the same `idempotency_key` that
 gets the waiting request writes its own audit row, and the answer's
 `audit_id` is that row, not the first call's. No tool and no input changes.
 See [approvals.md](approvals.md#1-send-an-idempotency_key-so-a-retry-gets-the-same-request).
 
-An eighth switch changes an answer: `REDIRECT_ON_CHANGE_RESULT` (off by
+A seventh switch changes an answer: `REDIRECT_ON_CHANGE_RESULT` (off by
 default). It decides only the answer of a change (PUT, POST, PATCH,
 DELETE) that ends on a redirect MEHO does not follow, and the error of a
 login that ends on such a redirect. With it off, the answer is the generic
@@ -2225,7 +2299,7 @@ The issue "measure the switch REDIRECT_ON_CHANGE_RESULT and decide its
 default" tracks the measurement. See the `HttpConnector` row in
 [backend.md](backend.md).
 
-A ninth switch adds an input while it is on: `MCP_RUN_APPROVED_REQUEST`
+An eighth switch adds an input while it is on: `MCP_RUN_APPROVED_REQUEST`
 (off by default). With it on, `call_operation` has the input
 `run_approved_request` and a paragraph about it, added after the short
 text. With it off, the tool is the registered one and a call that sends
@@ -2267,49 +2341,11 @@ call_operation(connector_id, op_id, run_approved_request)
   Over it, the caller gets the fixed receipt (`delivery: "unavailable"`,
   no part of the answer) and a step that says to ask again with a new
   call; the approval is used.
-- `approval_request_id` never runs such a call: it is the status read or
-  the value fetch, by their own switches.
+- `approval_request_id` never runs such a call: it is the status read,
+  by its own switch.
 - A hosted agent run has no such input. It gets the answer inside its
   wait for the approval.
 - Tests: `tests/test_secret_broker_handoff.py`.
-
-## Getting an approved secret value on MCP (`MCP_REVEAL_FETCH`, off by default)
-
-A call with `reveal_secret: true` on a secret read waits for a second
-person's approval, and the approval runs nothing. The person who asked
-then fetches the value once, within 15 minutes of the approval
-([approvals.md](approvals.md#an-approved-secret-reveal-runs-when-the-person-who-asked-fetches-it)).
-On MCP that person calls:
-
-```
-call_operation(connector_id, op_id, approval_request_id)
-```
-
-- The code is in `mcp/tools/_call_operation_reveal.py`. The
-  `call_operation` handler hands the call over when it has
-  `approval_request_id`; it writes no call record.
-- Only `connector_id`, `op_id` and `approval_request_id` may be sent.
-  Any other input is refused with `-32602` (`reveal_fetch_extra_inputs`):
-  what runs is the stored request, never new params.
-- `connector_id` and `op_id` must be the ones of the request
-  (`reveal_wrong_operation`). An agent is refused
-  (`reveal_agent_refused`). These checks run before the fetch, so a
-  refused call does not use up the one-time permission.
-- The rest is `fetch_approved_reveal`: the same person and tenant
-  (`not_request_owner`, `approval_request_not_found`), once
-  (`reveal_already_used`), within the time limit (`reveal_window_passed`).
-- A refused fetch answers `status: "denied"` (`isError: true`) with
-  `extras.error_code` and `extras.approval_request_id`. Nothing ran.
-- When the answer holds the value, it is marked
-  (`no_store.mark_answer_holds_secret`; also for an operation that makes
-  a new credential), and the `/mcp` route sends it
-  with `Cache-Control: no-store` and `Pragma: no-cache`
-  (`no_store.answer_scope`). A run that was refused or ended with an
-  error holds no value and keeps the usual headers.
-- With the switch off, a person who works through MCP gets the value with
-  `POST /api/v1/approvals/{id}/reveal`, for every operation. For
-  `vault.kv.read` the console ("Show value") gives it too.
-- Tests: `tests/test_mcp_reveal_fetch.py`.
 
 ## Reading the state of your own approval request (`MCP_OWN_REQUEST_STATUS`, off by default)
 
@@ -2329,19 +2365,33 @@ The read checks no agent grant.
 - The code is in `mcp/tools/_call_operation_status.py`. The handler hands
   the call over when it has `approval_request_id`. The call runs nothing,
   makes no new request and writes no call record.
-- With `MCP_REVEAL_FETCH` also on, an approved secret reveal of the caller
-  still goes to the value fetch above. Every other request goes here. To
-  pick the path, the handler first looks up the request
-  (`is_approved_reveal`). This lookup runs before the checks below, also
-  when the call has extra inputs. It writes no audit row and its result is
-  not sent. With `MCP_REVEAL_FETCH` off, there is no such lookup.
+- The call gives no secret value. A request stored with `reveal_secret`
+  runs only on its value page in the web console
+  ([approvals.md](approvals.md)). So for such a request, the call is
+  refused with `status: "denied"`: the reason code `reveal_console_only`,
+  the fixed sentence and the address of the web console
+  (`reveal_console_only.reveal_refusal`), or the agent refusal
+  (`agent_reveal_refused`) for an agent. Nothing runs and nothing is used
+  up. The answer is the same in every state of the request:
+
+  | State of the request with `reveal_secret` | Answer on MCP |
+  |---|---|
+  | waits for approval | the refusal |
+  | approved, not run yet | the refusal |
+  | approved, and the person who asked used the approval on the value page | the refusal |
+  | rejected, expired or withdrawn | the refusal |
+
+  The answer holds no value, no result and no state of the request. The
+  checks 4 to 6 below run first, so the refusal tells no other caller
+  that the request exists. With the switch off, the tool has no such
+  input: the input check of every tool call refuses the call with
+  `-32602` before any request is read.
 - Only `connector_id`, `op_id` and `approval_request_id` may be sent
   (`-32602`, `own_request_status_extra_inputs`). `connector_id` and `op_id`
   must be the ones of the request (`request_wrong_operation`). For a request
   made by a step of a multi-step operation, they are the step's, not the
   operation's.
-- The checks of `_call_operation_status.py` run in this order, after that
-  lookup:
+- The checks of `_call_operation_status.py` run in this order:
   1. the switch;
   2. extra inputs (`-32602`);
   3. a bad id (`-32602`);
@@ -2351,16 +2401,18 @@ The read checks no agent grant.
      target are inside the list (`connector_not_allowed`);
   6. `connector_id` and `op_id` are the ones of the request
      (`request_wrong_operation`);
-  7. the read, the only step that writes the `approval.result` row;
-  8. the answer.
+  7. the request is not stored with `reveal_secret`
+     (`reveal_console_only`, or `agent_reveal_refused` for an agent);
+  8. the read, the only step that writes the `approval.result` row;
+  9. the answer.
 - A request of another login, of another tenant and an unknown id all get
   `approval_request_not_found`, word for word.
-- Each refusal in steps 4 to 6 writes one audit row with path
+- Each refusal in steps 4 to 7 writes one audit row with path
   `approval.status` and an `outcome` that names the reason, and no
   `approval.result` row. The row of `approval_request_not_found` is a row of
   the caller in its own tenant. It is linked to no request, so a request of
   another person or tenant gets nothing in its own history. The row of the
-  other two refusals is linked to the request: its parent is the request's
+  other three refusals is linked to the request: its parent is the request's
   `approval.request` row. Its session is the session of the read, not the
   session that made the request.
 - Each read that passes the checks writes one `approval.result` audit row, as
@@ -2674,17 +2726,14 @@ once, in order, how to find and call an operation:
 6. large results come back as a handle, read with `result_query`;
 7. a call that waits for a person's approval: `status` is
    `awaiting_approval`, nothing has run, do not call again. A call with
-   `reveal_secret: true` is different: the approval runs nothing. With
-   `MCP_REVEAL_FETCH` on, the guide says to call `call_operation` again
-   with `approval_request_id` to get the value. With it off, the guide
-   says the person who asked gets the value in the console or on the
-   command line.
+   `reveal_secret: true` is refused and does not run: the step says the
+   one rule (`REVEAL_FLAG_TEXT`), and names no way to a value.
 
 - **Off (default):** the session-start text does not change.
 - **On:** the guide comes first, before the other bands. The full guide
-  is about 235 words, 434 tokens by the same estimate the
-  `mcp_preamble_receipt` log uses (`estimate_tokens`), and 446 tokens with
-  `MCP_REVEAL_FETCH` on. A test keeps both at 450 or less.
+  is about 235 words, 435 tokens by the same estimate the
+  `mcp_preamble_receipt` log uses (`estimate_tokens`). A test keeps it at
+  450 or less.
 - The text is the same for every client. It names only tools the
   session can see (`all_tools_for`, the filter `tools/list` uses). A step
   whose tool is not on the list is left out, and the steps are numbered
