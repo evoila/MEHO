@@ -563,9 +563,10 @@ os_debs_path_closed() {
 
 # prepare_os_debs_dir: the folder of --os-debs, before the build VM is
 # touched. The release signs the files in it, so only the user of the build
-# can change the folder and the way to it. No file in it goes here: the
-# packages of an earlier build stay until step 3 brings the new ones, so a
-# start that stops before that keeps them.
+# can change the folder and the way to it. A folder that the build makes is
+# for its owner alone. No file in it goes here: the packages of an earlier
+# build stay until step 3 brings the new ones, so a start that stops before
+# that keeps them.
 prepare_os_debs_dir() {
     local parent name there state
     parent=$(dirname -- "$OS_DEBS_DIR")
@@ -581,32 +582,37 @@ prepare_os_debs_dir() {
     os_debs_path_closed "$parent"
     OS_DEBS_DIR=${CLOSED_PATH%/}/$name
     # mkdir without -p fails when the name exists, also as a link, so a
-    # folder that it makes is new and belongs to the user of the build.
-    if mkdir -- "$OS_DEBS_DIR" 2>/dev/null; then
-        return 0
+    # folder that it makes is new and belongs to the user of the build. The
+    # mode is part of the call, so the folder is for its owner alone from
+    # the first moment. A default access rule (ACL) of the parent, which
+    # gives rights to new folders, cannot add a right to it.
+    if ! mkdir -m 0700 -- "$OS_DEBS_DIR" 2>/dev/null; then
+        # The name exists. One read of the name itself, with no link
+        # followed, gives its kind and its owner, so no link can come
+        # between two checks.
+        state=$(LC_ALL=C stat -c '%u %F' -- "$OS_DEBS_DIR" 2>/dev/null) || state=""
+        case $state in
+            "$EUID directory") ;;
+            *" symbolic link")
+                fail "$OS_DEBS_DIR is a link, so the OS packages are not safe in it." \
+                    "name the folder itself with --os-debs."
+                ;;
+            *" directory")
+                fail "The folder $OS_DEBS_DIR belongs to another user, so the OS packages are not safe in it." \
+                    "name a folder of your own with --os-debs."
+                ;;
+            "")
+                fail "The build cannot make the folder $OS_DEBS_DIR." \
+                    "check your rights in $(dirname -- "$OS_DEBS_DIR"), or name another folder with --os-debs."
+                ;;
+            *)
+                fail "$OS_DEBS_DIR is not a folder, so it cannot hold the OS packages." \
+                    "name a folder with --os-debs."
+                ;;
+        esac
     fi
-    # The name exists. One read of the name itself, with no link followed,
-    # gives its kind and its owner, so no link can come between two checks.
-    state=$(LC_ALL=C stat -c '%u %F' -- "$OS_DEBS_DIR" 2>/dev/null) || state=""
-    case $state in
-        "$EUID directory") ;;
-        *" symbolic link")
-            fail "$OS_DEBS_DIR is a link, so the OS packages are not safe in it." \
-                "name the folder itself with --os-debs."
-            ;;
-        *" directory")
-            fail "The folder $OS_DEBS_DIR belongs to another user, so the OS packages are not safe in it." \
-                "name a folder of your own with --os-debs."
-            ;;
-        "")
-            fail "The build cannot make the folder $OS_DEBS_DIR." \
-                "check your rights in $(dirname -- "$OS_DEBS_DIR"), or name another folder with --os-debs."
-            ;;
-        *)
-            fail "$OS_DEBS_DIR is not a folder, so it cannot hold the OS packages." \
-                "name a folder with --os-debs."
-            ;;
-    esac
+    # For a new folder and for one that was there: the group and others
+    # cannot write it when this function returns.
     chmod go-w -- "$OS_DEBS_DIR"
 }
 
@@ -617,8 +623,9 @@ prepare_os_debs_dir() {
 # a folder that this run makes inside the folder of --os-debs, which only
 # the user of the build can change, and the build reads it back there: the
 # files have the checksums of the files on the build VM. Only the folder
-# that this run made is removed. The folder on the build VM goes, so it is
-# not in the OVA. Without packages the build stops here.
+# that this run made is removed. The folder on the build VM goes last, when
+# the checked files are in the folder of --os-debs, so it is not in the
+# OVA. Without packages the build stops here.
 #
 # The hardening has closed the firewall by now, so the build VM no longer
 # reaches the Ubuntu archive and step 3 cannot run again on it. After a
@@ -643,9 +650,12 @@ collect_os_debs() {
         fail "The OS packages on the runner are not the files of the build VM: the checksums differ." \
             "check the free space in $OS_DEBS_DIR. Then: $new_build"
     fi
-    ssh_build "sudo rm -rf $BUILD_VM_OS_DEBS"
+    # Into their final folder first, then off the build VM. A build that
+    # stops between the two leaves the folder on the build VM, and the
+    # check of clean.sh stops the export when it finds that folder.
     mv -- "$incoming"/debs/*.deb "$OS_DEBS_DIR/"
     rm -rf -- "$incoming"
+    ssh_build "sudo rm -rf $BUILD_VM_OS_DEBS"
     count=$(wc -l <<<"$got")
     ok "the $count OS packages of this build are in $OS_DEBS_DIR, for the OS-package file of the release"
 }

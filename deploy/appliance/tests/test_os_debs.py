@@ -24,11 +24,14 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
+import struct
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+import clean_harness
 import test_build
 import test_harden
 
@@ -136,6 +139,20 @@ def first_open_folder(path: Path) -> Path | None:
         if state.st_uid not in (0, os.geteuid()) or state.st_mode & 0o022:
             return folder
     return None
+
+
+def give_new_folders_rights(folder: Path, group: int, others: int) -> None:
+    """Put a default access rule (a POSIX ACL) on folder: every new folder
+    in it gets these rights for the group and for others, whatever the
+    umask is. This is what "setfacl -d -m g::rwx,o::rwx" writes. OSError
+    when the file system has no access rules."""
+    no_id = 0xFFFFFFFF
+    # The owner, the group and others, each as: kind, rights, id.
+    entries = ((0x01, 7), (0x04, group), (0x20, others))
+    rule = struct.pack("<I", 2) + b"".join(
+        struct.pack("<HHI", kind, rights, no_id) for kind, rights in entries
+    )
+    os.setxattr(folder, "system.posix_acl_default", rule)
 
 
 def write_answers(fake: Path) -> None:
@@ -697,6 +714,8 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         removed = next(i for i, line in enumerate(log) if f"sudo rm -rf {VM_OS_DEBS}" in line)
         clean = next(i for i, line in enumerate(log) if "systemd-run" in line)
         self.assertLess(removed, clean)
+        # A new folder is for the user of the build alone.
+        self.assertEqual(0o700, self.out_debs.stat().st_mode & 0o777)
 
     def test_the_option_names_the_folder_for_the_packages(self) -> None:
         elsewhere = self.root / "elsewhere" / "os-debs"
@@ -785,6 +804,84 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         self.assertIn("== Step 4: clean for copying", result.stdout)
         self.assertEqual(0, self.out_debs.stat().st_mode & 0o022)
         self.assertEqual(FILES, sorted(path.name for path in self.out_debs.iterdir()))
+
+    def test_a_new_folder_is_for_its_owner_alone_also_below_a_default_access_rule(
+        self,
+    ) -> None:
+        """A parent can give rights to every new folder in it with a default
+        access rule (ACL). Its own mode is closed, so the path check takes
+        it. The folder that the build makes is for its owner alone from the
+        first moment: the stand-in mkdir notes the mode right after the
+        real mkdir made the folder."""
+        parent = self.root / "parent"
+        parent.mkdir()
+        try:
+            give_new_folders_rights(parent, group=7, others=7)
+        except OSError as error:
+            self.skipTest(f"the file system of the tests has no access rules (ACL): {error}")
+        probe = parent / "probe"
+        probe.mkdir()
+        self.assertEqual(0o777, probe.stat().st_mode & 0o777, "the default rule is not in use")
+        probe.rmdir()
+        folder = parent / "os-debs"
+        first_mode = self.root / "first-mode"
+        write_stub(
+            self.root / "bin" / "mkdir",
+            f"""#!/bin/sh
+for last in "$@"; do :; done
+{shutil.which("mkdir")} "$@" || exit
+if [ "$last" = "{folder}" ]; then stat -c %a "$last" >"{first_mode}"; fi
+""",
+        )
+
+        result = self.run_build("--from-step", "3", "--os-debs", str(folder))
+
+        self.assertIn("== Step 4: clean for copying", result.stdout, result.stderr)
+        self.assertEqual("700\n", first_mode.read_text())
+        self.assertEqual(0o700, folder.stat().st_mode & 0o777)
+        self.assertEqual(FILES, sorted(path.name for path in folder.glob("*.deb")))
+
+    def test_a_stop_after_the_move_leaves_the_folder_on_the_build_vm_for_the_clean_check(
+        self,
+    ) -> None:
+        """The checked packages are in their final folder before the folder
+        on the build VM goes. Here the build stops between the two: the
+        stand-in mv moves the files and then ends the build. The folder is
+        still on the build VM, so the clean of --from-step 4 finds it and
+        stops before the power-off, and nothing is exported."""
+        vm = clean_harness.FakeBuildVM()
+        self.addCleanup(vm.close)
+        self.env["VM_ROOT"] = str(vm.root)
+        write_stub(
+            self.root / "bin" / "mv",
+            f"""#!/bin/sh
+{shutil.which("mv")} "$@" || exit
+for last in "$@"; do :; done
+if [ "$last" = "{self.out_debs}/" ]; then kill -KILL "$PPID"; fi
+""",
+        )
+
+        result = self.run_build("--from-step", "3")
+
+        self.assertEqual(-signal.SIGKILL, result.returncode, result.stderr)
+        self.assertNotIn("Step 4", result.stdout)
+        # Every package is in its final folder on the runner.
+        self.assertEqual(FILES, sorted(path.name for path in self.out_debs.glob("*.deb")))
+        # And the build VM still has its folder.
+        self.assertFalse(any(f"sudo rm -rf {VM_OS_DEBS}" in line for line in self.ssh_lines()))
+        self.assertEqual(FILES, sorted(path.name for path in vm.host_path(VM_OS_DEBS).iterdir()))
+
+        clean = vm.run()
+
+        self.assertEqual(1, clean.returncode, clean.stdout + clean.stderr)
+        self.assertEqual(
+            [
+                f"[LEFT] {VM_OS_DEBS}, the OS packages of the build, "
+                "which build.sh removes after its copy in step 3"
+            ],
+            clean_harness.LEFT_LINE.findall(clean.stderr),
+        )
+        self.assertNotIn("systemctl poweroff", vm.calls())
 
     def test_a_build_that_stops_leaves_no_package_of_an_earlier_build(self) -> None:
         self.out_debs.mkdir(parents=True)
