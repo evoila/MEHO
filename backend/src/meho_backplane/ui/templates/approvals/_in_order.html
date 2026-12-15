@@ -238,7 +238,7 @@
         {% else %}
           <label class="form-control w-full">
             <span class="label-text text-xs">Reason <span class="text-subtle">(optional, recorded on every step)</span></span>
-            <textarea name="reason" rows="2" maxlength="2000" class="textarea textarea-bordered textarea-sm" aria-label="Decision reason"></textarea>
+            <textarea name="reason" rows="2" maxlength="2000" class="textarea textarea-bordered textarea-sm" aria-label="Decision reason">{{ reason }}</textarea>
           </label>
         {% endif %}
         <div class="flex items-center justify-end gap-2">

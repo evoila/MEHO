@@ -149,6 +149,8 @@
     result_state_pill     -- dict[str, tuple[str, str]]: run state of an
                              approved request -> (label, badge modifier)
     csrf_token            -- str: minted double-submit token
+    reason                -- str: the reason the person typed before a click
+                             that was refused over the limit; "" else
     error_status          -- int | None: a failed-decision HTTP status
     error_message         -- str | None: a failed-decision human detail
     error_hint            -- str | None: a sentence shown after the refusal text
@@ -1235,7 +1237,7 @@
         class="textarea textarea-sm w-full"
         placeholder="Recorded on the decision audit row"
         aria-label="Decision reason"
-      ></textarea>
+      >{{ reason }}</textarea>
     </label>
 
     <div

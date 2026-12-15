@@ -136,11 +136,13 @@ __all__ = [
     "OAuthFlowError",
     "OIDCEndpoints",
     "PKCEVerifierStore",
+    "PreparedAuthorizationRequest",
     "TokenExchangeResult",
     "build_authorization_request",
     "clear_discovery_cache",
     "exchange_code_for_tokens",
     "get_verifier_store",
+    "prepare_authorization_request",
     "refresh_access_token",
     "reset_verifier_store_for_testing",
     "resolve_oidc_endpoints",
@@ -388,6 +390,36 @@ def _resource_indicator(settings: Settings) -> str:
     return f"{base}/api"
 
 
+@dataclass(frozen=True)
+class PreparedAuthorizationRequest:
+    """A redirect to the IdP that is ready, with its pending flow not stored yet.
+
+    :func:`prepare_authorization_request` makes it. :meth:`register` stores
+    the pending flow in :class:`PKCEVerifierStore`. A caller that may still
+    refuse the redirect calls :meth:`register` only when it sends the
+    browser to *url*: a refused redirect then takes no place in the store.
+    """
+
+    url: str
+    state: str
+    browser_binding: str
+    code_verifier: str
+    return_to: str
+    session_id: uuid.UUID | None = None
+    touch: TouchFlow | None = None
+
+    async def register(self) -> None:
+        """Store the pending flow under :attr:`state`, for the callback."""
+        await get_verifier_store().put(
+            self.state,
+            code_verifier=self.code_verifier,
+            return_to=self.return_to,
+            browser_binding=self.browser_binding,
+            session_id=self.session_id,
+            touch=self.touch,
+        )
+
+
 async def build_authorization_request(
     *,
     redirect_uri: str,
@@ -401,13 +433,46 @@ async def build_authorization_request(
 ) -> tuple[str, str, str]:
     """Mint a PKCE-protected authorization URL and register the verifier.
 
-    Returns ``(authorization_url, state, browser_binding)``. The route
-    handler 302s the browser at *authorization_url*, sets
-    *browser_binding* as a short-lived ``HttpOnly`` cookie on the
+    :func:`prepare_authorization_request` and then
+    :meth:`PreparedAuthorizationRequest.register`, in one call. The
+    parameters and the errors are those of the first.
+
+    Returns ``(authorization_url, state, browser_binding)``.
+    """
+    prepared = await prepare_authorization_request(
+        redirect_uri=redirect_uri,
+        return_to=return_to,
+        fresh_sign_in=fresh_sign_in,
+        client_id=client_id,
+        acr_values=acr_values,
+        session_id=session_id,
+        nonce=nonce,
+        touch=touch,
+    )
+    await prepared.register()
+    return prepared.url, prepared.state, prepared.browser_binding
+
+
+async def prepare_authorization_request(
+    *,
+    redirect_uri: str,
+    return_to: str,
+    fresh_sign_in: bool = False,
+    client_id: str | None = None,
+    acr_values: str | None = None,
+    session_id: uuid.UUID | None = None,
+    nonce: str | None = None,
+    touch: TouchFlow | None = None,
+) -> PreparedAuthorizationRequest:
+    """Mint a PKCE-protected authorization URL; store nothing yet.
+
+    The route handler 302s the browser at the ``url`` of the answer, sets
+    its ``browser_binding`` as a short-lived ``HttpOnly`` cookie on the
     initiating browser (the login-CSRF defence, F10 #272), and stores
     nothing else client-side -- the verifier, the *browser_binding*, and
     the originally-requested *return_to* URL all live in
-    :class:`PKCEVerifierStore`, keyed on the returned *state*.
+    :class:`PKCEVerifierStore`, keyed on the ``state`` of the answer, once
+    :meth:`PreparedAuthorizationRequest.register` ran.
 
     Parameters
     ----------
@@ -479,15 +544,15 @@ async def build_authorization_request(
             resource=resource,
             **extra,
         )
-    await get_verifier_store().put(
-        state,
+    return PreparedAuthorizationRequest(
+        url=url,
+        state=state,
+        browser_binding=browser_binding,
         code_verifier=code_verifier,
         return_to=return_to,
-        browser_binding=browser_binding,
         session_id=session_id,
         touch=touch,
     )
-    return url, state, browser_binding
 
 
 async def _post_to_token_endpoint(

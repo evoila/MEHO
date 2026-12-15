@@ -5032,6 +5032,8 @@ saved. Else, in this order:
 | `other_person`, `nonce_mismatch`, `auth_time_before_challenge`, `acr_not_touch_level`, `amr_without_passkey` | One claim check failed. |
 | `not_found`, `used`, `expired`, `request_changed` | The challenge row could not be used. |
 | `not_started_keycloak_unavailable`, `not_started_not_configured` | The touch could not start, and the person approved without a passkey. |
+| `not_started_counter_unavailable` | MEHO could not count the start of the touch for the person (the counter store could not be reached), so it started no touch. The person approved without a passkey. |
+| `not_started_rate_limited` | The person was over the limit on started touches, so MEHO started no touch. The person approved without a passkey. The refusal has its own `approval.rate_limited` row. |
 
 The `presence` and `binding` fields stay empty in `observe`: they mean
 that a touch decided, and here the sign-in decided.
@@ -5052,6 +5054,11 @@ in-order approve of a change ticket. The in-order approve runs no touch
 of its own, but it names a failed start of its step from the approval
 window. A start that works drops the failed one.
 
+A touch that MEHO did not start because of the limit on started touches
+is kept the same way, with a reason of its own
+(`not_started_counter_unavailable` or `not_started_rate_limited`, see
+"Limits on approval steps per person").
+
 The row of a failed start:
 
 | Column | What it holds |
@@ -5059,7 +5066,7 @@ The row of a failed start:
 | `tenant_id`, `request_id` | The tenant and the approval request. |
 | `session_mark` | A keyed hash (HMAC-SHA256 with `UI_SESSION_ENCRYPTION_KEY`) of the console session id. The id itself is the value of the session cookie, so MEHO does not store it here. |
 | `challenge_id` | The touch challenge that could not start. Empty when there was none. |
-| `reason` | `not_started_keycloak_unavailable` or `not_started_not_configured`. A CHECK of the table refuses any other text. |
+| `reason` | `not_started_keycloak_unavailable`, `not_started_not_configured`, `not_started_counter_unavailable` or `not_started_rate_limited` (migration `0210` added the last two). A CHECK of the table refuses any other text. |
 | `created_at` | When the start failed. |
 
 The row holds no token, no code of the sign-in and no cookie. A new
@@ -5100,6 +5107,195 @@ what the row holds, and when it goes.
 PostgreSQL that a failed start and an approve take turns.
 `tests/integration/test_migration_0207_approval_presence_failed_start_pg.py`
 runs the migration forward and back on PostgreSQL with rows.
+`tests/integration/test_migration_0210_touch_limit_not_started_reasons_pg.py`
+does the same for the two reasons of the limit on started touches.
+
+## Limits on approval steps per person (#6218)
+
+MEHO counts two kinds of approval steps for each person in each tenant.
+A step over its limit changes nothing and gets one plain sentence:
+"Too many approval steps in a short time. Wait a minute."
+
+| What is counted | Setting | Default | Window |
+|---|---|---|---|
+| Started passkey touches (`POST /ui/approvals/{id}/touch/start`) | `APPROVAL_TOUCH_START_LIMIT` (chart `config.approvalTouchStartLimit`) | 10 | `APPROVAL_TOUCH_WINDOW_SECONDS`, default 60 (from 10 to 3600) |
+| Decision calls: approve, reject and decide over REST; Approve, Deny and "Approve group in order" in the console | `APPROVAL_DECIDE_LIMIT` (chart `config.approvalDecideLimit`) | 60 | 60 seconds, fixed |
+
+A started touch sends a prompt to the person's phone or laptop. The
+touch limit keeps that to a few prompts at a time.
+
+**When the limits count.** On every install. No other setting turns them
+on or off.
+
+- The decision limit counts whatever `APPROVAL_PRESENCE_TOUCH` says, also
+  with its default (`off`).
+- The touch limit counts wherever a touch starts. The start route sends a
+  browser to Keycloak only while `APPROVAL_PRESENCE_TOUCH` is not `off`,
+  so the limit has no check of that setting of its own.
+- A limit of `0` turns that one limit off.
+- A value that is no whole number, also an empty one, stops the start of
+  MEHO with a message that names the setting.
+
+**Who shares a counter.** Nobody. A counter belongs to one kind of step,
+one tenant and one person. Two people never share one, and a person with
+the same id in two tenants has one in each. Touch starts and decision
+calls are counted apart. The three REST routes and the console clicks of
+one person use the same decision counter.
+
+**What counts as a decision call.** Every call of a signed-in person on a
+decision route, whatever its answer: also a call for an unknown request, a
+call with a bad body, and a call that is refused for another reason. In
+the console that includes a click with a reason that is too long, and a
+start of "Approve group in order" with a ticket id that MEHO refuses. A
+call without a login, and a call of an agent or a service (refused
+before), is not counted. One click on "Approve group in order" counts
+once, however many steps it approves. The step that saves the decision
+after a passkey touch is not counted again: its touch start was.
+
+**The count comes first.** The limit is checked before the request is
+looked up and before the body is read. A person over the limit gets the
+429 whatever the call holds:
+
+- Over REST, also for a body that is not JSON. FastAPI reads the body of
+  a request before it runs the checks of a route, so the three decision
+  routes use a route class of their own (`CountedFirstRoute`). It runs the
+  checks that say who the caller is, counts the call, and only then lets
+  FastAPI read the body.
+- In the console, also for a form that MEHO would refuse, and for an id
+  that names no request of the tenant. The three decision routes (Approve,
+  Deny, the in-order run) use a route class of their own
+  (`CountedClickRoute`). It runs after the CSRF check, checks the
+  session, counts the click, and only then lets FastAPI read the form. For
+  an id that names no request, and for a ticket id that MEHO refuses, the
+  answer is a small window with the same sentence, and not a 404 or 422.
+
+**What counts as a started touch.** A start that is ready to send the
+browser to Keycloak. A start that sends no prompt uses up no touch: a
+card whose challenge has ended (the person gets a new card with a new
+match code), and a start for which MEHO cannot build the request to
+Keycloak.
+
+**A refused touch stores no pending sign-in.** The start first builds the
+redirect to Keycloak (`prepare_authorization_request`), then counts the
+touch, and stores the pending sign-in only when the count allows the
+touch. The store of pending sign-ins has a size limit and drops its
+oldest entry when it is full. A refused start adds nothing to it, so it
+never pushes out a sign-in of another person.
+
+**A touch start over the limit is kept as a touch that did not start.**
+MEHO keeps it for the console session and the request, with the reason
+`not_started_rate_limited` (table `approval_presence_failed_start`, see
+"A touch that could not start"). With `observe`, the audit row of a later
+approve without a passkey then says that a touch was tried and that the
+limit was the cause. The result page says "MEHO did not start the passkey
+touch: too many passkey touches were started in a short time." The
+refusal itself still writes its own `approval.rate_limited` row. A start
+that works later drops the kept one.
+
+**The answer over a limit.**
+
+| Where | Answer |
+|---|---|
+| REST `approve`, `reject`, `decide` | `429` with `{"detail": "Too many approval steps in a short time. Wait a minute."}` and a `Retry-After` header (seconds until the window ends). The body is not read, and the request stays pending. |
+| Console (Approve, Deny, the in-order run, the touch start) | The window of the step with the sentence, HTTP `429`, a `Retry-After` header and the header `Meho-Approval-Step-Refused: 1`. Nothing is decided and no touch starts. |
+
+**The window keeps what the person typed.** A second try sends the same
+fields as the first:
+
+- Approve and Deny: the approval window, with the typed reason in the
+  reason field.
+- The in-order run: the list, with the typed reason. When the click was
+  the yes to a dangerous or destructive step, the window asks about that
+  step again, and its form holds the same yes and the same reason.
+  The list is read again for this answer. So MEHO first compares it with
+  the steps the refused click listed. When a pending step joined the
+  change ticket in the meantime, the window marks it as new, keeps no
+  yes, and offers a fresh Start, as the run does for a new step. A second
+  try then approves no step the person did not see.
+- The touch start: the same touch card, with the same match code. Both
+  of its forms ("Touch to approve" and "Approve without a passkey") hold
+  the typed reason.
+- A small window without a form (an unknown id, a refused ticket id)
+  shows the typed reason as text.
+
+**A plain form post gets a page.** A form post without htmx replaces the
+whole page, and no script opens a window there. Its answer is a full page
+(`approvals/step_refused.html`) with the sentence, the typed reason and a
+link back to the approvals, with the same status and headers.
+
+htmx does not put a 4xx or 5xx answer into the page by itself. The console
+script `static/src/app/approval-step-refused.js` listens for
+`htmx:beforeSwap` and turns the swap on for a 429 or 503 HTML answer with
+the `Meho-Approval-Step-Refused` header. So the person sees the sentence
+in the approval window, as for every other refusal of an approve. Every
+console page loads the script (`_head_assets.html`).
+
+**The audit row.** Every refused call writes one audit row:
+`method='APPROVAL'`, `path='approval.rate_limited'`, status `429`, class
+`policy_decision`, in the person's name. Its payload holds `kind`
+(`touch_start` or `decision`), `limit`, `window_seconds`,
+`retry_after_seconds` and `result_status: rate_limited`. The row carries
+the session id of the request (`resolve_audit_session_id`, the resolver
+the other audit writers use). So a refused call of the command line, which
+sends `Meho-Session-Id`, is in the replay of that login session. Each
+refused call is also counted in the metric
+`approval_rate_limited_total{kind=...}` and logged as
+`approval_rate_limited`.
+
+**When the audit row cannot be written.** The step stays refused: nothing
+is decided and no touch starts. The answer is HTTP `500` with
+`audit_write_failed`, the answer of every failed audit write, over REST
+and in the console. MEHO never answers 429 for a refusal that has no
+audit row. The failure is logged (`approval_rate_limited_audit_failed`).
+
+**The counter.** A fixed window on the shared Valkey, the same store and
+the same `INCR` + `EXPIRE` transaction as the announce limit
+(`broadcast/rate_limit.py`, `docs/codebase/rate-limiting.md`). The key is
+`meho:ratelimit:approval:<kind>:<tenant id>:<hash of the person's id>:<window number>`.
+It holds a hash of the person's id, never the id itself. A new window
+starts at zero, and the old key ends by itself.
+
+**When Valkey cannot be reached.** Both cases are logged as
+`approval_rate_limit_unavailable`.
+
+- A touch **does not start**. The touch card comes back with "MEHO
+  could not count this passkey touch, so it did not start. Try again in a
+  moment.", HTTP `503` and the `Meho-Approval-Step-Refused` header. No
+  prompt goes out that MEHO could not count. With `observe`, the person
+  can still approve with the sign-in check. MEHO keeps this start with
+  the reason `not_started_counter_unavailable`. So the audit row of that
+  approve says that a touch was tried and that the counter store was the
+  cause, and the result page says "MEHO could not count the passkey
+  touch, so it did not start it."
+- A decision call **goes on**, without a count. The reason: an approval
+  must stay possible while the counter store is away. The limit only
+  slows a person down. It is not what decides who may approve: the
+  approve keeps every check of its own (the right to approve, the
+  sign-in, the state of the request). A refused approve would stop every
+  change that waits for a person, for as long as Valkey is away. The call
+  waits for the short timeout of the Valkey client first (3 seconds to
+  connect, 5 seconds to answer).
+
+Code: `operations/approval_rate_limit.py` (`count_touch_start`,
+`count_decision`), `api/v1/_approval_step_limit.py` (the REST route class
+and its check), `ui/routes/approvals/step_limit.py` (the console: the
+route class, the refusal answers), `ui/auth/flow.py`
+(`prepare_authorization_request`),
+`ui/static/src/app/approval-step-refused.js` (the console script).
+
+Tests: `tests/test_approval_rate_limit.py` (under, at and over each
+limit; two people; two tenants; a new window; one audit row for every
+refusal, with the session id; an audit row that cannot be written; Valkey
+down; the passkey setting off and on; a setting that is no whole number;
+the three REST routes, also with a body that is not JSON),
+`tests/test_ui_approvals_step_limit.py` (Approve, Deny, the in-order run
+and the touch start in the console, with the passkey setting off and on;
+an unknown id; a reason that is too long; a refused ticket id; the typed
+fields in the refused window; a plain form post; the store of pending
+sign-ins; a challenge that ended; the console script), and
+`tests/test_chart_dispatch_limits.py` (the two chart values). The tests
+set the clock of the counter (`approval_rate_limit._now`), so a test
+never runs across the end of a window.
 
 ## Catalog `safety_level` on every envelope (#1855)
 

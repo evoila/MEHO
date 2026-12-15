@@ -30,6 +30,9 @@
     valid_seconds -- int: how long the challenge can be used
     reason        -- str: the reason the person typed for the approve
     notice        -- str | None: one sentence above the card
+    refused       -- StepRefusal | None: a start that was not allowed (the
+                     person is over the limit, or MEHO could not count
+                     the touch); the card shows its sentence
     waits_for_requester -- bool: approving runs nothing; the requester
                      runs the operation once
     calls_again   -- bool: the requester runs it by sending the call again
@@ -46,6 +49,11 @@
     </h3>
     {% if notice %}
       <div class="alert alert-warning mt-3 text-sm" role="status" data-testid="approval-touch-notice">{{ notice }}</div>
+    {% endif %}
+    {% if refused %}
+      <div class="alert alert-error mt-3 text-sm" role="alert" data-testid="approval-touch-refused">
+        Could not complete ({{ refused.status_code }}). {{ refused.text }}
+      </div>
     {% endif %}
     <dl class="mt-4 space-y-1 text-sm">
       <div class="flex items-baseline justify-between gap-4">

@@ -122,6 +122,12 @@
    with HTML, status 422 and the ``Meho-Work-Ref-Refused`` header. This
    listener swaps that answer in, so the page shows the rule text. #}
 <script src="/ui/static/src/app/work-ref-refused.js" defer></script>
+{# Refused approval steps. A click on Approve or Deny, or a start of the
+   passkey touch, over the limit of the person answers with the approval
+   window, status 429 (503 when the touch could not be counted) and the
+   ``Meho-Approval-Step-Refused`` header. This listener swaps that answer
+   in, so the window shows the sentence. #}
+<script src="/ui/static/src/app/approval-step-refused.js" defer></script>
 {# The choice of copy of the connector review drawer. A connector id stored
    in more than one copy answers the drawer with the "Pick a copy" dialog,
    status 409 and the ``Meho-Review-Pick-Copy`` header. This listener swaps

@@ -139,6 +139,21 @@ _DEFAULT_JWT_ROLE_GROUPS: tuple[str, ...] = (
 )
 
 
+def _whole_number_env(name: str, default: int) -> int:
+    """The whole number in the environment variable *name*; *default* when it is not set.
+
+    A value that is no whole number, also an empty one, stops the start
+    with a message that names the setting.
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a whole number. Got: {raw!r}") from exc
+
+
 def _parse_jwt_role_groups(raw: str) -> tuple[str, ...]:
     """Parse the comma-separated override, falling back to the five default groups.
 
@@ -1313,6 +1328,23 @@ class Settings(BaseModel):
         approval's audit row. The touch only records: a failed touch never
         blocks the approval. Any other value stops the
         start. Set via ``APPROVAL_PRESENCE_TOUCH``.
+    approval_touch_start_limit:
+        How many passkey touches one person may start in one tenant in
+        ``approval_touch_window_seconds`` (#6218). Over the limit the
+        touch does not start and the answer is HTTP 429. Counted wherever
+        a touch starts. Default ``10``; ``0`` turns the limit off. Set
+        via ``APPROVAL_TOUCH_START_LIMIT``.
+    approval_touch_window_seconds:
+        The length of the window of ``approval_touch_start_limit``, in
+        seconds. Default ``60``, from 10 to 3600. Set via
+        ``APPROVAL_TOUCH_WINDOW_SECONDS``.
+    approval_decide_limit:
+        How many approve, reject and decide calls one person may send in
+        one tenant in 60 seconds, over REST and in the web console
+        (#6218). Over the limit the answer is HTTP 429. Counted on every
+        install, whatever ``APPROVAL_PRESENCE_TOUCH`` says. Default
+        ``60``; ``0`` turns the limit off. Set via
+        ``APPROVAL_DECIDE_LIMIT``.
     approval_one_time_code_acr_values:
         The ``acr`` values that mean "the person entered a one-time code
         from their authenticator app" (#3979). An approve on the command
@@ -2071,6 +2103,12 @@ class Settings(BaseModel):
     # #6215 -- does a console approve of a dangerous or destructive
     # request also run a passkey touch? off | observe.
     approval_presence_touch: str = "off"
+    # #6218 -- per-person limits on approval steps, on every install:
+    # started touches per window, and decision calls (approve, reject,
+    # decide) per 60 seconds. 0 turns a limit off.
+    approval_touch_start_limit: int = Field(default=10, ge=0)
+    approval_touch_window_seconds: int = Field(default=60, ge=10, le=3600)
+    approval_decide_limit: int = Field(default=60, ge=0)
     # #3979 -- the acr values that mean a one-time code step. Empty = off.
     approval_one_time_code_acr_values: tuple[str, ...] = ()
     # #2322 (G0.31 #2364) -- approval-TTL lifecycle. Every parked approval
@@ -3591,6 +3629,10 @@ def get_settings() -> Settings:
         # #6215 -- the passkey touch of a console approve: off | observe.
         approval_presence_touch=os.environ.get("APPROVAL_PRESENCE_TOUCH", "").strip().lower()
         or "off",
+        # #6218 -- per-person limits on approval steps.
+        approval_touch_start_limit=_whole_number_env("APPROVAL_TOUCH_START_LIMIT", 10),
+        approval_touch_window_seconds=_whole_number_env("APPROVAL_TOUCH_WINDOW_SECONDS", 60),
+        approval_decide_limit=_whole_number_env("APPROVAL_DECIDE_LIMIT", 60),
         # #3979 -- which acr values mean a one-time code step.
         approval_one_time_code_acr_values=tuple(
             chunk.strip()

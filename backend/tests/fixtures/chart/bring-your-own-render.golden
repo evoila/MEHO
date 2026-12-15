@@ -919,6 +919,10 @@ data:
   DISPATCH_MAX_CONCURRENT_OPS: "16"
   MCP_SESSION_START_LIMIT_PER_MINUTE: "60"
   APPROVAL_ONE_TIME_CODE_ACR_VALUES: ""
+  # Limits on approval steps for each person, counted on every install.
+  # "0" turns a limit off.
+  APPROVAL_TOUCH_START_LIMIT: "10"
+  APPROVAL_DECIDE_LIMIT: "60"
   # Switches for what the agent sees, off by default until model tests
   # show they help: team knowledge before an operation and in the start
   # text, the similar-entry check on a new knowledge entry, and short
