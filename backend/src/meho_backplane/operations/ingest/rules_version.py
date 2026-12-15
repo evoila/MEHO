@@ -34,7 +34,7 @@ from typing import Final
 from meho_backplane.operations.ingest import catalog
 from meho_backplane.operations.ingest.exceptions import UncoveredVersionLabel
 
-__all__ = ["UnknownRulesVersionError", "rules_version_for"]
+__all__ = ["UnknownRulesVersionError", "rules_version_for", "stored_rules_version_for"]
 
 _NUMBERS: Final = re.compile(r"\d+(\.\d+)*", re.ASCII)
 _FAMILY: Final = re.compile(r"\d+(\.\d+)*(\.x)?", re.ASCII)
@@ -99,3 +99,20 @@ def rules_version_for(*, product: str, version: str, impl_id: str) -> str | None
 def _exactness(family: str) -> tuple[int, bool, str]:
     parts = family.split(".")
     return (sum(p != "x" for p in parts), "x" not in parts, family)
+
+
+def stored_rules_version_for(
+    *, product: str, version: str, impl_id: str, stored: str | None
+) -> str | None:
+    """Resolve the active catalog rules version for an already-stored row.
+
+    When *stored* is still present in the current catalog for *product*, keep
+    it. Otherwise re-resolve *version* against the current catalog so a
+    catalog version removed on upgrade never fails open to ``None``.
+    """
+    known = sorted({e.version for e in catalog.load_catalog().entries if e.product == product})
+    if not known:
+        return None
+    if stored is not None and stored in known:
+        return stored
+    return rules_version_for(product=product, version=version, impl_id=impl_id)

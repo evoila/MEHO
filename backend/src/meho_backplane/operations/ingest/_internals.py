@@ -73,6 +73,7 @@ __all__ = [
     "legacy_tenant_products",
     "load_group",
     "load_groups",
+    "load_ingested_rows_in_scope",
     "load_op",
     "load_ops_in_groups",
     "load_ops_outside_groups",
@@ -519,6 +520,29 @@ async def load_ingested_writes_in_scope(
         EndpointDescriptor.source_kind == "ingested",
         EndpointDescriptor.method.in_(("POST", "PUT", "PATCH", "DELETE")),
         EndpointDescriptor.safety_level != "destructive",
+    )
+    if scope.tenant_id is None:
+        stmt = stmt.where(EndpointDescriptor.tenant_id.is_(None))
+    else:
+        stmt = stmt.where(EndpointDescriptor.tenant_id == scope.tenant_id)
+    stmt = stmt.order_by(EndpointDescriptor.op_id)
+    result = await session.execute(stmt)
+    return list(result.scalars().all())
+
+
+async def load_ingested_rows_in_scope(
+    session: AsyncSession, scope: ConnectorScope
+) -> list[EndpointDescriptor]:
+    """Return every ingested descriptor row in *scope*, sorted by ``op_id``.
+
+    Used by the review payload so unknown-version or removed-catalog rows are
+    flagged even when they are reads or already marked ``destructive`` (#8129).
+    """
+    stmt = select(EndpointDescriptor).where(
+        EndpointDescriptor.product == scope.product,
+        EndpointDescriptor.version == scope.version,
+        EndpointDescriptor.impl_id == scope.impl_id,
+        EndpointDescriptor.source_kind == "ingested",
     )
     if scope.tenant_id is None:
         stmt = stmt.where(EndpointDescriptor.tenant_id.is_(None))

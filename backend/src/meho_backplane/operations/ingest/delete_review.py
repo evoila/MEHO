@@ -38,7 +38,7 @@ from meho_backplane.operations.ingest.openapi import default_safety_posture
 from meho_backplane.operations.ingest.payload import ConnectorReviewDeleteOp
 from meho_backplane.operations.ingest.rules_version import (
     UnknownRulesVersionError,
-    rules_version_for,
+    stored_rules_version_for,
 )
 from meho_backplane.operations.ingest.safety_floors import (
     apply_safety_floor,
@@ -60,11 +60,12 @@ def _rules_version(
     row: EndpointDescriptor, scope: ConnectorScope
 ) -> str | UnknownRulesVersionError:
     """The version the row's rules run under, or the refusal of its label."""
-    if row.rules_version is not None:
-        return row.rules_version
     try:
-        found = rules_version_for(
-            product=scope.product, version=scope.version, impl_id=scope.impl_id
+        found = stored_rules_version_for(
+            product=scope.product,
+            version=scope.version,
+            impl_id=scope.impl_id,
+            stored=row.rules_version,
         )
     except UnknownRulesVersionError as exc:
         return exc
@@ -141,6 +142,10 @@ def build_delete_review(
             continue
         rules = _rules_version(row, scope)
         unknown = rules if isinstance(rules, UnknownRulesVersionError) else None
+        if unknown is None and (
+            method not in ("POST", "PUT", "PATCH", "DELETE") or row.safety_level == "destructive"
+        ):
+            continue
         expected_level, expected_approval, two_classes = _expected_posture(
             row, scope, rules if isinstance(rules, str) else scope.version, method, path
         )

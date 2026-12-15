@@ -43,6 +43,7 @@ from meho_backplane.operations.ingest._internals import (
     apply_op_overrides,
     cascade_is_enabled,
 )
+from meho_backplane.operations.ingest._llm_grouping_internals import build_connector_id
 from meho_backplane.operations.ingest.catalog import parse_catalog
 from meho_backplane.operations.ingest.delete_review import build_delete_review
 from meho_backplane.operations.ingest.exceptions import UncoveredVersionLabel
@@ -51,6 +52,7 @@ from meho_backplane.operations.ingest.rules_version import (
     rules_version_for,
 )
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
+from meho_backplane.operations.ingest.service import ReviewService
 from meho_backplane.settings import get_settings
 
 _PRODUCT = "rulesfixture"
@@ -524,3 +526,115 @@ def test_the_review_flags_a_non_delete_post_row_with_unknown_label() -> None:
     assert review.op_id == _POWER_ON
     assert review.needs_correction is True
     assert "belongs to none of them" in review.reason
+
+
+@pytest.mark.asyncio
+async def test_catalog_version_removal_fails_closed_on_enable_and_review(
+    embedding_service: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Removing a stored rules_version from the catalog fails closed on enable and review."""
+    tenant_a = uuid.uuid4()
+    await _import(embedding_service, tenant_id=tenant_a)
+    assert (await _rows(tenant_a))[_POWER_ON].rules_version == "1.0"
+
+    # Simulate an upgrade whose catalog now only has version "1.1" (removing "1.0" and "1").
+    upgraded_catalog = parse_catalog(
+        f"""
+entries:
+  - product: {_PRODUCT}
+    version: "1.1"
+    impl_id: {_IMPL_ID}
+    requires_connector_class: RulesFixtureConnector
+"""
+    )
+    monkeypatch.setattr(catalog_module, "load_catalog", lambda: upgraded_catalog)
+
+    scope_a = ConnectorScope(product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID, tenant_id=tenant_a)
+    async with get_sessionmaker()() as session:
+        await cascade_is_enabled(
+            session, scope_a, [], target=True, excluded_op_ids=[], include_ungrouped=True
+        )
+        await session.commit()
+
+    rows_after = await _rows(tenant_a)
+    assert rows_after[_POWER_ON].is_enabled is False
+    with pytest.raises(ValueError, match="unknown rules version"):
+        apply_op_overrides(
+            rows_after[_POWER_ON],
+            custom_description=None,
+            is_enabled=True,
+            llm_instructions=None,
+        )
+
+    operator = Operator(
+        sub="tenant-admin",
+        raw_jwt="test-jwt",
+        tenant_id=tenant_a,
+        tenant_role=TenantRole.TENANT_ADMIN,
+    )
+    payload = await ReviewService(operator=operator).get_review_payload(
+        build_connector_id(_PRODUCT, _LABEL, _IMPL_ID), tenant_id=tenant_a
+    )
+    flagged = {item.op_id: item for item in payload.delete_ops_below_destructive}
+    assert _POWER_ON in flagged
+    assert flagged[_POWER_ON].needs_correction is True
+    assert "belongs to none of them" in flagged[_POWER_ON].reason
+
+
+@pytest.mark.asyncio
+async def test_review_service_flags_unknown_label_reads_and_destructive_rows() -> None:
+    """ReviewService.get_review_payload flags unknown-label GET and destructive DELETE rows."""
+    tenant_a = uuid.uuid4()
+    async with get_sessionmaker()() as session:
+        session.add_all(
+            [
+                EndpointDescriptor(
+                    tenant_id=tenant_a,
+                    product=_PRODUCT,
+                    version="2.0",
+                    impl_id=_IMPL_ID,
+                    op_id="GET:/vms",
+                    source_kind="ingested",
+                    method="GET",
+                    path="/vms",
+                    tags=[],
+                    parameter_schema={},
+                    safety_level="safe",
+                    requires_approval=False,
+                    is_enabled=False,
+                    rules_version=None,
+                ),
+                EndpointDescriptor(
+                    tenant_id=tenant_a,
+                    product=_PRODUCT,
+                    version="2.0",
+                    impl_id=_IMPL_ID,
+                    op_id=_DELETE,
+                    source_kind="ingested",
+                    method="DELETE",
+                    path="/vms/{id}",
+                    tags=[],
+                    parameter_schema={},
+                    safety_level="destructive",
+                    requires_approval=True,
+                    is_enabled=False,
+                    rules_version=None,
+                ),
+            ]
+        )
+        await session.commit()
+
+    operator = Operator(
+        sub="tenant-admin",
+        raw_jwt="test-jwt",
+        tenant_id=tenant_a,
+        tenant_role=TenantRole.TENANT_ADMIN,
+    )
+    payload = await ReviewService(operator=operator).get_review_payload(
+        build_connector_id(_PRODUCT, "2.0", _IMPL_ID), tenant_id=tenant_a
+    )
+    flagged = {item.op_id: item for item in payload.delete_ops_below_destructive}
+    assert sorted(flagged) == sorted(["GET:/vms", _DELETE])
+    for item in flagged.values():
+        assert item.needs_correction is True
+        assert "belongs to none of them" in item.reason

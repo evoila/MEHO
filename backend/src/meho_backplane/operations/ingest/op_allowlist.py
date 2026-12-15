@@ -42,7 +42,7 @@ from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations.ingest.catalog import op_allowlist_for
 from meho_backplane.operations.ingest.rules_version import (
     UnknownRulesVersionError,
-    rules_version_for,
+    stored_rules_version_for,
 )
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 
@@ -162,12 +162,15 @@ def is_ingested_row_allowed(row: EndpointDescriptor) -> bool:
     """
     if row.source_kind != "ingested":
         return True
-    rules = row.rules_version
-    if rules is None:
-        try:
-            rules = rules_version_for(product=row.product, version=row.version, impl_id=row.impl_id)
-        except UnknownRulesVersionError:
-            return False
+    try:
+        rules = stored_rules_version_for(
+            product=row.product,
+            version=row.version,
+            impl_id=row.impl_id,
+            stored=row.rules_version,
+        )
+    except UnknownRulesVersionError:
+        return False
     allow = op_allowlist_for(row.product, rules or row.version)
     if allow is None:
         return True

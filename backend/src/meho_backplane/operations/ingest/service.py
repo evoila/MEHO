@@ -108,7 +108,7 @@ from meho_backplane.operations.ingest._internals import (
     legacy_tenant_products,
     load_group,
     load_groups,
-    load_ingested_writes_in_scope,
+    load_ingested_rows_in_scope,
     load_op,
     load_ops_in_groups,
     load_ops_outside_groups,
@@ -1166,7 +1166,7 @@ class ReviewService:
         # fresh ingest would give, so an operator sees which rows still run
         # without approval before one of them is hit live.
         delete_review = build_delete_review(
-            await load_ingested_writes_in_scope(session, scope), scope
+            await load_ingested_rows_in_scope(session, scope), scope
         )
         # #2291: durable per-spec provenance for this connector scope,
         # ordered by ``uri``. Empty for connectors ingested before the
