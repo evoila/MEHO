@@ -7,8 +7,10 @@ Each value that the console releases writes one row. A refused try writes
 one row too, with no value. The row has the path ``secret_value.web_console``
 and says ``shown_in: "web_console"`` in its payload, with or without the
 ``AUDIT_CLIENT_IDENTITY`` switch. It names the operation, the target and
-the approval request (``None`` for a direct run). It says what MEHO did,
-never what was in the answer: no value and no field name.
+the approval request (``None`` for a direct run). ``principal_name`` is the
+name of the person who tried, the same key the approval rows use, so an
+audit search by the name finds the row. It says what MEHO did, never what
+was in the answer: no value and no field name.
 
 ``outcome`` is ``released``, ``refused`` or ``failed``. ``released`` means
 that MEHO built the answer with the secret values put back (the mark of
@@ -36,6 +38,7 @@ from starlette.types import Message
 
 from meho_backplane.answer_deadline import AnswerDeadline, set_answer_deadline
 from meho_backplane.auth.client_identity import apply_client_block
+from meho_backplane.auth.display_name import principal_display_name
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditEventClass, AuditLog
@@ -280,21 +283,10 @@ async def write_secret_value_row(
             raise ValueError("a released row needs the stand-in answer of its page")
         proof = await approval_operator(session_id)
     async with get_sessionmaker()() as session:
-        session.add(
-            AuditLog(
-                id=audit_id,
-                occurred_at=datetime.now(UTC),
-                operator_sub=operator.sub,
-                tenant_id=operator.tenant_id,
-                target_id=target_id,
-                event_class=AuditEventClass.SECURITY_EVENT,
-                method="UI",
-                path=SECRET_VALUE_AUDIT_PATH,
-                status_code=status_code,
-                duration_ms=Decimal("0"),
-                payload=payload,
-            )
-        )
+        name = await principal_display_name(session, operator)
+        if name:
+            payload["principal_name"] = name
+        session.add(_row(operator, payload, audit_id, target_id, status_code))
         if reason is None:
             await session.flush()
             if not is_fresh_secret_sign_in(operator, proof):
@@ -309,6 +301,29 @@ async def write_secret_value_row(
             passed=lambda: not is_fresh_secret_sign_in(operator, proof),
         )
     return reason
+
+
+def _row(
+    operator: Operator,
+    payload: dict[str, Any],
+    audit_id: uuid.UUID,
+    target_id: uuid.UUID | None,
+    status_code: int,
+) -> AuditLog:
+    """The ``secret_value.web_console`` row of *operator* with *payload*, not stored yet."""
+    return AuditLog(
+        id=audit_id,
+        occurred_at=datetime.now(UTC),
+        operator_sub=operator.sub,
+        tenant_id=operator.tenant_id,
+        target_id=target_id,
+        event_class=AuditEventClass.SECURITY_EVENT,
+        method="UI",
+        path=SECRET_VALUE_AUDIT_PATH,
+        status_code=status_code,
+        duration_ms=Decimal("0"),
+        payload=payload,
+    )
 
 
 async def _hold_until_sent(
