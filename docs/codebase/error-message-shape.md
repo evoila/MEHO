@@ -140,9 +140,12 @@ Examples in current use:
   again. Applies to reads and writes)
 - `connector_scope_ambiguous` (connector review: a
   `connector_id` resolves to both a tenant row and a built-in row —
-  #1801; the message names the `prefer=tenant|builtin` retry — #2029;
-  the CLI shows this code with a hint to retry with
-  `--prefer tenant` or `--prefer builtin` — #3799)
+  #1801; the message names the `prefer=tenant|builtin` retry — #2029.
+  A group confirm that names no copy, over REST and in the console,
+  answers it when the id has more than one copy, also the tenant's old
+  copy under a former product name; `candidates` lists them.
+  The CLI shows this code with a hint to retry with `--prefer`, for the
+  copies in `candidates` that can be confirmed — #3799)
 - `connector_not_found` (the six `meho_connector_*` `connector_id`
   tools that resolve a connector — review/edit_group/edit_op/enable/disable/delete:
   an unknown or cross-tenant label maps to `-32602 connector_not_found`

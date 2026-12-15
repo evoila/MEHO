@@ -10,7 +10,9 @@ copy is reviewable with ``prefer=tenant`` and ``prefer=legacy``, every
 other read / write on the id is a structured ``409
 connector_legacy_tenant_copy`` that never says
 "not yet ingested", DELETE removes only the old copy, and the listing
-marks the right row.
+marks the right row. A group confirm that names no copy counts the old
+copy as a copy, as the console does: its ``409 connector_scope_ambiguous``
+names the old copy and the install-wide copy.
 """
 
 from __future__ import annotations
@@ -349,9 +351,151 @@ async def test_writes_are_409_and_change_neither_copy(
         _mock_discovery_and_jwks(mock_router, _public_jwks(key))
         response = client.request(method, path, json=body, headers=_authed(token))
 
-    _assert_legacy_409(response, tenant_id)
+    if path.endswith("/confirm-attributes"):
+        # A group confirm that names no copy counts the old copy as a copy,
+        # as the console does: two copies, so the answer names both.
+        _assert_two_copies_409(response, tenant_id)
+    else:
+        _assert_legacy_409(response, tenant_id)
     assert await _state(None, _PRODUCT) == _BUILTIN_STATE
     assert await _state(tenant_id, _LEGACY_PRODUCT) == legacy_before
+
+
+def _assert_two_copies_409(response: Any, tenant_id: uuid.UUID) -> None:
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["detail"] == "connector_scope_ambiguous"
+    assert detail["connector_id"] == _CONNECTOR_ID
+    assert {(c["product"], c["tenant_id"]) for c in detail["candidates"]} == {
+        (_PRODUCT, None),
+        (_LEGACY_PRODUCT, str(tenant_id)),
+    }
+
+
+_CONFIRM_GROUP_0 = f"/api/v1/connectors/{_CONNECTOR_ID}/groups/group-0/confirm-attributes"
+
+
+async def _group_0(
+    tenant_id: uuid.UUID | None, product: str
+) -> tuple[str | None, list[str | None]]:
+    """Who confirmed ``group-0`` of the copy, and the stored effect of each of its operations."""
+    async with get_sessionmaker()() as session:
+        tenant_clause = (
+            OperationGroup.tenant_id.is_(None)
+            if tenant_id is None
+            else OperationGroup.tenant_id == tenant_id
+        )
+        group = (
+            await session.execute(
+                select(OperationGroup).where(
+                    OperationGroup.product == product,
+                    OperationGroup.group_key == "group-0",
+                    tenant_clause,
+                )
+            )
+        ).scalar_one()
+        effects = (
+            await session.execute(
+                select(EndpointDescriptor.effect)
+                .where(EndpointDescriptor.group_id == group.id)
+                .order_by(EndpointDescriptor.op_id)
+            )
+        ).scalars()
+        return group.attributes_confirmed_by, list(effects)
+
+
+_OLD_COPY_UNCONFIRMED = (None, [None, None, None])
+
+
+@pytest.mark.asyncio
+async def test_confirm_prefer_legacy_is_the_old_copy_409(client: TestClient) -> None:
+    tenant_id = uuid.uuid4()
+    await _seed(tenant_id)
+    key, token = _token(tenant_id=tenant_id, platform_admin=True)
+
+    with respx.mock as mock_router:
+        _mock_discovery_and_jwks(mock_router, _public_jwks(key))
+        response = client.post(
+            _CONFIRM_GROUP_0,
+            params={"prefer": "legacy"},
+            json={"as_suggested": True},
+            headers=_authed(token),
+        )
+
+    _assert_legacy_409(response, tenant_id)
+    assert await _state(None, _PRODUCT) == _BUILTIN_STATE
+    assert await _group_0(tenant_id, _LEGACY_PRODUCT) == _OLD_COPY_UNCONFIRMED
+
+
+async def _seed_builtin_group_0() -> None:
+    """An imported ``group-0`` in the install-wide copy, so it has a group to confirm."""
+    async with get_sessionmaker()() as session:
+        group_id = uuid.uuid4()
+        session.add(
+            OperationGroup(
+                id=group_id,
+                tenant_id=None,
+                product=_PRODUCT,
+                version=_VERSION,
+                impl_id=_IMPL_ID,
+                group_key="group-0",
+                name="Group 0",
+                when_to_use="Use group 0.",
+                review_status="staged",
+            )
+        )
+        session.add(
+            EndpointDescriptor(
+                tenant_id=None,
+                product=_PRODUCT,
+                version=_VERSION,
+                impl_id=_IMPL_ID,
+                op_id="GET:/api/v1/group-0/builtin",
+                source_kind="ingested",
+                method="GET",
+                path="/api/v1/group-0/builtin",
+                group_id=group_id,
+                summary="Builtin operation",
+                is_enabled=False,
+                deletes_at_import=False,
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_confirm_prefer_builtin_confirms_only_the_install_copy(client: TestClient) -> None:
+    tenant_id = uuid.uuid4()
+    await _seed(tenant_id)
+    await _seed_builtin_group_0()
+
+    key, token = _token(tenant_id=tenant_id)
+    with respx.mock as mock_router:
+        _mock_discovery_and_jwks(mock_router, _public_jwks(key))
+        refused = client.post(
+            _CONFIRM_GROUP_0,
+            params={"prefer": "builtin"},
+            json={"as_suggested": True},
+            headers=_authed(token),
+        )
+    assert refused.status_code == 403, refused.text
+    assert await _group_0(None, _PRODUCT) == (None, [None])
+
+    clear_jwks_cache()
+    key, token = _token(tenant_id=tenant_id, platform_admin=True)
+    with respx.mock as mock_router:
+        _mock_discovery_and_jwks(mock_router, _public_jwks(key))
+        response = client.post(
+            _CONFIRM_GROUP_0,
+            params={"prefer": "builtin"},
+            json={"as_suggested": True},
+            headers=_authed(token),
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["operations_confirmed"] == 1
+    assert await _group_0(None, _PRODUCT) == ("op-tenant-admin", ["read"])
+    assert await _group_0(tenant_id, _LEGACY_PRODUCT) == _OLD_COPY_UNCONFIRMED
 
 
 @pytest.mark.asyncio

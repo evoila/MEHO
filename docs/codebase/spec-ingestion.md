@@ -1680,7 +1680,7 @@ the operation.
   answer.
 - **The confirmation.** `POST /api/v1/connectors/{connector_id}/groups/{group_key}/confirm-attributes`
   (`api/v1/connectors_group_attributes.py`), the CLI verb
-  `meho connector confirm-group <connector_id> <group_key> (--as-suggested | --file <answers.json>)`,
+  `meho connector confirm-group <connector_id> <group_key> (--as-suggested | --file <answers.json>) [--prefer tenant|builtin]`,
   or the button "Confirm as suggested" in the console review drawer. The
   body is `{"as_suggested": true}`, or `{"operations": [...]}` with one
   answer per imported operation of the group: its `op_id` and all nine
@@ -1709,7 +1709,10 @@ the operation.
   for an install import, and only a person: a machine login gets
   `403 human_principal_required`. A platform admin counts as an Admin of
   the tenant, whatever their role group there is (also Readers), in the
-  console and over REST (`Operator.effective_tenant_role`). The console
+  console and over REST (`Operator.effective_tenant_role`). The REST
+  route checks the Operator role first (`require_role(TenantRole.OPERATOR)`,
+  the rule of the console drawer): a person below it gets
+  `403 insufficient_role`, before any copy is named. The console
   shows "Confirm as suggested" to an Admin of the tenant. The console
   review drawer opens for an Operator or an Admin of the tenant. When
   MEHO cannot read the connector (the "ambiguous" or "not found" panel),
@@ -3216,8 +3219,10 @@ operator-facing HTTP surface. RBAC: read paths (`GET /`, `GET
 other routes require `tenant_admin`: `POST /ingest`, `GET
 /ingest/jobs/{job_id}`, `PATCH /groups`, `PATCH /operations`,
 `DELETE /{id}/operation-overrides/{op_id}`, `POST /enable`, `POST
-/enable-reads` (always refused), `POST /disable`, `POST
-/{id}/groups/{group_key}/confirm-attributes` and `DELETE /{id}`. Tenant scoping
+/enable-reads` (always refused), `POST /disable` and `DELETE /{id}`.
+`POST /{id}/groups/{group_key}/confirm-attributes` requires `operator`;
+the service then checks the Admin role of the tenant, or `platform_admin`
+for the built-in row, on the copy it confirms. Tenant scoping
 derives from the JWT — there is no body / query parameter that can
 override the operator's tenant — with one deliberate exception:
 `POST /ingest` accepts an optional body `tenant_id` that selects the
@@ -3242,7 +3247,9 @@ built-in row is shared by every tenant, mutating it requires
 `builtin_connector_write_forbidden` (MCP `-32602`) rather than the
 historical 404 or a silent all-tenant write. When the id maps to
 *both* a tenant row and a built-in row, `/enable` / `/disable` /
-edit / confirm act on the tenant row.
+edit act on the tenant row. A confirm that names no copy answers
+`409 connector_scope_ambiguous`, which names both; the query `prefer`
+(`tenant` or `builtin`) names the copy to confirm.
 
 **"Switch on all reads by verb" is refused (#7327).** MEHO no longer
 decides by the HTTP verb. `POST /{id}/enable-reads` answers `410` with

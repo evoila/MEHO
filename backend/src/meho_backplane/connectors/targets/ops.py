@@ -30,20 +30,24 @@ write front (``meho_targets_register``) through
 :func:`~meho_backplane.operations.dispatcher.dispatch` puts it behind
 :func:`~meho_backplane.operations._validate.policy_gate` — the single
 seam where a ``dangerous``-level write waits for approval as a durable
-:class:`~meho_backplane.db.models.ApprovalRequest`. Every call of this op
-waits for a person. REST ``POST /api/v1/targets`` with a token becomes a
-call of this op. The web console calls the service function directly, so
-a person in the browser makes a target at once.
+:class:`~meho_backplane.db.models.ApprovalRequest`. A call of this op
+waits for a person unless a standing grant or a run approval covers it.
+REST ``POST /api/v1/targets`` with a token becomes a call of this op. The
+web console calls the service function directly, so a person in the
+browser makes a target at once.
 
-Approval posture (the same as ``targets.update``):
+Approval posture:
 
-* ``safety_level="dangerous"`` + ``requires_approval=True``: every call
-  waits until a person with ``tenant_admin`` approves it. ``host`` and
-  ``fqdn`` are addresses MEHO connects to (``x-meho-caller-address``), and
-  a connector can read rules from ``extras``. So no standing grant, no
-  run approval and no agent grant covers a call: a person sees the new
-  target's values on the approval card
-  (:func:`build_targets_register_preview`) before MEHO stores it.
+* ``safety_level="dangerous"`` + ``requires_approval=True``: a call waits
+  until a person with ``tenant_admin`` approves it, and a person sees the
+  new target's values on the approval card
+  (:func:`build_targets_register_preview`) before MEHO stores it. ``host``
+  and ``fqdn`` are addresses MEHO connects to (``x-meho-caller-address``),
+  and a connector can read rules from ``extras``. The operation declares
+  all nine facts, so its level decides the cover: for a service login, a
+  standing grant or a run approval runs a call at once, and grant create
+  takes such a grant. An agent grant does not let an agent run it.
+  ``targets.update`` is ``destructive``, so no cover runs it.
 * The role floor is ``tenant_admin``, the same as REST ``POST
   /api/v1/targets`` and the MCP tool. It is registered below with
   :func:`~meho_backplane.operations.role_floors.register_role_floor`, so
