@@ -70,14 +70,25 @@ class RealmUser:
 class RoleValues:
     """The values that give one person their role at sign-in.
 
-    The ``meho_tenant`` and ``tenant_id`` values of the person, their groups
-    and all parent groups, joined as Keycloak joins them into the token. The
-    person's own ``platform_admin`` value wins over a group's, as at sign-in.
+    Keycloak takes a value of the person. Else it takes the value of a
+    group, and a group without the value takes the one of its nearest
+    parent group (``docs/decisions/login-role-groups.md``).
+
+    * ``tenant_entries``: the ``meho_tenant`` values of the person and of
+      every group, joined as the token joins them.
+    * ``tenant_ids`` and ``tenant_roles``: every value that can be the one
+      ``tenant_id`` or ``tenant_role`` of the token: the person's own, else
+      those of the groups. MEHO cannot know which group Keycloak reads first.
+    * ``platform_admin``: true only when every such value is ``true``.
+    * ``group_names``: the names and paths of the person's own groups, the
+      groups of the token's ``groups`` claim.
     """
 
     tenant_entries: frozenset[str]
     tenant_ids: frozenset[str]
+    tenant_roles: frozenset[str]
     platform_admin: bool
+    group_names: frozenset[str]
 
 
 class RealmUserNotFoundError(KeycloakAdminError):
@@ -219,8 +230,13 @@ def _strings(attributes: Any, key: str) -> list[str]:
     return [v for v in raw if isinstance(v, str)] if isinstance(raw, list) else []
 
 
-def _is_true(values: list[str]) -> bool:
-    return any(v.strip().casefold() == "true" for v in values)
+def _nearest(chain: list[dict[str, Any]], key: str) -> list[str]:
+    """The values of *key* that a group gives: its own, else those of its nearest parent group."""
+    for node in chain:
+        values = _strings(node.get("attributes"), key)
+        if values:
+            return values
+    return []
 
 
 async def _with_parents(
@@ -247,36 +263,43 @@ async def _with_parents(
 async def role_values(kc: KeycloakAdminClient, user_id: str) -> RoleValues | None:
     """The values that give the person *user_id* their role at sign-in.
 
-    ``None`` when the person does not exist, or their login is turned off:
-    then they have no role. A failed read raises
-    :class:`~meho_backplane.auth.keycloak_admin.KeycloakAdminError`.
+    ``None`` when their login is turned off: then they have no role. Raises
+    :class:`RealmUserNotFoundError` when the person does not exist. A failed
+    read raises :class:`~meho_backplane.auth.keycloak_admin.KeycloakAdminError`.
     """
     status, body = await kc.read(f"/users/{quote(user_id, safe='')}")
     if status == 404:
-        return None
+        raise RealmUserNotFoundError("MEHO's sign-in realm has no such person")
     _check_status(status, "the person")
     if not isinstance(body, dict):
         raise KeycloakAdminError("Keycloak answered the person with no object")
     if body.get("enabled") is False:
         return None
     own = body.get("attributes")
-    entries = set(_strings(own, "meho_tenant"))
-    tenant_ids = set(_strings(own, "tenant_id"))
-    group_admin = False
+    groups = await _user_groups(kc, user_id)
     parents: dict[str, dict[str, Any]] = {}
-    for group in await _user_groups(kc, user_id):
-        admin_value: list[str] = []
-        for node in await _with_parents(kc, group, parents):
-            attributes = node.get("attributes")
-            entries.update(_strings(attributes, "meho_tenant"))
-            tenant_ids.update(_strings(attributes, "tenant_id"))
-            admin_value = admin_value or _strings(attributes, "platform_admin")
-        group_admin = group_admin or _is_true(admin_value)
-    own_admin = _strings(own, "platform_admin")
+    chains = [await _with_parents(kc, group, parents) for group in groups]
+
+    def one_value(key: str) -> frozenset[str]:
+        return frozenset(
+            _strings(own, key) or [v for chain in chains for v in _nearest(chain, key)]
+        )
+
+    admin = one_value("platform_admin")
     return RoleValues(
-        tenant_entries=frozenset(entries),
-        tenant_ids=frozenset(tenant_ids),
-        platform_admin=_is_true(own_admin) if own_admin else group_admin,
+        tenant_entries=frozenset(
+            _strings(own, "meho_tenant")
+            + [v for chain in chains for v in _nearest(chain, "meho_tenant")]
+        ),
+        tenant_ids=one_value("tenant_id"),
+        tenant_roles=one_value("tenant_role"),
+        platform_admin=bool(admin) and all(v.casefold() == "true" for v in admin),
+        group_names=frozenset(
+            name
+            for group in groups
+            for name in (group.get("name"), group.get("path"))
+            if isinstance(name, str)
+        ),
     )
 
 

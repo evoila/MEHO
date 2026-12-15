@@ -29,7 +29,7 @@ from meho_backplane.auth.principal_block import is_principal_blocked
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditEventClass, AuditLog, EndpointDescriptor, RunApproval
 from meho_backplane.op_classes import needs_per_call_approval
-from meho_backplane.operations.approver_role_now import approver_role_now
+from meho_backplane.operations.approver_role_now import RoleAtCall, approver_role_now
 from meho_backplane.operations.attribute_rules import leaves_out_a_fact
 from meho_backplane.operations.run_approval_schemas import RunApprovalEntry
 from meho_backplane.operations.run_approvals import as_utc, target_kinds_enabled
@@ -183,8 +183,8 @@ async def _find_covering(
     level: str,
     policy: ApprovePolicy,
     refused: list[str],
-) -> tuple[RunApproval, str] | None:
-    """The live run approval that covers this call, and how its list matched it.
+) -> tuple[RunApproval, str, RoleAtCall] | None:
+    """The covering live run approval, how its list matched the call, and the role that counted.
 
     A run approval covers the call only while the person who approved it
     is not blocked in its tenant, and may approve the call: at *level*, the
@@ -219,13 +219,13 @@ async def _find_covering(
             refused.append(no_cover_wait_note(row.id))
             _log.info("run_approval_approver_blocked", run_approval_id=str(row.id), op_id=op_id)
             continue
-        role = await approver_role_now(row.approved_by_sub, row.tenant_id, row.approver_role)
-        if role is None:
+        at_call = await approver_role_now(row.approved_by_sub, row.tenant_id, row.approver_role)
+        if at_call.role is None:
             refused.append(no_cover_wait_note(row.id))
             _log.info("run_approval_approver_has_no_role", run_approval_id=str(row.id), op_id=op_id)
             continue
-        if _approver_may_approve(row, role, level, op_id, policy):
-            return row, matched_by
+        if _approver_may_approve(row, at_call.role, level, op_id, policy):
+            return row, matched_by, at_call
         refused.append(approver_wait_note(row.id, level))
         _log.info(
             "run_approval_approver_may_not_approve",
@@ -305,7 +305,7 @@ async def consult_and_record_run_approval(
     )
     if found is None:
         return None
-    row, matched_by = found
+    row, matched_by, at_call = found
     if not record:
         return row.id
     target_id, _ = _target_fields(target)
@@ -316,6 +316,7 @@ async def consult_and_record_run_approval(
         op_id=descriptor.op_id,
         target_id=target_id,
         matched_by=matched_by,
+        at_call=at_call,
     )
     structlog.contextvars.bind_contextvars(audit_run_approval_id=str(row.id))
     _log.info(
@@ -338,6 +339,7 @@ async def _record_use(
     op_id: str,
     target_id: uuid.UUID | None,
     matched_by: str,
+    at_call: RoleAtCall,
 ) -> None:
     """Write the ``approval.decision`` audit row of one covered call.
 
@@ -346,7 +348,10 @@ async def _record_use(
     ``method='APPROVAL'``, ``path='approval.decision'``, status ``200``,
     ``decision='auto-approved'``. ``reviewed_by`` reads
     ``run_approval:<id>`` and the payload names the run approval, the
-    person who approved it and how the list matched the call.
+    person who approved it and how the list matched the call. It also names
+    the role of that person that counted at the call
+    (``approver_role_at_call``) and where it came from
+    (``approver_role_source``: ``realm``, ``last_read`` or ``stored``).
     """
     from meho_backplane.operations._audit import (
         parent_audit_id_var,
@@ -365,6 +370,8 @@ async def _record_use(
         "reason": f"auto-approved by run approval {row.id}",
         "result_status": "decision",
         "matched_by": matched_by,
+        "approver_role_at_call": at_call.role,
+        "approver_role_source": at_call.source,
     }
     payload.update(tenant_role_source_payload(operator))
     sessionmaker = get_sessionmaker()

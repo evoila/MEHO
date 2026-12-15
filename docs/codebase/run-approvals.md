@@ -191,26 +191,54 @@ call, it calls `consult_and_record_run_approval`:
 - The role at the call comes from MEHO's own sign-in realm, read with the
   backplane's Keycloak admin client the way sign-in gives it
   (`operations/approver_role_now.py`, with `role_values` in
-  `auth/realm_users.py`). A person who is gone, whose login is turned off,
-  or who is in two role groups of the tenant has no role, and the row
-  covers no call. A person with no `meho_tenant` and no `tenant_id` value
-  has no role when a group of the realm carries one of them
-  (`groups_carry_tenant_values` in `auth/tenant_admins.py`). The stored
-  `approver_role` counts when MEHO cannot ask: no admin client, a failed
-  read, a read longer than 2.5 seconds, a person with only a `tenant_id`
-  value, a realm whose groups carry neither value (also when the walk of
-  the groups reaches its cap of 1000 groups), and a platform admin by the
-  realm role `JWT_PLATFORM_ADMIN_ROLE_NAME` whose stored role is
-  `Platform Admin`. A realm that has these values only on users, and on no
-  group, reads as a realm that does not use them. A failed read logs
-  `run_approval_approver_role_not_read`. An answer is kept for 60 seconds
-  per person and tenant, a failed one for 5 seconds, and the answer about
-  the realm's groups for 10 minutes. So a move to a lower group counts
-  after at most one minute. The gate reads the role only for a row that
-  is not revoked and whose approver is not blocked, so a call that waits
-  anyway makes no read of the realm. A row whose person has no role at
-  the call (gone, turned off, two role groups, no tenant value, or no
-  stored role where MEHO cannot ask) gets the words of
+  `auth/realm_users.py`). The admin client needs the `view-users` role of
+  the realm's `realm-management` client; the shipped client has
+  `manage-users`, which also gives these reads. The read follows
+  Keycloak's rule for a value (`docs/decisions/login-role-groups.md`): the
+  person's own value, else the value of each group, and a group without
+  the value takes the one of its nearest parent group. The person has no
+  role, and the row covers no call, when:
+  - the person is gone, or their login is turned off;
+  - the person is in two role groups of any one tenant (`meho_tenant`), as
+    sign-in refuses such a login;
+  - the person has no `meho_tenant` value for the row's tenant and is not
+    a platform admin;
+  - in a realm whose groups carry `tenant_id` and `tenant_role` but no
+    `meho_tenant`: a `tenant_id` value names another tenant, the
+    `tenant_role` values are missing, more than one, or unknown, or the
+    person is in two role groups by name (`JWT_ROLE_GROUPS`);
+  - the person has no tenant value at all, and a group of the realm
+    carries `meho_tenant` or `tenant_id` (`groups_carry_tenant_values` in
+    `auth/tenant_admins.py`).
+- A platform admin counts as `Platform Admin`: by the `platform_admin`
+  value, true only when every value that sign-in can read is `true`
+  (Keycloak reads one group first, and MEHO cannot know which), or by the
+  realm role `JWT_PLATFORM_ADMIN_ROLE_NAME` when it is set. The realm role
+  is read for every person, whatever role was stored at the approve.
+- A read answer is kept for 60 seconds per person and tenant, and the
+  answer about the realm's groups for 10 minutes. So a move to a lower
+  group counts after at most one minute. Calls that need the same read
+  wait for one read.
+- When a read fails, is refused (403), or takes longer than 2.5 seconds,
+  the last answer MEHO read for that person and tenant counts, however
+  old. After a failed read MEHO waits 5 seconds before it reads again. The
+  stored `approver_role` counts only when MEHO has read no answer for that
+  person and tenant since it started, when no admin client is set up, and
+  for a person with no tenant value in a realm whose groups carry none. A
+  walk of the groups that reaches its cap of 1000 groups is a failed
+  read. A realm that has
+  these values only on users, and on no group, reads as a realm that does
+  not use them. The last answers stay in memory until MEHO stops: one per
+  person and tenant whose role was read. After a restart, MEHO has no
+  last answer, so a failed first read gives the stored role.
+- A role that could not be read writes the warning
+  `run_approval_approver_role_not_read` with a `reason`: `failed`,
+  `too_slow`, `forbidden` or `person_not_found` (a 404 for the person,
+  which gives no role). With no admin client, MEHO writes this warning
+  once at start, with the reason `no_admin_client`.
+- The gate reads the role only for a row that is not revoked and whose
+  approver is not blocked, so a call that waits anyway makes no read of
+  the realm. A row whose person has no role at the call gets the words of
   `no_cover_wait_note`, which do not say why, and the gate logs
   `run_approval_approver_has_no_role`. A person whose role may not approve
   the call gets the words of `approver_wait_note`.
@@ -218,7 +246,11 @@ call, it calls `consult_and_record_run_approval`:
   as a standing-grant use: `decision=auto-approved`,
   `reviewed_by=run_approval:<id>`, plus `run_approval_id`,
   `approved_by_sub`, `matched_by`) in its own transaction, before the
-  call runs. It also binds `audit_run_approval_id`, so the call's own
+  call runs. The row also names the role that counted at the call
+  (`approver_role_at_call`) and where it came from
+  (`approver_role_source`: `realm` for a read of the last minute,
+  `last_read` for the last answer after a failed read, `stored` for the
+  role stored at the approve). It also binds `audit_run_approval_id`, so the call's own
   `DISPATCH` row carries `run_approval_id`. The dispatcher drops that
   binding when the call ends.
 - The preview (`decide_only`) only reports the cover and writes nothing.
