@@ -153,10 +153,6 @@ def reason_is_valid(reason: str) -> bool:
     return 1 <= len(reason) <= REASON_MAX_LENGTH and bool(reason.strip())
 
 
-class PrincipalBlockUnavailableError(Exception):
-    """The block list could not be read, so MEHO cannot say if a login is blocked."""
-
-
 class PrincipalBlockWriteError(Exception):
     """A block or an unblock could not be written. The text is the type of the error only."""
 
@@ -171,6 +167,23 @@ class PrincipalBlockedStepError(Exception):
     def __init__(self, *, unavailable: bool) -> None:
         super().__init__("block list unreadable" if unavailable else PRINCIPAL_BLOCKED_MESSAGE)
         self.unavailable = unavailable
+
+
+class PrincipalBlockUnavailableError(PrincipalBlockedStepError):
+    """The block list could not be read, so MEHO cannot say if a login is blocked.
+
+    It is a :class:`PrincipalBlockedStepError` with ``unavailable`` true.
+    So when it leaves a check inside a running operation, the operation
+    stops with the answer of a list that cannot be read
+    (:func:`~meho_backplane.operations._principal_block_gate.refusal_for_blocked_step`):
+    ``principal_block_check_unavailable``, never the answer of a block. The
+    text of the error is what the raise gives, for example the type of a
+    database error.
+    """
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(unavailable=True)
+        self.args = args
 
 
 class CannotBlockSelfError(Exception):

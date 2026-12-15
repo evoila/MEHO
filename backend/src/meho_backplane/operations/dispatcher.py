@@ -318,6 +318,7 @@ from meho_backplane.auth.principal_block import (
 from meho_backplane.auth.principal_block_agents import agent_name_of_token
 from meho_backplane.auth.principal_block_run import (
     mark_request_sent,
+    mark_step_refused,
     raise_if_step_was_refused,
     tracking_run,
 )
@@ -462,7 +463,6 @@ from meho_backplane.operations._principal_block_gate import (
     refusal_for_blocked_step,
     refuse_if_principal_blocked,
     refuse_step_if_blocked,
-    unavailable_refusal,
 )
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations._secret_values import (
@@ -2466,8 +2466,13 @@ async def _audit_blocked_step_and_return(
 
     The row has the status the caller gets: ``denied`` (403) with the code
     ``principal_blocked`` for a blocked login, ``error`` when the list cannot
-    be read.
+    be read. The refusal is noted for the running operation, so a multi-step
+    operation above this one stops with it too. A refusal of the send check
+    is noted where it was refused; a check that raised
+    :class:`~meho_backplane.auth.principal_block.PrincipalBlockUnavailableError`
+    is noted here.
     """
+    mark_step_refused(blocked_exc)
     refusal = refusal_for_blocked_step(op_id, blocked_exc)
     audited: OperationResult = await _audit_returned_result(
         refusal.model_copy(update={"duration_ms": _elapsed_ms(started)}),
@@ -5060,29 +5065,14 @@ async def _dispatch_now(
             else:
                 judged, judged_act = caller
                 with act_binding(judged_act):
-                    try:
-                        verdict, gate_reason = await policy_gate(
-                            operator=judged,
-                            descriptor=descriptor,
-                            target=target,
-                            connector_id=connector_id,
-                            preview_hash=preview_hash,
-                            params=params,
-                        )
-                    except PrincipalBlockUnavailableError:
-                        # The cover of a run approval reads the block list with
-                        # no copy. When it cannot, the call does not run.
-                        refused = unavailable_refusal(op_id)
-                        return await _audit_error_and_return(
-                            refused,
-                            audit_id=uuid.uuid4(),
-                            operator=operator,
-                            descriptor=descriptor,
-                            target=target,
-                            params=params,
-                            params_hash=params_hash,
-                            duration_ms=refused.duration_ms,
-                        )
+                    verdict, gate_reason = await policy_gate(
+                        operator=judged,
+                        descriptor=descriptor,
+                        target=target,
+                        connector_id=connector_id,
+                        preview_hash=preview_hash,
+                        params=params,
+                    )
             # The rule the gate kept for this call.
             kept_rule = take_rule()
             policy_rule_var.set(kept_rule)
@@ -5462,6 +5452,26 @@ async def _dispatch_now(
                 console_value_page=console_value_page,
                 op_class=op_class,
             ),
+        )
+    except PrincipalBlockUnavailableError as unreadable:
+        # The block list cannot be read in a check of this call: the policy gate
+        # (the cover of a run approval reads the list with no copy), the
+        # step checks, or the checks of an approved run. The call does not
+        # run. A step notes the refusal, so its multi-step operation stops
+        # with it. A check inside the run answers in the run
+        # (:func:`_audit_blocked_step_and_return`).
+        if composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL:
+            mark_step_refused(unreadable)
+        refused = refusal_for_blocked_step(op_id, unreadable)
+        return await _audit_error_and_return(
+            refused,
+            audit_id=uuid.uuid4(),
+            operator=operator,
+            descriptor=descriptor,
+            target=target,
+            params=params,
+            params_hash=params_hash,
+            duration_ms=refused.duration_ms,
         )
     finally:
         policy_decision_var.reset(_verdict_token)

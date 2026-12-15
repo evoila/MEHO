@@ -119,6 +119,7 @@ from meho_backplane.operations._preview import (
     without_person_only_effect_keys,
     without_switched_object_field,
 )
+from meho_backplane.operations._principal_block_gate import UNAVAILABLE_ERROR_CODE
 from meho_backplane.operations.approval_context import (
     ReviewerContext,
     resolve_reviewer_context,
@@ -934,8 +935,15 @@ def _asker_blocked_http_error(exc: ApprovalAskerBlockedError) -> HTTPException:
     """Map the approve of a blocked asker's request to 409 ``principal_blocked``.
 
     Nothing was stored: the request waits for a person's approve after the
-    block is lifted, or a reject.
+    block is lifted, or a reject. When the block list cannot be read, the
+    answer is 503 ``principal_block_check_unavailable``, the same as the
+    approve of a run approval: it does not say that the login is blocked.
     """
+    if exc.unavailable:
+        return HTTPException(
+            status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=UNAVAILABLE_ERROR_CODE,
+        )
     return HTTPException(
         status_code=http_status.HTTP_409_CONFLICT,
         detail=f"principal_blocked: {exc}",

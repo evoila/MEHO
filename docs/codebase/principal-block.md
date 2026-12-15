@@ -255,7 +255,7 @@ example `ECONNREFUSED`), else `none`. It is never a message.
 
 | Warning | `operation` | Answer |
 |---|---|---|
-| `principal_block_list_read_failed` | `list_blocked` (the list an admin sees) | REST list: 500. Console page and the confirm page of an unblock: 503 `principal_block_check_unavailable` |
+| `principal_block_list_read_failed` | `list_blocked` (the list an admin sees) | 503 `principal_block_check_unavailable` on the REST list, the console page and the confirm page of an unblock |
 | `principal_block_read_failed` | `read_list` (the cached list), `read_blocks` (the rows of one login) | 503 `principal_block_check_unavailable` |
 | `principal_unblock_sign_in_check_failed` | `sign_in_check` | 503 `principal_block_check_unavailable` |
 | `principal_block_write_failed` | `block` | 503 `principal_block_check_unavailable` for a database error, else 500 |
@@ -264,12 +264,37 @@ example `ECONNREFUSED`), else `none`. It is never a message.
 The error that leaves the block code has the type of the error as its
 only text, and it has no link to the error of the step. A write that
 fails with an error that is not a database error ends with
-`PrincipalBlockWriteError` (500), and a failed read of the REST list
-ends with `PrincipalBlockUnavailableError` (500). So the `request_failed`
+`PrincipalBlockWriteError` (500). So the `request_failed`
 line and the line of the web server hold no statement values either. These warnings
 add no login field of their own. The fields of the request log context
 (`request_id`, `operator_sub`,
 `tenant_id`, ...) stay on them.
+
+When the list cannot be read in a check, the check raises
+`PrincipalBlockUnavailableError`. It is the case of
+`PrincipalBlockedStepError` with `unavailable` true, so every place that
+stops a running operation for a refused step gives it the answer of an
+unreadable list, never the answer of a block. MEHO answers in two forms:
+
+- An operation call answers `status: "error"` with
+  `principal_block_check_unavailable` (`refusal_for_blocked_step` in
+  `operations/_principal_block_gate.py`). The answer says `not_started`,
+  or `uncertain` when an earlier step of the same operation was sent.
+  `dispatch()` gives this answer for every check of the call: the policy
+  gate (the cover of a run approval reads the list with no copy), the
+  checks of an approved run, and the step checks. A step notes the
+  refusal (`mark_step_refused`), so its multi-step operation stops with
+  it, also when its handler catches the error of the step and goes on
+  (the step checks of `operations/composite.py` note it themselves). An approved run that stops so stores the answer as its result: the
+  request shows a failed run.
+- A plain HTTP route answers 503 with the detail
+  `principal_block_check_unavailable`
+  (`api/block_list_unreadable.py`, registered in `main.py`), for example
+  `POST /api/v1/policy/explain` and the test read of
+  `GET /api/v1/connectors/target-form`. A console page that the browser
+  opens gets the console's error page; an htmx or fetch call of the
+  console gets the 503 answer. The answer carries no `Retry-After`
+  header, like the other 503 answers of the block list.
 
 Where the list is checked:
 
@@ -283,7 +308,7 @@ Where the list is checked:
 | `PrincipalBlockGate` (`agent/principal_block_gate.py`) | Every tool call and every model request of a hosted agent run and of its child runs (`invoke_agent`). It checks the `sub` and the agent name of the run's token. The tool does not run, the model gets no further request, and the run ends failed with the refusal text. The audit row of the refused tool call has status 403 (503 when the list cannot be read). |
 | `invoke_agent` (`agent/invoke.py`) | A child run that is refused because its person is blocked ends failed with the refusal text, and its heartbeat stops. The refusal goes on to the parent run: the parent stops with no retry and ends failed with the same text. |
 | `refuse_resume_if_asker_blocked` (`operations/approval_queue.py`) | An approved call does not run while the login that asked is blocked: its `sub`, or for an agent its agent name, read from the request's own record of who asked (`asker_agent_name`). The request is refused like a release change: the claim is taken, one audit row is written, and the refusal is the stored result. This refusal is final: a re-run (`POST /api/v1/approvals/{id}/rerun`) of the request is refused with `asker_blocked`, also after the block is lifted. The in-process agent waiter calls it too, and so does the console's start of an approved run (`start_approved_run` in `ui/routes/approvals/run_watch.py`). The run checks it again ahead of the stop of a pod (`meho_shutting_down`): a block that came after the approve is stored as the refusal also then. A request with no readable record of who asked does not run after an approval (`requester_record_missing`). |
-| `approve_request` (`operations/approval_queue.py`) | The approve of a request whose login that asked is blocked, by its `sub` or for an agent by its agent name, is refused before anything is stored. A person approves on REST and in the web console: `POST /api/v1/approvals/{id}/approve` and `/decide` answer 409 `principal_blocked`, and the console shows a banner. The request waits: a person approves it after the block is lifted, or rejects it. A block list that cannot be read refuses the approve too, also for a request that waits for the one who asked (for example `secret.handoff.export`). Over MCP no one approves: only the one who asked uses an approval, and that run checks the block itself. |
+| `approve_request` (`operations/approval_queue.py`) | The approve of a request whose login that asked is blocked, by its `sub` or for an agent by its agent name, is refused before anything is stored. A person approves on REST and in the web console: `POST /api/v1/approvals/{id}/approve` and `/decide` answer 409 `principal_blocked`, and the console shows a banner. The request waits: a person approves it after the block is lifted, or rejects it. A block list that cannot be read refuses the approve too, also for a request that waits for the one who asked (for example `secret.handoff.export`): REST answers 503 `principal_block_check_unavailable`, the console banner says that MEHO cannot check the block list at this moment, and neither says that the login is blocked. Over MCP no one approves: only the one who asked uses an approval, and that run checks the block itself. |
 | `_asker_block_refusal` (`operations/gateway_commands.py`) | The mint of a remote write checks the login that asked, by its `sub` and its agent name. A blocked login gets `asker_blocked`, and the approval stays unused. |
 
 MEHO checks the block again at fixed points while a call runs

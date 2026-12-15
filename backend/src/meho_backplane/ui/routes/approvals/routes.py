@@ -1456,7 +1456,10 @@ async def _commit_decision(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                "The login that asked is blocked, so this request is not approved. "
+                "MEHO cannot check the block list at this moment, so this request is not "
+                "approved. It waits: try the approve in a moment."
+                if exc.unavailable
+                else "The login that asked is blocked, so this request is not approved. "
                 "It waits: approve it when the block is lifted, or reject it."
             ),
         ) from exc

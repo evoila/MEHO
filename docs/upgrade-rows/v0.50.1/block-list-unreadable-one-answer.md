@@ -1,0 +1,5 @@
+## Note
+When the block list cannot be read in a check, MEHO answers in one of two forms. An operation call answers `status: "error"` with `principal_block_check_unavailable`. A plain HTTP route answers 503 with the detail `principal_block_check_unavailable`; a console page that the browser opens shows the console's error page. These places give these answers: a step of a multi-step operation (the whole operation stops, and the answer says whether an earlier step was sent), an approved run (the run does not start, and the approval request shows a failed run), `POST /api/v1/policy/explain`, and the test read of `GET /api/v1/connectors/target-form`. The REST list of blocked logins answers 503 with the same detail when the list cannot be read. When the list cannot be read in the check of the login that asked, the approve of an approval request answers 503 with the same detail on REST (`/approve` and `/decide`), and the web console says that MEHO cannot check the block list at this moment; nothing is stored.
+
+## Action
+None.
