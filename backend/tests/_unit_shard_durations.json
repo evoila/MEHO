@@ -1292,7 +1292,7 @@
   "tests/test_targets_name_host_rules.py": 9.82,
   "tests/test_targets_probe_op.py": 4.85,
   "tests/test_targets_probe_rest_policy.py": 0.79,
-  "tests/test_targets_register_always_waits.py": 1.89,
+  "tests/test_targets_register_and_update_approval.py": 1.89,
   "tests/test_targets_register_machine_secret_ref.py": 3.08,
   "tests/test_targets_register_vault_login_extras.py": 6.78,
   "tests/test_targets_register_wait_when_set.py": 6.88,

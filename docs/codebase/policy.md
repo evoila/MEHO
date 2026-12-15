@@ -823,7 +823,12 @@ a call, its approval and the run after it.
 **The two covers.** A live standing grant and a live run approval cover a
 waiting call of a service login by level only: up to `dangerous`, never
 `destructive`. A `dangerous` operation with a credential or an address from
-the caller can be covered. No cover helps a call that always waits
+the caller can be covered. This holds for an operation that declares all
+nine facts. For an operation that leaves out a fact, no cover helps a call
+that `never_covered_reason` names (a credential call, the mark "a person
+approves each call", a caller-address field, always wait, a delete sign),
+and no run approval helps a root shell command ("An operation that leaves
+out a fact" below). No cover helps a call that always waits
 (`model:always_waits`) or that an operation rule holds
 (`model:operation_waits`), and no cover helps a Keycloak write in a
 protected realm (step 5 above). Grant create (`_review_by_level` in
@@ -1000,8 +1005,8 @@ is one sentence that names the entry:
 - An unknown category, an unknown risk level.
 - **Floor: a secret.** An entry that sets `risk: safe` or
   `always_wait: false` on an operation that shows a secret
-  (`operations/credential_read.py`) is refused: such an operation stays at
-  least `caution` and always waits.
+  (`operations/credential_read.py`) is refused: a file may not set such an
+  operation to `safe` or turn its wait off.
 - **Floor: an address the caller gives.** The same for an operation with a
   parameter that holds an address MEHO connects to
   (`operations/caller_address.py`).
