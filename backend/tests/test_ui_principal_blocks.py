@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from meho_backplane.api.block_list_unreadable import block_list_unreadable_handler
 from meho_backplane.api.v1 import principal_blocks as rest_principal_blocks
 from meho_backplane.audit import AuditMiddleware
 from meho_backplane.auth import principal_block
@@ -82,8 +83,12 @@ def _frozen_block_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _build_app() -> FastAPI:
-    """The console routes behind the production middleware, audit innermost."""
+    """The console routes behind the production middleware, audit innermost.
+
+    The app answers an unreadable block list with the handler of ``main``.
+    """
     app = FastAPI()
+    app.add_exception_handler(PrincipalBlockUnavailableError, block_list_unreadable_handler)
     app.add_middleware(AuditMiddleware)
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(CSRFMiddleware)
@@ -620,6 +625,69 @@ def test_first_unblock_click_and_page_answer_503_when_the_block_list_cannot_be_r
     assert page.json()["detail"] == "principal_block_check_unavailable"
     assert _block_rows() == [("in-a", str(_TENANT_A), "reason a")]
     assert _audit_payloads("principal.unblock") == []
+
+
+#: A page that the browser opens, and a background request of a page.
+_PAGE_VISIT = {"Sec-Fetch-Dest": "document", "Accept": "text/html"}
+_BACKGROUND = {"HX-Request": "true"}
+
+
+def _fails(monkeypatch: pytest.MonkeyPatch, place: str) -> None:
+    """The read or the write of *place* finds the block list unreadable."""
+
+    async def _unreadable(*_args: Any, **_kwargs: Any) -> Any:
+        raise PrincipalBlockUnavailableError("OperationalError")
+
+    async def _database_down(*_args: Any, **_kwargs: Any) -> Any:
+        raise OperationalError("INSERT", {}, Exception("database is down"))
+
+    if place == "page":
+        monkeypatch.setattr(ui_principal_blocks, "list_blocked", _unreadable)
+    elif place == "agent-picker":
+        monkeypatch.setattr(ui_principal_blocks, "agents_in_reach", _unreadable)
+    elif place == "block-form":
+        monkeypatch.setattr(principal_block, "_write_block", _database_down)
+    else:
+        monkeypatch.setattr(principal_block, "_unblock_in_session", _database_down)
+
+
+@pytest.mark.parametrize(
+    ("headers", "status_code"),
+    [
+        pytest.param(_PAGE_VISIT, 500, id="page-visit"),
+        pytest.param(_BACKGROUND, 503, id="background"),
+    ],
+)
+@pytest.mark.parametrize("place", ["page", "agent-picker", "block-form", "unblock-form"])
+def test_an_unreadable_list_gets_the_answer_of_the_shared_handler(
+    monkeypatch: pytest.MonkeyPatch, place: str, headers: dict[str, str], status_code: int
+) -> None:
+    _tenants()
+    _seed_blocks(("in-a", str(_TENANT_A), "reason a"))
+    client, mock, csrf = _client()
+    try:
+        form = _confirm_form(client, csrf, "in-a")
+        hidden = {"csrf_token": csrf, "meho_tenant": str(_TENANT_A)}
+        _fails(monkeypatch, place)
+        if place in ("page", "agent-picker"):
+            response = client.get(_PAGE, headers=headers)
+        elif place == "block-form":
+            data = {"sub": _BLOCKED, "reason": "valid", **hidden}
+            response = client.post(_PAGE, data=data, headers=headers)
+        else:
+            response = client.post(_UNBLOCK, data={**form, **hidden}, headers=headers)
+    finally:
+        mock.stop()
+        monkeypatch.undo()
+    assert response.status_code == status_code, response.text
+    if status_code == 500:
+        assert 'data-error-page="500"' in response.text
+        assert "principal_block_check_unavailable" not in response.text
+    else:
+        assert response.json() == {"detail": "principal_block_check_unavailable"}
+    assert _block_rows() == [("in-a", str(_TENANT_A), "reason a")]
+    assert [p for p in _audit_payloads("principal.block") if "blocked_sub" in p] == []
+    assert _unblock_rows() == []
 
 
 def test_old_forms_after_a_tenant_switch_are_refused_and_change_no_blocks() -> None:

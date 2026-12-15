@@ -12,9 +12,9 @@ any line, no line of the call but the error line of the request holds a
 traceback, and the line of the step holds the fields of the request log
 context and its own step (``operation``), error type (``error_type``) and
 error code (``error_code``). The call answers 503, or 500 when a block or
-unblock write fails with an error that is not a database error, and when
-the REST list cannot be read. The error that then leaves the app holds no
-made-up value in its text, its repr or its chain.
+unblock write fails with an error that is not a database error. The error
+that then leaves the app holds no made-up value in its text, its repr or
+its chain.
 """
 
 from __future__ import annotations
@@ -106,10 +106,10 @@ _ERROR_LINES = {"request_failed", "Exception in ASGI application\n"}
 def _status(step: str, route: str, fault: str) -> int:
     """The status code of the call.
 
-    A write fails with 500 on an error that is no database error, and the
-    REST list fails with 500 on every error. Every other call answers 503.
+    A write fails with 500 on an error that is no database error. Every
+    other call answers 503, also the REST list.
     """
-    if route == "rest_list" or (step in _WRITES and fault != "database"):
+    if step in _WRITES and fault != "database":
         return 500
     return 503
 

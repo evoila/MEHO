@@ -170,7 +170,10 @@ from meho_backplane.operations._errors import (
     result_target_gone_since_approval,
     result_target_not_recorded,
 )
-from meho_backplane.operations._principal_block_gate import refuse_if_principal_blocked
+from meho_backplane.operations._principal_block_gate import (
+    refuse_if_principal_blocked,
+    unavailable_refusal,
+)
 from meho_backplane.operations._secret_values import split_reveal_secret, with_reveal_secret
 from meho_backplane.operations._target_connector_limit import (
     restored_connector_limit,
@@ -4504,18 +4507,30 @@ async def refuse_resume_if_preview_changed(
 
     The checks build the preview and the card again as the one who asked
     (:func:`checks_as_the_asker`), so they find a target the same way the
-    run does.
+    run does. When a check finds the block list unreadable, the operation does
+    not run: the answer ``principal_block_check_unavailable`` is stored as
+    the run result, so the request shows a failed run that can run once
+    more. When the run that waited had sent a request (``request_sent`` in
+    the stored parent), the stored answer is ``uncertain`` and the request
+    does not run again.
     """
     refusal: OperationResult
     reason: str | None = None
-    with checks_as_the_asker(request):
-        preview_changed = await preview_changed_since_request(operator, request, target, params)
-        if not preview_changed:
-            reason = await object_changed_since_request(operator, request, target, params)
-            if reason is None:
-                reason = await grant_changed_since_request(operator, request, target, params)
-            if reason is None:
-                reason = await state_changed_since_request(operator, request, target, params)
+    try:
+        with checks_as_the_asker(request):
+            preview_changed = await preview_changed_since_request(operator, request, target, params)
+            if not preview_changed:
+                reason = await object_changed_since_request(operator, request, target, params)
+                if reason is None:
+                    reason = await grant_changed_since_request(operator, request, target, params)
+                if reason is None:
+                    reason = await state_changed_since_request(operator, request, target, params)
+    except PrincipalBlockUnavailableError:
+        refusal = unavailable_refusal(
+            request.op_id,
+            earlier_sent=(request.resume_parent or {}).get("request_sent") is True,
+        )
+        return await _store_preview_refusal(operator, request, refusal)
     if preview_changed:
         refusal = result_preview_changed_since_approval(
             request.op_id, approval_request_id=request.id
@@ -4533,6 +4548,17 @@ async def refuse_resume_if_preview_changed(
         refusal = result_object_changed_since_approval(
             request.op_id, approval_request_id=request.id, reason=reason
         )
+    return await _store_preview_refusal(operator, request, refusal)
+
+
+async def _store_preview_refusal(
+    operator: Operator, request: ApprovalRequest, refusal: OperationResult
+) -> OperationResult:
+    """Store the refusal of :func:`refuse_resume_if_preview_changed` as the run result.
+
+    A request whose card names the target the call changes first gets the
+    ``approval.resume`` audit row of the refusal.
+    """
     if card_target_id(request.op_id, request.proposed_effect) is not None:
         # The card names the target the call changes: the refused run gets
         # an audit row, so the history of that target shows it.
