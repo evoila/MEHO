@@ -87,6 +87,10 @@ entries:
     version: "3"
     impl_id: {_IMPL_ID}
     requires_connector_class: RulesFixtureConnector
+  - product: {_PRODUCT}
+    version: "4.x"
+    impl_id: {_IMPL_ID}
+    requires_connector_class: RulesFixtureConnector
 """
 
 _SPEC = """
@@ -183,20 +187,22 @@ async def _rows(tenant_id: uuid.UUID | None = None) -> dict[str, EndpointDescrip
         ("1.0.2", "1.0"),
         ("1.0.0.7", "1.0"),
         ("1.5", "1"),
+        ("1.01", "1"),
         ("3.11", "3"),
+        ("4.11", "4.x"),
     ],
 )
 def test_a_label_gets_the_most_exact_catalog_version(label: str, expected: str) -> None:
     assert rules_version_for(product=_PRODUCT, version=label, impl_id=_IMPL_ID) == expected
 
 
-@pytest.mark.parametrize("label", ["10.0", "2.0", "1.0U3", "latest"])
+@pytest.mark.parametrize("label", ["10.0", "2.0", "2.01", "1.0U3", "latest", "", "1.0.", "1.٠"])
 def test_a_label_of_no_catalog_version_is_refused(label: str) -> None:
     with pytest.raises(UnknownRulesVersionError) as caught:
         rules_version_for(product=_PRODUCT, version=label, impl_id=_IMPL_ID)
     # REST answers 422 and MCP answers -32602 for this kind of error.
     assert isinstance(caught.value, UncoveredVersionLabel)
-    assert "1, 1.0, 3, 3.x" in str(caught.value)
+    assert "1, 1.0, 3, 3.x, 4.x" in str(caught.value)
 
 
 def test_a_product_with_no_catalog_row_keeps_its_label() -> None:
@@ -302,6 +308,47 @@ async def test_one_new_import_raises_rows_an_older_import_stored_too_weak(
 
 
 @pytest.mark.asyncio
+async def test_one_new_import_disables_previously_admitted_forbidden_ops_per_tenant(
+    embedding_service: AsyncMock,
+) -> None:
+    """Re-importing disables old forbidden rows in the caller's tenant only."""
+    tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
+    await _import(embedding_service, tenant_id=tenant_a)
+    await _import(embedding_service, tenant_id=tenant_b)
+
+    # Seed an enabled forbidden operation in both tenants, simulating an older
+    # patch-label import that skipped the catalog allowlist before #8129.
+    async with get_sessionmaker()() as session:
+        for tid in (tenant_a, tenant_b):
+            session.add(
+                EndpointDescriptor(
+                    tenant_id=tid,
+                    product=_PRODUCT,
+                    version=_LABEL,
+                    impl_id=_IMPL_ID,
+                    op_id=_WIPE,
+                    source_kind="ingested",
+                    method="POST",
+                    path="/admin/wipe",
+                    tags=["spec:rules-fixture.yaml"],
+                    parameter_schema={},
+                    safety_level="caution",
+                    requires_approval=False,
+                    is_enabled=True,
+                    rules_version=None,
+                )
+            )
+        await session.commit()
+
+    await _import(embedding_service, tenant_id=tenant_a)
+
+    rows_a = await _rows(tenant_a)
+    rows_b = await _rows(tenant_b)
+    assert rows_a[_WIPE].is_enabled is False
+    assert rows_b[_WIPE].is_enabled is True
+
+
+@pytest.mark.asyncio
 async def test_the_connector_floor_runs_under_the_rules_version(
     embedding_service: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -359,5 +406,31 @@ def test_the_review_flags_a_row_whose_label_belongs_to_no_catalog_version() -> N
 
     [review] = build_delete_review([row], scope)
 
+    assert review.needs_correction is True
+    assert "belongs to none of them" in review.reason
+
+
+def test_the_review_flags_a_non_delete_post_row_with_unknown_label() -> None:
+    """An unknown label is never hidden by the delete-shape filter."""
+    scope = ConnectorScope(product=_PRODUCT, version="2.0", impl_id=_IMPL_ID, tenant_id=None)
+    row = EndpointDescriptor(
+        product=_PRODUCT,
+        version="2.0",
+        impl_id=_IMPL_ID,
+        op_id=_POWER_ON,
+        source_kind="ingested",
+        method="POST",
+        path="/vms/{id}/power-on",
+        tags=[],
+        parameter_schema={},
+        safety_level="caution",
+        requires_approval=False,
+        is_enabled=True,
+        rules_version=None,
+    )
+
+    [review] = build_delete_review([row], scope)
+
+    assert review.op_id == _POWER_ON
     assert review.needs_correction is True
     assert "belongs to none of them" in review.reason

@@ -145,7 +145,8 @@ def build_delete_review(
             row, scope, rules if isinstance(rules, str) else scope.version, method, path
         )
         if (
-            method != "DELETE"
+            unknown is None
+            and method != "DELETE"
             and expected_level != "destructive"
             and destructive_action_name_in_op_id(row.op_id) is None
         ):

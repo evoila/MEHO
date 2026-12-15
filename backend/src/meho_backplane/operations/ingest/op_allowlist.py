@@ -33,11 +33,22 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations.ingest.catalog import op_allowlist_for
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 
-__all__ = ["DroppedOp", "OpAllowlistResult", "apply_op_allowlist"]
+__all__ = [
+    "DroppedOp",
+    "OpAllowlistResult",
+    "apply_op_allowlist",
+    "disable_disallowed_ingested_rows",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,3 +104,46 @@ def apply_op_allowlist(
         else:
             dropped.append(DroppedOp(method=method, path=path))
     return OpAllowlistResult(kept=tuple(kept), dropped=tuple(dropped))
+
+
+async def disable_disallowed_ingested_rows(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    product: str,
+    version: str,
+    impl_id: str,
+    rules_version: str | None,
+    now: datetime,
+) -> tuple[str, ...]:
+    """Disable previously stored ingested rows that the resolved allowlist forbids.
+
+    When an earlier import under a patch label skipped the catalog allowlist
+    and enabled forbidden operations, a re-import must disable those stored
+    rows within the same tenant/connector transaction so they are no longer
+    callable. Typed rows and other tenants' rows are never touched.
+    """
+    allow = op_allowlist_for(product, rules_version or version)
+    if allow is None:
+        return ()
+    tenant_filter = (
+        EndpointDescriptor.tenant_id.is_(None)
+        if tenant_id is None
+        else EndpointDescriptor.tenant_id == tenant_id
+    )
+    stmt = select(EndpointDescriptor).where(
+        tenant_filter,
+        EndpointDescriptor.product == product,
+        EndpointDescriptor.version == version,
+        EndpointDescriptor.impl_id == impl_id,
+        EndpointDescriptor.source_kind == "ingested",
+        EndpointDescriptor.is_enabled.is_(True),
+    )
+    disabled: list[str] = []
+    for row in (await session.execute(stmt)).scalars():
+        key = ((row.method or "").upper(), (row.path or "").split("?", 1)[0])
+        if key not in allow:
+            row.is_enabled = False
+            row.updated_at = now
+            disabled.append(row.op_id)
+    return tuple(disabled)

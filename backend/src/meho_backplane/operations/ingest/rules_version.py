@@ -36,8 +36,8 @@ from meho_backplane.operations.ingest.exceptions import UncoveredVersionLabel
 
 __all__ = ["UnknownRulesVersionError", "rules_version_for"]
 
-_NUMBERS: Final = re.compile(r"\d+(\.\d+)*")
-_FAMILY: Final = re.compile(r"\d+(\.\d+)*(\.x)?")
+_NUMBERS: Final = re.compile(r"\d+(\.\d+)*", re.ASCII)
+_FAMILY: Final = re.compile(r"\d+(\.\d+)*(\.x)?", re.ASCII)
 
 
 class UnknownRulesVersionError(UncoveredVersionLabel):
