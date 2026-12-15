@@ -153,6 +153,10 @@ call, it calls `consult_and_record_run_approval`:
 - It looks for a live row: same tenant, same token subject (`sub`), same
   run reference, approved, not revoked, not ended, before `expires_at`.
   The key is the `sub`, never a client name.
+- A revoked row of the same run whose list names the call never covers
+  it: the gate skips it before any other check, and writes no use for it.
+  The wait reason names it with the words of `no_cover_wait_note`. The
+  words do not say why it covers no call (a block, or a person's revoke).
 - An entry must match the connector id and op id exactly, and the target
   as in the table above. An exact target wins over a target kind.
 - A matching row covers no call while the person who approved it is
@@ -163,11 +167,11 @@ call, it calls `consult_and_record_run_approval`:
   Its wait reason names the run approval and says that it covers no call
   at this time (`no_cover_wait_note`); it does not say that a person is
   blocked, because only admins see blocks. When the block list cannot be
-  read, the call does not run and answers `status: "error"` with
-  `principal_block_check_unavailable` and `not_started`
-  (`unavailable_refusal`, the same answer on REST, MCP and the command
-  line), while the approve, a plain HTTP route, answers 503 with the same
-  word.
+  read, a call does not run and a call or its preview answers
+  `status: "error"` with `principal_block_check_unavailable` and
+  `not_started` (`unavailable_refusal`, the same answer on REST, MCP and
+  the command line), while the approve, a plain HTTP route, answers 503
+  with the same word.
 - A matching row covers the call only while the person who approved it
   may approve this call. The gate asks the one approve rule
   (`approved_run_rights.approve_rule_answer`, the same rule as for one
@@ -505,7 +509,9 @@ tenant, or every tenant for a platform admin's block
   cannot be read at the approve gives 503
   `principal_block_check_unavailable` and stores nothing. Every path takes
   its locks in one order: the sign-in lock, the block rows, the lock of
-  the person, the run approval rows.
+  the person, the run approval rows. The turn-taking uses a PostgreSQL
+  lock. An install runs on PostgreSQL; SQLite is the database of
+  development and tests, and takes no such lock.
 - An unblock does not bring a revoked run approval back. The add-on asks
   for a new one. A live run approval that no block revoked (for example
   one from an older release) covers calls again after the unblock.

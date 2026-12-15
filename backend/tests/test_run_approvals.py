@@ -9,6 +9,9 @@ A person approves the operation list of one automation run once. Then:
   run approval;
 * an unlisted call waits for approval, as before;
 * after a revoke, an end or the time limit, the next listed call waits;
+* a revoked run approval never covers a call and no use of it is written,
+  while a live run approval of the same run still covers; when no run
+  approval covers, the wait reason names the revoked one;
 * a destructive call waits for a person, even when it is on the list;
 * a call that runs a command as root on the host waits too, also a safe one;
 * an approval in tenant A does nothing in tenant B;
@@ -463,6 +466,41 @@ async def test_after_revoke_the_next_listed_call_waits(run_ref: str) -> None:
     assert (await _verdict(None))[0] is PermissionVerdict.NEEDS_APPROVAL
     with pytest.raises(RunApprovalConflictError):
         await RunApprovalService().revoke(_person(), approval_id, None)
+
+
+@pytest.mark.asyncio
+async def test_a_revoked_run_approval_never_covers_and_a_live_one_of_the_same_run_still_does(
+    run_ref: str,
+) -> None:
+    """A person revokes a run approval; the run gets a second one that lists the same call."""
+    revoked_id = await _approved(RunApprovalEntry(connector_id=_CONNECTOR, op_id=_WRITE_OP))
+    await RunApprovalService().revoke(_person(), revoked_id, "stop the run")
+    live_id = await _approved(RunApprovalEntry(connector_id=_CONNECTOR, op_id=_WRITE_OP))
+    # The look-up reads the newest approve first: the revoked row comes first.
+    async with get_sessionmaker()() as s:
+        await s.execute(
+            update(RunApproval)
+            .where(RunApproval.id == revoked_id)
+            .values(approved_at=datetime.now(UTC) + timedelta(seconds=1))
+        )
+        await s.commit()
+
+    verdict, _ = await _verdict(None)
+
+    assert verdict is PermissionVerdict.AUTO_EXECUTE
+    assert len(await _use_rows(live_id)) == 1
+    assert await _use_rows(revoked_id) == []
+
+    await RunApprovalService().end(_operator(), live_id)
+    verdict, reason = await _verdict(None)
+
+    assert verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert reason is not None
+    assert (
+        f"run approval {revoked_id} lists this call, but it covers no call at this time" in reason
+    )
+    assert str(live_id) not in reason
+    assert await _use_rows(revoked_id) == []
 
 
 @pytest.mark.asyncio

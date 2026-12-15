@@ -22,6 +22,10 @@
   gives 503, and in both cases the run stays pending.
 * A call whose cover cannot read the block list does not run: REST and
   MCP answer ``status: error`` with ``principal_block_check_unavailable``.
+  A preview on REST gets the same answer.
+* A block on REST revokes the person's run approval. The next call of the
+  run waits, its wait reason names the run approval and does not say that
+  a person is blocked, and no use of the run approval is written.
 * Revoke needs a person; end is for the principal that asked.
 * Every route is limited to the caller's tenant.
 """
@@ -52,7 +56,13 @@ from meho_backplane.auth.principal_block import PRINCIPAL_BLOCKED_MESSAGE, reset
 from meho_backplane.auth.sign_in_use import SIGN_IN_LOCK_SCOPE
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog, EndpointDescriptor, PrincipalBlock, TenantPolicy
+from meho_backplane.db.models import (
+    ApprovalRequest,
+    AuditLog,
+    EndpointDescriptor,
+    PrincipalBlock,
+    TenantPolicy,
+)
 from meho_backplane.main import app
 from meho_backplane.mcp import registry as mcp_registry
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
@@ -62,6 +72,7 @@ from meho_backplane.operations import (
     reset_dispatcher_caches,
     run_approval_notes,
 )
+from meho_backplane.operations._principal_block_gate import unavailable_refusal
 from meho_backplane.operations.run_approvals import APPROVER_LOCK_SCOPE
 from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION
@@ -875,8 +886,8 @@ def test_a_call_raised_after_the_approve_runs_only_when_the_approver_may_approve
         assert answer["result"] is None, answer
 
 
-def _approve_the_stub_run(client: TestClient, key: Any, connector_id: str) -> None:
-    """A person approves the stub for the run; one call of it runs."""
+def _approve_the_stub_run(client: TestClient, key: Any, connector_id: str) -> str:
+    """A person approves the stub for the run; one call of it runs. Returns its id."""
     from .test_run_approvals import _STUB_OP
 
     asked = client.post(
@@ -893,6 +904,7 @@ def _approve_the_stub_run(client: TestClient, key: Any, connector_id: str) -> No
     assert approved.status_code == 200, approved.text
     # The checks of the caller read the copy of the block list this call fills.
     assert _call_stub(client, key, connector_id)["status"] == "ok"
+    return str(asked.json()["id"])
 
 
 async def _unreadable_block_list(*args: Any, **kwargs: Any) -> Any:
@@ -968,6 +980,82 @@ def test_a_call_whose_cover_cannot_read_the_block_list_gets_the_answer_on_mcp(
     assert answer["status"] == "error", answer
     assert answer["extras"]["error_code"] == "principal_block_check_unavailable"
     assert answer["extras"]["execution_outcome"] == "not_started"
+
+
+@pytest.mark.usefixtures("_own_block")
+def test_a_preview_whose_cover_cannot_read_the_block_list_gets_the_answer_of_the_call(
+    client: TestClient, key: Any, stub_call: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from .test_run_approvals import _STUB_OP
+
+    _approve_the_stub_run(client, key, stub_call)
+
+    # This client gets what a caller gets, also a 500.
+    with monkeypatch.context() as patched:
+        patched.setattr(principal_block, "_load_entries", _unreadable_block_list)
+        response = TestClient(app, raise_server_exceptions=False).post(
+            "/api/v1/operations/preview",
+            headers={**_service(key), "Meho-Work-Ref": "run-0001"},
+            json={"connector_id": stub_call, "op_id": _STUB_OP, "params": {}},
+        )
+
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["status"] == "error", answer
+    assert answer["error"] == unavailable_refusal(_STUB_OP).error
+    assert answer["extras"]["error_code"] == "principal_block_check_unavailable"
+    assert answer["extras"]["execution_outcome"] == "not_started"
+
+
+def _tenant_admin(key: Any) -> dict[str, str]:
+    token = mint_token(
+        key,
+        sub="admin-blocker",
+        tenant_role=TenantRole.TENANT_ADMIN.value,
+        tenant_id=str(_TENANT_A),
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _wait_reason(approval_request_id: str) -> str:
+    """The wait reason that the request audit row of a waiting call keeps."""
+    async with get_sessionmaker()() as session:
+        request = await session.get(ApprovalRequest, uuid.UUID(approval_request_id))
+        assert request is not None and request.request_audit_id is not None
+        row = await session.get(AuditLog, request.request_audit_id)
+    assert row is not None
+    return str(row.payload["wait_reason"])
+
+
+@pytest.mark.usefixtures("_own_block")
+def test_a_block_on_rest_revokes_the_run_approval_and_the_next_call_names_it_in_the_wait_reason(
+    client: TestClient, key: Any, stub_call: str
+) -> None:
+    from .test_run_approvals import _use_rows
+
+    run_approval_id = _approve_the_stub_run(client, key, stub_call)
+    used = [row.id for row in asyncio.run(_use_rows(uuid.UUID(run_approval_id)))]
+    assert len(used) == 1
+
+    blocked = client.post(
+        "/api/v1/principals/blocked",
+        headers=_tenant_admin(key),
+        json={"sub": "person-approver", "reason": "left the team"},
+    )
+    assert blocked.status_code == 201, blocked.text
+    assert blocked.json()["run_approvals_ended"] == 1
+    assert _status(client, key, run_approval_id) == "revoked"
+
+    answer = _call_stub(client, key, stub_call)
+
+    assert answer["status"] == "awaiting_approval", answer
+    reason = asyncio.run(_wait_reason(answer["extras"]["approval_request_id"]))
+    assert (
+        f"run approval {run_approval_id} lists this call, but it covers no call at this time"
+    ) in reason
+    # Only admins see blocks.
+    assert "blocked" not in reason
+    assert [row.id for row in asyncio.run(_use_rows(uuid.UUID(run_approval_id)))] == used
 
 
 def test_policy_explain_with_a_file_asks_the_approve_rule_under_that_file(

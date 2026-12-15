@@ -90,6 +90,7 @@ from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import func, select
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationGroup, PermissionVerdict, Target
 from meho_backplane.operations._audit import work_ref_var
@@ -119,6 +120,7 @@ from meho_backplane.operations._lookup import (
     parse_connector_id,
     visible_scope_clause,
 )
+from meho_backplane.operations._principal_block_gate import unavailable_refusal
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations._search import hybrid_search, resolve_group_id
 from meho_backplane.operations._search_call_hints import hidden_call_hint_fields
@@ -2211,14 +2213,26 @@ async def preview_operation(
     if target_error is not None:
         return target_error
 
-    envelope = await preview_dispatch(
-        operator=operator,
-        connector_id=connector_id,
-        op_id=op_id,
-        target=resolved_target,
-        params=params,
-        console_value_page=console_value_page,
-    )
+    try:
+        envelope = await preview_dispatch(
+            operator=operator,
+            connector_id=connector_id,
+            op_id=op_id,
+            target=resolved_target,
+            params=params,
+            console_value_page=console_value_page,
+        )
+    except PrincipalBlockUnavailableError:
+        # The cover of a run approval reads the block list with no copy. When
+        # it cannot, the preview gets the answer of the call.
+        refused = unavailable_refusal(op_id)
+        return {
+            "status": "error",
+            "op_id": op_id,
+            "connector_id": connector_id,
+            "error": refused.error,
+            "extras": dict(refused.extras),
+        }
     # A call the policy refuses gets no topology note: no dependent names, no health.
     # The note needs read access to the target, and to every target of the
     # nodes it walks, whatever the verdict is: a call that waits for approval

@@ -570,6 +570,8 @@ async def _approve_if_still_pending(
     an approve that comes first is committed when the block looks for the
     run approvals to revoke. A block list that cannot be read raises
     :class:`~meho_backplane.auth.principal_block.PrincipalBlockUnavailableError`.
+    The turn-taking uses a PostgreSQL lock. An install runs on PostgreSQL;
+    SQLite is the database of development and tests, and takes no such lock.
     """
     from meho_backplane.operations.approval_queue import take_approval_lock
 

@@ -129,10 +129,12 @@ async def _matching_rows(
     op_id: str,
     target: Any,
 ) -> list[tuple[RunApproval, str]]:
-    """The live run approvals of this run whose list names the call, and how each list matched.
+    """The approved run approvals of this run whose list names the call, and how each list matched.
 
-    The newest approve first. One database session reads the rows and the
-    tenant setting for target kinds.
+    Rows that ended or are past their end time are left out. A revoked row
+    is in the list: it never covers the call (:func:`_find_covering`), but
+    the wait reason names it. The newest approve first. One database
+    session reads the rows and the tenant setting for target kinds.
     """
     target_id, target_product = _target_fields(target)
     now = datetime.now(UTC)
@@ -146,7 +148,6 @@ async def _matching_rows(
                     RunApproval.principal_sub == operator.sub,
                     RunApproval.work_ref == work_ref,
                     RunApproval.approved_at.is_not(None),
-                    RunApproval.revoked_at.is_(None),
                     RunApproval.ended_at.is_(None),
                 )
                 .order_by(RunApproval.approved_at.desc())
@@ -190,15 +191,20 @@ async def _find_covering(
     copy, so a block that another process stored counts at once. A block
     list that cannot be read raises
     :class:`~meho_backplane.auth.principal_block.PrincipalBlockUnavailableError`.
+    A revoked row never covers: it is skipped before any other check.
     For each run approval that lists the call but does not cover it, the
     words of the wait reason go into *refused*: :func:`approver_wait_note`
     when the approver may not approve the call, :func:`no_cover_wait_note`
-    when the approver is blocked. The second one does not say that a person
-    is blocked: only admins see blocks.
+    when the run approval was revoked or the approver is blocked. The
+    second one does not say why: only admins see blocks.
     """
     for row, matched_by in await _matching_rows(
         operator, work_ref=work_ref, connector_id=connector_id, op_id=op_id, target=target
     ):
+        if row.revoked_at is not None:
+            refused.append(no_cover_wait_note(row.id))
+            _log.info("run_approval_revoked_lists_call", run_approval_id=str(row.id), op_id=op_id)
+            continue
         if row.approved_by_sub is not None and await is_principal_blocked(
             row.approved_by_sub, row.tenant_id, max_age=0.0
         ):
@@ -233,8 +239,9 @@ def approver_wait_note(run_approval_id: uuid.UUID, level: str) -> str:
 def no_cover_wait_note(run_approval_id: uuid.UUID) -> str:
     """The wait reason's words for a run approval that lists the call but covers no call.
 
-    The cover lookup (:func:`_find_covering`) gives it when the person who
-    approved *run_approval_id* is blocked. It does not say so.
+    The cover lookup (:func:`_find_covering`) gives it when *run_approval_id*
+    was revoked, or when the person who approved it is blocked. It does not
+    say which.
     """
     return f"run approval {run_approval_id} lists this call, but it covers no call at this time"
 
