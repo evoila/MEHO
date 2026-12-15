@@ -145,9 +145,9 @@ class PrePrScriptTests(unittest.TestCase):
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
     def test_private_name_list_hit_and_empty_export_fail_without_echo(self) -> None:
-        secret_marker = "secret-internal-token-98765"
+        canary_name = "canary-internal-name-98765"
         (self.repo / "README.md").write_text(
-            f"leaked {secret_marker}\n", encoding="utf-8"
+            f"note mentioning {canary_name}\n", encoding="utf-8"
         )
         _git(self.repo, "add", "README.md")
         _git(self.repo, "commit", "-s", "-m", "docs: add note")
@@ -157,11 +157,11 @@ class PrePrScriptTests(unittest.TestCase):
             "--base",
             "base-ref",
             "--skip-backend",
-            env_extra={"PRIVATE_NAME_LIST": secret_marker},
+            env_extra={"PRIVATE_NAME_LIST": canary_name},
         )
         self.assertEqual(res.returncode, 1)
-        self.assertNotIn(secret_marker, res.stdout)
-        self.assertNotIn(secret_marker, res.stderr)
+        self.assertNotIn(canary_name, res.stdout)
+        self.assertNotIn(canary_name, res.stderr)
 
         empty_export = _run_pre_pr(
             self.repo,
