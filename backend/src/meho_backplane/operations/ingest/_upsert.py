@@ -52,6 +52,7 @@ from meho_backplane.operations.ingest.group_attributes import (
     stored_answers,
     unconfirm_group,
 )
+from meho_backplane.operations.ingest.rules_version import stored_rules_version_for
 from meho_backplane.operations.ingest.safety_floors import has_safety_floor
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto, SafetyLevel
 from meho_backplane.operations.ingest.spec_address import existing_stored_form
@@ -492,6 +493,15 @@ def _apply_safety_metadata(existing: EndpointDescriptor, ctx: UpsertContext) -> 
     Each re-import writes the import's own delete decision and rules version.
     Its nine attributes are kept or cleared by :func:`_apply_attributes`.
     """
+    if existing.rules_version is not None:
+        # Never overwrite or weaken a row whose stored catalog rules version
+        # disappeared from the live catalog (fail closed before modifying it).
+        stored_rules_version_for(
+            product=existing.product,
+            version=existing.version,
+            impl_id=existing.impl_id,
+            stored=existing.rules_version,
+        )
     existing.hard_to_undo = None
     existing.deletes_at_import = ctx.proto.deletes_at_import
     existing.rules_version = ctx.rules_version

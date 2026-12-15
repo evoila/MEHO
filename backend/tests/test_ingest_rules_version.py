@@ -675,9 +675,31 @@ async def test_stored_rules_version_missing_from_catalog_never_falls_back(
     embedding_service: AsyncMock, monkeypatch: pytest.MonkeyPatch, catalog_yaml: str
 ) -> None:
     """Removing all entries or leaving only a broader family still fails closed for stored rules."""
-    tenant_a = uuid.uuid4()
+    tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
     await _import(embedding_service, tenant_id=tenant_a)
+    await _import(embedding_service, tenant_id=tenant_b)
+    before_a = {
+        op_id: (r.safety_level, r.requires_approval, r.rules_version)
+        for op_id, r in (await _rows(tenant_a)).items()
+    }
+    before_b = {
+        op_id: (r.safety_level, r.requires_approval, r.rules_version)
+        for op_id, r in (await _rows(tenant_b)).items()
+    }
     monkeypatch.setattr(catalog_module, "load_catalog", lambda: parse_catalog(catalog_yaml))
+
+    # Re-importing must fail closed rather than replacing stored rules_version "1.0"
+    # with None or a broader catalog version, leaving both tenants untouched.
+    with pytest.raises(UnknownRulesVersionError):
+        await _import(embedding_service, tenant_id=tenant_a)
+    assert {
+        op_id: (r.safety_level, r.requires_approval, r.rules_version)
+        for op_id, r in (await _rows(tenant_a)).items()
+    } == before_a
+    assert {
+        op_id: (r.safety_level, r.requires_approval, r.rules_version)
+        for op_id, r in (await _rows(tenant_b)).items()
+    } == before_b
 
     scope_a = ConnectorScope(product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID, tenant_id=tenant_a)
     async with get_sessionmaker()() as session:
