@@ -5316,6 +5316,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.1</strong></td>
+<td>A block of a person revokes every live run approval that this person approved, in the scope of the block: the tenant of the block, or every tenant for a block in every tenant. Each revoke writes its own audit row. The answer of <code>POST /api/v1/principals/blocked</code> has a new field, <code>run_approvals_ended</code>, with the number of run approvals the block revoked. A run approval that is live at the upgrade and whose approver is blocked covers no call from this release on. The upgrade does not revoke it: it ends when its run ends, when a person revokes it, or at its end time. Answers that change for clients: an approve of a run approval by a blocked person gets 403 <code>principal_blocked</code>, and 503 <code>principal_block_check_unavailable</code> when the block list cannot be read; a person's revoke of a run approval that was revoked or ended at the same moment gets 409; a call or a preview whose run approval cannot be checked because the block list cannot be read answers <code>status: "error"</code> with <code>principal_block_check_unavailable</code>.</td>
+<td>None.</td>
+</tr>
+<tr>
+<td><strong>v0.50.1</strong></td>
 <td>Every start makes the same three changes as the database step of 0.50, ahead of the first request: a per-operation edit with "approval on" becomes the risk level <code>destructive</code>, an "approval off" flag is cleared and the risk level stays, and a live sandbox delete grant ends. So an edit or a grant that 0.49 stores after the database step (with your own PostgreSQL, or with a rolling update) is converted at the next start. A start and a policy edit of the same operation take turns, and the start waits at most 60 seconds for a lock. When it cannot make the changes, MEHO stops its start with a message and serves nothing.</td>
 <td>Make no per-operation edit while a pod of an older release runs. If a start stops with this message, check the database for a session that holds a lock, then start MEHO once more.</td>
 </tr>
