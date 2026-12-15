@@ -100,7 +100,10 @@ connector-related release-notes line.
 closes post-0.50 policy and approval gaps, unifies how MEHO answers when
 the block list cannot be read, ensures Platform Admins have Admin rights
 across web console pages in every tenant, and adds per-person rate limits
-on approval steps. No database migration (`0209` stays head) and no
+on approval steps. **Action needed on upgrade** for `pfsense`/`rke2` config
+reads, `confirm-group` with multiple copies, and removing obsolete
+`rights_changes` from policy files — see the upgrade table in
+`docs/deploying.md`. No database migration (`0209` stays head) and no
 connector-kit version change.
 
 ### Added
@@ -126,7 +129,7 @@ connector-kit version change.
 - **Enforce scoped `agents` policy rules at call time and cover
   `service_agent` in policy plans:** Connector- and role-scoped `agents`
   rules now evaluate per call instead of collapsing into four global
-  booleans, obsolete `rights_changes: allow` is rejected on validate and
+  booleans, the obsolete `rights_changes` key is rejected on validate and
   import (while stored legacy policies remain readable), and policy import
   previews, `meho policy diff`, and limit-lowering warnings now cover
   `service_agent` (#8167).
@@ -147,8 +150,10 @@ connector-kit version change.
   server start converts any leftover per-operation override flags and
   delete grants missed by the database step (#8141).
 - **Config-text reads require a person:** Operations that read
-  configuration text now declare a credential read and wait for approval on
-  every call (#8152).
+  configuration text (`pfsense.config.show`, `pfsense.config.history`, and
+  `rke2.node.config.get`) now declare `credential_read` at `dangerous` and
+  wait for approval unless covered by a standing grant or run approval
+  (#8152).
 - **Audit attribution fixes:** Console secret-value reveal audit rows name
   the person who viewed the secret (#8157), and hosted-agent tool audit
   rows no longer carry a misleading platform-admin role note (#8138).
