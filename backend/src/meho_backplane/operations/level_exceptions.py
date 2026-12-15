@@ -53,37 +53,10 @@ __all__ = [
 type ExceptionKey = tuple[str, str]
 
 _PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {
-    "argocd-api-3.x": {
-        "argocd.app.delete": ("dangerous", True),
-        "argocd.app.rollback": ("dangerous", True),
-        "argocd.app.set": ("dangerous", True),
-        "argocd.app.sync": ("dangerous", True),
-        "argocd.appproject.create": ("dangerous", True),
-        "argocd.appproject.update": ("dangerous", True),
-    },
-    "azure-arm-2026.10": {
-        "azure.network.dns.recordset.upsert": ("dangerous", True),
-        "azure.role.assignment.delete": ("dangerous", True),
-        "azure.storage.blob.link.create": ("dangerous", True),
-    },
-    "bind9-ssh-9.x": {
-        "bind9.config.apply_file": ("dangerous", True),
-        "bind9.config.apply_views": ("dangerous", True),
-    },
-    "freeipa-jsonrpc-4.x": {
-        "freeipa.host.delete": ("dangerous", True),
-        "freeipa.hostgroup.delete": ("dangerous", True),
-        "freeipa.role.delete": ("dangerous", True),
-        "freeipa.user.delete": ("dangerous", True),
-    },
     "gcloud-rest-1.0": {
         "gcloud.iam.service_accounts.binding.remove": ("dangerous", True),
         "gcloud.iam.workload_identity_pools.delete": ("dangerous", True),
         "gcloud.iam.workload_identity_pools.providers.update_keys": ("dangerous", True),
-    },
-    "hyperv-ssh-2022.x": {
-        "hyperv.checkpoints.delete": ("dangerous", True),
-        "hyperv.checkpoints.revert": ("dangerous", True),
     },
     "k8s-1.x": {
         "k8s.apply": ("dangerous", True),
