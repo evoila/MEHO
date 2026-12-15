@@ -40,10 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations.ingest.catalog import op_allowlist_for
-from meho_backplane.operations.ingest.rules_version import (
-    UnknownRulesVersionError,
-    stored_rules_version_for,
-)
+from meho_backplane.operations.ingest.rules_version import stored_rules_version_for
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 
 __all__ = [
@@ -156,21 +153,20 @@ async def remove_disallowed_ingested_rows(
 def is_ingested_row_allowed(row: EndpointDescriptor) -> bool:
     """Return ``False`` when an ingested row violates the resolved catalog allowlist.
 
-    Typed rows and products without a catalog allowlist always return ``True``.
-    If the row's product is in the catalog but its version label resolves to no
-    catalog version, fails closed and returns ``False``.
+    Typed rows and products without a catalog allowlist return ``True``.
+    Propagates :exc:`UnknownRulesVersionError` when a cataloged product's
+    version label or stored ``rules_version`` no longer resolves in the live
+    catalog so bulk enable paths refuse and roll back instead of committing an
+    empty enabled group.
     """
     if row.source_kind != "ingested":
         return True
-    try:
-        rules = stored_rules_version_for(
-            product=row.product,
-            version=row.version,
-            impl_id=row.impl_id,
-            stored=row.rules_version,
-        )
-    except UnknownRulesVersionError:
-        return False
+    rules = stored_rules_version_for(
+        product=row.product,
+        version=row.version,
+        impl_id=row.impl_id,
+        stored=row.rules_version,
+    )
     allow = op_allowlist_for(row.product, rules or row.version)
     if allow is None:
         return True

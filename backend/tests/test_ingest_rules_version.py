@@ -444,7 +444,7 @@ async def test_enable_paths_refuse_preexisting_staged_forbidden_and_unknown_labe
         is_enabled=False,
         rules_version=None,
     )
-    with pytest.raises(ValueError, match="unknown rules version"):
+    with pytest.raises(UnknownRulesVersionError, match="belongs to none of them"):
         apply_op_overrides(
             unknown_row, custom_description=None, is_enabled=True, llm_instructions=None
         )
@@ -559,22 +559,32 @@ entries:
     )
     monkeypatch.setattr(catalog_module, "load_catalog", lambda: upgraded_catalog)
 
-    scope_a = ConnectorScope(product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID, tenant_id=tenant_a)
+    # Attach a staged group so we prove ReviewService.enable_connector raises and rolls back
+    # instead of committing the group as enabled with zero operations.
+    group_id = uuid.uuid4()
     async with get_sessionmaker()() as session:
-        await cascade_is_enabled(
-            session, scope_a, [], target=True, excluded_op_ids=[], include_ungrouped=True
+        session.add(
+            OperationGroup(
+                id=group_id,
+                tenant_id=tenant_a,
+                product=_PRODUCT,
+                version=_LABEL,
+                impl_id=_IMPL_ID,
+                group_key="vm-ops",
+                name="VM ops",
+                when_to_use="VM lifecycle",
+                review_status="staged",
+            )
+        )
+        await session.execute(
+            update(EndpointDescriptor)
+            .where(
+                EndpointDescriptor.tenant_id == tenant_a,
+                EndpointDescriptor.product == _PRODUCT,
+            )
+            .values(group_id=group_id)
         )
         await session.commit()
-
-    rows_after = await _rows(tenant_a)
-    assert rows_after[_POWER_ON].is_enabled is False
-    with pytest.raises(ValueError, match="unknown rules version"):
-        apply_op_overrides(
-            rows_after[_POWER_ON],
-            custom_description=None,
-            is_enabled=True,
-            llm_instructions=None,
-        )
 
     operator = Operator(
         sub="tenant-admin",
@@ -582,8 +592,29 @@ entries:
         tenant_id=tenant_a,
         tenant_role=TenantRole.TENANT_ADMIN,
     )
+    connector_id = build_connector_id(_PRODUCT, _LABEL, _IMPL_ID)
+
+    with pytest.raises(UnknownRulesVersionError):
+        await ReviewService(operator=operator).enable_connector(connector_id, tenant_id=tenant_a)
+
+    # Transaction rolled back: group stays staged and ops stay disabled.
+    async with get_sessionmaker()() as session:
+        group = await session.get(OperationGroup, group_id)
+        assert group is not None
+        assert group.review_status == "staged"
+
+    rows_after = await _rows(tenant_a)
+    assert rows_after[_POWER_ON].is_enabled is False
+    with pytest.raises(UnknownRulesVersionError, match="belongs to none of them"):
+        apply_op_overrides(
+            rows_after[_POWER_ON],
+            custom_description=None,
+            is_enabled=True,
+            llm_instructions=None,
+        )
+
     payload = await ReviewService(operator=operator).get_review_payload(
-        build_connector_id(_PRODUCT, _LABEL, _IMPL_ID), tenant_id=tenant_a
+        connector_id, tenant_id=tenant_a
     )
     flagged = {item.op_id: item for item in payload.delete_ops_below_destructive}
     assert _POWER_ON in flagged
@@ -703,14 +734,14 @@ async def test_stored_rules_version_missing_from_catalog_never_falls_back(
 
     scope_a = ConnectorScope(product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID, tenant_id=tenant_a)
     async with get_sessionmaker()() as session:
-        await cascade_is_enabled(
-            session, scope_a, [], target=True, excluded_op_ids=[], include_ungrouped=True
-        )
-        await session.commit()
+        with pytest.raises(UnknownRulesVersionError):
+            await cascade_is_enabled(
+                session, scope_a, [], target=True, excluded_op_ids=[], include_ungrouped=True
+            )
 
     rows_after = await _rows(tenant_a)
     assert rows_after[_POWER_ON].is_enabled is False
-    with pytest.raises(ValueError, match="unknown rules version"):
+    with pytest.raises(UnknownRulesVersionError, match="belongs to none of them"):
         apply_op_overrides(
             rows_after[_POWER_ON],
             custom_description=None,
@@ -801,6 +832,14 @@ async def test_tenant_settings_cannot_enable_disallowed_builtin_ops_per_tenant(
     assert http_exc.value.status_code == 422
     assert isinstance(http_exc.value.detail, dict)
     assert http_exc.value.detail["detail"] == "operation_disallowed_by_allowlist"
+
+    # Console switch refusal list also catches OperationDisallowedByAllowlistError cleanly
+    # (rendering the refusal text instead of HTTP 500).
+    from meho_backplane.ui.routes.connectors import review_switches
+
+    assert OperationDisallowedByAllowlistError in review_switches._SETTING_REFUSALS
+    err = OperationDisallowedByAllowlistError("forbidden by allowlist")
+    assert review_switches._message(err) == "forbidden by allowlist"
 
     items = await set_group_setting(
         op_a,

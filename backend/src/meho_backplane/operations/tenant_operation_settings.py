@@ -518,16 +518,20 @@ async def _disallowed_builtin_op_ids(
 ) -> set[str]:
     """Load disallowed built-in ingested op_ids without a top-level ingest import cycle."""
     from meho_backplane.operations.ingest.op_allowlist import disallowed_ingested_op_ids
+    from meho_backplane.operations.ingest.rules_version import UnknownRulesVersionError
 
-    return set(
-        await disallowed_ingested_op_ids(
-            session,
-            tenant_id=None,
-            product=product,
-            version=version,
-            impl_id=impl_id,
+    try:
+        return set(
+            await disallowed_ingested_op_ids(
+                session,
+                tenant_id=None,
+                product=product,
+                version=version,
+                impl_id=impl_id,
+            )
         )
-    )
+    except UnknownRulesVersionError as exc:
+        raise OperationDisallowedByAllowlistError(str(exc)) from exc
 
 
 async def set_operation_setting(
