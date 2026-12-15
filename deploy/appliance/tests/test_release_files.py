@@ -20,6 +20,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -1011,13 +1012,14 @@ class GoogleCloudSignInTest(unittest.TestCase):
 
 
 STUB_GH = """#!/usr/bin/env bash
-# A stand-in for "gh api": answers from the files in $GH_DIR.
+# A stand-in for "gh api": answers from the files in $GH_DIR, for any
+# environment name.
 echo "$*" >>"$GH_DIR/log"
 [[ $1 == api ]] || exit 2
 case "$*" in
-    *"environments/release/deployment-branch-policies"*)
+    *"/deployment-branch-policies"*)
         jq -c '.branch_policies[]' "$GH_DIR/policies.json" ;;
-    *"environments/release")
+    *"/environments/"*)
         cat "$GH_DIR/environment.json" ;;
     *) exit 2 ;;
 esac
@@ -1025,19 +1027,27 @@ esac
 
 REVIEWERS = {"type": "required_reviewers", "reviewers": [{"type": "User"}]}
 CUSTOM_RULES = {"protected_branches": False, "custom_branch_policies": True}
+CHECK_SCRIPT = APPLIANCE / "check-environment.sh"
 
 
-def environment_check_script() -> str:
-    """The run block of the step that checks the environment release."""
-    lines = WORKFLOW.read_text().splitlines()
-    start = lines.index("      - name: Check the settings of the environment release")
-    run = next(i for i in range(start, len(lines)) if lines[i] == "        run: |")
-    body = []
-    for line in lines[run + 1 :]:
-        if line.strip() and not line.startswith("          "):
-            break
-        body.append(line[10:])
-    return "\n".join(body) + "\n"
+def job_text(name: str) -> str:
+    """The text of one job of appliance-build.yml."""
+    text = WORKFLOW.read_text()
+    start = text.index(f"\n  {name}:\n")
+    end = re.search(r"\n  [a-z-]+:\n", text[start + 1 :])
+    return text[start : start + 1 + end.start()] if end else text[start:]
+
+
+class EnvironmentCheckStepsTest(unittest.TestCase):
+    """Each job that uses an environment checks that environment first."""
+
+    def test_sign_checks_release_and_upload_checks_release_upload(self) -> None:
+        for job, environment in (("sign", "release"), ("upload", "release-upload")):
+            body = job_text(job)
+            self.assertIn(environment, re.search(r"\n    environment: (.+)\n", body).group(1), job)
+            check = body.index(f"run: deploy/appliance/check-environment.sh {environment}\n")
+            # Before any secret of the environment is used.
+            self.assertLess(check, body.index("secrets."), job)
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is missing")
@@ -1062,8 +1072,6 @@ class ReleaseEnvironmentCheckTest(unittest.TestCase):
         gh.parent.mkdir()
         gh.write_text(STUB_GH)
         gh.chmod(0o755)
-        script = work / "check.sh"
-        script.write_text(environment_check_script())
         env = {
             **os.environ,
             "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}",
@@ -1071,7 +1079,7 @@ class ReleaseEnvironmentCheckTest(unittest.TestCase):
             "GITHUB_REPOSITORY": "example/repo",
         }
         return subprocess.run(
-            ["bash", str(script)], env=env, capture_output=True, text=True, check=False
+            ["bash", str(CHECK_SCRIPT), "release"], env=env, capture_output=True, text=True, check=False
         )
 
     def assert_refused(self, result: subprocess.CompletedProcess[str], words: str) -> None:
