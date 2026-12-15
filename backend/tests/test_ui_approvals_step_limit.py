@@ -13,7 +13,12 @@
 * A touch start over the touch limit starts no touch. A start that sends
   no prompt uses up no touch. A refused start stores no pending sign-in.
 * When Valkey is down, a touch does not start, and an approve still works.
-  The audit row of that approve says that a touch was tried.
+  The audit row of that approve says that a touch was tried, and that the
+  counter was the cause. An approve after a start over the limit says that
+  the limit was the cause.
+* A refused "Approve group in order" click marks a step that joined the
+  change ticket as new and keeps no yes, so a second try approves no step
+  the person did not see.
 * A refused step shows again what the person typed. A plain form post
   gets a page with the sentence.
 * A refusal whose audit row cannot be written answers 500
@@ -89,6 +94,8 @@ from tests.test_ui_approvals_touch import (
     _client,
     _match_code,
     _observe,
+    _page,
+    _result_section,
     _seed_touch_request,
     _set_challenge,
     _Touch,
@@ -928,7 +935,7 @@ def test_a_refused_plain_touch_start_shows_the_sentence_in_the_page(
 
 @pytest.mark.parametrize("htmx", [True, False], ids=["htmx", "plain"])
 def test_a_touch_that_could_not_be_counted_is_on_the_audit_row_of_the_approve(htmx: bool) -> None:
-    """The same note as a start that cannot reach Keycloak: a touch was tried."""
+    """The row and the result page name the counter as the cause, not Keycloak."""
     touch = _Touch()
     with patch(_GET_CLIENT, BrokenValkey):
         _assert_refused(_start(touch, htmx=htmx), 503)
@@ -938,9 +945,63 @@ def test_a_touch_that_could_not_be_counted_is_on_the_audit_row_of_the_approve(ht
 
     assert _request_status(touch.rid) == _APPROVED
     assert touch.recorded() == {
-        "result": "not_started_keycloak_unavailable",
+        "result": "not_started_counter_unavailable",
         "challenge_id": str(challenge.id),
     }
+    page = _page(touch, "")
+    assert "MEHO could not count the passkey touch, so it did not start it." in page
+    assert "MEHO approved the request with your sign-in, as before." in page
+    assert "Keycloak" not in _result_section(page)
+
+
+@pytest.mark.parametrize("htmx", [True, False], ids=["htmx", "plain"])
+def test_a_touch_start_over_the_limit_is_on_the_audit_row_of_the_approve(
+    monkeypatch: pytest.MonkeyPatch, htmx: bool
+) -> None:
+    """An approve without a passkey after a 429 says that a touch was tried, and why not."""
+    _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1")
+    touch = _Touch()
+    assert _start(touch, htmx=htmx).status_code == (204 if htmx else 303)
+    _assert_refused(_start(touch, htmx=htmx))
+    challenge = _challenges()[-1]
+
+    _click(touch, "approve")
+
+    assert _request_status(touch.rid) == _APPROVED
+    assert touch.recorded() == {
+        "result": "not_started_rate_limited",
+        "challenge_id": str(challenge.id),
+    }
+    page = _page(touch, "")
+    assert (
+        "MEHO did not start the passkey touch: too many passkey touches were started "
+        "in a short time."
+    ) in " ".join(page.split())
+    assert "MEHO approved the request with your sign-in, as before." in page
+    # The refusal itself keeps its own audit row, as before.
+    (row,) = _limit_rows()
+    assert (row.path, row.payload["kind"], row.payload["limit"]) == (
+        RATE_LIMITED_PATH,
+        "touch_start",
+        1,
+    )
+
+
+def test_a_start_that_works_after_a_refused_one_drops_the_note_of_the_refused_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The note is for an approve without a passkey. A touch that starts later needs none."""
+    _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1")
+    touch = _Touch()
+    assert _start(touch).status_code == 204
+    _assert_refused(_start(touch))
+    monkeypatch.setattr(limits, "_now", lambda: _NOW + 60)
+    assert _start(touch).status_code == 204
+
+    _click(touch, "approve")
+
+    assert _request_status(touch.rid) == _APPROVED
+    assert touch.recorded() is None
 
 
 def test_a_refused_touch_start_whose_audit_row_cannot_be_written_answers_the_audit_failure(

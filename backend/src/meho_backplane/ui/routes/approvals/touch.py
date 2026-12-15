@@ -33,8 +33,9 @@ The steps:
   sentence, the same match code and the reason the person typed. A start
   that sends no prompt uses up no touch. The pending sign-in of a touch
   is stored only after the count allows the touch, so a refused start
-  takes no place in the store of pending sign-ins. A start that could not
-  be counted is kept like a start that could not reach Keycloak.
+  takes no place in the store of pending sign-ins. A refused start is
+  kept like a start that could not reach Keycloak, with a reason of its
+  own: the person is over the limit, or MEHO could not count the start.
 * Keycloak sends the browser back to ``/ui/auth/callback``, the one return
   address the console client has. That request checks the touch and saves
   nothing. ``GET /ui/approvals/{id}/touch/finish`` then saves the
@@ -97,6 +98,8 @@ from meho_backplane.ui.routes.approvals.step_limit import (
 )
 from meho_backplane.ui.routes.approvals.touch_attempts import (
     NOT_STARTED_NOT_CONFIGURED,
+    NOT_STARTED_NOT_COUNTED,
+    NOT_STARTED_RATE_LIMITED,
     NOT_STARTED_UNAVAILABLE,
     forget_failed_start,
     note_failed_start,
@@ -368,24 +371,24 @@ async def _refused_start(
     reason the person typed in both of its forms. A plain form post gets a
     full page with the sentence.
 
-    A start that MEHO could not count is kept like a start that could not
-    reach Keycloak. So an approve without a passkey after it says on its
-    audit row that a touch was tried.
+    The refused start is kept like a start that could not reach Keycloak,
+    with its own reason: the person is over the limit, or MEHO could not
+    count the start. So an approve without a passkey after it says on its
+    audit row that a touch was tried, and why it did not start.
     """
-    if refusal.not_counted:
-        log.warning(
-            "ui_approval_touch_start_failed",
-            error_class="ApprovalRateLimitUnavailableError",
-            touch_result=NOT_STARTED_UNAVAILABLE,
-            challenge_id=str(challenge.id),
-        )
-        await note_failed_start(
-            session.session_id,
-            request_id,
-            tenant_id=session.tenant_id,
-            challenge_id=challenge.id,
-            reason=NOT_STARTED_UNAVAILABLE,
-        )
+    not_started = NOT_STARTED_NOT_COUNTED if refusal.not_counted else NOT_STARTED_RATE_LIMITED
+    log.warning(
+        "ui_approval_touch_start_failed",
+        touch_result=not_started,
+        challenge_id=str(challenge.id),
+    )
+    await note_failed_start(
+        session.session_id,
+        request_id,
+        tenant_id=session.tenant_id,
+        challenge_id=challenge.id,
+        reason=not_started,
+    )
     if not _routes._is_htmx(request):
         return refused_step_page(request, refusal, reason=reason)
     (

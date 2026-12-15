@@ -1810,6 +1810,8 @@ def test_every_result_has_a_sentence() -> None:
         "keys_unavailable",
         "not_started_keycloak_unavailable",
         "not_started_not_configured",
+        "not_started_counter_unavailable",
+        "not_started_rate_limited",
         "not_found",
         "used",
         "expired",
