@@ -45,9 +45,9 @@ cat "$MEHO_FAKE/madison"
 exit "$(cat "$MEHO_FAKE/madison_rc")"
 """
 
-# apt-get download writes one file per package into the current folder, and
-# writes the ":" of an epoch as "%3a". A package in "not_downloaded" gets no
-# file.
+# apt-get download writes one file per package into the current folder,
+# <name>_<version>_<architecture>.deb, and writes the ":" of an epoch as
+# "%3a". A package in "not_downloaded" gets no file.
 APT_GET_DOWNLOAD = """
 [ "$1" = download ] || exit 0
 shift
@@ -56,7 +56,9 @@ for package in "$@"; do
     name=${package%%=*}
     grep -qxF -- "$name" "$MEHO_FAKE/not_downloaded" 2>/dev/null && continue
     version=$(printf %s "${package#*=}" | sed 's/:/%3a/')
-    printf 'content of %s\\n' "$package" >"${name%%:*}_${version}_amd64.deb"
+    architecture=amd64
+    case $name in *:*) architecture=${name#*:} ;; esac
+    printf 'content of %s\\n' "$package" >"${name%%:*}_${version}_${architecture}.deb"
 done
 exit "$(cat "$MEHO_FAKE/download_rc")"
 """
@@ -186,8 +188,7 @@ class OsDebsScriptTests(unittest.TestCase):
         )
 
     def test_the_build_user_can_read_the_folder_and_the_files(self) -> None:
-        os.umask(0o077)
-        self.addCleanup(os.umask, 0o022)
+        self.addCleanup(os.umask, os.umask(0o077))
 
         self.assertEqual(0, self.run_script().returncode)
 
