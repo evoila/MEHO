@@ -5336,6 +5336,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.1</strong></td>
+<td>Scoped <code>agents</code> rules in <code>policy: v1</code> (<code>connectors</code> and single-role <code>roles</code>) now take effect directly when MEHO decides a call instead of requiring an unscoped rule across all eligible roles. New imports refuse the obsolete <code>rights_changes</code> key (already-stored files remain readable with the key ignored). Policy import previews and limit-lowering warnings now cover <code>service_agent</code> rules (<code>service_agent_runs_at_once</code> and <code>agents_above_limit</code>) alongside <code>personal_agent</code> rules.</td>
+<td>Remove <code>rights_changes</code> from any <code>policy: v1</code> file before importing it again, and review any stored connector-scoped or single-role <code>agents</code> rules because they now apply directly at call time.</td>
+</tr>
+<tr>
+<td><strong>v0.50.1</strong></td>
 <td>A run approval covers a call only with the role that the person who approved it has at the call. The role at the call is never higher than the role at the approve. MEHO reads that role from its sign-in realm with its Keycloak admin client, which needs the <code>view-users</code> role of the <code>realm-management</code> client. A move to a lower group counts after at most one minute. When a read fails, the last role MEHO read for that person counts; the role stored at the approve counts only when MEHO has not read the role since it started. In a realm whose groups carry <code>tenant_id</code> and <code>tenant_role</code> but no <code>meho_tenant</code>, MEHO reads the role from <code>tenant_role</code>. In a realm where a person's tenant comes from a mapper, and not from a value of the person or of a group, a run approval covers no call, and each call waits for a person.</td>
 <td>Set up MEHO's Keycloak admin client (<code>KEYCLOAK_ADMIN_URL</code>, <code>KEYCLOAK_ADMIN_CLIENT_ID</code>, <code>KEYCLOAK_ADMIN_CLIENT_SECRET</code>) to have the role at the call count. Without it, MEHO writes a warning at start, and the role stored at the approve counts.</td>
 </tr>

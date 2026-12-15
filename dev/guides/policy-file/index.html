@@ -3866,7 +3866,6 @@ service agent is an agent login, a service login or a hosted agent run.</p>
 <span class="w">    </span><span class="nt">roles</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">Admin</span><span class="p p-Indicator">]</span><span class="w">                  </span><span class="c1"># Reader, Operator, Admin</span>
 <span class="w">    </span><span class="nt">up_to</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dangerous</span><span class="w">                </span><span class="c1"># safe, caution or dangerous</span>
 <span class="w">    </span><span class="nt">connectors</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">vmware-rest-9.0</span><span class="p p-Indicator">]</span><span class="w">   </span><span class="c1"># optional</span>
-<span class="w">    </span><span class="nt">rights_changes</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">allow</span><span class="w">           </span><span class="c1"># optional, only with connectors</span>
 </code></pre></div>
 <ul>
 <li><code>name</code> names the rule. Each rule has its own name. MEHO names the rule
@@ -3891,18 +3890,21 @@ service agent is an agent login, a service login or a hosted agent run.</p>
 <li>A rule with <code>connectors</code> counts only for those connectors, and wins
   over a rule without <code>connectors</code>. Between two rules that fit equally,
   the stricter one wins.</li>
-<li>The key <code>rights_changes</code> has no effect any more (since release 0.50).
-  A stored file with it stays valid. A change of rights is <code>dangerous</code> on
-  a normal target, and <code>destructive</code> on a target marked high risk and
-  inside MEHO. So a rule that lets <code>dangerous</code> run can let it run on a
-  normal target.</li>
-<li>When MEHO decides a call, a rule counts for a risk level only when the
-  rules let every role that can reach that level run it, on every
-  connector. A rule with <code>connectors</code> can only make that stricter.</li>
+<li>The key <code>rights_changes</code> is no longer accepted on validate or import
+  (it has no effect since release 0.50). Already-stored policy files that
+  still carry it remain readable with the key ignored. A change of rights
+  is <code>dangerous</code> on a normal target, and <code>destructive</code> on a target marked
+  high risk and inside MEHO.</li>
+<li>When MEHO decides a call, it matches <code>agents</code> rules directly by caller,
+  role, and connector: a connector-scoped rule or single-role rule applies
+  only to matching calls (stricter wins on tie, capped by the outer limit
+  and role limit).</li>
 <li>The part holds at most 200 rules. A file with more is refused.</li>
 <li>The import plan of a tenant's file (the preview and the approval card)
-  shows, for each role, the operations that a personal
-  agent would start to run at once (<code>runs_at_once</code>). MEHO builds the list
+  shows, for each role, the operations that start to run at once for
+  personal agents (<code>runs_at_once</code>) and, when service-agent rules are
+  present, for service agents (<code>service_agent_runs_at_once</code>). MEHO builds
+  the list
   by asking the gate, the same check a call goes through, for each
   operation and each role: once with the file and once with the stored
   policy.
