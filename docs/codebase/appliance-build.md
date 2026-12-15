@@ -177,9 +177,15 @@ versions of the new OVA, also when it came from an older base image.
    stops when no package is offered, when the download fails, and when a
    file is missing after it.
 3. Only root writes the folder of the download, because the release signs
-   these files. `os-debs.sh` stops when other users can change the folder
-   that holds it (an owner other than root, or write rights for the group
-   or for everyone, as in `/var/tmp`). It makes the folder new for each
+   these files. Before the download, `os-debs.sh` checks the whole path to
+   it (`closed_path` in `cis/closed-path.sh`): every folder from the root
+   of the machine down to the folder that holds it belongs to root, and
+   the group and others cannot write it. So no other user can write,
+   rename or replace a part of the path. A folder like `/tmp` or
+   `/var/tmp` is refused. The check walks the path one name at a time and
+   follows each link, so it checks the real folders; a link must belong to
+   root too. A path that is not safe stops the script with a `[FAIL]` line
+   that names the folder. Then the script makes the folder new for each
    run, with mode 0700. A folder of an earlier run goes first when it
    holds nothing but `.deb` files; with any other content, and for a link
    in its place, the script stops. apt downloads as root
@@ -191,26 +197,47 @@ versions of the new OVA, also when it came from an older base image.
    file; `os-packages.sh` adds it itself) and a package the archive no
    longer has in this version, like the kernel of the base image after a
    newer kernel came. An older appliance needs neither.
-5. `collect_os_debs` in `build.sh` copies the folder to the runner with
-   `scp -r`, compares the sha256 of every file with the build VM, deletes
+5. `build.sh` makes the folder of `--os-debs` (default:
+   `<out-dir>/os-debs`) ready before step 1 (`prepare_os_debs_dir`), so a
+   folder that is not safe stops the build before the build VM exists.
+   The same `closed_path` checks the whole path: every folder from the
+   root down to the folder belongs to the user of the build or to root,
+   and the group and others cannot write it. A folder with the sticky bit,
+   like `/tmp`, passes: there only the owner renames or removes what is in
+   it, and each part of the path belongs to the user of the build or to
+   root. A folder in a shared folder without the sticky bit is refused,
+   also when the shared folder is higher up or behind a link. The folder
+   itself must be a real folder of the user of the build; it loses the
+   write rights of other users, and only its `.deb` files of an earlier
+   build go; every other file stays. The build works with the real path
+   from then on, and it makes its own folders and files without write
+   rights for the group and others (`umask 022`).
+6. `collect_os_debs` in `build.sh` copies the folder of the build VM with
+   `scp -r` into `.from-build-vm` inside the folder of `--os-debs`, so the
+   copy is never in a place that another user can change. There it
+   compares the sha256 of every file with the build VM. Then it deletes
    the folder on the build VM (so it is not in the OVA) and moves the
-   `.deb` files to the folder of `--os-debs` (default: `<out-dir>/os-debs`).
-   Step 3 makes that folder ready before the hardening
-   (`prepare_os_debs_dir`): it must belong to the user of the build, it
-   loses the write rights of other users, and only its `.deb` files of an
-   earlier build go; every other file stays. `collect_os_debs` stops the build, before the clean,
+   `.deb` files one level up. `collect_os_debs` stops the build, before the clean,
    when the copy fails, when there is no package, and when a checksum
-   differs. The firewall is closed by then, so step 3 cannot run again on
+   differs; nothing of the copy stays on the runner then. The firewall is closed by then, so step 3 cannot run again on
    this build VM: the `[FAIL]` line says to destroy the VM and build
    again from step 1.
-6. The workflow runs `build.sh --os-debs "${RUNNER_TEMP}/os-debs"` and
+7. The workflow runs `build.sh --os-debs "${RUNNER_TEMP}/os-debs"` and
    keeps the `.deb` files of that folder as the artifact
    `meho-appliance-os-debs`. A release run downloads the artifact, and
    `os-packages.sh` makes the signed OS-package file from it.
 
-The folder on the build VM is under `/var/lib`: only root can change that
-folder, and it is on the disk. `/tmp` and `/run` are RAM disks, and the
-packages would take their memory.
+The folder on the build VM is under `/var/lib`: only root can change `/`,
+`/var` and `/var/lib`, and it is on the disk. `/tmp` and `/run` are RAM
+disks, and the packages would take their memory.
+
+The packages are never in the OVA. `build.sh` removes the folder on the
+build VM after its copy. When step 3 stopped before that and someone goes
+on with `--from-step 4`, the check of `clean.sh` finds
+`/var/lib/meho-os-debs`, prints a `[LEFT]` line and stops without the
+power-off, so there is no export. `clean.sh` does not remove the folder:
+that build has no OS packages for the release, and its `[FAIL]` line says
+to destroy the VM and build again from step 1.
 
 ### `clean.sh`, in order
 
@@ -293,7 +320,8 @@ packages would take their memory.
    sudo rule; `rke2-server` enabled; an SSH host key; the build user
    and its home; a machine-id other than `uninitialized`; an
    `/etc/hostname` other than `meho-appliance`; the build's host name in
-   any file under `/etc`. It also checks
+   any file under `/etc`; the folder `/var/lib/meho-os-debs` with the OS
+   packages of the build ("The OS update packages" above). It also checks
    that what must stay is there: `agent/images/`, `server/manifests/`,
    `config.yaml`, `meho-pss.yaml`, the preset file,
    `/opt/meho/appliance/download/install.sh`,
@@ -516,12 +544,17 @@ and its keyring stays byte for byte the same. `test_os_debs.py` covers the
 OS update packages: `os-debs.sh` against stand-ins for `dpkg-query`,
 `apt-cache` and `apt-get` (which packages it asks for, which it leaves
 out, each way it stops, and the folder: made new for one user, refused in
-a place that other users can change, refused with other files in it), and
+a place that other users can change, also when that place is higher up in
+the path or behind a link, refused with other files in it), and
 once against the real `dpkg-query` and
 `apt-cache` of the test machine; `harden.sh --os-debs` on the fake build
 VM (the download runs after the fixes and before the firewall closes, and
-a failed download leaves the firewall as it was); step 3 of `build.sh`
-against a stand-in `ssh` and `scp` (the packages reach the folder of
+a failed download or a path that is not safe leaves the firewall as it
+was); `build.sh`
+against a stand-in `ssh` and `scp` (a folder in a shared folder is refused
+before step 1, a folder below a folder like `/tmp` is taken, and on a
+runner of the workflow the build takes a folder in `RUNNER_TEMP`; the
+packages reach the folder of
 `--os-debs`, where only old `.deb` files go; they
 go from the build VM before the clean; and a build without packages, a
 failed copy and a changed file stop in step 3 with a line that asks for a

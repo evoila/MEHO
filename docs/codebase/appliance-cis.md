@@ -28,6 +28,7 @@ decisions.
 | --- | --- |
 | `cis/harden.sh` | Runs on the build VM as root: the packages, the fixes, the design's settings, the firewall's default block, the scan. |
 | `cis/os-debs.sh` | Downloads every installed OS package as a `.deb` file. `harden.sh --os-debs <dir>` runs it right before the firewall closes ([appliance-build.md](appliance-build.md), "The OS update packages"). |
+| `cis/closed-path.sh` | The function `closed_path`: can only root and the user of the script change the way to a folder? It walks the path from the root, follows links, and checks the owner and the write rights of every folder. `os-debs.sh` and `build.sh` use it for the folders of the OS packages. |
 | `cis/tailoring.xml` | Two profiles: `appliance` (the scan) and `appliance_remediate` (the fixes). |
 | `cis/not-applicable.md` | Each rule the scan leaves out, with its reason; also the manual rules that do not apply. |
 | `cis/oscap-run-sce-script` | OpenSCAP's runner for script checks it cannot execute, as from the `noexec` `/tmp`. |
@@ -191,7 +192,8 @@ unit and `firewall_state`. In order:
    the new file before it replaces the old one, and `firewall_state` must
    say "on" after the load. With `--os-debs <dir>`, `os-debs.sh` first
    downloads the OS packages of the build into that folder, which it
-   makes new and which only root writes: after this
+   makes new and which only root writes, at the end of a path that only
+   root can change: after this
    step the build VM no longer reaches the Ubuntu archive. A failed
    download stops the hardening before the firewall changes. This comes after the fixes, because they
    install packages from the internet; the SSH session of the build stays,

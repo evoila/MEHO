@@ -233,21 +233,27 @@ stops the run, before the key is read, when the environment has no
 required reviewer, or when its deployment rule is not "tags `v*` only".
 
 **The OS update packages.** The artifact `meho-appliance-os-debs` holds
-one `.deb` file for every OS package in the OVA, in the version the OVA
-has. A release run makes the OS-package file from these files.
+every OS package that is installed in the OVA: one `.deb` file for each,
+in the installed version. A release run makes the OS-package file from
+these files.
 
-- Every package, not only the updates of the build day. The update of an
-  appliance installs only from the OS-package file. So the file brings
-  every package that an older appliance may have in an older version.
+- Why every installed package, and not only the updates of the build day:
+  an older appliance installs OS packages only from the OS-package file,
+  never from the Ubuntu archive. So the file must bring every package
+  that an older appliance may have in an older version.
 - The build VM downloads them from the Ubuntu archive with
   `apt-get download` (`deploy/appliance/cis/os-debs.sh`), so apt checks
   each file. This runs inside the hardening, right before the firewall of
   the appliance blocks the way to the archive. Only root writes the
-  folder of the download.
+  folder of the download, and only root can change a folder of the path
+  to it.
 - `build.sh` copies them to the runner, into the folder of its option
   `--os-debs`, compares the checksums with the build VM, and deletes them
-  on the build VM. They are not in the OVA. The workflow keeps the `.deb`
-  files of that folder as the artifact.
+  on the build VM. The workflow keeps the `.deb` files of that folder as
+  the artifact. The build stops before its step 1 when another user can
+  change a folder of the path to that folder.
+- They are not in the OVA. The clean of the build VM stops, before the
+  export, when the folder of the packages is still on the build VM.
 - A package is left out when the Ubuntu archive does not offer the
   installed version: the package `meho-os-packages-keyring`
   (`os-packages.sh` adds it itself), and an old kernel of the base image.

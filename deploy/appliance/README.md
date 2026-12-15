@@ -17,7 +17,7 @@ first start `docs/codebase/appliance-firststart.md`.
 | `rewrite-ovf.sh` | Puts our product section and the OVF transports into the exported `.ovf`. |
 | `product-section.xml` | The wizard fields of the import in vCenter. |
 | `firststart/` | Runs once at the appliance's first boot: reads the wizard fields (or, without them, asks on the VM console), sets up the machine, installs the core from the disk. Also the console banner. |
-| `cis/` | The OS hardening to CIS Ubuntu 24.04 Level 1 - Server, which step 3 runs on the build VM, and its scan. The tailoring and the lists of rules that do not apply and of exceptions. Also `os-debs.sh`, which downloads the OS packages of the build before the firewall closes. |
+| `cis/` | The OS hardening to CIS Ubuntu 24.04 Level 1 - Server, which step 3 runs on the build VM, and its scan. The tailoring and the lists of rules that do not apply and of exceptions. Also `os-debs.sh`, which downloads the OS packages of the build before the firewall closes, and `closed-path.sh`, the check that no other user can change the path to a folder of these packages. |
 | `tests/` | Unit tests of `clean.sh`, `rewrite-ovf.sh`, `build.sh` (against a stub `govc`) and first start. No vCenter. |
 
 `.github/workflows/appliance-build.yml` runs the build on the lab runner.
@@ -58,7 +58,9 @@ the machine that runs `build.sh` downloads the CIS content of
 ComplianceAsCode from GitHub once (about 180 MB, kept in the cache). The
 OS packages of the build are in `os-debs/` of the out-dir (or in the
 folder of `--os-debs`), one `.deb` file for every OS package in the OVA;
-a release makes the OS-package file from them. The
+a release makes the OS-package file from them. The build stops before
+step 1 when another user can change a folder of the path to that folder.
+The
 scan's result list is `meho-appliance-<version>-cis.txt` in the out-dir;
 `[WARN]` lines in the build output name failing rules that are in neither
 `cis/not-applicable.md` nor `cis/exceptions.md`, and the build stops at
