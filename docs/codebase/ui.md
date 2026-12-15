@@ -4884,8 +4884,8 @@ admin block list (`docs/codebase/principal-block.md`):
 - `POST /ui/blocked-people` -- block a login (`sub`, `reason`). Done:
   303 back to the page. Refused: 422, the page again with the typed
   values and the message next to its field. The database answers the
-  write with an error: 503 `principal_block_check_unavailable`, and no
-  block is written.
+  write with an error: the answer below for a list that cannot be read,
+  and no block is written.
 - `POST /ui/blocked-people/unblock` -- unblock a login (`sub`). Without
   `confirm=yes`: 200, the confirm page with the login, its blocks and
   the scope (all tenants for a platform admin). The confirm form carries
@@ -4906,11 +4906,14 @@ admin block list (`docs/codebase/principal-block.md`):
   people page or with `meho principal unblock`, whatever their role
   group in the current tenant is. Only a platform admin removes a block in
   every tenant.
-  No block to remove: 404. The blocks cannot be read: 503.
+  No block to remove: 404. The blocks cannot be read: the answer below.
 
-A 503 or a 403 can also come as plain text from the session check that
-runs before the page (the block list cannot be read, or the admin's own
-login is blocked). The OpenAPI entries name both formats.
+A 403 can also come as plain text from the session check that runs
+before the page (the admin's own login is blocked). The OpenAPI entry of
+the unblock form names both formats. When the block list cannot be read,
+a page that the browser opens shows the console's error page, with the
+status 500, and any other request gets 503 JSON. No block is stored or
+removed.
 
 Every form is a plain `POST` form with the CSRF token and the page's
 tenant (`meho_tenant`) in hidden fields, so it works without JavaScript.

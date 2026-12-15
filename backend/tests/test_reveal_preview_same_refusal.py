@@ -12,11 +12,14 @@ approval. They also check that wrong parameters come first, as in the call;
 ``tests/test_reveal_preview_same_checks.py`` goes through every check of the
 call before the policy gate. A preview from the Operations page of the web
 console, and a preview without ``reveal_secret``, are not refused. A preview
-writes no audit row and makes no approval request.
+writes no audit row and makes no approval request. An MCP preview whose
+policy check finds the block list unreadable answers as the call:
+``principal_block_check_unavailable``, with ``not_started``.
 """
 
 from __future__ import annotations
 
+import importlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
@@ -30,6 +33,7 @@ from sqlalchemy import select
 
 from meho_backplane.auth.delegation import actor_delegation
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.connectors.registry import clear_registry
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
@@ -39,6 +43,7 @@ from meho_backplane.mcp.tools import _operation_recall
 from meho_backplane.mcp.tools._operation_recall import with_recall
 from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
+from meho_backplane.operations._principal_block_gate import UNAVAILABLE_ERROR_CODE
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.reveal_console_only import (
@@ -426,3 +431,23 @@ async def test_the_refused_preview_gets_no_team_knowledge(
     assert RECALL_KEY not in with_person
     assert agent["extras"]["reason_code"] == "agent_reveal_refused"
     assert RECALL_KEY in with_agent
+
+
+@pytest.mark.usefixtures("reads")
+async def test_an_mcp_preview_whose_check_cannot_read_the_block_list_answers_unavailable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = importlib.import_module("meho_backplane.operations.decide_call")
+
+    async def _decide(facts: Any) -> Any:
+        raise PrincipalBlockUnavailableError("OperationalError")
+
+    monkeypatch.setattr(module, "decide_call", _decide)
+
+    preview = _send(client, "mcp", "preview", PLAIN_OP, {})
+
+    assert preview["status"] == "error", preview
+    assert preview["extras"]["error_code"] == UNAVAILABLE_ERROR_CODE
+    assert preview["extras"]["execution_outcome"] == "not_started"
+    assert await _audit_rows() == []
+    assert await _requests() == []

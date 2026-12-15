@@ -43,6 +43,7 @@ from structlog.testing import capture_logs
 
 from meho_backplane.audit import AuditMiddleware
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     ApprovalPresenceChallenge,
@@ -52,6 +53,7 @@ from meho_backplane.db.models import (
     WebSession,
 )
 from meho_backplane.features import build_features_block
+from meho_backplane.operations import approval_queue
 from meho_backplane.operations._secret_values import _CALLER_ONLY_FIELDS
 from meho_backplane.operations.requester_run_text import approved_step
 from meho_backplane.settings import Settings, get_settings
@@ -1609,6 +1611,46 @@ def test_a_request_decided_in_the_meantime_is_not_approved_again(
     assert "it was already decided, or its time has passed" in response.text
     assert "MEHO approved the request" not in response.text
     assert _request_status(touch.rid) == ApprovalRequestStatus.REJECTED.value
+    touch.resume.assert_not_awaited()
+
+
+#: The sentences of the approve dialog when the check of the login that asked refuses.
+_LIST_UNREADABLE_TEXT = (
+    "MEHO cannot check the block list at this moment, so this request is not "
+    "approved. It waits: try the approve in a moment."
+)
+_ASKER_BLOCKED_TEXT = (
+    "The login that asked is blocked, so this request is not approved. "
+    "It waits: approve it when the block is lifted, or reject it."
+)
+
+
+@pytest.mark.parametrize(
+    ("unreadable", "text"),
+    [
+        pytest.param(True, _LIST_UNREADABLE_TEXT, id="list-unreadable"),
+        pytest.param(False, _ASKER_BLOCKED_TEXT, id="asker-blocked"),
+    ],
+)
+def test_a_touch_whose_asker_check_refuses_says_why_the_request_waits(
+    monkeypatch: pytest.MonkeyPatch, unreadable: bool, text: str
+) -> None:
+    touch = _Touch()
+    challenge = touch.begin()
+
+    async def _asker_check(*_args: Any, **_kwargs: Any) -> bool:
+        if unreadable:
+            raise PrincipalBlockUnavailableError("OperationalError")
+        return True
+
+    monkeypatch.setattr(approval_queue, "is_principal_blocked", _asker_check)
+    response = touch.callback(monkeypatch, touch.answer(touch.id_token(challenge)))
+    assert response.status_code == 409, response.text
+    assert 'data-testid="approval-touch-status">pending<' in response.text
+    assert text in response.text
+    assert "it was already decided, or its time has passed" not in response.text
+    assert "MEHO approved the request" not in response.text
+    assert _request_status(touch.rid) == _PENDING
     touch.resume.assert_not_awaited()
 
 

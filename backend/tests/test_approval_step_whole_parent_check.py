@@ -16,7 +16,10 @@ run re-enters against it:
 * any field changed, added or removed, on the row or in the encrypted
   one-time store, or a check value over the params only: nothing runs, the
   answer is ``approval_resume_params_unavailable``, and one audit row
-  records the refusal.
+  records the refusal;
+* a check of the parent that finds the block list unreadable: the parent does
+  not run, and the answer ``principal_block_check_unavailable`` says
+  ``uncertain``, as the run that waited had sent a request.
 
 Each test runs the real path (dispatch, wait, approve, run) against a
 stand-in target with made-up values.
@@ -24,6 +27,7 @@ stand-in target with made-up values.
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from unittest.mock import AsyncMock
@@ -36,13 +40,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import meho_backplane.operations.approval_handoff as handoff_module
 import meho_backplane.operations.approval_queue as approval_queue_module
-from meho_backplane.auth.operator import Operator
+from meho_backplane.auth.operator import Operator, PrincipalKind
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.broadcast import reset_broadcast_client_for_testing
 from meho_backplane.connectors import OperationResult
 from meho_backplane.connectors.registry import clear_registry
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
+from meho_backplane.operations._principal_block_gate import UNAVAILABLE_ERROR_CODE
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_parent_check import parent_check_value
 from meho_backplane.operations.approval_queue import (
@@ -52,6 +58,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.settings import get_settings
 
 from . import _composite_wait_audit_helpers as h
+from ._people_behind_helpers import give_agent_a_known_person
 
 PARENT_OP_ID = "vault.composite.reads_then_waits"
 OTHER_PARENT_OP_ID = "vault.composite.other_parent"
@@ -113,10 +120,12 @@ async def ops() -> AsyncIterator[AsyncSession]:
         yield session
 
 
-async def _step_waits(parent_params: dict[str, Any]) -> ApprovalRequest:
+async def _step_waits(
+    parent_params: dict[str, Any], asker: Operator | None = None
+) -> ApprovalRequest:
     """Run the parent until its step waits; return the approved step request."""
     result = await dispatch(
-        operator=h.operator(),
+        operator=asker or h.operator(),
         connector_id=h.CONNECTOR_ID,
         op_id=PARENT_OP_ID,
         target=None,
@@ -373,3 +382,40 @@ def test_the_check_value_is_the_same_for_a_number_in_its_read_back_form() -> Non
 )
 def test_the_check_value_differs_for_another_parent(other: dict[str, Any]) -> None:
     assert parent_check_value({"op_id": "p", "params": {"n": 1.25}}) != parent_check_value(other)
+
+
+# ---------------------------------------------------------------------------
+# The block list cannot be read
+# ---------------------------------------------------------------------------
+
+
+async def test_a_resumed_parent_that_cannot_read_the_block_list_answers_uncertain(
+    ops: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = h.operator(sub="agent-requester", principal_kind=PrincipalKind.AGENT)
+    await give_agent_a_known_person(h.TENANT_ID, "agent-requester")
+    request = await _step_waits(_PLAIN, agent)
+    assert request.resume_parent is not None
+    assert request.resume_parent["request_sent"] is True
+    module = importlib.import_module("meho_backplane.operations.decide_call")
+    real = module.decide_call
+
+    async def _decide(facts: Any) -> Any:
+        if facts.descriptor.op_id == PARENT_OP_ID:
+            raise PrincipalBlockUnavailableError("OperationalError")
+        return await real(facts)
+
+    monkeypatch.setattr(module, "decide_call", _decide)
+
+    # An agent asked, so the run checks the rights of the agent ahead of the
+    # parent's handler, also when a person runs it.
+    result = await _run(request)
+
+    extras = result.extras or {}
+    assert result.status == "error", result
+    assert extras["error_code"] == UNAVAILABLE_ERROR_CODE
+    assert extras["execution_outcome"] == "uncertain"
+    assert extras["retry"] is False
+    assert received == [_PLAIN], "the parent does not run, so it sends no step"
+    # An uncertain run is not a failed run: a re-run of it is refused.
+    assert approval_result_state(await h.request(request.id)) == "uncertain"

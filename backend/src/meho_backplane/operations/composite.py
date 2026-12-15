@@ -94,6 +94,7 @@ References
 from __future__ import annotations
 
 import enum
+import functools
 import time
 import uuid
 from contextlib import nullcontext
@@ -103,8 +104,12 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 import structlog
 
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.principal_block import raise_if_send_refused
+from meho_backplane.auth.principal_block import (
+    PrincipalBlockUnavailableError,
+    raise_if_send_refused,
+)
 from meho_backplane.auth.principal_block_run import (
+    mark_step_refused,
     mark_step_sent,
     raise_if_step_was_refused,
     request_was_sent,
@@ -1084,6 +1089,28 @@ def _replayed_subop(journal: StepJournal, op_id: str, replayed: dict[str, Any]) 
     return SubopStep(stopped=_stopped_at_unfinished(journal, op_id))
 
 
+def _notes_unreadable_list[**P, T](
+    check: Callable[P, Awaitable[T]],
+) -> Callable[P, Awaitable[T]]:
+    """When the block list cannot be read in a step check, note it, then raise it.
+
+    The note stops the multi-step operation
+    (:func:`~meho_backplane.auth.principal_block_run.mark_step_refused`), also
+    when its handler catches every error of the step and goes on.
+    """
+
+    @functools.wraps(check)
+    async def _check(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return await check(*args, **kwargs)
+        except PrincipalBlockUnavailableError as unreadable:
+            mark_step_refused(unreadable)
+            raise
+
+    return _check
+
+
+@_notes_unreadable_list
 async def _read_again_refusal(
     journal: StepJournal,
     *,
@@ -1149,6 +1176,7 @@ class _GoAhead(enum.Enum):
 # code-quality-allow: the long policy and approval gate of a direct sub-op,
 # kept in one piece; the step record lives in ``enforce_subop_policy`` and
 # ``run_governed_subop`` above.
+@_notes_unreadable_list
 async def _gate_subop(
     *,
     operator: Operator,
