@@ -85,7 +85,7 @@ the reviewing operator sees the actual execution outcome.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Annotated, Any
 
 import structlog
@@ -95,6 +95,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from meho_backplane.api.v1._approval_step_limit import CountedFirstRoute
 from meho_backplane.auth.agent_admission import is_agent_caller
 from meho_backplane.auth.approval_sign_in import (
     ApprovalAuth,
@@ -267,6 +268,33 @@ async def _note_reader_rule(operator: Operator = Depends(verify_jwt_and_bind)) -
 
 #: The dependencies of the three decision routes (approve, reject, decide).
 _DECISION_ROUTE_CHECKS = [_require_human, Depends(_note_reader_rule)]
+
+
+class _DecisionRoute(CountedFirstRoute):
+    """A decision route: these checks and the count of the call run before the body is read."""
+
+    checks_before_count = _DECISION_ROUTE_CHECKS
+
+
+def _decision_route[E: Callable[..., Any]](path: str, **route: Any) -> Callable[[E], E]:
+    """``@router.post`` for a decision route (:class:`_DecisionRoute`).
+
+    A person over ``APPROVAL_DECIDE_LIMIT`` gets 429 whatever the body holds.
+    """
+
+    def add(endpoint: E) -> E:
+        router.add_api_route(
+            path,
+            endpoint,
+            methods=["POST"],
+            dependencies=_DECISION_ROUTE_CHECKS,
+            route_class_override=_DecisionRoute,
+            **route,
+        )
+        return endpoint
+
+    return add
+
 
 #: Approve only: the token must be a person's token of the approval client,
 #: else ``401`` ``approval_sign_in_required`` with the RFC 9470 challenge.
@@ -1484,11 +1512,7 @@ async def _record_approval_decision(
     return request
 
 
-@router.post(
-    "/{request_id}/approve",
-    response_model=ApproveResponseBody,
-    dependencies=_DECISION_ROUTE_CHECKS,
-)
+@_decision_route("/{request_id}/approve", response_model=ApproveResponseBody)
 async def approve_approval_request(
     request_id: Annotated[uuid.UUID, Path()],
     body: ApproveRequestBody,
@@ -1532,6 +1556,9 @@ async def approve_approval_request(
     * 422 — params hash mismatch, a reason over 2000 characters, or a
       delegated reason (``Instructed-by:``) missing ``Instruction:`` /
       ``Refs:`` (#3692).
+    * 429 — the person sent too many decision calls in a short time
+      (``APPROVAL_DECIDE_LIMIT``). ``Retry-After`` says how many seconds
+      to wait. The body is not read, and the request stays pending.
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.approve",
@@ -1592,11 +1619,7 @@ async def approve_approval_request(
     )
 
 
-@router.post(
-    "/{request_id}/reject",
-    response_model=RejectResponseBody,
-    dependencies=_DECISION_ROUTE_CHECKS,
-)
+@_decision_route("/{request_id}/reject", response_model=RejectResponseBody)
 async def reject_approval_request(
     request_id: Annotated[uuid.UUID, Path()],
     body: RejectRequestBody,
@@ -1620,6 +1643,9 @@ async def reject_approval_request(
     * 409 — request is already decided.
     * 422 — a reason over 2000 characters, or a delegated reason
       (``Instructed-by:``) missing ``Instruction:`` / ``Refs:`` (#3692).
+    * 429 — the person sent too many decision calls in a short time
+      (``APPROVAL_DECIDE_LIMIT``). ``Retry-After`` says how many seconds
+      to wait. The body is not read, and the request stays pending.
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.reject",
@@ -2075,10 +2101,9 @@ class DecideResponseBody(BaseModel):
     approval_rule: str | None = None
 
 
-@router.post(
+@_decision_route(
     "/{request_id}/decide",
     response_model=DecideResponseBody,
-    dependencies=_DECISION_ROUTE_CHECKS,
     responses={
         http_status.HTTP_202_ACCEPTED: {
             "model": DecideAcceptedBody,
@@ -2125,6 +2150,10 @@ async def decide_approval_request(
     is saved and audited as above, the operation starts in the background
     through the same resume path (same run claim, same audit), and the
     answer is HTTP 202 with the run id (:class:`DecideAcceptedBody`).
+
+    A person who sends too many decision calls in a short time gets 429
+    with ``Retry-After`` (``APPROVAL_DECIDE_LIMIT``). The body is not read,
+    and the request stays pending.
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.decide",

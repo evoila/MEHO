@@ -35,6 +35,11 @@ matches the codebase's two other limiters and their test harness, and
 satisfies the "a burst is throttled" acceptance criterion. If burst-carryover
 semantics are ever needed, that is a follow-up refinement.
 
+The approval routes have a limiter of their own, per person: started
+passkey touches and decision calls. It uses the same fixed-window shape on
+the same Valkey. See "Limits on approval steps per person" in
+`docs/codebase/approvals.md`.
+
 ## Key types
 
 | Symbol | Where | Role |

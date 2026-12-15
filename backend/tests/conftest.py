@@ -384,6 +384,26 @@ def _default_approval_handoff_encryption_key(
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def approval_step_counter(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Count approval steps in memory, one new counter store for each test.
+
+    A touch start and a decision call always count on the shared Valkey
+    (``operations/approval_rate_limit.py``), whatever
+    ``APPROVAL_PRESENCE_TOUCH`` says. A test has no Valkey, and a touch
+    start that cannot be counted does not start. A test that needs a
+    Valkey that is down replaces ``get_broadcast_client`` of that module
+    itself. Returns the store.
+    """
+    from tests._runner_enroll_fakes import FakeValkey
+
+    fake = FakeValkey()
+    monkeypatch.setattr(
+        "meho_backplane.operations.approval_rate_limit.get_broadcast_client", lambda: fake
+    )
+    return fake
+
+
 @pytest.fixture(scope="session")
 def _shared_model_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> str:
     """A single fastembed cache dir reused by every test in the worker.

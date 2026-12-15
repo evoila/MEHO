@@ -8186,14 +8186,17 @@ class ApprovalPresenceChallenge(Base):
 APPROVAL_PRESENCE_NOT_STARTED_REASONS: tuple[str, ...] = (
     "not_started_keycloak_unavailable",
     "not_started_not_configured",
+    "not_started_counter_unavailable",
+    "not_started_rate_limited",
 )
 
 
 class ApprovalPresenceFailedStart(Base):
     """A passkey touch of a console approve that could not start (#7979).
 
-    When the console cannot send a person to Keycloak for the touch, MEHO
-    makes this row. An approve without a passkey, in the same console
+    When the console cannot send a person to Keycloak for the touch, or
+    does not start the touch because of the limit on started touches,
+    MEHO makes this row. An approve without a passkey, in the same console
     session, then says on its audit row that a touch was tried and why it
     did not start. The row is in the database, so a restart of MEHO does
     not lose it. Written and read by
@@ -8217,7 +8220,8 @@ class ApprovalPresenceFailedStart(Base):
     An approve in the console deletes the rows of its request. While the
     switch is not off, the daily clean-up of the touch rows deletes the
     rows of every request that no longer waits. Added by migration
-    ``0207``.
+    ``0207``; migration ``0210`` added the two reasons of the limit on
+    started touches to the CHECK.
     """
 
     __tablename__ = "approval_presence_failed_start"

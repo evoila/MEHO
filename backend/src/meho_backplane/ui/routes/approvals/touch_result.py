@@ -35,6 +35,8 @@ from meho_backplane.ui.auth.touch_token import TOUCH_OK
 from meho_backplane.ui.routes.approvals import routes as _routes
 from meho_backplane.ui.routes.approvals.touch_attempts import (
     NOT_STARTED_NOT_CONFIGURED,
+    NOT_STARTED_NOT_COUNTED,
+    NOT_STARTED_RATE_LIMITED,
     NOT_STARTED_UNAVAILABLE,
 )
 from meho_backplane.ui.templating import get_templates
@@ -62,6 +64,11 @@ TOUCH_RESULT_TEXT: Final[dict[str, str]] = {
     "request_changed": "The request changed after the passkey touch was started.",
     NOT_STARTED_UNAVAILABLE: "MEHO could not reach Keycloak to start the passkey touch.",
     NOT_STARTED_NOT_CONFIGURED: "MEHO is not set up to start the passkey touch.",
+    NOT_STARTED_NOT_COUNTED: "MEHO could not count the passkey touch, so it did not start it.",
+    NOT_STARTED_RATE_LIMITED: (
+        "MEHO did not start the passkey touch: too many passkey touches were "
+        "started in a short time."
+    ),
 }
 
 #: One plain sentence for each HTTP status of a refused approve, for the result page.

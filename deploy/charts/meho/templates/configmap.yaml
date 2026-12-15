@@ -223,6 +223,10 @@ data:
   DISPATCH_MAX_CONCURRENT_OPS: {{ .Values.config.dispatchMaxConcurrentOps | quote }}
   MCP_SESSION_START_LIMIT_PER_MINUTE: {{ .Values.config.mcpSessionStartLimitPerMinute | quote }}
   APPROVAL_ONE_TIME_CODE_ACR_VALUES: {{ .Values.config.approvalOneTimeCodeAcrValues | quote }}
+  # Limits on approval steps for each person, counted on every install.
+  # "0" turns a limit off.
+  APPROVAL_TOUCH_START_LIMIT: {{ .Values.config.approvalTouchStartLimit | quote }}
+  APPROVAL_DECIDE_LIMIT: {{ .Values.config.approvalDecideLimit | quote }}
   # Switches for what the agent sees, off by default until model tests
   # show they help: team knowledge before an operation and in the start
   # text, the similar-entry check on a new knowledge entry, and short

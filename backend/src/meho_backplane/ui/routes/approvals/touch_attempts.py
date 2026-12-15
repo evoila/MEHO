@@ -4,7 +4,8 @@
 """Passkey touches of a console approve that could not start.
 
 When the console cannot send a person to Keycloak for the passkey touch,
-the touch card offers "Approve without a passkey". The audit row of that
+or does not start the touch because of the limit on started touches, the
+touch card offers "Approve without a passkey". The audit row of that
 approve says that a touch was tried, and why it did not start. For that,
 this module keeps the failed start on the server, for the console session
 and the request it belongs to. The browser sends nothing about it.
@@ -57,6 +58,8 @@ from meho_backplane.ui.auth.session_store import EncryptionKeyMissingError
 
 __all__ = [
     "NOT_STARTED_NOT_CONFIGURED",
+    "NOT_STARTED_NOT_COUNTED",
+    "NOT_STARTED_RATE_LIMITED",
     "NOT_STARTED_UNAVAILABLE",
     "failed_start_note",
     "forget_failed_start",
@@ -68,6 +71,14 @@ NOT_STARTED_UNAVAILABLE: Final[str] = "not_started_keycloak_unavailable"
 
 #: The touch did not start: the console has no login client set up.
 NOT_STARTED_NOT_CONFIGURED: Final[str] = "not_started_not_configured"
+
+#: The touch did not start: MEHO could not reach the store of the counters,
+#: so it could not count the start for the person.
+NOT_STARTED_NOT_COUNTED: Final[str] = "not_started_counter_unavailable"
+
+#: The touch did not start: the person is over the limit on started touches.
+#: The refusal itself has its own audit row, ``approval.rate_limited``.
+NOT_STARTED_RATE_LIMITED: Final[str] = "not_started_rate_limited"
 
 #: Own prefix of the hash, so it never equals the session ref of the logs.
 _MARK_DOMAIN: Final[bytes] = b"meho-touch-failed-start-session\x00"

@@ -585,6 +585,7 @@ backplane Python base image already follows).
     <script src="/ui/static/src/app/session-expiry.js" defer>
     <script src="/ui/static/src/app/page-tenant.js" defer>
     <script src="/ui/static/src/app/work-ref-refused.js" defer>   <!-- swaps in a refused ticket id search -->
+    <script src="/ui/static/src/app/approval-step-refused.js" defer>   <!-- swaps in an approval step over its limit -->
     <script src="/ui/static/src/app/review-pick-copy.js" defer>   <!-- swaps in the "Pick a copy" dialog of the review drawer -->
     <script src="/ui/static/src/vendor/sse.min.js" defer>
     <script src="/ui/static/src/vendor/alpine.min.js" defer>
@@ -1518,6 +1519,19 @@ either "Approve without a passkey" or an in-order approve. Task #6216
 builds the touch on that path.
 The full description is in [`approvals.md`](approvals.md), "Passkey
 touch in the console".
+
+The console counts each click on Approve, Deny and "Approve group in
+order" for the person, whatever the setting says, and each touch start
+that is ready to go to Keycloak (`ui/routes/approvals/step_limit.py`). A
+click is counted before its form is read. A step over its limit changes
+nothing: the window of the step comes back with one sentence, HTTP 429
+and `Retry-After`, and shows again what the person typed. The in-order
+window marks a step that joined the change ticket in the meantime as new
+and keeps no yes. A refused touch start is kept with its own reason, for
+the audit row of a later approve without a passkey. The script
+`approval-step-refused.js` puts that answer into the page. A plain form
+post gets a full page with the sentence. See
+[`approvals.md`](approvals.md), "Limits on approval steps per person".
 
 All touch routes need the `operator` role (`require_ui_operator`). A
 `read_only` session gets `403`, as on every console page that is not a

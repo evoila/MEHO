@@ -142,10 +142,11 @@ from collections.abc import Awaitable, Callable
 from typing import Final
 
 import structlog
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
+from starlette.datastructures import FormData
 
 from meho_backplane.auth.approval_sign_in import (
     WEB_FRESH_SIGN_IN_REMEDIATION,
@@ -240,6 +241,15 @@ from meho_backplane.ui.routes.approvals.run_watch import (
     start_approved_run,
 )
 from meho_backplane.ui.routes.approvals.sign_in import approve_sign_in_state, web_approval_auth
+from meho_backplane.ui.routes.approvals.step_limit import (
+    CountedClickRoute,
+    StepRefusal,
+    counted_click,
+    mark_refused,
+    refused_step_page,
+    refused_step_window,
+    typed,
+)
 from meho_backplane.ui.routes.approvals.touch_attempts import failed_start_note
 from meho_backplane.ui.routes.approvals.waiting import WaitingFirstPager
 from meho_backplane.ui.routes.work_ref_form import (
@@ -685,7 +695,7 @@ def build_approvals_router() -> APIRouter:
         """Render one page of the script block of a waiting script run."""
         return await _render_script_page(request, session, request_id, page)
 
-    @router.post("/ui/approvals/{request_id}/approve", response_class=HTMLResponse)
+    @counted_click(router, "/ui/approvals/{request_id}/approve", DecisionClickRoute)
     async def approval_approve(
         request: Request,
         request_id: uuid.UUID,
@@ -695,7 +705,7 @@ def build_approvals_router() -> APIRouter:
         """Approve a pending request in-process (delegates below)."""
         return await _decide(request, session, request_id, decision="approved", reason=reason)
 
-    @router.post("/ui/approvals/{request_id}/reject", response_class=HTMLResponse)
+    @counted_click(router, "/ui/approvals/{request_id}/reject", DecisionClickRoute)
     async def approval_reject(
         request: Request,
         request_id: uuid.UUID,
@@ -1117,6 +1127,7 @@ async def _render_detail_modal(
     self_approval_error: bool = False,
     fresh_sign_in_error: bool = False,
     error_hint: str | None = None,
+    reason: str = "",
 ) -> HTMLResponse:
     """Render the request-detail modal with Approve / Deny.
 
@@ -1133,7 +1144,9 @@ async def _render_detail_modal(
     ``fresh_sign_in_error`` to the "sign in again" guidance with the link
     to a new sign-in. ``error_hint`` is a sentence the banner shows after
     the refusal text (#3329: an approve refusal says the web interface is
-    the normal place to approve).
+    the normal place to approve). ``reason`` is the reason the person
+    typed before a click that was refused over the limit; the reason field
+    shows it again.
 
     An approve takes the session's own sign-in
     (:mod:`meho_backplane.ui.routes.approvals.sign_in`). The approve of the
@@ -1227,10 +1240,80 @@ async def _render_detail_modal(
         "error_status": error_status,
         "error_message": error_message,
         "error_hint": error_hint,
+        "reason": reason,
     }
     response = get_templates().TemplateResponse(request, "approvals/_modal.html", context)
     set_csrf_cookie(response, csrf_token)
     return response
+
+
+async def _refused_step_window(
+    request: Request,
+    session: UISessionContext,
+    request_id: uuid.UUID | None,
+    refusal: StepRefusal,
+    *,
+    reason: str = "",
+) -> HTMLResponse:
+    """The approval window with the one sentence of a step over its limit (#6218).
+
+    The reason field shows *reason* again, the text the person typed. A
+    plain form post gets a full page with the sentence.
+
+    The limit is checked before the request is looked up. So an id that
+    names no request of the tenant (*request_id* is ``None`` for an id
+    that is no id at all) gets the same status and sentence, in a small
+    window of its own, and not a 404.
+    """
+    if not _is_htmx(request):
+        return refused_step_page(request, refusal, reason=reason)
+    if request_id is None:
+        return refused_step_window(request, refusal, reason=reason)
+    try:
+        modal = await _render_detail_modal(
+            request,
+            session,
+            request_id,
+            error_status=refusal.status_code,
+            error_message=refusal.text,
+            reason=reason,
+        )
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_404_NOT_FOUND:
+            raise
+        return refused_step_window(request, refusal, reason=reason)
+    return mark_refused(modal, refusal)
+
+
+def _request_id_of(request: Request) -> uuid.UUID | None:
+    """The request id in the path of *request*; ``None`` when it is no id."""
+    try:
+        return uuid.UUID(str(request.path_params.get("request_id", "")))
+    except ValueError:
+        return None
+
+
+class DecisionClickRoute(CountedClickRoute):
+    """Approve and Deny in the approval window: the click is counted first.
+
+    A person over the limit of decision clicks gets the window back with
+    one sentence and the reason they typed. Nothing is decided.
+    """
+
+    async def operator_of(self, session: UISessionContext) -> Operator:
+        return await _resolve_operator(session)
+
+    async def refused_answer(
+        self,
+        request: Request,
+        session: UISessionContext,
+        operator: Operator,
+        refusal: StepRefusal,
+        form: FormData,
+    ) -> Response:
+        return await _refused_step_window(
+            request, session, _request_id_of(request), refusal, reason=typed(form, "reason")
+        )
 
 
 def _refusal_code(detail: object) -> str:
