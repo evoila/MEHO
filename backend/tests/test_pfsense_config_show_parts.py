@@ -3,9 +3,10 @@
 
 """``pfsense.config.show`` returns the whole configuration, or one part of it.
 
-MEHO stores no copy of this answer, so it must fit the delivery limit of one
-call. These tests run the approved call (``call_operation_with_approval``),
-with the real reducer and the real delivery limit:
+MEHO keeps no result handle for this answer, so it must fit one answer (the
+delivery limit of one call); an approved request keeps its answer. These
+tests run the approved call (``call_operation_with_approval``), with the
+real reducer and the real delivery limit:
 
 * a configuration over the limit, asked with no ``section``, comes back as
   the list of its top-level elements, with no XML;
@@ -29,6 +30,7 @@ from jsonschema import Draft202012Validator
 from meho_backplane.connectors.pfsense import PFSENSE_OPS
 from meho_backplane.connectors.pfsense.config_sections import (
     ENVELOPE_RESERVE_BYTES,
+    answer_budget,
     config_answer,
 )
 from meho_backplane.connectors.pfsense.redaction import (
@@ -210,6 +212,83 @@ async def test_a_config_at_the_limit_comes_back_whole(
     result = await _approved()
     assert result["result"]["config_xml"] is None
     assert "filter" in result["result"]["sections"]
+
+
+def _plain(characters: int) -> str:
+    """A configuration of *characters* characters, none of which is escaped."""
+    filler = "r" * (characters - len("<pfsense><filter></filter></pfsense>"))
+    return f"<pfsense><filter>{filler}</filter></pfsense>"
+
+
+@pytest.mark.asyncio
+async def test_the_largest_config_that_comes_back_whole_at_the_default_limit(
+    commands: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the default limit a configuration of 126,916 characters comes back whole.
+
+    The limit counts the answer as it is sent: once as text and once as
+    structured content. So the XML that fits is about half of the limit. A
+    line break or a tab counts 5 bytes and a ``"`` counts 6, where another
+    ASCII character counts 2.
+    """
+    assert _limit() == 262144
+    assert answer_budget(_limit()) == 262144 - ENVELOPE_RESERVE_BYTES == 253952
+    largest = 126916
+
+    monkeypatch.setitem(FILES, "pfsense_config", _plain(largest))
+    result = await _approved()
+    assert result["delivery"] == "complete"
+    assert result["result"]["config_xml"] == _plain(largest)
+    assert result["result"]["length"] == largest
+
+    monkeypatch.setitem(FILES, "pfsense_config", _plain(largest + 1))
+    result = await _approved()
+    assert result["result"]["config_xml"] is None
+    assert result["result"]["sections"] == {"filter": largest + 1 - len("<pfsense></pfsense>")}
+
+    def _cost(character: str) -> int:
+        return measure_delivered_wire_bytes({"x": character}) - measure_delivered_wire_bytes(
+            {"x": ""}
+        )
+
+    assert [_cost(c) for c in ("r", "<", "\n", "\t", '"')] == [2, 2, 5, 5, 6]
+
+
+@pytest.mark.asyncio
+async def test_a_small_section_comes_back_with_its_xml_at_a_small_limit(
+    commands: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the delivery limit at 8,192 bytes, half of it stays for the answer."""
+    monkeypatch.setenv("RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES", "8192")
+    get_settings.cache_clear()
+    assert _limit() == 8192
+    assert answer_budget(8192) == 4096
+    monkeypatch.setitem(FILES, "pfsense_config", _LARGE)
+
+    result = await _approved({"section": "system"})
+
+    assert result["status"] == "ok", result
+    assert result["delivery"] == "complete"
+    assert result["result"]["config_xml"] == _SYSTEM.replace(_HIDDEN, REDACTED)
+
+    # The whole file does not fit: the note names the bytes it was compared with.
+    listed = await _approved()
+    assert listed["delivery"] == "complete"
+    assert listed["result"]["config_xml"] is None
+    assert "4096 bytes fit" in listed["result"]["note"]
+
+    # Too large by itself: the note of the part names the same number.
+    part = await _approved({"section": "filter"})
+    assert part["result"]["config_xml"] is None
+    assert "4096 bytes fit" in part["result"]["note"]
+
+
+@pytest.mark.parametrize(
+    ("limit", "budget"),
+    [(262144, 253952), (16385, 8193), (16384, 8192), (8192, 4096), (2048, 1024)],
+)
+def test_the_bytes_kept_free_are_never_more_than_half_of_the_limit(limit: int, budget: int) -> None:
+    assert answer_budget(limit) == budget
 
 
 @pytest.mark.asyncio

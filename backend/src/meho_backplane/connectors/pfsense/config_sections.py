@@ -3,9 +3,10 @@
 
 """The answer of ``pfsense.config.show``: the whole configuration, or one part of it.
 
-MEHO stores no copy of this answer, because it can hold a secret value. So
-the answer has no result handle, and it must fit the delivery limit of one
-call (``RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES``) to reach the caller.
+MEHO keeps no result handle for this answer, so it must fit one answer; an
+approved request keeps its answer. One answer is the delivery limit of one
+call (``RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES``). The limit counts the
+answer as it is sent: once as text and once as structured content.
 
 :func:`config_answer` builds one of three answers:
 
@@ -39,12 +40,15 @@ __all__ = [
     "ENVELOPE_RESERVE_BYTES",
     "SECTION_PATTERN",
     "UnknownSectionError",
+    "answer_budget",
     "checked_section",
     "config_answer",
 ]
 
 #: Bytes of the delivery limit left free for the fields MEHO puts around the
 #: result of a call: the status, the op id, the audit id and the fixed notes.
+#: At a small limit the bytes left free are half of the limit
+#: (:func:`answer_budget`).
 ENVELOPE_RESERVE_BYTES: Final[int] = 8192
 
 #: What a ``section`` name may look like.
@@ -62,10 +66,20 @@ class UnknownSectionError(ValueError):
     """
 
 
-def _fits(answer: dict[str, Any], max_bytes: int) -> tuple[bool, int]:
-    """Return whether *answer* fits *max_bytes* on the wire, and its size."""
+def answer_budget(max_bytes: int) -> int:
+    """Return the bytes the answer may take when the delivery limit is *max_bytes*.
+
+    The rest stays free for the fields around the result:
+    :data:`ENVELOPE_RESERVE_BYTES`, and never more than half of the limit.
+    """
+    return max(max_bytes - min(ENVELOPE_RESERVE_BYTES, max_bytes // 2), 0)
+
+
+def _fits(answer: dict[str, Any], max_bytes: int) -> tuple[bool, int, int]:
+    """Return whether *answer* fits, its size on the wire, and the bytes that fit."""
     size = measure_delivered_wire_bytes(answer)
-    return size <= max(max_bytes - ENVELOPE_RESERVE_BYTES, 0), size
+    budget = answer_budget(max_bytes)
+    return size <= budget, size, budget
 
 
 def checked_section(value: Any) -> str | None:
@@ -97,7 +111,7 @@ def config_answer(
         lengths[part.name] = lengths.get(part.name, 0) + len(part.xml)
     if section is None:
         whole = {"config_xml": redacted, "length": len(redacted), "redacted_count": redacted_count}
-        fits, size = _fits(whole, max_bytes)
+        fits, size, budget = _fits(whole, max_bytes)
         if fits:
             return whole
         return {
@@ -107,7 +121,7 @@ def config_answer(
             "sections": lengths,
             "note": (
                 "The configuration is too large for one answer "
-                f"({size} bytes; the limit is {max_bytes}), so no XML is returned. "
+                f"({size} bytes as sent; {budget} bytes fit), so no XML is returned. "
                 "sections lists each top-level element with its length in characters. "
                 "Call again with section set to one of these names to read that part."
             ),
@@ -127,7 +141,7 @@ def config_answer(
         "redacted_count": hidden,
         "section": section,
     }
-    fits, size = _fits(part_answer, max_bytes)
+    fits, size, budget = _fits(part_answer, max_bytes)
     if fits:
         return part_answer
     return {
@@ -137,6 +151,6 @@ def config_answer(
         "section": section,
         "note": (
             f"The element {section!r} is too large for one answer "
-            f"({size} bytes; the limit is {max_bytes}), so no XML is returned."
+            f"({size} bytes as sent; {budget} bytes fit), so no XML is returned."
         ),
     }
