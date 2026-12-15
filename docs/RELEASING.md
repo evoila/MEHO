@@ -319,11 +319,14 @@ these files.
   the appliance blocks the way to the archive. Only root writes the
   folder of the download, and only root can change a folder of the path
   to it.
-- `build.sh` copies them to the runner, into the folder of its option
-  `--os-debs`, compares the checksums with the build VM, and deletes them
-  on the build VM. The workflow keeps the `.deb` files of that folder as
-  the artifact. The build stops before its step 1 when another user can
-  change a folder of the path to that folder.
+- `build.sh` copies them to the runner, compares the checksums with the
+  build VM, moves them into the folder of its option `--os-debs`, and
+  then deletes them on the build VM. The workflow keeps the `.deb` files
+  of that folder as the artifact. The build stops before its step 1 when
+  another user can change a folder of the path to that folder. So the
+  build job closes the home folder of the runner user for other users as
+  its first step, makes the folder new below it, and removes it at its
+  end.
 - They are not in the OVA. The clean of the build VM stops, before the
   export, when the folder of the packages is still on the build VM.
 - A package is left out when the Ubuntu archive does not offer the

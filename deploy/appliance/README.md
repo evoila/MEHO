@@ -60,7 +60,9 @@ OS packages of the build are in `os-debs/` of the out-dir (or in the
 folder of `--os-debs`), one `.deb` file for every OS package in the OVA;
 a release makes the OS-package file from them. The build stops before
 step 1 when another user can change a folder of the path to that folder.
-The
+A folder that the build makes is for you alone (mode 0700). The workflow
+closes the home folder of the runner user for other users first, makes
+the folder new below it, and removes it at the end of the job. The
 scan's result list is `meho-appliance-<version>-cis.txt` in the out-dir;
 `[WARN]` lines in the build output name failing rules that are in neither
 `cis/not-applicable.md` nor `cis/exceptions.md`, and the build stops at
