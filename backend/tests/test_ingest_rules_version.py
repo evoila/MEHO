@@ -317,7 +317,7 @@ async def test_one_new_import_raises_rows_an_older_import_stored_too_weak(
 async def test_one_new_import_removes_previously_admitted_forbidden_ops_per_tenant(
     embedding_service: AsyncMock,
 ) -> None:
-    """Re-importing removes old forbidden rows in the caller's tenant so re-enable cannot expose them."""
+    """Re-importing removes old forbidden rows per tenant so re-enable cannot expose them."""
     tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
     await _import(embedding_service, tenant_id=tenant_a)
     await _import(embedding_service, tenant_id=tenant_b)
