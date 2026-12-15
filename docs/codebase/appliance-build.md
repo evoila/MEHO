@@ -206,18 +206,31 @@ versions of the new OVA, also when it came from an older base image.
    like `/tmp`, passes: there only the owner renames or removes what is in
    it, and each part of the path belongs to the user of the build or to
    root. A folder in a shared folder without the sticky bit is refused,
-   also when the shared folder is higher up or behind a link. The folder
-   itself must be a real folder of the user of the build; it loses the
-   write rights of other users, and only its `.deb` files of an earlier
-   build go; every other file stays. The build works with the real path
-   from then on, and it makes its own folders and files without write
-   rights for the group and others (`umask 022`).
-6. `collect_os_debs` in `build.sh` copies the folder of the build VM with
-   `scp -r` into `.from-build-vm` inside the folder of `--os-debs`, so the
-   copy is never in a place that another user can change. There it
+   also when the shared folder is higher up or behind a link. When the
+   folder is missing, the build makes it with `mkdir` without `-p`, which
+   fails when the name exists, also as a link. When the name exists, one
+   `stat` of the name itself, with no link followed, gives its kind and
+   its owner: it must be a real folder of the user of the build, and it
+   loses the write rights of other users. So no link can come between
+   two checks. No file goes here: the `.deb` files of an earlier build
+   stay until step 3 brings the new ones. The build works with the real
+   path from then on, and it makes its own folders and files without
+   write rights for the group and others (`umask 022`).
+6. `collect_os_debs` in `build.sh` first removes the `.deb` files of an
+   earlier build from the folder of `--os-debs`; every other file stays.
+   It does this only here, in step 3, right before the new files come,
+   and not before step 1. So a start that stops earlier keeps them: when
+   step 3 was done and the clean stopped, a start with the default
+   command stops because the build VM exists, and `--from-step 4` then
+   still finds the packages on the runner. Then it copies the folder of
+   the build VM with `scp -r` into a folder that this run makes with
+   `mktemp -d` (`.from-build-vm.XXXXXX`) inside the folder of
+   `--os-debs`, so the copy is never in a place that another user can
+   change, and no folder of the user is in its way. There it
    compares the sha256 of every file with the build VM. Then it deletes
-   the folder on the build VM (so it is not in the OVA) and moves the
-   `.deb` files one level up. `collect_os_debs` stops the build, before the clean,
+   the folder on the build VM (so it is not in the OVA), moves the
+   `.deb` files to the folder of `--os-debs` and removes the folder that
+   it made. `collect_os_debs` stops the build, before the clean,
    when the copy fails, when there is no package, and when a checksum
    differs; nothing of the copy stays on the runner then. The firewall is closed by then, so step 3 cannot run again on
    this build VM: the `[FAIL]` line says to destroy the VM and build
@@ -225,7 +238,14 @@ versions of the new OVA, also when it came from an older base image.
 7. The workflow runs `build.sh --os-debs "${RUNNER_TEMP}/os-debs"` and
    keeps the `.deb` files of that folder as the artifact
    `meho-appliance-os-debs`. A release run downloads the artifact, and
-   `os-packages.sh` makes the signed OS-package file from it.
+   `os-packages.sh` makes the signed OS-package file from it. Before the
+   build, a step of its own closes the home folder of the runner user
+   for other users (`chmod go-w "${HOME}"`). On the runners of the build,
+   everyone can write that folder, and `RUNNER_TEMP` is below it, so
+   without the step the path check of point 5 stops the build before
+   step 1. The job of the appliance tests (`linux-server-test.yml`) has
+   the same step, so the test that builds into `RUNNER_TEMP` sees the
+   folders of the build job.
 
 The folder on the build VM is under `/var/lib`: only root can change `/`,
 `/var` and `/var/lib`, and it is on the disk. `/tmp` and `/run` are RAM
@@ -583,15 +603,20 @@ VM (the download runs after the fixes and before the firewall closes, and
 a failed download or a path that is not safe leaves the firewall as it
 was); `build.sh`
 against a stand-in `ssh` and `scp` (a folder in a shared folder is refused
-before step 1, a folder below a folder like `/tmp` is taken, and on a
+before step 1, a folder below a folder like `/tmp` is taken, a link that
+comes while the build makes the folder is refused, and on a
 runner of the workflow the build takes a folder in `RUNNER_TEMP`; the
 packages reach the folder of
-`--os-debs`, where only old `.deb` files go; they
+`--os-debs`, where only old `.deb` files go, and a folder
+`.from-build-vm` of the user stays; a new start after step 3 and then
+`--from-step 4` keep the packages; they
 go from the build VM before the clean; and a build without packages, a
 failed copy and a changed file stop in step 3 with a line that asks for a
-new build); and the workflow (the build writes into the folder that the
+new build); and the workflows (the build writes into the folder that the
 upload step reads, the artifact has the name the release run downloads,
-and `docs/RELEASING.md` names it; the steps are found by their action,
+and `docs/RELEASING.md` names it; the build job and the job of the
+appliance tests close the home folder of the runner user before the
+build and before the tests; the steps are found by what they run,
 not by their title). The hardening has its own tests;
 see [appliance-cis.md](appliance-cis.md).
 
