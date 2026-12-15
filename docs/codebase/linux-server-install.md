@@ -78,7 +78,7 @@ the line that names where to read the first-start list (see
 | `lib/prepare.sh` | Step 2: folders, `config.yaml`, join token, image archive, storage manifest, the Traefik redirect, and `meho-host` with the lib files it sources. |
 | `lib/cis.sh` | RKE2's CIS profile: the pod security file that `config.yaml` names, the host steps of step 3 (the `etcd` user and group with the record of the parts the install created, the kernel settings), and `cis_state`. `meho-host` sources it too. |
 | `lib/rke2.sh` | Step 3: RKE2's installer, the start, and the wait with one time limit. For the update: the restart, and the wait for the new run of `rke2-server`. |
-| `lib/update.sh` | The update: finding the install, reading `install.json`, the refused options, the version step, the backup question, the OS packages of the appliance, the result lines. |
+| `lib/update.sh` | The update: finding the install, reading `install.json`, the refused options, the version step, the connector packages, the backup question, the OS packages of the appliance, the result lines. |
 | `lib/targets.sh` | The rule of the target networks (`parse_target_networks`), for `--target-networks` and `meho-host target-networks`, and the last block of `values-place.yaml` (`render_target_values`); see [The target networks](#the-target-networks). `meho-host` sources it too. |
 | `lib/core.sh` | Steps 4 to 6: the versions of the download, the place values, the Helm call, the two one-time files, the `meho` command, the console CA file, the install record, the result lines (with where to read the first-start list). |
 | `values-single-node.yaml` | The Helm values for one node. The download ships it as `chart/values-single-node.yaml`. |
