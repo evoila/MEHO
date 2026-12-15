@@ -5032,6 +5032,8 @@ saved. Else, in this order:
 | `other_person`, `nonce_mismatch`, `auth_time_before_challenge`, `acr_not_touch_level`, `amr_without_passkey` | One claim check failed. |
 | `not_found`, `used`, `expired`, `request_changed` | The challenge row could not be used. |
 | `not_started_keycloak_unavailable`, `not_started_not_configured` | The touch could not start, and the person approved without a passkey. |
+| `not_started_counter_unavailable` | MEHO could not count the start of the touch for the person (the counter store could not be reached), so it started no touch. The person approved without a passkey. |
+| `not_started_rate_limited` | The person was over the limit on started touches, so MEHO started no touch. The person approved without a passkey. The refusal has its own `approval.rate_limited` row. |
 
 The `presence` and `binding` fields stay empty in `observe`: they mean
 that a touch decided, and here the sign-in decided.
@@ -5052,6 +5054,11 @@ in-order approve of a change ticket. The in-order approve runs no touch
 of its own, but it names a failed start of its step from the approval
 window. A start that works drops the failed one.
 
+A touch that MEHO did not start because of the limit on started touches
+is kept the same way, with a reason of its own
+(`not_started_counter_unavailable` or `not_started_rate_limited`, see
+"Limits on approval steps per person").
+
 The row of a failed start:
 
 | Column | What it holds |
@@ -5059,7 +5066,7 @@ The row of a failed start:
 | `tenant_id`, `request_id` | The tenant and the approval request. |
 | `session_mark` | A keyed hash (HMAC-SHA256 with `UI_SESSION_ENCRYPTION_KEY`) of the console session id. The id itself is the value of the session cookie, so MEHO does not store it here. |
 | `challenge_id` | The touch challenge that could not start. Empty when there was none. |
-| `reason` | `not_started_keycloak_unavailable` or `not_started_not_configured`. A CHECK of the table refuses any other text. |
+| `reason` | `not_started_keycloak_unavailable`, `not_started_not_configured`, `not_started_counter_unavailable` or `not_started_rate_limited` (migration `0210` added the last two). A CHECK of the table refuses any other text. |
 | `created_at` | When the start failed. |
 
 The row holds no token, no code of the sign-in and no cookie. A new
@@ -5100,6 +5107,8 @@ what the row holds, and when it goes.
 PostgreSQL that a failed start and an approve take turns.
 `tests/integration/test_migration_0207_approval_presence_failed_start_pg.py`
 runs the migration forward and back on PostgreSQL with rows.
+`tests/integration/test_migration_0210_touch_limit_not_started_reasons_pg.py`
+does the same for the two reasons of the limit on started touches.
 
 ## Limits on approval steps per person (#6218)
 
@@ -5173,6 +5182,16 @@ touch. The store of pending sign-ins has a size limit and drops its
 oldest entry when it is full. A refused start adds nothing to it, so it
 never pushes out a sign-in of another person.
 
+**A touch start over the limit is kept as a touch that did not start.**
+MEHO keeps it for the console session and the request, with the reason
+`not_started_rate_limited` (table `approval_presence_failed_start`, see
+"A touch that could not start"). With `observe`, the audit row of a later
+approve without a passkey then says that a touch was tried and that the
+limit was the cause. The result page says "MEHO did not start the passkey
+touch: too many passkey touches were started in a short time." The
+refusal itself still writes its own `approval.rate_limited` row. A start
+that works later drops the kept one.
+
 **The answer over a limit.**
 
 | Where | Answer |
@@ -5188,6 +5207,11 @@ fields as the first:
 - The in-order run: the list, with the typed reason. When the click was
   the yes to a dangerous or destructive step, the window asks about that
   step again, and its form holds the same yes and the same reason.
+  The list is read again for this answer. So MEHO first compares it with
+  the steps the refused click listed. When a pending step joined the
+  change ticket in the meantime, the window marks it as new, keeps no
+  yes, and offers a fresh Start, as the run does for a new step. A second
+  try then approves no step the person did not see.
 - The touch start: the same touch card, with the same match code. Both
   of its forms ("Touch to approve" and "Approve without a passkey") hold
   the typed reason.
@@ -5238,10 +5262,11 @@ starts at zero, and the old key ends by itself.
   could not count this passkey touch, so it did not start. Try again in a
   moment.", HTTP `503` and the `Meho-Approval-Step-Refused` header. No
   prompt goes out that MEHO could not count. With `observe`, the person
-  can still approve with the sign-in check. MEHO keeps this start like a
-  start that could not reach Keycloak
-  (`not_started_keycloak_unavailable`), so the audit row of that approve
-  says that a touch was tried.
+  can still approve with the sign-in check. MEHO keeps this start with
+  the reason `not_started_counter_unavailable`. So the audit row of that
+  approve says that a touch was tried and that the counter store was the
+  cause, and the result page says "MEHO could not count the passkey
+  touch, so it did not start it."
 - A decision call **goes on**, without a count. The reason: an approval
   must stay possible while the counter store is away. The limit only
   slows a person down. It is not what decides who may approve: the

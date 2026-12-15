@@ -1525,7 +1525,10 @@ order" for the person, whatever the setting says, and each touch start
 that is ready to go to Keycloak (`ui/routes/approvals/step_limit.py`). A
 click is counted before its form is read. A step over its limit changes
 nothing: the window of the step comes back with one sentence, HTTP 429
-and `Retry-After`, and shows again what the person typed. The script
+and `Retry-After`, and shows again what the person typed. The in-order
+window marks a step that joined the change ticket in the meantime as new
+and keeps no yes. A refused touch start is kept with its own reason, for
+the audit row of a later approve without a passkey. The script
 `approval-step-refused.js` puts that answer into the page. A plain form
 post gets a full page with the sentence. See
 [`approvals.md`](approvals.md), "Limits on approval steps per person".
