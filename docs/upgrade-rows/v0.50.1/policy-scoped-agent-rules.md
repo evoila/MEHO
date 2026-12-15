@@ -1,0 +1,3 @@
+Scoped `agents` rules in `policy: v1` (`connectors` and single-role `roles`) now take effect directly when MEHO decides a call instead of requiring an unscoped rule across all eligible roles. New imports reject the obsolete `rights_changes` key (already-stored files remain readable with the key ignored), and policy import previews and limit-lowering warnings now cover `service_agent` rules as well as `personal_agent` rules.
+
+ACTION: Remove `rights_changes` from any `policy: v1` file before re-importing it, and review any stored connector-scoped or single-role `agents` rules since they now apply directly at call time.

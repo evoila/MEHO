@@ -296,7 +296,6 @@ agents:
     roles: [Admin]                  # Reader, Operator, Admin
     up_to: dangerous                # safe, caution or dangerous
     connectors: [vmware-rest-9.0]   # optional
-    rights_changes: allow           # optional, only with connectors
 ```
 
 - `name` names the rule. Each rule has its own name. MEHO names the rule
@@ -321,18 +320,21 @@ agents:
 - A rule with `connectors` counts only for those connectors, and wins
   over a rule without `connectors`. Between two rules that fit equally,
   the stricter one wins.
-- The key `rights_changes` has no effect any more (since release 0.50).
-  A stored file with it stays valid. A change of rights is `dangerous` on
-  a normal target, and `destructive` on a target marked high risk and
-  inside MEHO. So a rule that lets `dangerous` run can let it run on a
-  normal target.
-- When MEHO decides a call, a rule counts for a risk level only when the
-  rules let every role that can reach that level run it, on every
-  connector. A rule with `connectors` can only make that stricter.
+- The key `rights_changes` is no longer accepted on validate or import
+  (it has no effect since release 0.50). Already-stored policy files that
+  still carry it remain readable with the key ignored. A change of rights
+  is `dangerous` on a normal target, and `destructive` on a target marked
+  high risk and inside MEHO.
+- When MEHO decides a call, it matches `agents` rules directly by caller,
+  role, and connector: a connector-scoped rule or single-role rule applies
+  only to matching calls (stricter wins on tie, capped by the outer limit
+  and role limit).
 - The part holds at most 200 rules. A file with more is refused.
 - The import plan of a tenant's file (the preview and the approval card)
-  shows, for each role, the operations that a personal
-  agent would start to run at once (`runs_at_once`). MEHO builds the list
+  shows, for each role, the operations that start to run at once for
+  personal agents (`runs_at_once`) and, when service-agent rules are
+  present, for service agents (`service_agent_runs_at_once`). MEHO builds
+  the list
   by asking the gate, the same check a call goes through, for each
   operation and each role: once with the file and once with the stored
   policy.

@@ -321,3 +321,203 @@ async def test_a_stored_part_is_kept_and_shown(client: TestClient, embedding: As
         "helper"
     ]
     assert await a.stored_tenant() == stored
+
+
+# ---------------------------------------------------------------------------
+# Scoped agent rules at runtime, service_agent plan/warnings & rights_changes
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_scoped_agent_rule_runs_only_for_matching_role_connector_and_tenant(
+    embedding: AsyncMock,
+) -> None:
+    import uuid
+
+    from sqlalchemy import select
+
+    from meho_backplane.auth.operator import Operator, TenantRole
+    from meho_backplane.db.engine import get_sessionmaker
+    from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
+    from meho_backplane.operations.decide_call import CallFacts, decide_call
+
+    await h.setup_ops(embedding)
+    await a.set_limit("dangerous")
+    scoped_file = (
+        "policy: v1\n"
+        "classifications: []\n"
+        "agents:\n"
+        "  - name: admin-inslim\n"
+        "    caller: personal_agent\n"
+        "    roles: [Admin]\n"
+        "    connectors: [inslim-1.x]\n"
+        "    up_to: caution\n"
+    )
+    assert (await a.dispatch_tenant_apply(h.person("admin-a"), scoped_file)).status == "ok"
+
+    async with get_sessionmaker()() as session:
+        row = (
+            await session.execute(
+                select(EndpointDescriptor).where(EndpointDescriptor.op_id == "inslim.vm.restart")
+            )
+        ).scalar_one()
+
+    def _op(tenant_id: uuid.UUID, role: TenantRole, *, platform_admin: bool = False) -> Operator:
+        return Operator(
+            sub="scoped-caller",
+            tenant_id=tenant_id,
+            tenant_role=role,
+            principal_kind=PrincipalKind.USER,
+            raw_jwt="",
+            platform_admin=platform_admin,
+            in_code_kind="personal_agent",
+        )
+
+    # Matching tenant + role (Admin / Platform Admin) + connector -> runs at once
+    admin_ok = await decide_call(
+        CallFacts(
+            operator=_op(h.TENANT, TenantRole.TENANT_ADMIN),
+            descriptor=row,
+            target=None,
+            connector_id="inslim-1.x",
+            decide_only=True,
+        )
+    )
+    assert admin_ok.verdict is PermissionVerdict.AUTO_EXECUTE
+    assert admin_ok.rule == "model:agent_cell_runs"
+
+    pa_ok = await decide_call(
+        CallFacts(
+            operator=_op(h.TENANT, TenantRole.READ_ONLY, platform_admin=True),
+            descriptor=row,
+            target=None,
+            connector_id="inslim-1.x",
+            decide_only=True,
+        )
+    )
+    assert pa_ok.verdict is PermissionVerdict.AUTO_EXECUTE
+    assert pa_ok.rule == "model:agent_cell_runs"
+
+    # Non-matching role (Operator) -> waits
+    op_wait = await decide_call(
+        CallFacts(
+            operator=_op(h.TENANT, TenantRole.OPERATOR),
+            descriptor=row,
+            target=None,
+            connector_id="inslim-1.x",
+            decide_only=True,
+        )
+    )
+    assert op_wait.verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert op_wait.rule == "model:waits_for_person"
+
+    # Non-matching connector -> waits
+    other_conn = await decide_call(
+        CallFacts(
+            operator=_op(h.TENANT, TenantRole.TENANT_ADMIN),
+            descriptor=row,
+            target=None,
+            connector_id="other-1.x",
+            decide_only=True,
+        )
+    )
+    assert other_conn.verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert other_conn.rule == "model:waits_for_person"
+
+    # Second tenant (cross-tenant isolation) -> waits
+    other_tenant = uuid.UUID("00000000-0000-0000-0000-00000000b0b0")
+    tenant_b = await decide_call(
+        CallFacts(
+            operator=_op(other_tenant, TenantRole.TENANT_ADMIN),
+            descriptor=row,
+            target=None,
+            connector_id="inslim-1.x",
+            decide_only=True,
+        )
+    )
+    assert tenant_b.verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert tenant_b.rule == "model:waits_for_person"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_service_agent_rule_appears_in_preview_and_lowered_limit_warning(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    await h.setup_ops(embedding)
+    await h.store_install(
+        {
+            "classifications": [],
+            "limits": {"personal_agent": "safe", "service_agent": "dangerous"},
+        }
+    )
+    svc_file = (
+        "policy: v1\n"
+        "classifications: []\n"
+        "agents:\n"
+        "  - name: svc-inslim\n"
+        "    caller: service_agent\n"
+        "    roles: [Admin]\n"
+        "    connectors: [inslim-1.x]\n"
+        "    up_to: dangerous\n"
+    )
+    key = make_rsa_keypair("kid-service-agent-plan")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = a.tenant_admin(key)
+        preview = h.post(client, "import", bearer, svc_file, preview="true")
+        assert preview.status_code == 200, preview.text
+        diff = preview.json()["diff"]
+        assert {
+            role: a.inslim(items) for role, items in diff["service_agent_runs_at_once"].items()
+        } == {
+            "Reader": [],
+            "Operator": [],
+            "Admin": ["inslim.vm.restart"],
+        }
+        assert "runs_at_once_note" in diff
+
+        # Store the service_agent rule, then preview lowering limits.service_agent.
+        assert (await a.dispatch_tenant_apply(h.person("admin-a"), svc_file)).status == "ok"
+        lower = "policy: v1\nclassifications: []\nlimits: {service_agent: caution}\n"
+        install = h.post(client, "import", h.token(key), lower, scope="install", preview="true")
+    sentence = (
+        "`agents[0]` (`svc-inslim`) allows dangerous, above the new limit caution. The rule "
+        "counts only up to the new limit."
+    )
+    assert install.json()["diff"]["agents_above_limit"] == [
+        {"tenant_id": str(h.TENANT), "entries": [sentence]}
+    ]
+    assert f"Tenant {h.TENANT}: {sentence}" in install.json()["warnings"]
+
+
+@pytest.mark.asyncio
+async def test_rights_changes_key_is_refused_on_validate_and_import(
+    client: TestClient, embedding: AsyncMock
+) -> None:
+    await h.setup_ops(embedding)
+    await a.set_limit("dangerous")
+    bad_file = (
+        "policy: v1\n"
+        "classifications: []\n"
+        "agents:\n"
+        "  - name: legacy\n"
+        "    caller: personal_agent\n"
+        "    roles: [Admin]\n"
+        "    connectors: [inslim-1.x]\n"
+        "    up_to: caution\n"
+        "    rights_changes: allow\n"
+    )
+    key = make_rsa_keypair("kid-rights-changes-refused")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        bearer = a.tenant_admin(key)
+        checked = h.post(client, "validate", bearer, bad_file)
+        imported = h.post(client, "import", bearer, bad_file)
+    assert checked.status_code == 200
+    assert checked.json()["ok"] is False
+    assert "no longer allowed" in checked.json()["mistakes"][0]
+    assert imported.status_code == 422
+    assert "no longer allowed" in imported.json()["mistakes"][0]
+    await _assert_refused("POST", "/api/v1/policy/import", "tenant-admin-a", 422)
+    assert await a.stored_tenant() is None

@@ -224,27 +224,28 @@ of `docs-site/guides/policy-file.md`.
   refused (a person has no rules); `up_to: destructive` is refused with
   "`agents[N].up_to` is destructive. A destructive operation always waits
   for a person, and no rule lets it run; use caution or dangerous.";
-  `rights_changes: allow` needs `connectors`; a repeated name; and a rule
-  whose `up_to` is above the outer limit of its caller
-  (`agent_limit(install_document, caller)`).
+  `rights_changes` is refused on validate and import (it has no effect in
+  0.50+); a repeated name; and a rule whose `up_to` is above the outer
+  limit of its caller (`agent_limit(install_document, caller)`).
 - A stored tenant file that is now above a lowered limit is refused on its
   next import, also when it did not change: the checks run before "No
   change." is decided. So the tenant admin must lower the rule; the file
   does not import again as it is.
-- How the old plan reads a rule (`rule_for`, `allowed_level`,
-  `rule_lets_run`; only the `personal_agent` rules count): a rule that names the connector wins over one without `connectors`;
-  between rules that match equally, the lower `up_to` wins, then the rule
-  without `rights_changes`. What counts is the lowest of the rule, the
-  outer limit and the role's limit (`ROLE_LIMITS`: Reader `safe`,
-  Operator `caution`, Admin `dangerous`). A `changes_rights` operation
-  runs only under a rule that names its connector with
-  `rights_changes: allow`. The rule id is `tenant_rule:<name>` (`rule_ref`).
+- How rules are matched (`rule_for(rules, role, connector_id, caller=...)`):
+  applies to both `personal_agent` and `service_agent` (Platform Admin
+  counts as `Admin`). A rule that names the connector wins over one without
+  `connectors`; between rules that match equally, the lower `up_to` wins.
+  What counts is the lowest of the matching rule, the caller's outer limit,
+  and the role's limit (`ROLE_LIMITS`: Reader `safe`, Operator `caution`,
+  Admin `dangerous`). The rule id is `tenant_rule:<name>` (`rule_ref`).
 - `agents_plan`: a tenant's plan gets `agents` (rules added, changed,
-  removed, by name) and `runs_at_once` (the gate always reads the stored
-  rules); both only when one side has a rule. An install's plan gets
-  `agents_above_limit` (see below). `agents_diff` keys a stored rule on its name; a stored
-  rule that is not a mapping, or whose `name` is not text, keys on its
-  whole text, so the plan shows it as removed and a valid file replaces it.
+  removed, by name), `runs_at_once` (for `personal_agent`), and
+  `service_agent_runs_at_once` (when `service_agent` rules exist or are
+  affected). An install's plan gets `agents_above_limit` checking both
+  `personal_agent` and `service_agent` limits (see below). `agents_diff`
+  keys a stored rule on its name; a stored rule that is not a mapping, or
+  whose `name` is not text, keys on its whole text, so the plan shows it
+  as removed and a valid file replaces it.
 - `runs_at_once` holds, for each role, the operations that run at once
   under the file's policy, and wait under the stored policy. The card builds it by
   asking the gate (`gate_decision`, the same function a call asks) for
@@ -304,11 +305,12 @@ of `docs-site/guides/policy-file.md`.
 - `rules_from_document` reads the stored rules; a part MEHO cannot read
   gives no rule and one warning `policy_agent_rules_not_readable`.
 - The export writes the stored `agents` part.
-- The decision of a call reads the rules as cells (`cells_of`, see "The
-  decision of a call"). There the key `rights_changes` has no effect: a
-  change of rights is `dangerous` on a normal target and `destructive` on a
-  high-risk target and inside MEHO. A stored file with the key stays valid.
-  The bullets above on `rule_for` describe the import plan only.
+- The decision of a call resolves the matching agent rule per role and
+  connector (`cells_for_call`, see "The decision of a call"). Legacy stored
+  files that still carry `rights_changes` remain readable with that key
+  ignored; new files setting `rights_changes` are refused on validate and
+  import. A change of rights is `dangerous` on a normal target and
+  `destructive` on a high-risk target and inside MEHO.
 
 ## Stricter approvals (`approvals`)
 

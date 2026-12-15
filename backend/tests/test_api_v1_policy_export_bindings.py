@@ -69,7 +69,6 @@ agents:
     roles: [Admin]                  # Reader, Operator, Admin
     up_to: dangerous                # safe, caution or dangerous
     connectors: [vmware-rest-9.0]   # optional
-    rights_changes: allow           # optional, only with connectors
 """
 
 _NO_BINDINGS: dict[str, Any] = {
