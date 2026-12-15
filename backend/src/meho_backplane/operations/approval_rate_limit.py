@@ -15,15 +15,15 @@ MEHO counts two kinds of approval steps for each person in each tenant:
   (default 60) in :data:`DECIDE_WINDOW_SECONDS` (60 seconds).
 
 Over a limit the caller answers HTTP 429 with
-:data:`TOO_MANY_APPROVAL_STEPS`. The first refused call of a person in a
-window writes one ``approval.rate_limited`` audit row
-(:data:`RATE_LIMITED_PATH`). The later refused calls of the same window
-are counted in :data:`APPROVAL_RATE_LIMITED_TOTAL` and logged, so many
-refused calls do not fill the audit log.
+:data:`TOO_MANY_APPROVAL_STEPS`. Every refused call writes one
+``approval.rate_limited`` audit row (:data:`RATE_LIMITED_PATH`), is
+counted in :data:`APPROVAL_RATE_LIMITED_TOTAL` and is logged. The row
+carries the session id of the request, as the other audit rows do.
 
-The limits belong to the passkey touch. With ``APPROVAL_PRESENCE_TOUCH=off``
-(the default) nothing is counted and no Valkey call is made. A limit of
-``0`` turns that one limit off.
+Both limits count on every install. No other setting turns them on or
+off: the decision limit counts whatever ``APPROVAL_PRESENCE_TOUCH`` says,
+and the touch limit counts wherever a touch starts. A limit of ``0`` turns
+that one limit off.
 
 The counter
 -----------
@@ -43,9 +43,11 @@ When Valkey cannot be reached
 * A touch start **does not start**: :func:`count_touch_start` raises
   :class:`ApprovalRateLimitUnavailableError`. No prompt goes out that MEHO
   could not count.
-* A decision call **goes on**: the approve keeps every check of its own
-  (the right to approve, the sign-in, the request state), and people can
-  still decide while Valkey is away.
+* A decision call **goes on**, without a count. An approval must stay
+  possible while Valkey is away: the limit only slows a person down, and
+  the approve keeps every check of its own (the right to approve, the
+  sign-in, the request state). The call waits for the short timeout of
+  the Valkey client first.
 
 Both cases are logged as ``approval_rate_limit_unavailable``.
 """
@@ -70,6 +72,7 @@ from meho_backplane.auth.operator import Operator
 from meho_backplane.broadcast.client import get_broadcast_client
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditEventClass, AuditLog
+from meho_backplane.operations._audit import resolve_audit_session_id
 from meho_backplane.settings import get_settings
 
 __all__ = [
@@ -182,6 +185,9 @@ async def _write_audit_row(operator: Operator, error: ApprovalRateLimitError) ->
                     occurred_at=datetime.now(UTC),
                     operator_sub=operator.sub,
                     tenant_id=operator.tenant_id,
+                    # The session of the request, so the row is in the replay
+                    # of a command line session (``Meho-Session-Id``).
+                    agent_session_id=resolve_audit_session_id(),
                     event_class=AuditEventClass.POLICY_DECISION,
                     method="APPROVAL",
                     path=RATE_LIMITED_PATH,
@@ -205,7 +211,7 @@ async def _enforce(
     fail_closed: bool,
 ) -> None:
     """Count one step of *kind* for *operator*; raise when it is over *limit*."""
-    if get_settings().approval_presence_touch == "off" or limit <= 0:
+    if limit <= 0:
         return
     now = int(time.time())
     key = _counter_key(kind, operator.tenant_id, operator.sub, now // window_seconds)
@@ -239,8 +245,7 @@ async def _enforce(
         operator_sub=operator.sub,
         tenant_id=str(operator.tenant_id),
     )
-    if count == limit + 1:
-        await _write_audit_row(operator, error)
+    await _write_audit_row(operator, error)
     raise error
 
 

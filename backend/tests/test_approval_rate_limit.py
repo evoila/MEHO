@@ -7,11 +7,13 @@
   approve, reject and decide calls in a minute. The call after that is
   refused with one plain sentence.
 * Two people do not share a counter. Two tenants do not share a counter.
-* The first refused call of a window writes one ``approval.rate_limited``
-  audit row.
+* Every refused call writes one ``approval.rate_limited`` audit row, with
+  the session id of the request.
 * When Valkey is down, a touch does not start and a decision call goes on.
-* With ``APPROVAL_PRESENCE_TOUCH=off`` nothing is counted.
-* The three REST decision routes answer 429 with ``Retry-After``.
+* Both limits count whatever ``APPROVAL_PRESENCE_TOUCH`` says. The tests
+  run with its default (``off``).
+* The three REST decision routes answer 429 with ``Retry-After``, also for
+  a body that is not JSON.
 """
 
 from __future__ import annotations
@@ -65,7 +67,7 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", _ISSUER)
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", _AUDIENCE)
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("APPROVAL_PRESENCE_TOUCH", "observe")
+    monkeypatch.delenv("APPROVAL_PRESENCE_TOUCH", raising=False)
     get_settings.cache_clear()
     clear_jwks_cache()
     yield
@@ -236,26 +238,30 @@ async def test_the_counter_key_holds_no_person_id_and_ends_with_its_window(
 
 
 # ---------------------------------------------------------------------------
-# The switch and the limit of zero
+# The passkey touch setting and the limit of zero
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_with_the_touch_switch_off_nothing_is_counted(
-    monkeypatch: pytest.MonkeyPatch, approval_step_counter: FakeValkey
+@pytest.mark.parametrize("touch", ["off", "observe"])
+async def test_both_limits_count_whatever_the_passkey_touch_setting_says(
+    monkeypatch: pytest.MonkeyPatch, touch: str
 ) -> None:
     _set(
         monkeypatch,
-        APPROVAL_PRESENCE_TOUCH="off",
+        APPROVAL_PRESENCE_TOUCH=touch,
         APPROVAL_TOUCH_START_LIMIT="1",
         APPROVAL_DECIDE_LIMIT="1",
     )
+    assert get_settings().approval_presence_touch == touch
     person = _person()
-    for _ in range(5):
+    await count_touch_start(person)
+    await count_decision(person)
+    with pytest.raises(ApprovalRateLimitError):
         await count_touch_start(person)
+    with pytest.raises(ApprovalRateLimitError):
         await count_decision(person)
-    assert approval_step_counter.calls == 0
-    assert await _rows() == []
+    assert sorted(str(row.payload["kind"]) for row in await _rows()) == ["decision", "touch_start"]
 
 
 @pytest.mark.asyncio
@@ -301,7 +307,7 @@ def test_a_limit_that_is_not_a_number_stops_the_start(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
-async def test_the_first_refused_call_of_a_window_writes_one_audit_row(
+async def test_every_refused_call_writes_one_audit_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set(monkeypatch, APPROVAL_TOUCH_START_LIMIT="1", APPROVAL_TOUCH_WINDOW_SECONDS="120")
@@ -313,19 +319,22 @@ async def test_the_first_refused_call_of_a_window_writes_one_audit_row(
         for _ in range(3):
             with pytest.raises(ApprovalRateLimitError):
                 await count_touch_start(person)
-    (row,) = await _rows()
-    assert row.operator_sub == "person-audit"
-    assert row.tenant_id == _TENANT_A
-    assert (row.method, row.path, row.status_code) == ("APPROVAL", "approval.rate_limited", 429)
-    assert row.event_class == AuditEventClass.POLICY_DECISION.value
-    assert row.payload == {
-        "kind": "touch_start",
-        "limit": 1,
-        "window_seconds": 120,
-        "retry_after_seconds": 90,
-        "result_status": "rate_limited",
-    }
-    # Every refused call is counted, also the ones with no row of their own.
+    rows = await _rows()
+    assert len(rows) == 3
+    assert len({row.id for row in rows}) == 3
+    for row in rows:
+        assert row.operator_sub == "person-audit"
+        assert row.tenant_id == _TENANT_A
+        assert (row.method, row.path, row.status_code) == ("APPROVAL", "approval.rate_limited", 429)
+        assert row.event_class == AuditEventClass.POLICY_DECISION.value
+        assert row.agent_session_id is None
+        assert row.payload == {
+            "kind": "touch_start",
+            "limit": 1,
+            "window_seconds": 120,
+            "retry_after_seconds": 90,
+            "result_status": "rate_limited",
+        }
     assert _refused("touch_start") == before + 3
 
 
@@ -544,6 +553,66 @@ def test_the_three_rest_routes_share_one_counter_and_a_bad_body_counts_too(
     assert [answer.status_code for answer in answers] == [404, 404, 422, 429]
 
 
+_JSON = {"Content-Type": "application/json"}
+
+
+@pytest.mark.parametrize("verb", ["approve", "reject", "decide"])
+def test_a_person_over_the_limit_gets_429_also_for_a_body_that_is_not_json(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    request_id = _seed_pending_request()
+    key = make_rsa_keypair("kid-step-limit-bad-json")
+    url = f"/api/v1/approvals/{request_id}/{verb}"
+    with respx.mock as router:
+        mock_discovery_and_jwks(router, public_jwks(key))
+        headers = {**_headers(key), **_JSON}
+        at = client.post(url, headers=headers, content=b"{no")
+        over = client.post(url, headers=headers, content=b"{no")
+    # At the limit the bad body gets the answer every route gives for it.
+    assert at.status_code == 422, at.text
+    assert at.json()["detail"][0]["type"] == "json_invalid"
+    # The bad body was counted, and over the limit the answer is the 429.
+    assert over.status_code == 429, over.text
+    assert over.json() == {"detail": TOO_MANY_APPROVAL_STEPS}
+    assert 1 <= int(over.headers["Retry-After"]) <= 60
+    assert _request_status(request_id) == "pending"
+
+
+@pytest.mark.parametrize("verb", ["approve", "reject", "decide"])
+def test_a_body_that_is_not_json_without_a_login_is_not_counted(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    approval_step_counter: FakeValkey,
+    verb: str,
+) -> None:
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    url = f"/api/v1/approvals/{_UNKNOWN}/{verb}"
+    answers = [client.post(url, headers=_JSON, content=b"{no") for _ in range(3)]
+    assert {answer.status_code for answer in answers} == {401}
+    assert approval_step_counter.calls == 0
+
+
+@pytest.mark.parametrize(("verb", "body"), _DECISION_CALLS)
+def test_the_rest_decision_limit_counts_with_the_passkey_touch_off(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, verb: str, body: dict[str, Any]
+) -> None:
+    """The default install: ``APPROVAL_PRESENCE_TOUCH`` is not set."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    assert get_settings().approval_presence_touch == "off"
+    request_id = _seed_pending_request()
+    key = make_rsa_keypair("kid-step-limit-touch-off")
+    with respx.mock as router:
+        mock_discovery_and_jwks(router, public_jwks(key))
+        headers = _headers(key)
+        at = client.post(f"/api/v1/approvals/{_UNKNOWN}/{verb}", headers=headers, json=body)
+        over = client.post(f"/api/v1/approvals/{request_id}/{verb}", headers=headers, json=body)
+    assert at.status_code == 404, at.text
+    assert over.status_code == 429, over.text
+    assert over.json() == {"detail": TOO_MANY_APPROVAL_STEPS}
+    assert _request_status(request_id) == "pending"
+
+
 def test_two_people_do_not_share_a_counter_over_rest(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -563,7 +632,7 @@ def test_two_people_do_not_share_a_counter_over_rest(
 
 
 @pytest.mark.asyncio
-async def test_a_refused_rest_call_writes_the_audit_row_in_the_callers_name(
+async def test_every_refused_rest_call_writes_one_audit_row_in_the_callers_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
@@ -575,9 +644,31 @@ async def test_a_refused_rest_call_writes_the_audit_row_in_the_callers_name(
         body = {"decision": "approved"}
         answers = [client.post(url, headers=headers, json=body) for _ in range(3)]
     assert [answer.status_code for answer in answers] == [404, 429, 429]
+    rows = await _rows()
+    assert len(rows) == 2
+    for row in rows:
+        assert (row.operator_sub, row.tenant_id) == ("rest-audit", _TENANT_A)
+        assert row.payload["kind"] == "decision"
+
+
+@pytest.mark.asyncio
+async def test_the_audit_row_of_a_refused_cli_call_keeps_the_session_id_of_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A call of the command line sends its login session in ``Meho-Session-Id``."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    login_session = uuid.UUID("5e551000-0000-4000-8000-000000000001")
+    key = make_rsa_keypair("kid-step-limit-session")
+    url = f"/api/v1/approvals/{_UNKNOWN}/reject"
+    with respx.mock as router, TestClient(app) as client:
+        mock_discovery_and_jwks(router, public_jwks(key))
+        headers = {**_headers(key, sub="rest-cli"), "Meho-Session-Id": str(login_session)}
+        answers = [client.post(url, headers=headers, json={}) for _ in range(2)]
+    assert [answer.status_code for answer in answers] == [404, 429]
     (row,) = await _rows()
-    assert (row.operator_sub, row.tenant_id) == ("rest-audit", _TENANT_A)
-    assert row.payload["kind"] == "decision"
+    assert row.operator_sub == "rest-cli"
+    assert row.agent_session_id == login_session
+    assert row.payload["session_from_client"] is True
 
 
 def test_a_call_without_a_login_is_not_counted(
@@ -603,15 +694,22 @@ def test_with_valkey_down_a_rest_decision_call_answers_as_before(
     assert [answer.status_code for answer in answers] == [404, 404, 404]
 
 
-def test_with_the_touch_switch_off_the_rest_routes_have_no_limit(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, approval_step_counter: FakeValkey
+def test_with_valkey_down_a_person_can_still_decide_a_request_over_rest(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _set(monkeypatch, APPROVAL_PRESENCE_TOUCH="off", APPROVAL_DECIDE_LIMIT="1")
-    key = make_rsa_keypair("kid-step-limit-off")
-    url = f"/api/v1/approvals/{_UNKNOWN}/reject"
-    with respx.mock as router:
+    """An approval must stay possible while the counter store is away."""
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    first, second = _seed_pending_request(), _seed_pending_request()
+    key = make_rsa_keypair("kid-step-limit-down-decide")
+    with respx.mock as router, patch(_GET_CLIENT, lambda: BrokenValkey()), capture_logs() as logs:
         mock_discovery_and_jwks(router, public_jwks(key))
         headers = _headers(key)
-        answers = [client.post(url, headers=headers, json={}) for _ in range(3)]
-    assert [answer.status_code for answer in answers] == [404, 404, 404]
-    assert approval_step_counter.calls == 0
+        answers = [
+            client.post(f"/api/v1/approvals/{rid}/reject", headers=headers, json={"reason": "no"})
+            for rid in (first, second)
+        ]
+    assert [answer.status_code for answer in answers] == [200, 200], [a.text for a in answers]
+    assert (_request_status(first), _request_status(second)) == ("rejected", "rejected")
+    lines = [entry for entry in logs if entry["event"] == "approval_rate_limit_unavailable"]
+    assert len(lines) == 2
+    assert (lines[0]["kind"], lines[0]["step_refused"]) == ("decision", False)

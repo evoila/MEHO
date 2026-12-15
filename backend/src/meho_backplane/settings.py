@@ -1316,9 +1316,9 @@ class Settings(BaseModel):
     approval_touch_start_limit:
         How many passkey touches one person may start in one tenant in
         ``approval_touch_window_seconds`` (#6218). Over the limit the
-        touch does not start and the answer is HTTP 429. Counted only
-        while ``APPROVAL_PRESENCE_TOUCH`` is not ``off``. Default ``10``;
-        ``0`` turns the limit off. Set via ``APPROVAL_TOUCH_START_LIMIT``.
+        touch does not start and the answer is HTTP 429. Counted wherever
+        a touch starts. Default ``10``; ``0`` turns the limit off. Set
+        via ``APPROVAL_TOUCH_START_LIMIT``.
     approval_touch_window_seconds:
         The length of the window of ``approval_touch_start_limit``, in
         seconds. Default ``60``, from 10 to 3600. Set via
@@ -1326,9 +1326,10 @@ class Settings(BaseModel):
     approval_decide_limit:
         How many approve, reject and decide calls one person may send in
         one tenant in 60 seconds, over REST and in the web console
-        (#6218). Over the limit the answer is HTTP 429. Counted only
-        while ``APPROVAL_PRESENCE_TOUCH`` is not ``off``. Default ``60``;
-        ``0`` turns the limit off. Set via ``APPROVAL_DECIDE_LIMIT``.
+        (#6218). Over the limit the answer is HTTP 429. Counted on every
+        install, whatever ``APPROVAL_PRESENCE_TOUCH`` says. Default
+        ``60``; ``0`` turns the limit off. Set via
+        ``APPROVAL_DECIDE_LIMIT``.
     approval_one_time_code_acr_values:
         The ``acr`` values that mean "the person entered a one-time code
         from their authenticator app" (#3979). An approve on the command
@@ -2087,9 +2088,9 @@ class Settings(BaseModel):
     # #6215 -- does a console approve of a dangerous or destructive
     # request also run a passkey touch? off | observe.
     approval_presence_touch: str = "off"
-    # #6218 -- per-person limits on approval steps, counted while the
-    # passkey touch is on: started touches per window, and decision calls
-    # (approve, reject, decide) per 60 seconds. 0 turns a limit off.
+    # #6218 -- per-person limits on approval steps, on every install:
+    # started touches per window, and decision calls (approve, reject,
+    # decide) per 60 seconds. 0 turns a limit off.
     approval_touch_start_limit: int = Field(default=10, ge=0)
     approval_touch_window_seconds: int = Field(default=60, ge=10, le=3600)
     approval_decide_limit: int = Field(default=60, ge=0)
