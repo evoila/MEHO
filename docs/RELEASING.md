@@ -304,6 +304,40 @@ reads the environment through the GitHub API and stops the run, before
 any secret of the environment is used, when the environment has no
 required reviewer, or when its deployment rule is not "tags `v*` only".
 
+**The OS update packages.** The artifact `meho-appliance-os-debs` holds
+every OS package that is installed in the OVA: one `.deb` file for each,
+in the installed version. A release run makes the OS-package file from
+these files.
+
+- Why every installed package, and not only the updates of the build day:
+  an older appliance installs OS packages only from the OS-package file,
+  never from the Ubuntu archive. So the file must bring every package
+  that an older appliance may have in an older version.
+- The build VM downloads them from the Ubuntu archive with
+  `apt-get download` (`deploy/appliance/cis/os-debs.sh`), so apt checks
+  each file. This runs inside the hardening, right before the firewall of
+  the appliance blocks the way to the archive. Only root writes the
+  folder of the download, and only root can change a folder of the path
+  to it.
+- `build.sh` copies them to the runner, compares the checksums with the
+  build VM, moves them into the folder of its option `--os-debs`, and
+  then deletes them on the build VM. The workflow keeps the `.deb` files
+  of that folder as the artifact. The build stops before its step 1 when
+  another user can change a folder of the path to that folder. So the
+  build job closes the home folder of the runner user for other users as
+  its first step, makes the folder new below it, and removes it at its
+  end.
+- They are not in the OVA. The clean of the build VM stops, before the
+  export, when the folder of the packages is still on the build VM.
+- A package is left out when the Ubuntu archive does not offer the
+  installed version: the package `meho-os-packages-keyring`
+  (`os-packages.sh` adds it itself), and an old kernel of the base image.
+  The build log names them in a `[note]` line.
+- A build without any package fails in the job `build`, with a `[FAIL]`
+  line of `build.sh`. The same holds when the copy fails or a checksum
+  differs. The build VM is hardened by then and no longer reaches the
+  Ubuntu archive, so the fix is a new build.
+
 **Signing the OS-package file.** A release run (`MEHO_RELEASE=1`) reads the
 key only from `MEHO_OS_PACKAGES_SIGNING_KEY`, never from a file. It stops
 with a plain message when the secret is empty. It stops when the key's

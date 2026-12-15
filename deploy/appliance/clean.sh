@@ -36,9 +36,12 @@
 # the console banner; of the OS hardening, the scanner files under
 # /opt/meho/appliance/cis and nftables.service with its include of the MEHO
 # firewall. The preset file that keeps RKE2 off at the first boot is
-# written. With --os-packages-key-sha256 the check also reads evoila's public
-# key for the OS-package file once more, right before the power-off and the
-# export: the file is there, owned by root, mode 0644, with that sha256.
+# written. The check also stops when the OS packages of the build are still
+# in /var/lib/meho-os-debs: step 3 of the build copies them and removes the
+# folder, so they are never in the OVA. With --os-packages-key-sha256 the
+# check also reads evoila's public key for the OS-package file once more,
+# right before the power-off and the export: the file is there, owned by
+# root, mode 0644, with that sha256.
 #
 # Usage:
 #   clean.sh --build-hostname <fqdn> [--build-user <name>] [--os-packages-key-sha256 <sum>]
@@ -121,6 +124,10 @@ readonly ROOT_AUTHORIZED_KEYS=/root/.ssh/authorized_keys
 readonly ETC_HOSTNAME=/etc/hostname
 # MEHO_OS_PACKAGES_KEYRING in deploy/linux-server/lib/update.sh.
 readonly OS_PACKAGES_KEYRING=/etc/apt/keyrings/meho-os-packages.gpg
+# Where the hardening downloads the OS packages of the build
+# (BUILD_VM_OS_DEBS in build.sh). build.sh copies them and removes the
+# folder in its step 3. They are for the release, never for the OVA.
+readonly BUILD_OS_DEBS=/var/lib/meho-os-debs
 # The appliance's host name until first start sets the customer's.
 readonly NEUTRAL_HOSTNAME=meho-appliance
 
@@ -129,6 +136,7 @@ BUILD_HOSTNAME=""
 OS_PACKAGES_KEY_SHA256=""
 CHECK_ONLY=0
 LEFT=0
+LEFT_FIX="fix clean.sh so that it removes them, and run the build again."
 
 usage() {
     cat <<'HELP'
@@ -370,8 +378,19 @@ check_os_packages_key() {
         left "$OS_PACKAGES_KEYRING is not the key the build put there (owner root:root, mode 0644, sha256 $OS_PACKAGES_KEY_SHA256)"
 }
 
+# check_no_os_packages: the folder is still there when step 3 of the build
+# stopped before its copy was done and the build went on from step 4. Then
+# the release has no OS packages of this build, and the OVA would hold them.
+# The clean does not remove them: this build cannot be used.
+check_no_os_packages() {
+    [[ -e ${HOST_ROOT}${BUILD_OS_DEBS} || -L ${HOST_ROOT}${BUILD_OS_DEBS} ]] || return 0
+    left "$BUILD_OS_DEBS, the OS packages of the build, which build.sh removes after its copy in step 3"
+    LEFT_FIX="step 3 of this build did not keep the OS packages for the release, and the hardened build VM cannot download them again. Destroy the build VM and run the build again from step 1."
+}
+
 check_clean() {
     local item found
+    check_no_os_packages
     check_os_packages_key
     check_core_secrets
     check_no_containers
@@ -416,8 +435,7 @@ check_clean() {
     found=${found//"$HOST_ROOT"/}
     [[ -z $found ]] || left "the build's host name $BUILD_HOSTNAME in ${found//$'\n'/, }"
     ((LEFT == 0)) ||
-        fail "$LEFT thing(s) are still on the machine; see the [LEFT] lines." \
-            "fix clean.sh so that it removes them, and run the build again."
+        fail "$LEFT thing(s) are still on the machine; see the [LEFT] lines." "$LEFT_FIX"
     ok "nothing that must differ between appliances is left"
 }
 

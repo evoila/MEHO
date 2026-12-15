@@ -13,7 +13,8 @@ section 6 (hardware version 20).
 `deploy/appliance/build.sh <version> <out-dir>` runs the steps against the
 lab's vSphere 8 cluster with `govc`. `.github/workflows/appliance-build.yml`
 runs it on the lab runner and keeps the OVA and `SHA256SUMS-ova` as
-workflow artifacts. Its `publish` job signs and uploads them (below).
+workflow artifacts, and the OS update packages as an artifact of their
+own (`meho-appliance-os-debs`). Its `publish` job signs and uploads them (below).
 
 The clean step is the security-relevant part. A file missed there would be
 copied from one OVA into every appliance: the same RKE2 keys, the same SSH
@@ -28,6 +29,7 @@ what it keeps.
 | `deploy/appliance/build.sh` | Options, settings, the five steps, `--from-step`. |
 | `deploy/appliance/clean.sh` | Runs on the build VM as root, outside any SSH session: the deletions, the check (`--check` runs only that), the power-off. |
 | `deploy/appliance/os-packages.sh` | Makes `meho-appliance-<version>-os-packages.tar`, a flat apt repository with a signed `InRelease`. A release run (`MEHO_RELEASE=1`) reads the key only from `MEHO_OS_PACKAGES_SIGNING_KEY`, and refuses an empty key, a key whose user id holds `TEST KEY`, and a key whose fingerprint is not `MEHO_OS_PACKAGES_KEY_FINGERPRINT`. Each `.deb` file is named `<package>_<version>_<architecture>.deb` without the epoch, the names `install.sh --os-packages` accepts. It adds the package `meho-os-packages-keyring` (made by `os-packages-keyring.sh` from `os-packages-key.asc` or `MEHO_OS_PACKAGES_PUBLIC_KEY_FILE`) and stops when that keyring does not hold the signing key, or when the deb folder already has such a package. |
+| `deploy/appliance/cis/os-debs.sh` | Runs on the build VM, inside the hardening: downloads every installed OS package, in its installed version, as a `.deb` file. See "The OS update packages" below. |
 | `deploy/appliance/os-packages-keyring.sh` | Checks the armored public key file (one key, or two during a key change; no secret part; one key with `MEHO_OS_PACKAGES_KEY_FINGERPRINT` when that is set; in a release no `TEST KEY` and no expiry date) and makes `meho-os-packages.gpg` and the package `meho-os-packages-keyring_<version>_all.deb`. The package installs only `/etc/apt/keyrings/meho-os-packages.gpg` (root, 0644), not as a configuration file, because `install.sh` upgrades with `--force-confold`. Its version is the MEHO version with `~` for the first `-`, so a pre-release sorts first. `build.sh` and `os-packages.sh` both call it. |
 | `deploy/appliance/os-packages-key.asc` | evoila's public key for the OS-package file, armored; during a key change also the next key. Step 3 puts it into the OVA, and every OS-package file brings it as the package `meho-os-packages-keyring`. ed25519, sign only, no expiry date, fingerprint `9890C588F75999F409F9F0417177C597B4C114E5` ([RELEASING.md](../RELEASING.md), "The public key in the OVA"). |
 | `deploy/appliance/upload-release.sh` | Copies the OVA, the OS-package file, `SHA256SUMS` and its cosign bundle to `gs://<bucket>/<version>/`. With a third argument `enterprise` it copies `meho-appliance-enterprise-<version>.ova`, `SHA256SUMS` and its bundle instead: the appliance with evoila's connectors, built in a private repository into a private bucket. Never creates a bucket, never overwrites. Stops when `SHA256SUMS` does not list a file it uploads or has a line `sha256sum --strict` cannot read, on a missing bucket and on any `gcloud` error other than "no such file". Tested against a stand-in `gcloud` (`tests/test_release_files.py`). |
@@ -124,7 +126,9 @@ the tests set it, as `install.sh` does.
    out-dir. It comes back also when `harden.sh` stops after its scan, for
    example on a failing rule that is in neither list; then the build
    stops. Before the run, `build.sh` deletes the list of an earlier run on
-   the build VM.
+   the build VM. Last, `collect_os_debs` brings the OS packages that the
+   hardening downloaded to the folder of `--os-debs` (default: `os-debs/`
+   in the out-dir; "The OS update packages" below).
 4. **Clean for copying.** `clean.sh` goes to `/run/meho-clean.sh` (a RAM
    disk, so it is not in the OVA) and starts with
    `systemd-run --unit=meho-clean --collect -p TTYPath=/dev/tty1 -p StandardOutput=tty /bin/bash /run/meho-clean.sh`
@@ -151,6 +155,125 @@ the tests set it, as `install.sh` does.
    stopped before it started RKE2 (its step 3): after a later failure,
    `install.sh` (v0.39.0 and later) finds a partly installed machine and
    changes nothing, so the VM is destroyed and the build starts again.
+
+### The OS update packages
+
+The update of an appliance installs OS packages only from the OS-package
+file of the release (`install.sh --os-packages`, `apt-get upgrade
+--with-new-pkgs` with that file as the only source). So the build keeps
+one `.deb` file for every OS package in the OVA, in the version the OVA
+has. An appliance of any earlier release then reaches the package
+versions of the new OVA, also when it came from an older base image.
+
+1. `build.sh` runs `harden.sh` with `--os-debs /var/lib/meho-os-debs`.
+   Right before the firewall of the appliance blocks the way out
+   (hardening step 5), `harden.sh` runs `cis/os-debs.sh`. The package set
+   is final then: the fixes of step 3 were the last to install packages.
+2. `os-debs.sh` lists the installed packages with `dpkg-query` (state
+   `ii`, and `hi` for a package on hold) and asks `apt-cache madison`
+   which versions the apt sources offer. It downloads each installed
+   version that a source offers with one `apt-get download`, so apt checks
+   every file against the signed package lists of the Ubuntu archive. It
+   stops when no package is offered, when the download fails, and when a
+   file is missing after it.
+3. Only root writes the folder of the download, because the release signs
+   these files. Before the download, `os-debs.sh` checks the whole path to
+   it (`closed_path` in `cis/closed-path.sh`): every folder from the root
+   of the machine down to the folder that holds it belongs to root, and
+   the group and others cannot write it. So no other user can write,
+   rename or replace a part of the path. A folder like `/tmp` or
+   `/var/tmp` is refused. The check walks the path one name at a time and
+   follows each link, so it checks the real folders; a link must belong to
+   root too. A path that is not safe stops the script with a `[FAIL]` line
+   that names the folder. Then the script makes the folder new for each
+   run, with mode 0700. A folder of an earlier run goes first when it
+   holds nothing but `.deb` files; with any other content, and for a link
+   in its place, the script stops. apt downloads as root
+   (`-o APT::Sandbox::User=root`): its own user `_apt` could not write the
+   folder. At the end the folder has mode 0755 and the files 0644, so the
+   build user can read them.
+4. A package whose installed version no source offers is left out, and a
+   `[note]` line names it: `meho-os-packages-keyring` (installed from a
+   file; `os-packages.sh` adds it itself) and a package the archive no
+   longer has in this version, like the kernel of the base image after a
+   newer kernel came. An older appliance needs neither.
+5. `build.sh` makes the folder of `--os-debs` (default:
+   `<out-dir>/os-debs`) ready before step 1 (`prepare_os_debs_dir`), so a
+   folder that is not safe stops the build before the build VM exists.
+   The same `closed_path` checks the whole path: every folder from the
+   root down to the folder belongs to the user of the build or to root,
+   and the group and others cannot write it. A folder with the sticky bit,
+   like `/tmp`, passes: there only the owner renames or removes what is in
+   it, and each part of the path belongs to the user of the build or to
+   root. A folder in a shared folder without the sticky bit is refused,
+   also when the shared folder is higher up or behind a link. When the
+   folder is missing, the build makes it with `mkdir -m 0700` without
+   `-p`, which fails when the name exists, also as a link. The mode is
+   part of the call, so the new folder is for its owner alone from the
+   first moment, also when a default access rule (ACL) of the parent
+   gives rights to new folders. When the name exists, one `stat` of the
+   name itself, with no link followed, gives its kind and its owner: it
+   must be a real folder of the user of the build. So no link can come
+   between two checks. On both ways the folder has no write right for
+   the group and others when `prepare_os_debs_dir` returns
+   (`chmod go-w`). No file goes here: the `.deb` files of an earlier build
+   stay until step 3 brings the new ones. The build works with the real
+   path from then on, and it makes its own folders and files without
+   write rights for the group and others (`umask 022`).
+6. `collect_os_debs` in `build.sh` first removes the `.deb` files of an
+   earlier build from the folder of `--os-debs`; every other file stays.
+   It does this only here, in step 3, right before the new files come,
+   and not before step 1. So a start that stops earlier keeps them: when
+   step 3 was done and the clean stopped, a start with the default
+   command stops because the build VM exists, and `--from-step 4` then
+   still finds the packages on the runner. Then it copies the folder of
+   the build VM with `scp -r` into a folder that this run makes with
+   `mktemp -d` (`.from-build-vm.XXXXXX`) inside the folder of
+   `--os-debs`, so the copy is never in a place that another user can
+   change, and no folder of the user is in its way. There it
+   compares the sha256 of every file with the build VM. Then it moves
+   the `.deb` files to the folder of `--os-debs` and removes the folder
+   that it made. Only after that it deletes the folder on the build VM
+   (so it is not in the OVA). A build that stops between the two leaves
+   the folder on the build VM, and the check of `clean.sh` stops the
+   export. `collect_os_debs` stops the build, before the clean,
+   when the copy fails, when there is no package, and when a checksum
+   differs; nothing of the copy stays on the runner then. The firewall is closed by then, so step 3 cannot run again on
+   this build VM: the `[FAIL]` line says to destroy the VM and build
+   again from step 1.
+7. The path check of point 5 takes a folder only when no other user
+   can change a folder of the path to it. So the build job of the
+   workflow gives the build a folder that meets this rule:
+   - Its first step closes the home folder of the runner user for other
+     users (`chmod go-w "${HOME}"`). It is the first step, so every file
+     that the job puts below the home folder is made after that.
+   - A later step makes a new folder below the home folder with
+     `mktemp -d` and puts its path into the environment of the job
+     (`MEHO_OS_DEBS_WORK`).
+   - The build runs with
+     `build.sh --os-debs "${MEHO_OS_DEBS_WORK}/os-debs"`, and the upload
+     step keeps the `.deb` files of that folder as the artifact
+     `meho-appliance-os-debs`. Both read the folder from the same value.
+   - The last step of the job removes the folder that the job made, also
+     after a failed step.
+
+   A release run downloads the artifact, and `os-packages.sh` makes the
+   signed OS-package file from it. The job of the appliance tests
+   (`linux-server-test.yml`) closes the home folder too, before the
+   tests, and one test makes its folder the way the build job does.
+
+The folder on the build VM is under `/var/lib`: only root can change `/`,
+`/var` and `/var/lib`, and it is on the disk. `/tmp` and `/run` are RAM
+disks, and the packages would take their memory.
+
+The packages are never in the OVA. `build.sh` removes the folder on the
+build VM when the packages are in the folder of `--os-debs`. When step 3
+stopped before that and someone goes
+on with `--from-step 4`, the check of `clean.sh` finds
+`/var/lib/meho-os-debs`, prints a `[LEFT]` line and stops without the
+power-off, so there is no export. `clean.sh` does not remove the folder:
+that build has no OS packages for the release, and its `[FAIL]` line says
+to destroy the VM and build again from step 1.
 
 ### `clean.sh`, in order
 
@@ -233,7 +356,8 @@ the tests set it, as `install.sh` does.
    sudo rule; `rke2-server` enabled; an SSH host key; the build user
    and its home; a machine-id other than `uninitialized`; an
    `/etc/hostname` other than `meho-appliance`; the build's host name in
-   any file under `/etc`. It also checks
+   any file under `/etc`; the folder `/var/lib/meho-os-debs` with the OS
+   packages of the build ("The OS update packages" above). It also checks
    that what must stay is there: `agent/images/`, `server/manifests/`,
    `config.yaml`, `meho-pss.yaml`, the preset file,
    `/opt/meho/appliance/download/install.sh`,
@@ -483,7 +607,40 @@ checks of `install.sh --os-packages` and the real apt on a machine
 folder: K1, then a file signed with K1 that brings K1 and K2, then a file
 signed with K2 that brings K2 only, after which a file signed with K1 is
 refused. A file signed with a key the machine does not have is refused,
-and its keyring stays byte for byte the same. The hardening has its own tests;
+and its keyring stays byte for byte the same. `test_os_debs.py` covers the
+OS update packages: `os-debs.sh` against stand-ins for `dpkg-query`,
+`apt-cache` and `apt-get` (which packages it asks for, which it leaves
+out, each way it stops, and the folder: made new for one user, refused in
+a place that other users can change, also when that place is higher up in
+the path or behind a link, refused with other files in it), and
+once against the real `dpkg-query` and
+`apt-cache` of the test machine; `harden.sh --os-debs` on the fake build
+VM (the download runs after the fixes and before the firewall closes, and
+a failed download or a path that is not safe leaves the firewall as it
+was); `build.sh`
+against a stand-in `ssh` and `scp` (a folder in a shared folder is refused
+before step 1, a folder below a folder like `/tmp` is taken, a link that
+comes while the build makes the folder is refused, a new folder is for
+its owner alone also below a parent with a default access rule, and on a
+runner of the workflow the build takes a folder made the way the build
+job makes it; the
+packages reach the folder of
+`--os-debs`, where only old `.deb` files go, and a folder
+`.from-build-vm` of the user stays; a new start after step 3 and then
+`--from-step 4` keep the packages; they
+go from the build VM before the clean, and a build that stops after the
+move still has the folder on the build VM, where the clean finds it; and
+a build without packages, a
+failed copy and a changed file stop in step 3 with a line that asks for a
+new build); and the workflows (the build writes into the folder that the
+upload step reads, the artifact has the name the release run downloads,
+and `docs/RELEASING.md` names it; the first step of the build job
+closes the home folder of the runner user, a later step makes the
+package folder below it before the build, no step names a package
+folder in the temporary folder, and the last step removes the folder;
+the job of the appliance tests closes the home folder before the tests;
+the steps are found by what they run, not by their title). The
+hardening has its own tests;
 see [appliance-cis.md](appliance-cis.md).
 
 The tests need Linux bash 5; on macOS run them in Docker
