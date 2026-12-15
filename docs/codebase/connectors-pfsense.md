@@ -652,11 +652,20 @@ fields the op names.
   inline, and a long `diff` is stored with the rows, where `result_query`
   reads it. The op returns a diff of at most 100,000 characters; a longer one
   is left out, and the caller asks for one changed section with `section`.
-- `pfsense.config.show` has no list, and MEHO stores no copy of its answer.
-  So the answer has no result handle and must fit the delivery limit of one
-  call (`RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES`, 256 KiB by default, less
-  8 KiB for the fields around the result). `connectors/pfsense/config_sections.py`
-  builds one of three answers:
+- `pfsense.config.show` has no list. MEHO keeps no result handle for this
+  answer, so it must fit one answer; an approved request keeps its answer.
+  One answer is the delivery limit of one call
+  (`RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES`, 262,144 bytes by default), less
+  the bytes kept free for the fields around the result: 8,192, and never
+  more than half of the limit. The limit counts the answer as it is sent,
+  once as text and once as structured content
+  (`operations/delivery_budget.py`, `measure_delivered_wire_bytes`). So the
+  XML that fits is about half of it: at the default limit a configuration
+  of up to 126,916 characters comes back whole, when none of its characters
+  is escaped. A line break or a tab counts 5 bytes and a `"` counts 6, where
+  another ASCII character counts 2, so a file with many lines is whole up to
+  a smaller size. `connectors/pfsense/config_sections.py` builds one of
+  three answers:
     - the whole configuration, when it fits;
     - with no `section`, when it does not fit: no XML, `sections` (each
       top-level element with its length in characters) and a `note` that says
@@ -667,7 +676,8 @@ fields the op names.
       more than once, the answer holds each of these elements. A name the
       configuration does not have ends the call as an error that lists the
       names. An element that does not fit by itself comes back with no XML
-      and a `note` with its size.
+      and a `note` with its size and the bytes that fit. Elements with the
+      same name count together.
 
   The parts are cut from the cleaned text in the pass that cleans the whole
   file (`redaction.redact_config_sections`), so a part hides exactly what the

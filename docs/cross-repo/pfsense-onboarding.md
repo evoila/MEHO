@@ -372,9 +372,11 @@ $ until meho approvals result "$id" --json \
     | jq -e '.result != null or (.status != "pending" and .status != "approved")' \
     >/dev/null; do sleep 5; done
 
-# 4. Read the XML from the stored result. With no XML, jq exits with 1.
-$ meho approvals result "$id" --json \
-    | jq -er .result.result.config_xml > pfsense-config-$(date +%Y%m%d).xml
+# 4. Read the XML from the stored result into a temporary file that only
+#    you can read. It replaces the export file only when jq found the XML.
+#    With no XML, jq exits with 1 and an older export stays as it is.
+$ out=pfsense-config-$(date +%Y%m%d).xml; tmp=$(mktemp "$out.XXXXXX")
+$ if meho approvals result "$id" --json | jq -er .result.result.config_xml > "$tmp"; then mv "$tmp" "$out"; else rm -f "$tmp"; fi
 ```
 
 A service login with a standing grant for the operation gets the result at
@@ -385,9 +387,10 @@ secret shapes replaced by `***REDACTED***`, its character length and
 `redacted_count`. Free-text fields can still hold secrets that someone typed
 in.
 
-MEHO stores no copy of the answer, so it must fit one answer. A
-configuration that is too large comes back with no XML and with `sections`:
-each top-level element with its length. Read one of them with `--section`:
+MEHO keeps no result handle for this answer, so it must fit one answer; an
+approved request keeps its answer. A configuration that is too large comes
+back with no XML and with `sections`: each top-level element with its
+length. Read one of them with `--section`:
 
 ```console
 $ meho pfsense config show --target fw-01 --section filter
