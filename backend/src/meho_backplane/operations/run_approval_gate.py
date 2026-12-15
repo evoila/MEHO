@@ -29,6 +29,7 @@ from meho_backplane.auth.principal_block import is_principal_blocked
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditEventClass, AuditLog, EndpointDescriptor, RunApproval
 from meho_backplane.op_classes import needs_per_call_approval
+from meho_backplane.operations.approver_role_now import approver_role_now
 from meho_backplane.operations.attribute_rules import leaves_out_a_fact
 from meho_backplane.operations.run_approval_schemas import RunApprovalEntry
 from meho_backplane.operations.run_approvals import as_utc, target_kinds_enabled
@@ -106,18 +107,20 @@ def _never_covered(descriptor: EndpointDescriptor) -> bool:
     return rule is not None
 
 
-def _approver_may_approve(row: RunApproval, level: str, op_id: str, policy: ApprovePolicy) -> bool:
+def _approver_may_approve(
+    row: RunApproval, role: str, level: str, op_id: str, policy: ApprovePolicy
+) -> bool:
     """True when the person who approved *row* may approve a call of *op_id* at *level*.
 
     The one approve rule
     (:func:`~meho_backplane.operations.approved_run_rights.approve_rule_answer`),
-    with the role and the relation the approve stored on the row. *level* is
-    the level in force the policy gate decided with, and *policy* the policy
-    files it decided with. A row with no stored role covers no call.
+    with *role*, the person's role at the call (:func:`approver_role_now`), and
+    the relation the approve stored on the row. *level* is the level in force
+    the policy gate decided with, and *policy* the policy files it decided with.
     """
     from meho_backplane.operations.approved_run_rights import approve_rule_answer
 
-    answer = approve_rule_answer(row.approver_role, row.approver_relation, level, op_id, policy)
+    answer = approve_rule_answer(role, row.approver_relation, level, op_id, policy)
     return answer is not None and answer[0]
 
 
@@ -192,11 +195,16 @@ async def _find_covering(
     list that cannot be read raises
     :class:`~meho_backplane.auth.principal_block.PrincipalBlockUnavailableError`.
     A revoked row never covers: it is skipped before any other check.
+    The role of the person who approved is read (:func:`approver_role_now`)
+    only for a row that is not revoked and whose approver is not blocked,
+    so a call that waits anyway makes no read of the sign-in realm.
     For each run approval that lists the call but does not cover it, the
     words of the wait reason go into *refused*: :func:`approver_wait_note`
-    when the approver may not approve the call, :func:`no_cover_wait_note`
-    when the run approval was revoked or the approver is blocked. The
-    second one does not say why: only admins see blocks.
+    when the approver has a role that may not approve the call,
+    :func:`no_cover_wait_note` when the run approval was revoked, the
+    approver is blocked, or the approver has no role at the call (gone,
+    turned off, two role groups, no tenant value). The second one does not
+    say why: only admins see blocks and the state of a login.
     """
     for row, matched_by in await _matching_rows(
         operator, work_ref=work_ref, connector_id=connector_id, op_id=op_id, target=target
@@ -211,7 +219,12 @@ async def _find_covering(
             refused.append(no_cover_wait_note(row.id))
             _log.info("run_approval_approver_blocked", run_approval_id=str(row.id), op_id=op_id)
             continue
-        if _approver_may_approve(row, level, op_id, policy):
+        role = await approver_role_now(row.approved_by_sub, row.tenant_id, row.approver_role)
+        if role is None:
+            refused.append(no_cover_wait_note(row.id))
+            _log.info("run_approval_approver_has_no_role", run_approval_id=str(row.id), op_id=op_id)
+            continue
+        if _approver_may_approve(row, role, level, op_id, policy):
             return row, matched_by
         refused.append(approver_wait_note(row.id, level))
         _log.info(
@@ -240,8 +253,8 @@ def no_cover_wait_note(run_approval_id: uuid.UUID) -> str:
     """The wait reason's words for a run approval that lists the call but covers no call.
 
     The cover lookup (:func:`_find_covering`) gives it when *run_approval_id*
-    was revoked, or when the person who approved it is blocked. It does not
-    say which.
+    was revoked, when the person who approved it is blocked, or when that
+    person has no role at the call. It does not say which.
     """
     return f"run approval {run_approval_id} lists this call, but it covers no call at this time"
 
