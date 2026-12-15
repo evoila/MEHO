@@ -169,6 +169,33 @@ class CleanTests(CleanTestCase):
             self.vm.host_path("/etc/rancher/rke2/config.yaml").read_text(),
         )
 
+    def test_os_packages_of_the_build_that_are_left_stop_the_clean(self) -> None:
+        """Step 3 of the build copies the OS packages and removes their
+        folder. When it stopped before that and the build goes on from step
+        4, the clean stops, so the packages are never in the OVA."""
+        self.vm.host_file("/var/lib/meho-os-debs/bash_5.2.21-2ubuntu4_amd64.deb", "a package\n")
+
+        # The clean with its own check at the end, then the check alone.
+        for arguments in ((), ("--check",)):
+            with self.subTest(arguments=arguments):
+                result = self.vm.run(*arguments)
+
+                fail_line = self.assert_fails_once(result)
+                self.assertEqual(
+                    [
+                        "[LEFT] /var/lib/meho-os-debs, the OS packages of the build, "
+                        "which build.sh removes after its copy in step 3"
+                    ],
+                    self.left_lines(result),
+                )
+                self.assertIn(
+                    "Destroy the build VM and run the build again from step 1.", fail_line
+                )
+                self.assertNotIn("fix clean.sh", fail_line)
+                self.assertNotIn("systemctl poweroff", self.vm.calls())
+                # The clean does not remove them: this build has no packages.
+                self.assertTrue(self.vm.host_path("/var/lib/meho-os-debs").is_dir())
+
     def test_wrong_usage_is_exit_2(self) -> None:
         result = self.vm.run("--wrong")
 
