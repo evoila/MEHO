@@ -35,6 +35,11 @@ OS_PACKAGES_WORK=""
 # Set by check_connector_removal: the connector packages of the install that
 # this update removes, "<name> <version>, ...", or "".
 REMOVED_CONNECTOR_PACKAGES=""
+# The first MEHO whose install.sh writes connector_packages into the install
+# record, and the one form of that line (render_install_record in
+# lib/core.sh). check_connector_removal reads the packages only from it.
+readonly CONNECTOR_PACKAGES_SINCE=0.50.0
+readonly CONNECTOR_PACKAGES_LINE_RE='^  "connector_packages": "[^"]*",$'
 
 # read_install_record: read /etc/meho/install.json into RECORD. install.sh
 # writes the file itself, one key per line (render_install_record in
@@ -266,27 +271,40 @@ removed_connector_packages() {
 # connectors show no-package, and their operations are hidden until the
 # package is installed again (docs/codebase/connector-packages.md). The
 # update stops here, before any change, unless the person confirmed the
-# removal with --confirm-connector-removal. A record of an install.sh older
-# than MEHO 0.50.0 has no connector_packages key; the check then has
-# nothing to compare and only says so. The update writes the key.
-# read_install_record reads only the layout that install.sh writes, so a key
-# in another layout (for example no space after the colon) is not in RECORD.
-# Such a record stops the update: it is not a record of an older install.sh.
-# So does a record that grep cannot read (exit code 2).
+# removal with --confirm-connector-removal.
+# The check reads the packages only from the line that render_install_record
+# writes (CONNECTOR_PACKAGES_LINE_RE), and only when it is the one line of
+# the record that names connector_packages. install.sh writes that line
+# since MEHO 0.50.0, so the version of the record decides whether a record
+# without the key is one of an older install.sh: then the check has nothing
+# to compare and only says so, and the update writes the line. Every other
+# record stops the update, also with the option, because a JSON tool or a
+# hand could have put the packages in a form that read_install_record does
+# not read, and the check would see no packages. For example: a line break
+# or another space around the colon, a second line with the key, the key in
+# "options", a record of MEHO 0.50.0 or newer without the line, a value
+# that is not in the form of CONNECTOR_PACKAGES_RE, or a record that grep
+# cannot read.
 check_connector_removal() {
-    local installed="" removed readable=1
+    local record="${HOST_ROOT}${MEHO_INSTALL_RECORD}" named exact version
+    local installed="" removed readable=0
     REMOVED_CONNECTOR_PACKAGES=""
-    if [[ -n ${RECORD[connector_packages]+set} ]]; then
+    # grep -c exits 1 when it counts 0 lines, and 2 when it cannot read.
+    named=$(grep -c connector_packages "$record" 2>/dev/null) || (($? == 1)) || named=-1
+    exact=$(grep -cE "$CONNECTOR_PACKAGES_LINE_RE" "$record" 2>/dev/null) || (($? == 1)) || exact=-1
+    version=$(record_value meho_version)
+    if ((named == 1 && exact == 1)); then
         installed=$(record_value connector_packages)
-        [[ -z $installed || $installed =~ $CONNECTOR_PACKAGES_RE ]] || readable=0
-    elif grep -qE '"connector_packages"[[:space:]]*:' "${HOST_ROOT}${MEHO_INSTALL_RECORD}" || (($? != 1)); then
-        readable=0
-    else
+        if [[ -z $installed || $installed =~ $CONNECTOR_PACKAGES_RE ]]; then
+            readable=1
+        fi
+    elif ((named == 0)) && [[ $version =~ $MEHO_VERSION_RE ]] &&
+        [[ $(version_order "$version" "$CONNECTOR_PACKAGES_SINCE") == -1 ]]; then
         note "the install record does not list the connector packages, because an older install.sh wrote it. So install.sh cannot check whether this download has the connector packages of the install. When this MEHO has evoila's connector packages, use the download that has them."
         return 0
     fi
     ((readable)) ||
-        fail "The install record $MEHO_INSTALL_RECORD has a connector_packages value that install.sh cannot read, so it cannot check whether this download has the connector packages of the install. Nothing was changed." \
+        fail "The install record $MEHO_INSTALL_RECORD does not list the connector packages in the form that install.sh writes, so install.sh cannot check whether this download has the connector packages of the install. Nothing was changed." \
             "run 'meho-host support-bundle' and send the file to support."
     if [[ -z $installed ]]; then
         ok "no connector packages are installed, so the update removes none"

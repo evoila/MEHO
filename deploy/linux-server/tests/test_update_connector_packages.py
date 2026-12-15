@@ -32,6 +32,11 @@ FIX = (
 )
 RESULT_LINE = "  Connector packages:    removed "
 EMPTY_RECORD_LINE = '  "connector_packages": "",\n'
+RECORD_STOP = (
+    "The install record /etc/meho/install.json does not list the connector packages in the"
+    " form that install.sh writes, so install.sh cannot check whether this download has the"
+    " connector packages of the install. Nothing was changed."
+)
 
 
 class ConnectorPackagesTestCase(UpdateTestCase):
@@ -223,53 +228,117 @@ class RemovedPackagesTests(ConnectorPackagesTestCase):
                 self.assert_stopped_before_any_change(
                     self.machine.run("--confirm-backup", FLAG),
                     before,
-                    "The install record /etc/meho/install.json has a connector_packages value"
-                    " that install.sh cannot read",
+                    RECORD_STOP,
                     "Fix: run 'meho-host support-bundle' and send the file to support.",
                 )
                 record.write_text(original)
 
     def test_a_record_line_in_another_layout_stops(self) -> None:
-        # Valid JSON, but not the layout that read_install_record reads. It
-        # is no record of an older install.sh, so the check must not pass.
-        lines = (
-            '  "connector_packages":"vmware-connectors 0.3.0",\n',
-            '  "connector_packages" : "vmware-connectors 0.3.0",\n',
-            '  "connector_packages":\t"vmware-connectors 0.3.0",\n',
-        )
+        # Valid JSON with the package in it, but not the one line that
+        # render_install_record writes. It is no record of an older
+        # install.sh, and no record without packages, so the check must
+        # not pass.
+        layouts = {
+            "no space after the colon": '  "connector_packages":"vmware-connectors 0.3.0",\n',
+            "a space before the colon": '  "connector_packages" : "vmware-connectors 0.3.0",\n',
+            "a tab after the colon": '  "connector_packages":\t"vmware-connectors 0.3.0",\n',
+            "a line break before the colon": (
+                '  "connector_packages"\n  : "vmware-connectors 0.3.0",\n'
+            ),
+            "a line break after the colon": (
+                '  "connector_packages": \n  "vmware-connectors 0.3.0",\n'
+            ),
+            "a second line with the key": (
+                '  "connector_packages": "vmware-connectors 0.3.0",\n'
+                '  "connector_packages": "",\n'
+            ),
+        }
         record = self.machine.host_path(INSTALL_RECORD)
         original = record.read_text()
-        for line in lines:
+        for layout, line in layouts.items():
             for args in (("--confirm-backup",), ("--confirm-backup", FLAG)):
-                with self.subTest(line=line, args=args):
+                with self.subTest(layout=layout, args=args):
                     record.write_text(original.replace(EMPTY_RECORD_LINE, line))
+                    json.loads(record.read_text())
                     before = self.snapshot()
 
                     result = self.machine.run(*args)
 
-                    self.assert_stopped_before_any_change(
-                        result,
-                        before,
-                        "The install record /etc/meho/install.json has a connector_packages value"
-                        " that install.sh cannot read",
-                    )
+                    self.assert_stopped_before_any_change(result, before, RECORD_STOP)
                     self.assertNotIn("an older install.sh wrote it", result.stdout)
+                    self.assertNotIn("no connector packages are installed", result.stdout)
                     record.write_text(original)
+
+    def test_a_key_only_in_the_options_stops(self) -> None:
+        record = self.machine.host_path(INSTALL_RECORD)
+        original = record.read_text()
+        moved = original.replace(EMPTY_RECORD_LINE, "").replace(
+            '  "options": {\n',
+            '  "options": {\n    "connector_packages": "vmware-connectors 0.3.0",\n',
+        )
+        self.assertIn('    "connector_packages": ', moved)
+        record.write_text(moved)
+        json.loads(record.read_text())
+        before = self.snapshot()
+
+        result = self.machine.run("--confirm-backup")
+
+        self.assert_stopped_before_any_change(result, before, RECORD_STOP)
+        self.assertNotIn("an older install.sh wrote it", result.stdout)
 
 
 class RecordReadTests(InstallTestCase):
     """check_connector_removal on its own, with no install."""
 
+    def write_record(self, meho_version: str) -> None:
+        """A record in the layout of render_install_record, without the
+        connector_packages line."""
+        record = self.machine.host_path(INSTALL_RECORD)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(
+            "{\n"
+            f'  "meho_version": "{meho_version}",\n'
+            '  "chart_version": "0.1.0",\n'
+            '  "installed_at": "2026-12-01T10:00:00Z",\n'
+            '  "options": {\n'
+            '    "from_disk": false\n'
+            "  }\n"
+            "}\n"
+        )
+
     def test_a_record_that_grep_cannot_read_stops(self) -> None:
         # RECORD has no key, and the record file is not there: grep exits 2.
         result = run_update_lib(self.machine, "RECORD=()\ncheck_connector_removal 1\n")
 
-        self.assert_fails_once(
-            result,
-            "The install record /etc/meho/install.json has a connector_packages value that"
-            " install.sh cannot read",
-        )
+        self.assert_fails_once(result, RECORD_STOP)
         self.assertNotIn("[note]", result.stdout)
+
+    def test_a_record_of_meho_0_50_or_newer_without_the_line_stops(self) -> None:
+        # install.sh writes the line since MEHO 0.50.0, so such a record
+        # was changed after the install. The version decides, not the
+        # missing key.
+        for version in ("0.50.0", "0.51.0-rc.1", "1.0.0"):
+            with self.subTest(version=version):
+                self.write_record(version)
+
+                result = run_update_lib(
+                    self.machine, "read_install_record\ncheck_connector_removal 1\n"
+                )
+
+                self.assert_fails_once(result, RECORD_STOP)
+                self.assertNotIn("[note]", result.stdout)
+
+    def test_a_record_older_than_meho_0_50_without_the_line_gets_the_note(self) -> None:
+        for version in ("0.49.0", "0.50.0-rc.1"):
+            with self.subTest(version=version):
+                self.write_record(version)
+
+                result = run_update_lib(
+                    self.machine, "read_install_record\ncheck_connector_removal 0\n"
+                )
+
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertIn("because an older install.sh wrote it", result.stdout)
 
 
 class FlagUsageTests(InstallTestCase):
