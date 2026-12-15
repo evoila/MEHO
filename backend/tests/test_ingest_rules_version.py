@@ -196,7 +196,9 @@ def test_a_label_gets_the_most_exact_catalog_version(label: str, expected: str) 
     assert rules_version_for(product=_PRODUCT, version=label, impl_id=_IMPL_ID) == expected
 
 
-@pytest.mark.parametrize("label", ["10.0", "2.0", "2.01", "1.0U3", "latest", "", "1.0.", "1.٠"])
+@pytest.mark.parametrize(
+    "label", ["10.0", "2.0", "2.01", "1.0U3", "latest", "", "1.0.", "1.\u0660"]
+)
 def test_a_label_of_no_catalog_version_is_refused(label: str) -> None:
     with pytest.raises(UnknownRulesVersionError) as caught:
         rules_version_for(product=_PRODUCT, version=label, impl_id=_IMPL_ID)
