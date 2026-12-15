@@ -94,7 +94,6 @@ approval card (:func:`~meho_backplane.policy.stamp.keep_rule`).
 from __future__ import annotations
 
 import re
-import uuid
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
@@ -290,9 +289,9 @@ class _Inputs:
     approve_policy: ApprovePolicy
     #: An agent, a service login or a hosted run whose role is below the operation's role.
     below_role: bool = False
-    #: The run approvals that list the call but whose approver may not approve
-    #: it; the cover lookup fills it, and the wait reason names the first.
-    refused_run_approvals: list[uuid.UUID] = field(default_factory=list)
+    #: The wait reason's words for each run approval that lists the call but
+    #: does not cover it; the cover lookup fills it, and the wait reason has the first.
+    refused_run_approvals: list[str] = field(default_factory=list)
 
 
 def _ask(inputs: _Inputs, column: str, cover: Cover | None = None) -> ModelAnswer:
@@ -606,7 +605,6 @@ async def _wait(
     facts: CallFacts, answer: ModelAnswer, inputs: _Inputs, *, realm: bool
 ) -> CallDecision:
     from meho_backplane.operations._validate import CREDENTIAL_WAIT_NOTE, _null_target_park_hint
-    from meho_backplane.operations.run_approval_gate import approver_wait_note
 
     level = inputs.level
     # With no params only a call that the policy or a cover lets run waits by the realm rule.
@@ -634,8 +632,7 @@ async def _wait(
         if hint is not None:
             reason = f"{reason}; {hint}"
         if inputs.refused_run_approvals:
-            note = approver_wait_note(inputs.refused_run_approvals[0], level.level)
-            reason = f"{reason}; {note}"
+            reason = f"{reason}; {inputs.refused_run_approvals[0]}"
     _stamp(answer.rule, "wait", level, text)
     return CallDecision(PermissionVerdict.NEEDS_APPROVAL, reason, answer.rule, level)
 

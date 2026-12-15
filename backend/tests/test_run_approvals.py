@@ -15,7 +15,9 @@ A person approves the operation list of one automation run once. Then:
 * a target kind entry works only with the tenant setting on;
 * a block of the person who approved revokes their live run approvals in
   the block's scope, and while they are blocked their run approvals cover
-  no call.
+  no call: the block list is read with no copy, the wait reason names the
+  run approval and does not say that a person is blocked, and a block list
+  that cannot be read stops the call.
 """
 
 from __future__ import annotations
@@ -32,8 +34,13 @@ import structlog
 from sqlalchemy import select, update
 
 from meho_backplane import op_classes
+from meho_backplane.auth import principal_block
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
-from meho_backplane.auth.principal_block import block_principal, reset_block_cache
+from meho_backplane.auth.principal_block import (
+    block_principal,
+    is_principal_blocked,
+    reset_block_cache,
+)
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.connectors.schemas import FingerprintResult, OperationResult, ProbeResult
@@ -58,6 +65,7 @@ from meho_backplane.operations import (
     run_approval_gate,
 )
 from meho_backplane.operations._audit import work_ref_var
+from meho_backplane.operations._principal_block_gate import unavailable_refusal
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.grant_approval import _GRANT_OPS, _GrantOp
 from meho_backplane.operations.run_approval_schemas import (
@@ -1516,6 +1524,12 @@ async def _revoke_rows() -> list[AuditLog]:
 
 async def _block_row(scope: uuid.UUID) -> None:
     """A block of the approver written straight into the table, with no revoke."""
+    await _stored_block(scope)
+    reset_block_cache()
+
+
+async def _stored_block(scope: uuid.UUID) -> None:
+    """A block of the approver that another process stored: this copy of the list is kept."""
     async with get_sessionmaker()() as s:
         s.add(
             PrincipalBlock(
@@ -1528,7 +1542,6 @@ async def _block_row(scope: uuid.UUID) -> None:
             )
         )
         await s.commit()
-    reset_block_cache()
 
 
 @pytest.mark.asyncio
@@ -1609,4 +1622,65 @@ async def test_dispatch_under_a_run_approval_of_a_blocked_approver_waits(run_ref
     )
 
     assert result.status == "awaiting_approval", result
+    assert await _use_rows(approval_id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_block_that_another_process_stored_counts_at_once_with_a_filled_copy(
+    run_ref: str,
+) -> None:
+    approval_id = await _approved_run(_RUN)
+    # This process read the block list a moment ago: its copy says "not blocked".
+    assert not await is_principal_blocked(_APPROVER, _TENANT_A)
+
+    await _stored_block(_TENANT_A)
+
+    assert (await _verdict(None))[0] is PermissionVerdict.NEEDS_APPROVAL
+    assert await _use_rows(approval_id) == []
+
+
+@pytest.mark.asyncio
+async def test_the_wait_reason_names_the_run_approval_of_a_blocked_approver_in_plain_words(
+    run_ref: str,
+) -> None:
+    approval_id = await _approved_run(_RUN)
+    await _block_row(_TENANT_A)
+
+    verdict, reason = await _verdict(None)
+
+    assert verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert reason is not None
+    assert f"run approval {approval_id} lists this call, but it covers no call at this time" in (
+        reason
+    )
+    # Only admins see blocks.
+    assert "blocked" not in reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("stub_op")
+async def test_dispatch_under_a_run_approval_does_not_run_when_the_block_list_cannot_be_read(
+    run_ref: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approval_id = await _approved(RunApprovalEntry(connector_id=_STUB_CONNECTOR, op_id=_STUB_OP))
+    # The check of the caller at the start of the call reads this copy.
+    assert not await is_principal_blocked(_PRINCIPAL, _TENANT_A)
+
+    async def _unreadable(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the database is down")
+
+    monkeypatch.setattr(principal_block, "_load_entries", _unreadable)
+
+    result = await dispatch(
+        operator=_operator(),
+        connector_id=_STUB_CONNECTOR,
+        op_id=_STUB_OP,
+        target=None,
+        params={},
+    )
+
+    assert result.status == "error", result
+    assert result.error == unavailable_refusal(_STUB_OP).error
+    assert result.extras["error_code"] == "principal_block_check_unavailable"
+    assert result.extras["execution_outcome"] == "not_started"
     assert await _use_rows(approval_id) == []

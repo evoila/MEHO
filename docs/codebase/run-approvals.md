@@ -156,11 +156,18 @@ call, it calls `consult_and_record_run_approval`:
 - An entry must match the connector id and op id exactly, and the target
   as in the table above. An exact target wins over a target kind.
 - A matching row covers no call while the person who approved it is
-  blocked in the row's tenant (`is_principal_blocked`, with the copy of the
-  block list of up to 5 seconds). This holds also for a block that did not
-  revoke the row. The call waits for a person, and the gate logs
-  `run_approval_approver_blocked`. A block list that cannot be read stops
-  the call with `PrincipalBlockUnavailableError`.
+  blocked in the row's tenant (`is_principal_blocked`, read from the
+  database with no copy, so a block that another process stored counts at
+  once). This holds also for a block that did not revoke the row. The call
+  waits for a person, and the gate logs `run_approval_approver_blocked`.
+  Its wait reason names the run approval and says that it covers no call
+  at this time (`no_cover_wait_note`); it does not say that a person is
+  blocked, because only admins see blocks. When the block list cannot be
+  read, the call does not run and answers `status: "error"` with
+  `principal_block_check_unavailable` and `not_started`
+  (`unavailable_refusal`, the same answer on REST, MCP and the command
+  line), while the approve, a plain HTTP route, answers 503 with the same
+  word.
 - A matching row covers the call only while the person who approved it
   may approve this call. The gate asks the one approve rule
   (`approved_run_rights.approve_rule_answer`, the same rule as for one
@@ -456,8 +463,8 @@ See [The people behind a request](approvals.md#the-people-behind-a-request).
 | `POST` | `/api/v1/service-principals/run-approvals` | a service principal; others get 403 `service_principal_required`. 422 for an entry whose operation id, connector id or target kind is a pattern (`*`), an entry that runs a command as root on the host, an entry whose target is not found, a target kind the tenant does not allow, a bad expiry; 409 when the run already has a live request. 422 also for an entry that the check of the request refuses (`_entry_refusal`, when the request is made): for an operation that declares all nine facts, one that its connector marked "a person approves each call" or credential capable, one whose level in force is `destructive`, or one whose every call waits for a person; for an operation that leaves out one of the nine facts, one that is `destructive` (on the target it names), one marked "a person approves each call", one that reads, writes, makes or uses a credential, one that takes an address from the caller, one marked to wait on every call, or one with a delete sign. A `dangerous` operation that declares its facts and reads a credential can be listed. A 201 does not mean that each listed call runs without a person: the five kinds of call of "Control flow at call time" are checked when the operation is called, so such a call waits although the request was accepted, for example an operation named under `approvals.operations` of the policy file or a Keycloak write in a protected realm |
 | `GET` | `/api/v1/service-principals/run-approvals` | approvals access (`operator` role or `approver`); filters `principal_sub`, `status` |
 | `GET` | `.../{id}` | approvals access; 404 across tenants |
-| `POST` | `.../{id}/approve` | a person with approvals access and a token of the approval client, like approving one request: a machine token gets 403 `human_principal_required`, a stored login token gets 401 `approval_sign_in_required` with the RFC 9470 challenge. Nothing else about the sign-in is asked. The approve takes the lock of its sign-in and commits the audit row of the request (`run_approval.approve`, with the sign-in in `approval_auth`) together with the approve, so the removal of the person's own block sees it (`auth/sign_in_use.py`). Only one person approves a pending request: the approve is stored only while the request is still pending (`_approve_if_still_pending`), so of two approves at the same moment one gets 200 and the other 409, and the request names the one person who approved it. The decision is stored only inside the deadline: the approve locks the row first and reads the time of the write after the lock, and the same update asks that `expires_at` lies after that time. So an approve after the deadline (for example one that waited for the lock of its sign-in, or for the row while another write held it and rolled back) answers 409 and stores no approve. The route records the 409 as a refusal in the audit row of the request; no successful approve is recorded, and the sign-in is not counted as used. The whole answer, with `entries_that_wait`, is built before the commit: 200 means the approve is stored, and an error means it is not. 409 when not pending; 403 `role_floor_required` when an entry needs a higher role; 403 `approval_group_required` when the one approve rule does not let the person's role approve an entry at its level in force, the same rule as approving one request; 422 when MEHO cannot find an entry's operation in the tenant, because its risk level is not known |
-| `POST` | `.../{id}/revoke` | a person with approvals access. Body `{"reason": ...}` (optional). Works on a pending request too (turns it down); then 403 `approval_group_required` when the one approve rule does not let the person approve the list, and the list stays pending |
+| `POST` | `.../{id}/approve` | a person with approvals access and a token of the approval client, like approving one request: a machine token gets 403 `human_principal_required`, a stored login token gets 401 `approval_sign_in_required` with the RFC 9470 challenge. Nothing else about the sign-in is asked. The approve takes the lock of its sign-in and commits the audit row of the request (`run_approval.approve`, with the sign-in in `approval_auth`) together with the approve, so the removal of the person's own block sees it (`auth/sign_in_use.py`). Only one person approves a pending request: the approve is stored only while the request is still pending (`_approve_if_still_pending`), so of two approves at the same moment one gets 200 and the other 409, and the request names the one person who approved it. The decision is stored only inside the deadline: the approve locks the row first and reads the time of the write after the lock, and the same update asks that `expires_at` lies after that time. So an approve after the deadline (for example one that waited for the lock of its sign-in, or for the row while another write held it and rolled back) answers 409 and stores no approve. The route records the 409 as a refusal in the audit row of the request; no successful approve is recorded, and the sign-in is not counted as used. The whole answer, with `entries_that_wait`, is built before the commit: 200 means the approve is stored, and an error means it is not. 409 when not pending; 403 `role_floor_required` when an entry needs a higher role; 403 `approval_group_required` when the one approve rule does not let the person's role approve an entry at its level in force, the same rule as approving one request; 422 when MEHO cannot find an entry's operation in the tenant, because its risk level is not known; 403 `principal_blocked` when the person is blocked in the tenant, and 503 `principal_block_check_unavailable` when the block list cannot be read: then nothing is stored (see "A block of the person who approved") |
+| `POST` | `.../{id}/revoke` | a person with approvals access. Body `{"reason": ...}` (optional). Works on a pending request too (turns it down); then 403 `approval_group_required` when the one approve rule does not let the person approve the list, and the list stays pending. The revoke is written only while the row is not revoked and not ended: a block or an end at the same moment keeps its own values, and the revoke gets 409 |
 | `POST` | `.../{id}/end` | the principal that asked; 404 for anyone else |
 
 There is no MCP tool. Approving is a person's decision (v0.1-spec §7).
@@ -484,10 +491,24 @@ tenant, or every tenant for a platform admin's block
   approved it was blocked." in `revoked_reason`. It writes one
   `run_approval.revoke` audit row in the tenant of the run approval, with
   the admin as the one who acted.
+  The row carries the session id of the block request
+  (`resolve_audit_session_id`), so a replay of the admin's session shows
+  the revokes.
 - The REST answer of the block says how many ended
   (`run_approvals_ended`). The console page of the block does not show it.
+- An approve and a block of the same person take turns. Both take the
+  lock of the person (`APPROVER_LOCK_SCOPE`, key = the login id, in every
+  tenant). The approve takes it before it locks the row, and then reads
+  the block list from the database with no copy. So an approve that
+  committed first is revoked by the block, and an approve after the block
+  gets 403 `principal_blocked` and stores nothing. A block list that
+  cannot be read at the approve gives 503
+  `principal_block_check_unavailable` and stores nothing. Every path takes
+  its locks in one order: the sign-in lock, the block rows, the lock of
+  the person, the run approval rows.
 - An unblock does not bring a revoked run approval back. The add-on asks
-  for a new one.
+  for a new one. A live run approval that no block revoked (for example
+  one from an older release) covers calls again after the unblock.
 
 ## Tests
 

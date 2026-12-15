@@ -18,6 +18,7 @@ What these tests check:
 * Each block and each unblock writes one audit row with the admin, the
   login and the reason.
 * The block answer says how many run approvals of the person it revoked.
+  Each revoke row carries the session id the CLI sent with the block.
 """
 
 from __future__ import annotations
@@ -525,13 +526,25 @@ async def test_the_block_answer_says_how_many_run_approvals_ended(
         )
         await session.commit()
 
-    first = await _block(ac, _admin(key))
+    session_id = uuid.uuid4()
+
+    first = await ac.post(
+        _ROUTE,
+        json={"sub": _BLOCKED, "reason": "left the team"},
+        headers={**_auth(_admin(key)), "Meho-Session-Id": str(session_id)},
+    )
     again = await _block(ac, _admin(key), reason="still away")
 
     assert first.status_code == 201, first.text
     assert first.json()["run_approvals_ended"] == 1
     # It was revoked by the first block, so the second one ends nothing.
     assert again.json()["run_approvals_ended"] == 0
+    async with get_sessionmaker()() as session:
+        rows = (await session.scalars(select(AuditLog))).all()
+    (revoke,) = [row for row in rows if row.payload.get("op_id") == "run_approval.revoke"]
+    # A replay of the admin's CLI session shows the revoke.
+    assert revoke.agent_session_id == session_id
+    assert revoke.payload["session_from_client"] is True
 
 
 @pytest.mark.asyncio

@@ -7,8 +7,9 @@ The policy gate calls :func:`consult_and_record_run_approval` for a service
 principal whose call would wait for approval and that no standing grant
 covers. The rules are in :mod:`meho_backplane.operations.run_approvals`.
 A run approval whose approver is blocked in its tenant covers no call
-(:func:`~meho_backplane.auth.principal_block.is_principal_blocked`); this
-holds also for a block that did not revoke it.
+(:func:`~meho_backplane.auth.principal_block.is_principal_blocked`, read
+from the database with no copy); this holds also for a block that did not
+revoke it.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from meho_backplane.policy.fixed_rules import root_shell_rule
 if TYPE_CHECKING:
     from meho_backplane.operations.approval_queue import ApprovePolicy
 
-__all__ = ["approver_wait_note", "consult_and_record_run_approval"]
+__all__ = ["approver_wait_note", "consult_and_record_run_approval", "no_cover_wait_note"]
 
 _log = structlog.get_logger(__name__)
 
@@ -177,7 +178,7 @@ async def _find_covering(
     target: Any,
     level: str,
     policy: ApprovePolicy,
-    refused: list[uuid.UUID],
+    refused: list[str],
 ) -> tuple[RunApproval, str] | None:
     """The live run approval that covers this call, and how its list matched it.
 
@@ -185,23 +186,28 @@ async def _find_covering(
     is not blocked in its tenant, and may approve the call: at *level*, the
     level in force the policy gate decided with, under *policy*, the policy
     files it decided with (:func:`_approver_may_approve`). The other rows
-    are still looked at. A block list that cannot be read raises
+    are still looked at. The block list is read from the database with no
+    copy, so a block that another process stored counts at once. A block
+    list that cannot be read raises
     :class:`~meho_backplane.auth.principal_block.PrincipalBlockUnavailableError`.
-    The id of each run approval that lists the call but whose approver may
-    not approve it goes into *refused*, for the wait reason
-    (:func:`approver_wait_note`).
+    For each run approval that lists the call but does not cover it, the
+    words of the wait reason go into *refused*: :func:`approver_wait_note`
+    when the approver may not approve the call, :func:`no_cover_wait_note`
+    when the approver is blocked. The second one does not say that a person
+    is blocked: only admins see blocks.
     """
     for row, matched_by in await _matching_rows(
         operator, work_ref=work_ref, connector_id=connector_id, op_id=op_id, target=target
     ):
         if row.approved_by_sub is not None and await is_principal_blocked(
-            row.approved_by_sub, row.tenant_id
+            row.approved_by_sub, row.tenant_id, max_age=0.0
         ):
+            refused.append(no_cover_wait_note(row.id))
             _log.info("run_approval_approver_blocked", run_approval_id=str(row.id), op_id=op_id)
             continue
         if _approver_may_approve(row, level, op_id, policy):
             return row, matched_by
-        refused.append(row.id)
+        refused.append(approver_wait_note(row.id, level))
         _log.info(
             "run_approval_approver_may_not_approve",
             run_approval_id=str(row.id),
@@ -224,6 +230,15 @@ def approver_wait_note(run_approval_id: uuid.UUID, level: str) -> str:
     )
 
 
+def no_cover_wait_note(run_approval_id: uuid.UUID) -> str:
+    """The wait reason's words for a run approval that lists the call but covers no call.
+
+    The cover lookup (:func:`_find_covering`) gives it when the person who
+    approved *run_approval_id* is blocked. It does not say so.
+    """
+    return f"run approval {run_approval_id} lists this call, but it covers no call at this time"
+
+
 async def consult_and_record_run_approval(
     *,
     operator: Operator,
@@ -232,7 +247,7 @@ async def consult_and_record_run_approval(
     connector_id: str,
     level: str,
     policy: ApprovePolicy,
-    refused: list[uuid.UUID] | None = None,
+    refused: list[str] | None = None,
     record: bool = True,
 ) -> uuid.UUID | None:
     """Return the id of the live run approval that covers this call, or ``None``.

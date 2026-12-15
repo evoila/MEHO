@@ -24,9 +24,12 @@ Route inventory
   ``approval_sign_in_required`` with the RFC 9470 challenge otherwise),
   the same rules as approving one request. 409 when
   it is not pending; 403 ``role_floor_required`` when an entry needs a
-  higher role.
+  higher role; 403 ``principal_blocked`` when the person is blocked in the
+  tenant, and 503 ``principal_block_check_unavailable`` when the block list
+  cannot be read. Then nothing is stored.
 * ``POST /api/v1/service-principals/run-approvals/{id}/revoke`` — a person
-  revokes (or turns down) it. Human only. 409 when it already ended.
+  revokes (or turns down) it. Human only. 409 when it already ended or was
+  revoked, also by a block at the same moment.
 * ``POST /api/v1/service-principals/run-approvals/{id}/end`` — the
   principal that asked ends its run. 404 for any other caller.
 
@@ -50,6 +53,7 @@ from meho_backplane.audit import commit_with_request_audit_row
 from meho_backplane.auth.addon_routes import is_paired_addon
 from meho_backplane.auth.approval_sign_in import ApprovalAuth
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.auth.rbac import (
     require_approval_sign_in,
     require_approvals_access,
@@ -64,6 +68,7 @@ from meho_backplane.operations.run_approval_schemas import (
     RunApprovalStatus,
 )
 from meho_backplane.operations.run_approvals import (
+    RunApprovalApproverBlockedError,
     RunApprovalConflictError,
     RunApprovalError,
     RunApprovalGroupError,
@@ -101,7 +106,9 @@ def _raise(exc: RunApprovalError) -> NoReturn:
         code = http_status.HTTP_404_NOT_FOUND
     elif isinstance(exc, RunApprovalConflictError):
         code = http_status.HTTP_409_CONFLICT
-    elif isinstance(exc, (RunApprovalRoleFloorError, RunApprovalGroupError)):
+    elif isinstance(
+        exc, (RunApprovalRoleFloorError, RunApprovalGroupError, RunApprovalApproverBlockedError)
+    ):
         code = http_status.HTTP_403_FORBIDDEN
     else:
         code = http_status.HTTP_422_UNPROCESSABLE_CONTENT
@@ -214,6 +221,11 @@ async def approve_run_approval(
         )
     except RunApprovalError as exc:
         _raise(exc)
+    except PrincipalBlockUnavailableError as exc:
+        raise HTTPException(
+            status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="principal_block_check_unavailable",
+        ) from exc
 
 
 @router.post(

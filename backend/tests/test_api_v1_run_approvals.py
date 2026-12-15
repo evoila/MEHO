@@ -11,11 +11,17 @@
   the age and the ``acr`` of its sign-in. There is no MCP tool.
 * A sign-in that approved a run cannot remove the person's own block. A
   refused approve uses up no sign-in. The approve takes the lock of its
-  sign-in and stores its audit row together with the approve.
+  sign-in, then the lock of the person, and stores its audit row together
+  with the approve.
 * Only one person approves a pending run: of two approves at the same
   moment, one gets 200 and the other 409.
 * An approve answers 200 only when it is stored. When the notes of its
   answer cannot be looked up, the run stays pending.
+* An approve reads the block list with no copy: a person blocked a moment
+  ago gets 403 ``principal_blocked``, a block list that cannot be read
+  gives 503, and in both cases the run stays pending.
+* A call whose cover cannot read the block list does not run: REST and
+  MCP answer ``status: error`` with ``principal_block_check_unavailable``.
 * Revoke needs a person; end is for the principal that asked.
 * Every route is limited to the caller's tenant.
 """
@@ -39,21 +45,24 @@ from sqlalchemy import select, update
 
 from meho_backplane import op_classes
 from meho_backplane.api.v1 import run_approvals as run_approvals_api
+from meho_backplane.auth import principal_block
 from meho_backplane.auth.jwt import clear_jwks_cache
-from meho_backplane.auth.operator import TenantRole
-from meho_backplane.auth.principal_block import reset_block_cache
+from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.principal_block import PRINCIPAL_BLOCKED_MESSAGE, reset_block_cache
 from meho_backplane.auth.sign_in_use import SIGN_IN_LOCK_SCOPE
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditLog, EndpointDescriptor, PrincipalBlock, TenantPolicy
 from meho_backplane.main import app
 from meho_backplane.mcp import registry as mcp_registry
+from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.operations import (
     approval_queue,
     register_typed_operation,
     reset_dispatcher_caches,
     run_approval_notes,
 )
+from meho_backplane.operations.run_approvals import APPROVER_LOCK_SCOPE
 from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION
 from meho_backplane.settings import get_settings
@@ -352,7 +361,11 @@ def test_the_approve_takes_the_lock_of_its_sign_in(
 
     assert response.status_code == 200, response.text
     row = asyncio.run(_approve_audit_row())
-    assert taken == [(SIGN_IN_LOCK_SCOPE, row.payload["approval_auth"]["sign_in_key"])]
+    # The sign-in lock first, then the lock of the person that a block takes too.
+    assert taken == [
+        (SIGN_IN_LOCK_SCOPE, row.payload["approval_auth"]["sign_in_key"]),
+        (APPROVER_LOCK_SCOPE, "person-approver"),
+    ]
     assert row.status_code == 200
 
 
@@ -486,6 +499,56 @@ def test_the_approve_is_not_stored_when_the_notes_of_its_answer_cannot_be_looked
         again = client.post(f"{_BASE}/{run_approval_id}/approve", headers=sign_in)
         assert again.status_code == 200, again.text
         assert _status(client, key, run_approval_id) == "approved"
+
+
+async def _block_the_approver() -> None:
+    """A block of the person that another process stored."""
+    async with get_sessionmaker()() as session:
+        session.add(
+            PrincipalBlock(
+                sub="person-approver",
+                scope=str(_TENANT_A),
+                reason="left the team",
+                blocked_by_sub="admin-person",
+                blocked_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.usefixtures("_own_block")
+def test_an_approve_of_a_person_blocked_a_moment_ago_gets_403_and_stores_nothing(
+    client: TestClient, key: Any
+) -> None:
+    run_approval_id = _request(client, key)
+    # The person's request reads the block list: this copy says "not blocked".
+    assert client.get(_BASE, headers=_person(key)).status_code == 200
+    asyncio.run(_block_the_approver())
+
+    response = client.post(f"{_BASE}/{run_approval_id}/approve", headers=_person(key))
+
+    assert response.status_code == 403, response.text
+    assert response.json() == {"detail": f"principal_blocked: {PRINCIPAL_BLOCKED_MESSAGE}"}
+    assert _status(client, key, run_approval_id) == "pending"
+
+
+@pytest.mark.usefixtures("_own_block")
+def test_an_approve_when_the_block_list_cannot_be_read_gets_503_and_stores_nothing(
+    client: TestClient, key: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_approval_id = _request(client, key)
+
+    async def _unreadable(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the database is down")
+
+    # The checks of the sign-in read the copy; the approve reads the table.
+    with monkeypatch.context() as patched:
+        patched.setattr(principal_block, "_load_entries", _unreadable)
+        response = client.post(f"{_BASE}/{run_approval_id}/approve", headers=_person(key))
+
+    assert response.status_code == 503, response.text
+    assert response.json() == {"detail": "principal_block_check_unavailable"}
+    assert _status(client, key, run_approval_id) == "pending"
 
 
 def test_person_cannot_ask_for_a_run_approval(client: TestClient, key: Any) -> None:
@@ -810,6 +873,101 @@ def test_a_call_raised_after_the_approve_runs_only_when_the_approver_may_approve
     else:
         assert answer["status"] == "awaiting_approval", answer
         assert answer["result"] is None, answer
+
+
+def _approve_the_stub_run(client: TestClient, key: Any, connector_id: str) -> None:
+    """A person approves the stub for the run; one call of it runs."""
+    from .test_run_approvals import _STUB_OP
+
+    asked = client.post(
+        _BASE,
+        headers=_service(key),
+        json={
+            "work_ref": "run-0001",
+            "entries": [{"connector_id": connector_id, "op_id": _STUB_OP}],
+            "reason": "deploy",
+        },
+    )
+    assert asked.status_code == 201, asked.text
+    approved = client.post(f"{_BASE}/{asked.json()['id']}/approve", headers=_person(key))
+    assert approved.status_code == 200, approved.text
+    # The checks of the caller read the copy of the block list this call fills.
+    assert _call_stub(client, key, connector_id)["status"] == "ok"
+
+
+async def _unreadable_block_list(*args: Any, **kwargs: Any) -> Any:
+    raise RuntimeError("the database is down")
+
+
+@pytest.mark.usefixtures("_own_block")
+def test_a_call_whose_cover_cannot_read_the_block_list_gets_the_answer_on_rest(
+    client: TestClient, key: Any, stub_call: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from .test_run_approvals import _STUB_OP
+
+    _approve_the_stub_run(client, key, stub_call)
+
+    # This client gets what a caller gets, also a 500.
+    with monkeypatch.context() as patched:
+        patched.setattr(principal_block, "_load_entries", _unreadable_block_list)
+        response = TestClient(app, raise_server_exceptions=False).post(
+            "/api/v1/operations/call",
+            headers={**_service(key), "Meho-Work-Ref": "run-0001"},
+            json={"connector_id": stub_call, "op_id": _STUB_OP, "params": {}},
+        )
+
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["status"] == "error", answer
+    assert answer["extras"]["error_code"] == "principal_block_check_unavailable"
+    assert answer["extras"]["execution_outcome"] == "not_started"
+
+
+@pytest.mark.usefixtures("_own_block")
+def test_a_call_whose_cover_cannot_read_the_block_list_gets_the_answer_on_mcp(
+    client: TestClient, key: Any, stub_call: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from .test_run_approvals import _STUB_OP
+
+    _approve_the_stub_run(client, key, stub_call)
+    service = Operator(
+        sub=_SERVICE_SUB,
+        name=None,
+        email=None,
+        raw_jwt="<test-raw-jwt>",
+        tenant_id=_TENANT_A,
+        tenant_role=TenantRole.OPERATOR,
+        principal_kind=PrincipalKind.SERVICE,
+    )
+
+    async def _the_service() -> Operator:
+        return service
+
+    with monkeypatch.context() as patched:
+        patched.setitem(app.dependency_overrides, verify_mcp_jwt_and_bind, _the_service)
+        patched.setattr(principal_block, "_load_entries", _unreadable_block_list)
+        response = TestClient(app, raise_server_exceptions=False).post(
+            "/mcp",
+            headers={"Meho-Work-Ref": "run-0001"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "call_operation",
+                    "arguments": {"connector_id": stub_call, "op_id": _STUB_OP, "params": {}},
+                },
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "error" not in body, body
+    assert body["result"]["isError"] is True
+    answer = body["result"]["structuredContent"]
+    assert answer["status"] == "error", answer
+    assert answer["extras"]["error_code"] == "principal_block_check_unavailable"
+    assert answer["extras"]["execution_outcome"] == "not_started"
 
 
 def test_policy_explain_with_a_file_asks_the_approve_rule_under_that_file(

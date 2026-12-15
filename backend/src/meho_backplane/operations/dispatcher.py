@@ -310,7 +310,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from meho_backplane.auth.caller_record import apply_caller_block, caller_columns
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.principal_block import PrincipalBlockedStepError, raise_if_send_refused
+from meho_backplane.auth.principal_block import (
+    PrincipalBlockedStepError,
+    PrincipalBlockUnavailableError,
+    raise_if_send_refused,
+)
 from meho_backplane.auth.principal_block_agents import agent_name_of_token
 from meho_backplane.auth.principal_block_run import (
     mark_request_sent,
@@ -458,6 +462,7 @@ from meho_backplane.operations._principal_block_gate import (
     refusal_for_blocked_step,
     refuse_if_principal_blocked,
     refuse_step_if_blocked,
+    unavailable_refusal,
 )
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations._secret_values import (
@@ -5055,14 +5060,29 @@ async def _dispatch_now(
             else:
                 judged, judged_act = caller
                 with act_binding(judged_act):
-                    verdict, gate_reason = await policy_gate(
-                        operator=judged,
-                        descriptor=descriptor,
-                        target=target,
-                        connector_id=connector_id,
-                        preview_hash=preview_hash,
-                        params=params,
-                    )
+                    try:
+                        verdict, gate_reason = await policy_gate(
+                            operator=judged,
+                            descriptor=descriptor,
+                            target=target,
+                            connector_id=connector_id,
+                            preview_hash=preview_hash,
+                            params=params,
+                        )
+                    except PrincipalBlockUnavailableError:
+                        # The cover of a run approval reads the block list with
+                        # no copy. When it cannot, the call does not run.
+                        refused = unavailable_refusal(op_id)
+                        return await _audit_error_and_return(
+                            refused,
+                            audit_id=uuid.uuid4(),
+                            operator=operator,
+                            descriptor=descriptor,
+                            target=target,
+                            params=params,
+                            params_hash=params_hash,
+                            duration_ms=refused.duration_ms,
+                        )
             # The rule the gate kept for this call.
             kept_rule = take_rule()
             policy_rule_var.set(kept_rule)
