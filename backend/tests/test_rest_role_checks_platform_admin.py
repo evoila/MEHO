@@ -230,18 +230,25 @@ def test_a_platform_admin_confirms_a_group_of_a_tenant_import_as_an_admin(
     assert _confirmed_by() == login.sub
 
 
-@pytest.mark.parametrize("group", _LOWER_GROUPS)
+_NEEDS_ADMIN = "confirming a group of a tenant import needs the Admin role in that tenant."
+
+
+@pytest.mark.parametrize(
+    ("group", "detail"),
+    [
+        pytest.param("Readers", "insufficient_role", id="Readers"),
+        pytest.param("Operators", _NEEDS_ADMIN, id="Operators"),
+    ],
+)
 def test_a_person_who_is_no_platform_admin_confirms_no_group_of_a_tenant_import(
-    group: str,
+    group: str, detail: str
 ) -> None:
     asyncio.run(_seed_rows(tenant_id=TENANT))
 
     got = _confirm(Login(group))
 
     assert got.status_code == 403, got.text
-    assert got.json()["detail"] == (
-        "confirming a group of a tenant import needs the Admin role in that tenant."
-    )
+    assert got.json()["detail"] == detail
     assert _confirmed_by() is None
 
 
