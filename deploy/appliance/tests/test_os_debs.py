@@ -2,20 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 """Tests of the OS update packages of an appliance build: the .deb files
-that the publish job of appliance-build.yml makes the OS-package file from.
+that a release run of appliance-build.yml makes the OS-package file from.
 
 - cis/os-debs.sh against stand-ins for dpkg-query, apt-cache and apt-get,
   and once against the real dpkg-query and apt-cache of this machine.
 - cis/harden.sh --os-debs on the fake build VM of test_harden.py: the
   download runs before the firewall closes.
 - Step 3 of build.sh against a stand-in ssh and scp that keep the build
-  VM's files in a folder: the packages come to <out-dir>/os-debs.
-- The workflow and docs/RELEASING.md: one name for the artifact.
+  VM's files in a folder: the packages come to the folder of --os-debs.
+- The workflow and docs/RELEASING.md: the build fills the folder that the
+  upload step reads, and the artifact has the name the release run reads.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -30,7 +32,7 @@ REPO = APPLIANCE.parents[1]
 OS_DEBS_SH = APPLIANCE / "cis" / "os-debs.sh"
 WORKFLOW = REPO / ".github" / "workflows" / "appliance-build.yml"
 RELEASING = REPO / "docs" / "RELEASING.md"
-VM_OS_DEBS = "/var/tmp/meho-os-debs"
+VM_OS_DEBS = "/var/lib/meho-os-debs"
 ARCHIVE = "http://archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages"
 
 STUB_DPKG_QUERY = """#!/bin/sh
@@ -47,11 +49,14 @@ exit "$(cat "$MEHO_FAKE/madison_rc")"
 
 # apt-get download writes one file per package into the current folder,
 # <name>_<version>_<architecture>.deb, and writes the ":" of an epoch as
-# "%3a". A package in "not_downloaded" gets no file.
+# "%3a". A package in "not_downloaded" gets no file. "folder_mode" keeps
+# the mode the folder has during the download.
 APT_GET_DOWNLOAD = """
+[ "$1" = -o ] && shift 2
 [ "$1" = download ] || exit 0
 shift
 [ "$1" = -q ] && shift
+stat -c %a . >"$MEHO_FAKE/folder_mode"
 for package in "$@"; do
     name=${package%%=*}
     grep -qxF -- "$name" "$MEHO_FAKE/not_downloaded" 2>/dev/null && continue
@@ -101,6 +106,8 @@ WANTED = [
     "sudo=1.9.15p5-3ubuntu5.24.04.2",
     "vim=2:9.1.0016-1ubuntu7.9",
 ]
+# As root, apt downloads as root too: only root writes the folder.
+DOWNLOAD = f"apt-get -o APT::Sandbox::User=root download -q {' '.join(WANTED)}"
 FILES = [
     "bash_5.2.21-2ubuntu4_amd64.deb",
     "libc6_2.39-0ubuntu8.13_amd64.deb",
@@ -180,7 +187,7 @@ class OsDebsScriptTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         # Also the package on hold and the version with an epoch; never the
         # removed package that left its configuration files ("rc").
-        self.assertEqual([f"apt-get download -q {' '.join(WANTED)}"], self.calls("apt-get"))
+        self.assertEqual([DOWNLOAD], self.calls("apt-get"))
         self.assertEqual(FILES, sorted(path.name for path in self.out.iterdir()))
         self.assertIn(
             f"[ok]   downloaded 4 OS packages, each in its installed version, to {self.out}",
@@ -216,18 +223,80 @@ class OsDebsScriptTests(unittest.TestCase):
         result = self.run_script()
 
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual([f"apt-get download -q {' '.join(WANTED)}"], self.calls("apt-get"))
+        self.assertEqual([DOWNLOAD], self.calls("apt-get"))
 
-    def test_only_the_deb_files_of_an_earlier_run_go(self) -> None:
-        self.out.mkdir()
-        (self.out / "old_1.0_amd64.deb").write_text("old\n")
-        (self.out / "notes.txt").write_text("not a package\n")
-
+    def test_only_the_user_of_the_script_writes_the_folder_during_the_download(self) -> None:
         self.assertEqual(0, self.run_script().returncode)
 
-        self.assertEqual(
-            sorted([*FILES, "notes.txt"]), sorted(path.name for path in self.out.iterdir())
-        )
+        self.assertEqual("700\n", (self.fake / "folder_mode").read_text())
+
+    def test_a_folder_of_an_earlier_run_that_others_can_write_is_made_new(self) -> None:
+        self.out.mkdir()
+        self.out.chmod(0o777)
+        (self.out / "old_1.0_amd64.deb").write_text("old\n")
+        # A file that another user put there under the name of a package.
+        (self.out / FILES[0]).write_text("changed\n")
+
+        result = self.run_script()
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("700\n", (self.fake / "folder_mode").read_text())
+        self.assertEqual(0o755, self.out.stat().st_mode & 0o777)
+        self.assertEqual(FILES, sorted(path.name for path in self.out.iterdir()))
+        self.assertEqual(f"content of {WANTED[0]}\n", (self.out / FILES[0]).read_text())
+
+    def test_a_folder_with_other_files_stops_and_keeps_them(self) -> None:
+        for other in ("notes.txt", "more"):
+            with self.subTest(other=other):
+                shutil.rmtree(self.out, ignore_errors=True)
+                self.out.mkdir()
+                (self.out / "old_1.0_amd64.deb").write_text("old\n")
+                if other == "more":
+                    (self.out / other).mkdir()
+                else:
+                    (self.out / other).write_text("not a package\n")
+
+                result = self.run_script()
+
+                self.assert_fails(result, f"{self.out / other}, which is not a .deb file")
+                self.assertEqual(
+                    sorted(["old_1.0_amd64.deb", other]),
+                    sorted(path.name for path in self.out.iterdir()),
+                )
+                self.assertEqual([], self.calls("apt-get"))
+
+    def test_a_link_in_place_of_the_folder_stops(self) -> None:
+        elsewhere = self.work / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "old_1.0_amd64.deb").write_text("old\n")
+        self.out.symlink_to(elsewhere)
+
+        result = self.run_script()
+
+        self.assert_fails(result, f"{self.out} exists and is not a folder")
+        self.assertEqual(["old_1.0_amd64.deb"], [path.name for path in elsewhere.iterdir()])
+        self.assertEqual([], self.calls("apt-get"))
+
+    def test_a_folder_that_other_users_can_change_cannot_hold_the_packages(self) -> None:
+        # The group may write, everyone may write, and a folder like /var/tmp.
+        for mode in (0o775, 0o757, 0o1777):
+            with self.subTest(mode=oct(mode)):
+                parent = self.work / f"parent-{mode:o}"
+                parent.mkdir()
+                parent.chmod(mode)
+
+                result = self.run_script(str(parent / "os-debs"))
+
+                self.assert_fails(result, f"Other users can change {parent}")
+                self.assertEqual([], list(parent.iterdir()))
+                self.assertEqual([], self.calls("apt-get"))
+
+    def test_a_missing_folder_above_stops(self) -> None:
+        result = self.run_script(str(self.work / "missing" / "os-debs"))
+
+        self.assert_fails(result, "does not exist")
+        self.assertFalse((self.work / "missing").exists())
+        self.assertEqual([], self.calls("apt-get"))
 
     def test_no_package_that_a_source_offers_stops_before_the_download(self) -> None:
         self.answer("madison", "")
@@ -308,7 +377,7 @@ class OsDebsScriptTests(unittest.TestCase):
 
         self.assertEqual(0, result.returncode, result.stderr)
         [download] = self.calls("apt-get")
-        wanted = download.split(" ")[3:]
+        wanted = download.split(" ")[5:]
         self.assertIn(f"dpkg={version}", wanted)
         self.assertEqual(len(wanted), len(list(self.out.iterdir())))
         for package in wanted:
@@ -334,6 +403,10 @@ class HardenWithOsDebsTests(unittest.TestCase):
             + APT_GET_DOWNLOAD,
         )
         self.debs = self.vm.host_path(VM_OS_DEBS)
+        self.debs.parent.mkdir(parents=True, exist_ok=True)
+        self.debs.parent.chmod(0o755)
+        for tool in ("stat", "find"):
+            (self.vm.tools / tool).symlink_to(str(shutil.which(tool)))
 
     def run_harden(self, *options: str) -> subprocess.CompletedProcess[str]:
         env = {
@@ -363,7 +436,7 @@ class HardenWithOsDebsTests(unittest.TestCase):
         fixes = next(
             i for i, call in enumerate(calls) if call.startswith("oscap ") and "--remediate" in call
         )
-        download = calls.index(f"apt-get download -q {' '.join(WANTED)}")
+        download = calls.index(DOWNLOAD)
         closed = calls.index(f"nft -f {self.vm.host_path(test_harden.FIREWALL)}")
         self.assertLess(fixes, download)
         self.assertLess(download, closed)
@@ -408,13 +481,13 @@ BUILD_STUBS = {
     "tar": "#!/bin/sh\n",
     "ssh": """#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"$SSH_LOG"
-debs=$VM_ROOT/var/tmp/meho-os-debs
+debs=$VM_ROOT/var/lib/meho-os-debs
 case "$*" in
     *harden.sh*)
         mkdir -p "$debs"
         for name in $VM_DEBS; do printf 'content of %s\\n' "$name" >"$debs/$name"; done ;;
     *sha256sum*) cd "$debs" && sha256sum -- *.deb | LC_ALL=C sort ;;
-    *"sudo rm -rf /var/tmp/meho-os-debs"*) rm -rf "$debs" ;;
+    *"sudo rm -rf /var/lib/meho-os-debs"*) rm -rf "$debs" ;;
     # The clean does not start, so the build stops in step 4.
     *systemd-run*) exit 1 ;;
 esac
@@ -424,9 +497,9 @@ printf 'scp %s\\n' "$*" >>"$SSH_LOG"
 args=("$@")
 case ${args[-2]} in
     *:/run/meho-cis-results.txt) echo "pass a_rule" >"${args[-1]}" ;;
-    *:/var/tmp/meho-os-debs)
+    *:/var/lib/meho-os-debs)
         [[ -z ${SCP_FAILS:-} ]] || exit 1
-        cp -r "$VM_ROOT/var/tmp/meho-os-debs" "${args[-1]}"
+        cp -r "$VM_ROOT/var/lib/meho-os-debs" "${args[-1]}"
         [[ -z ${SCP_CHANGES:-} ]] || echo changed >>"${args[-1]}/$SCP_CHANGES" ;;
 esac
 """,
@@ -458,7 +531,12 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         fail_lines = [line for line in result.stderr.splitlines() if line.startswith("[FAIL]")]
         self.assertEqual(1, len(fail_lines), result.stderr)
         self.assertIn(words, fail_lines[0])
-        self.assertFalse(self.out_debs.exists())
+        # The hardening has closed the firewall, so step 3 cannot run again
+        # on this build VM. The line says what works: a new build.
+        destroy = f"Destroy it with 'govc vm.destroy {test_build.VM}'"
+        self.assertIn(f"{destroy} and run the build again from step 1.", fail_lines[0])
+        self.assertNotIn("--from-step", fail_lines[0])
+        self.assertEqual([], list(self.out_debs.glob("*.deb")))
         self.assertNotIn("Step 4", result.stdout)
         self.assertFalse(any("systemd-run" in line for line in self.ssh_lines()))
 
@@ -486,13 +564,59 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         clean = next(i for i, line in enumerate(log) if "systemd-run" in line)
         self.assertLess(removed, clean)
 
-    def test_packages_of_an_earlier_build_in_the_out_folder_go(self) -> None:
+    def test_the_option_names_the_folder_for_the_packages(self) -> None:
+        elsewhere = self.root / "elsewhere" / "os-debs"
+
+        result = self.run_build("--from-step", "3", "--os-debs", str(elsewhere))
+
+        self.assertIn("== Step 4: clean for copying", result.stdout)
+        self.assertEqual(FILES, sorted(path.name for path in elsewhere.iterdir()))
+        self.assertIn(f"[ok]   the 4 OS packages of this build are in {elsewhere},", result.stdout)
+        self.assertFalse(self.out_debs.exists())
+
+    def test_the_option_needs_a_folder(self) -> None:
+        result = self.run_build("--os-debs", "--from-step", "3")
+
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn("--os-debs takes a folder.", result.stderr)
+
+    def test_a_folder_used_before_loses_only_its_old_packages(self) -> None:
         self.out_debs.mkdir(parents=True)
         (self.out_debs / "old_1.0_amd64.deb").write_text("old\n")
+        (self.out_debs / "notes.txt").write_text("not a package\n")
+        (self.out_debs / "more").mkdir()
+        (self.out_debs / "more" / "kept.deb").write_text("kept\n")
 
-        self.run_build("--from-step", "3")
+        result = self.run_build("--from-step", "3")
 
+        self.assertIn("== Step 4: clean for copying", result.stdout)
+        self.assertEqual(
+            sorted([*FILES, "more", "notes.txt"]),
+            sorted(path.name for path in self.out_debs.iterdir()),
+        )
+        self.assertEqual("not a package\n", (self.out_debs / "notes.txt").read_text())
+        self.assertEqual("kept\n", (self.out_debs / "more" / "kept.deb").read_text())
+
+    def test_a_folder_that_others_could_write_is_closed_for_them(self) -> None:
+        self.out_debs.mkdir(parents=True)
+        self.out_debs.chmod(0o777)
+
+        result = self.run_build("--from-step", "3")
+
+        self.assertIn("== Step 4: clean for copying", result.stdout)
+        self.assertEqual(0, self.out_debs.stat().st_mode & 0o022)
         self.assertEqual(FILES, sorted(path.name for path in self.out_debs.iterdir()))
+
+    def test_a_build_that_stops_leaves_no_package_of_an_earlier_build(self) -> None:
+        self.out_debs.mkdir(parents=True)
+        (self.out_debs / "old_1.0_amd64.deb").write_text("old\n")
+        (self.out_debs / "notes.txt").write_text("not a package\n")
+        self.env["SCP_FAILS"] = "1"
+
+        result = self.run_build("--from-step", "3")
+
+        self.assert_stopped_in_step_3(result, "The OS packages did not come back from the build VM")
+        self.assertEqual(["notes.txt"], [path.name for path in self.out_debs.iterdir()])
 
     def test_a_build_without_packages_stops_in_step_3(self) -> None:
         self.env["VM_DEBS"] = ""
@@ -518,59 +642,69 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         self.assertTrue(self.vm_debs.exists())
 
 
-def workflow_step(name: str) -> list[str]:
-    """The lines of one step of the workflow, without its comments."""
-    lines = WORKFLOW.read_text().splitlines()
-    start = lines.index(f"      - name: {name}")
-    end = next(
-        (
-            i
-            for i in range(start + 1, len(lines))
-            if lines[i].strip() and not lines[i].startswith("        ")
-        ),
-        len(lines),
-    )
-    return [line.strip() for line in lines[start:end] if not line.strip().startswith("#")]
+def workflow_steps() -> list[list[str]]:
+    """Each step of the workflow as its lines, without comments. A step is
+    found by what it does, not by its title: a title may change."""
+    steps: list[list[str]] = []
+    for line in WORKFLOW.read_text().splitlines():
+        if line.startswith("      - "):
+            steps.append([line[8:].strip()])
+        elif line.startswith("        ") and steps:
+            if not line.strip().startswith("#"):
+                steps[-1].append(line.strip())
+        elif line.strip() and steps:
+            # A job or a top-level key ends the step.
+            steps.append([])
+    return [step for step in steps if step]
+
+
+def step_value(step: list[str], key: str) -> str:
+    """A setting of the step's action, from its "with:" part."""
+    [line] = [line for line in step[step.index("with:") :] if line.startswith(f"{key}: ")]
+    return line.split(": ", 1)[1]
+
+
+def artifact_step(action: str, path_end: str) -> list[str]:
+    """The one step that runs this artifact action on this path."""
+    [step] = [
+        step
+        for step in workflow_steps()
+        if any(line.startswith(f"uses: actions/{action}@") for line in step)
+        and any(line.startswith("path: ") and line.endswith(path_end) for line in step)
+    ]
+    return step
 
 
 class OsDebsArtifactTests(unittest.TestCase):
-    """The build job keeps the artifact under the name the publish job
-    reads: one name, in one place."""
+    """The build fills the folder that the upload step reads, and the
+    artifact has the name that the release run downloads."""
 
-    def artifact_name(self) -> str:
-        [line] = [
+    def test_the_build_writes_the_packages_where_the_upload_step_reads_them(self) -> None:
+        keep = artifact_step("upload-artifact", "/os-debs/*.deb")
+        [build] = [
             line
-            for line in WORKFLOW.read_text().splitlines()
-            if line.startswith("  OS_DEBS_ARTIFACT: ")
+            for step in workflow_steps()
+            for line in step
+            if line.startswith("deploy/appliance/build.sh ")
         ]
-        return line.split(": ", 1)[1]
 
-    def test_the_name_is_written_once_and_both_jobs_read_it(self) -> None:
-        name = self.artifact_name()
+        match = re.search(r' --os-debs "([^"]+)" ', build)
 
-        self.assertEqual(1, WORKFLOW.read_text().count(name))
-        keep = workflow_step("Keep the OS update packages for the publish job")
-        read = workflow_step("Download the OS update packages")
-        self.assertIn("name: ${{ env.OS_DEBS_ARTIFACT }}", keep)
-        self.assertIn("name: ${{ env.OS_DEBS_ARTIFACT }}", read)
+        self.assertIsNotNone(match, build)
+        assert match is not None
+        folder = match.group(1).replace("${RUNNER_TEMP}", "${{ runner.temp }}")
+        self.assertEqual(f"{folder}/*.deb", step_value(keep, "path"))
 
-    def test_every_run_keeps_the_packages_and_a_run_without_packages_fails(self) -> None:
-        keep = workflow_step("Keep the OS update packages for the publish job")
+    def test_the_artifact_is_kept_under_the_name_the_release_run_reads(self) -> None:
+        keep = artifact_step("upload-artifact", "/os-debs/*.deb")
+        read = artifact_step("download-artifact", "/os-debs")
 
-        self.assertEqual([], [line for line in keep if line.startswith("if:")])
-        self.assertIn("if-no-files-found: error", keep)
-        # Where build.sh puts them: os-debs/ of its out folder.
-        self.assertIn("path: ${{ runner.temp }}/ova/os-debs/*.deb", keep)
-        build = "\n".join(workflow_step("Build the OVA"))
-        self.assertIn('deploy/appliance/build.sh "${TAG#v}" "${RUNNER_TEMP}/ova"', build)
+        self.assertEqual(step_value(read, "name"), step_value(keep, "name"))
 
     def test_the_release_steps_name_the_artifact(self) -> None:
-        name = self.artifact_name()
+        name = step_value(artifact_step("upload-artifact", "/os-debs/*.deb"), "name")
 
-        self.assertTrue(
-            f"`{name}`" in RELEASING.read_text(),
-            f"docs/RELEASING.md does not name the artifact {name}",
-        )
+        self.assertIn(f"`{name}`", RELEASING.read_text())
 
 
 if __name__ == "__main__":

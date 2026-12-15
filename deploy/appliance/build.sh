@@ -18,8 +18,8 @@
 #      then the OS hardening to the CIS Ubuntu 24.04 Benchmark, Level 1 -
 #      Server, and its scan (cis/harden.sh); the scan's result list goes
 #      next to the OVA. The hardening also downloads every installed OS
-#      package (cis/os-debs.sh), and they go to <out-dir>/os-debs: the
-#      release makes the OS-package file from them (os-packages.sh)
+#      package (cis/os-debs.sh), and they go to the folder of --os-debs:
+#      the release makes the OS-package file from them (os-packages.sh)
 #   4. clean for copying: clean.sh, started with systemd-run outside any
 #      SSH session; it checks itself and powers off
 #   5. export: hardware version 20 (section 6), govc export.ovf, our product
@@ -61,9 +61,10 @@ readonly CLEAN_UNIT=meho-clean
 # Where install.sh --os-packages looks for evoila's public key
 # (MEHO_OS_PACKAGES_KEYRING in deploy/linux-server/lib/update.sh).
 readonly OS_PACKAGES_KEYRING=/etc/apt/keyrings/meho-os-packages.gpg
-# Where the hardening downloads the OS packages on the build VM. On the
-# disk: /tmp and /run are RAM disks. The build removes it after the copy.
-readonly BUILD_VM_OS_DEBS=/var/tmp/meho-os-debs
+# Where the hardening downloads the OS packages on the build VM. Only root
+# can change /var/lib, and it is on the disk: /tmp and /run are RAM disks.
+# The build removes the folder after the copy.
+readonly BUILD_VM_OS_DEBS=/var/lib/meho-os-debs
 # How long to wait for SSH after the deploy, and for the power-off after
 # the clean script starts.
 readonly SSH_WAIT_SECONDS=600
@@ -71,6 +72,7 @@ readonly POWER_OFF_WAIT_SECONDS=1200
 
 VERSION=""
 OUT_DIR=""
+OS_DEBS_DIR=""
 FROM_STEP=1
 VM=""
 WORK=""
@@ -84,12 +86,15 @@ usage() {
 build.sh: build the MEHO appliance OVA on the lab's vSphere cluster.
 
 Usage:
-  build.sh [--from-step <1-5>] <version> <out-dir>
+  build.sh [--from-step <1-5>] [--os-debs <dir>] <version> <out-dir>
 
   <version>      The MEHO version without the leading "v", for example 0.40.0.
-  <out-dir>      The folder for meho-appliance-<version>.ova, SHA256SUMS,
-                 the CIS scan's result list meho-appliance-<version>-cis.txt
-                 and the OS packages of the build in os-debs/.
+  <out-dir>      The folder for meho-appliance-<version>.ova, SHA256SUMS and
+                 the CIS scan's result list meho-appliance-<version>-cis.txt.
+  --os-debs <dir>
+                 The folder for the OS packages of the build, one .deb file
+                 for every OS package in the OVA. Default: <out-dir>/os-debs.
+                 Its .deb files of an earlier build go; other files stay.
   --from-step N  Go on from step N with the build VM that exists: 2 the
                  form-2 install, 3 the appliance pieces and the hardening,
                  4 the clean,
@@ -200,6 +205,11 @@ parse_options() {
                 FROM_STEP=$2
                 shift
                 ;;
+            --os-debs)
+                [[ -n ${2-} && $2 != -* ]] || usage_error "--os-debs takes a folder."
+                OS_DEBS_DIR=$2
+                shift
+                ;;
             --*) usage_error "unknown option: $1" ;;
             *)
                 if [[ -z $VERSION ]]; then
@@ -215,6 +225,7 @@ parse_options() {
     done
     [[ -n $VERSION && -n $OUT_DIR ]] || usage_error "it needs two arguments: <version> <out-dir>."
     [[ $VERSION =~ $VERSION_PATTERN ]] || usage_error "the version '$VERSION' is not like 0.36.0 (no leading v)."
+    OS_DEBS_DIR=${OS_DEBS_DIR:-$OUT_DIR/os-debs}
 }
 
 check_settings() {
@@ -530,30 +541,47 @@ harden_os() {
     ok "the OS is hardened to CIS Ubuntu 24.04 Level 1 - Server; the scan's result list is $OUT_DIR/$results"
 }
 
+# prepare_os_debs_dir: the folder of --os-debs, before the build VM is
+# touched. The release signs the files in it, so only the user of the build
+# writes it. Its .deb files of an earlier build go now, so none is left
+# also when this build stops; every other file stays.
+prepare_os_debs_dir() {
+    mkdir -p "$OS_DEBS_DIR"
+    [[ -O $OS_DEBS_DIR ]] ||
+        fail "The folder $OS_DEBS_DIR belongs to another user, so the OS packages are not safe in it." \
+            "name a folder of your own with --os-debs."
+    chmod go-w "$OS_DEBS_DIR"
+    rm -f "$OS_DEBS_DIR"/*.deb
+}
+
 # collect_os_debs: the OS packages that the hardening downloaded on the
-# build VM (cis/os-debs.sh) go to <out-dir>/os-debs. The release makes the
-# OS-package file from them. Then the build reads them back: the files here
+# build VM (cis/os-debs.sh) go to the folder of --os-debs. The release makes
+# the OS-package file from them. The build reads them back: the files here
 # have the checksums of the files on the build VM. The folder on the build
-# VM goes, so it is not in the OVA.
+# VM goes, so it is not in the OVA. Without packages the build stops here.
+#
+# The hardening has closed the firewall by now, so the build VM no longer
+# reaches the Ubuntu archive and step 3 cannot run again on it. After a
+# failure here, only a new build helps.
 collect_os_debs() {
     local build_host=$BUILD_USER@${MEHO_BUILD_ADDRESS%/*} want got count
+    local new_build="the build VM is hardened and no longer reaches the Ubuntu archive, so step 3 cannot run again on it. Destroy it with 'govc vm.destroy $VM' and run the build again from step 1."
     rm -rf "$WORK/os-debs"
     scp_build -r "$build_host:$BUILD_VM_OS_DEBS" "$WORK/os-debs" ||
         fail "The OS packages did not come back from the build VM." \
-            "look at $BUILD_VM_OS_DEBS on the build VM, then go on with --from-step 3."
+            "check the free space in $OUT_DIR and the connection to the build VM. Then: $new_build"
     want=$(ssh_build "cd $BUILD_VM_OS_DEBS && sha256sum -- *.deb | LC_ALL=C sort") || want=""
     got=$(cd "$WORK/os-debs" && sha256sum -- *.deb 2>/dev/null | LC_ALL=C sort) || got=""
     [[ -n $want ]] ||
         fail "The build VM has no OS package in $BUILD_VM_OS_DEBS, so this build has no OS update packages." \
-            "read the lines of cis/os-debs.sh above, then go on with --from-step 3."
+            "read the lines of cis/os-debs.sh above. Then: $new_build"
     [[ $got == "$want" ]] ||
         fail "The OS packages on the runner are not the files of the build VM: the checksums differ." \
-            "check the free space in $OUT_DIR, then go on with --from-step 3."
+            "check the free space in $OUT_DIR. Then: $new_build"
     ssh_build "sudo rm -rf $BUILD_VM_OS_DEBS"
-    rm -rf "$OUT_DIR/os-debs"
-    mv "$WORK/os-debs" "$OUT_DIR/os-debs"
+    mv "$WORK/os-debs"/*.deb "$OS_DEBS_DIR/"
     count=$(wc -l <<<"$got")
-    ok "the $count OS packages of this build are in $OUT_DIR/os-debs, for the OS-package file of the release"
+    ok "the $count OS packages of this build are in $OS_DEBS_DIR, for the OS-package file of the release"
 }
 
 run_clean() {
@@ -638,6 +666,7 @@ main() {
     fi
     if ((FROM_STEP <= 3)); then
         step "Step 3: the appliance pieces and the OS hardening"
+        prepare_os_debs_dir
         add_appliance_pieces
         install_os_packages_key
         harden_os

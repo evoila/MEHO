@@ -43,7 +43,7 @@ takes `ssg-ubuntu2404-ds.xml` out of it, and copies that file and `cis/` to
 the build VM. Then:
 
 ```
-sudo bash meho-cis/harden.sh --content meho-cis/ssg-ubuntu2404-ds.xml --results /run/meho-cis-results.txt --os-debs /var/tmp/meho-os-debs
+sudo bash meho-cis/harden.sh --content meho-cis/ssg-ubuntu2404-ds.xml --results /run/meho-cis-results.txt --os-debs /var/lib/meho-os-debs
 ```
 
 `/run` is a RAM disk, so the list, the fix log and the raw scan are not in
@@ -190,7 +190,8 @@ unit and `firewall_state`. In order:
    must be found, so a changed form-2 file stops the build. `nft -c` checks
    the new file before it replaces the old one, and `firewall_state` must
    say "on" after the load. With `--os-debs <dir>`, `os-debs.sh` first
-   downloads the OS packages of the build into that folder: after this
+   downloads the OS packages of the build into that folder, which it
+   makes new and which only root writes: after this
    step the build VM no longer reaches the Ubuntu archive. A failed
    download stops the hardening before the firewall changes. This comes after the fixes, because they
    install packages from the internet; the SSH session of the build stays,

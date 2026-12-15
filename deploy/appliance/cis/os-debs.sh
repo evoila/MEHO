@@ -11,7 +11,14 @@
 # the firewall blocks the way to the Ubuntu archive. It downloads every
 # installed package, in its installed version, into <dir>. apt-get download
 # does it, so apt checks each file against the signed package lists of the
-# Ubuntu archive. The .deb files of an earlier run in <dir> go first.
+# Ubuntu archive.
+#
+# The release signs these files. So only root ever writes <dir>:
+#   - the folder that holds <dir> must be one that only root can change;
+#   - <dir> is made new for each run, for root only. A folder of an earlier
+#     run goes first, when it holds nothing but .deb files;
+#   - apt downloads as root, not as its own user _apt;
+#   - at the end other users can read <dir> and its files, not write them.
 #
 # Every installed package, not only the updates of the build day: the update
 # of an appliance (install.sh --os-packages) installs only from the
@@ -74,6 +81,36 @@ offered_versions() {
     awk -F'[|]' '$3 ~ / Packages *$/ { gsub(/ /, "", $1); gsub(/ /, "", $2); print $1 "=" $2 }' <<<"$table"
 }
 
+# new_folder <dir>: make <dir> new, for root only, in a folder that only
+# root can change, and put its full path into FOLDER. Without root (the
+# tests), the user who runs the script counts like root.
+FOLDER=""
+new_folder() {
+    local dir=${1%/} parent state owner mode other
+    parent=$(cd -P -- "$(dirname -- "$dir")" 2>/dev/null && pwd -P) ||
+        fail "The folder that holds $dir does not exist." "use a folder under /var/lib on the build VM."
+    dir=${parent%/}/${dir##*/}
+    state=$(stat -c '%u %a' -- "$parent")
+    owner=${state% *}
+    mode=${state#* }
+    # 022: the group or everyone may write.
+    if [[ $owner != 0 && $owner != "$EUID" ]] || ((8#$mode & 8#022)); then
+        fail "Other users can change $parent (owner $owner, mode $mode), so the OS packages are not safe in $dir." \
+            "use a folder under /var/lib on the build VM, which only root can change."
+    fi
+    if [[ -e $dir || -L $dir ]]; then
+        [[ -d $dir && ! -L $dir ]] ||
+            fail "$dir exists and is not a folder." "look at it on the build VM and remove it, then run the build again from step 3."
+        other=$(find "$dir" -mindepth 1 ! \( -type f -name '*.deb' \) -print -quit)
+        [[ -z $other ]] ||
+            fail "$dir holds $other, which is not a .deb file of an earlier build." \
+                "look at the folder on the build VM and remove it, then run the build again from step 3."
+        rm -rf -- "$dir"
+    fi
+    mkdir -m 0700 -- "$dir"
+    FOLDER=$dir
+}
+
 main() {
     [[ $# -eq 1 && -n $1 && $1 != -* ]] || {
         printf 'os-debs.sh: it needs one argument.\nUsage: os-debs.sh <dir>\n' >&2
@@ -115,12 +152,11 @@ main() {
         fail "No apt source offers the installed version of any package, so there is no OS package to download." \
             "run 'apt-get update' on the build VM and read its message, then run the build again from step 3."
 
-    mkdir -p -- "$dir"
-    rm -f -- "$dir"/*.deb
-    # As root, apt downloads as the user _apt, who must be able to write the
-    # folder. When that fails, apt prints a warning and downloads as root.
-    ((EUID != 0)) || chown _apt -- "$dir" 2>/dev/null || true
-    (cd -- "$dir" && apt-get download -q "${wanted[@]}" >/dev/null) ||
+    new_folder "$dir"
+    dir=$FOLDER
+    # As root, apt would download as its own user _apt, who cannot write the
+    # folder. With the user root it downloads as root and prints no warning.
+    (cd -- "$dir" && apt-get -o APT::Sandbox::User=root download -q "${wanted[@]}" >/dev/null) ||
         fail "apt-get could not download the OS packages." \
             "check that the build VM reaches the Ubuntu archive (archive.ubuntu.com and security.ubuntu.com over HTTP) and read apt-get's message above; then run the build again from step 3."
     local files=("$dir"/*.deb)
@@ -128,9 +164,8 @@ main() {
     ((${#files[@]} == ${#wanted[@]})) ||
         fail "apt-get downloaded ${#files[@]} files for ${#wanted[@]} packages." \
             "look at $dir on the build VM, then run the build again from step 3."
-    # The files belong to root again, and the build user can read them: it
-    # copies them to the runner.
-    ((EUID != 0)) || chown 0:0 -- "$dir" "${files[@]}"
+    # The build user can read them, not write them: it copies them to the
+    # runner.
     chmod 0755 -- "$dir"
     chmod 0644 -- "${files[@]}"
     ok "downloaded ${#wanted[@]} OS packages, each in its installed version, to $dir"

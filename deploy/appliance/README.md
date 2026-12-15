@@ -56,9 +56,9 @@ to CIS Ubuntu 24.04 Level 1 - Server (`cis/harden.sh`). The build VM must
 reach the Ubuntu archive in both steps, and
 the machine that runs `build.sh` downloads the CIS content of
 ComplianceAsCode from GitHub once (about 180 MB, kept in the cache). The
-OS packages of the build are in `os-debs/` of the out-dir, one `.deb`
-file for every OS package in the OVA; a release makes the OS-package file
-from them. The
+OS packages of the build are in `os-debs/` of the out-dir (or in the
+folder of `--os-debs`), one `.deb` file for every OS package in the OVA;
+a release makes the OS-package file from them. The
 scan's result list is `meho-appliance-<version>-cis.txt` in the out-dir;
 `[WARN]` lines in the build output name failing rules that are in neither
 `cis/not-applicable.md` nor `cis/exceptions.md`, and the build stops at

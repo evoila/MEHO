@@ -138,47 +138,21 @@ The workflow has three jobs:
 
 1. `build` runs on the lab's runner with read rights only. It builds the
    OVA and keeps it, its checksum and the OS update packages as workflow
-   artifacts. The OS update packages are the artifact
-   `meho-appliance-os-debs` (see "The OS update packages" below).
+   artifacts.
 2. `release-test` is the release test of the appliance, a release gate
    (see "The appliance release test" below). It imports this OVA on the
    lab cluster and checks it. When it fails, `publish` does not run, and
    the release does not ship.
 3. `publish` runs on a GitHub-hosted runner. It checks the OVA checksum,
-   downloads the artifact `meho-appliance-os-debs`, makes and signs the
-   OS-package file from it, writes `SHA256SUMS`, signs it with cosign and
-   checks the signature, signs in to Google Cloud and uploads the files.
-   Only this job may get a GitHub sign-in token.
+   makes and signs the OS-package file, writes `SHA256SUMS`, signs it with
+   cosign and checks the signature, signs in to Google Cloud and uploads
+   the files. Only this job may get a GitHub sign-in token.
 
 A release run is a run with `publish` on that started from the tag. Only a
 release run uses the GitHub environment `release`, so the job waits until
 the release owner approves it. Any other run (for example from a branch)
 signs `SHA256SUMS` with cosign and checks it, but never reads the signing
 key and never uploads.
-
-**The OS update packages.** The artifact `meho-appliance-os-debs` holds
-one `.deb` file for every OS package in the OVA, in the version the OVA
-has. The publish job makes the OS-package file from these files.
-
-- Every package, not only the updates of the build day. The update of an
-  appliance installs only from the OS-package file. So the file brings
-  every package that an older appliance may have in an older version.
-- The build VM downloads them from the Ubuntu archive with
-  `apt-get download` (`deploy/appliance/cis/os-debs.sh`), so apt checks
-  each file. This runs inside the hardening, right before the firewall of
-  the appliance blocks the way to the archive.
-- `build.sh` copies them to the runner, into `os-debs/` of its out folder,
-  compares the checksums with the build VM, and deletes them on the build
-  VM. They are not in the OVA.
-- A package is left out when the Ubuntu archive does not offer the
-  installed version: the package `meho-os-packages-keyring` (the publish
-  job adds it itself), and an old kernel of the base image. The build log
-  names them in a `[note]` line.
-- Every run keeps this artifact, also a run that publishes nothing. A
-  build without any package fails in the job `build`, with a `[FAIL]`
-  line, and not later in `publish`.
-- The name of the artifact is set once, in `OS_DEBS_ARTIFACT` at the top
-  of `appliance-build.yml`. Both jobs read it from there.
 
 Before the release owner approves the publish job, they:
 
@@ -257,6 +231,31 @@ So the first step of a release run, "Check the settings of the
 environment release", reads the environment through the GitHub API. It
 stops the run, before the key is read, when the environment has no
 required reviewer, or when its deployment rule is not "tags `v*` only".
+
+**The OS update packages.** The artifact `meho-appliance-os-debs` holds
+one `.deb` file for every OS package in the OVA, in the version the OVA
+has. A release run makes the OS-package file from these files.
+
+- Every package, not only the updates of the build day. The update of an
+  appliance installs only from the OS-package file. So the file brings
+  every package that an older appliance may have in an older version.
+- The build VM downloads them from the Ubuntu archive with
+  `apt-get download` (`deploy/appliance/cis/os-debs.sh`), so apt checks
+  each file. This runs inside the hardening, right before the firewall of
+  the appliance blocks the way to the archive. Only root writes the
+  folder of the download.
+- `build.sh` copies them to the runner, into the folder of its option
+  `--os-debs`, compares the checksums with the build VM, and deletes them
+  on the build VM. They are not in the OVA. The workflow keeps the `.deb`
+  files of that folder as the artifact.
+- A package is left out when the Ubuntu archive does not offer the
+  installed version: the package `meho-os-packages-keyring`
+  (`os-packages.sh` adds it itself), and an old kernel of the base image.
+  The build log names them in a `[note]` line.
+- A build without any package fails in the job `build`, with a `[FAIL]`
+  line of `build.sh`. The same holds when the copy fails or a checksum
+  differs. The build VM is hardened by then and no longer reaches the
+  Ubuntu archive, so the fix is a new build.
 
 **Signing the OS-package file.** A release run (`MEHO_RELEASE=1`) reads the
 key only from `MEHO_OS_PACKAGES_SIGNING_KEY`, never from a file. It stops
