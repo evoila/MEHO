@@ -1441,13 +1441,24 @@ def test_rke2_ops_all_namespaced() -> None:
 
 
 def test_rke2_read_ops_all_safe_read_only_no_approval() -> None:
-    """AC: every READ op is safe-tier, read-only, and requires no approval."""
+    """AC: every READ op is read-only; all but the config read are safe-tier with no approval.
+
+    The answer of the config read can hold a secret value, so its declared
+    credential fact gives ``dangerous`` and it waits for a person.
+    """
     read_ops = [op for op in RKE2_OPS if op.op_id in _READ_OP_IDS]
     assert {op.op_id for op in read_ops} == _READ_OP_IDS
     for op in read_ops:
+        assert "read-only" in op.tags, f"{op.op_id!r} missing read-only tag"
+        if op.op_id == "rke2.node.config.get":
+            assert (op.credential, op.safety_level, op.requires_approval) == (
+                "read",
+                "dangerous",
+                True,
+            )
+            continue
         assert op.safety_level == "safe", f"{op.op_id!r} is not safe-tier"
         assert op.requires_approval is False, f"{op.op_id!r} requires approval"
-        assert "read-only" in op.tags, f"{op.op_id!r} missing read-only tag"
 
 
 def test_rke2_read_ops_tagged_read_only() -> None:

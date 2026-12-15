@@ -12,7 +12,9 @@ rules, interfaces and routes, that file holds the firewall's secrets:
 * IPsec pre-shared keys, RADIUS / LDAP passwords, HA sync passwords,
   notification API tokens, dynamic DNS passwords, package secrets.
 
-``pfsense.config.show`` is a ``safe`` read with no approval step.
+``pfsense.config.show`` is declared as a read whose answer can hold a secret
+value: with the shipped policy a call waits for a person, unless a standing
+grant or a run approval that a person gave for this operation covers it.
 :func:`redact_config_xml` replaces the values of **known secret fields** and
 values with a **known secret shape** with :data:`REDACTED`, **inside the
 handler**, before the result leaves it. Every later step (the audit row's
@@ -111,6 +113,7 @@ raw file is never returned.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Final, Literal
 
 from meho_backplane.connectors.pfsense.redaction_names import (
@@ -130,8 +133,10 @@ __all__ = [
     "REDACTED",
     "SECRET_ELEMENT_NAMES",
     "ConfigRedactionError",
+    "ConfigSection",
     "is_secret_name",
     "looks_like_secret",
+    "redact_config_sections",
     "redact_config_xml",
 ]
 
@@ -210,6 +215,20 @@ def _swap(value: str) -> str:
     return value[:lead] + REDACTED + value[trail:]
 
 
+@dataclass(frozen=True)
+class ConfigSection:
+    """One top-level element of a cleaned ``config.xml``.
+
+    ``name`` is the element name. ``xml`` is the cleaned text of the
+    element, from its start tag to its end tag. ``redacted_count`` is the
+    number of values replaced inside it.
+    """
+
+    name: str
+    xml: str
+    redacted_count: int
+
+
 class _Scan:
     """One pass over a ``config.xml`` text. Use :func:`redact_config_xml`."""
 
@@ -217,6 +236,12 @@ class _Scan:
         self.xml = xml
         self.out: list[str] = []
         self.count = 0
+        #: The top-level elements closed so far, as
+        #: ``(name, first piece of out, piece after the last, count)``.
+        self.sections: list[tuple[str, int, int, int]] = []
+        #: The open top-level element: its first piece of ``out`` and the
+        #: count before it.
+        self.section_start: tuple[int, int] | None = None
         #: Open elements as ``(name, secret)``; ``secret`` is inherited.
         self.stack: list[tuple[str, bool]] = []
         #: Lowercased local names of the open elements, with a count each,
@@ -278,11 +303,24 @@ class _Scan:
         elif (end := match.group("end")) is not None:
             self.end_tag(end, match.start())
             self.out.append(match.group(0))
+            if len(self.stack) == 1:
+                self.close_section(end)
         else:
             self.start_tag(match)
 
+    def close_section(self, name: str) -> None:
+        """Record the top-level element *name* that just ended."""
+        if self.section_start is None:
+            return
+        first, count_before = self.section_start
+        self.sections.append((name, first, len(self.out), self.count - count_before))
+        self.section_start = None
+
     def start_tag(self, match: re.Match[str]) -> None:
         name = match.group("start")
+        top_level = len(self.stack) == 1
+        if top_level:
+            self.section_start = (len(self.out), self.count)
         secret = (bool(self.stack) and self.stack[-1][1]) or is_secret_name_in(
             name, self.open_names
         )
@@ -300,6 +338,8 @@ class _Scan:
         )
         self.pieces = 0
         if match.group("empty"):
+            if top_level:
+                self.close_section(name)
             return
         if len(self.stack) >= MAX_DEPTH:
             raise ConfigRedactionError("elements nested too deep", offset)
@@ -334,8 +374,33 @@ def redact_config_xml(xml: str) -> tuple[str, int]:
     every value, or when a key / hash shape still appears in the output.
     The caller must then return no XML at all.
     """
+    scan, redacted = _scanned(xml)
+    return redacted, scan.count
+
+
+def _scanned(xml: str) -> tuple[_Scan, str]:
+    """Run the scan on *xml*; return it with the cleaned text, or fail closed."""
     scan = _Scan(xml)
     redacted = scan.run()
     if has_key_header(redacted) or CRYPT_HASH_RE.search(redacted):
         raise ConfigRedactionError("a secret shape survived the scan")
-    return redacted, scan.count
+    return scan, redacted
+
+
+def redact_config_sections(xml: str) -> tuple[str, int, list[ConfigSection]]:
+    """Return ``(cleaned_xml, redacted_count, sections)`` for a pfSense ``config.xml``.
+
+    The first two are those of :func:`redact_config_xml`. ``sections`` holds
+    each top-level element (each child of the root) in file order, cut from
+    the same cleaned text in the same pass. So a section holds exactly what
+    the whole answer holds at that place: the rules that depend on an open
+    element apply as in the whole file.
+
+    Raises :exc:`ConfigRedactionError` as :func:`redact_config_xml` does.
+    """
+    scan, redacted = _scanned(xml)
+    sections = [
+        ConfigSection(name, "".join(scan.out[first:after_last]), count)
+        for name, first, after_last, count in scan.sections
+    ]
+    return redacted, scan.count, sections
