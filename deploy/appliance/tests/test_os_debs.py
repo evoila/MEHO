@@ -14,6 +14,8 @@ that a release run of appliance-build.yml makes the OS-package file from.
   VM's files in a folder: the packages come to the folder of --os-debs.
 - The workflow and docs/RELEASING.md: the build fills the folder that the
   upload step reads, and the artifact has the name the release run reads.
+  The build job and the job of these tests close the home folder of the
+  runner user first.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ APPLIANCE = Path(__file__).resolve().parents[1]
 REPO = APPLIANCE.parents[1]
 OS_DEBS_SH = APPLIANCE / "cis" / "os-debs.sh"
 WORKFLOW = REPO / ".github" / "workflows" / "appliance-build.yml"
+TEST_WORKFLOW = REPO / ".github" / "workflows" / "linux-server-test.yml"
 RELEASING = REPO / "docs" / "RELEASING.md"
 VM_OS_DEBS = "/var/lib/meho-os-debs"
 ARCHIVE = "http://archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages"
@@ -1032,6 +1035,33 @@ class OsDebsArtifactTests(unittest.TestCase):
         name = step_value(artifact_step("upload-artifact", "/os-debs/*.deb"), "name")
 
         self.assertIn(f"`{name}`", RELEASING.read_text())
+
+
+CLOSE_HOME = 'run: chmod go-w "${HOME}"'
+
+
+class RunnerHomeFolderTests(unittest.TestCase):
+    """On the runners of the build, everyone can write the home folder of
+    the runner user, and the folder of --os-debs is below it. build.sh
+    refuses such a path, so the job closes the home folder first."""
+
+    def assert_closed_before(self, workflow: Path, job: str, start: str) -> None:
+        steps = workflow_steps(workflow, job)
+        [close] = [number for number, step in enumerate(steps) if CLOSE_HOME in step]
+        [run] = [
+            number
+            for number, step in enumerate(steps)
+            if any(line.startswith(start) for line in step)
+        ]
+        self.assertLess(close, run)
+
+    def test_the_build_job_closes_the_home_folder_before_the_build(self) -> None:
+        self.assert_closed_before(WORKFLOW, "build", "deploy/appliance/build.sh ")
+
+    def test_the_job_of_these_tests_closes_the_home_folder_before_them(self) -> None:
+        self.assert_closed_before(
+            TEST_WORKFLOW, "test", "run: python -m unittest discover -s deploy/appliance/tests "
+        )
 
 
 if __name__ == "__main__":

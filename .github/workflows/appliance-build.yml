@@ -158,6 +158,10 @@ jobs:
           ssh-keygen -q -t ed25519 -N '' -C "meho-appliance-build-${GITHUB_RUN_ID}" -f "${RUNNER_TEMP}/build-key"
           echo "MEHO_BUILD_SSH_KEY=${RUNNER_TEMP}/build-key" >> "${GITHUB_ENV}"
 
+      - name: Close the home folder of the runner user for other users
+        # build.sh takes the folder of --os-debs only when no other user can write a folder above it.
+        run: chmod go-w "${HOME}"
+
       - name: Build the OVA
         env:
           # The pool does not clean HOME between jobs, so govc must not keep

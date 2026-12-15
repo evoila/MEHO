@@ -257,6 +257,10 @@ jobs:
           MEHO_REQUIRE_APT_CHECK: '1'
         run: python -m unittest discover -s deploy/linux-server/tests -v
 
+      - name: Close the home folder of the runner user for other users
+        # The build job of appliance-build.yml does the same, so the build tests see the folders of that job.
+        run: chmod go-w "${HOME}"
+
       - name: Run the appliance build unit tests
         # The clean script against a fake build VM, the OVF rewrite against
         # the Ubuntu cloud image's descriptor, build.sh against a stub govc,
