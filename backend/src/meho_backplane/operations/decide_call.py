@@ -117,12 +117,13 @@ from meho_backplane.policy.model import (
     Cover,
     ModelAnswer,
     PolicyCells,
-    cells_of,
+    cells_for_call,
     column_of,
     decide,
     stricter,
 )
 from meho_backplane.policy.stamp import RuleStamp, keep_rule
+from meho_backplane.policy.store import connector_id_of
 from meho_backplane.targets.high_risk import is_high_risk
 
 if TYPE_CHECKING:
@@ -661,11 +662,20 @@ async def _inputs(facts: CallFacts, actor_sub: str | None) -> _Inputs:
             operator.tenant_id, descriptor, facts.target, facts.params, machine=machine
         )
     documents = facts.documents or await _policy_documents(operator)
-    cells, limits, _ = cells_of(documents.install, documents.tenant)
+    role = model_role(operator)
+    resolved_connector = facts.connector_id
+    if not resolved_connector and descriptor.impl_id and descriptor.version:
+        resolved_connector = connector_id_of(descriptor)
+    cells, limits = cells_for_call(
+        documents.install,
+        documents.tenant,
+        role=role,
+        connector_id=resolved_connector,
+    )
     below_role = machine and role_floor_denial(descriptor.op_id, operator.tenant_role) is not None
     return _Inputs(
         level=level,
-        role=model_role(operator),
+        role=role,
         # No agent rule counts for an open row, and none below the operation's role.
         cells=PolicyCells.default() if is_open_row(descriptor) or below_role else cells,
         limits=limits,

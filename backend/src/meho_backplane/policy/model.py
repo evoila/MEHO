@@ -6,8 +6,9 @@
 :func:`decide` reads only what it gets: the level in force
 (:mod:`meho_backplane.policy.level`), the caller column, the role, the
 admin's agent rules as cells, the outer limits, an operation rule and a
-cover. It names the rule that decided. No decision of MEHO calls it in this
-version.
+cover. It names the rule that decided. :func:`~meho_backplane.operations.decide_call.decide_call`
+calls it on every request, using :func:`cells_for_call` so per-role and
+per-connector ``agents`` rules apply directly at call time.
 
 The grid, in this order (the first step that fits decides):
 
@@ -50,7 +51,7 @@ from typing import Any, Final, Literal, NamedTuple
 
 from meho_backplane.operations.attribute_rules import LEVELS
 from meho_backplane.policy.agent_rules import ROLE_LIMITS as RULE_ROLE_LIMITS
-from meho_backplane.policy.agent_rules import AgentRule, rules_from_document
+from meho_backplane.policy.agent_rules import AgentRule, rule_for, rules_from_document
 from meho_backplane.policy.approvals_part import (
     OperationRule,
     Role,
@@ -70,6 +71,7 @@ __all__ = [
     "Cover",
     "ModelAnswer",
     "PolicyCells",
+    "cells_for_call",
     "cells_of",
     "column_of",
     "decide",
@@ -219,7 +221,7 @@ def _cell_runs(rules: list[AgentRule], level: str) -> bool:
 def cells_of(
     install_document: Any, tenant_document: Any
 ) -> tuple[PolicyCells, AgentLimits, Stricter]:
-    """The cells, the outer limits and the stricter approvals of the stored policies.
+    """The global cells, the outer limits and the stricter approvals of the stored policies.
 
     *install_document* is the install's stored policy, *tenant_document*
     the tenant's (``None`` when it has none). The rules (``agents``) come
@@ -243,3 +245,37 @@ def cells_of(
         limits,
         stricter_approvals(install_document, tenant_document),
     )
+
+
+def cells_for_call(
+    install_document: Any,
+    tenant_document: Any,
+    *,
+    role: Role,
+    connector_id: str | None,
+) -> tuple[PolicyCells, AgentLimits]:
+    """Resolve the effective agent cells and limits for one call's *role* and *connector_id*.
+
+    Uses :func:`~meho_backplane.policy.agent_rules.rule_for` per caller
+    column so connector-scoped and single-role ``agents`` rules take effect
+    directly at call time, while keeping outer limits, role limits, and
+    ``destructive`` waits enforced by :func:`decide`. Fails closed
+    (returns :meth:`PolicyCells.default`) when *connector_id* is missing or
+    blank so an unknown connector can never bypass a stricter connector rule.
+    """
+    limits = AgentLimits(
+        personal_agent=agent_limit(install_document, "personal_agent"),
+        service_agent=agent_limit(install_document, "service_agent"),
+    )
+    conn = connector_id.strip() if isinstance(connector_id, str) else ""
+    if not conn:
+        return PolicyCells.default(), limits
+    rules = rules_from_document(tenant_document)
+    cells: dict[str, Cell] = {}
+    for column in AGENT_COLUMNS:
+        matched = rule_for(rules, role, conn, caller=column)
+        for level in CELL_LEVELS:
+            cells[f"{column}_{level}"] = (
+                "run" if matched is not None and _at_or_below(level, matched.up_to) else "wait"
+            )
+    return PolicyCells(**cells), limits
