@@ -289,3 +289,82 @@ func TestConfirmGroupRegistersPrefer(t *testing.T) {
 		t.Fatal("confirm-group: --prefer flag not registered")
 	}
 }
+
+// confirmGroupCopiesBackplane fakes a backplane whose 409 names the
+// given copies when the request names no copy.
+func confirmGroupCopiesBackplane(t *testing.T, candidates []map[string]any) string {
+	t.Helper()
+	srv := mockBackplane(t, map[string]mockHandler{
+		confirmGroupPath: func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(t, w, 409, map[string]any{
+				"detail": map[string]any{
+					"detail":       "connector_scope_ambiguous",
+					"connector_id": preferTestConnector,
+					"candidates":   candidates,
+					"message":      "connector 'vmware-rest-9.0' is ambiguous",
+				},
+			})
+		},
+	})
+	t.Cleanup(srv.Close)
+	primeToken(t, srv.URL)
+	return srv.URL
+}
+
+// The 409 text offers --prefer only for a copy the 409 names, and names
+// the tenant's old copy under a former product name as one that cannot
+// be confirmed.
+func TestRunConfirmGroupOffersOnlyTheCopiesThe409Names(t *testing.T) {
+	tenantID := "00000000-0000-0000-0000-000000000001"
+	install := map[string]any{"product": "vmware", "version": "9.0", "impl_id": "vmware-rest", "tenant_id": nil}
+	tenant := map[string]any{"product": "vmware", "version": "9.0", "impl_id": "vmware-rest", "tenant_id": tenantID}
+	old := map[string]any{"product": "vsphere", "version": "9.0", "impl_id": "vmware-rest", "tenant_id": tenantID}
+	for _, tc := range []struct {
+		name       string
+		candidates []map[string]any
+		want       []string
+		notWant    []string
+	}{
+		{
+			name:       "tenant-and-install",
+			candidates: []map[string]any{install, tenant},
+			want:       []string{"--prefer tenant", "--prefer builtin"},
+			notWant:    []string{"vsphere", "cannot be confirmed"},
+		},
+		{
+			name:       "tenant-and-old-copy",
+			candidates: []map[string]any{tenant, old},
+			want:       []string{"--prefer tenant", `former product name "vsphere" cannot be confirmed`},
+			notWant:    []string{"--prefer builtin", "built-in connector"},
+		},
+		{
+			name:       "install-and-old-copy",
+			candidates: []map[string]any{install, old},
+			want:       []string{"--prefer builtin", `former product name "vsphere" cannot be confirmed`},
+			notWant:    []string{"--prefer tenant", "a connector in your tenant"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url := confirmGroupCopiesBackplane(t, tc.candidates)
+			cmd, _, errBuf := newConfirmGroupTestCmd()
+
+			err := runConfirmGroup(cmd, confirmGroupOptions{
+				ConnectorID: preferTestConnector, GroupKey: "vm", AsSuggested: true, BackplaneOverride: url,
+			})
+			if err == nil {
+				t.Fatal("expected an error for the 409 of several copies")
+			}
+			stderr := errBuf.String()
+			for _, want := range append([]string{errCodeScopeAmbiguous, preferTestConnector}, tc.want...) {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("stderr missing %q: %q", want, stderr)
+				}
+			}
+			for _, notWant := range tc.notWant {
+				if strings.Contains(stderr, notWant) {
+					t.Errorf("stderr should not name %q: %q", notWant, stderr)
+				}
+			}
+		})
+	}
+}

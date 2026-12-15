@@ -391,17 +391,12 @@ func renderHTTPStatus(
 				jsonOut,
 			)
 		}
-		if connectorID, ok := scopeAmbiguousConnectorID(body); ok {
+		if connectorID, candidates, ok := scopeAmbiguousConnectorID(body); ok {
 			return output.RenderError(cmd.ErrOrStderr(),
 				&output.StructuredError{
-					Code: errCodeScopeAmbiguous,
-					Detail: fmt.Sprintf(
-						"connector %q exists both as a built-in connector and as a connector "+
-							"in your tenant. Run the command again with --prefer tenant (your "+
-							"tenant's connector) or --prefer builtin (the built-in connector)",
-						connectorID,
-					),
-					Exit: output.ExitUnexpected,
+					Code:   errCodeScopeAmbiguous,
+					Detail: scopeAmbiguousText(connectorID, candidates),
+					Exit:   output.ExitUnexpected,
 				},
 				jsonOut,
 			)
@@ -437,24 +432,86 @@ func renderHTTPStatus(
 // is the same classifier the backplane sends in its 409 body.
 const errCodeScopeAmbiguous = "connector_scope_ambiguous"
 
+// scopeCandidate is one copy that a connector_scope_ambiguous error
+// names. A built-in copy has no tenant_id.
+type scopeCandidate struct {
+	Product  string  `json:"product"`
+	ImplID   string  `json:"impl_id"`
+	TenantID *string `json:"tenant_id"`
+}
+
 // scopeAmbiguousConnectorID reports whether a 409 body is the
 // backplane's connector_scope_ambiguous error, and returns the
-// connector id it names. Any other 409 (for example an invalid state
-// change on `enable`) returns ok=false.
-func scopeAmbiguousConnectorID(body []byte) (connectorID string, ok bool) {
+// connector id and the copies it names. Any other 409 (for example an
+// invalid state change on `enable`) returns ok=false.
+func scopeAmbiguousConnectorID(body []byte) (connectorID string, candidates []scopeCandidate, ok bool) {
 	var envelope struct {
 		Detail struct {
-			Detail      string `json:"detail"`
-			ConnectorID string `json:"connector_id"`
+			Detail      string           `json:"detail"`
+			ConnectorID string           `json:"connector_id"`
+			Candidates  []scopeCandidate `json:"candidates"`
 		} `json:"detail"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
-		return "", false
+		return "", nil, false
 	}
 	if envelope.Detail.Detail != errCodeScopeAmbiguous {
-		return "", false
+		return "", nil, false
 	}
-	return envelope.Detail.ConnectorID, true
+	return envelope.Detail.ConnectorID, envelope.Detail.Candidates, true
+}
+
+// scopeAmbiguousText is the text of a connector_scope_ambiguous error.
+// It offers --prefer only for a copy the error names, and names the
+// tenant's old copy under a former product name, which cannot be
+// confirmed. A tenant copy under the id's own product is the current
+// one: the product is the first part of impl_id, or the id itself when
+// it has no version (the backplane's rule for a connector id).
+func scopeAmbiguousText(connectorID string, candidates []scopeCandidate) string {
+	var tenant, builtin bool
+	var former string
+	for _, c := range candidates {
+		product, _, _ := strings.Cut(c.ImplID, "-")
+		if c.ImplID == "" {
+			product = connectorID
+		}
+		switch {
+		case c.TenantID == nil:
+			builtin = true
+		case c.Product == product:
+			tenant = true
+		default:
+			former = c.Product
+		}
+	}
+	if former == "" && tenant == builtin {
+		return fmt.Sprintf(
+			"connector %q exists both as a built-in connector and as a connector "+
+				"in your tenant. Run the command again with --prefer tenant (your "+
+				"tenant's connector) or --prefer builtin (the built-in connector)",
+			connectorID,
+		)
+	}
+	var copies, flags []string
+	if tenant {
+		copies = append(copies, "a connector in your tenant")
+		flags = append(flags, "--prefer tenant (your tenant's connector)")
+	}
+	if builtin {
+		copies = append(copies, "a built-in connector")
+		flags = append(flags, "--prefer builtin (the built-in connector)")
+	}
+	if former != "" {
+		copies = append(copies, fmt.Sprintf("your tenant's old copy under the former product name %q", former))
+	}
+	text := fmt.Sprintf("connector %q matches more than one copy: %s", connectorID, strings.Join(copies, ", "))
+	if len(flags) > 0 {
+		text += ". Run the command again with " + strings.Join(flags, " or ")
+	}
+	if former != "" {
+		text += fmt.Sprintf(". The old copy under the former product name %q cannot be confirmed", former)
+	}
+	return text
 }
 
 // errCodeConnectorInUse is the error code for a connector delete that

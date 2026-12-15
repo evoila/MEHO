@@ -828,8 +828,9 @@ class ReviewService:
     ) -> ConnectorScope:
         """Resolve ``(connector_id, tenant_id)`` for a mutating state/edit action.
 
-        *prefer* names the copy; *one_copy_only* (the console) picks the only
-        copy of a write that names none (:meth:`_resolve_picked_copy`).
+        *prefer* names the copy; *one_copy_only* (the console's writes and the
+        REST group confirm) picks the only copy of a write that names none
+        (:meth:`_resolve_picked_copy`).
 
         *builtin_needs_platform_admin* ``False`` skips the ``platform_admin``
         gate on a built-in row. :meth:`edit_op` passes it for an edit of only
@@ -858,12 +859,11 @@ class ReviewService:
         * neither → :class:`ConnectorNotFoundError` (the ``404``
           conflation every sibling method uses).
 
-        Unlike :meth:`_resolve_existing_scope` this does **not** raise
-        :class:`AmbiguousConnectorScopeError` when both a tenant row and a built-in row
-        exist (except with *one_copy_only*): the transition + edit surfaces never wired
-        the #1801 disambiguation (only ``/review`` has it), so they have always silently
-        acted on the tenant row in that case and that behaviour is deliberately
-        preserved. When ``tenant_id is None`` (the MCP admin path's explicit built-in
+        With *one_copy_only*, two or more copies raise
+        :class:`AmbiguousConnectorScopeError`, as :meth:`_resolve_existing_scope`
+        does. Without it, when both a tenant row and a built-in row exist, the
+        write acts on the tenant row: the REST and MCP enable, disable and edit
+        paths. When ``tenant_id is None`` (the MCP admin path's explicit built-in
         probe) the tenant branch is skipped and the built-in row is resolved (still
         behind the ``platform_admin`` gate). A cross-tenant ``tenant_id`` never
         reaches here: :meth:`_resolve_scope` -> :meth:`_authorize_scope` already
@@ -919,7 +919,7 @@ class ReviewService:
     async def _lock_copies_for_console_write(
         session: AsyncSession, scope: ConnectorScope, one_copy_only: bool
     ) -> None:
-        """Take, for a console write, the lock of the connector's product and implementation.
+        """Lock the connector's product and implementation for a write with *one_copy_only*.
 
         An import of the connector and the start step take this lock too
         (:func:`lock_connector_op_classes`), so no copy of the id comes or
@@ -964,7 +964,7 @@ class ReviewService:
         probe: Callable[[AsyncSession, ConnectorScope], Awaitable[bool]],
         builtin_needs_platform_admin: bool,
     ) -> ConnectorScope:
-        """The copy of a console write: the one *prefer* names, else the only copy of the id.
+        """The copy of a write with *one_copy_only*: the one *prefer* names, else the only copy.
 
         A named copy resolves as :meth:`_resolve_named_writable_scope` does.
         For a write that names no copy, one read of the copies
@@ -972,7 +972,7 @@ class ReviewService:
         the write goes to exactly that copy: no second query chooses one. Two
         or more copies raise :class:`AmbiguousConnectorScopeError` (the
         ``409`` of the drawer). A copy under a former product name is refused
-        as on the other write paths. A console write holds the lock of an
+        as on the other write paths. Such a write holds the lock of an
         import of the connector from before this read until its commit
         (:meth:`_resolve_writable_scope`), so an import of a second copy
         commits before the read or after the write.
@@ -1006,7 +1006,7 @@ class ReviewService:
         policy_edit: bool = False,
         scope: ConnectorScope | None = None,
     ) -> None:
-        """Refuse a console write (*one_copy_only*), before its commit, that the copies forbid.
+        """Refuse a write with *one_copy_only*, before its commit, that the copies forbid.
 
         *scope* is the tenant scope of a write that found its connector
         already; without it the id is read here (:meth:`_resolve_scope`).

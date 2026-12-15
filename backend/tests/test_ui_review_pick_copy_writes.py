@@ -225,7 +225,7 @@ def test_a_platform_admin_reader_gets_both_copies_in_the_picker_of_a_bulk_confir
     assert _state(other) == _UNCHANGED
 
 
-def _rest_confirm_as_the_person(platform_admin: bool) -> Any:
+def _rest_confirm_as_the_person(platform_admin: bool, role: TenantRole) -> Any:
     """The group confirm of the drawer, sent to REST by the same person: no copy named."""
     app = FastAPI()
     app.add_middleware(AuditMiddleware)
@@ -236,7 +236,7 @@ def _rest_confirm_as_the_person(platform_admin: bool) -> Any:
         key,
         sub=_OP_ADMIN,
         tenant_id=str(_TENANT_A),
-        tenant_role=TenantRole.TENANT_ADMIN.value,
+        tenant_role=role.value,
         platform_admin=platform_admin,
     )
     clear_jwks_cache()
@@ -249,14 +249,22 @@ def _rest_confirm_as_the_person(platform_admin: bool) -> Any:
         )
 
 
-@pytest.mark.parametrize("platform_admin", [False, True], ids=["admin", "platform-admin"])
+@pytest.mark.parametrize(
+    ("role", "platform_admin"),
+    [
+        (TenantRole.TENANT_ADMIN, False),
+        (TenantRole.TENANT_ADMIN, True),
+        (TenantRole.OPERATOR, False),
+    ],
+    ids=["admin", "platform-admin", "operator"],
+)
 def test_rest_and_the_console_refuse_a_group_confirm_that_names_no_copy_alike(
-    monkeypatch: pytest.MonkeyPatch, platform_admin: bool
+    monkeypatch: pytest.MonkeyPatch, role: TenantRole, platform_admin: bool
 ) -> None:
     """With two copies, REST and the drawer give the same 409 and name the same copies."""
     _seed_two_copies()
-    rest = _rest_confirm_as_the_person(platform_admin)
-    person = _Person(monkeypatch, TenantRole.TENANT_ADMIN, platform_admin=platform_admin)
+    rest = _rest_confirm_as_the_person(platform_admin, role)
+    person = _Person(monkeypatch, role, platform_admin=platform_admin)
     try:
         console = person.post(f"{_REVIEW}/groups/resources/confirm-attributes")
     finally:

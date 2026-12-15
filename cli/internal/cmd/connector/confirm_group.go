@@ -63,9 +63,11 @@ func newConfirmGroupCmd() *cobra.Command {
 			"cannot_be_undone, runs_caller_code, turns_off_safeguard,\n" +
 			"interrupts_service, deletes). A missing operation or attribute refuses\n" +
 			"the whole request, and nothing is stored.\n\n" +
-			"If the id matches both a built-in connector and a connector in\n" +
-			"your tenant, the command stops with an error that names both, and\n" +
-			"confirms nothing. Pass --prefer tenant or --prefer builtin to pick one.\n\n" +
+			"If the id matches more than one copy (a built-in connector, a\n" +
+			"connector in your tenant, or your tenant's old copy under a former\n" +
+			"product name), the command stops with an error that names them, and\n" +
+			"confirms nothing. Pass --prefer tenant or --prefer builtin to pick one.\n" +
+			"The old copy cannot be confirmed.\n\n" +
 			"Only a person may confirm (a machine login is refused).\n\n" +
 			"Role: tenant_admin (platform_admin for a built-in connector).",
 		Args:          cobra.ExactArgs(2),

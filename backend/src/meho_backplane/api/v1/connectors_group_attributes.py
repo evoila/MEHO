@@ -54,8 +54,9 @@ __all__ = [
 
 router = APIRouter(prefix="/api/v1/connectors", tags=["connectors"])
 
-#: The role is checked against the resolved scope, in the service.
-_require_signed_in = Depends(require_role(TenantRole.READ_ONLY))
+#: An Operator of the tenant, as in the console's review drawer; the role
+#: the confirm needs is checked against the resolved copy, in the service.
+_require_operator = Depends(require_role(TenantRole.OPERATOR))
 
 #: The copy to confirm, when the connector id matches more than one copy:
 #: the same value as the ``prefer`` of the review and of the console.
@@ -172,7 +173,7 @@ async def confirm_group_attributes_endpoint(
     connector_id: str,
     group_key: str,
     body: ConfirmGroupAttributesBody,
-    operator: Operator = _require_signed_in,
+    operator: Operator = _require_operator,
     prefer: CopyName | None = _PREFER_QUERY,
 ) -> ConfirmGroupAttributesResponse:
     """Confirm the nine attributes of every imported operation of one group.
@@ -185,7 +186,9 @@ async def confirm_group_attributes_endpoint(
     the group deletes (it was imported before MEHO stored the import's delete
     decision): the text says how many operations, names the first ten, and
     gives the two ways out, a new import of the API file or explicit answers.
-    Nothing is written on a ``400``. ``403``
+    Nothing is written on a ``400``. ``403 insufficient_role`` for a person
+    below Operator in the tenant (a platform admin counts as an Admin), before
+    any copy is named. ``403``
     for a machine login, for a person without ``platform_admin`` on an
     install import, and for a person who is not an Admin of the tenant on a
     tenant import. ``404`` for
@@ -193,6 +196,9 @@ async def confirm_group_attributes_endpoint(
     connector only under a former product name. ``409
     connector_scope_ambiguous`` names both copies when the id matches two
     copies and *prefer* names none, as in the console.
+
+    The confirm takes the import lock of the connector, as the console does,
+    so it waits while an import of that connector runs.
     """
     return await confirm_group_attributes(
         connector_id, group_key, body, operator, prefer=prefer, one_copy_only=True

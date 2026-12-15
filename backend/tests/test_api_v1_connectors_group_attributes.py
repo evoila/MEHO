@@ -654,6 +654,93 @@ async def test_confirm_with_two_copies_confirms_only_the_named_copy(client: Test
     assert all(row.effect is None for row in await _rows_of(tenant_id=tenant))
 
 
+_NINE = (
+    "effect",
+    "credential",
+    "changes_rights",
+    "caller_address",
+    "cannot_be_undone",
+    "runs_caller_code",
+    "turns_off_safeguard",
+    "interrupts_service",
+    "deletes",
+)
+
+
+async def _install_copy() -> list[tuple[Any, ...]]:
+    """The install-wide copy's operations, each with its op id and its nine attributes."""
+    rows = await _rows_of(tenant_id=None)
+    return sorted((row.op_id, *(getattr(row, name) for name in _NINE)) for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_confirm_with_two_copies_and_prefer_tenant_confirms_only_the_tenant_copy(
+    client: TestClient,
+) -> None:
+    tenant = uuid.uuid4()
+    await _seed_rows(tenant_id=tenant)
+    await _seed_rows(tenant_id=None)
+    install_before = await _install_copy()
+    key, token = _token(tenant_id=tenant)
+
+    response = _post(client, key, token, f"{_CONFIRM}?prefer=tenant", {"as_suggested": True})
+
+    assert response.status_code == 200, response.text
+    assert await _confirmed_by(tenant) == "op-tenant_admin"
+    assert all(row.effect is not None for row in await _rows_of(tenant_id=tenant))
+    assert await _confirmed_by(None) is None
+    assert await _install_copy() == install_before
+
+
+@pytest.mark.asyncio
+async def test_confirm_with_an_unknown_prefer_is_refused(client: TestClient) -> None:
+    tenant = uuid.uuid4()
+    await _seed_rows(tenant_id=tenant)
+    key, token = _token(tenant_id=tenant)
+
+    response = _post(client, key, token, f"{_CONFIRM}?prefer=global", {"as_suggested": True})
+
+    assert response.status_code == 422, response.text
+    assert await _confirmed_by(tenant) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("copies", ["two-copies", "one-copy"])
+async def test_a_reader_is_refused_before_any_copy_is_named(
+    client: TestClient, copies: str
+) -> None:
+    tenant = uuid.uuid4()
+    await _seed_rows(tenant_id=tenant)
+    if copies == "two-copies":
+        await _seed_rows(tenant_id=None)
+    key, token = _token(tenant_id=tenant, role="read_only")
+
+    response = _post(client, key, token, _CONFIRM, {"as_suggested": True})
+
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "insufficient_role"
+    assert "candidates" not in response.text
+    assert "connector_scope_ambiguous" not in response.text
+    assert await _confirmed_by(tenant) is None
+
+
+@pytest.mark.asyncio
+async def test_a_platform_admin_in_the_readers_group_names_a_copy_and_confirms_it(
+    client: TestClient,
+) -> None:
+    """The effective role counts: a platform admin counts as an Admin of the tenant."""
+    tenant = uuid.uuid4()
+    await _seed_rows(tenant_id=tenant)
+    await _seed_rows(tenant_id=None)
+    key, token = _token(tenant_id=tenant, role="read_only", platform_admin=True)
+
+    response = _post(client, key, token, f"{_CONFIRM}?prefer=builtin", {"as_suggested": True})
+
+    assert response.status_code == 200, response.text
+    assert await _confirmed_by(None) == "op-read_only"
+    assert await _confirmed_by(tenant) is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "body",
