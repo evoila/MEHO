@@ -71,11 +71,6 @@ _RUNNER_LOGIN: Final = (
     "Only a runner login reaches this route. The role is copied into the login "
     "that the runner builds, so it stays the login's own role."
 )
-_NOT_CALLED: Final = "No MEHO code calls it."
-_OLD_EVALUATOR: Final = (
-    "It reads the asker of the old policy evaluator, which only "
-    "policy/shadow.py builds. " + _NOT_CALLED
-)
 _REFUSAL_TEXT: Final = (
     "It only shows the group: the text of a refusal names it. It decides nothing."
 )
@@ -178,48 +173,6 @@ ALLOWED: Final[tuple[Stays, ...]] = (
         "_fact_values",
         ("facts.tenant_role",),
         "The role stored with a push subscription. " + _STORED_ROLE,
-    ),
-    # Code that no MEHO code calls.
-    Stays("policy/shadow.py", "asker_of", (_ROLE_TEXT,), _NOT_CALLED),
-    Stays(
-        "policy/approve.py",
-        "_is_admin",
-        ("asker.tenant_role is TenantRole.TENANT_ADMIN",),
-        _OLD_EVALUATOR,
-    ),
-    Stays("policy/approve.py", "_tenant_role", ("asker.tenant_role",), _OLD_EVALUATOR),
-    Stays(
-        "policy/approve.py",
-        "_role",
-        ("asker.tenant_role is TenantRole.OPERATOR",),
-        _OLD_EVALUATOR,
-    ),
-    Stays(
-        "policy/evaluate.py",
-        "_agent",
-        ("asker.tenant_role is TenantRole.READ_ONLY",),
-        _OLD_EVALUATOR,
-    ),
-    Stays(
-        "policy/evaluate.py",
-        "admin_console_rights_change",
-        ("asker.tenant_role is TenantRole.TENANT_ADMIN",),
-        _OLD_EVALUATOR,
-    ),
-    Stays(
-        "policy/floors.py",
-        "reader_change_floor",
-        (
-            "asker.tenant_role is not TenantRole.READ_ONLY",
-            "reader_change_refusal(asker.tenant_role, is_change=ASKS_FOR_CHANGE in asked.op_class)",
-        ),
-        _OLD_EVALUATOR,
-    ),
-    Stays(
-        "policy/floors.py",
-        "call_floors",
-        ("role_floor_denial(asked.op_id, asker.tenant_role)",),
-        _OLD_EVALUATOR,
     ),
     # The decision of a call.
     Stays(
@@ -415,64 +368,6 @@ def test_every_allowed_read_has_a_reason_and_none_is_for_the_helper() -> None:
         assert (entry.module, entry.function) != HELPER, f"{where}: the helper needs no entry"
         assert len(entry.reason.split()) >= 5, f"{where}: no reason"
         assert entry.reason.rstrip().endswith("."), where
-
-
-#: The old policy evaluator. Its reads are allowed because no MEHO code calls it.
-_OLD_EVALUATOR_MODULES: Final[frozenset[str]] = frozenset(
-    {"policy/shadow.py", "policy/approve.py", "policy/evaluate.py", "policy/floors.py"}
-)
-
-
-def _imported(source: str, module: str) -> set[str]:
-    """The modules that the code of *module* imports, as paths like ``policy/shadow.py``."""
-    package = module.split("/")[:-1]
-    found: set[str] = set()
-    for node in ast.walk(ast.parse(source, filename=module)):
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                parts = package[: len(package) - node.level + 1]
-                base = ".".join([meho_backplane.__name__, *parts, *filter(None, [node.module])])
-            else:
-                base = node.module or ""
-            names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
-        else:
-            continue
-        prefix = meho_backplane.__name__ + "."
-        found.update(
-            name.removeprefix(prefix).replace(".", "/") + ".py"
-            for name in names
-            if name.startswith(prefix)
-        )
-    return found
-
-
-def test_no_other_module_imports_the_old_policy_evaluator() -> None:
-    """The reason "no MEHO code calls it" holds: only these modules import each other."""
-    importers = {
-        module
-        for module in modules_of(SOURCE_ROOT)
-        if module not in _OLD_EVALUATOR_MODULES
-        and _OLD_EVALUATOR_MODULES
-        & _imported((SOURCE_ROOT / module).read_text(encoding="utf-8"), module)
-    }
-    listed = {entry.module for entry in ALLOWED if _NOT_CALLED in entry.reason}
-
-    assert importers == set()
-    assert listed == _OLD_EVALUATOR_MODULES
-
-
-def test_an_import_of_the_old_policy_evaluator_is_found() -> None:
-    absolute = "from meho_backplane.policy.shadow import asker_of\n"
-    by_name = "from meho_backplane.policy import evaluate\n"
-    relative = "def late():\n    from .floors import call_floors\n"
-    other = "from meho_backplane.policy import fixed_rules\nimport ast\n"
-
-    assert _imported(absolute, "operations/made_up.py") >= {"policy/shadow.py"}
-    assert _imported(by_name, "operations/made_up.py") >= {"policy/evaluate.py"}
-    assert _imported(relative, "policy/made_up.py") >= {"policy/floors.py"}
-    assert not _imported(other, "operations/made_up.py") & _OLD_EVALUATOR_MODULES
 
 
 def test_a_module_that_is_not_there_fails_the_guard(tmp_path: Path) -> None:

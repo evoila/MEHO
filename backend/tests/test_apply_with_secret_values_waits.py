@@ -30,7 +30,6 @@ from meho_backplane.db.models import ApprovalRequestStatus, PermissionVerdict
 from meho_backplane.operations._validate import CREDENTIAL_WAIT_NOTE, compute_params_hash
 from meho_backplane.operations.approval_handoff import ApprovalExecutionPayload
 from meho_backplane.operations.approval_queue import create_pending_request, get_request
-from meho_backplane.policy.evaluate import Verdict
 from meho_backplane.settings import get_settings
 from tests._time_limits import coverage_time_limit
 from tests.test_credential_calls_always_wait import (
@@ -274,10 +273,9 @@ async def test_an_apply_with_a_secret_looking_value_waits_for_a_person(
     if granted:
         await _name_in_every_grant([apply_row])
 
-    today, reason, shadow = await _gate(operator, apply_row, {"manifest": manifest})
+    today, reason = await _gate(operator, apply_row, {"manifest": manifest})
 
     assert today is PermissionVerdict.NEEDS_APPROVAL, reason
-    assert shadow is Verdict.WAIT, reason
     assert "auto-granted" not in reason
     if operator.principal_kind is PrincipalKind.SERVICE:
         assert reason.endswith(CREDENTIAL_WAIT_NOTE), reason

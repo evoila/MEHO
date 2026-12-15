@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The old policy evaluator does not run on an approval.
+"""The approve rule and the rule stamp, with no old policy evaluator.
 
-* The approve path does not ask the old evaluator and writes no
-  ``policy_shadow_mismatch`` line.
-* A stricter approve entry decides who may approve.
+* A stricter approve entry decides who may approve, and no
+  ``policy_shadow_mismatch`` line is written.
 * A rule that decided has no shadow mark.
 """
 
@@ -22,7 +21,6 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.operations.approval_queue import ApprovePolicy
 from meho_backplane.operations.approval_rights import approve_right
-from meho_backplane.policy import shadow
 from meho_backplane.policy.stamp import RuleStamp
 from meho_backplane.settings import get_settings
 
@@ -114,21 +112,4 @@ def test_a_stricter_entry_decides_who_approves(role: TenantRole) -> None:
             policy=policy,
         )
     assert right.may_approve is (role is TenantRole.TENANT_ADMIN)
-    assert _mismatches(logs) == []
-
-
-def test_the_approve_path_does_not_ask_the_old_evaluator(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def boom(*_a: Any, **_k: Any) -> Any:
-        raise AssertionError("the old evaluator ran")
-
-    monkeypatch.setattr(shadow, "may_approve", boom)
-    with capture_logs() as logs:
-        right = approve_right(
-            _operator("person"),
-            _request(requester="other", level="caution"),
-            policy=ApprovePolicy(),
-        )
-    assert right.may_approve is True
     assert _mismatches(logs) == []

@@ -433,7 +433,7 @@ def test_only_the_decision_of_a_call_imports_the_new_model() -> None:
     """The model decides through ``decide_call`` and ``call_level``, and nowhere else.
 
     The one approve rule (``approve_rule``) decides who may approve, in the
-    approve of a request, of a run approval and in the shadow and explain rule,
+    approve of a request, of a run approval and in the explain rule,
     and in the check of the person who approved, when the run goes on after an
     approval. The list of who may decide a request (``approval_deciders``),
     which explain and the web console show, asks it too. The policy page of
@@ -453,6 +453,5 @@ def test_only_the_decision_of_a_call_imports_the_new_model() -> None:
         "operations/call_level.py",
         "operations/decide_call.py",
         "operations/run_approvals.py",
-        "policy/approve.py",
         "ui/routes/policy/page.py",
     ]

@@ -735,8 +735,7 @@ finds the field, and returns a copy of the operation with
     `credential_grant_reason` and `never_covered_reason`): none covers an
     op of any credential class, stored on the row or given by its op id.
     Grant create and a run approval request refuse such an op, and an
-    existing grant or run approval does not run it. The shadow policy marks
-    use the same check (`policy/shadow.py`).
+    existing grant or run approval does not run it.
   - The call trace (`flight_recorder/capture.py` and `typed.py`, through
     `classify_body_exclusion`): no request body and no answer body is
     recorded. For a stored `credential_write`, the trace address also

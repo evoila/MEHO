@@ -37,15 +37,6 @@ from meho_backplane.operations._audit import (
     policy_rule_payload,
     policy_rule_var,
 )
-from meho_backplane.policy.evaluate import (
-    Asked,
-    Asker,
-    Decision,
-    Lookups,
-    RuleRef,
-    Verdict,
-    evaluate,
-)
 from meho_backplane.policy.stamp import RuleStamp, deciding_rule, row_rule
 from tests._agent_grants import give_read_everything
 from tests._oidc_jwt_helpers import make_rsa_keypair, mint_token, public_jwks
@@ -71,7 +62,6 @@ _CAUTION_OP = "POST:/repos/{owner}/{repo}/labels"
 _CREDENTIAL_OP = "GET:/repos/{owner}/{repo}/deploy-token"
 _DESTRUCTIVE_OP = "DELETE:/repos/{owner}/{repo}"
 _PARAMS = {"owner": "example-org", "repo": "example-repo", "body": {}}
-_EVALUATE = "meho_backplane.policy.shadow.evaluate_call"
 
 
 def _seed(op_id: str = _CAUTION_OP, *, method: str = "POST", safety_level: str = "caution") -> None:
@@ -230,19 +220,6 @@ def test_an_agents_credential_read_waits(token_caller: Any) -> None:
     assert row.policy_rule == "model:waits_for_person"
 
 
-# ------------------------------------------------------------ the gate decided
-
-
-def _other_answer(**_kwargs: Any) -> Decision:
-    rule = RuleRef(source="default", rule_id="person.token.caution", text="made up for the test")
-    return Decision(verdict=Verdict.RUN, rule=rule)
-
-
-def _wait_answer(**_kwargs: Any) -> Decision:
-    rule = RuleRef(source="default", rule_id="person.web.caution", text="made up for the test")
-    return Decision(verdict=Verdict.WAIT, rule=rule)
-
-
 # ------------------------------------------------------------- the stamp alone
 
 
@@ -259,20 +236,6 @@ def test_deciding_rule_keeps_the_evaluators_rule_when_it_agrees() -> None:
 def test_deciding_rule_names_the_gate_otherwise(kept: RuleStamp | None) -> None:
     rule = deciding_rule(kept, "deny")
     assert (rule.label(), rule.shadow) == ("gate:deny", kept)
-
-
-def test_the_floor_order_names_a_tie_by_the_later_floor() -> None:
-    roles = frozenset({TenantRole.OPERATOR.value})
-    asker = Asker(kind="agent", sub="example-agent", tenant_id=_TENANT_A, roles=roles)
-    asked = Asked(
-        connector_id=_CONNECTOR,
-        op_id=_CREDENTIAL_OP,
-        risk="caution",
-        op_class=frozenset({"credential_waits"}),
-    )
-    # The agent has a grant, so the floors decide and not the missing grant.
-    decision = evaluate(asker, asked, Lookups(agent_grant=(Verdict.RUN, "row")))
-    assert (decision.verdict, decision.rule.rule_id) == (Verdict.WAIT, "token_runs_only_safe")
 
 
 # ------------------------------------- a check after the gate refuses the call

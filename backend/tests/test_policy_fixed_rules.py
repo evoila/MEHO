@@ -11,7 +11,6 @@ and no platform admin can lower. These tests check:
   a service login and a hosted agent run);
 * that the call gate gives the same answer as before the module, for each
   rule and each kind of caller, also when the caller holds a grant;
-* that the rule ids of ``policy/floors.py`` come from the module;
 * that over the approval table every row with a fixed rule gets one.
 """
 
@@ -419,15 +418,8 @@ def test_the_policy_change_ops_are_the_policy_operations() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The floors and the approval table
+# The approval table
 # ---------------------------------------------------------------------------
-
-
-def test_the_floors_take_their_rule_ids_from_the_module() -> None:
-    from meho_backplane.policy import floors
-
-    assert floors.DESTRUCTIVE_WAITS is fixed_rules.DESTRUCTIVE_WAITS
-    assert floors.CREDENTIAL_WAITS is fixed_rules.CREDENTIAL_WAITS
 
 
 #: Operations a person approves on each call for a reason that is not a

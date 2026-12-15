@@ -54,7 +54,6 @@ from meho_backplane.operations.typed_register import (
     register_typed_operation,
 )
 from meho_backplane.policy.fixed_rules import DELETE_WAITS, fixed_rule_for
-from meho_backplane.policy.shadow import asked_of
 from meho_backplane.redaction.flight_recorder.families import classify_body_exclusion
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
@@ -209,15 +208,6 @@ async def test_run_approval_list_sees_the_delete_name() -> None:
 
     with pytest.raises(RunApprovalValidationError, match="delete-shaped"):
         await request
-
-
-@pytest.mark.usefixtures("_registered_ops")
-async def test_shadow_marks_see_the_delete_name() -> None:
-    descriptor = await _delete_descriptor()
-
-    asked = asked_of(descriptor, connector_id=_CONNECTOR, target=None)
-
-    assert "delete_shaped" in asked.op_class, asked.op_class
 
 
 @pytest.mark.usefixtures("_registered_ops")
