@@ -429,8 +429,12 @@ role for the highest level in force of the list:
   request.
 - A refusal is 403 `approval_group_required: ...`; the text names the
   entry, the rule and the roles that may approve.
-- An entry that is a change of rights: never the requester and never a
-  person behind it (`rights_change_required`).
+- An entry whose operation MEHO marks as a change of rights
+  (`is_rights_change_op` in `operations/grant_approval.py`): nobody
+  approves it (`rights_change_required`). An operation that MEHO does not
+  mark, but that declares "changes rights", goes by its level in force:
+  at `dangerous` a list can cover it; on a high-risk target it is
+  `destructive`, and no list covers it.
 
 **Who may turn a pending list down.** `RunApprovalService.revoke` on a
 `pending` list asks the same function as the approve
@@ -441,11 +445,11 @@ person who may not approve the list may not turn it down, the answer is
 
 Nobody can approve two kinds of list:
 
-- A list with a change of rights. Nobody can turn it down either, also
-  not an Admin or a Platform Admin: the turn-down gets the answer of the
-  approve (`rights_change_required`). The list stays pending and covers
-  no call. It ends when the add-on ends its run (`.../{id}/end`) or at
-  `expires_at`.
+- A list with an operation that MEHO marks as a change of rights.
+  Nobody can turn it down either, also not an Admin or a Platform Admin:
+  the turn-down gets the answer of the approve (`rights_change_required`).
+  The list stays pending and covers no call. It ends when the add-on ends
+  its run (`.../{id}/end`) or at `expires_at`.
 - A list with an entry whose operation or target MEHO cannot find. That
   entry counts as `destructive` in a turn-down, so only a person with the
   role for the strictest level ends such a list.

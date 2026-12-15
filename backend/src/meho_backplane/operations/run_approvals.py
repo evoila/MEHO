@@ -146,17 +146,19 @@ _log = structlog.get_logger(__name__)
 #: :func:`~meho_backplane.op_classes.declare_root_shell`.
 ROOT_SHELL_REFUSAL = "runs a command as root on the host; a person approves each call"
 
-#: Why a run approval list with a change of rights cannot be approved.
+#: Why a run approval list with an operation that MEHO marks as a change of
+#: rights (:func:`~meho_backplane.operations.grant_approval.is_rights_change_op`)
+#: cannot be approved.
 RIGHTS_CHANGE_IN_LIST = (
-    "This is a change of rights. A run approval list never covers it: "
-    "a person approves each call in the web console."
+    "MEHO marks this operation as a change of rights. A run approval list never "
+    "covers it: a person approves each call in the web console."
 )
 
-#: Why a run approval list with a change of rights cannot be turned down.
+#: Why such a run approval list cannot be turned down.
 RIGHTS_CHANGE_TURN_DOWN = (
-    "This is a change of rights. A run approval list never covers it, so nobody "
-    "approves or turns down this list. It covers no call, and it ends when the "
-    "add-on ends its run or when it expires."
+    "MEHO marks this operation as a change of rights. A run approval list never "
+    "covers it, so nobody approves or turns down this list. It covers no call, "
+    "and it ends when the add-on ends its run or when it expires."
 )
 
 #: Why a block revoked a run approval. It names no admin and no block reason.
@@ -435,8 +437,9 @@ async def _check_may_decide(
        the stricter entries of the stored policy files. So the person
        needs the role for the highest level in force of the list.
 
-    Nobody can approve a list with a change of rights, so nobody can turn
-    it down. It stays pending and covers no call, until the add-on ends its
+    Nobody can approve a list with an operation that MEHO marks as a change
+    of rights (:func:`_check_rights_changes`), so nobody can turn it down.
+    It stays pending and covers no call, until the add-on ends its
     run or the list expires. Nobody can approve a list with an entry whose
     operation or target MEHO cannot find either. That entry counts as
     ``destructive`` in a turn-down, so only a person with the role for the
@@ -451,10 +454,13 @@ async def _check_may_decide(
 
 
 def _check_rights_changes(row: RunApproval, *, decision: str) -> None:
-    """Refuse the list when an entry is a change of rights.
+    """Refuse the list when an entry is an operation that MEHO marks as a change of rights.
 
-    A run approval list never covers a change of rights (a person approves
-    each call in the web console), so nobody approves such a list. The
+    A run approval list never covers such an operation
+    (:func:`~meho_backplane.operations.grant_approval.is_rights_change_op`): a
+    person approves each call in the web console. So nobody approves such a
+    list. An operation that MEHO does not mark, but that declares "changes
+    rights", goes by its level in force (:func:`_entry_level`). The
     turn-down gets the same answer, for every role: a person who may not
     approve the list may not turn it down. *decision* sets only the words
     of the refusal.
