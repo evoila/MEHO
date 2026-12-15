@@ -18,12 +18,17 @@
 /docs/decisions/ @damir-topic
 
 # The signing of the appliance's OS-package file: the public key in the OVA,
-# the build and the workflow that check it, the script that makes the signed
-# file, and the update step that trusts the key. A change to the key and to
-# its checks in one pull request is caught by no test, so the release owner
-# must approve every change to these files. See docs/RELEASING.md.
-/deploy/appliance/os-packages-key.asc @damir-topic
-/deploy/appliance/build.sh @damir-topic
-/deploy/appliance/os-packages.sh @damir-topic
-/.github/workflows/appliance-build.yml @damir-topic
-/deploy/linux-server/lib/update.sh @damir-topic
+# the scripts that check it, package it and sign the file, the workflow that
+# checks it for a release, and the update step that trusts it. A change to
+# the key and to its checks in one pull request is caught by no test, so
+# the team release-cutters (the release owner and one more person) reviews
+# every change to these files. CODEOWNERS itself is on the list, so no pull
+# request can take these lines away without that review.
+# See docs/RELEASING.md ("Who reviews a change of the key").
+/deploy/appliance/os-packages-key.asc @evoila/release-cutters
+/deploy/appliance/build.sh @evoila/release-cutters
+/deploy/appliance/os-packages.sh @evoila/release-cutters
+/deploy/appliance/os-packages-keyring.sh @evoila/release-cutters
+/.github/workflows/appliance-build.yml @evoila/release-cutters
+/deploy/linux-server/lib/update.sh @evoila/release-cutters
+/.github/CODEOWNERS @evoila/release-cutters

@@ -275,6 +275,15 @@ date apt would refuse its OS updates. Any other run without the file
 builds an OVA without the key and says so in one `[note]` line; that OVA
 cannot take an OS update.
 
+**Who reviews a change of the key.** A pull request that changes the key
+file and its checks together is caught by no test. So `.github/CODEOWNERS`
+names the team `release-cutters` for `os-packages-key.asc`, `build.sh`,
+`os-packages.sh`, `os-packages-keyring.sh`, `appliance-build.yml`,
+`deploy/linux-server/lib/update.sh` and CODEOWNERS itself, and GitHub asks
+this team to review every change to them. The review is required only
+when the rules of `main` ask for a code owner's review ("Require review
+from Code Owners" in the ruleset of `main`).
+
 **Change the key.** A key change reaches only the appliances that take
 the OS-package files of the releases below, in this order. An appliance
 may skip MEHO versions in between, but it must take one OS-package file
