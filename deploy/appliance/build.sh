@@ -99,7 +99,8 @@ Usage:
   --os-debs <dir>
                  The folder for the OS packages of the build, one .deb file
                  for every OS package in the OVA. Default: <out-dir>/os-debs.
-                 Its .deb files of an earlier build go; other files stay.
+                 Its .deb files of an earlier build go when step 3 brings
+                 the new ones; other files stay.
                  Every folder of the path to it must belong to you or to
                  root, and no other user may be able to write one of them.
   --from-step N  Go on from step N with the build VM that exists: 2 the
@@ -562,11 +563,11 @@ os_debs_path_closed() {
 
 # prepare_os_debs_dir: the folder of --os-debs, before the build VM is
 # touched. The release signs the files in it, so only the user of the build
-# can change the folder and the way to it. Its .deb files of an earlier
-# build go now, so none is left also when this build stops; every other
-# file stays.
+# can change the folder and the way to it. No file in it goes here: the
+# packages of an earlier build stay until step 3 brings the new ones, so a
+# start that stops before that keeps them.
 prepare_os_debs_dir() {
-    local parent name there
+    local parent name there state
     parent=$(dirname -- "$OS_DEBS_DIR")
     name=$(basename -- "$OS_DEBS_DIR")
     # First the part of the way that exists, so no folder is made in a
@@ -579,40 +580,61 @@ prepare_os_debs_dir() {
     mkdir -p -- "$parent"
     os_debs_path_closed "$parent"
     OS_DEBS_DIR=${CLOSED_PATH%/}/$name
-    [[ ! -L $OS_DEBS_DIR ]] ||
-        fail "$OS_DEBS_DIR is a link, so the OS packages are not safe in it." \
-            "name the folder itself with --os-debs."
-    mkdir -p -- "$OS_DEBS_DIR"
-    [[ -O $OS_DEBS_DIR ]] ||
-        fail "The folder $OS_DEBS_DIR belongs to another user, so the OS packages are not safe in it." \
-            "name a folder of your own with --os-debs."
+    # mkdir without -p fails when the name exists, also as a link, so a
+    # folder that it makes is new and belongs to the user of the build.
+    if mkdir -- "$OS_DEBS_DIR" 2>/dev/null; then
+        return 0
+    fi
+    # The name exists. One read of the name itself, with no link followed,
+    # gives its kind and its owner, so no link can come between two checks.
+    state=$(LC_ALL=C stat -c '%u %F' -- "$OS_DEBS_DIR" 2>/dev/null) || state=""
+    case $state in
+        "$EUID directory") ;;
+        *" symbolic link")
+            fail "$OS_DEBS_DIR is a link, so the OS packages are not safe in it." \
+                "name the folder itself with --os-debs."
+            ;;
+        *" directory")
+            fail "The folder $OS_DEBS_DIR belongs to another user, so the OS packages are not safe in it." \
+                "name a folder of your own with --os-debs."
+            ;;
+        "")
+            fail "The build cannot make the folder $OS_DEBS_DIR." \
+                "check your rights in $(dirname -- "$OS_DEBS_DIR"), or name another folder with --os-debs."
+            ;;
+        *)
+            fail "$OS_DEBS_DIR is not a folder, so it cannot hold the OS packages." \
+                "name a folder with --os-debs."
+            ;;
+    esac
     chmod go-w -- "$OS_DEBS_DIR"
-    rm -f -- "$OS_DEBS_DIR"/*.deb
 }
 
 # collect_os_debs: the OS packages that the hardening downloaded on the
 # build VM (cis/os-debs.sh) go to the folder of --os-debs. The release makes
-# the OS-package file from them. The copy lands in a folder inside the
-# folder of --os-debs, which only the user of the build can change, and the
-# build reads it back there: the files have the checksums of the files on
-# the build VM. The folder on the build VM goes, so it is not in the OVA.
-# Without packages the build stops here.
+# the OS-package file from them. The .deb files of an earlier build go
+# first, so the folder never holds packages of two builds. The copy lands in
+# a folder that this run makes inside the folder of --os-debs, which only
+# the user of the build can change, and the build reads it back there: the
+# files have the checksums of the files on the build VM. Only the folder
+# that this run made is removed. The folder on the build VM goes, so it is
+# not in the OVA. Without packages the build stops here.
 #
 # The hardening has closed the firewall by now, so the build VM no longer
 # reaches the Ubuntu archive and step 3 cannot run again on it. After a
 # failure here, only a new build helps.
 collect_os_debs() {
-    local build_host=$BUILD_USER@${MEHO_BUILD_ADDRESS%/*} want got count
-    local incoming=$OS_DEBS_DIR/.from-build-vm
+    local build_host=$BUILD_USER@${MEHO_BUILD_ADDRESS%/*} want got count incoming
     local new_build="the build VM is hardened and no longer reaches the Ubuntu archive, so step 3 cannot run again on it. Destroy it with 'govc vm.destroy $VM' and run the build again from step 1."
-    rm -rf -- "$incoming"
-    if ! scp_build -r "$build_host:$BUILD_VM_OS_DEBS" "$incoming"; then
+    rm -f -- "$OS_DEBS_DIR"/*.deb
+    incoming=$(mktemp -d "$OS_DEBS_DIR/.from-build-vm.XXXXXX")
+    if ! scp_build -r "$build_host:$BUILD_VM_OS_DEBS" "$incoming/debs"; then
         rm -rf -- "$incoming"
         fail "The OS packages did not come back from the build VM." \
             "check the free space in $OS_DEBS_DIR and the connection to the build VM. Then: $new_build"
     fi
     want=$(ssh_build "cd $BUILD_VM_OS_DEBS && sha256sum -- *.deb | LC_ALL=C sort") || want=""
-    got=$(cd "$incoming" && sha256sum -- *.deb 2>/dev/null | LC_ALL=C sort) || got=""
+    got=$(cd "$incoming/debs" && sha256sum -- *.deb 2>/dev/null | LC_ALL=C sort) || got=""
     if [[ -z $want || $got != "$want" ]]; then
         rm -rf -- "$incoming"
         [[ -n $want ]] ||
@@ -622,7 +644,7 @@ collect_os_debs() {
             "check the free space in $OS_DEBS_DIR. Then: $new_build"
     fi
     ssh_build "sudo rm -rf $BUILD_VM_OS_DEBS"
-    mv -- "$incoming"/*.deb "$OS_DEBS_DIR/"
+    mv -- "$incoming"/debs/*.deb "$OS_DEBS_DIR/"
     rm -rf -- "$incoming"
     count=$(wc -l <<<"$got")
     ok "the $count OS packages of this build are in $OS_DEBS_DIR, for the OS-package file of the release"

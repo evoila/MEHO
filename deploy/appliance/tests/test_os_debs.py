@@ -682,10 +682,12 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         log = self.ssh_lines()
         [harden] = [line for line in log if "harden.sh" in line]
         self.assertIn(f"--os-debs {VM_OS_DEBS}", harden)
-        # The copy lands inside the folder of the packages, and the build
-        # compares the checksums there.
+        # The copy lands in a folder that this run made inside the folder
+        # of the packages, and the build compares the checksums there.
         [copy] = [line for line in log if line.startswith("scp ") and VM_OS_DEBS in line]
-        self.assertTrue(copy.endswith(f":{VM_OS_DEBS} {self.out_debs}/.from-build-vm"), copy)
+        self.assertRegex(
+            copy, rf":{VM_OS_DEBS} {re.escape(str(self.out_debs))}/\.from-build-vm\.\w{{6}}/debs$"
+        )
         # Gone from the build VM before the clean, so not in the OVA.
         self.assertFalse(self.vm_debs.exists())
         removed = next(i for i, line in enumerate(log) if f"sudo rm -rf {VM_OS_DEBS}" in line)
@@ -724,6 +726,51 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         )
         self.assertEqual("not a package\n", (self.out_debs / "notes.txt").read_text())
         self.assertEqual("kept\n", (self.out_debs / "more" / "kept.deb").read_text())
+
+    def test_a_folder_of_the_user_with_the_name_of_the_copy_stays(self) -> None:
+        mine = self.out_debs / ".from-build-vm"
+        mine.mkdir(parents=True)
+        (mine / "notes.txt").write_text("my notes\n")
+
+        for stops in (False, True):
+            with self.subTest(the_copy_fails=stops):
+                if stops:
+                    self.env["SCP_FAILS"] = "1"
+
+                self.run_build("--from-step", "3")
+
+                self.assertEqual("my notes\n", (mine / "notes.txt").read_text())
+                # The folder that the run made for the copy is gone.
+                self.assertEqual(
+                    [mine], [path for path in self.out_debs.iterdir() if path.is_dir()]
+                )
+
+    def test_a_new_start_after_step_3_keeps_the_packages_for_the_export(self) -> None:
+        # Step 3 is done, and the stand-in stops the build at the clean.
+        first = self.run_build("--from-step", "3")
+        self.assertIn("== Step 4: clean for copying", first.stdout)
+        packages = {name: f"content of {name}\n" for name in FILES}
+
+        def on_the_runner() -> dict[str, str]:
+            return {path.name: path.read_text() for path in self.out_debs.iterdir()}
+
+        self.assertEqual(packages, on_the_runner())
+
+        # A start with the default command stops, because the build VM exists.
+        self.found.write_text(f"/dc/vm/meho-appliance/{test_build.VM}\n")
+        again = self.run_build()
+
+        self.assertEqual(1, again.returncode, again.stdout)
+        self.assertIn(f"The VM {test_build.VM} already exists in vCenter.", again.stderr)
+        self.assertEqual(packages, on_the_runner())
+
+        # The build goes on at the clean. Step 3 does not run again, so
+        # these files are the only copy of the packages.
+        last = self.run_build("--from-step", "4")
+
+        self.assertNotIn("== Step 3", last.stdout)
+        self.assertIn("== Step 4: clean for copying", last.stdout)
+        self.assertEqual(packages, on_the_runner())
 
     def test_a_folder_that_others_could_write_is_closed_for_them(self) -> None:
         self.out_debs.mkdir(parents=True)
@@ -834,6 +881,42 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
 
         self.assert_refused_before_step_1(result, f"{self.out_debs} is a link")
 
+    def test_a_link_that_comes_while_the_build_makes_the_folder_is_refused(self) -> None:
+        """In a folder like /tmp, another user can put a link in the place
+        where the build is about to make its folder. The link here points
+        to a folder of the user of the build, so the owner of the folder
+        behind the link says nothing. The stand-in mkdir puts the link
+        there right before the real mkdir runs."""
+        sticky = self.root / "sticky"
+        sticky.mkdir()
+        sticky.chmod(0o1777)
+        behind = self.root / "behind"
+        behind.mkdir()
+        folder = sticky / "os-debs"
+        write_stub(
+            self.root / "bin" / "mkdir",
+            f"""#!/bin/sh
+for last in "$@"; do :; done
+if [ "$last" = "{folder}" ] && [ ! -L "$last" ]; then ln -s "{behind}" "$last"; fi
+exec {shutil.which("mkdir")} "$@"
+""",
+        )
+
+        result = self.run_build("--from-step", "3", "--os-debs", str(folder))
+
+        self.assert_refused_before_step_1(result, f"{folder} is a link")
+        self.assertTrue(folder.is_symlink())
+        self.assertEqual([], list(behind.iterdir()))
+
+    def test_a_file_in_place_of_the_folder_is_refused(self) -> None:
+        (self.root / "out").mkdir()
+        self.out_debs.write_text("not a folder\n")
+
+        result = self.run_build()
+
+        self.assert_refused_before_step_1(result, f"{self.out_debs} is not a folder")
+        self.assertEqual("not a folder\n", self.out_debs.read_text())
+
     def test_a_folder_below_a_folder_like_tmp_is_taken(self) -> None:
         # Everyone can write a folder with the sticky bit, but only the
         # owner renames or removes what is in it.
@@ -877,11 +960,20 @@ class BuildCollectsOsDebsTests(unittest.TestCase):
         self.assertEqual(FILES, sorted(path.name for path in (work / "os-debs").iterdir()))
 
 
-def workflow_steps() -> list[list[str]]:
-    """Each step of the workflow as its lines, without comments. A step is
+def workflow_steps(workflow: Path = WORKFLOW, job: str | None = None) -> list[list[str]]:
+    """Each step of the workflow as its lines, without comments, in the
+    order of the file. With a job, only the steps of that job. A step is
     found by what it does, not by its title: a title may change."""
     steps: list[list[str]] = []
-    for line in WORKFLOW.read_text().splitlines():
+    in_jobs = False
+    here = None
+    for line in workflow.read_text().splitlines():
+        if line == "jobs:":
+            in_jobs = True
+        elif in_jobs and re.fullmatch(r"  [\w-]+:", line):
+            here = line.strip().rstrip(":")
+        if job is not None and here != job:
+            continue
         if line.startswith("      - "):
             steps.append([line[8:].strip()])
         elif line.startswith("        ") and steps:
