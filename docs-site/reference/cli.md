@@ -1381,6 +1381,7 @@ meho connector confirm-group <connector_id> <group_key> [flags]
 - `--backplane` — backplane URL to query (defaults to the URL recorded by the most recent `meho login`)
 - `--file` — JSON file with one answer per imported operation of the group
 - `--json` — emit machine-readable JSON to stdout instead of the human summary
+- `--prefer` — which connector to use when the id matches both a built-in connector and one in your tenant: tenant, builtin, or legacy (your tenant's old copy stored under a former product name; the copy delete removes first) (default: stop with an error that asks you to pick one)
 
 ### `meho connector delete`
 
