@@ -61,10 +61,12 @@ func newConfigShowCmd() *cobra.Command {
 			"Use when the operator needs to inspect the pfSense\n" +
 			"configuration. For structured gateway data, prefer:\n" +
 			"  meho pfsense network gateway\n\n" +
-			"MEHO stores no copy of the answer, so it must fit one\n" +
-			"answer. A configuration that is too large comes back with no\n" +
-			"XML and with the list of its top-level elements and their\n" +
-			"lengths. Read one of them with --section <name>.\n\n" +
+			"MEHO keeps no result handle for this answer, so it must fit\n" +
+			"one answer; an approved request keeps its answer. A\n" +
+			"configuration that is too large comes back with no XML and\n" +
+			"with the list of its top-level elements and their lengths.\n" +
+			"Read one of them with --section <name>. An empty --section\n" +
+			"is refused, and no call is sent.\n\n" +
 			"The human render prints the first 40 lines of the XML and\n" +
 			"the total length. --json emits the full OperationResult\n" +
 			"envelope including the config_xml string and redacted_count.\n\n" +
@@ -76,11 +78,22 @@ func newConfigShowCmd() *cobra.Command {
 			"  id=$(meho pfsense config show --target fw-01 --json | jq -r .extras.approval_request_id)\n" +
 			"  # A person approves the request. Then wait until the result is stored:\n" +
 			"  until meho approvals result \"$id\" --json | jq -e '.result != null or (.status != \"pending\" and .status != \"approved\")' >/dev/null; do sleep 5; done\n" +
-			"  meho approvals result \"$id\" --json | jq -er .result.result.config_xml > config.xml",
+			"  # Write to a temporary file that only you can read. It replaces\n" +
+			"  # config.xml only when jq found the XML:\n" +
+			"  out=config.xml; tmp=$(mktemp \"$out.XXXXXX\")\n" +
+			"  if meho approvals result \"$id\" --json | jq -er .result.result.config_xml > \"$tmp\"; then mv \"$tmp\" \"$out\"; else rm -f \"$tmp\"; fi",
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// An empty name would ask for the whole configuration.
+			if cmd.Flags().Changed("section") && section == "" {
+				return output.RenderError(cmd.ErrOrStderr(),
+					output.Unexpected("--section needs the name of one top-level element, "+
+						"for example filter; leave the flag out to read the whole configuration"),
+					jsonOut,
+				)
+			}
 			return runConfigShow(cmd, targetName, section, jsonOut, backplaneOverride)
 		},
 	}
