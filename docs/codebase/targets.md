@@ -48,10 +48,13 @@ agent's own `preview_operation` gets this card only with
 typed write that needs no approval
 (`operations/preview_needs_switch.py`). A
 settings file that adds or changes a target is applied only in the web
-console ([settings.md](settings.md)). The guard
-`tests/test_targets_register_always_waits.py` fails when an operation of
-the target registry that makes or changes a target can be covered by a
-standing grant, a run approval or an agent grant.
+console ([settings.md](settings.md)). The tests in
+`tests/test_targets_register_and_update_approval.py` pin the cover:
+for a service login, a standing grant or a run approval runs
+`targets.register` (`dangerous`), and `targets.update` (`destructive`)
+waits under both. An agent grant does not let an agent run
+`targets.register`. Every operation of the target registry that makes or
+changes a target needs approval.
 
 **A call the target model refuses is refused at once.** `targets.register`
 and `targets.update` each register a params check
@@ -821,9 +824,9 @@ from Vault there.
   a 422 alert. The `targets.probe` operation gives the same result as a
   call, with its `error_code`.
 - **A machine login gets only the own path, unless a person approves.**
-  Every call of `targets.register` waits for a person, so a machine
-  login's call runs only after approval. The handler still checks a
-  machine login's call that runs with no person's approval: it may store
+  A call of `targets.register` by a machine login waits for a person,
+  unless a standing grant or a run approval covers it. The handler checks
+  a machine login's call that runs with no person's approval: it may store
   only the new target's own path
   `tenants/<tenant_id>/<name>`, or no path (`secret_ref: null`). MEHO
   also refuses the own path when another target of the tenant, live or

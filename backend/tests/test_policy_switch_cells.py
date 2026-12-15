@@ -86,6 +86,12 @@ _FACTS: dict[str, dict[str, Any]] = {
 }
 #: A ``dangerous`` operation that reads a credential.
 _CREDENTIAL_READ = "cellbox.secret.read"
+#: A ``dangerous`` operation that connects to an address the caller gives.
+_CALLER_ADDRESS = "cellbox.box.ping"
+_ADDRESS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"host": {"type": "string", "x-meho-caller-address": True}},
+}
 
 
 def _op_id(level: str) -> str:
@@ -97,7 +103,9 @@ async def _handler(target: Any, params: dict[str, Any]) -> dict[str, Any]:
     return {"done": True}
 
 
-async def _register(op_id: str, level: str, **facts: Any) -> None:
+async def _register(
+    op_id: str, level: str, *, parameter_schema: dict[str, Any] | None = None, **facts: Any
+) -> None:
     embedding = AsyncMock()
     embedding.encode_one.return_value = [0.1] * 384
     embedding.encode.return_value = [[0.1] * 384]
@@ -108,7 +116,7 @@ async def _register(op_id: str, level: str, **facts: Any) -> None:
         handler=_handler,
         summary="Work on a box.",
         description="Works on one box of a made-up product.",
-        parameter_schema={"type": "object"},
+        parameter_schema=parameter_schema or {"type": "object"},
         when_to_use=None,
         safety_level=level,
         requires_approval=level == "destructive",
@@ -295,6 +303,41 @@ async def test_a_standing_grant_runs_a_dangerous_credential_read(
         _caller("service_agent", "Operator"), rows[_CREDENTIAL_READ], target, decide_only=False
     )
     assert (got, rule) == ("run", "model:standing_grant_runs")
+
+
+@pytest.mark.asyncio
+async def test_a_standing_grant_runs_a_dangerous_call_to_an_address_from_the_caller(
+    box: tuple[dict[str, EndpointDescriptor], Target],
+) -> None:
+    """A declared operation with an address from the caller is covered by its level.
+
+    It waits for a person with no grant, and a matching standing grant runs it.
+    """
+    _, target = box
+    await _register(
+        _CALLER_ADDRESS,
+        "dangerous",
+        parameter_schema=_ADDRESS_SCHEMA,
+        **{**_NONE, "effect": "read", "caller_address": True},
+    )
+    async with get_sessionmaker()() as session:
+        row = (
+            await session.scalars(
+                select(EndpointDescriptor).where(EndpointDescriptor.op_id == _CALLER_ADDRESS)
+            )
+        ).one()
+        session.expunge_all()
+    service = _caller("service_agent", "Operator")
+
+    assert await _ask(service, row, target, decide_only=False) == (
+        "wait",
+        "model:waits_for_person",
+    )
+    await _grant(_CALLER_ADDRESS)
+    assert await _ask(service, row, target, decide_only=False) == (
+        "run",
+        "model:standing_grant_runs",
+    )
 
 
 @pytest.mark.asyncio

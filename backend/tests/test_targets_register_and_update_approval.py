@@ -1,24 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Making a new target, and changing one, always waits for a person.
+"""Making a new target and changing one: who waits, and what a cover runs.
 
-* **Each kind of caller** -- a service login with a standing grant on
-  ``targets.register``, a service login inside a run with a run approval
-  that lists it, an agent with a grant that allows it, and a person with a
-  token: each call waits, makes one approval request and writes no target.
-  After a person approves, the target exists with the values the approval
-  card showed.
+* **A wait** -- an agent with a grant that allows ``targets.register``, and
+  a person with a token: each call waits, makes one approval request and
+  writes no target. After a person approves, the target exists with the
+  values the approval card showed.
+* **A cover** -- ``targets.register`` declares all nine facts and is
+  ``dangerous``. For a service login, a standing grant on it, or a run
+  approval that lists it, runs the call at once and stores the target.
 * **The approval card** of ``targets.register`` shows the name, product,
   host, ``fqdn``, port, the login reference (``secret_ref``, the default one
   when the call leaves it out) and every ``extras`` key and value; a value
   under a secret-like name is hidden.
 * **``extras``** -- a ``targets.update`` call that changes only ``extras``
-  waits too, also under a standing grant, and its card shows the old and the
-  new ``extras`` with secret-like values hidden.
+  waits too, also under a standing grant (``targets.update`` is
+  ``destructive``), and its card shows the current and the new ``extras`` with
+  secret-like values hidden.
 * **Guard** -- every operation of the target registry that makes or changes
-  a target needs approval, and no standing grant, run approval or agent
-  grant can cover it.
+  a target needs approval.
 """
 
 from __future__ import annotations
@@ -61,7 +62,6 @@ from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
 )
-from meho_backplane.operations.service_grants import never_covered_reason
 from meho_backplane.settings import get_settings
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
@@ -257,7 +257,7 @@ async def _person_with_token() -> Any:
     ],
     ids=["agent-grant", "person-token"],
 )
-async def test_every_caller_waits_and_the_approved_target_has_the_card_values(
+async def test_an_agent_grant_and_a_token_call_wait_and_the_approved_target_has_the_card_values(
     call: Any, name: str
 ) -> None:
     result = await call()
@@ -281,6 +281,27 @@ async def test_every_caller_waits_and_the_approved_target_has_the_card_values(
     }
     assert stored == {key: card[key] for key in stored}
     assert row.extras == card["extras"]
+
+
+@pytest.mark.parametrize(
+    ("call", "name"),
+    [
+        (_service_with_grant, "svc-granted"),
+        (_service_in_approved_run, "svc-run"),
+    ],
+    ids=["service-standing-grant", "service-run-approval"],
+)
+async def test_a_cover_runs_the_register_call_of_a_service_login(call: Any, name: str) -> None:
+    """A standing grant or a run approval runs ``targets.register`` at once.
+
+    The operation declares all nine facts and is ``dangerous``, so its level
+    decides the cover.
+    """
+    result = await call()
+
+    assert result.status == "ok", result
+    assert await _requests() == []
+    assert await _target(name) is not None
 
 
 async def test_the_card_shows_a_given_secret_ref_as_sent() -> None:
@@ -363,12 +384,10 @@ async def _target_writes() -> list[EndpointDescriptor]:
         return [row for row in rows if "write" in (row.tags or [])]
 
 
-async def test_no_grant_or_run_approval_covers_an_op_that_makes_or_changes_a_target() -> None:
+async def test_every_op_that_makes_or_changes_a_target_needs_approval() -> None:
     writes = await _target_writes()
 
     assert {TARGETS_REGISTER_OP_ID, TARGETS_UPDATE_OP_ID} <= {row.op_id for row in writes}
     for row in writes:
         # requires_approval keeps an agent grant from running the call at once.
         assert row.requires_approval is True, row.op_id
-        # never_covered_reason keeps standing grants and run approvals off it.
-        assert never_covered_reason(row) is not None, row.op_id
