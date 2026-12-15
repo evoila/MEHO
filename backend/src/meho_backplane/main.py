@@ -63,6 +63,7 @@ from meho_backplane.agents import (
     start_grant_expiry_sweeper,
     stop_grant_expiry_sweeper,
 )
+from meho_backplane.api.block_list_unreadable import block_list_unreadable_handler
 from meho_backplane.api.openapi_maturity import inject_maturity_extensions
 from meho_backplane.api.request_validation import request_validation_exception_handler
 from meho_backplane.api.v1.addon_capability import router as api_v1_addon_capability_router
@@ -179,6 +180,7 @@ from meho_backplane.auth.jwt import (
     AUDIENCE_NOT_CONFIGURED_REMEDIATION,
     keycloak_readiness_probe,
 )
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.auth.role_refusal import RoleRefusedError, role_refused_handler
 from meho_backplane.auth.vault import plain_login_mount, vault_readiness_probe
 from meho_backplane.broadcast import (
@@ -1211,6 +1213,10 @@ app.add_exception_handler(Exception, web_server_error_handler)
 # Its own exception type, so it is matched before the two above and
 # keeps the wording this handler was added for.
 app.add_exception_handler(RoleRefusedError, role_refused_handler)
+# A route outside an operation call where the block list cannot be read (policy
+# explain, the test read of the target form) answers 503
+# ``principal_block_check_unavailable``, as the sign-in check does.
+app.add_exception_handler(PrincipalBlockUnavailableError, block_list_unreadable_handler)
 # A 422 for a bad request body that encodes even when the refused input
 # holds a lone surrogate (FastAPI's stock handler answers that with a 500).
 app.add_exception_handler(RequestValidationError, request_validation_exception_handler)

@@ -596,10 +596,15 @@ class UISessionMiddleware:
         except PrincipalBlockedError:
             await _send_text(send, status.HTTP_403_FORBIDDEN, PRINCIPAL_BLOCKED_MESSAGE)
             return
-        except PrincipalBlockUnavailableError:
-            await _send_text(
-                send, status.HTTP_503_SERVICE_UNAVAILABLE, "MEHO cannot check the block list."
-            )
+        except PrincipalBlockUnavailableError as exc:
+            # The answer of every route: the console's error page for a page
+            # the browser opens, else 503 ``principal_block_check_unavailable``.
+            # Imported here: that module imports the console's error pages,
+            # which import this package.
+            from meho_backplane.api.block_list_unreadable import block_list_unreadable_handler
+
+            response = await block_list_unreadable_handler(Request(scope, receive), exc)
+            await response(scope, receive, send)
             return
 
         if loaded is None:

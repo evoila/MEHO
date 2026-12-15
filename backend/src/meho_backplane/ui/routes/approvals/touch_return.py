@@ -46,6 +46,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalPresenceChallenge, ApprovalRequest
 from meho_backplane.db.timestamps import as_utc
 from meho_backplane.operations.approval_presence import TouchChallengeError, use_touch
+from meho_backplane.operations.approval_queue import ApprovalAskerBlockedError
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.flow import (
     OAuthFlowError,
@@ -257,7 +258,9 @@ async def finish_touch(
        audit row. A failed touch does not stop the approve.
     4. Approved: send the browser to the result page. Not approved: show
        the result page at once, with the reason and the HTTP status of the
-       refusal (``401``, ``403`` or ``409``).
+       refusal (``401``, ``403`` or ``409``). When the login that asked is
+       blocked, or the block list cannot be read, the page says the
+       sentence of the approve dialog: the request waits.
     """
     _pending, touch, session_id = await _flow_of(request, state, checked=True)
     if touch.request_id != request_id:
@@ -285,6 +288,7 @@ async def finish_touch(
         )
 
     refused: int | None = None
+    refused_text: str | None = None
     approval: ApprovalRequest | None = None
     try:
         approval = await _routes._commit_decision(
@@ -305,6 +309,8 @@ async def finish_touch(
             audit_error={"error_code": _routes._refusal_code(exc.detail)},
         )
         refused = exc.status_code
+        if isinstance(exc.__cause__, ApprovalAskerBlockedError):
+            refused_text = str(exc.detail)
     log.info(
         "ui_approval_touch_done",
         approval_request_id=str(request_id),
@@ -317,7 +323,12 @@ async def finish_touch(
     response: Response
     if approval is None:
         response = await render_touch_page(
-            request, session, request_id, touch=recorded[0], refused=refused
+            request,
+            session,
+            request_id,
+            touch=recorded[0],
+            refused=refused,
+            refused_text=refused_text,
         )
         if refused is not None:
             response.status_code = refused

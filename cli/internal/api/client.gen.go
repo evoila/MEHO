@@ -87864,9 +87864,6 @@ func ParseBlockedPeoplePageUiBlockedPeopleGetResponse(rsp *http.Response) (*Bloc
 		}
 		response.JSON503 = &dest
 
-	case rsp.StatusCode == 503:
-		// Content-type (text/plain) unsupported
-
 	}
 
 	return response, nil
@@ -87903,9 +87900,6 @@ func ParseBlockPersonUiBlockedPeoplePostResponse(rsp *http.Response) (*BlockPers
 			return nil, err
 		}
 		response.JSON503 = &dest
-
-	case rsp.StatusCode == 503:
-		// Content-type (text/plain) unsupported
 
 	}
 
@@ -87970,9 +87964,6 @@ func ParseUnblockPersonUiBlockedPeopleUnblockPostResponse(rsp *http.Response) (*
 		response.JSON503 = &dest
 
 	case rsp.StatusCode == 403:
-	// Content-type (text/plain) unsupported
-
-	case rsp.StatusCode == 503:
 		// Content-type (text/plain) unsupported
 
 	}

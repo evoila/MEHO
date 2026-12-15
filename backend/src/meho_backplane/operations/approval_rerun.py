@@ -72,11 +72,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.delegation import ACTOR_SUB_KEY, resolve_actor_sub
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus, AuditEventClass
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._errors import result_audit_commit_failed, result_denied
-from meho_backplane.operations._principal_block_gate import BLOCKED_ERROR_CODE
+from meho_backplane.operations._principal_block_gate import (
+    BLOCKED_ERROR_CODE,
+    UNAVAILABLE_ERROR_CODE,
+)
 from meho_backplane.operations._secret_values import asks_reveal
 from meho_backplane.operations._validate import params_hash_matches
 from meho_backplane.operations.approval_object_check import object_changed_since_request
@@ -138,6 +142,7 @@ _ACCEPTED_STATUS_CODE: Final = 202
 _FORBIDDEN_STATUS_CODE: Final = 403
 _CONFLICT_STATUS_CODE: Final = 409
 _PARAMS_REQUIRED_STATUS_CODE: Final = 422
+_UNAVAILABLE_STATUS_CODE: Final = 503
 
 
 def _log() -> Any:
@@ -405,6 +410,19 @@ async def _refuse(
     reason: str | None = None,
 ) -> ApprovalError:
     """Write the audit row of a refused re-run and return *error* to raise."""
+    await _audit_refusal(operator, request, code=code, status=status, reason=reason)
+    return error
+
+
+async def _audit_refusal(
+    operator: Operator,
+    request: ApprovalRequest,
+    *,
+    code: str,
+    status: int,
+    reason: str | None = None,
+) -> None:
+    """Write the audit row of a refused re-run."""
     from meho_backplane.db.engine import get_sessionmaker
 
     extra: dict[str, Any] = {"result_status": "refused", "refusal": code}
@@ -426,7 +444,6 @@ async def _refuse(
         refusal=code,
         operator_sub=operator.sub,
     )
-    return error
 
 
 async def _refuse_reveal(operator: Operator, request: ApprovalRequest) -> RerunRevealRefusedError:
@@ -779,6 +796,8 @@ async def rerun_failed_request(
         RerunRightsRefusedError: A new call of the caller would be refused now.
         RerunRoleTooLowError: The caller's role is below ``operator``.
         RerunRevealRefusedError: The params send ``reveal_secret: true``.
+        PrincipalBlockUnavailableError: A check finds the block list unreadable.
+            The refused re-run has its audit row.
     """
     from meho_backplane.db.engine import get_sessionmaker
     from meho_backplane.mcp.registry import role_at_least
@@ -795,7 +814,16 @@ async def rerun_failed_request(
         raise
     await _check_caller(operator, request, role_too_low=role_too_low)
 
-    effective_params, target, reveal_secret = await _check_rerun(operator, request, params)
+    try:
+        effective_params, target, reveal_secret = await _check_rerun(operator, request, params)
+    except PrincipalBlockUnavailableError:
+        # A check finds the block list unreadable: the re-run does not start, and
+        # the request stays failed. The route answers 503
+        # ``principal_block_check_unavailable``.
+        await _audit_refusal(
+            operator, request, code=UNAVAILABLE_ERROR_CODE, status=_UNAVAILABLE_STATUS_CODE
+        )
+        raise
     if asks_reveal(params) and not may_return_secret_values(operator):
         raise await _refuse_reveal(operator, request)
 
