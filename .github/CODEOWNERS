@@ -8,14 +8,16 @@
 # The connector kit: the MEHO names a connector package may import. A change
 # to backend/connector-kit/kit-names.json is a change to what connector
 # packages may use, so the kit owner must approve it. The kit owner is the
-# program owner until the program owner names someone else. GitHub does not
-# count an approval by the person who opened the pull request, so a kit
-# change opened by the kit owner needs another code owner to approve it.
+# program owner until the program owner names someone else; here the owner
+# is the team release-cutters, which holds the program owner and one more
+# person. GitHub does not count an approval by the person who opened the
+# pull request, so a change opened by one member is approved by the other.
 # See docs/decisions/2026-11-01-connector-kit.md (decision 3).
-/backend/connector-kit/ @damir-topic
+/backend/connector-kit/ @evoila/release-cutters
 
-# Decision records: the project owner reviews every change to a decided rule.
-/docs/decisions/ @damir-topic
+# Decision records: the team release-cutters, which holds the project owner,
+# reviews every change to a decided rule.
+/docs/decisions/ @evoila/release-cutters
 
 # The signing of the appliance's OS-package file: the public key in the OVA,
 # the scripts that check it, package it and sign the file, the workflow that
