@@ -627,3 +627,66 @@ func TestPrintConfigShowTruncatesAt40Lines(t *testing.T) {
 		t.Errorf("expected truncation note for >40 lines; got:\n%s", out)
 	}
 }
+
+// TestPrintConfigShowListsTheSections — an answer with no XML and a
+// list of sections renders the note and each section with its length.
+func TestPrintConfigShowListsTheSections(t *testing.T) {
+	r := &CallResult{
+		Status: "ok",
+		OpID:   "pfsense.config.show",
+		Result: json.RawMessage(`{"config_xml":null,"length":0,"redacted_count":2,` +
+			`"sections":{"system":5120,"filter":394907},` +
+			`"note":"The configuration is too large for one answer."}`),
+	}
+	var buf bytes.Buffer
+	printConfigShow(&buf, r)
+	out := buf.String()
+	for _, want := range []string{
+		"note: The configuration is too large for one answer.",
+		"sections (read one with --section <name>):",
+		"filter  394907 chars",
+		"system  5120 chars",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("printConfigShow output missing %q; got:\n%s", want, out)
+		}
+	}
+	if strings.Index(out, "filter  ") > strings.Index(out, "system  ") {
+		t.Errorf("sections are not sorted by name; got:\n%s", out)
+	}
+}
+
+// TestConfigShowParamsCarryTheSection — no --section sends no params;
+// --section sends the one name.
+func TestConfigShowParamsCarryTheSection(t *testing.T) {
+	if got := configShowParams(""); got != nil {
+		t.Fatalf("no section should send no params; got %+v", got)
+	}
+	got := configShowParams("filter")
+	if len(got) != 1 || got["section"] != "filter" {
+		t.Fatalf("section should be the only param; got %+v", got)
+	}
+}
+
+// TestConfigShowHelpShowsTheStepsOfAWaitingCall — the help names the
+// section flag and reads the XML from the stored result of the approved
+// request, not from the answer of the first call.
+func TestConfigShowHelpShowsTheStepsOfAWaitingCall(t *testing.T) {
+	cmd := newConfigShowCmd()
+	if cmd.Flags().Lookup("section") == nil {
+		t.Fatal("config show has no --section flag")
+	}
+	for _, want := range []string{
+		".extras.approval_request_id",
+		"meho approvals result \"$id\" --json",
+		".result.result.config_xml",
+		"--section filter",
+	} {
+		if !strings.Contains(cmd.Example, want) {
+			t.Errorf("example missing %q; got:\n%s", want, cmd.Example)
+		}
+	}
+	if strings.Contains(cmd.Example, "jq -r .result.config_xml") {
+		t.Errorf("example reads the XML from the first answer; got:\n%s", cmd.Example)
+	}
+}

@@ -35,7 +35,7 @@ local users and VPN access:
 | --- | --- | --- |
 | `identity` | `pfsense.about` | read-only fingerprint |
 | `config` | `pfsense.version` | read-only version summary |
-| `config` | `pfsense.config.show` | read-only XML dump, known secrets removed; a person approves each call |
+| `config` | `pfsense.config.show` | read-only XML dump, known secrets removed; with the shipped policy a call waits for a person |
 | `firewall` | `pfsense.firewall.rules`, `pfsense.firewall.state`, `pfsense.mgmt_flow.summary` | read-only |
 | `firewall` | `pfsense.filter.rule.add` (`dangerous`), `pfsense.filter.rule.delete` (`destructive`) | writes; wait for a second person to approve |
 | `nat` | `pfsense.nat.rules` | read-only |
@@ -260,7 +260,9 @@ replaced in `redacted_count`. Everything else is unchanged. If the secrets
 cannot be removed safely, the op returns no XML and an error instead.
 Free-text fields (descriptions, notes, cron or shell commands, custom config
 text, URLs) are returned as they are and can hold a secret that someone typed
-in. So `pfsense.config.show` is `dangerous`: a person approves each call.
+in. So `pfsense.config.show` is `dangerous`: with the shipped policy a call
+waits for a person, unless a standing grant or a run approval that a person
+gave for this operation covers it.
 Because the secrets are gone, the output is **not** a restorable backup —
 use the pfSense backup page for that. The CLI's human render caps at 40
 lines; `--json` returns the full (cleaned) content.
@@ -342,22 +344,54 @@ $ meho pfsense network gateway --target fw-01 --json \
 
 ### Config — `meho pfsense config show`
 
-A person approves each call. The first command answers `awaiting_approval`
-with the id of the approval request; the read runs after the approval.
+With the shipped policy a call waits for a person, unless a standing grant
+or a run approval that a person gave for this operation covers it. A call
+that waits answers `awaiting_approval` with the id of the approval request.
+MEHO runs the read after the approval and keeps the result on the request.
 
 ```console
-# Print first 40 lines of config.xml with length summary
+# Send the call. When it waits, it prints the id of the approval request.
 $ meho pfsense config show --target fw-01
 
-# Extract the full XML (known secrets removed) to a file
-$ meho pfsense config show --target fw-01 --json \
-    | jq -r .result.config_xml > pfsense-config-$(date +%Y%m%d).xml
+# After the approval: show the stored result of the run
+$ meho approvals result <id>
 ```
+
+To write the full XML (known secrets removed) to a file:
+
+```console
+# 1. Send the call and keep the id of the approval request.
+$ id=$(meho pfsense config show --target fw-01 --json \
+    | jq -r .extras.approval_request_id)
+
+# 2. A person approves the request, in the web console or with
+#    `meho approvals approve <id>`.
+
+# 3. Wait until MEHO stored the result, or the request ended with no run.
+$ until meho approvals result "$id" --json \
+    | jq -e '.result != null or (.status != "pending" and .status != "approved")' \
+    >/dev/null; do sleep 5; done
+
+# 4. Read the XML from the stored result. With no XML, jq exits with 1.
+$ meho approvals result "$id" --json \
+    | jq -er .result.result.config_xml > pfsense-config-$(date +%Y%m%d).xml
+```
+
+A service login with a standing grant for the operation gets the result at
+once: there the XML is in `.result.config_xml` of the first answer.
 
 Returns the `/cf/conf/config.xml` content with known secret fields and known
 secret shapes replaced by `***REDACTED***`, its character length and
 `redacted_count`. Free-text fields can still hold secrets that someone typed
 in.
+
+MEHO stores no copy of the answer, so it must fit one answer. A
+configuration that is too large comes back with no XML and with `sections`:
+each top-level element with its length. Read one of them with `--section`:
+
+```console
+$ meho pfsense config show --target fw-01 --section filter
+```
 For structured gateway data, prefer `meho pfsense network gateway`.
 
 ### DHCP, routes and users — `meho pfsense dhcp leases` / `route list` / `user list`
@@ -401,7 +435,7 @@ eight reads:
 | `pfsense.nat.rules` | Inspect active NAT ruleset from `pfctl -sn` |
 | `pfsense.interface.list` | Get IP/MAC/MTU/status for each interface |
 | `pfsense.gateway.list` | Get routing gateway config from `config.xml` |
-| `pfsense.config.show` | Export or inspect the full `config.xml` (a person approves each call) |
+| `pfsense.config.show` | Export or inspect the full `config.xml` (with the shipped policy a call waits for a person) |
 
 ## Wrapper-flip recipe — retiring `scripts/pfsense.sh`
 
