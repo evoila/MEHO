@@ -19480,6 +19480,7 @@
 <li><code>--backplane</code> — backplane URL to query (defaults to the URL recorded by the most recent <code>meho login</code>)</li>
 <li><code>--file</code> — JSON file with one answer per imported operation of the group</li>
 <li><code>--json</code> — emit machine-readable JSON to stdout instead of the human summary</li>
+<li><code>--prefer</code> — which connector to use when the id matches both a built-in connector and one in your tenant: tenant, builtin, or legacy (your tenant's old copy stored under a former product name; the copy delete removes first) (default: stop with an error that asks you to pick one)</li>
 </ul>
 <h3 id="meho-connector-delete"><code>meho connector delete</code><a class="headerlink" href="#meho-connector-delete" title="Permanent link">&para;</a></h3>
 <p>Remove a connector from your tenant (its operations and groups; the built-in copy stays)</p>
@@ -21424,6 +21425,7 @@
 <ul>
 <li><code>--backplane</code> — backplane URL (defaults to the URL from the most recent <code>meho login</code>)</li>
 <li><code>--json</code> — emit the full OperationResult envelope as JSON</li>
+<li><code>--section</code> — return only this top-level element of the configuration, for example filter</li>
 <li><code>--target</code> — target slug to dispatch against (required)</li>
 </ul>
 <h3 id="meho-pfsense-dhcp"><code>meho pfsense dhcp</code><a class="headerlink" href="#meho-pfsense-dhcp" title="Permanent link">&para;</a></h3>
@@ -21622,7 +21624,7 @@
 </ul>
 <h3 id="meho-principal-unblock"><code>meho principal unblock</code><a class="headerlink" href="#meho-principal-unblock" title="Permanent link">&para;</a></h3>
 <p>Unblock a person in MEHO (tenant_admin; a platform admin in every tenant)</p>
-<p>On another person's login, a tenant admin removes the block of their own tenant. A platform admin removes every block of that login, the block of the current tenant and a block in every tenant, whatever their role group in the current tenant is. On the Blocked people page of the web console this needs tenant_admin in the current tenant. On your own login (a platform admin whom a tenant admin blocked), the command removes only the block of the current tenant, with --reason and a fresh sign-in in the browser.</p>
+<p>On another person's login, a tenant admin removes the block of their own tenant. A platform admin removes every block of that login, the block of the current tenant and a block in every tenant, whatever their role group in the current tenant is. The Blocked people page of the web console does the same for another person's login. On your own login (a platform admin whom a tenant admin blocked), the command removes only the block of the current tenant, with --reason and a fresh sign-in in the browser.</p>
 <div class="highlight"><pre><span></span><code>meho principal unblock &lt;sub&gt; [flags]
 </code></pre></div>
 <ul>
