@@ -362,7 +362,7 @@ that MEHO shows as a service login, and for a login whose kind no
 request showed yet, the difference fails.
 
 When the proof fails, the case is "not covered", with the reason, for
-example "no active delete grant of callers.service_agent_with_grant
+example "no active standing grant of callers.service_agent_with_grant
 covers demo.item.wipe on its target (3 grants read)". A known role limit
 in this set-up (HTTP 403 `insufficient_role`) also makes the case "not
 covered", not failed. This holds for the call of the agent-rule check

@@ -2179,7 +2179,10 @@ class RaisedLevelTest(_RunsTheRunner, unittest.TestCase):
         self.assertIn("is stored at destructive here, so the raise does not show", line["note"])
 
     def test_a_secret_in_the_reason_text_never_reaches_a_line(self) -> None:
-        reason = f"{SECRET} (level in force: destructive; rule model:destructive_waits)"
+        reason = (
+            f"{SECRET} (level in force: destructive; code_level, inside_meho; "
+            "rule model:destructive_waits)"
+        )
         self.install.raised[HIGH_RISK_OPS["inside_meho"]] = {"policy_reason": reason}
         code, text, err, lines = self.run_cases()
         self.assertEqual(code, 0, text)
@@ -2187,6 +2190,106 @@ class RaisedLevelTest(_RunsTheRunner, unittest.TestCase):
         written = (self.folder / "results.jsonl").read_text()
         for out in (text, err, written):
             self.assertNotIn(SECRET, out)
+
+    def test_a_high_risk_op_raised_without_its_rule_is_not_covered(self) -> None:
+        # Reaching destructive for another reason (or the other high-risk rule)
+        # must never pass as proof of the rule under test.
+        self.install.raised = {
+            HIGH_RISK_OPS["high_risk_target"]: {
+                "policy_reason": (
+                    "a person approves this call "
+                    "(level in force: destructive; code_level, cannot_be_undone; "
+                    "rule model:destructive_waits)"
+                )
+            },
+            HIGH_RISK_OPS["inside_meho"]: {
+                "policy_reason": (
+                    "a person approves this call "
+                    "(level in force: destructive; code_level, high_risk_target; "
+                    "rule model:destructive_waits)"
+                )
+            },
+        }
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 0, text)
+        for rule in ("high_risk_target", "inside_meho"):
+            line = lines[f"high_risk:{rule}"]
+            self.assertEqual(line["result"], "not covered", line)
+            self.assertIn(f"without {rule}", line["note"])
+
+    def test_a_non_imported_or_missing_source_kind_in_imported_level_does_not_pass(self) -> None:
+        self.install.raised = {
+            IMPORTED_OPS["safe:safe"]: {"source_kind": "typed"},
+            IMPORTED_OPS["safe:dangerous"]: {"source_kind": "composite"},
+            IMPORTED_OPS["caution:safe"]: {"source_kind": None},
+        }
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        self.assertEqual(lines["imported_level:safe:safe"]["result"], "not covered")
+        self.assertIn("is a typed operation here", lines["imported_level:safe:safe"]["note"])
+        self.assertEqual(lines["imported_level:safe:dangerous"]["result"], "not covered")
+        self.assertIn(
+            "is a composite operation here", lines["imported_level:safe:dangerous"]["note"]
+        )
+        self.assertEqual(lines["imported_level:caution:safe"]["result"], "fail")
+        self.assertIn("gave no source kind", lines["imported_level:caution:safe"]["note"])
+
+    def test_an_imported_op_raised_by_external_rule_or_wrong_reason_does_not_pass(self) -> None:
+        self.install.raised = {
+            IMPORTED_OPS["safe:destructive"]: {
+                "policy_reason": (
+                    "a person approves this call "
+                    "(level in force: destructive; imported_stored_level, high_risk_target; "
+                    "rule model:destructive_waits)"
+                )
+            },
+            IMPORTED_OPS["caution:dangerous"]: {
+                "policy_reason": (
+                    "a person approves this call "
+                    "(level in force: dangerous; imported_by_table, raised_by_tenant; "
+                    "rule model:waits_for_person)"
+                )
+            },
+            IMPORTED_OPS["dangerous:safe"]: {
+                "policy_reason": (
+                    "a person approves this call "
+                    "(level in force: dangerous; code_level; rule model:waits_for_person)"
+                )
+            },
+        }
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        self.assertEqual(lines["imported_level:safe:destructive"]["result"], "not covered")
+        self.assertIn("high_risk_target", lines["imported_level:safe:destructive"]["note"])
+        self.assertEqual(lines["imported_level:caution:dangerous"]["result"], "not covered")
+        self.assertIn("raised_by_tenant", lines["imported_level:caution:dangerous"]["note"])
+        self.assertEqual(lines["imported_level:dangerous:safe"]["result"], "fail")
+        self.assertIn(
+            "expected imported_stored_level", lines["imported_level:dangerous:safe"]["note"]
+        )
+
+    def test_a_trailing_wait_note_after_rule_still_passes(self) -> None:
+        self.install.raised[HIGH_RISK_OPS["inside_meho"]] = {
+            "policy_reason": (
+                "a person approves this call "
+                "(level in force: destructive; code_level, inside_meho; "
+                "rule model:destructive_waits); credential calls always wait"
+            )
+        }
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(lines["high_risk:inside_meho"]["result"], "pass")
+
+    def test_a_cases_file_with_null_expect_stops_cleanly(self) -> None:
+        cases = json.loads(self.cases.read_text())
+        for case in cases["cases"]:
+            if case["table"] == "high_risk":
+                case["expect"] = None
+                break
+        self.cases.write_text(json.dumps(cases), encoding="utf-8")
+        code, _, err, _ = self.run_cases()
+        self.assertEqual(code, 2)
+        self.assertIn("has no answer", err)
 
     def test_a_stand_in_key_that_is_no_cell_stops_the_run(self) -> None:
         for part, key in (("imported_level", "safe:extreme"), ("high_risk", "another_rule")):

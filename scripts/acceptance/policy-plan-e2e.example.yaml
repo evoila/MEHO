@@ -115,12 +115,12 @@ callers:
   # The login that a standing grant covers. MEHO reads standing grants only
   # for a service login, so this must be a login with kind: service. The
   # runner counts a check only after MEHO itself shows principal_kind:
-  # service on a request of this login. For a destructive operation MEHO
-  # reads only a delete grant. The case counts only with an active delete
-  # grant for this login, the destructive operation under levels, its
-  # target, and the connector that MEHO picks for the call (connector_id of
-  # the preview). The runner reads the grants first, and again for each
-  # check: for a real call right before it sends the call.
+  # service on a request of this login. For a destructive operation the case
+  # counts with any active standing grant for this login, the destructive
+  # operation under levels, its target, and the connector that MEHO picks for
+  # the call (connector_id of the preview); the call must still wait. The
+  # runner reads the grants first, and again for each check: for a real call
+  # right before it sends the call.
   service_agent_with_grant: demo-service
 
 # Who approves: the login of each role. Each reads the requests of the run.

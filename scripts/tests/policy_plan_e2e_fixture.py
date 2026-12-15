@@ -707,24 +707,38 @@ class FakeInstall:
     def _raised_preview(self, op_id: str, login: str) -> dict[str, Any] | None:
         """The preview of a high-risk or an imported operation; None for any other operation.
 
-        It shows the stored level as ``safety_level``, and the level in force
-        in the reason text of an answer that waits.
+        It shows the stored level as ``safety_level``, ``source_kind``, and the
+        level in force with its real MEHO reason tags in the reason text of an
+        answer that waits.
         """
-        if op_id in HIGH_RISK_OPS.values():
+        high_risk_rule = next((r for r, op in HIGH_RISK_OPS.items() if op == op_id), None)
+        if high_risk_rule is not None:
             stored, level = "caution", "destructive"
+            source_kind = "typed"
+            level_reasons = f"code_level, {high_risk_rule}"
         else:
             cell = next((c for c, op in IMPORTED_OPS.items() if op == op_id), None)
             if cell is None:
                 return None
-            stored, level = cell.split(":")[0], imported_level(cell)
+            stored, facts = cell.split(":")
+            level = imported_level(cell)
+            source_kind = "ingested"
+            order = ("safe", "caution", "dangerous", "destructive")
+            level_reasons = (
+                "imported_by_table"
+                if order.index(facts) >= order.index(stored)
+                else "imported_stored_level"
+            )
         answer, rule = self.decide(level, self.column_of(login), login, op_id)
         reply = {
             "status": "ok",
             "connector_id": "demo-1.0",
+            "source_kind": source_kind,
             "safety_level": stored,
             "policy_verdict": {"run": "auto-execute", "wait": "needs-approval"}[answer],
             "policy_reason": (
-                f"a person approves this call (level in force: {level}; code_level; rule {rule})"
+                f"a person approves this call "
+                f"(level in force: {level}; {level_reasons}; rule {rule})"
                 if answer == "wait"
                 else None
             ),

@@ -224,11 +224,22 @@ FACTS_NOT_SHOWN = (
 #: The shapes of the fields a result line takes from an answer of MEHO.
 #: Why a line of ``missing_attribute`` is not covered when no operation stands for its row.
 NO_MISSING_OPERATION = "the stand-in file names no operation for missing_attribute.{row}"
-#: The level in force and the rule, as the reason text of an answer that waits names
-#: them (``_reason`` in ``backend/src/meho_backplane/operations/decide_call.py``).
+#: The level in force, its reasons and the rule, as the reason text of an answer that waits
+#: names them (``_reason`` in ``backend/src/meho_backplane/operations/decide_call.py``).
 _LEVEL_IN_FORCE = re.compile(r"\(level in force: ([a-z]+); ")
-_RULE_IN_REASON = re.compile(r"; rule ([a-z]+:[a-z_]{1,60})\)$")
+_REASONS_IN_REASON = re.compile(r"\(level in force: [a-z]+; (?P<reasons>[^;()]*); rule ")
+_RULE_IN_REASON = re.compile(r"; rule ([a-z]+:[a-z_]{1,60})\)(?:$|; )")
 _LEVELS = ("safe", "caution", "dangerous", "destructive")
+_SOURCE_KINDS = ("typed", "ingested", "composite")
+_EXTERNAL_RAISES = frozenset(
+    {
+        "high_risk_target",
+        "inside_meho",
+        "raised_by_install",
+        "raised_by_tenant",
+        "unknown_is_destructive",
+    }
+)
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _RULE = re.compile(r"[a-z]+:[a-z_]{1,60}")
@@ -1743,7 +1754,19 @@ class Runner:
                     "so the raise does not show"
                 )
             ]
-        return [_check_answer(line, reply, "policy_verdict")]
+        _check_answer(line, reply, "policy_verdict")
+        if line.result != FAIL and line.expected["answer"] == "wait":
+            reasons = _level_reasons(reply.body.get("policy_reason"))
+            if reasons is None:
+                line.fail("the answer names no reason for the level in force")
+            elif case["rule"] not in reasons:
+                return [
+                    line.not_covered(
+                        f"not covered: {op.op_id} reached {line.expected['level']} without "
+                        f"{case['rule']}, so this rule did not raise it"
+                    )
+                ]
+        return [line]
 
     def _not_marked(self, op: Operation) -> str | None:
         """Why MEHO does not show the target of *op* as high risk; None when it does."""
@@ -1775,8 +1798,40 @@ class Runner:
         reply = self._admin_preview(line, op)
         if reply is None:
             return [line]
+        source_kind = reply.body.get("source_kind")
+        if not isinstance(source_kind, str) or source_kind not in _SOURCE_KINDS:
+            line.fail(f"the preview gave no source kind ({_http(reply)})")
+            return [line]
+        if source_kind != "ingested":
+            return [
+                line.not_covered(
+                    f"not covered: {op.op_id} is a {source_kind} operation here, "
+                    "not an imported one"
+                )
+            ]
         _check_answer(line, reply, "policy_verdict")
         raised = self.levels.index(case["facts"]) > self.levels.index(case["stored"])
+        if line.result != FAIL and line.expected["answer"] == "wait":
+            reasons = _level_reasons(reply.body.get("policy_reason"))
+            want = (
+                "imported_by_table"
+                if self.levels.index(case["facts"]) >= self.levels.index(case["stored"])
+                else "imported_stored_level"
+            )
+            if reasons is None:
+                line.fail("the answer names no reason for the level in force")
+                return [line]
+            external = sorted(r for r in reasons if r in _EXTERNAL_RAISES)
+            if external:
+                return [
+                    line.not_covered(
+                        f"not covered: {op.op_id} was raised by {', '.join(external)} here, "
+                        "so the imported-level rule did not decide it"
+                    )
+                ]
+            if want not in reasons:
+                line.fail(f"level reason: expected {want}")
+                return [line]
         if line.result != FAIL and not raised:
             line.note = FACTS_NOT_SHOWN
         return [line]
@@ -1996,6 +2051,21 @@ def _check_answer(line: Line, reply: Reply, key: str) -> Line:
     return line
 
 
+def _level_reasons(reason: Any) -> tuple[str, ...] | None:
+    """The comma-separated level-in-force reasons from *reason*, or None when absent.
+
+    The caller never copies raw reason text into a line: it checks membership
+    against known constant names only, so secrets in *reason* cannot leak.
+    """
+    if not isinstance(reason, str):
+        return None
+    found = _REASONS_IN_REASON.search(reason)
+    if found is None:
+        return None
+    parts = tuple(part.strip() for part in found.group("reasons").split(",") if part.strip())
+    return parts or None
+
+
 def _check_levels(line: Line, body: Mapping[str, Any]) -> None:
     """Compare the registered level, the level in force and the rule, where *line* expects them.
 
@@ -2123,7 +2193,7 @@ def _without_proof(cases: dict[str, Any]) -> str | None:
         if needs and not isinstance(case.get("proof"), dict):
             return f"{case_id} has no proof"
         preview = case["table"] in ("high_risk", "imported_level")
-        if preview and "answer" not in case.get("expect", {}):
+        if preview and (not isinstance(case.get("expect"), dict) or "answer" not in case["expect"]):
             return f"{case_id} has no answer"
     return None
 
