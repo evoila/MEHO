@@ -11,6 +11,7 @@ are stored rows; the service rules are tested in :mod:`tests.test_run_approvals`
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -197,5 +198,5 @@ def test_pages_have_no_inline_script(
         detail = client.get(f"/ui/run-approvals/{own}")
     content = detail.text.split("data-run-approval-page", 1)[1].split("</main>")[0]
     assert "<script" not in content
-    assert " onclick=" not in content
+    assert not re.search(r"\son[a-z]+=", content)
     assert 'hx-post="/ui/run-approvals/' in content

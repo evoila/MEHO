@@ -233,6 +233,18 @@ def test_explain_names_a_missing_operation(monkeypatch: pytest.MonkeyPatch) -> N
     assert "data-policy-explain-error" in answer.text
 
 
+def test_explain_for_an_agent_needs_groups(monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed_tenant(_TENANT_A, "tenant-a")
+    with _signed_in(monkeypatch, TenantRole.TENANT_ADMIN) as (client, csrf):
+        answer = client.post(
+            "/ui/policy/explain",
+            headers=_edit_headers(csrf),
+            data={"connector_id": "c", "op_id": "o", "principal": "agent"},
+        )
+    assert answer.status_code == 200, answer.text
+    assert "An agent or a service needs login groups." in answer.text
+
+
 @pytest.mark.parametrize(
     ("path", "body"),
     [

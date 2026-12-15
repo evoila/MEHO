@@ -16,9 +16,9 @@
   Runs nothing.
 
 Each form needs a tenant admin (or a Platform Admin, who counts as one).
-The import also needs a person. The console middleware checks the CSRF
-token of every POST. The forms answer 200 with the result or the reason,
-so htmx shows it.
+Preview and import also need a person, like the REST import route. The
+console middleware checks the CSRF token of every POST. The forms answer
+200 with the result or the reason, so htmx shows it.
 """
 
 from __future__ import annotations
@@ -122,6 +122,7 @@ async def preview_file(
 ) -> HTMLResponse:
     """The mistakes, warnings and diff of the uploaded file. Writes nothing."""
     operator = await resolve_policy_admin(request, session_ctx)
+    ensure_ui_human(operator)
     _bind("policy.file.preview", "read")
     content = await _read_file(request)
     if isinstance(content, str):
@@ -154,6 +155,8 @@ async def import_file(
         )
     plan = await _plan(operator, content)
     if plan.mistakes or plan.no_change:
+        if plan.mistakes:
+            structlog.contextvars.bind_contextvars(audit_outcome="refused")
         return _result(request, {"plan": plan, "message": NO_CHANGE if plan.no_change else None})
     result = await dispatch(
         operator=operator,
@@ -191,6 +194,8 @@ async def explain_form(
     context: dict[str, Any] = {"error": None, "answer": None}
     try:
         asker = operator
+        if not group_list and principal != "person":
+            raise ExplainInputError("An agent or a service needs login groups.")
         if group_list:
             asker = what_if_operator(operator, groups=group_list, principal=principal, via=None)
         context["answer"] = await explain_call(

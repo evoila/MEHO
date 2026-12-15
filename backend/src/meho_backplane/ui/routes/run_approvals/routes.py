@@ -9,9 +9,9 @@ pages call the service of the REST routes
 (:mod:`meho_backplane.api.v1.run_approvals`) and keep their checks:
 
 * a ``read_only`` session gets ``403 operator_required`` (the floor of every
-  console page);
-* the person needs the right to read approvals: the ``operator`` role or
-  the ``approver`` capability (403 ``insufficient_role`` otherwise);
+  console page), also with the ``approver`` capability that REST accepts;
+* then the approvals read check of REST runs too
+  (:func:`~meho_backplane.auth.rbac.require_approvals_access`);
 * approve and revoke need a person, not a machine login;
 * approve lets the listed calls run without a wait, so it also needs a
   fresh sign-in (:func:`~meho_backplane.ui.routes.approvals.sign_in.console_run_auth`).
