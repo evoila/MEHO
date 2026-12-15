@@ -52,10 +52,11 @@ class UnknownRulesVersionError(UncoveredVersionLabel):
         self.version = version
         self.impl_id = impl_id
         self.candidates = []
+        known_text = ", ".join(known) if known else "none"
         ValueError.__init__(
             self,
             f"MEHO has safety rules for product {product!r} under the versions "
-            f"{', '.join(known)}, and the label {version!r} belongs to none of them. "
+            f"{known_text}, and the label {version!r} belongs to none of them. "
             "A label belongs to a version when it starts with the same numbers; x "
             "stands for any number. MEHO cannot tell which safety rules hold, so it "
             "stores nothing. Import the API file under a label that starts with one "
@@ -106,13 +107,17 @@ def stored_rules_version_for(
 ) -> str | None:
     """Resolve the active catalog rules version for an already-stored row.
 
-    When *stored* is still present in the current catalog for *product*, keep
-    it. Otherwise re-resolve *version* against the current catalog so a
-    catalog version removed on upgrade never fails open to ``None``.
+    A non-null *stored* rules version must still exist verbatim in the current
+    catalog for *product*; if the catalog removed it (or removed all entries
+    for *product*), raise :exc:`UnknownRulesVersionError` rather than falling
+    back to ``None`` or a broader catalog family. Legacy rows with
+    ``stored is None`` infer their rules version from *version*.
     """
     known = sorted({e.version for e in catalog.load_catalog().entries if e.product == product})
-    if not known:
-        return None
-    if stored is not None and stored in known:
-        return stored
+    if stored is not None:
+        if stored in known:
+            return stored
+        raise UnknownRulesVersionError(
+            product=product, version=stored, impl_id=impl_id, known=known
+        )
     return rules_version_for(product=product, version=version, impl_id=impl_id)

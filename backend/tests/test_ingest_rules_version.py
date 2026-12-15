@@ -29,7 +29,7 @@ from sqlalchemy import select, update
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors.registry import clear_registry
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor
+from meho_backplane.db.models import EndpointDescriptor, OperationGroup
 from meho_backplane.operations.ingest import (
     IngestionPipelineService,
     SpecSource,
@@ -53,6 +53,11 @@ from meho_backplane.operations.ingest.rules_version import (
 )
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 from meho_backplane.operations.ingest.service import ReviewService
+from meho_backplane.operations.tenant_operation_settings import (
+    load_tenant_settings,
+    set_group_setting,
+    set_operation_setting,
+)
 from meho_backplane.settings import get_settings
 
 _PRODUCT = "rulesfixture"
@@ -638,3 +643,139 @@ async def test_review_service_flags_unknown_label_reads_and_destructive_rows() -
     for item in flagged.values():
         assert item.needs_correction is True
         assert "belongs to none of them" in item.reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "catalog_yaml",
+    [
+        """
+entries:
+  - product: otherproduct
+    version: "1.0"
+    impl_id: otherproduct-rest
+    requires_connector_class: OtherConnector
+""",
+        f"""
+entries:
+  - product: {_PRODUCT}
+    version: "1"
+    impl_id: {_IMPL_ID}
+    requires_connector_class: RulesFixtureConnector
+""",
+    ],
+    ids=["all-entries-removed", "broader-family-only"],
+)
+async def test_stored_rules_version_missing_from_catalog_never_falls_back(
+    embedding_service: AsyncMock, monkeypatch: pytest.MonkeyPatch, catalog_yaml: str
+) -> None:
+    """Removing all entries or leaving only a broader family still fails closed for stored rules."""
+    tenant_a = uuid.uuid4()
+    await _import(embedding_service, tenant_id=tenant_a)
+    monkeypatch.setattr(catalog_module, "load_catalog", lambda: parse_catalog(catalog_yaml))
+
+    scope_a = ConnectorScope(product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID, tenant_id=tenant_a)
+    async with get_sessionmaker()() as session:
+        await cascade_is_enabled(
+            session, scope_a, [], target=True, excluded_op_ids=[], include_ungrouped=True
+        )
+        await session.commit()
+
+    rows_after = await _rows(tenant_a)
+    assert rows_after[_POWER_ON].is_enabled is False
+    with pytest.raises(ValueError, match="unknown rules version"):
+        apply_op_overrides(
+            rows_after[_POWER_ON],
+            custom_description=None,
+            is_enabled=True,
+            llm_instructions=None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_tenant_settings_cannot_enable_disallowed_builtin_ops_per_tenant(
+    embedding_service: AsyncMock,
+) -> None:
+    """Tenant per-op and group settings refuse/skip forbidden built-in ops across two tenants."""
+    tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
+    await _import(embedding_service, tenant_id=None)
+
+    group_id = uuid.uuid4()
+    async with get_sessionmaker()() as session:
+        session.add(
+            OperationGroup(
+                id=group_id,
+                tenant_id=None,
+                product=_PRODUCT,
+                version=_LABEL,
+                impl_id=_IMPL_ID,
+                group_key="vm-ops",
+                name="VM ops",
+                when_to_use="VM lifecycle",
+                review_status="staged",
+            )
+        )
+        session.add(
+            EndpointDescriptor(
+                tenant_id=None,
+                group_id=group_id,
+                product=_PRODUCT,
+                version=_LABEL,
+                impl_id=_IMPL_ID,
+                op_id=_WIPE,
+                source_kind="ingested",
+                method="POST",
+                path="/admin/wipe",
+                tags=["spec:rules-fixture.yaml"],
+                parameter_schema={},
+                safety_level="caution",
+                requires_approval=False,
+                is_enabled=False,
+                rules_version=None,
+            )
+        )
+        await session.execute(
+            update(EndpointDescriptor)
+            .where(
+                EndpointDescriptor.tenant_id.is_(None),
+                EndpointDescriptor.product == _PRODUCT,
+                EndpointDescriptor.op_id == _POWER_ON,
+            )
+            .values(group_id=group_id)
+        )
+        await session.commit()
+
+    connector_id = build_connector_id(_PRODUCT, _LABEL, _IMPL_ID)
+    op_a = Operator(
+        sub="admin-a", raw_jwt="jwt-a", tenant_id=tenant_a, tenant_role=TenantRole.TENANT_ADMIN
+    )
+
+    with pytest.raises(ValueError, match="allowlist"):
+        await set_operation_setting(
+            op_a,
+            tenant_id=tenant_a,
+            connector_id=connector_id,
+            op_id=_WIPE,
+            enabled=True,
+        )
+
+    items = await set_group_setting(
+        op_a,
+        tenant_id=tenant_a,
+        connector_id=connector_id,
+        group_key="vm-ops",
+        enabled=True,
+    )
+    by_op = {item.op_id: item for item in items}
+    assert by_op[_POWER_ON].tenant_enabled is True
+    assert by_op[_WIPE].tenant_enabled is None
+
+    async with get_sessionmaker()() as session:
+        settings_a = await load_tenant_settings(
+            session, tenant_id=tenant_a, product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID
+        )
+        settings_b = await load_tenant_settings(
+            session, tenant_id=tenant_b, product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID
+        )
+    assert settings_a == {_POWER_ON: True}
+    assert settings_b == {}
