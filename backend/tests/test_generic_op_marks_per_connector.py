@@ -61,7 +61,6 @@ from meho_backplane.operations.service_grants import (
     ServicePrincipalGrantService,
     consult_and_record_grant,
 )
-from meho_backplane.policy.shadow import asked_of
 from meho_backplane.settings import get_settings
 from tests._confirmed_facts import confirm_imported_rows
 from tests._op_class_state import kept_op_class_state
@@ -617,13 +616,8 @@ async def test_the_policy_readers_count_a_mark_for_its_own_connector_only() -> N
 
     assert not has_plain_mark(alpha)
     assert has_plain_mark(beta)
-    assert (
-        "per_call_approval" in asked_of(alpha, connector_id="alpha-rest-1.0", target=None).op_class
-    )
-    assert (
-        "per_call_approval"
-        not in asked_of(beta, connector_id="beta-rest-1.0", target=None).op_class
-    )
+    assert needs_per_call_approval(alpha.op_id, alpha.product, alpha.impl_id)
+    assert not needs_per_call_approval(beta.op_id, beta.product, beta.impl_id)
 
 
 @pytest.mark.asyncio

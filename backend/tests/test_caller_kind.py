@@ -13,8 +13,6 @@ What these tests prove:
   has no token mark. The list of those logins comes from the source scan
   (``test_in_code_logins_have_a_kind.py``): a place the scan finds and
   this file does not build fails the test.
-* A table pins how the five kinds line up with the evaluator's ``Asker``
-  for every way in and every in-code login. ``AskerKind`` is unchanged.
 """
 
 from __future__ import annotations
@@ -45,9 +43,7 @@ from meho_backplane.policy.agent_rules_plan import (
 from meho_backplane.policy.agent_rules_plan import (
     _service_agent as _card_service_agent,
 )
-from meho_backplane.policy.evaluate import AskerKind
 from meho_backplane.policy.explain_asker import what_if_operator
-from meho_backplane.policy.shadow import asker_of
 from meho_backplane.runbooks.run_service import check_step_caller
 from meho_backplane.runner.executor import _build_operator
 from meho_backplane.settings import get_settings
@@ -410,77 +406,3 @@ async def test_each_in_code_login_has_its_kind(
 
 def test_caller_kinds_lists_every_kind() -> None:
     assert set(CALLER_KINDS) == set(get_args(CallerKind))
-
-
-def test_asker_kind_is_unchanged() -> None:
-    assert get_args(AskerKind) == ("person", "agent", "service", "runner")
-
-
-_SYSTEM: tuple[CallerKind, AskerKind, str, str | None] = ("system", "person", "token", None)
-
-#: Every way in and every in-code login: (caller kind, ``Asker.kind``,
-#: ``Asker.via``, ``Asker.acting_agent``). Where the two differ, both are
-#: written as they are today: a console reader is a ``person`` and a person
-#: by token; the runner executor is a ``runner`` and a person by token; each
-#: ``system`` login is a person by token.
-_MAPPING: dict[str, tuple[CallerKind, AskerKind, str, str | None]] = {
-    "web console": ("person", "person", "web", None),
-    "person's token over REST": ("personal_agent", "person", "token", None),
-    "person's token over MCP": ("personal_agent", "person", "token", None),
-    "person's login with no mark": _SYSTEM,
-    "agent login": ("service_agent", "agent", "token", None),
-    "service login": ("service_agent", "service", "token", None),
-    "agent login with no mark": ("service_agent", "agent", "token", None),
-    "service login with no mark": ("service_agent", "service", "token", None),
-    "scheduled agent run": ("service_agent", "agent", "token", None),
-    "hosted agent run started with a token": ("service_agent", "person", "token", "agent:helper"),
-    "hosted agent run started in the web console": (
-        "service_agent",
-        "person",
-        "web",
-        "agent:helper",
-    ),
-    "runner login": ("runner", "runner", "token", None),
-    "person's login with the kind runner and no mark": ("runner", "person", "token", None),
-    "login built with the connector kit": _SYSTEM,
-    "runbook check step of a web console caller": ("personal_agent", "person", "token", None),
-    "check runner": _SYSTEM,
-    "event intake": _SYSTEM,
-    "findings investigator": _SYSTEM,
-    "topology scope repair": _SYSTEM,
-    "topology scheduler": _SYSTEM,
-    "boot stamp": _SYSTEM,
-    "expiry of approval requests": _SYSTEM,
-    "ingest auth store": _SYSTEM,
-    "connectors' system login": _SYSTEM,
-    **{f"connector shim: {module}": _SYSTEM for module, _ in _SHIMS},
-    "runner executor": ("runner", "person", "token", None),
-    "secondary target, person's request": ("personal_agent", "person", "token", None),
-    "secondary target, agent's request": ("service_agent", "agent", "token", None),
-    "explain asker, person in the web console": ("person", "person", "web", None),
-    "explain asker, person with a token": ("personal_agent", "person", "token", None),
-    "explain asker, agent": ("service_agent", "agent", "token", None),
-    "explain asker, service": ("service_agent", "service", "token", None),
-    "import card, a person with a token": ("personal_agent", "person", "token", None),
-    "import card, a service login": ("service_agent", "service", "token", None),
-    "web push recipient": ("person", "person", "web", None),
-    "console read operator": ("person", "person", "token", None),
-    "console memory reader": ("person", "person", "token", None),
-    "console broadcast reader": ("person", "person", "token", None),
-}
-
-
-def test_the_mapping_has_a_row_for_every_way_in_and_every_in_code_login() -> None:
-    assert set(_MAPPING) == set(_WAYS_IN) | set(_IN_CODE)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("row", list(_MAPPING))
-async def test_caller_kind_and_asker_line_up(row: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    if row in _WAYS_IN:
-        operator, actor_sub, _ = _WAYS_IN[row]
-    else:
-        operator, actor_sub = await _IN_CODE[row][1](monkeypatch), None
-    asker = asker_of(operator, acting_agent=actor_sub)
-    got = (caller_kind(operator, actor_sub), asker.kind, asker.via, asker.acting_agent)
-    assert got == _MAPPING[row]

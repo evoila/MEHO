@@ -3,9 +3,9 @@
 
 """The tables of a shadow run of the policy evaluator.
 
-A shadow run (:mod:`meho_backplane.policy.shadow`)
-compared the evaluator's answer with the answer in force. MEHO runs none
-any more. These two tables
+A shadow run of an earlier release
+compared the evaluator's answer with the answer in force. The evaluator is
+gone, and MEHO runs none any more. These two tables
 keep what an earlier release found, so the result outlives the log and a restart:
 
 * :class:`PolicyShadowCount`: per tenant, hour, kind and caller, how many
@@ -13,7 +13,7 @@ keep what an earlier release found, so the result outlives the log and a restart
 * :class:`PolicyShadowDifference`: one row per difference. It holds no
   parameter value and no secret.
 
-:mod:`meho_backplane.policy.shadow_results` writes and reads them.
+:mod:`meho_backplane.policy.shadow_results` reads them and removes old rows.
 """
 
 from __future__ import annotations

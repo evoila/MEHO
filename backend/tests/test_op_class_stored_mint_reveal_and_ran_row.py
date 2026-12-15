@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -230,25 +229,6 @@ async def test_dispatcher_notes_the_class_of_the_row_it_picked(
         ran_op_class_var.reset(token)
 
     assert holder.op_class == "credential_read"
-
-
-@pytest.mark.parametrize("stored", ["credential_read", "credential_mint", "credential_write"])
-def test_policy_shadow_marks_a_stored_secret_class_as_never_granted(stored: str) -> None:
-    """The shadow policy uses the same check as grant create and use."""
-    from meho_backplane.policy.shadow import _op_class
-
-    def row(op_class: str | None) -> Any:
-        return SimpleNamespace(
-            op_id=GET_CLIENTS,
-            op_class=op_class,
-            policy_always_wait=False,
-            safety_level="caution",
-            method="GET",
-            tags=[],
-        )
-
-    assert "credential" in _op_class(row(stored), None)
-    assert "credential" not in _op_class(row(None), None)
 
 
 # -- the call trace masks the path values of a stored credential_write -------------------

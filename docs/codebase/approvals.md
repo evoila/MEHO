@@ -2197,9 +2197,7 @@ MEHO's own login realm only a platform admin approves it
 `params_write_credential` (with the check a connector registers with
 `register_credential_params_check`; the Keycloak writes register
 `carries_credential`, which looks for keys such as a client's `secret`, a
-user's `credentials` or a `password`), `register_no_login_realm_op`, and
-`console_check`, which only the old shadow code (`policy/shadow.py`)
-asks; no product code calls that code.
+user's `credentials` or a `password`).
 
 In the login
 realm the guard of `connectors/keycloak/ops_meho_own_login_guard.py`

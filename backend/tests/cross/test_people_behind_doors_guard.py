@@ -16,8 +16,7 @@ lists every door that decides or answers "may I approve?":
   (the button, the lists, the waiting count, web push);
 * :meth:`~meho_backplane.operations.run_approvals.RunApprovalService.approve`
   and the turn-down of a pending list
-  (:meth:`~meho_backplane.operations.run_approvals.RunApprovalService.revoke`);
-* :func:`~meho_backplane.policy.approve.may_approve` (the policy evaluator).
+  (:meth:`~meho_backplane.operations.run_approvals.RunApprovalService.revoke`).
 
 It fails when a new function writes an approval without being on the list,
 or when a listed door stops calling the shared check. A write counts as an
@@ -35,7 +34,6 @@ from pathlib import Path
 
 import meho_backplane
 from meho_backplane.operations import approval_queue, approval_rights, run_approvals
-from meho_backplane.policy import approve as policy_approve
 
 _SRC = Path(meho_backplane.__file__).parent
 
@@ -238,10 +236,3 @@ def test_the_helper_check_finds_a_call_without_the_check() -> None:
     function = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef))
     assert _first_call_line(function, "_check_may_decide") == 3
     assert _first_call_line(function, "_approve_if_still_pending") == 2
-
-
-def test_the_policy_evaluator_knows_the_people_behind() -> None:
-    source = inspect.getsource(policy_approve._relation)
-    assert "people_behind" in source
-    assert "requester_unknown" in source
-    assert "_relation" in _calls(policy_approve._group_rule)

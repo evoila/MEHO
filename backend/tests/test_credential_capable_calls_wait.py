@@ -61,8 +61,6 @@ from meho_backplane.operations.service_grants import (
     never_covered_reason,
 )
 from meho_backplane.operations.wait_when_set import raise_descriptor_for_params
-from meho_backplane.policy.evaluate import Verdict
-from meho_backplane.policy.shadow import evaluate_call
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
 from tests._agent_grants import give_read_everything
@@ -143,8 +141,8 @@ def _row(rows: list[EndpointDescriptor], op_id: str) -> EndpointDescriptor:
 
 async def _gate(
     operator: Operator, row: EndpointDescriptor, params: dict[str, Any] | None = None
-) -> tuple[PermissionVerdict, str, Any]:
-    """The verdict of today's gate and of the shadow evaluator for one call.
+) -> tuple[PermissionVerdict, str]:
+    """The verdict of the policy gate for one call.
 
     An agent needs a grant to ask at all, so an agent caller gets the "read
     everything" grant first. It lets none of these calls run: they wait.
@@ -171,16 +169,9 @@ async def _gate(
             params=params,
             decide_only=True,
         )
-        shadow = await evaluate_call(
-            operator=operator,
-            descriptor=descriptor,
-            target=None,
-            connector_id=connector_id,
-            decide_only=True,
-        )
     finally:
         work_ref_var.reset(token)
-    return today, reason or "", shadow.verdict
+    return today, reason or ""
 
 
 # ---------------------------------------------------------------------------
@@ -355,9 +346,8 @@ async def test_no_grant_and_no_run_approval_covers_exec_or_a_raw_proxmox_write()
         assert never is not None and never[0] == "credential", row.op_id
         assert classify_subop_grantability(row.op_id).grantable is False
         for operator in (_service(), _agent()):
-            today, reason, shadow = await _gate(operator, row)
+            today, reason = await _gate(operator, row)
             assert today is PermissionVerdict.NEEDS_APPROVAL, (row.op_id, reason)
-            assert shadow is Verdict.WAIT, (row.op_id, reason)
             assert "auto-granted" not in reason, (row.op_id, reason)
             assert "by run approval" not in reason, (row.op_id, reason)
             if operator.principal_kind is PrincipalKind.SERVICE:
@@ -483,10 +473,9 @@ async def test_a_k8s_apply_waits_under_a_grant_and_a_run_approval(
     apply_row = _row(rows, "k8s.apply")
     await _name_in_every_grant([apply_row])
 
-    today, reason, shadow = await _gate(_service(), apply_row, {"manifest": manifest})
+    today, reason = await _gate(_service(), apply_row, {"manifest": manifest})
 
     assert today is PermissionVerdict.NEEDS_APPROVAL, reason
-    assert shadow is Verdict.WAIT, reason
     assert "auto-granted" not in reason
     assert reason.endswith(CREDENTIAL_WAIT_NOTE), reason
 
@@ -497,10 +486,9 @@ async def test_a_k8s_apply_of_a_secret_waits_for_an_agent_with_an_auto_execute_r
     apply_row = _row(rows, "k8s.apply")
     await _name_in_every_grant([apply_row])
 
-    today, reason, shadow = await _gate(_agent(), apply_row, {"manifest": _SECRET})
+    today, reason = await _gate(_agent(), apply_row, {"manifest": _SECRET})
 
     assert today is PermissionVerdict.NEEDS_APPROVAL, reason
-    assert shadow is Verdict.WAIT, reason
 
 
 @pytest.mark.asyncio

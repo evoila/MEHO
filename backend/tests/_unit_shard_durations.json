@@ -1085,8 +1085,6 @@
   "tests/test_policy_classification_grants.py": 2.0,
   "tests/test_policy_classification_shown.py": 1.05,
   "tests/test_policy_document.py": 2.56,
-  "tests/test_policy_evaluate.py": 1.85,
-  "tests/test_policy_evaluate_parity.py": 139.62,
   "tests/test_policy_explain.py": 3.47,
   "tests/test_policy_explain_access.py": 1.62,
   "tests/test_policy_explain_checks.py": 0.88,

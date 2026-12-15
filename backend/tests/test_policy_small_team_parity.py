@@ -52,7 +52,6 @@ from meho_backplane.policy import service
 from meho_backplane.policy.approve_rule import roles_that_may_approve
 from meho_backplane.policy.classification import DEFAULT_TAXONOMY, taxonomy_from_documents
 from meho_backplane.policy.document import document_of, parse_policy_file
-from meho_backplane.policy.evaluate import Asker, AskerKind, Lookups, Via, evaluate
 from meho_backplane.policy.service import (
     NO_CHANGE,
     POLICY_CHANGED,
@@ -62,7 +61,6 @@ from meho_backplane.policy.service import (
     builtin_install_document,
     export_policy,
 )
-from meho_backplane.policy.shadow import asked_of
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
 
@@ -83,7 +81,6 @@ class _Caller:
 
     name: str
     operator: Operator
-    asker: Asker
     run_approval: bool = False
 
 
@@ -98,10 +95,6 @@ def _operator(sub: str, kind: PrincipalKind, role: TenantRole, **extra: Any) -> 
     )
 
 
-def _asker(kind: AskerKind, sub: str, *roles: str, via: Via = "token") -> Asker:
-    return Asker(kind=kind, sub=sub, tenant_id=_TENANT, roles=frozenset(roles), via=via)
-
-
 _USER, _AGENT, _SERVICE = PrincipalKind.USER, PrincipalKind.AGENT, PrincipalKind.SERVICE
 _OPERATOR, _ADMIN = TenantRole.OPERATOR, TenantRole.TENANT_ADMIN
 
@@ -113,37 +106,30 @@ _CALLERS: tuple[_Caller, ...] = (
     _Caller(
         "person in the console",
         _operator("p-web", _USER, _OPERATOR, web_session=True),
-        _asker("person", "p-web", "operator", via="web"),
     ),
     _Caller(
         "person with a token",
         _operator("p-token", _USER, _OPERATOR),
-        _asker("person", "p-token", "operator"),
     ),
     _Caller(
         "admin",
         _operator("p-admin", _USER, _ADMIN, approver=True),
-        _asker("person", "p-admin", "tenant_admin", "approver", "sa_operator"),
     ),
     _Caller(
         "service with a standing grant",
         _operator("svc-grant", _SERVICE, _OPERATOR),
-        _asker("service", "svc-grant", "operator"),
     ),
     _Caller(
         "agent with a grant",
         _operator("agent-grant", _AGENT, _OPERATOR),
-        _asker("agent", "agent-grant", "operator"),
     ),
     _Caller(
         "agent without a grant",
         _operator("agent-none", _AGENT, _OPERATOR),
-        _asker("agent", "agent-none", "operator"),
     ),
     _Caller(
         "service with a run approval",
         _operator("svc-run", _SERVICE, _OPERATOR),
-        _asker("service", "svc-run", "operator"),
         run_approval=True,
     ),
 )
@@ -270,7 +256,6 @@ async def _answers(rows: list[EndpointDescriptor]) -> dict[tuple[str, str], dict
             relation="other_person",
             stricter=approve_policy.stricter(row.op_id),
         )
-        asked = asked_of(descriptor, connector_id=connector_id, target=None)
         answers[(connector_id, row.op_id)] = {
             "risk": descriptor.safety_level,
             "requires_approval": descriptor.requires_approval,
@@ -279,7 +264,6 @@ async def _answers(rows: list[EndpointDescriptor]) -> dict[tuple[str, str], dict
             "labels": dict(descriptor.policy_labels or {}),
             "approvers": approvers,
             "gate": {c.name: await _gate(c, descriptor) for c in _CALLERS},
-            "evaluator": {c.name: evaluate(c.asker, asked, Lookups()).verdict for c in _CALLERS},
         }
     return answers
 

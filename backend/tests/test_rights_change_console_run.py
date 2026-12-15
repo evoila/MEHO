@@ -51,7 +51,6 @@ from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.operations.rights_change_console import params_write_credential
-from meho_backplane.policy.shadow import asked_of
 from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests._agent_grants import give_read_everything
@@ -456,8 +455,6 @@ async def test_a_change_of_rights_whose_params_carry_a_credential_waits(
 
     assert verdict.value == "needs-approval"
     assert params_write_credential(op_id, params) is True
-    asked = asked_of(descriptor, connector_id=_CONNECTOR_ID, target=None, params=params)
-    assert "credential_waits" in asked.op_class
 
 
 @pytest.mark.asyncio
@@ -475,8 +472,6 @@ async def test_a_client_update_without_a_credential_is_not_a_credential_write(
     params = {"client_id": "console-client", "representation": {"redirectUris": []}}
 
     assert params_write_credential("keycloak.client.update", params) is False
-    asked = asked_of(descriptor, connector_id=_CONNECTOR_ID, target=None, params=params)
-    assert "credential_waits" not in asked.op_class
 
 
 # -- a tenant admin's protocol mapper in the login realm ------------------------

@@ -604,36 +604,6 @@ def real_managed_realm_check() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_background_compare_write(
-    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
-) -> None:
-    """Drop the write of a policy compare result that would start in the background.
-
-    A test that calls the shadow run of the old policy evaluator
-    starts that write on the request's event loop. A test client used
-    without ``with client:`` closes that loop right after the request, and
-    a write cut off in the close can keep the loop thread alive until the
-    test times out. A write that waits for a session's close runs inside
-    the request, so it still runs. A test of the stored compare results
-    requests :func:`real_compare_write` to opt out.
-    """
-    if "real_compare_write" in request.fixturenames:
-        return
-    from meho_backplane.policy import shadow, shadow_results
-
-    def _record_soon(operator: Any, *, after: Any = None, **kwargs: Any) -> None:
-        if after is not None:
-            shadow_results.record_soon(operator, after=after, **kwargs)
-
-    monkeypatch.setattr(shadow, "record_soon", _record_soon)
-
-
-@pytest.fixture
-def real_compare_write() -> None:
-    """Opt out: a policy compare result is written in the background, as in MEHO."""
-
-
-@pytest.fixture(autouse=True)
 def _stub_descriptor_embedding(
     monkeypatch: pytest.MonkeyPatch,
     request: pytest.FixtureRequest,

@@ -448,9 +448,7 @@ Where MEHO checks it:
   first, before every other rule except a revoked agent login
   (`reader_change_denial`). So a new call, the preview verdict and
   `meho policy explain` give the same answer. The audit row says `denied`,
-  and its `reason_code` is `insufficient_role`. The policy evaluator has
-  the same rule (`policy/floors.py`, `reader_change_floor`, with the mark
-  `asks_for_change`).
+  and its `reason_code` is `insufficient_role`.
 - **The steps of a run after an approval.** A multi-step operation that
   lists no steps has no known steps before it runs, so an agent of a
   Reader waits for approval as for a read. After a person approves the
@@ -697,10 +695,6 @@ gives the same tuple. Migration `0191` writes the five kinds out, because
 a migration never imports the code.
 `tests/migrations/test_migration_0191_add_audit_log_caller_kind.py` fails
 when the migration and the model differ, or differ from `CALLER_KINDS`.
-
-The evaluator's `AskerKind` (`policy/evaluate.py`) is not the same: there
-`person` is any human login, by web or by token, and `Asker.via` tells
-them apart. `tests/test_caller_kind.py` pins how the two line up.
 
 ### The kind of caller on the audit row (`auth/caller_record.py`)
 
