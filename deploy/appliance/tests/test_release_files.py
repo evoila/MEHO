@@ -786,8 +786,23 @@ class UploadTests(ReleaseFilesCase):
             f"bundle for {len(ova)}\n"
         )
 
+    def write_enterprise_release(self, *extra_sums: str) -> list[str]:
+        """The enterprise files in place of the public ones; extra_sums
+        are lines added to SHA256SUMS. Returns the names of the files."""
+        names = [f"meho-appliance-enterprise-{VERSION}.ova", f"meho-linux-{VERSION}-amd64.tar"]
+        (self.release / names[0]).write_bytes(b"enterprise ova\n")
+        (self.release / names[1]).write_bytes(b"enterprise download\n")
+        for name in (f"meho-appliance-{VERSION}.ova", f"meho-appliance-{VERSION}-os-packages.tar"):
+            (self.release / name).unlink(missing_ok=True)
+        lines = [
+            f"{hashlib.sha256((self.release / name).read_bytes()).hexdigest()}  {name}\n"
+            for name in names
+        ]
+        (self.release / "SHA256SUMS").write_text("".join(lines) + "".join(extra_sums))
+        return names
+
     def upload(
-        self, bucket: str = "release-files", **extra: str
+        self, *edition: str, bucket: str = "release-files", **extra: str
     ) -> subprocess.CompletedProcess[str]:
         env = {
             **os.environ,
@@ -798,7 +813,7 @@ class UploadTests(ReleaseFilesCase):
             **extra,
         }
         return subprocess.run(
-            [str(UPLOAD), VERSION, str(self.release)],
+            [str(UPLOAD), VERSION, str(self.release), *edition],
             env=env, capture_output=True, text=True, timeout=60, check=False,
         )  # fmt: skip
 
@@ -823,27 +838,33 @@ class UploadTests(ReleaseFilesCase):
         for path in self.folder().iterdir():
             self.assertEqual((self.release / path.name).read_bytes(), path.read_bytes())
 
-    def test_the_enterprise_upload_has_only_its_ova_and_the_checksums(self) -> None:
-        ova = self.release / f"meho-appliance-enterprise-{VERSION}.ova"
-        ova.write_bytes(b"enterprise ova\n")
-        for name in (f"meho-appliance-{VERSION}.ova", f"meho-appliance-{VERSION}-os-packages.tar"):
-            (self.release / name).unlink()
-        (self.release / "SHA256SUMS").write_text(
-            f"{hashlib.sha256(ova.read_bytes()).hexdigest()}  {ova.name}\n"
-        )
+    def test_the_enterprise_upload_has_its_ova_its_download_and_the_checksums(self) -> None:
+        names = self.write_enterprise_release()
 
-        result = subprocess.run(
-            [str(UPLOAD), VERSION, str(self.release), "enterprise"],
-            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STORE": str(self.store),
-                 "GCLOUD_LOG": str(self.log), "MEHO_RELEASE_BUCKET": "release-files"},
-            capture_output=True, text=True, timeout=60, check=False,
-        )  # fmt: skip
+        result = self.upload("enterprise")
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(
-            sorted([ova.name, "SHA256SUMS", "SHA256SUMS.cosign.bundle"]),
+            sorted([*names, "SHA256SUMS", "SHA256SUMS.cosign.bundle"]),
             sorted(path.name for path in self.folder().iterdir()),
         )
+        for path in self.folder().iterdir():
+            self.assertEqual((self.release / path.name).read_bytes(), path.read_bytes())
+        # SHA256SUMS goes last: when it is there, the release is complete.
+        copies = [line.split()[-1] for line in self.log.read_text().splitlines() if line.split()[1] == "cp"]
+        self.assertEqual(f"gs://release-files/{VERSION}/SHA256SUMS", copies[-1])
+
+    def test_an_enterprise_upload_without_its_download_stops(self) -> None:
+        names = self.write_enterprise_release()
+        (self.release / names[1]).unlink()
+        ova_line = (self.release / "SHA256SUMS").read_text().splitlines(keepends=True)[0]
+        (self.release / "SHA256SUMS").write_text(ova_line)
+
+        result = self.upload("enterprise")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn(f"meho-linux-{VERSION}-amd64.tar is missing", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_another_third_argument_is_wrong_usage(self) -> None:
         result = subprocess.run(
@@ -878,6 +899,20 @@ class UploadTests(ReleaseFilesCase):
         self.assertEqual(
             before, {p.name: p.read_bytes() for p in self.folder().iterdir()}
         )
+
+    def test_a_second_upload_with_a_file_missing_from_the_folder_stops(self) -> None:
+        # The same SHA256SUMS is there, but the download is not: the folder
+        # names a file it does not hold, so the release is not complete.
+        names = self.write_enterprise_release()
+        self.upload("enterprise")
+        (self.folder() / names[1]).unlink()
+
+        result = self.upload("enterprise")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn(f"holds SHA256SUMS, but not {names[1]}", result.stderr)
+        self.assertNotIn("[ok]", result.stdout)
+        self.assertFalse((self.folder() / names[1]).exists())
 
     def test_an_upload_that_stopped_half_way_is_not_continued(self) -> None:
         self.folder().mkdir(parents=True)
@@ -943,10 +978,11 @@ class UploadTests(ReleaseFilesCase):
         public = f"meho-appliance-{VERSION}.ova"
         enterprise = self.release / f"meho-appliance-enterprise-{VERSION}.ova"
         enterprise.write_bytes(b"enterprise ova\n")
+        (self.release / f"meho-linux-{VERSION}-amd64.tar").write_bytes(b"enterprise download\n")
         for case, args in {"public": (), "enterprise": ("enterprise",)}.items():
             with self.subTest(case=case):
                 # Lists only the public OVA: the OS-package file and the
-                # enterprise OVA are missing from it.
+                # enterprise OVA and download are missing from it.
                 (self.release / "SHA256SUMS").write_text(
                     f"{hashlib.sha256((self.release / public).read_bytes()).hexdigest()}  {public}\n"
                 )
@@ -963,23 +999,80 @@ class UploadTests(ReleaseFilesCase):
                 self.assertEqual([], list(self.store.rglob("*.ova")))
 
     def test_a_mistyped_checksum_line_stops_the_upload(self) -> None:
-        enterprise = f"meho-appliance-enterprise-{VERSION}.ova"
-        (self.release / enterprise).write_bytes(b"enterprise ova\n")
+        names = self.write_enterprise_release()
         sums = self.release / "SHA256SUMS"
-        # The public lines are right; the enterprise line has a digest one
-        # sign too short, which sha256sum --check alone skips.
-        sums.write_text(sums.read_text() + f"{'0' * 63}  {enterprise}\n")
+        download_line = sums.read_text().splitlines(keepends=True)[1]
+        ova_sum = hashlib.sha256((self.release / names[0]).read_bytes()).hexdigest()
+        # The line of the download is right. sha256sum --check alone skips
+        # the first two lines; it reads the BSD form of the third.
+        cases = {
+            "a digest one sign too short": f"{'0' * 63}  {names[0]}\n",
+            "one space between digest and name": f"{ova_sum} {names[0]}\n",
+            "the BSD form": f"SHA256 ({names[0]}) = {ova_sum}\n",
+        }
+        for case, ova_line in cases.items():
+            with self.subTest(case=case):
+                sums.write_text(download_line + ova_line)
 
-        result = subprocess.run(
-            [str(UPLOAD), VERSION, str(self.release), "enterprise"],
-            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STORE": str(self.store),
-                 "GCLOUD_LOG": str(self.log), "MEHO_RELEASE_BUCKET": "release-files"},
-            capture_output=True, text=True, timeout=60, check=False,
-        )  # fmt: skip
+                result = self.upload("enterprise")
 
-        self.assertEqual(1, result.returncode)
-        self.assertIn("does not match SHA256SUMS", result.stderr)
-        self.assertEqual([], list(self.store.rglob("*.ova")))
+                self.assertEqual(1, result.returncode)
+                self.assertIn("SHA256SUMS has a line that is not", result.stderr)
+                self.assertFalse(self.log.exists())
+
+    def test_a_name_with_a_space_is_one_name(self) -> None:
+        # A line names the whole rest of the line: "<file> (copy)" is not
+        # <file>, so neither check may take it for <file>.
+        names = self.write_enterprise_release()
+        copy = self.release / f"{names[1]} (copy)"
+        copy.write_bytes(b"a copy\n")
+        copy_line = f"{hashlib.sha256(copy.read_bytes()).hexdigest()}  {copy.name}\n"
+        lines = (self.release / "SHA256SUMS").read_text().splitlines(keepends=True)
+        cases = {
+            "in place of the download": (lines[0] + copy_line, f"SHA256SUMS does not list {names[1]}."),
+            "next to the download": (
+                "".join(lines) + copy_line,
+                f"SHA256SUMS lists {copy.name}, which this upload does not take",
+            ),
+        }
+        for case, (sums, message) in cases.items():
+            with self.subTest(case=case):
+                (self.release / "SHA256SUMS").write_text(sums)
+
+                result = self.upload("enterprise")
+
+                self.assertEqual(1, result.returncode)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.log.exists())
+
+    def test_a_listed_file_that_the_upload_does_not_take_stops_it(self) -> None:
+        # SHA256SUMS is published: it may name only files of the folder.
+        # The extra file is in the release folder and its line is right,
+        # except in the last case, where the file is not there at all.
+        extra = self.release / "extra.tar"
+        extra.write_bytes(b"not for this upload\n")
+        extra_line = f"{hashlib.sha256(extra.read_bytes()).hexdigest()}  {extra.name}\n"
+        public_sums = (self.release / "SHA256SUMS").read_text()
+
+        def without_the_file() -> None:
+            extra.unlink()
+            self.write_enterprise_release(extra_line)
+
+        cases = {
+            "public": ((), lambda: (self.release / "SHA256SUMS").write_text(public_sums + extra_line)),
+            # An empty line first: it lists nothing, and the check goes on.
+            "enterprise": (("enterprise",), lambda: self.write_enterprise_release("\n", extra_line)),
+            "enterprise, the file is not in the folder": (("enterprise",), without_the_file),
+        }
+        for case, (args, write) in cases.items():
+            with self.subTest(case=case):
+                write()
+
+                result = self.upload(*args)
+
+                self.assertEqual(1, result.returncode)
+                self.assertIn("SHA256SUMS lists extra.tar, which this upload does not take", result.stderr)
+                self.assertFalse(self.log.exists())
 
     def test_a_missing_file_stops_the_upload(self) -> None:
         (self.release / "SHA256SUMS.cosign.bundle").unlink()

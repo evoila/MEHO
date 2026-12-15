@@ -483,9 +483,12 @@ version. The bucket name is the repository variable `MEHO_RELEASE_BUCKET`.
 When it is empty, or the bucket does not exist, the step stops with a
 plain message. Any other `gcloud` error stops it too. The step never
 creates a bucket, never changes who can read it and never overwrites a
-file. A second run of the same release with the same content does nothing.
+file. A second run of the same release with the same content does nothing
+when every file is in the folder. It stops when one of them is missing.
 A second run with other content stops. It also stops when `SHA256SUMS`
-does not list a file it would upload, or has a line it cannot read.
+does not list a file it would upload, lists a file it would not upload, or
+has a line that is not `<checksum>  <file>`. So the published `SHA256SUMS`
+names only files of its folder.
 
 **The enterprise OVA.** Each release also has a second appliance,
 `meho-appliance-enterprise-X.Y.Z.ova`, with evoila's signed connector
@@ -495,8 +498,10 @@ repository at the release tag and runs the same scripts. The download
 build takes evoila's connector image, checked with its public key
 (`MEHO_OVERLAY_PUBLIC_KEY`). The upload uses
 `upload-release.sh X.Y.Z <dir> enterprise` and goes to a private bucket:
-the enterprise OVA, its own `SHA256SUMS` and that file's signature. The
-OS-package file is the same for both OVAs and stays in the public bucket.
+the enterprise OVA, the Linux server download it was built from
+(`meho-linux-X.Y.Z-amd64.tar`, with evoila's connector image), their own
+`SHA256SUMS` and that file's signature. The OS-package file is the same
+for both OVAs and stays in the public bucket.
 The open-source OVA shows `Connectors: none` on its console; the
 enterprise OVA lists its connector packages.
 
