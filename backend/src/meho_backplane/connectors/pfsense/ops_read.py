@@ -73,12 +73,18 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from defusedxml.ElementTree import ParseError, fromstring
 
+from meho_backplane.connectors.pfsense.config_sections import (
+    SECTION_PATTERN,
+    checked_section,
+    config_answer,
+)
 from meho_backplane.connectors.pfsense.ops import PfSenseOp
 from meho_backplane.connectors.pfsense.redaction import (
     REDACTED,
     ConfigRedactionError,
-    redact_config_xml,
+    redact_config_sections,
 )
+from meho_backplane.settings import get_settings
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
@@ -1004,6 +1010,11 @@ async def pfsense_config_show(
     schema is large and version-variable); use ``pfsense.gateway.list`` for
     structured gateway data.
 
+    With ``section`` the answer holds only that top-level element. With no
+    ``section``, a configuration that does not fit the delivery limit of one
+    call comes back as the list of its top-level elements, with no XML
+    (:mod:`~meho_backplane.connectors.pfsense.config_sections`).
+
     The secrets are removed here, before the result leaves the handler, so
     the audit row's ``raw_payload``, the flight-recorder trace, a stored
     result and the broadcast feed only ever see the cleaned text. The scan
@@ -1012,7 +1023,7 @@ async def pfsense_config_show(
     carries ``config_xml: None`` and an error with a fixed reason -- never
     the raw file.
     """
-    del params  # declared empty; intentionally ignored
+    section = checked_section(params.get("section"))
     proc = await self._run_command(target, "cat /cf/conf/config.xml", operator=operator)
     stdout = (proc.stdout or "") if hasattr(proc, "stdout") else ""
     content = stdout if isinstance(stdout, str) else ""
@@ -1025,7 +1036,7 @@ async def pfsense_config_show(
         }
     try:
         # In a worker thread: a large file must not block the event loop.
-        redacted, redacted_count = await asyncio.to_thread(redact_config_xml, content)
+        cleaned = await asyncio.to_thread(redact_config_sections, content)
     except Exception as exc:  # fail closed: any fault withholds the whole file
         # A ConfigRedactionError message is a fixed reason plus an offset. Any
         # other exception is reported by its type only: its message could
@@ -1038,7 +1049,8 @@ async def pfsense_config_show(
             "redacted_count": 0,
             "error": f"secret removal failed ({reason}); the config was not returned",
         }
-    return {"config_xml": redacted, "length": len(redacted), "redacted_count": redacted_count}
+    max_bytes = get_settings().result_complete_response_wire_max_bytes
+    return config_answer(cleaned, section, max_bytes)
 
 
 async def pfsense_dhcp_leases(
@@ -1125,8 +1137,9 @@ _WHEN_TO_USE_CONFIG = (
     f"passwords, API keys) come back as ``{REDACTED}``, so the output is "
     "not a restorable backup. Free-text fields (descriptions, notes, cron "
     "or shell commands, custom config text, URLs) can still hold secrets "
-    "that someone typed in, so a person approves each call of "
-    "``pfsense.config.show``. To check "
+    "that someone typed in. So with the shipped policy a call of "
+    "``pfsense.config.show`` waits for a person, unless a standing grant or "
+    "a run approval that a person gave for this operation covers it. To check "
     "local users or static routes, do not read the whole file: call "
     "``pfsense.user.list`` or ``pfsense.route.static.list``, which return "
     "only a short list of fields and never read secret fields. Call "
@@ -1541,15 +1554,43 @@ READ_OPS: tuple[PfSenseOp, ...] = (
             "``pfsense.route.static.list`` instead: they return only a short "
             "list of fields and never read secret fields. Because free text "
             "can hold a secret, the answer counts as one that can hold a "
-            "secret value: a person approves each call. No params."
+            "secret value: with the shipped policy a call waits for a person, "
+            "unless a standing grant or a run approval that a person gave for "
+            "this operation covers it. MEHO stores no copy of the answer, so "
+            "it must fit one answer. With ``section`` (the name of one "
+            "top-level element, such as ``filter``) the answer holds only "
+            "that element. With no ``section``, a configuration that is too "
+            "large for one answer comes back with no XML and with "
+            "``sections``: each top-level element with its length. Call "
+            "again with ``section`` to read one of them."
         ),
-        parameter_schema=_EMPTY_PARAMS,
+        parameter_schema={
+            "type": "object",
+            "properties": {
+                "section": {
+                    "type": "string",
+                    "pattern": SECTION_PATTERN,
+                    "description": (
+                        "The name of one top-level element of the configuration, "
+                        "such as ``filter`` or ``system``. The answer then holds "
+                        "only that element."
+                    ),
+                },
+            },
+            "additionalProperties": False,
+        },
         response_schema={
             "type": "object",
             "properties": {
                 "config_xml": {"type": ["string", "null"]},
                 "length": {"type": "integer"},
                 "redacted_count": {"type": "integer"},
+                "section": {"type": "string"},
+                "sections": {
+                    "type": "object",
+                    "additionalProperties": {"type": "integer"},
+                },
+                "note": {"type": "string"},
                 "error": {"type": ["string", "null"]},
             },
             "additionalProperties": True,
@@ -1561,14 +1602,30 @@ READ_OPS: tuple[PfSenseOp, ...] = (
         llm_instructions={
             "when_to_use": _WHEN_TO_USE_CONFIG,
             "preconditions": (
-                "A person approves each call. Ask for it only when a smaller read "
+                "With the shipped policy a call waits for a person, unless a "
+                "standing grant or a run approval that a person gave for this "
+                "operation covers it. Ask for it only when a smaller read "
                 "cannot answer the question: ``pfsense.user.list``, "
                 "``pfsense.route.static.list`` and ``pfsense.gateway.list`` return a "
                 "short list of fields."
             ),
-            "parameter_hints": {},
+            "parameter_hints": {
+                "section": (
+                    "Optional. The name of one top-level element, such as "
+                    "``filter``, ``nat``, ``system`` or ``interfaces``. Use it "
+                    "when you need one part, and when an answer without it came "
+                    "back with ``sections`` and no XML. When the name occurs more "
+                    "than once, the answer holds each of these elements."
+                ),
+            },
             "output_shape": (
-                "``{config_xml: '<string>', length: N, redacted_count: N}``. "
+                "``{config_xml: '<string>', length: N, redacted_count: N}``; with "
+                "``section`` also ``section``, and the three fields are about "
+                "that element. A configuration that is too large for one answer, "
+                "asked with no ``section``: ``{config_xml: null, length: 0, "
+                "redacted_count: N, sections: {<name>: <length>, ...}, note}``. "
+                "An element that is too large by itself: ``config_xml`` is null "
+                "and ``note`` says its size. "
                 "``config_xml`` is the pfSense ``config.xml`` content as a "
                 "string, with known secret fields and known secret shapes "
                 "(password hashes, private keys, VPN keys, pre-shared keys, "

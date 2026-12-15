@@ -508,8 +508,15 @@ def test_pfsense_ops_safety_levels_and_approval() -> None:
         assert not op.requires_approval, f"{op.op_id} should not require approval"
 
 
+#: The optional parameters of a read that runs with no params too.
+_OPTIONAL_READ_PARAMS: dict[str, set[str]] = {"pfsense.config.show": {"section"}}
+
+
 def test_pfsense_read_ops_parameter_schemas_are_empty() -> None:
-    """Read ops accept no parameters; every op keeps additionalProperties=False."""
+    """Read ops need no parameters; every op keeps additionalProperties=False.
+
+    ``pfsense.config.show`` takes one optional parameter, ``section``.
+    """
     for op in PFSENSE_OPS:
         schema = op.parameter_schema
         assert schema.get("additionalProperties") is False, (
@@ -522,9 +529,10 @@ def test_pfsense_read_ops_parameter_schemas_are_empty() -> None:
             and op.op_id not in _PARAM_READ_OP_IDS
             and op.op_id not in _USER_WRITE_OP_IDS
         ):
-            assert schema.get("properties") == {}, (
-                f"{op.op_id}: read-op parameter_schema must have empty properties"
-            )
+            assert set(schema.get("properties", {})) == _OPTIONAL_READ_PARAMS.get(
+                op.op_id, set()
+            ), f"{op.op_id}: read-op parameter_schema must have empty properties"
+            assert not schema.get("required"), f"{op.op_id}: a read needs no parameter"
 
 
 def test_pfsense_ops_all_have_llm_instructions() -> None:

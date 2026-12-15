@@ -28,8 +28,10 @@ _WHEN_TO_USE = (
     "revisions from that unix time on. Then call it with one revision's ``time`` "
     "to see what that revision changed against the one before it. "
     "Do not use ``pfsense.config.show`` for this: it returns only the live file, "
-    "with no older revisions to compare. A person approves each call: the "
-    "description of a revision and the diff are free text."
+    "with no older revisions to compare. The description of a revision and "
+    "the diff are free text. So with the shipped policy a call waits for a "
+    "person, unless a standing grant or a run approval that a person gave "
+    "for this operation covers it."
 )
 
 _ROW_SCHEMA: dict[str, Any] = {
@@ -82,10 +84,11 @@ CONFIG_HISTORY_OPS: tuple[PfSenseOp, ...] = (
         handler_attr="config_history",
         summary="List the pfSense configuration change history, or show what one revision changed.",
         description=(
-            "Lists the kept config revisions, or with ``revision`` shows what one "
-            "changed. Known secrets are removed; free text can still hold a secret "
-            "someone typed in, also after it was removed from the live file, so a "
-            "person approves each call. ``user`` holds the admin's source address."
+            "Lists revisions, or what one ``revision`` changed; free text may hold a "
+            "typed in secret, also one removed from the live file. ``user`` has a "
+            "source address. With the shipped policy a call waits for a person, "
+            "unless a standing grant or a run approval that a person gave for this "
+            "operation covers it."
         ),
         parameter_schema={
             "type": "object",
@@ -143,7 +146,9 @@ CONFIG_HISTORY_OPS: tuple[PfSenseOp, ...] = (
             "when_to_use": _WHEN_TO_USE,
             "when_to_call": _WHEN_TO_USE,
             "preconditions": (
-                "A person approves each call. Ask for it when the question is who "
+                "With the shipped policy a call waits for a person, unless a "
+                "standing grant or a run approval that a person gave for this "
+                "operation covers it. Ask for it when the question is who "
                 "changed the configuration, when, or what a revision changed. For "
                 "the users, static routes or gateways as they are now, use "
                 "``pfsense.user.list``, ``pfsense.route.static.list`` or "

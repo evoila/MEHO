@@ -86,18 +86,26 @@ other addresses (`etcd-s3-proxy`, `etcd-s3-endpoint`, `server`) can hold a
 secret that a person typed in, and no field name tells MEHO that. So the op
 declares the credential fact `credential="read"` (it gives `dangerous` in the
 rule table) and the class `credential_read` (`op_classes.py` of the
-connector), with no `declare_no_secret_value` mark. A person approves each
-call, and no standing grant, agent grant or run approval covers it. The flight
-recorder stores no body for the call, and the broadcast and the approval
-request show no detail of it. For file modes and whether the join token
-exists, use `rke2.posture.show`: it runs at once.
+connector), with no `declare_no_secret_value` mark. With the shipped policy a
+call waits for a person, unless a standing grant or a run approval that a
+person gave for this operation covers it: a person, an agent login with a
+grant and a service login with no cover wait (`model:waits_for_person`), a
+service login with a live, matching standing grant runs
+(`model:standing_grant_runs`), a service login whose run has a run approval
+for the operation runs (`model:run_approval_runs`), and an agent login with
+no grant is refused (`agent_no_grant`). The tests are in
+`tests/test_config_text_reads_who_runs_them.py`. The flight recorder stores
+no body for the call, and the broadcast and the approval request show no
+detail of it. For file modes and whether the join token exists, use
+`rke2.posture.show`: it runs at once.
 
-A large answer stays complete. For a credential read, a reduced answer keeps
-only the fields the op names. So the op names `path` and `error`
-(`result_scalars`) and `content` (`result_objects`): when the answer is
-reduced, `content` is stored whole with the rows, where `result_query` reads
-it, and `server`, `tls-san`, `node-taint`, `cni` and `datastore-endpoint`
-ride inline.
+A large answer. For a credential read, a reduced answer keeps only the fields
+the op names. So the op names `path` and `error` (`result_scalars`) and
+`content` (`result_objects`): when the answer is reduced, `content` is stored
+whole with the rows, where `result_query` reads it, and `server`, `tls-san`,
+`node-taint`, `cni` and `datastore-endpoint` ride inline. A large
+answer is reduced when `redacted_keys` names a key. An answer with no hidden
+key comes back whole, with no result handle.
 
 T2 (#2429) adds the **first approval-gated write op** (in the
 `rke2-token-write` group):

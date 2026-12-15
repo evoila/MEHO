@@ -180,11 +180,18 @@ Source: `backend/src/meho_backplane/connectors/pfsense/`.
   them as writes.
 - **Config secret removal** (`redaction.py`, with `redaction_names.py` and
   `redaction_shapes.py`) — `redact_config_xml` (returns the cleaned text and
-  `redacted_count`), the name rule `is_secret_name` and its lists
+  `redacted_count`), `redact_config_sections` (the same scan, which also
+  returns each top-level element of the cleaned text as a `ConfigSection`),
+  the name rule `is_secret_name` and its lists
   (`redaction_names.py`), the value-shape rule `looks_like_secret`
   (`redaction_shapes.py`), the marker `REDACTED` (`***REDACTED***`), the
   depth limit `MAX_DEPTH` and `ConfigRedactionError`. Used only by
   `pfsense_config_show`; see "`pfsense.config.show` — secret removal" below.
+- **Config answer** (`config_sections.py`) — `config_answer` builds the
+  answer of `pfsense.config.show` from the cleaned text: the whole
+  configuration, one top-level element (`section`), or the list of the
+  elements when the whole does not fit one answer. See "The reads of config
+  text wait for a person" below.
 
 ## Control flow
 
@@ -372,7 +379,8 @@ characters, so the error's `remediation` field carries the whole text, up to
 2048 characters. For `referenced` it lists every referrer; when the list is
 longer than that, it names the first ones and says how many more there are,
 and tells the caller to search the `config_xml` of `pfsense.config.show` for
-the name to find every one. Each delete is read-back-verified. `pfsense.alias.member.remove` is the odd one out: it is a
+the name to find every one. The text says that this read waits for a person
+with the shipped policy. Each delete is read-back-verified. `pfsense.alias.member.remove` is the odd one out: it is a
 **read-modify-write on a shared object**, not a delete — it removes ONE member
 from the alias's `<address>` (and its positionally-aligned `<detail>`) while
 keeping the alias and every other member. `member_not_found` (the member is
@@ -417,7 +425,8 @@ password hashes, certificate and CA private keys (`<prv>`), OpenVPN shared and
 TLS keys, IPsec pre-shared keys, RADIUS / LDAP / sync passwords, notification
 tokens and package secrets. The handler
 replaces **known secret fields and known secret shapes** **before** the result
-leaves it (`redaction.redact_config_xml`). The audit row's `raw_payload`, the
+leaves it (`redaction.redact_config_sections`, the scan of
+`redact_config_xml` that also cuts the top-level elements). The audit row's `raw_payload`, the
 flight-recorder trace, a stored result and the broadcast feed therefore only
 see the cleaned text.
 
@@ -614,17 +623,64 @@ that. So both ops declare what their answer can hold:
 - the class `credential_read` (`op_classes.py` of the connector), with no
   `declare_no_secret_value` mark.
 
-What follows from the two declarations: a person approves each call, and no
-standing grant, agent grant or run approval covers it. The flight recorder
-stores no body for the call, and the broadcast and the approval request show
-no detail of it. A sensor runs only `safe` ops, so it cannot use these two.
+What follows from the two declarations: with the shipped policy a call waits
+for a person, unless a standing grant or a run approval that a person gave
+for this operation covers it. Who gets which answer
+(`tests/test_config_text_reads_who_runs_them.py`):
 
-A large answer stays complete. For a credential read, a reduced answer keeps
-only the fields the op names. `pfsense.config.history` names every field next
-to its list (`result_scalars`): the counts of the list and the fields of a
-diff ride inline, and a long `diff` is stored with the rows, where
-`result_query` reads it. `pfsense.config.show` has no list, so its answer
-comes back whole and is not stored.
+| Caller | Answer | Rule |
+|---|---|---|
+| a person (web console, command line, token) | waits | `model:waits_for_person` |
+| a service login with no cover | waits; the handler runs no command | `model:waits_for_person` |
+| a service login with a live, matching standing grant | runs | `model:standing_grant_runs` |
+| a service login in a run with a live run approval for the operation | runs | `model:run_approval_runs` |
+| an agent login with a grant | waits | `model:waits_for_person` |
+| an agent login with no grant | refused | `agent_no_grant` |
+
+Both ops declare all nine facts, so their level decides what a cover reaches
+(`operations/run_approval_gate.py`, `operations/service_grants.py`): a
+standing grant and a run approval cover a `dangerous` call and never a
+`destructive` one. The flight recorder stores no body for the call, and the
+broadcast and the approval request show no detail of it. A sensor runs only
+`safe` ops, so it cannot use these two.
+
+**A large answer.** For a credential read, a reduced answer keeps only the
+fields the op names.
+
+- `pfsense.config.history` names every field next to its list
+  (`result_scalars`): the counts of the list and the fields of a diff ride
+  inline, and a long `diff` is stored with the rows, where `result_query`
+  reads it. The op returns a diff of at most 100,000 characters; a longer one
+  is left out, and the caller asks for one changed section with `section`.
+- `pfsense.config.show` has no list, and MEHO stores no copy of its answer.
+  So the answer has no result handle and must fit the delivery limit of one
+  call (`RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES`, 256 KiB by default, less
+  8 KiB for the fields around the result). `connectors/pfsense/config_sections.py`
+  builds one of three answers:
+    - the whole configuration, when it fits;
+    - with no `section`, when it does not fit: no XML, `sections` (each
+      top-level element with its length in characters) and a `note` that says
+      to call again with `section`;
+    - with `section` (the name of one top-level element, such as `filter`):
+      that element only, with `section` in the answer. `length` and
+      `redacted_count` are then about that element. When the name occurs
+      more than once, the answer holds each of these elements. A name the
+      configuration does not have ends the call as an error that lists the
+      names. An element that does not fit by itself comes back with no XML
+      and a `note` with its size.
+
+  The parts are cut from the cleaned text in the pass that cleans the whole
+  file (`redaction.redact_config_sections`), so a part hides exactly what the
+  whole answer hides at that place
+  (`tests/test_pfsense_config_show_parts.py`).
+
+**Reading the result of a call that waited.** The call answers
+`awaiting_approval` with `extras.approval_request_id`. After the approval
+MEHO runs the read and keeps the answer on the request. The one who asked
+reads it with `meho approvals result <id> --json`
+(`GET /api/v1/approvals/{id}/result`): the XML is in
+`result.result.config_xml`.
+
 For a question about users, routes or gateways, use `pfsense.user.list`,
 `pfsense.route.static.list` or `pfsense.gateway.list`: they return a short
 list of fields and run at once.

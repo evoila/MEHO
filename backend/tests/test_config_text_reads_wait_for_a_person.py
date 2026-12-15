@@ -7,7 +7,10 @@
 ``rke2.node.config.get`` replace the secret fields they know by name. Free
 text of the file (a description, a note, a command, an entry of a free
 list) is returned as it is. So each one declares the credential fact
-``read``, is in the class ``credential_read`` and waits for a person.
+``read`` and is in the class ``credential_read``. With the shipped policy a
+call waits for a person, unless a standing grant or a run approval that a
+person gave for this operation covers it
+(``test_config_text_reads_who_runs_them.py``).
 
 The made-up texts below are built from parts at run time.
 """
@@ -103,10 +106,24 @@ def test_the_read_is_a_credential_read_with_no_mark_for_an_answer_without_values
     assert has_credential_read_floor(op_id)
 
 
+#: What the texts of the three reads say about who runs a call.
+_WHO_RUNS_A_CALL = (
+    "with the shipped policy a call waits for a person, unless a standing grant "
+    "or a run approval that a person gave for this operation covers it"
+)
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
 @pytest.mark.parametrize("op_id", _CONFIG_TEXT_READS)
-def test_the_text_of_the_read_says_that_a_person_approves_each_call(op_id: str) -> None:
+def test_the_text_of_the_read_says_who_runs_a_call(op_id: str) -> None:
     op = _op(op_id)
-    assert "a person approves each call" in op.description
+    assert _WHO_RUNS_A_CALL in _one_line(op.description)
+    assert _WHO_RUNS_A_CALL in _one_line(op.llm_instructions["preconditions"])
+    for text in (op.description, *map(str, op.llm_instructions.values())):
+        assert "approves each call" not in text
     assert "safety_level=safe" not in op.description
     assert "safe to call" not in op.description
 
@@ -123,7 +140,9 @@ class _Proc:
 
 
 @pytest.mark.asyncio
-async def test_pfsense_config_show_returns_free_text_as_it_is_and_hides_named_fields() -> None:
+async def test_pfsense_config_show_returns_free_text_as_it_is_and_hides_named_fields(
+    _settings_env: None,
+) -> None:
     hidden = "".join(("made", "up", "radius", "value"))
     config = (
         '<?xml version="1.0"?>\n<pfsense>'

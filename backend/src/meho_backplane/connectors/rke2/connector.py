@@ -394,8 +394,10 @@ class Rke2SshConnector(SshConnector):
         which ``cat``s the RKE2 server ``config.yaml`` (or a ``config.yaml.d``
         drop-in) over SSH and
         returns its parsed content with the join tokens + etcd S3 credentials
-        redacted. Read-only; a person approves each call -- the write-side
-        reader lives in ``config_update``.
+        redacted. Read-only; with the shipped policy a call waits for a
+        person, unless a standing grant or a run approval that a person gave
+        for this operation covers it -- the write-side reader lives in
+        ``config_update``.
         """
         from meho_backplane.connectors.rke2.ops_read import (
             rke2_config_get as _rke2_config_get,
@@ -719,8 +721,10 @@ _WHEN_TO_USE_BY_GROUP: dict[str, str] = {
         "/ ``node-taint``. The join tokens and etcd S3 credentials are "
         "redacted (names surfaced in ``redacted_keys``, values never), so it "
         "replaces the untracked ``ssh cat`` that would leak the token. "
-        "Read-only; a person approves each call, because the other keys are "
-        "returned as they are. Transport: plain SSH."
+        "Read-only. The other keys are returned as they are, so with the "
+        "shipped policy a call waits for a person, unless a standing grant or "
+        "a run approval that a person gave for this operation covers it. "
+        "Transport: plain SSH."
     ),
     "rke2-etcd-snapshot": (
         "Use for managed-etcd snapshots on an RKE2 server node. "

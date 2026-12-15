@@ -15,7 +15,9 @@ declare_op_classes(
     # (``*-arg``, ``*-extra-env``, ``*-extra-mount``) and its other addresses
     # are returned as they are and can hold a secret that a person typed in.
     # No field name tells that, so the answer counts as one that can hold a
-    # secret value: a person approves each call.
+    # secret value. With the shipped policy a call waits for a person, unless
+    # a standing grant or a run approval that a person gave for this
+    # operation covers it.
     credential_read=("rke2.node.config.get",),
     # G-Node/RKE2-T2 #2429 -- the server-token rotate mints a new join token
     # server-side. The handler never returns the token value (only a Vault

@@ -18,7 +18,9 @@ declare_op_classes(
     # replaced, but a free-text field (a description, a note, a cron or shell
     # command, custom config text, a URL) is returned as it is and can hold a
     # secret that a person typed in. No field name tells that, so the answer
-    # counts as one that can hold a secret value: a person approves each call.
+    # counts as one that can hold a secret value. With the shipped policy a
+    # call waits for a person, unless a standing grant or a run approval that
+    # a person gave for this operation covers it.
     credential_read=("pfsense.config.show", "pfsense.config.history"),
     # VPN onboarding (#3993). ``.sync`` is not a write suffix. ``user.create``
     # makes a password on the firewall and sends it to Vault: the answer holds

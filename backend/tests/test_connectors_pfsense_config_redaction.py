@@ -600,7 +600,7 @@ async def test_handler_fails_closed_on_any_exception(monkeypatch: pytest.MonkeyP
     def _boom(_xml: str) -> tuple[str, int]:
         raise RuntimeError(f"unexpected fault quoting {FAKE_PASSWORD}")
 
-    monkeypatch.setattr(ops_read_module, "redact_config_xml", _boom)
+    monkeypatch.setattr(ops_read_module, "redact_config_sections", _boom)
     connector = PfSenseConnector()
     with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
         mock_cmd.return_value = _proc(_SECRET_CONFIG)

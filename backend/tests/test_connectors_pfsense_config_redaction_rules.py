@@ -942,7 +942,7 @@ async def test_handler_runs_the_scan_in_a_worker_thread() -> None:
         mock_cmd.return_value = _proc(_wrap(f"<password>{PLAIN}</password>"))
         result = await connector.config_show(_TARGET, {})
     to_thread_spy.assert_called_once()
-    assert to_thread_spy.call_args.args[0] is ops_read_module.redact_config_xml
+    assert to_thread_spy.call_args.args[0] is ops_read_module.redact_config_sections
     assert result["redacted_count"] == 1
 
 
