@@ -329,7 +329,7 @@ func printTestModeWarning(health *api.HealthResponse, w io.Writer) {
 // same answer testModeWarning when agent_switches says YOLO_MODE is on.
 // It makes no signed-in call.
 func printLoginChecks(ctx context.Context, httpClient *http.Client, backplaneURL string, w io.Writer) {
-	if printVersionSkew(ctx, httpClient, backplaneURL, w).AgentSwitches["YOLO_MODE"] {
+	if printVersionSkew(ctx, httpClient, backplaneURL, w).SwitchOn("YOLO_MODE") {
 		fmt.Fprintln(w, testModeWarning)
 	}
 }
