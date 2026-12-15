@@ -11,17 +11,21 @@
 # SHA256SUMS-ova and the CIS scan's result list (#4640) as workflow
 # artifacts.
 #
-# Three jobs. The build job runs on the lab's runner, reads nothing secret
-# but the lab's own settings, and gets only read rights. The release-test
-# job (release-test-appliance.yml, #4816) imports that OVA on the lab
-# cluster and checks it; the publish job waits for it, so a red test stops
-# the release. The publish job
-# runs on a GitHub-hosted runner. It checks the OVA, signs SHA256SUMS with
-# cosign (keyless, like linux-download.yml) and checks the signature. A
-# release run (input publish, started from the tag itself) also makes and
-# signs the OS-package file and uploads the files to Google Cloud Storage.
-# Only a release run uses the GitHub environment "release", which holds
-# the signing key (secret MEHO_OS_PACKAGES_SIGNING_KEY). See
+# Four jobs. The build job runs on the lab's runner, reads nothing secret
+# but the lab's own settings, and gets only read rights. The sign job runs
+# on a GitHub-hosted runner. It checks the OVA and signs SHA256SUMS with
+# cosign (keyless, like linux-download.yml). A release run (input publish,
+# started from the tag itself) also makes and signs the OS-package file
+# there; only that job of a release run uses the GitHub environment
+# "release", which holds the signing key (secret
+# MEHO_OS_PACKAGES_SIGNING_KEY). The release-test job
+# (release-test-appliance.yml, #4816) imports the OVA on the lab cluster
+# and checks it; on a release run it also updates an appliance of the
+# previous release with the signed OS-package file. The upload job runs
+# only on a release run, after a green test: a red test stops the
+# release. It uses the environment "release-upload", which holds only the
+# Google Cloud sign-in, and uploads the files. So a release run waits for
+# two approvals: "sign this build", then "publish after green tests". See
 # docs/RELEASING.md.
 #
 # Build runner: the lab's self-hosted pool, which must reach the lab's vCenter
@@ -36,9 +40,9 @@
 # a mask does not reach a file. The build SSH key is made new for every run
 # and never stored.
 #
-# Permissions: the build job is read-only. Only the publish job may get a
-# GitHub sign-in token (for cosign and for the Google Cloud sign-in). No
-# job runs pull-request code.
+# Permissions: the build job is read-only. Only the sign and upload jobs
+# may get a GitHub sign-in token (for cosign and for the Google Cloud
+# sign-in). No job runs pull-request code.
 
 name: appliance-build
 
@@ -171,7 +175,7 @@ jobs:
           MEHO_BUILD_ADDRESS: ${{ secrets.MEHO_BUILD_ADDRESS }}
           MEHO_BUILD_GATEWAY: ${{ secrets.MEHO_BUILD_GATEWAY }}
           MEHO_BUILD_DNS: ${{ secrets.MEHO_BUILD_DNS }}
-          # A release run (the same rule as the publish job) puts only the
+          # A release run (the same rule as the sign job) puts only the
           # real public key of the OS-package file into the OVA: build.sh
           # stops without it and on a test key. The fingerprint is public.
           MEHO_RELEASE: ${{ (inputs.publish && github.ref == format('refs/tags/{0}', inputs.tag)) && '1' || '' }}
@@ -189,8 +193,8 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/ova"
           deploy/appliance/build.sh --os-debs "${RUNNER_TEMP}/os-debs" "${TAG#v}" "${RUNNER_TEMP}/ova"
 
-      - name: Write the OVA checksum for the publish job
-        # Not signed: the publish job checks it after the download, then
+      - name: Write the OVA checksum for the sign job
+        # Not signed: the sign job checks it after the download, then
         # signs its own SHA256SUMS.
         run: |
           set -euo pipefail
@@ -229,7 +233,7 @@ jobs:
           # The disk in the OVA is already compressed (stream-optimized).
           compression-level: 0
 
-      - name: Keep the OS update packages for the publish job
+      - name: Keep the OS update packages for the sign job
         # The .deb files are the OS updates of the build day, in
         # ${RUNNER_TEMP}/os-debs. When there are none, no artifact is kept,
         # and the step "Download the OS update packages" of a release run
@@ -242,90 +246,36 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
 
-  release-test:
-    name: Release test of the OVA
+  sign:
+    name: Make the OS-package file and sign the checksums
     needs: build
-    # GitHub allows no timeout-minutes on a calling job; the called job has
-    # its own. actions: read is for a run by hand of the called workflow.
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/release-test-appliance.yml
-    secrets:
-      GOVC_URL: ${{ secrets.GOVC_URL }}
-      GOVC_USERNAME: ${{ secrets.GOVC_USERNAME }}
-      GOVC_PASSWORD: ${{ secrets.GOVC_PASSWORD }}
-      MEHO_LAB_DATASTORE: ${{ secrets.MEHO_LAB_DATASTORE }}
-      MEHO_LAB_FOLDER: ${{ secrets.MEHO_LAB_FOLDER }}
-      MEHO_LAB_RESOURCE_POOL: ${{ secrets.MEHO_LAB_RESOURCE_POOL }}
-      MEHO_LAB_NETWORK: ${{ secrets.MEHO_LAB_NETWORK }}
-      MEHO_BUILD_GATEWAY: ${{ secrets.MEHO_BUILD_GATEWAY }}
-      MEHO_BUILD_DNS: ${{ secrets.MEHO_BUILD_DNS }}
-      MEHO_TEST_ADDRESS_A: ${{ secrets.MEHO_TEST_ADDRESS_A }}
-      MEHO_TEST_ADDRESS_B: ${{ secrets.MEHO_TEST_ADDRESS_B }}
-      MEHO_TEST_ADMIN_NETWORK: ${{ secrets.MEHO_TEST_ADMIN_NETWORK }}
-
-  publish:
-    name: Sign and publish the appliance release files
-    needs: [build, release-test]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # A release run is a run with the input publish, started from the tag
     # itself ("Use workflow from" is the tag). Only a release run uses the
     # environment "release": it allows tags v* only, needs the release
-    # owner's approval, and holds the signing key. Any other run has no
-    # environment, so it cannot read the key.
+    # owner's approval ("sign this build"), and holds the signing key. Any
+    # other run has no environment, so it cannot read the key.
     environment: ${{ (inputs.publish && github.ref == format('refs/tags/{0}', inputs.tag)) && 'release' || '' }}
     permissions:
       contents: read
-      # The GitHub sign-in token for cosign keyless signing and for the
-      # Google Cloud sign-in (workload identity federation).
+      # The GitHub sign-in token for cosign keyless signing.
       id-token: write
     env:
       TAG: ${{ inputs.tag }}
       RELEASE_RUN: ${{ (inputs.publish && github.ref == format('refs/tags/{0}', inputs.tag)) && '1' || '' }}
     steps:
-      - name: Check the settings of the environment release
-        # The workflow cannot enforce these two settings, so a release run
-        # reads them first and stops before the key is read. Without the
-        # tag rule, a branch run could use the environment and read the
-        # key. Without a required reviewer, anyone with write access could
-        # start a release run from an existing tag. This public repository
-        # lets the job's read-only token read both.
-        if: ${{ env.RELEASE_RUN == '1' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          api="repos/${GITHUB_REPOSITORY}/environments/release"
-          if ! environment=$(gh api "${api}"); then
-            echo "::error::Cannot read the environment release. Ask the release owner to check it in the repository settings."
-            exit 1
-          fi
-          reviewers=$(jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length' <<<"${environment}")
-          if [[ "${reviewers}" -lt 1 ]]; then
-            echo "::error::The environment release has no required reviewer. Ask the release owner to add the release owner and the backup person as required reviewers."
-            exit 1
-          fi
-          if [[ "$(jq -r '.deployment_branch_policy.custom_branch_policies // false' <<<"${environment}")" != "true" ]]; then
-            echo "::error::The environment release has no tag rule. Ask the release owner to allow tags v* only."
-            exit 1
-          fi
-          if ! policies=$(gh api --paginate "${api}/deployment-branch-policies" --jq '.branch_policies[]'); then
-            echo "::error::Cannot read the tag rule of the environment release. Ask the release owner to check it in the repository settings."
-            exit 1
-          fi
-          # Exactly one rule: the tag rule v*. Any other rule lets more refs in.
-          if [[ "$(jq -s 'length == 1 and .[0].type == "tag" and .[0].name == "v*"' <<<"${policies}")" != "true" ]]; then
-            echo "::error::The environment release must allow tags v* only. Ask the release owner to fix its deployment rule."
-            exit 1
-          fi
-          echo "The environment release has a required reviewer and allows tags v* only."
-
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Check the settings of the environment release
+        # Before the key is read. See the header of the script.
+        if: ${{ env.RELEASE_RUN == '1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: deploy/appliance/check-environment.sh release
 
       - name: Install cosign
         # Same pin as linux-download.yml.
@@ -401,30 +351,6 @@ jobs:
             --bundle SHA256SUMS.cosign.bundle \
             SHA256SUMS
 
-      - name: Sign in to Google Cloud
-        # Workload identity federation: no stored key. The provider and the
-        # service account are secrets of the environment "release", not
-        # variables: the job log prints the inputs of an action, and GitHub
-        # masks only secrets there. The service account may only create and
-        # read objects in the release bucket. The provider's condition must
-        # allow only this repository and the environment "release".
-        if: ${{ env.RELEASE_RUN == '1' }}
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
-        with:
-          workload_identity_provider: ${{ secrets.MEHO_RELEASE_GCP_WIF_PROVIDER }}
-          service_account: ${{ secrets.MEHO_RELEASE_GCP_SERVICE_ACCOUNT }}
-
-      - name: Upload the files to the release bucket
-        # The script stops with a plain message when the bucket is not set
-        # up or does not exist, never creates a bucket, never changes who
-        # can read it, and never overwrites a published file.
-        if: ${{ env.RELEASE_RUN == '1' }}
-        env:
-          MEHO_RELEASE_BUCKET: ${{ vars.MEHO_RELEASE_BUCKET }}
-        run: |
-          set -euo pipefail
-          deploy/appliance/upload-release.sh "${TAG#v}" "${RUNNER_TEMP}/ova"
-
       - name: Keep the signed checksums as artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -435,3 +361,131 @@ jobs:
             ${{ runner.temp }}/ova/meho-appliance-*-os-packages.tar
           if-no-files-found: error
           retention-days: 3
+
+  release-test:
+    name: Release test of the OVA
+    # After sign: on a release run the test updates an appliance of the
+    # previous release with this run's signed OS-package file.
+    needs: [build, sign]
+    # GitHub allows no timeout-minutes on a calling job; the called job has
+    # its own. actions: read is for a run by hand of the called workflow.
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-test-appliance.yml
+    secrets:
+      GOVC_URL: ${{ secrets.GOVC_URL }}
+      GOVC_USERNAME: ${{ secrets.GOVC_USERNAME }}
+      GOVC_PASSWORD: ${{ secrets.GOVC_PASSWORD }}
+      MEHO_LAB_DATASTORE: ${{ secrets.MEHO_LAB_DATASTORE }}
+      MEHO_LAB_FOLDER: ${{ secrets.MEHO_LAB_FOLDER }}
+      MEHO_LAB_RESOURCE_POOL: ${{ secrets.MEHO_LAB_RESOURCE_POOL }}
+      MEHO_LAB_NETWORK: ${{ secrets.MEHO_LAB_NETWORK }}
+      MEHO_BUILD_GATEWAY: ${{ secrets.MEHO_BUILD_GATEWAY }}
+      MEHO_BUILD_DNS: ${{ secrets.MEHO_BUILD_DNS }}
+      MEHO_TEST_ADDRESS_A: ${{ secrets.MEHO_TEST_ADDRESS_A }}
+      MEHO_TEST_ADDRESS_B: ${{ secrets.MEHO_TEST_ADDRESS_B }}
+      MEHO_TEST_ADDRESS_C: ${{ secrets.MEHO_TEST_ADDRESS_C }}
+      MEHO_TEST_HOSTNAME_C: ${{ secrets.MEHO_TEST_HOSTNAME_C }}
+      MEHO_TEST_ADMIN_NETWORK: ${{ secrets.MEHO_TEST_ADMIN_NETWORK }}
+
+  upload:
+    name: Upload the appliance release files
+    needs: [build, sign, release-test]
+    # Only a release run uploads. Its environment "release-upload" allows
+    # tags v* only, needs the release owner's approval ("publish after
+    # green tests"), and holds only the Google Cloud sign-in.
+    if: ${{ inputs.publish && github.ref == format('refs/tags/{0}', inputs.tag) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: release-upload
+    permissions:
+      # write: only for the marker file on the GitHub release (last step).
+      contents: write
+      # The GitHub sign-in token for the Google Cloud sign-in and cosign.
+      id-token: write
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the settings of the environment release-upload
+        # Before the Google Cloud sign-in. See the header of the script.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: deploy/appliance/check-environment.sh release-upload
+
+      - name: Install cosign
+        # Same pin as linux-download.yml.
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+
+      - name: Download the OVA from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: meho-appliance-ova
+          path: ${{ runner.temp }}/ova
+
+      - name: Download the signed checksums and the OS-package file
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: meho-appliance-signed-checksums
+          path: ${{ runner.temp }}/ova
+
+      - name: Check the signature and the checksums
+        # The files of the sign job, checked as an admin checks them.
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}/ova"
+          cosign verify-blob \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/appliance-build.yml@${GITHUB_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --bundle SHA256SUMS.cosign.bundle \
+            SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Sign in to Google Cloud
+        # Workload identity federation: no stored key. The provider and the
+        # service account are secrets of the environment "release-upload", not
+        # variables: the job log prints the inputs of an action, and GitHub
+        # masks only secrets there. The service account may only create and
+        # read objects in the release bucket. The provider's condition must
+        # allow only this repository and the environment "release-upload".
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.MEHO_RELEASE_GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.MEHO_RELEASE_GCP_SERVICE_ACCOUNT }}
+
+      - name: Mark the GitHub release as an appliance release
+        # The bucket answers 403 both for a missing file and for one it
+        # refuses to show. This file tells the next release's update test
+        # that this release goes to the bucket (previous_release.py). It
+        # comes before the upload: when the upload then fails, the next
+        # release's update test fails until the files are there, instead of
+        # skipping a release users may already have. A second run keeps the
+        # marker: gh's --clobber would delete it first, and an upload that
+        # then failed would leave none.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="meho-appliance-${TAG#v}-published.txt"
+          names=$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')
+          if grep -xF "${name}" <<<"${names}" >/dev/null; then
+            echo "[ok]   ${TAG} already has the marker ${name}; it stays."
+          else
+            echo "The appliance files of ${TAG} go to the release bucket, folder ${TAG#v}/." > "${RUNNER_TEMP}/${name}"
+            gh release upload "${TAG}" "${RUNNER_TEMP}/${name}" --repo "${GITHUB_REPOSITORY}"
+          fi
+
+      - name: Upload the files to the release bucket
+        # The script stops with a plain message when the bucket is not set
+        # up or does not exist, never creates a bucket, never changes who
+        # can read it, and never overwrites a published file.
+        env:
+          MEHO_RELEASE_BUCKET: ${{ vars.MEHO_RELEASE_BUCKET }}
+        run: |
+          set -euo pipefail
+          deploy/appliance/upload-release.sh "${TAG#v}" "${RUNNER_TEMP}/ova"

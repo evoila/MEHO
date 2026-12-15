@@ -18,30 +18,45 @@
 #   5. meho-host check: no red line; the firewall and the CIS profile ok.
 #   6. A scan of every TCP port from the runner: only 80 and 443 answer, and
 #      22 only from the admin network; 22 refuses a password.
-#   7. The test VMs are deleted when the test passed or was stopped. After
+#   7. The CIS scan of the fresh appliance A, with the build's OpenSCAP
+#      content and tailoring.
+#   8. The update part, when the run has a signed OS-package file (a
+#      release run) and an earlier appliance release is in the release
+#      bucket: a third appliance C from the newest published release below
+#      this one (its signature checked), updated in place with this
+#      release's form-2 download and OS-package file, as the guide says.
+#      Then: every Secret of the meho namespace has the same data as before,
+#      meho-host check, no CIS rule that passes on A fails on C, the port
+#      scan, and the first login to MEHO. Without the file or a published
+#      release the log says that the update part is skipped, and why.
+#   9. The test VMs are deleted when the test passed or was stopped. After
 #      a failure they stay for a look at the console, and the next run
 #      stops at once while they are there: they hold the test addresses.
 #
-# The update part (the previous release's appliance updated in place with
-# the OS-package file) follows when the OS-package file is published.
-#
 # When: appliance-build.yml calls it as its job release-test, between the
-# build and the publish job, so it tests the OVA of that run and the
-# publish job waits for it: a red test stops the release. By hand
+# sign and the upload job, so it tests the OVA and the signed OS-package
+# file of that run, and the upload job waits for it: a red test stops the
+# release. By hand
 # (workflow_dispatch) with the id of an appliance-build run whose artifacts
 # are still kept (3 days).
 #
 # The lab: the same runner pool, vCenter login and place as appliance-build
 # (secrets GOVC_*, MEHO_LAB_*; the variable MEHO_LAB_GOVC_INSECURE), and
 # the gateway and DNS servers of the build VM (MEHO_BUILD_GATEWAY,
-# MEHO_BUILD_DNS). Two free addresses with prefix in the build VM's
-# network, one per test VM: the secrets MEHO_TEST_ADDRESS_A and
-# MEHO_TEST_ADDRESS_B. The address range the runners' SSH comes from, as
+# MEHO_BUILD_DNS). Three free addresses with prefix in the build VM's
+# network, one per test VM: the secrets MEHO_TEST_ADDRESS_A,
+# MEHO_TEST_ADDRESS_B and, for the update part, MEHO_TEST_ADDRESS_C. The
+# update part also needs MEHO_TEST_HOSTNAME_C: a host name with an A record
+# for MEHO_TEST_ADDRESS_C in the lab DNS (MEHO_BUILD_DNS), because an update
+# checks the name through DNS, as the appliance guide asks. The
+# repository variable MEHO_RELEASE_BUCKET, to find the previous release.
+# The address range the runners' SSH comes from, as
 # the appliances see it: the secret MEHO_TEST_ADMIN_NETWORK (for example
 # 10.0.0.0/24). It is the test VMs' admin network; when the runners reach
 # the lab through address translation, it is the translated range, not
-# the runner's own address. The host names are made-up names under .test:
-# the runner reaches them at their addresses and needs no DNS entry. The test
+# the runner's own address. The host names of A and B are made-up names
+# under .test: the runner reaches them at their addresses, and a fresh
+# install does not check DNS. The test
 # VMs take their time from ntp.ubuntu.com, as the build VM does. All test
 # values (passwords, SSH key) are new for each run and never stored. The
 # job log of this public repository shows no lab address: the first step
@@ -72,6 +87,9 @@ on:
       MEHO_BUILD_DNS: {required: true}
       MEHO_TEST_ADDRESS_A: {required: true}
       MEHO_TEST_ADDRESS_B: {required: true}
+      # Only the update part needs it; a run that updates stops without it.
+      MEHO_TEST_ADDRESS_C: {required: false}
+      MEHO_TEST_HOSTNAME_C: {required: false}
       MEHO_TEST_ADMIN_NETWORK: {required: true}
   workflow_dispatch:
     inputs:
@@ -93,12 +111,14 @@ jobs:
       group: ${{ inputs.build_run_id != '' && 'appliance-build' || format('release-test-appliance-{0}', github.run_id) }}
       cancel-in-progress: false
     runs-on: meho-runners-ci
-    # The OVA download (up to about 40 minutes), two imports, first start
-    # with the core install (both at once), the checks and two port scans.
+    # The OVA download (up to about 40 minutes), and the previous release's
+    # OVA for the update part, three imports, first start with the core
+    # install (all at once), the checks, the CIS scans, the update with a
+    # restart, and three port scans.
     # Above the first-login step's own limit: a step that runs out of time
     # fails, so the VMs stay. When the whole job runs out of time, GitHub
     # stops it, and the VMs are deleted as after a stop.
-    timeout-minutes: 200
+    timeout-minutes: 330
     permissions:
       contents: read
       actions: read
@@ -106,6 +126,7 @@ jobs:
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       VM_A: meho-release-test-${{ github.run_id }}-a
       VM_B: meho-release-test-${{ github.run_id }}-b
+      VM_C: meho-release-test-${{ github.run_id }}-c
       HOST_A: release-test-a.meho.test
       HOST_B: release-test-b.meho.test
       TEST: deploy/appliance/tests/release/release-test.sh
@@ -125,6 +146,8 @@ jobs:
         env:
           ADDRESS_A: ${{ secrets.MEHO_TEST_ADDRESS_A }}
           ADDRESS_B: ${{ secrets.MEHO_TEST_ADDRESS_B }}
+          ADDRESS_C: ${{ secrets.MEHO_TEST_ADDRESS_C }}
+          HOST_C: ${{ secrets.MEHO_TEST_HOSTNAME_C }}
           ADMIN_NETWORK: ${{ secrets.MEHO_TEST_ADMIN_NETWORK }}
           GATEWAY: ${{ secrets.MEHO_BUILD_GATEWAY }}
           DNS: ${{ secrets.MEHO_BUILD_DNS }}
@@ -144,7 +167,10 @@ jobs:
           # Every ::add-mask:: value is sent with % as %25: GitHub decodes
           # %25 in a workflow command, so a raw % could mask the wrong text.
           IFS=, read -ra dns <<<"${DNS}"
-          for value in "${ADDRESS_A%/*}" "${ADDRESS_B%/*}" "${ADMIN_NETWORK%/*}" "${dns[@]// /}"; do
+          # First start writes the host name in lower case, and install.sh
+          # prints it so: mask that spelling, and use it from here on.
+          HOST_C=${HOST_C,,}
+          for value in "${ADDRESS_A%/*}" "${ADDRESS_B%/*}" "${ADDRESS_C%/*}" "${HOST_C}" "${ADMIN_NETWORK%/*}" "${dns[@]// /}"; do
             [[ -z "${value}" ]] || echo "::add-mask::${value//\%/%25}"
           done
           {
@@ -152,6 +178,9 @@ jobs:
             echo "ADDRESS_B=${ADDRESS_B}"
             echo "IP_A=${ADDRESS_A%/*}"
             echo "IP_B=${ADDRESS_B%/*}"
+            echo "ADDRESS_C=${ADDRESS_C}"
+            echo "IP_C=${ADDRESS_C%/*}"
+            echo "HOST_C=${HOST_C}"
             echo "ADMIN_NETWORK=${ADMIN_NETWORK}"
             echo "MEHO_TEST_GATEWAY=${GATEWAY}"
             echo "MEHO_TEST_DNS=${DNS}"
@@ -198,6 +227,11 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
           "${HOME}/.local/bin/govc" version
 
+      - name: Install cosign
+        # For the signatures of the previous release and the form-2
+        # download. Same pin as linux-download.yml.
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+
       - name: Download the OVA of this run
         if: ${{ inputs.build_run_id == '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
@@ -222,6 +256,16 @@ jobs:
             exit 1
           fi
           echo "[ok]   run ${BUILD_RUN_ID} is an appliance build of this repository"
+          # A build that stopped in its sign job, or an older build, has only
+          # the OVA: then the fresh-install checks run alone. When the
+          # artifact is there, its download must work.
+          signed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${BUILD_RUN_ID}/artifacts?name=meho-appliance-signed-checksums" \
+            --jq '[.artifacts[] | select(.expired | not)] | length')
+          if [[ "${signed}" -gt 0 ]]; then
+            echo "SIGNED_ARTIFACT=1" >> "${GITHUB_ENV}"
+          else
+            echo "::notice::Run ${BUILD_RUN_ID} has no signed checksums, so only the fresh-install checks run."
+          fi
 
       - name: Download the OVA of the build run
         if: ${{ inputs.build_run_id != '' }}
@@ -245,7 +289,102 @@ jobs:
             echo "::error::SHA256SUMS-ova names '${name}', not an appliance OVA."
             exit 1
           fi
-          echo "OVA=${RUNNER_TEMP}/ova/${name}" >> "${GITHUB_ENV}"
+          version=${name#meho-appliance-}
+          {
+            echo "OVA=${RUNNER_TEMP}/ova/${name}"
+            echo "VERSION=${version%.ova}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Download the signed checksums of this run
+        if: ${{ inputs.build_run_id == '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: meho-appliance-signed-checksums
+          path: ${{ runner.temp }}/signed
+
+      - name: Download the signed checksums of the build run
+        if: ${{ inputs.build_run_id != '' && env.SIGNED_ARTIFACT == '1' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: meho-appliance-signed-checksums
+          path: ${{ runner.temp }}/signed
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Decide whether the update part runs
+        # Only a release run has a signed OS-package file. The first
+        # appliance release has no earlier one in the bucket to update.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUCKET: ${{ vars.MEHO_RELEASE_BUCKET }}
+        run: |
+          set -euo pipefail
+          packages="meho-appliance-${VERSION}-os-packages.tar"
+          if [[ ! -f "${RUNNER_TEMP}/signed/${packages}" ]]; then
+            echo "::notice::The update part is skipped: this run has no signed OS-package file. Only a release run (publish on, started from the tag) makes one."
+            exit 0
+          fi
+          (cd "${RUNNER_TEMP}/signed" && grep -F "  ${packages}" SHA256SUMS | sha256sum -c -)
+          if [[ -z "${BUCKET}" ]]; then
+            echo "::error::The repository variable MEHO_RELEASE_BUCKET is empty, so the previous release cannot be found. Ask the release owner to set it."
+            exit 1
+          fi
+          # Each release: its tag and its file names. An appliance release
+          # has the marker file of the upload job (see previous_release.py).
+          previous=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[] | select(.draft | not) | [.tag_name, .assets[].name] | @tsv' |
+            python3 -I deploy/appliance/tests/release/previous_release.py "${VERSION}" "https://storage.googleapis.com/${BUCKET}")
+          if [[ -z "${previous}" ]]; then
+            echo "::warning::The update part is skipped: no release below ${VERSION} is marked as an appliance release (the upload job adds the marker file). This is expected only for the first appliance release."
+            exit 0
+          fi
+          if [[ -z "${ADDRESS_C}" || -z "${HOST_C}" ]]; then
+            echo "::error::The update part needs a third test address and its host name. Ask the lab owner to set the repository secrets MEHO_TEST_ADDRESS_C and MEHO_TEST_HOSTNAME_C (a name with an A record for that address in the lab DNS)."
+            exit 1
+          fi
+          echo "The update part updates an appliance of ${previous} to ${VERSION}."
+          {
+            echo "UPDATE=1"
+            echo "PREVIOUS=${previous}"
+            echo "OS_PACKAGES=${RUNNER_TEMP}/signed/${packages}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Download and check the previous release and the form-2 download
+        # As the guide says: the signature first, then the checksum.
+        if: ${{ env.UPDATE == '1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUCKET: ${{ vars.MEHO_RELEASE_BUCKET }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/previous" "${RUNNER_TEMP}/download"
+          cd "${RUNNER_TEMP}/previous"
+          base="https://storage.googleapis.com/${BUCKET}/${PREVIOUS}"
+          # The OVA is several GB: a try stops only when it moves less than
+          # 1 KB per second for a minute, not after two minutes.
+          for file in SHA256SUMS SHA256SUMS.cosign.bundle "meho-appliance-${PREVIOUS}.ova"; do
+            curl -fsSL --retry 3 --retry-all-errors --speed-limit 1024 --speed-time 60 -o "${file}" "${base}/${file}"
+          done
+          cosign verify-blob \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/appliance-build.yml@refs/tags/v${PREVIOUS}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --bundle SHA256SUMS.cosign.bundle \
+            SHA256SUMS
+          grep -F "  meho-appliance-${PREVIOUS}.ova" SHA256SUMS | sha256sum -c -
+          cd "${RUNNER_TEMP}/download"
+          gh release download "v${VERSION}" --repo "${GITHUB_REPOSITORY}" \
+            --pattern "meho-linux-${VERSION}-amd64.tar" \
+            --pattern SHA256SUMS-linux \
+            --pattern SHA256SUMS-linux.cosign.bundle
+          cosign verify-blob \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/linux-download.yml@refs/tags/v${VERSION}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --bundle SHA256SUMS-linux.cosign.bundle \
+            SHA256SUMS-linux
+          sha256sum -c SHA256SUMS-linux
+          {
+            echo "PREVIOUS_OVA=${RUNNER_TEMP}/previous/meho-appliance-${PREVIOUS}.ova"
+            echo "MEHO_DOWNLOAD=${RUNNER_TEMP}/download/meho-linux-${VERSION}-amd64.tar"
+          } >> "${GITHUB_ENV}"
 
       - name: Make the test key and passwords
         # New for each run, never stored. The wizard password is used once:
@@ -270,20 +409,27 @@ jobs:
           set -euo pipefail
           "${TEST}" no-old-vms
 
-      - name: Import the OVA twice with the wizard fields
+      - name: Import the OVA twice, and the previous release's, with the wizard fields
         run: |
           set -euo pipefail
           "${TEST}" import "${VM_A}" "${OVA}" "${ADDRESS_A}" "${HOST_A}" "${ADMIN_NETWORK}"
           "${TEST}" import "${VM_B}" "${OVA}" "${ADDRESS_B}" "${HOST_B}" "${ADMIN_NETWORK}"
+          if [[ "${UPDATE:-}" == 1 ]]; then
+            "${TEST}" import "${VM_C}" "${PREVIOUS_OVA}" "${ADDRESS_C}" "${HOST_C}" "${ADMIN_NETWORK}"
+          fi
 
       - name: First Linux login and first start
         # release-test.sh waits up to 40 minutes for the login and 60 for
-        # first start on A; B starts at the same time, so it is quick.
+        # first start on A; B and C start at the same time, so they are
+        # quick.
         timeout-minutes: 110
         run: |
           set -euo pipefail
           "${TEST}" first-login "${IP_A}"
           "${TEST}" first-login "${IP_B}"
+          if [[ "${UPDATE:-}" == 1 ]]; then
+            "${TEST}" first-login "${IP_C}"
+          fi
 
       - name: Read the first-login passwords
         run: |
@@ -322,21 +468,8 @@ jobs:
       - name: meho-host check on both appliances
         run: |
           set -euo pipefail
-          for ip in "${IP_A}" "${IP_B}"; do
-            rc=0
-            json=$("${TEST}" root "${ip}" meho-host check --json) || rc=$?
-            # Names and states only: a detail can name the host.
-            python3 -c '
-          import json, sys
-          checks = {c["name"]: c["status"] for c in json.loads(sys.argv[1])["checks"]}
-          for name, status in checks.items():
-              print(f"  {name}: {status}")
-          bad = [n for n in ("firewall", "cis-profile") if checks.get(n) != "ok"]
-          sys.exit(f"[FAIL] not ok: {bad}" if bad else 0)
-          ' "${json}"
-            [[ "${rc}" -eq 0 ]] || { echo "::error::meho-host check has a red line."; exit 1; }
-          done
-          echo "[ok]   meho-host check: no red line; the firewall and the CIS profile are ok"
+          "${TEST}" host-check "${IP_A}"
+          "${TEST}" host-check "${IP_B}"
 
       - name: First login to MEHO through Keycloak's pages
         run: |
@@ -357,20 +490,80 @@ jobs:
           "${TEST}" admin-network "${IP_B}" 192.0.2.1
           "${TEST}" ports "${IP_B}" closed
 
+      - name: CIS scan of the fresh appliance
+        run: |
+          set -euo pipefail
+          "${TEST}" cis "${IP_A}" > "${RUNNER_TEMP}/cis-fresh.txt"
+          awk '{ n[$1]++ } END { for (r in n) printf "%s %d\n", r, n[r] }' "${RUNNER_TEMP}/cis-fresh.txt"
+
+      - name: "Update part: read the Secrets before the update"
+        # The file holds only names and sha256 checksums, never a value:
+        # release-test.sh secrets hashes each Secret's data on the appliance.
+        if: ${{ env.UPDATE == '1' }}
+        run: |
+          set -euo pipefail
+          "${TEST}" secrets "${IP_C}" > "${RUNNER_TEMP}/secrets-before.txt"
+          echo "[ok]   read $(wc -l < "${RUNNER_TEMP}/secrets-before.txt") Secrets of the meho namespace"
+
+      - name: "Update part: update the previous release's appliance in place"
+        # install.sh, a restart when the new packages ask for one, and up
+        # to 30 minutes until meho-host check has no red line.
+        if: ${{ env.UPDATE == '1' }}
+        timeout-minutes: 90
+        run: |
+          set -euo pipefail
+          # install.sh checks the host name through DNS before an update;
+          # check it here first, so a missing lab record has a plain message.
+          "${TEST}" dns "${IP_C}" "${HOST_C}"
+          "${TEST}" update "${IP_C}" "${MEHO_DOWNLOAD}" "${OS_PACKAGES}" "${VERSION}"
+
+      - name: "Update part: check the updated appliance"
+        if: ${{ env.UPDATE == '1' }}
+        run: |
+          set -euo pipefail
+          "${TEST}" secrets "${IP_C}" > "${RUNNER_TEMP}/secrets-after.txt"
+          "${TEST}" secrets-kept "${RUNNER_TEMP}/secrets-before.txt" "${RUNNER_TEMP}/secrets-after.txt"
+          "${TEST}" host-check "${IP_C}"
+          # With A's CIS files: the update keeps the previous release's files.
+          "${TEST}" cis "${IP_C}" "${IP_A}" > "${RUNNER_TEMP}/cis-updated.txt"
+          "${TEST}" not-worse "${RUNNER_TEMP}/cis-fresh.txt" "${RUNNER_TEMP}/cis-updated.txt"
+          "${TEST}" ports "${IP_C}" open
+
+      - name: "Update part: first login to MEHO on the updated appliance"
+        if: ${{ env.UPDATE == '1' }}
+        run: |
+          set -euo pipefail
+          file=$("${TEST}" root "${IP_C}" cat /var/lib/meho/first-login-passwords)
+          username=$(sed -n 's/^admin_username=//p' <<<"${file}")
+          password=$(sed -n 's/^admin_password=//p' <<<"${file}")
+          if [[ -z "${username}" || -z "${password}" ]]; then
+            echo "::error::/var/lib/meho/first-login-passwords of C has no admin_username or no admin_password line."
+            exit 1
+          fi
+          echo "::add-mask::${password//\%/%25}"
+          new=$(python3 deploy/appliance/tests/release/wizard.py password)
+          echo "::add-mask::${new//\%/%25}"
+          "${TEST}" root "${IP_C}" cat /var/lib/meho/console-ca.crt > "${RUNNER_TEMP}/console-ca-c.crt"
+          MEHO_FIRST_LOGIN_USERNAME="${username}" MEHO_FIRST_LOGIN_PASSWORD="${password}" MEHO_NEW_PASSWORD="${new}" \
+            python3 -I deploy/appliance/tests/release/keycloak_first_login.py \
+              --start-url "https://${HOST_C}/ui/auth/login" --address "${IP_C}" \
+              --ca-file "${RUNNER_TEMP}/console-ca-c.crt" \
+              --code-secret-file "${RUNNER_TEMP}/code-app-c.key"
+
       - name: Delete the test VMs
         # Only when the test passed or was stopped. After a failure the VMs
         # stay, so someone can read the console in vCenter.
         if: success() || cancelled()
         run: |
           set -euo pipefail
-          "${TEST}" destroy "${VM_A}" "${VM_B}"
+          "${TEST}" destroy "${VM_A}" "${VM_B}" "${VM_C}"
 
       - name: Name the test VMs that stay
         if: failure()
         run: |
           # Only the VMs that exist: an early step may fail before the import.
           kept=()
-          for vm in "${VM_A}" "${VM_B}"; do
+          for vm in "${VM_A}" "${VM_B}" "${VM_C}"; do
             if [[ -n "$(govc find -type m -name "${vm}" 2>/dev/null)" ]]; then
               kept+=("${vm}")
             fi
