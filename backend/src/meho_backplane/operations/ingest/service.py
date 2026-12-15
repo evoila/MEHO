@@ -1918,8 +1918,8 @@ class ReviewService:
         *answers* ``None`` confirms the suggestion of each operation. The
         role is checked on the resolved scope, not by a role floor of the
         route: an Admin of the tenant for a tenant import; a platform admin
-        for an install import, whatever their role in the current tenant
-        (also a Reader). The
+        for an install import. A platform admin counts as an Admin of the
+        tenant, whatever their role group there is (also Readers). The
         attributes, the group's "confirmed by, at" and one audit row
         commit together; a refusal
         (:class:`~meho_backplane.operations.ingest.group_attributes.AttributesNotConfirmableError`)
@@ -1931,7 +1931,7 @@ class ReviewService:
             scope = await self._resolve_writable_scope(
                 connector_id, tenant_id, session, prefer=prefer, one_copy_only=one_copy_only
             )
-            if scope.tenant_id is not None and self._operator.tenant_role is not (
+            if scope.tenant_id is not None and self._operator.effective_tenant_role is not (
                 TenantRole.TENANT_ADMIN
             ):
                 raise ConfirmNeedsTenantAdminError()
@@ -2160,7 +2160,7 @@ class ReviewService:
                 prefer=prefer,
                 one_copy_only=one_copy_only,
             )
-            if scope.tenant_id is not None and self._operator.tenant_role is not (
+            if scope.tenant_id is not None and self._operator.effective_tenant_role is not (
                 TenantRole.TENANT_ADMIN
             ):
                 raise ConfirmNeedsTenantAdminError()

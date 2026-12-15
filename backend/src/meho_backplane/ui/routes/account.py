@@ -141,7 +141,7 @@ async def _lift_identity(session_ctx: UISessionContext) -> tuple[str, list[Tenan
             reason=type(exc).__name__,
         )
         return _ROLE_UNKNOWN, []
-    role = operator.tenant_role
+    role = operator.effective_tenant_role
     role_value = role.value if isinstance(role, TenantRole) else str(role)
     return role_value, await tenant_choices(operator, include_all=False)
 

@@ -844,7 +844,23 @@ grant.
 only that. "Approval on" is stored as a raise to `destructive`, the way
 migration 0206 converts the edits of earlier releases. "Approval off"
 passes its checks and stores no flag; it ends the scope's raise to
-`destructive`.
+`destructive`. With your own PostgreSQL, or with a rolling update, 0.49 can
+store an edit with a flag after migration 0206. So every start makes the
+same changes as 0206 (`operations/old_policy_rows.py`): an edit with
+"approval on" becomes `destructive`, an "approval off" flag is cleared, and
+a live sandbox delete grant ends. An edit that a 0.49 pod stores after a
+pod with this change has started is converted at the next start of a
+release with this change. The step takes the edit lock of each operation it
+converts (`_lock_operation`), and an update changes a row only while it
+holds its flag. So a live edit on a serving pod and the step take turns,
+and the step never writes over an edit of 0.50 or later. The updates take
+the row ids in batches of 10,000, in the same transaction, because the
+PostgreSQL driver takes at most 32,767 parameters in one statement. The
+step holds one lock per operation it converts, in the database's shared
+lock table: with very many such operations, the database answers "out of
+shared memory", and `max_locks_per_transaction` must be raised. The step
+waits at most 60 seconds for a lock. A failure, also a wait that runs
+out, stops the start.
 
 **No exception to "destructive always waits".** An Admin's own change of
 rights in the web console gets the answer of every other call of that

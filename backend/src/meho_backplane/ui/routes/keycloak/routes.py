@@ -189,7 +189,7 @@ async def _resolve_admin_or_403(
     is what actually stops the write.
     """
     operator = await _resolve_operator(session)
-    if operator.tenant_role != TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="keycloak user management requires tenant_admin",

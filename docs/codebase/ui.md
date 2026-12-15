@@ -2010,8 +2010,9 @@ mobile-reflow CSS on the entry detail page:
 - `POST /ui/kb/new` — editor save. Requires `tenant_admin` role (enforced
   by `_require_tenant_admin()`: loads the session with
   `load_fresh_session()`, checks the access token with
-  `verify_access_token_with_refresh()`, checks `operator.tenant_role ==
-  TenantRole.TENANT_ADMIN`). An optional `tags` field takes
+  `verify_access_token_with_refresh()`, checks
+  `operator.effective_tenant_role == TenantRole.TENANT_ADMIN`, so a
+  platform admin counts as one). An optional `tags` field takes
   comma-separated tags, stored as `metadata["tags"]`. On success returns
   HTTP 204 + `HX-Redirect: /ui/kb/<slug>`; on failure re-renders the
   `kb/_editor_modal.html` fragment with a 200 and an inline error banner
@@ -2121,6 +2122,33 @@ body (`_require_ui_role`):
   page is open to `read_only`, and walks every console `GET` route with
   a `read_only` session, expecting `403` on every page that is not on
   the `read_only` list.
+
+**One role for every console check.** Both gates, and every role check
+inside a console page, read `Operator.effective_tenant_role`
+(`auth/operator.py`): a platform admin counts as `tenant_admin` in every
+tenant, whatever their role group there is. This holds for:
+
+- the write pages and forms that lift the login themselves
+  (`resolve_operator_or_403` in `ui/routes/connectors/operator.py` and
+  `ui/routes/agents/operator.py`, `resolve_grants_admin_or_403`, and the
+  checks of the Keycloak, knowledge and topology forms),
+- the buttons of an Admin on the read pages (`OperatorRoleProbe`,
+  `is_ui_tenant_admin` and `is_ui_operator` in `ui/roles.py`),
+- the menu entry "Blocked people" (`is_menu_admin` in
+  `ui/auth/revalidation.py`, and the sign-in in `ui/auth/routes.py`),
+- the connector review (who opens the drawer, which copies the dialog
+  "Pick a copy" lists, the tick boxes and the switches of a row),
+- the runbook pages (whose runs the list shows, the row actions, the
+  full template, and who ends a run of another person),
+- the start of an agent run in the console. The run itself acts with the
+  role of an agent run (`auth/delegation.py`).
+
+The badge "role" of the account page shows this role too. The list of
+tenants on the account page and in the tenant picker keeps the role
+group of the person in each tenant. A machine login (agent, service or
+runner) keeps its own role, also with the platform admin claim. A guard
+test fails when console code reads the role group for a decision
+(`tests/cross/test_role_checks_read_the_helper.py`).
 
 Upload routes chain `require_ui_admin` on top:
 
@@ -4855,9 +4883,9 @@ admin block list (`docs/codebase/principal-block.md`):
   tenant. A block in every tenant stays until another platform admin
   removes it. A tenant admin cannot remove a block on their own login.
   Another tenant admin of that tenant removes a block of that tenant, and
-  a platform admin with `tenant_admin` in the current tenant removes
-  every block of another login, on the Blocked people page or with
-  `meho principal unblock`. Only a platform admin removes a block in
+  a platform admin removes every block of another login, on the Blocked
+  people page or with `meho principal unblock`, whatever their role
+  group in the current tenant is. Only a platform admin removes a block in
   every tenant.
   No block to remove: 404. The blocks cannot be read: 503.
 

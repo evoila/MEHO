@@ -1706,15 +1706,15 @@ the operation.
   when another operation of the group has no delete answer.
 - **Who.** The role is checked against the group's scope after MEHO finds
   the group: an Admin of the tenant for a tenant import, a platform admin
-  for an install import (whatever their role in the current tenant, also a
-  Reader), and only a person: a machine login gets
-  `403 human_principal_required`. The console shows "Confirm as
-  suggested" to a tenant admin and a platform admin. The console review
-  drawer opens for an Operator or an Admin of the tenant, and for a
-  platform admin on an install import. When MEHO cannot read the
-  connector (the "ambiguous" or "not found" panel), it shows the panel
-  only to an Operator or an Admin of the tenant; any other person, also a
-  platform admin with the Reader role, gets `403 operator_required`. The
+  for an install import, and only a person: a machine login gets
+  `403 human_principal_required`. A platform admin counts as an Admin of
+  the tenant, whatever their role group there is (also Readers), in the
+  console and over REST (`Operator.effective_tenant_role`). The console
+  shows "Confirm as suggested" to an Admin of the tenant. The console
+  review drawer opens for an Operator or an Admin of the tenant. When
+  MEHO cannot read the connector (the "ambiguous" or "not found" panel),
+  it shows the panel only to such a person; any other person gets
+  `403 operator_required`. The
   two console confirm routes (the single "Confirm as suggested" and the
   bulk step) check this read role first. A refusal that tells about the
   connector (not found, a former product name, no Admin role) is shown
@@ -1730,8 +1730,7 @@ the operation.
   (`ui/routes/connectors/review_copy.py`, `_review_pick_copy.html`; the
   header `Meho-Review-Pick-Copy` lets `review-pick-copy.js` swap it in).
   It lists the copies the person may read: every copy for an Operator or
-  an Admin of the tenant, only the install-wide copy for a platform admin
-  with another role. The parts of the drawer answer the same way when the
+  an Admin of the tenant; a platform admin counts as an Admin. The parts of the drawer answer the same way when the
   request names no copy: the group body, the table "Groups not confirmed"
   and the line "Operations in no group". With one copy, also one under a former product name,
   the drawer opens as before, with no `prefer`. A click opens the drawer
@@ -1762,9 +1761,8 @@ the operation.
   drawer opened on the only copy, with a second copy imported before or
   during the click. The console then shows the
   dialog "Pick a copy" in place of the drawer, with the line that nothing
-  was stored. The dialog lists the copies the person may act on, so a
-  platform admin with the Reader role in the tenant gets the install-wide
-  copy, and the role check runs on the copy that is picked. It holds for
+  was stored. The dialog lists the copies the person may act on, and the
+  role check runs on the copy that is picked. It holds for
   the confirm of a group, the confirm of the line "Operations in no group"
   and the edit of one operation. The REST routes keep their own rules.
 - **Risk level and approval with more than one copy.** An edit of the

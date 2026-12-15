@@ -32,9 +32,9 @@ tenant of that block, with a fresh sign-in. It removes only the block of
 that tenant. A block in every tenant stays until another platform admin
 removes it. A tenant admin cannot remove a block on their own login.
 Another tenant admin of that tenant removes a block of that tenant, and a
-platform admin with `tenant_admin` in the current tenant removes every
-block of another login, on the Blocked people page or with
-`meho principal unblock`. Only a platform admin removes a block in every
+platform admin removes every block of another login, on the Blocked people
+page or with `meho principal unblock`, whatever their role group in the
+current tenant is. Only a platform admin removes a block in every
 tenant. Each block and unblock writes one audit row named
 ``principal.block`` or ``principal.unblock``. The row names the console
 route of the form, not the REST route; the request record of the form
@@ -93,9 +93,9 @@ _OWN_LOGIN_UNBLOCK = (
     "A block in every tenant stays until another platform admin removes it. "
     "A tenant admin cannot remove a block on their own login. "
     "Another tenant admin of that tenant removes a block of that tenant, "
-    "and a platform admin with `tenant_admin` in the current tenant "
-    "removes every block of another login, "
-    "on the Blocked people page or with `meho principal unblock`. "
+    "and a platform admin removes every block of another login, "
+    "on the Blocked people page or with `meho principal unblock`, "
+    "whatever their role group in the current tenant is. "
     "Only a platform admin removes a block in every tenant."
 )
 _CONFIRMED = "yes"

@@ -350,12 +350,14 @@ def _client_with_role_and_csrf(
     tenant_id: uuid.UUID,
     operator_sub: str,
     role: TenantRole,
+    platform_admin: bool | None = None,
 ) -> tuple[TestClient, respx.MockRouter, str]:
     """Return a TestClient + respx mock + minted CSRF token for the write routes.
 
     Sets BOTH the session cookie and the ``meho_csrf`` double-submit cookie so
     a state-changing POST carrying the matching ``X-CSRF-Token`` header passes
     the middleware (mirrors ``test_ui_operations._client_with_role_and_csrf``).
+    *platform_admin* puts the platform admin claim into the token.
     """
     keypair, jwks = _make_keypair_and_jwks()
     access_token = _mint_token(
@@ -363,6 +365,7 @@ def _client_with_role_and_csrf(
         sub=operator_sub,
         tenant_id=str(tenant_id),
         tenant_role=role.value,
+        platform_admin=platform_admin,
     )
     session_id = _seed_session_sync(
         tenant_id=tenant_id,

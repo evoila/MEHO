@@ -42,9 +42,10 @@ with that target, so a target marked high risk counts
 refused. A target name pattern (`target_name_pattern`) is stored as
 before. A request for a run approval passes the same check. A standing
 grant covers a call up to `dangerous`, never `destructive`. MEHO makes,
-reads, renews and uses no delete grant. At the first start of 0.50,
-migration `0206` ended every live standing grant, delete grant and run
-approval. The rules below (`never_covered_reason`, the delete sign, the
+reads, renews and uses no delete grant. Migration `0206` ends every live
+standing grant, delete grant and run approval when the upgrade runs its
+database step. Every start ends a live delete grant too
+(`operations/old_policy_rows.py`). The rules below (`never_covered_reason`, the delete sign, the
 credential refusals) still hold for an open row:
 a typed or multi-step operation that leaves out one of the nine facts
 (every connector package operation today). The gate section below

@@ -134,9 +134,10 @@ _client_blocks: dict[uuid.UUID, dict[str, Any]] = {}
 #: tenant). The
 #: console menu reads it to show the entries that only an admin can open.
 #: The tenant id is part of the entry, so a switch to another tenant
-#: never shows the role of the old one. Kept and dropped together with
-#: the anchor.
-_tenant_admins: dict[uuid.UUID, tuple[uuid.UUID, bool]] = {}
+#: never shows the role of the old one. The tenant id is ``None`` while the
+#: session waits for a tenant choice, so the first page after the choice
+#: checks the token. Kept and dropped together with the anchor.
+_tenant_admins: dict[uuid.UUID, tuple[uuid.UUID | None, bool]] = {}
 
 #: session id -> (tenant id, SHA-256 of the access token that was checked,
 #: whether the last token check of the session in this process showed a
@@ -192,7 +193,9 @@ def is_menu_admin(operator: Operator) -> bool:
     The same check as the pages: a service, runner or agent login with
     ``tenant_admin`` gets 403 there, so it does not see the entries.
     """
-    return operator.tenant_role is TenantRole.TENANT_ADMIN and is_human_principal(operator)
+    return operator.effective_tenant_role is TenantRole.TENANT_ADMIN and is_human_principal(
+        operator
+    )
 
 
 def session_client_block(session_id: uuid.UUID) -> dict[str, Any] | None:
@@ -206,6 +209,7 @@ def mark_session_validated(
     tenant_id: uuid.UUID | None = None,
     tenant_admin: bool | None = None,
     access_token: str | None = None,
+    tenant_chosen: bool = True,
 ) -> None:
     """Record that this process just proved the session's token valid.
 
@@ -214,14 +218,16 @@ def mark_session_validated(
     JWT chain, so the first reads after login render without a second
     check. Read-path revalidation records its own successes itself.
     *tenant_admin* is the role the login token showed in *tenant_id*. Without them the menu
-    hides the admin entries until the next token check.
+    hides the admin entries until the next token check. With *tenant_chosen*
+    ``False`` the login waits for a tenant choice, and the first page after
+    the choice checks the token.
     A login never works in a tenant through the platform admin group (that
     needs a tenant named in the request), so the role note of the login
     token *access_token* starts off.
     """
     _mark_validated(session_id, time.monotonic())
     if tenant_admin is not None and tenant_id is not None:
-        _tenant_admins[session_id] = (tenant_id, tenant_admin)
+        _tenant_admins[session_id] = (tenant_id if tenant_chosen else None, tenant_admin)
     if access_token is not None and tenant_id is not None:
         _platform_admin_roles[session_id] = (tenant_id, _token_digest(access_token), False)
 
@@ -291,9 +297,11 @@ async def revalidate_read_session(
     # block (the first read after login) is checked once to build it.
     keep_client = settings.audit_client_identity
     has_block = decrypted.id in _client_blocks or not keep_client
-    # After a switch to another tenant the role of the old tenant is stale: check once.
+    # After a switch to another tenant, or the first tenant choice, the role
+    # of the entry is stale: check once.
     role_known = _tenant_admins.get(decrypted.id)
-    has_role = role_known is None or role_known[0] == decrypted.tenant_id
+    role_tenant = decrypted.tenant_id if decrypted.tenant_chosen else None
+    has_role = role_known is None or role_known[0] == role_tenant
     # The role note belongs to one token: after another route refreshed the
     # stored token, check the new one once.
     note_known = _platform_admin_roles.get(decrypted.id)
@@ -330,7 +338,10 @@ async def revalidate_read_session(
     _mark_validated(decrypted.id, now_mono)
     # The tenant the check ran in: a refresh reads the row again, and
     # another tab may have switched its tenant in the meantime.
-    _tenant_admins[decrypted.id] = (refreshed.tenant_id, is_menu_admin(operator))
+    _tenant_admins[decrypted.id] = (
+        refreshed.tenant_id if refreshed.tenant_chosen else None,
+        is_menu_admin(operator),
+    )
     _platform_admin_roles[decrypted.id] = (
         refreshed.tenant_id,
         _token_digest(refreshed.access_token),

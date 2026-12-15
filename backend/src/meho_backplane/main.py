@@ -254,6 +254,7 @@ from meho_backplane.operations.ingest import (
     validate_shipped_artifacts,
 )
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
+from meho_backplane.operations.old_policy_rows import convert_old_policy_rows
 from meho_backplane.operations.operation_run_reaper import (
     start_operation_run_reaper,
     stop_operation_run_reaper,
@@ -690,6 +691,9 @@ async def _run_lifespan_startup() -> None:
     # #5030: an approval covers one exact release. End every waiting
     # approval made under another release before MEHO serves a request.
     await _expire_approvals_from_older_release()
+    # An edit or delete grant of the old policy model that 0.49 stored after
+    # migration 0206 is converted here. A failure stops the start.
+    await convert_old_policy_rows()
     # A request that ended without a run, or an approved request of another
     # release, keeps no secret value and no encrypted handoff row.
     await _hide_values_of_requests_that_cannot_run()
