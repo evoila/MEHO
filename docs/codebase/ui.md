@@ -585,6 +585,7 @@ backplane Python base image already follows).
     <script src="/ui/static/src/app/session-expiry.js" defer>
     <script src="/ui/static/src/app/page-tenant.js" defer>
     <script src="/ui/static/src/app/work-ref-refused.js" defer>   <!-- swaps in a refused ticket id search -->
+    <script src="/ui/static/src/app/approval-step-refused.js" defer>   <!-- swaps in an approval step over its limit -->
     <script src="/ui/static/src/app/review-pick-copy.js" defer>   <!-- swaps in the "Pick a copy" dialog of the review drawer -->
     <script src="/ui/static/src/vendor/sse.min.js" defer>
     <script src="/ui/static/src/vendor/alpine.min.js" defer>
@@ -1519,10 +1520,12 @@ builds the touch on that path.
 The full description is in [`approvals.md`](approvals.md), "Passkey
 touch in the console".
 
-While the setting is not `off`, the console counts each touch start and
-each click on Approve, Deny and "Approve group in order" for the person
-(`ui/routes/approvals/step_limit.py`). A step over its limit changes
-nothing: the approval window comes back with one sentence. See
+The console counts each click on Approve, Deny and "Approve group in
+order" for the person, whatever the setting says, and each touch start
+that is ready to go to Keycloak (`ui/routes/approvals/step_limit.py`). A
+step over its limit changes nothing: the approval window comes back with
+one sentence, HTTP 429 and `Retry-After`. The script
+`approval-step-refused.js` puts that answer into the page. See
 [`approvals.md`](approvals.md), "Limits on approval steps per person".
 
 All touch routes need the `operator` role (`require_ui_operator`). A
