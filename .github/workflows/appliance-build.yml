@@ -9,7 +9,9 @@
 # signed form-2 download of that tag from the GitHub release, checks the
 # signature and the checksum, builds the OVA, and keeps the OVA,
 # SHA256SUMS-ova and the CIS scan's result list (#4640) as workflow
-# artifacts.
+# artifacts. Every run also keeps the OS update packages of the build as an
+# artifact of their own: the .deb files of every OS package in the OVA,
+# which the build VM downloads from the Ubuntu archive (cis/os-debs.sh).
 #
 # Three jobs. The build job runs on the lab's runner, reads nothing secret
 # but the lab's own settings, and gets only read rights. The release-test
@@ -57,6 +59,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # The artifact with the OS update packages. The build job keeps it and
+  # the publish job reads it, both under this one name.
+  OS_DEBS_ARTIFACT: meho-appliance-os-debs
 
 # One build at a time: the build VM has one name per version, and the lab
 # has room for one build.
@@ -209,6 +216,7 @@ jobs:
             if [[ -f SHA256SUMS-ova ]]; then
               echo "- File: \`meho-appliance-${TAG#v}.ova\` ($(stat -c %s "meho-appliance-${TAG#v}.ova") bytes)"
               echo "- sha256: \`$(cut -d ' ' -f 1 SHA256SUMS-ova)\`"
+              echo "- OS update packages: $(find os-debs -maxdepth 1 -name '*.deb' 2>/dev/null | wc -l) \`.deb\` files, in the artifact \`${OS_DEBS_ARTIFACT}\`"
             else
               echo "- The build failed. Read the log of the step \"Build the OVA\"."
             fi
@@ -230,17 +238,18 @@ jobs:
           compression-level: 0
 
       - name: Keep the OS update packages for the publish job
-        # The .deb files are the OS updates of the build day, in
-        # ${RUNNER_TEMP}/os-debs. When there are none, no artifact is kept,
-        # and the step "Download the OS update packages" of a release run
-        # fails.
-        if: ${{ inputs.publish }}
+        # Every OS package of the OVA as a .deb file: build.sh puts them
+        # into os-debs/ of its out folder, and stops when there are none.
+        # Every run keeps them, also a run that publishes nothing, so a
+        # release run meets no step that no other run has passed.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: meho-appliance-os-debs
-          path: ${{ runner.temp }}/os-debs/*.deb
-          if-no-files-found: warn
+          name: ${{ env.OS_DEBS_ARTIFACT }}
+          path: ${{ runner.temp }}/ova/os-debs/*.deb
+          if-no-files-found: error
           retention-days: 3
+          # A .deb file is already compressed.
+          compression-level: 0
 
   release-test:
     name: Release test of the OVA
@@ -358,7 +367,7 @@ jobs:
         if: ${{ env.RELEASE_RUN == '1' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: meho-appliance-os-debs
+          name: ${{ env.OS_DEBS_ARTIFACT }}
           path: ${{ runner.temp }}/os-debs
 
       - name: Install apt-utils

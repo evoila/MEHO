@@ -27,14 +27,17 @@
 #      Ubuntu's advice about updates; sysstat's daily files at 0640
 #   5. the MEHO firewall blocks by default: policy drop on the chains input,
 #      forward and output. Last, because the fixes of step 3 install
-#      packages from the internet
+#      packages from the internet. With --os-debs, os-debs.sh first
+#      downloads the OS packages of the build, for the OS-package file of
+#      the release: after this step the build VM no longer reaches the
+#      Ubuntu archive
 #   6. the scan (profile appliance). Its result list goes to the results
 #      file, one line per rule: "<result> <rule>". A failing rule that is in
 #      neither not-applicable.md nor exceptions.md gets a [WARN] line, and
 #      the build stops
 #
 # Usage:
-#   harden.sh --content <ssg-ubuntu2404-ds.xml> --results <file>
+#   harden.sh --content <ssg-ubuntu2404-ds.xml> --results <file> [--os-debs <dir>]
 #
 # Exit codes:
 #   0  hardened and scanned; every failing rule is in exceptions.md
@@ -121,16 +124,20 @@ source "${HOST_ROOT}${DOWNLOAD_DIR}/lib/firewall.sh"
 
 CONTENT=""
 RESULTS=""
+OS_DEBS=""
 
 usage() {
     cat <<'HELP'
 harden.sh: harden the appliance build VM to CIS Ubuntu 24.04 Level 1 - Server and scan it.
 
 Usage:
-  harden.sh --content <ssg-ubuntu2404-ds.xml> --results <file>
+  harden.sh --content <ssg-ubuntu2404-ds.xml> --results <file> [--os-debs <dir>]
 
   --content <file>  The data stream of ComplianceAsCode for Ubuntu 24.04.
   --results <file>  Where the scan's result list goes, one line per rule.
+  --os-debs <dir>   Download every installed OS package into this folder,
+                    before the firewall blocks the way to the Ubuntu archive
+                    (os-debs.sh). Old .deb files in the folder go first.
   -h, --help        Show this help and stop.
 HELP
 }
@@ -172,6 +179,11 @@ parse_options() {
             --content | --results)
                 [[ -n ${2-} ]] || usage_error "$1 needs a file."
                 if [[ $1 == --content ]]; then CONTENT=$2; else RESULTS=$2; fi
+                shift
+                ;;
+            --os-debs)
+                [[ ${2-} == /* ]] || usage_error "--os-debs needs a folder with its full path."
+                OS_DEBS=$2
                 shift
                 ;;
             *) usage_error "unknown argument: $1" ;;
@@ -549,6 +561,8 @@ main() {
     quiet_login_message
     sysstat_logs_at_most_0640
     step "Hardening 5: the firewall blocks by default"
+    # os-debs.sh prints its own [FAIL] line.
+    [[ -z $OS_DEBS ]] || bash "$CIS_SOURCE_DIR/os-debs.sh" "${HOST_ROOT}${OS_DEBS}" || exit 1
     set_firewall_drop_policies
     step "Hardening 6: the scan"
     scan

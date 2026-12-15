@@ -13,7 +13,8 @@ section 6 (hardware version 20).
 `deploy/appliance/build.sh <version> <out-dir>` runs the steps against the
 lab's vSphere 8 cluster with `govc`. `.github/workflows/appliance-build.yml`
 runs it on the lab runner and keeps the OVA and `SHA256SUMS-ova` as
-workflow artifacts. Its `publish` job signs and uploads them (below).
+workflow artifacts, and the OS update packages as an artifact of their
+own. Its `publish` job signs and uploads them (below).
 
 The clean step is the security-relevant part. A file missed there would be
 copied from one OVA into every appliance: the same RKE2 keys, the same SSH
@@ -28,6 +29,7 @@ what it keeps.
 | `deploy/appliance/build.sh` | Options, settings, the five steps, `--from-step`. |
 | `deploy/appliance/clean.sh` | Runs on the build VM as root, outside any SSH session: the deletions, the check (`--check` runs only that), the power-off. |
 | `deploy/appliance/os-packages.sh` | Makes `meho-appliance-<version>-os-packages.tar`, a flat apt repository with a signed `InRelease`. A release run (`MEHO_RELEASE=1`) reads the key only from `MEHO_OS_PACKAGES_SIGNING_KEY`, and refuses an empty key, a key whose user id holds `TEST KEY`, and a key whose fingerprint is not `MEHO_OS_PACKAGES_KEY_FINGERPRINT`. Each `.deb` file is named `<package>_<version>_<architecture>.deb` without the epoch, the names `install.sh --os-packages` accepts. It adds the package `meho-os-packages-keyring` (made by `os-packages-keyring.sh` from `os-packages-key.asc` or `MEHO_OS_PACKAGES_PUBLIC_KEY_FILE`) and stops when that keyring does not hold the signing key, or when the deb folder already has such a package. |
+| `deploy/appliance/cis/os-debs.sh` | Runs on the build VM, inside the hardening: downloads every installed OS package, in its installed version, as a `.deb` file. See "The OS update packages" below. |
 | `deploy/appliance/os-packages-keyring.sh` | Checks the armored public key file (one key, or two during a key change; no secret part; one key with `MEHO_OS_PACKAGES_KEY_FINGERPRINT` when that is set; in a release no `TEST KEY` and no expiry date) and makes `meho-os-packages.gpg` and the package `meho-os-packages-keyring_<version>_all.deb`. The package installs only `/etc/apt/keyrings/meho-os-packages.gpg` (root, 0644), not as a configuration file, because `install.sh` upgrades with `--force-confold`. Its version is the MEHO version with `~` for the first `-`, so a pre-release sorts first. `build.sh` and `os-packages.sh` both call it. |
 | `deploy/appliance/os-packages-key.asc` | evoila's public key for the OS-package file, armored; during a key change also the next key. Step 3 puts it into the OVA, and every OS-package file brings it as the package `meho-os-packages-keyring`. ed25519, sign only, no expiry date, fingerprint `9890C588F75999F409F9F0417177C597B4C114E5` ([RELEASING.md](../RELEASING.md), "The public key in the OVA"). |
 | `deploy/appliance/upload-release.sh` | Copies the OVA, the OS-package file, `SHA256SUMS` and its cosign bundle to `gs://<bucket>/<version>/`. With a third argument `enterprise` it copies `meho-appliance-enterprise-<version>.ova`, `SHA256SUMS` and its bundle instead: the appliance with evoila's connectors, built in a private repository into a private bucket. Never creates a bucket, never overwrites. Stops when `SHA256SUMS` does not list a file it uploads or has a line `sha256sum --strict` cannot read, on a missing bucket and on any `gcloud` error other than "no such file". Tested against a stand-in `gcloud` (`tests/test_release_files.py`). |
@@ -124,7 +126,9 @@ the tests set it, as `install.sh` does.
    out-dir. It comes back also when `harden.sh` stops after its scan, for
    example on a failing rule that is in neither list; then the build
    stops. Before the run, `build.sh` deletes the list of an earlier run on
-   the build VM.
+   the build VM. Last, `collect_os_debs` brings the OS packages that the
+   hardening downloaded to `os-debs/` in the out-dir ("The OS update
+   packages" below).
 4. **Clean for copying.** `clean.sh` goes to `/run/meho-clean.sh` (a RAM
    disk, so it is not in the OVA) and starts with
    `systemd-run --unit=meho-clean --collect -p TTYPath=/dev/tty1 -p StandardOutput=tty /bin/bash /run/meho-clean.sh`
@@ -151,6 +155,47 @@ the tests set it, as `install.sh` does.
    stopped before it started RKE2 (its step 3): after a later failure,
    `install.sh` (v0.39.0 and later) finds a partly installed machine and
    changes nothing, so the VM is destroyed and the build starts again.
+
+### The OS update packages
+
+The update of an appliance installs OS packages only from the OS-package
+file of the release (`install.sh --os-packages`, `apt-get upgrade
+--with-new-pkgs` with that file as the only source). So the build keeps
+one `.deb` file for every OS package in the OVA, in the version the OVA
+has. An appliance of any earlier release then reaches the package
+versions of the new OVA, also when it came from an older base image.
+
+1. `build.sh` runs `harden.sh` with `--os-debs /var/tmp/meho-os-debs`.
+   Right before the firewall of the appliance blocks the way out
+   (hardening step 5), `harden.sh` runs `cis/os-debs.sh`. The package set
+   is final then: the fixes of step 3 were the last to install packages.
+2. `os-debs.sh` lists the installed packages with `dpkg-query` (state
+   `ii`, and `hi` for a package on hold) and asks `apt-cache madison`
+   which versions the apt sources offer. It downloads each installed
+   version that a source offers with one `apt-get download`, so apt checks
+   every file against the signed package lists of the Ubuntu archive. It
+   stops when no package is offered, when the download fails, and when a
+   file is missing after it.
+3. A package whose installed version no source offers is left out, and a
+   `[note]` line names it: `meho-os-packages-keyring` (installed from a
+   file; `os-packages.sh` adds it itself) and a package the archive no
+   longer has in this version, like the kernel of the base image after a
+   newer kernel came. An older appliance needs neither.
+4. `collect_os_debs` in `build.sh` copies the folder to the runner with
+   `scp -r`, compares the sha256 of every file with the build VM, deletes
+   the folder on the build VM (so it is not in the OVA) and moves the
+   files to `<out-dir>/os-debs`. It stops the build, before the clean,
+   when the copy fails, when there is no package, and when a checksum
+   differs.
+5. The workflow keeps `<out-dir>/os-debs/*.deb` as the artifact
+   `meho-appliance-os-debs`, in every run. Its name is set once, in the
+   workflow's `OS_DEBS_ARTIFACT`; the build job and the publish job both
+   read it. The upload step fails when there is no file. On a release
+   run the publish job downloads the artifact and `os-packages.sh` makes
+   the signed OS-package file from it.
+
+The folder is on the build VM's disk, not in `/tmp` or `/run`: both are
+RAM disks, and the packages would take their memory.
 
 ### `clean.sh`, in order
 
@@ -452,7 +497,18 @@ checks of `install.sh --os-packages` and the real apt on a machine
 folder: K1, then a file signed with K1 that brings K1 and K2, then a file
 signed with K2 that brings K2 only, after which a file signed with K1 is
 refused. A file signed with a key the machine does not have is refused,
-and its keyring stays byte for byte the same. The hardening has its own tests;
+and its keyring stays byte for byte the same. `test_os_debs.py` covers the
+OS update packages: `os-debs.sh` against stand-ins for `dpkg-query`,
+`apt-cache` and `apt-get` (which packages it asks for, which it leaves
+out, and each way it stops), and once against the real `dpkg-query` and
+`apt-cache` of the test machine; `harden.sh --os-debs` on the fake build
+VM (the download runs after the fixes and before the firewall closes, and
+a failed download leaves the firewall as it was); step 3 of `build.sh`
+against a stand-in `ssh` and `scp` (the packages reach `os-debs/`, they
+go from the build VM before the clean, and a build without packages, a
+failed copy and a changed file stop in step 3); and the workflow (one
+name for the artifact, kept in every run, an error without files, and
+`docs/RELEASING.md` names it). The hardening has its own tests;
 see [appliance-cis.md](appliance-cis.md).
 
 The tests need Linux bash 5; on macOS run them in Docker

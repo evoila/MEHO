@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+#
+# os-debs.sh: download the OS packages of the appliance build, for the
+# OS-package file of the release (../os-packages.sh).
+#
+# Usage: os-debs.sh <dir>
+#
+# harden.sh --os-debs <dir> runs it on the build VM as root, right before
+# the firewall blocks the way to the Ubuntu archive. It downloads every
+# installed package, in its installed version, into <dir>. apt-get download
+# does it, so apt checks each file against the signed package lists of the
+# Ubuntu archive. The .deb files of an earlier run in <dir> go first.
+#
+# Every installed package, not only the updates of the build day: the update
+# of an appliance (install.sh --os-packages) installs only from the
+# OS-package file. So the file brings every package that an older appliance
+# may have in an older version, also an appliance from an older base image.
+#
+# A package is left out when no apt source offers its installed version:
+#   - a package installed from a file, like meho-os-packages-keyring, which
+#     os-packages.sh adds itself;
+#   - a package the Ubuntu archive no longer has in this version, like the
+#     kernel of the base image after a newer kernel came.
+# A [note] line names them.
+#
+# Exit codes:
+#   0  the packages are in <dir>
+#   1  a step failed; the [FAIL] line says what to fix
+#   2  wrong usage
+
+set -Eeuo pipefail
+
+ok() { printf '[ok]   %s\n' "$*"; }
+
+note() { printf '[note] %s\n' "$*"; }
+
+fail() {
+    printf '[FAIL] %s Fix: %s\n' "$1" "$2" >&2
+    exit 1
+}
+
+on_error() {
+    if ((BASHPID != $$)); then
+        exit "$1"
+    fi
+    fail "os-debs.sh stopped at line $2: a command failed with exit code $1." \
+        "read the lines above, correct the cause and run the build again from step 3."
+}
+
+# installed_packages: one line "<package>=<version>" for each installed
+# package, as apt-get download takes it. dpkg-query prints three letters for
+# the state of a package; the second is "i" when it is installed ("ii", and
+# "hi" for a package on hold). A removed package that left its configuration
+# files behind ("rc") is not installed.
+installed_packages() {
+    local list
+    # The ${...} are dpkg-query's field names, not shell expansions.
+    # shellcheck disable=SC2016
+    list=$(dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Version}\n') ||
+        fail "dpkg-query could not list the installed packages." "read its message above."
+    awk -F'\t' 'substr($1, 2, 1) == "i" && $2 != "" && $3 != "" { print $2 "=" $3 }' <<<"$list" | LC_ALL=C sort
+}
+
+# offered_versions <package>...: one line "<name>=<version>" for each version
+# that an apt source offers. apt-cache madison prints
+# "<name> | <version> | <source>", and never the installed version when no
+# source has it. A source of packages ends in "Packages".
+offered_versions() {
+    local table
+    table=$(apt-cache madison "$@") ||
+        fail "apt-cache could not read the package lists." "run 'apt-get update' on the build VM and read its message."
+    awk -F'[|]' '$3 ~ / Packages *$/ { gsub(/ /, "", $1); gsub(/ /, "", $2); print $1 "=" $2 }' <<<"$table"
+}
+
+main() {
+    [[ $# -eq 1 && -n $1 && $1 != -* ]] || {
+        printf 'os-debs.sh: it needs one argument.\nUsage: os-debs.sh <dir>\n' >&2
+        exit 2
+    }
+    local dir=$1 tool
+    for tool in dpkg-query apt-cache apt-get; do
+        command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed." "run this script on the build VM."
+    done
+    trap 'on_error "$?" "$LINENO"' ERR
+
+    # Each function prints its own [FAIL] line.
+    local list installed=() names=() package line
+    list=$(installed_packages) || exit 1
+    [[ -z $list ]] || mapfile -t installed <<<"$list"
+    ((${#installed[@]} > 0)) ||
+        fail "dpkg-query lists no installed package." "run 'dpkg-query -W' on the build VM and read its output."
+    # "libc6:amd64=2.39" gives the name "libc6": apt-cache prints the name
+    # without the architecture.
+    for package in "${installed[@]}"; do
+        names+=("${package%%[:=]*}")
+    done
+    local -A offered=()
+    list=$(offered_versions "${names[@]}") || exit 1
+    while IFS= read -r line; do
+        [[ -z $line ]] || offered[$line]=1
+    done <<<"$list"
+
+    local wanted=() left=() name
+    for package in "${installed[@]}"; do
+        name=${package%%[:=]*}
+        if [[ -n ${offered[$name=${package#*=}]:-} ]]; then
+            wanted+=("$package")
+        else
+            left+=("${package%%=*}")
+        fi
+    done
+    ((${#wanted[@]} > 0)) ||
+        fail "No apt source offers the installed version of any package, so there is no OS package to download." \
+            "run 'apt-get update' on the build VM and read its message, then run the build again from step 3."
+
+    mkdir -p -- "$dir"
+    rm -f -- "$dir"/*.deb
+    # As root, apt downloads as the user _apt, who must be able to write the
+    # folder. When that fails, apt prints a warning and downloads as root.
+    ((EUID != 0)) || chown _apt -- "$dir" 2>/dev/null || true
+    (cd -- "$dir" && apt-get download -q "${wanted[@]}" >/dev/null) ||
+        fail "apt-get could not download the OS packages." \
+            "check that the build VM reaches the Ubuntu archive (archive.ubuntu.com and security.ubuntu.com over HTTP) and read apt-get's message above; then run the build again from step 3."
+    local files=("$dir"/*.deb)
+    [[ -e ${files[0]} ]] || files=()
+    ((${#files[@]} == ${#wanted[@]})) ||
+        fail "apt-get downloaded ${#files[@]} files for ${#wanted[@]} packages." \
+            "look at $dir on the build VM, then run the build again from step 3."
+    # The files belong to root again, and the build user can read them: it
+    # copies them to the runner.
+    ((EUID != 0)) || chown 0:0 -- "$dir" "${files[@]}"
+    chmod 0755 -- "$dir"
+    chmod 0644 -- "${files[@]}"
+    ok "downloaded ${#wanted[@]} OS packages, each in its installed version, to $dir"
+    ((${#left[@]} == 0)) ||
+        note "left out, because no apt source offers the installed version: ${left[*]}"
+}
+
+main "$@"

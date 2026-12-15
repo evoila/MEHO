@@ -17,7 +17,9 @@
 #      the package meho-os-packages-keyring (os-packages-keyring.sh);
 #      then the OS hardening to the CIS Ubuntu 24.04 Benchmark, Level 1 -
 #      Server, and its scan (cis/harden.sh); the scan's result list goes
-#      next to the OVA
+#      next to the OVA. The hardening also downloads every installed OS
+#      package (cis/os-debs.sh), and they go to <out-dir>/os-debs: the
+#      release makes the OS-package file from them (os-packages.sh)
 #   4. clean for copying: clean.sh, started with systemd-run outside any
 #      SSH session; it checks itself and powers off
 #   5. export: hardware version 20 (section 6), govc export.ovf, our product
@@ -59,6 +61,9 @@ readonly CLEAN_UNIT=meho-clean
 # Where install.sh --os-packages looks for evoila's public key
 # (MEHO_OS_PACKAGES_KEYRING in deploy/linux-server/lib/update.sh).
 readonly OS_PACKAGES_KEYRING=/etc/apt/keyrings/meho-os-packages.gpg
+# Where the hardening downloads the OS packages on the build VM. On the
+# disk: /tmp and /run are RAM disks. The build removes it after the copy.
+readonly BUILD_VM_OS_DEBS=/var/tmp/meho-os-debs
 # How long to wait for SSH after the deploy, and for the power-off after
 # the clean script starts.
 readonly SSH_WAIT_SECONDS=600
@@ -82,8 +87,9 @@ Usage:
   build.sh [--from-step <1-5>] <version> <out-dir>
 
   <version>      The MEHO version without the leading "v", for example 0.40.0.
-  <out-dir>      The folder for meho-appliance-<version>.ova, SHA256SUMS and
-                 the CIS scan's result list meho-appliance-<version>-cis.txt.
+  <out-dir>      The folder for meho-appliance-<version>.ova, SHA256SUMS,
+                 the CIS scan's result list meho-appliance-<version>-cis.txt
+                 and the OS packages of the build in os-debs/.
   --from-step N  Go on from step N with the build VM that exists: 2 the
                  form-2 install, 3 the appliance pieces and the hardening,
                  4 the clean,
@@ -510,7 +516,7 @@ harden_os() {
     scp_build -r "$APPLIANCE_DIR/cis" "$build_host:meho-cis"
     scp_build "$WORK/$CIS_DATA_STREAM" "$build_host:meho-cis/$CIS_DATA_STREAM"
     # /run is a RAM disk, so neither the list nor the logs are in the OVA.
-    ssh_build "sudo bash meho-cis/harden.sh --content meho-cis/$CIS_DATA_STREAM --results /run/meho-cis-results.txt" || rc=$?
+    ssh_build "sudo bash meho-cis/harden.sh --content meho-cis/$CIS_DATA_STREAM --results /run/meho-cis-results.txt --os-debs $BUILD_VM_OS_DEBS" || rc=$?
     if ((rc != 0)); then
         # When harden.sh got to its scan, the list names the rules to fix.
         if scp_build "$build_host:/run/meho-cis-results.txt" "$OUT_DIR/$results" 2>/dev/null; then
@@ -522,6 +528,32 @@ harden_os() {
     scp_build "$build_host:/run/meho-cis-results.txt" "$OUT_DIR/$results"
     ssh_build "rm -rf meho-cis"
     ok "the OS is hardened to CIS Ubuntu 24.04 Level 1 - Server; the scan's result list is $OUT_DIR/$results"
+}
+
+# collect_os_debs: the OS packages that the hardening downloaded on the
+# build VM (cis/os-debs.sh) go to <out-dir>/os-debs. The release makes the
+# OS-package file from them. Then the build reads them back: the files here
+# have the checksums of the files on the build VM. The folder on the build
+# VM goes, so it is not in the OVA.
+collect_os_debs() {
+    local build_host=$BUILD_USER@${MEHO_BUILD_ADDRESS%/*} want got count
+    rm -rf "$WORK/os-debs"
+    scp_build -r "$build_host:$BUILD_VM_OS_DEBS" "$WORK/os-debs" ||
+        fail "The OS packages did not come back from the build VM." \
+            "look at $BUILD_VM_OS_DEBS on the build VM, then go on with --from-step 3."
+    want=$(ssh_build "cd $BUILD_VM_OS_DEBS && sha256sum -- *.deb | LC_ALL=C sort") || want=""
+    got=$(cd "$WORK/os-debs" && sha256sum -- *.deb 2>/dev/null | LC_ALL=C sort) || got=""
+    [[ -n $want ]] ||
+        fail "The build VM has no OS package in $BUILD_VM_OS_DEBS, so this build has no OS update packages." \
+            "read the lines of cis/os-debs.sh above, then go on with --from-step 3."
+    [[ $got == "$want" ]] ||
+        fail "The OS packages on the runner are not the files of the build VM: the checksums differ." \
+            "check the free space in $OUT_DIR, then go on with --from-step 3."
+    ssh_build "sudo rm -rf $BUILD_VM_OS_DEBS"
+    rm -rf "$OUT_DIR/os-debs"
+    mv "$WORK/os-debs" "$OUT_DIR/os-debs"
+    count=$(wc -l <<<"$got")
+    ok "the $count OS packages of this build are in $OUT_DIR/os-debs, for the OS-package file of the release"
 }
 
 run_clean() {
@@ -609,6 +641,7 @@ main() {
         add_appliance_pieces
         install_os_packages_key
         harden_os
+        collect_os_debs
     fi
     if ((FROM_STEP <= 4)); then
         step "Step 4: clean for copying"
