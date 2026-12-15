@@ -43,6 +43,10 @@ from meho_backplane.operations.ingest.connector_registration import (
     resolved_profiled_connector_class,
 )
 from meho_backplane.operations.ingest.exceptions import ConnectorNotFoundError
+from meho_backplane.operations.ingest.op_allowlist import (
+    disallowed_ingested_op_ids,
+    is_ingested_row_allowed,
+)
 
 _log = structlog.get_logger(__name__)
 
@@ -846,9 +850,20 @@ async def cascade_is_enabled(
         stmt = stmt.where(EndpointDescriptor.tenant_id.is_(None))
     else:
         stmt = stmt.where(EndpointDescriptor.tenant_id == scope.tenant_id)
-    if excluded_op_ids:
+    effective_excluded = list(excluded_op_ids)
+    if target:
+        effective_excluded.extend(
+            await disallowed_ingested_op_ids(
+                session,
+                tenant_id=scope.tenant_id,
+                product=scope.product,
+                version=scope.version,
+                impl_id=scope.impl_id,
+            )
+        )
+    if effective_excluded:
         stmt = stmt.where(
-            EndpointDescriptor.op_id.notin_(excluded_op_ids),
+            EndpointDescriptor.op_id.notin_(effective_excluded),
         )
     # The cast is to CursorResult because AsyncSession.execute is
     # typed to return the generic Result whose rowcount mypy can't
@@ -952,6 +967,11 @@ def apply_op_overrides(
         fields_updated.append("custom_description")
         _mark_admin_edited(op_row, "custom_description")
     if is_enabled is not None:
+        if is_enabled and not is_ingested_row_allowed(op_row):
+            raise ValueError(
+                f"Cannot enable ingested operation {op_row.op_id!r}: it is excluded by "
+                "the product's catalog allowlist or has an unknown rules version."
+            )
         op_row.is_enabled = is_enabled
         fields_updated.append("is_enabled")
     if llm_instructions is not None:

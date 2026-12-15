@@ -158,7 +158,7 @@ from meho_backplane.operations.ingest.group_attributes import (
 from meho_backplane.operations.ingest.op_allowlist import (
     DroppedOp,
     apply_op_allowlist,
-    disable_disallowed_ingested_rows,
+    remove_disallowed_ingested_rows,
 )
 from meho_backplane.operations.ingest.rules_version import rules_version_for
 from meho_backplane.operations.ingest.safety_floors import apply_safety_floor
@@ -896,23 +896,22 @@ async def _register_in_session(
             real = [uri for uri in replaces if source_identity(uri) in lost]
             await record_replacement(session, coords.scope, claim, real, operator=operator)
     await forget_unused_sources(session, coords.scope, replaced)
-    disabled_disallowed = await disable_disallowed_ingested_rows(
+    removed_disallowed = await remove_disallowed_ingested_rows(
         session,
         tenant_id=coords.tenant_id,
         product=coords.product,
         version=coords.version,
         impl_id=coords.impl_id,
         rules_version=coords.rules_version,
-        now=now,
     )
-    if disabled_disallowed:
+    if removed_disallowed:
         log.warning(
-            "ingest_op_allowlist_disabled_existing",
+            "ingest_op_allowlist_removed_existing",
             product=coords.product,
             version=coords.version,
             impl_id=coords.impl_id,
-            disabled_count=len(disabled_disallowed),
-            disabled_ops=list(disabled_disallowed),
+            removed_count=len(removed_disallowed),
+            removed_ops=list(removed_disallowed),
         )
 
     safety_changes = await _collect_safety_changes(

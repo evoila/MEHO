@@ -38,7 +38,11 @@ from meho_backplane.operations.ingest import (
 )
 from meho_backplane.operations.ingest import catalog as catalog_module
 from meho_backplane.operations.ingest import safety_floors as safety_floors_module
-from meho_backplane.operations.ingest._internals import ConnectorScope
+from meho_backplane.operations.ingest._internals import (
+    ConnectorScope,
+    apply_op_overrides,
+    cascade_is_enabled,
+)
 from meho_backplane.operations.ingest.catalog import parse_catalog
 from meho_backplane.operations.ingest.delete_review import build_delete_review
 from meho_backplane.operations.ingest.exceptions import UncoveredVersionLabel
@@ -310,10 +314,10 @@ async def test_one_new_import_raises_rows_an_older_import_stored_too_weak(
 
 
 @pytest.mark.asyncio
-async def test_one_new_import_disables_previously_admitted_forbidden_ops_per_tenant(
+async def test_one_new_import_removes_previously_admitted_forbidden_ops_per_tenant(
     embedding_service: AsyncMock,
 ) -> None:
-    """Re-importing disables old forbidden rows in the caller's tenant only."""
+    """Re-importing removes old forbidden rows in the caller's tenant so re-enable cannot expose them."""
     tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
     await _import(embedding_service, tenant_id=tenant_a)
     await _import(embedding_service, tenant_id=tenant_b)
@@ -344,10 +348,94 @@ async def test_one_new_import_disables_previously_admitted_forbidden_ops_per_ten
 
     await _import(embedding_service, tenant_id=tenant_a)
 
+    # Even after a subsequent connector enable cascade, the forbidden op stays gone
+    # in tenant A while tenant B's rows remain untouched.
+    scope_a = ConnectorScope(product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID, tenant_id=tenant_a)
+    async with get_sessionmaker()() as session:
+        await cascade_is_enabled(
+            session, scope_a, [], target=True, excluded_op_ids=[], include_ungrouped=True
+        )
+        await session.commit()
+
     rows_a = await _rows(tenant_a)
     rows_b = await _rows(tenant_b)
-    assert rows_a[_WIPE].is_enabled is False
+    assert _WIPE not in rows_a
+    assert rows_a[_POWER_ON].is_enabled is True
     assert rows_b[_WIPE].is_enabled is True
+
+
+@pytest.mark.asyncio
+async def test_enable_paths_refuse_preexisting_staged_forbidden_and_unknown_label_ops(
+    embedding_service: AsyncMock,
+) -> None:
+    """Before any re-import, enable cascade and edit_op refuse forbidden or unknown-label ops."""
+    tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
+    await _import(embedding_service, tenant_id=tenant_a)
+    await _import(embedding_service, tenant_id=tenant_b)
+
+    # Seed a staged (is_enabled=False) forbidden op in both tenants.
+    async with get_sessionmaker()() as session:
+        for tid in (tenant_a, tenant_b):
+            session.add(
+                EndpointDescriptor(
+                    tenant_id=tid,
+                    product=_PRODUCT,
+                    version=_LABEL,
+                    impl_id=_IMPL_ID,
+                    op_id=_WIPE,
+                    source_kind="ingested",
+                    method="POST",
+                    path="/admin/wipe",
+                    tags=["spec:rules-fixture.yaml"],
+                    parameter_schema={},
+                    safety_level="caution",
+                    requires_approval=False,
+                    is_enabled=False,
+                    rules_version=None,
+                )
+            )
+        await session.commit()
+
+    scope_a = ConnectorScope(product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID, tenant_id=tenant_a)
+    async with get_sessionmaker()() as session:
+        await cascade_is_enabled(
+            session, scope_a, [], target=True, excluded_op_ids=[], include_ungrouped=True
+        )
+        await session.commit()
+
+    rows_a = await _rows(tenant_a)
+    rows_b = await _rows(tenant_b)
+    assert rows_a[_POWER_ON].is_enabled is True
+    assert rows_a[_WIPE].is_enabled is False
+    # Tenant B is completely untouched by tenant A's enable cascade.
+    assert rows_b[_POWER_ON].is_enabled is False
+    assert rows_b[_WIPE].is_enabled is False
+
+    # Direct per-op edit_op(is_enabled=True) also refuses the forbidden op and an unknown label.
+    with pytest.raises(ValueError, match="allowlist"):
+        apply_op_overrides(
+            rows_a[_WIPE], custom_description=None, is_enabled=True, llm_instructions=None
+        )
+    unknown_row = EndpointDescriptor(
+        tenant_id=tenant_a,
+        product=_PRODUCT,
+        version="2.0",
+        impl_id=_IMPL_ID,
+        op_id=_POWER_ON,
+        source_kind="ingested",
+        method="POST",
+        path="/vms/{id}/power-on",
+        tags=[],
+        parameter_schema={},
+        safety_level="caution",
+        requires_approval=False,
+        is_enabled=False,
+        rules_version=None,
+    )
+    with pytest.raises(ValueError, match="unknown rules version"):
+        apply_op_overrides(
+            unknown_row, custom_description=None, is_enabled=True, llm_instructions=None
+        )
 
 
 @pytest.mark.asyncio
