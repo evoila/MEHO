@@ -26,6 +26,10 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import select, update
 
+from meho_backplane.api.v1.connector_tenant_settings import (
+    TenantSettingBody,
+    set_tenant_operation_setting_endpoint,
+)
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors.registry import clear_registry
 from meho_backplane.db.engine import get_sessionmaker
@@ -54,6 +58,7 @@ from meho_backplane.operations.ingest.rules_version import (
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 from meho_backplane.operations.ingest.service import ReviewService
 from meho_backplane.operations.tenant_operation_settings import (
+    OperationDisallowedByAllowlistError,
     load_tenant_settings,
     set_group_setting,
     set_operation_setting,
@@ -750,7 +755,7 @@ async def test_tenant_settings_cannot_enable_disallowed_builtin_ops_per_tenant(
         sub="admin-a", raw_jwt="jwt-a", tenant_id=tenant_a, tenant_role=TenantRole.TENANT_ADMIN
     )
 
-    with pytest.raises(ValueError, match="allowlist"):
+    with pytest.raises(OperationDisallowedByAllowlistError, match="allowlist"):
         await set_operation_setting(
             op_a,
             tenant_id=tenant_a,
@@ -758,6 +763,22 @@ async def test_tenant_settings_cannot_enable_disallowed_builtin_ops_per_tenant(
             op_id=_WIPE,
             enabled=True,
         )
+
+    # REST endpoint maps OperationDisallowedByAllowlistError to HTTP 422 (never HTTP 500)
+    # and writes no tenant setting.
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as http_exc:
+        await set_tenant_operation_setting_endpoint(
+            connector_id=connector_id,
+            op_id=_WIPE,
+            body=TenantSettingBody(enabled=True),
+            operator=op_a,
+            tenant_id=tenant_a,
+        )
+    assert http_exc.value.status_code == 422
+    assert isinstance(http_exc.value.detail, dict)
+    assert http_exc.value.detail["detail"] == "operation_disallowed_by_allowlist"
 
     items = await set_group_setting(
         op_a,
@@ -779,3 +800,97 @@ async def test_tenant_settings_cannot_enable_disallowed_builtin_ops_per_tenant(
         )
     assert settings_a == {_POWER_ON: True}
     assert settings_b == {}
+
+
+@pytest.mark.asyncio
+async def test_tenant_settings_reset_cannot_reexpose_enabled_disallowed_builtin_op(
+    embedding_service: AsyncMock,
+) -> None:
+    """Resetting (enabled=None) cannot revert a forbidden op to an enabled install default."""
+    tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
+    await _import(embedding_service, tenant_id=None)
+
+    group_id = uuid.uuid4()
+    async with get_sessionmaker()() as session:
+        session.add(
+            OperationGroup(
+                id=group_id,
+                tenant_id=None,
+                product=_PRODUCT,
+                version=_LABEL,
+                impl_id=_IMPL_ID,
+                group_key="vm-reset-ops",
+                name="VM reset ops",
+                when_to_use="VM lifecycle",
+                review_status="enabled",
+            )
+        )
+        session.add(
+            EndpointDescriptor(
+                tenant_id=None,
+                group_id=group_id,
+                product=_PRODUCT,
+                version=_LABEL,
+                impl_id=_IMPL_ID,
+                op_id=_WIPE,
+                source_kind="ingested",
+                method="POST",
+                path="/admin/wipe",
+                tags=["spec:rules-fixture.yaml"],
+                parameter_schema={},
+                safety_level="caution",
+                requires_approval=False,
+                is_enabled=True,
+                rules_version=None,
+            )
+        )
+        await session.execute(
+            update(EndpointDescriptor)
+            .where(
+                EndpointDescriptor.tenant_id.is_(None),
+                EndpointDescriptor.product == _PRODUCT,
+                EndpointDescriptor.op_id == _POWER_ON,
+            )
+            .values(group_id=group_id, is_enabled=True)
+        )
+        await session.commit()
+
+    connector_id = build_connector_id(_PRODUCT, _LABEL, _IMPL_ID)
+    op_a = Operator(
+        sub="admin-a", raw_jwt="jwt-a", tenant_id=tenant_a, tenant_role=TenantRole.TENANT_ADMIN
+    )
+    op_b = Operator(
+        sub="admin-b", raw_jwt="jwt-b", tenant_id=tenant_b, tenant_role=TenantRole.TENANT_ADMIN
+    )
+    # Both tenants explicitly disable both ops.
+    await set_group_setting(
+        op_a, tenant_id=tenant_a, connector_id=connector_id, group_key="vm-reset-ops", enabled=False
+    )
+    await set_group_setting(
+        op_b, tenant_id=tenant_b, connector_id=connector_id, group_key="vm-reset-ops", enabled=False
+    )
+
+    # Per-op reset of forbidden op is refused with HTTP 422 semantics and keeps enabled=False.
+    with pytest.raises(OperationDisallowedByAllowlistError):
+        await set_operation_setting(
+            op_a, tenant_id=tenant_a, connector_id=connector_id, op_id=_WIPE, enabled=None
+        )
+
+    # Group reset clears _POWER_ON back to install default, keeps _WIPE disabled in A,
+    # and leaves tenant B completely untouched.
+    items = await set_group_setting(
+        op_a, tenant_id=tenant_a, connector_id=connector_id, group_key="vm-reset-ops", enabled=None
+    )
+    by_op = {item.op_id: item for item in items}
+    assert by_op[_POWER_ON].tenant_enabled is None
+    assert by_op[_WIPE].tenant_enabled is False
+
+    async with get_sessionmaker()() as session:
+        settings_a = await load_tenant_settings(
+            session, tenant_id=tenant_a, product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID
+        )
+        settings_b = await load_tenant_settings(
+            session, tenant_id=tenant_b, product=_PRODUCT, version=_LABEL, impl_id=_IMPL_ID
+        )
+    assert settings_a == {_WIPE: False}
+    assert settings_b == {_POWER_ON: False, _WIPE: False}
