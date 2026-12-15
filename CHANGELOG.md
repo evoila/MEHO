@@ -94,6 +94,81 @@ connector-related release-notes line.
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-12-15
+
+**Policy, approval, and install hardening for 0.50.** This patch release
+closes post-0.50 policy and approval gaps, unifies how MEHO answers when
+the block list cannot be read, ensures Platform Admins have Admin rights
+across web console pages in every tenant, and adds per-person rate limits
+on approval steps. **Action needed on upgrade** for `pfsense`/`rke2` config
+reads, `confirm-group` with multiple copies, and removing obsolete
+`rights_changes` from policy files — see the upgrade table in
+`docs/deploying.md`. The upgrade runs 1 database migration (`0210`). The
+new head is `0210`. No connector-kit version change.
+
+### Added
+- **Per-person approval rate limits:** Limit approve, reject, and decide
+  calls (default 60/min) and passkey touch starts (default 10/min) per
+  person per tenant over REST and the web console, returning HTTP 429 with
+  `Retry-After` and writing an `approval.rate_limited` audit row;
+  migration `0210` widens the `approval_presence_failed_start` reason
+  check to include rate-limit and counter-unavailable starts (#8147).
+- **Platform Admin rights across web console pages:** Web console pages and
+  tenant import group confirmation now treat a Platform Admin as an Admin
+  in every tenant regardless of their tenant role group (#8140).
+- **Linux server update connector-package guard:** `install.sh` now stops
+  with a `[FAIL]` message before changing anything if a new download omits
+  an installed connector package unless `--confirm-connector-removal` is
+  passed (#8161).
+- **Appliance release upload and in-place update test:** Enterprise
+  appliance uploads accept the Linux server download archive alongside the
+  OVA (#8165), and the appliance release test updates the previous release
+  in place (#8007).
+- **Local pre-PR verification script:** Add `./scripts/pre-pr.sh` and
+  `make pre-pr` for single-command local checks (#8144).
+
+### Fixed
+- **Enforce scoped `agents` policy rules at call time and cover
+  `service_agent` in policy plans:** Connector- and role-scoped `agents`
+  rules now evaluate per call instead of collapsing into four global
+  booleans, the obsolete `rights_changes` key is rejected on validate and
+  import (while stored legacy policies remain readable), and policy import
+  previews, `meho policy diff`, and limit-lowering warnings now cover
+  `service_agent` (#8167).
+- **Unified answer when the block list cannot be read:** REST, MCP, CLI,
+  multi-step runs, re-runs, saved previews, and the web console now fail
+  closed with one consistent `principal_block_check_unavailable` answer
+  (never misreporting a person as blocked) and write the matching audit
+  row (#8150).
+- **Group confirmation names the copy over REST and CLI:** `confirm-group`
+  checks the Operator role first (returning `403 insufficient_role` to a
+  Reader without naming copies) and takes `--prefer` when both tenant and
+  install-wide copies exist, naming legacy copies as non-confirmable
+  (#8151).
+- **Blocking a person revokes their run approvals and re-checks live roles:**
+  Blocking a person ends every active run approval they granted (#8143),
+  and run approvals re-check the approver's live role at each call (#8149).
+- **Startup conversion of remaining 0.49 edits and delete grants:** Every
+  server start converts any leftover per-operation override flags and
+  delete grants missed by the database step (#8141).
+- **Config-text reads require a person:** Operations that read
+  configuration text (`pfsense.config.show`, `pfsense.config.history`, and
+  `rke2.node.config.get`) now declare `credential_read` at `dangerous` and
+  wait for approval unless covered by a standing grant or run approval
+  (#8152).
+- **Audit attribution fixes:** Console secret-value reveal audit rows name
+  the person who viewed the secret (#8157), and hosted-agent tool audit
+  rows no longer carry a misleading platform-admin role note (#8138).
+- **Appliance build keeps OS update packages:** Preserve the OS update
+  packages required for the release during appliance image builds (#8156).
+
+### Changed
+- **Documentation, upgrade notes, and tests:** Document standing-grant
+  coverage by risk level (#8162), clarify that run approvals never cover
+  MEHO-marked rights changes (#8148), clarify six `0.50.0` upgrade rows
+  (#8142), document who reviews OS-package key changes (#8158), and run the
+  lost-client streamed-agent test in its own task (#8153).
+
 ## [0.50.0] - 2026-12-14
 
 **One decision for every call.** MEHO 0.50.0 brings the new policy model.

@@ -9,6 +9,34 @@ for each breaking one.
 MEHO is under active development. Each release below links to its full
 notes.
 
+## [v0.50.1](https://github.com/evoila/meho/releases/tag/v0.50.1) — 2026-12-15
+
+- **Scoped agent rules enforced at call time.** Connector- and role-scoped
+  `agents` policy rules now apply per call instead of collapsing to four
+  global flags, the obsolete `rights_changes` key is refused on validate and
+  import, and import previews, `meho policy diff`, and limit warnings cover
+  `service_agent` as well as `personal_agent`.
+- **One clear answer when the block list cannot be read.** Every door
+  (REST, MCP, CLI, web console, multi-step runs, and re-runs) fails closed
+  with `principal_block_check_unavailable` rather than misreporting a block.
+- **Stronger approval and block checks.** Blocking a person ends their
+  active run approvals immediately, run approvals re-check the approver's
+  live role at each call, approval steps and passkey touches are rate-limited
+  per person, and config-text reads wait for a person unless covered by a
+  standing grant or run approval.
+- **Platform Admin rights in the web console & clearer group confirm.**
+  Web console pages give a Platform Admin the rights of a tenant Admin in
+  every tenant, and `meho connector confirm-group` names the copy with
+  `--prefer` while checking the Operator role first.
+- **Safer Linux server updates and cleaner audits.** `install.sh` stops
+  before removing installed connector packages unless explicitly confirmed,
+  console secret-value reveal audit rows name the viewer, and hosted-agent
+  tool rows carry no platform-admin role note.
+- **Before the upgrade.** Back up the database first: the upgrade runs 1
+  database migration (schema head becomes `0210`). Review the upgrade table
+  for `pfsense`/`rke2` config reads, `confirm-group` when two copies exist,
+  and removing obsolete `rights_changes` keys from policy files.
+
 ## [v0.50.0](https://github.com/evoila/meho/releases/tag/v0.50.0) — 2026-12-14
 
 - **One decision for every call.** The new policy model is here, with no
