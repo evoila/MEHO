@@ -311,6 +311,7 @@ __all__ = [
     "approve_request",
     "approve_rule_refusal",
     "approver_role",
+    "approver_role_of",
     "asker_agent_name",
     "asker_not_blocked",
     "check_may_decide",
@@ -5753,9 +5754,21 @@ def approver_role(operator: Operator) -> Role:
     (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`).
     """
     role = operator.effective_tenant_role
-    if role == TenantRole.TENANT_ADMIN:
-        return "Platform Admin" if operator.platform_admin else "Admin"
-    if role == TenantRole.OPERATOR:
+    return approver_role_of(
+        role, platform_admin=operator.platform_admin and role == TenantRole.TENANT_ADMIN
+    )
+
+
+def approver_role_of(tenant_role: TenantRole, *, platform_admin: bool) -> Role:
+    """The role for the approve rule of a person with *tenant_role* in the tenant.
+
+    A platform admin counts as ``Platform Admin``.
+    """
+    if platform_admin:
+        return "Platform Admin"
+    if tenant_role == TenantRole.TENANT_ADMIN:
+        return "Admin"
+    if tenant_role == TenantRole.OPERATOR:
         return "Operator"
     return "Reader"
 

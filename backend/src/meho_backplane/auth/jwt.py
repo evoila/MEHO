@@ -60,6 +60,7 @@ import re
 import time
 import warnings
 from collections import OrderedDict
+from collections.abc import Iterable
 from typing import Any, NoReturn
 from uuid import UUID
 
@@ -127,7 +128,9 @@ __all__ = [
     "clear_jwks_cache",
     "keycloak_readiness_probe",
     "mark_token_checked",
+    "parse_tenant_entry",
     "refuse_blocked_principal",
+    "role_groups_of",
     "verify_jwt",
     "verify_jwt_for_audience",
     "verify_jwt_platform_admin_way_back",
@@ -852,7 +855,7 @@ def _extract_tenant_role(claims: Any, settings: Settings) -> TenantRole:
 _TENANT_NAME_RE = re.compile(r"[a-z0-9-]+")
 
 
-def _parse_tenant_entry(entry: object) -> TenantMembership | None:
+def parse_tenant_entry(entry: object) -> TenantMembership | None:
     """Parse one ``<tenant-uuid>:<tenant>:<RoleGroup>`` entry.
 
     Returns ``None`` for a bad entry: not a string, not three parts, a
@@ -904,7 +907,7 @@ def _extract_tenants(
         return ()
     tenants: list[TenantMembership] = []
     for entry in raw:
-        membership = _parse_tenant_entry(entry)
+        membership = parse_tenant_entry(entry)
         if membership is None:
             log.warning("malformed_tenant_entry", claim_name=claim_name, entry=entry)
             continue
@@ -941,8 +944,17 @@ def _role_groups_in_token(claims: Any, settings: Settings) -> list[str]:
     raw = claims.get(_GROUPS_CLAIM_NAME)
     if not isinstance(raw, list):
         return []
+    return role_groups_of(raw, settings)
+
+
+def role_groups_of(groups: Iterable[object], settings: Settings) -> list[str]:
+    """Return the role groups that *groups* names, by the rule of the ``groups`` claim.
+
+    :func:`_role_groups_in_token` reads the claim with it. A name that is
+    not a string is left out.
+    """
     names: dict[str, str] = {}
-    for item in raw:
+    for item in groups:
         if isinstance(item, str):
             names.setdefault(_group_key(item), item.lstrip("/"))
     found: list[str] = []
@@ -1526,7 +1538,7 @@ def _tenants_claim_malformed(claims: Any, settings: Settings) -> bool:
     """Return ``True`` when the ``meho_tenants`` claim is there but not all good.
 
     A value that is not a list, or a list with any entry that
-    :func:`_parse_tenant_entry` refuses, counts as malformed;
+    :func:`parse_tenant_entry` refuses, counts as malformed;
     :func:`_extract_tenants` already logged that claim or entry and kept
     the good entries for :attr:`Operator.tenants`. The SA-Operators flag
     does not trust such a claim: it stays off in every tenant, also after
@@ -1536,7 +1548,7 @@ def _tenants_claim_malformed(claims: Any, settings: Settings) -> bool:
     if settings.jwt_tenants_claim_name not in claims:
         return False
     raw = claims[settings.jwt_tenants_claim_name]
-    return not isinstance(raw, list) or any(_parse_tenant_entry(entry) is None for entry in raw)
+    return not isinstance(raw, list) or any(parse_tenant_entry(entry) is None for entry in raw)
 
 
 def _self_approver_from_tenants(
