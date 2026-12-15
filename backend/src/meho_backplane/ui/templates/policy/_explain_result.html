@@ -1,0 +1,24 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  Result of the explain form (``POST /ui/policy/explain``). One of:
+
+    * ``error``  -- str: the question cannot be asked.
+    * ``answer`` -- PolicyExplainResponse: what MEHO does with the call now.
+-#}
+{% if error %}
+  <p class="alert alert-error text-sm" data-policy-explain-error>{{ error }}</p>
+{% elif answer %}
+  {% if answer.status == "error" %}
+    <p class="alert alert-warning text-sm" data-policy-explain-error>{{ answer.error }}</p>
+  {% else %}
+    <div class="rounded-box border border-base-300 p-3 text-sm space-y-1" data-policy-explain-answer="{{ answer.answer }}">
+      <p><span class="font-semibold">{{ answer.answer }}</span>: {{ answer.connector_id }} {{ answer.op_id }}{% if answer.target %} on {{ answer.target }}{% endif %}</p>
+      {% if answer.asker %}<p>Asked as {{ answer.asker.kind }} with the role {{ answer.asker.role }}.</p>{% endif %}
+      {% if answer.today and answer.today.reason %}<p>Why: {{ answer.today.reason }}</p>{% endif %}
+      {% if answer.classification %}<p>Risk level: {{ answer.classification.risk_level }}.</p>{% endif %}
+      {% if answer.approvers %}<p>Who may approve: {{ answer.approvers.roles | join(", ") or "nobody" }}.</p>{% endif %}
+    </div>
+  {% endif %}
+{% endif %}

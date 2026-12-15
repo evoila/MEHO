@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The "Policy" page of the web console (``GET /ui/policy``), read only.
+"""The "Policy" page of the web console (``GET /ui/policy``): the read parts.
+
+The forms of the page are tested in :mod:`tests.test_ui_policy_editor`.
 
 Each test runs the whole path: the person signs in through the console's
 own sign-in and callback routes (the identity provider is faked), then
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import MappingProxyType
@@ -58,19 +61,24 @@ def _signed_in(
     *,
     sub: str = _OP_ADMIN,
     platform_admin: bool | None = None,
+    fresh_sign_in: bool = True,
+    principal_kind: str | None = None,
+    tenant_id: uuid.UUID = _TENANT_A,
 ) -> Iterator[tuple[TestClient, str]]:
     """Sign in through ``/ui/auth/login`` and ``/ui/auth/callback``.
 
     Yields the client, which holds the session cookie, and the CSRF token.
+    ``fresh_sign_in=False`` gives a token with no sign-in time.
     """
     key = make_rsa_keypair("policy-page-kid")
     access_token = mint_token(
         key,
         sub=sub,
-        tenant_id=str(_TENANT_A),
+        tenant_id=str(tenant_id),
         tenant_role=role.value,
         platform_admin=platform_admin,
-        fresh_sign_in=True,
+        fresh_sign_in=fresh_sign_in,
+        principal_kind=principal_kind,
     )
     clear_jwks_cache()
     with respx.mock(assert_all_called=False) as mock_router:
@@ -170,30 +178,25 @@ def test_page_lists_the_risk_level_edits(monkeypatch: pytest.MonkeyPatch) -> Non
     assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC", cells)
 
 
-def test_page_has_no_save_and_no_form(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_page_forms_post_with_htmx_and_have_no_inline_script(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The forms post with htmx and their own CSRF header; the page has no inline script."""
     _seed_tenant(_TENANT_A, "tenant-a")
-    _seed_connector(tenant_id=_TENANT_A, safety_level="caution", requires_approval=True)
     with _signed_in(monkeypatch, TenantRole.TENANT_ADMIN) as (client, csrf):
-        client.patch(
-            f"/ui/connectors/registry/{_CONNECTOR_ID}/review/operation",
-            data={"op_id": _OP_ID, "safety_level": "dangerous"},
-            headers=_edit_headers(csrf),
-        )
         response = client.get("/ui/policy")
     assert response.status_code == 200, response.text
-    text = response.text
-    page = re.search(r"<section[^>]*data-policy-page.*?</section>\s*</section>", text, re.S)
-    assert page is not None, text
+    page = re.search(r"<section[^>]*data-policy-page.*", response.text, re.S)
+    assert page is not None, response.text
     content = page.group(0)
-    assert "data-policy-risk-edit " in content
-    assert "<form" not in content
-    assert "<button" not in content
-    assert "<input" not in content
-    assert not re.search(r"hx-(post|put|patch|delete)", content)
-    assert "Save" not in content
-    # The router itself has no route that writes.
+    assert "<script" not in content.split("</main>")[0]
+    assert not re.search(r"\son[a-z]+=", content)
+    assert 'hx-post="/ui/policy/file/preview"' in content
+    assert 'hx-post="/ui/policy/explain"' in content
+    assert content.count(f'"X-CSRF-Token": "{client.cookies.get(CSRF_COOKIE_NAME)}"') == 2
+    assert csrf
     methods = {m for route in build_policy_router().routes for m in getattr(route, "methods", ())}
-    assert methods == {"GET"}
+    assert methods == {"GET", "POST"}
 
 
 def test_default_install_shows_the_page_and_its_menu_entry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -277,7 +280,7 @@ def test_fixed_rules_lead_line_says_what_a_fixed_rule_is(monkeypatch: pytest.Mon
     assert "No policy and no admin can lower them" not in words
 
 
-def test_first_line_names_both_lists_and_says_the_page_changes_nothing(
+def test_first_line_names_the_parts_and_says_an_import_waits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
@@ -285,7 +288,8 @@ def test_first_line_names_both_lists_and_says_the_page_changes_nothing(
     assert status == 200, text
     words = " ".join(str(text).split())
     first_line = (
-        "This page shows two lists: the fixed rules and the risk-level edits. It changes nothing."
+        "This page shows the fixed rules, the risk-level edits, the rules for agents and the "
+        "imported policy files. An import waits for approval."
     )
     assert first_line in words
     old_line = "The rules that decide which operations run at once and which wait for a person"

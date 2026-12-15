@@ -118,6 +118,7 @@ from meho_backplane.ui.routes.pairing import build_pairing_router
 from meho_backplane.ui.routes.policy import build_policy_router
 from meho_backplane.ui.routes.principal_blocks import build_principal_blocks_router
 from meho_backplane.ui.routes.retrieval import build_retrieval_router
+from meho_backplane.ui.routes.run_approvals import build_run_approvals_router
 from meho_backplane.ui.routes.run_notices import build_run_notices_router
 from meho_backplane.ui.routes.runbooks import build_runbooks_router
 from meho_backplane.ui.routes.runners import build_runners_router
@@ -389,5 +390,7 @@ def build_router() -> APIRouter:
     router.include_router(build_settings_router())
     # The policy page (``/ui/policy``), read only.
     router.include_router(build_policy_router())
+    # The run approvals of the tenant (``/ui/run-approvals``).
+    router.include_router(build_run_approvals_router())
     router.include_router(build_stubs_router())
     return router
