@@ -89,6 +89,7 @@ from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._preview import has_blast_radius_preview
 from meho_backplane.operations._principal_block_gate import UNAVAILABLE_ERROR_CODE
 from meho_backplane.operations._target_connector_limit import connector_id_of, connector_limit
+from meho_backplane.operations.approval_parent_check import parent_check_value
 from meho_backplane.operations.approval_queue import (
     ApprovalGroupForbiddenError,
     ApprovalRoleFloorError,
@@ -785,6 +786,54 @@ async def test_a_target_that_changed_while_the_call_waited_is_not_changed(
     assert refused.payload["result_status"] == result.extras["error_code"]
     assert refused.payload["op_id"] == op_id
     assert result.audit_id == refused.id
+
+
+async def _make_a_sent_step(request_id: uuid.UUID) -> None:
+    """Store a parent that had sent a request, as for a step of a multi-step operation."""
+    parent = {"op_id": _MARK, "params": {}, "target": None, "request_sent": True}
+    async with get_sessionmaker()() as session, session.begin():
+        stored = await session.get(ApprovalRequest, request_id)
+        assert stored is not None
+        stored.resume_parent = parent
+        stored.resume_parent_params_hash = parent_check_value(parent)
+
+
+@pytest.mark.parametrize(("sent", "outcome"), [(False, "not_started"), (True, "uncertain")])
+async def test_a_run_whose_preview_check_cannot_read_the_block_list_has_its_audit_row(
+    sent: bool, outcome: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = await _seed(f"list-unreadable-run-{sent}")
+    request_id = await _park(_agent(TenantRole.TENANT_ADMIN), _MARK, row.id)
+    if sent:
+        await _make_a_sent_step(request_id)
+    before = await _mark_of(row.id)
+    async with get_sessionmaker()() as session:
+        request = await approve_request(
+            session, request_id, operator=_platform_admin(), approval_auth=fresh_proof()
+        )
+        await session.commit()
+    _list_unreadable_in_the_check(monkeypatch)
+
+    result = await resume_dispatch_after_approval(operator=_platform_admin(), request=request)
+
+    extras = result.extras or {}
+    assert (result.status, extras.get("error_code"), extras.get("execution_outcome")) == (
+        "error",
+        UNAVAILABLE_ERROR_CODE,
+        outcome,
+    ), result
+    assert await _mark_of(row.id) == before
+    # The audit history of the target: the request, the decision and the stopped run.
+    history = [r for r in await _audit_rows() if r.target_id == row.id]
+    assert sorted(r.path for r in history) == [
+        "approval.decision",
+        "approval.request",
+        "approval.resume",
+    ]
+    (stopped,) = [r for r in history if r.path == "approval.resume"]
+    assert stopped.payload["result_status"] == UNAVAILABLE_ERROR_CODE
+    assert stopped.payload["op_id"] == _MARK
+    assert result.audit_id == stopped.id
 
 
 async def test_the_check_on_the_target_asks_the_approve_rule_of_the_policy_at_the_run() -> None:

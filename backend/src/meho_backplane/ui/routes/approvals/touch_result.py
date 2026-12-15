@@ -114,6 +114,7 @@ async def render_touch_page(
     *,
     touch: str | None = None,
     refused: int | None = None,
+    refused_text: str | None = None,
 ) -> HTMLResponse:
     """Render the result page: where the request is now, and how the touch went.
 
@@ -121,7 +122,9 @@ async def render_touch_page(
     stored status and the recorded touch, in "your" words only for the
     person who approved. The step that saves the decision passes the
     result of the touch it had, and the HTTP status of the refusal, when
-    MEHO did not approve.
+    MEHO did not approve. *refused_text* is the sentence of a refusal
+    whose status does not say why, for example a ``409`` for a request
+    that still waits.
     """
     approval = await _routes._get_request_or_404(session, request_id)
     # The step that saves the decision speaks to the person who made it.
@@ -139,7 +142,9 @@ async def render_touch_page(
         "own": own,
         "approved": (refused is None and approval.status == ApprovalRequestStatus.APPROVED.value),
         "refused_text": (
-            None if refused is None else _REFUSED_TEXT.get(refused, _REFUSED_DEFAULT_TEXT)
+            None
+            if refused is None
+            else refused_text or _REFUSED_TEXT.get(refused, _REFUSED_DEFAULT_TEXT)
         ),
         "active_surface": "approvals",
         "page_title": "Passkey touch",

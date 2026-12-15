@@ -13994,7 +13994,7 @@
           "approvals"
         ],
         "summary": "Rerun Approval Request",
-        "description": "Run an approved request again after its run failed (#5417).\n\nNot a decision, so this route is not on the approvals-plane gate and not\nhuman-only: the requester (a person, an agent or a service principal)\nmay re-run **its own** request. No new approval is needed when nothing\nchanged: same params, same target, same preview, same work reference\n(the ``Meho-Work-Ref`` header), the ``expires_at`` deadline has not\npassed, and MEHO was not updated since the request was made. Otherwise\nthe re-run is refused and the requester asks again. The re-run checks\nwhat the first run checks (the grants of an agent that asked, a revoked\nagent login, a blocked login and the risk level), and also the caller's\nrole and grants from the caller's token now, as for a new call: it\nneeds the ``operator`` role. A refused request stays approved and can\nrun again later. Each re-run, and each refused re-run, writes an\n``approval.rerun`` audit row.\n\nHTTP status codes:\n\n* 200 \u2014 the request ran again. ``dispatch_status`` is the run's status.\n* 403 \u2014 the caller did not make the request, the caller's role is too\n  low (``insufficient_role``; a Reader also gets the plain sentence in\n  ``message``), or a new call of the caller made now\n  would be refused (``approval_rerun_refused``).\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 the last run did not fail, another re-run is running, or\n  something changed and a new approval is needed.\n* 422 \u2014 MEHO does not keep this request's params; send them again.",
+        "description": "Run an approved request again after its run failed (#5417).\n\nNot a decision, so this route is not on the approvals-plane gate and not\nhuman-only: the requester (a person, an agent or a service principal)\nmay re-run **its own** request. No new approval is needed when nothing\nchanged: same params, same target, same preview, same work reference\n(the ``Meho-Work-Ref`` header), the ``expires_at`` deadline has not\npassed, and MEHO was not updated since the request was made. Otherwise\nthe re-run is refused and the requester asks again. The re-run checks\nwhat the first run checks (the grants of an agent that asked, a revoked\nagent login, a blocked login and the risk level), and also the caller's\nrole and grants from the caller's token now, as for a new call: it\nneeds the ``operator`` role. A refused request stays approved and can\nrun again later. Each re-run, and each refused re-run, writes an\n``approval.rerun`` audit row.\n\nHTTP status codes:\n\n* 200 \u2014 the request ran again. ``dispatch_status`` is the run's status.\n* 403 \u2014 the caller did not make the request, the caller's role is too\n  low (``insufficient_role``; a Reader also gets the plain sentence in\n  ``message``), or a new call of the caller made now\n  would be refused (``approval_rerun_refused``).\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 the last run did not fail, another re-run is running, or\n  something changed and a new approval is needed.\n* 422 \u2014 MEHO does not keep this request's params; send them again.\n* 503 \u2014 a check of the re-run finds the block list unreadable\n  (``principal_block_check_unavailable``). The re-run does not start,\n  and the request stays failed, so it can run again later.",
         "operationId": "rerun_approval_request_api_v1_approvals__request_id__rerun_post",
         "parameters": [
           {
@@ -21394,7 +21394,7 @@
             }
           },
           "503": {
-            "description": "MEHO cannot read the block list now. The page answers with JSON; the session check before the page answers with plain text.",
+            "description": "MEHO cannot read the block list now. A page that the browser opens shows the console's error page, with the status 500; any other request gets this JSON answer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21404,11 +21404,6 @@
                     }
                   },
                   "type": "object"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
                 }
               }
             }
@@ -21435,7 +21430,7 @@
             "description": "Done. The answer sends the browser back to the page."
           },
           "503": {
-            "description": "MEHO cannot read the block list now. The page answers with JSON; the session check before the page answers with plain text.",
+            "description": "MEHO cannot read the block list now. A page that the browser opens shows the console's error page, with the status 500; any other request gets this JSON answer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21445,11 +21440,6 @@
                     }
                   },
                   "type": "object"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
                 }
               }
             }
@@ -21549,7 +21539,7 @@
             }
           },
           "503": {
-            "description": "MEHO cannot read the block list now. The page answers with JSON; the session check before the page answers with plain text.",
+            "description": "MEHO cannot read the block list now. A page that the browser opens shows the console's error page, with the status 500; any other request gets this JSON answer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21559,11 +21549,6 @@
                     }
                   },
                   "type": "object"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
                 }
               }
             }

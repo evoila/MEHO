@@ -4529,13 +4529,7 @@ async def refuse_resume_if_preview_changed(
             request.op_id,
             earlier_sent=(request.resume_parent or {}).get("request_sent") is True,
         )
-        await persist_resume_result(
-            request.id,
-            refusal,
-            parked_op_id=request.op_id,
-            parked_op_class=request_op_class(request.op_id, request.proposed_effect),
-        )
-        return refusal
+        return await _store_preview_refusal(operator, request, refusal)
     if preview_changed:
         refusal = result_preview_changed_since_approval(
             request.op_id, approval_request_id=request.id
@@ -4553,6 +4547,17 @@ async def refuse_resume_if_preview_changed(
         refusal = result_object_changed_since_approval(
             request.op_id, approval_request_id=request.id, reason=reason
         )
+    return await _store_preview_refusal(operator, request, refusal)
+
+
+async def _store_preview_refusal(
+    operator: Operator, request: ApprovalRequest, refusal: OperationResult
+) -> OperationResult:
+    """Store the refusal of :func:`refuse_resume_if_preview_changed` as the run result.
+
+    A request whose card names the target the call changes first gets the
+    ``approval.resume`` audit row of the refusal.
+    """
     if card_target_id(request.op_id, request.proposed_effect) is not None:
         # The card names the target the call changes: the refused run gets
         # an audit row, so the history of that target shows it.

@@ -68,12 +68,14 @@ from meho_backplane.db.models import (
     Tenant,
 )
 from meho_backplane.operations import reset_dispatcher_caches
+from meho_backplane.operations._principal_block_gate import UNAVAILABLE_ERROR_CODE
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import create_pending_request
 from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME, UISessionMiddleware
 from meho_backplane.ui.auth.session_store import create_session, reset_fernet_cache_for_testing
+from meho_backplane.ui.templating import reset_templating_for_testing
 from tests.test_agent_invocation import _TENANT_A, _make_operator, _seed_definition
 
 pytestmark = pytest.mark.asyncio
@@ -451,7 +453,57 @@ async def test_console_answers_503_when_the_block_list_cannot_be_read(
         )
 
     assert response.status_code == 503
-    assert response.text == "MEHO cannot check the block list."
+    assert response.json() == {"detail": UNAVAILABLE_ERROR_CODE}
+
+
+#: A page that the browser opens, and a background request of a page.
+_PAGE_VISIT = {"Sec-Fetch-Dest": "document", "Accept": "text/html"}
+_BACKGROUND = {"HX-Request": "true"}
+
+
+@pytest.mark.parametrize(
+    ("headers", "status_code"),
+    [pytest.param(_PAGE_VISIT, 500, id="page"), pytest.param(_BACKGROUND, 503, id="background")],
+)
+async def test_console_answers_an_unreadable_list_as_every_route_does(
+    monkeypatch: pytest.MonkeyPatch, headers: dict[str, str], status_code: int
+) -> None:
+    """The session check gives the answer of the shared handler: the error page, or 503 JSON."""
+    async with get_sessionmaker()() as session:
+        session.add(Tenant(id=_TENANT_A, slug="console-a", name="Console A"))
+        await session.commit()
+    console = FastAPI()
+    console.add_middleware(UISessionMiddleware)
+
+    @console.get("/ui/ping")
+    async def _ping() -> PlainTextResponse:
+        return PlainTextResponse("page")
+
+    async with get_sessionmaker()() as session, session.begin():
+        decrypted = await create_session(
+            session,
+            operator_sub="console-person",
+            tenant_id=_TENANT_A,
+            access_token="<test>",
+            refresh_token="<test>",
+            lifetime=timedelta(hours=1),
+        )
+    _unreadable_block_list(monkeypatch)
+    reset_templating_for_testing()
+    async with httpx.AsyncClient(
+        transport=ASGITransport(app=console), base_url="https://testserver"
+    ) as ac:
+        response = await ac.get(
+            "/ui/ping", headers={"Cookie": f"{SESSION_COOKIE_NAME}={decrypted.id}", **headers}
+        )
+    reset_templating_for_testing()
+
+    assert response.status_code == status_code, response.text
+    if status_code == 500:
+        assert 'data-error-page="500"' in response.text
+        assert UNAVAILABLE_ERROR_CODE not in response.text
+    else:
+        assert response.json() == {"detail": UNAVAILABLE_ERROR_CODE}
 
 
 async def test_operation_call_is_refused_when_the_block_list_cannot_be_read(
