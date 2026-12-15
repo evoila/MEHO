@@ -5321,6 +5321,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.1</strong></td>
+<td>From this release on, the <code>secret_value.web_console</code> audit row of the web console carries the name of the person who tried in <code>principal_name</code>, the same key as on the approval rows of the same request. MEHO writes this row for each try to show a secret value: a press on "Show value" on the value page, and a read or a call that asks for a secret value on the Vault page and the Operations page. So an audit search by a part of the person's name (<code>principal</code>) returns these rows too. An agent gets its registered name, else its client id; a service login gets its client id; a login with no name gets a row without the key. The upgrade changes no stored row. The fields and outcomes of the row are listed in https://github.com/evoila/meho/blob/main/docs/codebase/audit_query.md.</td>
+<td>None. To find such rows of a person that an older release wrote, search by the user id.</td>
+</tr>
+<tr>
+<td><strong>v0.50.1</strong></td>
 <td>Every start makes the same three changes as the database step of 0.50, ahead of the first request: a per-operation edit with "approval on" becomes the risk level <code>destructive</code>, an "approval off" flag is cleared and the risk level stays, and a live sandbox delete grant ends. So an edit or a grant that 0.49 stores after the database step (with your own PostgreSQL, or with a rolling update) is converted at the next start. A start and a policy edit of the same operation take turns, and the start waits at most 60 seconds for a lock. When it cannot make the changes, MEHO stops its start with a message and serves nothing.</td>
 <td>Make no per-operation edit while a pod of an older release runs. If a start stops with this message, check the database for a session that holds a lock, then start MEHO once more.</td>
 </tr>
