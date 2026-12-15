@@ -1068,6 +1068,29 @@ def _tool_returns(message_history: Any) -> list[dict[str, Any]]:
     return returns
 
 
+class _StreamClosedError(Exception):
+    """The reader closed the event stream of a run before the run ended.
+
+    Raised and handled inside :meth:`PydanticAgentRun.stream_events` only.
+    The framework's run cannot end on ``GeneratorExit``, because its exit
+    waits for a task. So the generator leaves the run with this error.
+    """
+
+
+def _final_event(result: Any, finished_usages: list[TokenUsage]) -> AgentRunEvent:
+    """The ``final`` event of a streamed run: its output and its usage.
+
+    The stream gives it after the framework's run has ended, so a reader
+    that stops at this event closes a generator with no open run.
+    """
+    return AgentRunEvent(
+        kind=AgentRunEventKind.FINAL,
+        data={"output": _coerce_output(result.output)},
+        usage=TokenUsage.from_run_usage(result.usage),
+        request_usages=tuple(finished_usages),
+    )
+
+
 def _node_events(
     node: Any,
     run: Any,
@@ -1663,6 +1686,9 @@ class PydanticAgentRun:
         streamed run like a run that is not streamed. *usage_sink* is kept
         current after every node, so a run that ends by an error or a closed
         stream is charged for the requests it finished.
+
+        A reader that stops early closes the generator (``aclose``): the
+        framework's run ends inside that close, in the reader's task.
         """
         emitted_tool_returns = 0
         request_usages: list[TokenUsage] = []
@@ -1677,18 +1703,19 @@ class PydanticAgentRun:
                         sink[:] = _usages_so_far(run, request_usages)
                         events, emitted_tool_returns = _node_events(node, run, emitted_tool_returns)
                         for event in events:
-                            yield event
+                            try:
+                                yield event
+                            except GeneratorExit:
+                                raise _StreamClosedError from None
                 finally:
                     sink[:] = _usages_so_far(run, request_usages)
                 result = run.result
                 if result is None:  # pragma: no cover - iter always sets a result
                     raise AgentRunError(f"agent run {run_id} produced no result")
-                yield AgentRunEvent(
-                    kind=AgentRunEventKind.FINAL,
-                    data={"output": _coerce_output(result.output)},
-                    usage=TokenUsage.from_run_usage(result.usage),
-                    request_usages=tuple(sink),
-                )
+                final = _final_event(result, sink)
+            yield final
+        except _StreamClosedError:
+            return
         except UsageLimitExceeded as exc:
             _log.warning(
                 "agent_run_stream_budget_exhausted",

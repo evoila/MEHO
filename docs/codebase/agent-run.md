@@ -193,7 +193,9 @@ pending ──> running ──> succeeded   (terminal)
       ▼
    cancelled                        (terminal; from any
                                      non-terminal state, by an
-                                     authorized operator)
+                                     authorized operator, or by
+                                     MEHO when the client of the
+                                     run's event stream goes away)
 ```
 
 Why an explicit state machine and not just the `CHECK`: a `CHECK`
@@ -276,6 +278,13 @@ one transaction):
   back into the loop task). The calls the run made before it stopped
   are charged to the person's spend cap. Recording the cancel durably
   first is what makes it survive a process restart.
+- `cancel_run_without_client(session, row, *, reason)` — move a run to
+  `cancelled` because nobody reads its event stream any more, and store
+  *reason* in `error`. MEHO itself calls it when the event stream of a
+  run is closed before the run ended (see
+  [agent-runtime.md](agent-runtime.md), "When the client of the event
+  stream goes away"). It has no role check, because no person asks for
+  it. A run that a person cancels has no `error`.
 - `claim_lease(session, row, *, owner, ttl_seconds)` — stamp
   `lease_owner` + `lease_expires_at` on a run a worker is about to
   execute (T4 #825). Status untouched — composed by the caller with
@@ -310,8 +319,8 @@ its `final` answer (or `error`) in the session store while it runs
   saves the `error` event of a failed run. The inline stream
   (`stream_events`) saves each event before it yields it. A refused run
   (no input, a runbook it cannot run) saves its `error` event.
-- `succeed_run`, `fail_run` and `cancel_run` end the session in the same
-  transaction as the end status (`_end` in `operations/agent_run.py`). A
+- `succeed_run`, `fail_run`, `cancel_run` and `cancel_run_without_client`
+  end the session in the same transaction as the end status (`_end` in `operations/agent_run.py`). A
   session with no saved final event becomes `unfinished`.
 
 ## In-flight reaper (T4 #825)
