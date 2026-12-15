@@ -5462,7 +5462,12 @@ async def _dispatch_now(
         # (:func:`_audit_blocked_step_and_return`).
         if composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL:
             mark_step_refused(unreadable)
-        refused = refusal_for_blocked_step(op_id, unreadable)
+        refused = refusal_for_blocked_step(
+            op_id,
+            unreadable,
+            # After an approval: what the run that waited had sent.
+            earlier_sent=earlier_run_sent_a_request(op_id),
+        )
         return await _audit_error_and_return(
             refused,
             audit_id=uuid.uuid4(),

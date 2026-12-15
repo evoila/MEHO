@@ -131,9 +131,13 @@ def blocked_refusal(op_id: str, *, earlier_sent: bool = False) -> OperationResul
     return _blocked(op_id, earlier_sent=earlier_sent)
 
 
-def unavailable_refusal(op_id: str) -> OperationResult:
-    """The refusal of a call that did not start because the block list cannot be read."""
-    return _unavailable(op_id)
+def unavailable_refusal(op_id: str, *, earlier_sent: bool = False) -> OperationResult:
+    """The refusal of a call that stops because the block list cannot be read.
+
+    *earlier_sent* is true when the run that waited for approval had sent a
+    request: the answer is ``uncertain`` then, as for a refused step.
+    """
+    return _unavailable(op_id, earlier_sent=earlier_sent)
 
 
 async def refuse_if_principal_blocked(
@@ -176,9 +180,15 @@ async def refuse_step_if_blocked(op_id: str, operator: Operator) -> OperationRes
     return None if refusal is None else refusal_for_blocked_step(op_id, refusal)
 
 
-def refusal_for_blocked_step(op_id: str, exc: PrincipalBlockedStepError) -> OperationResult:
-    """The answer of an operation that stopped because a step or request was refused."""
-    earlier_sent = request_was_sent()
+def refusal_for_blocked_step(
+    op_id: str, exc: PrincipalBlockedStepError, *, earlier_sent: bool = False
+) -> OperationResult:
+    """The answer of an operation that stopped because a step or request was refused.
+
+    *earlier_sent* is true when the run that waited for approval had sent a
+    request: the answer is ``uncertain`` then, as for a request of this run.
+    """
+    earlier_sent = earlier_sent or request_was_sent()
     if exc.unavailable:
         return _unavailable(op_id, earlier_sent=earlier_sent)
     return _blocked(op_id, earlier_sent=earlier_sent)

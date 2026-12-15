@@ -18,6 +18,11 @@ No answer and no audit row says that a login is blocked: the list was
 only unreadable. The approve of a request whose list cannot be read answers
 503 on REST, and a neutral sentence in the console; nothing is stored.
 
+An approved run whose check of the saved preview finds the list unreadable
+stores a failed run, and sends nothing. A re-run while the list cannot be
+read answers 503 on REST, writes its refused ``approval.rerun`` row, and
+leaves the request failed, so a later re-run runs it once.
+
 The tests make the call decision raise the error of an unreadable list
 for chosen operations, as the cover of a run approval raises it.
 """
@@ -64,6 +69,7 @@ from meho_backplane.operations._principal_block_gate import (
     BLOCKED_ERROR_CODE,
     UNAVAILABLE_ERROR_CODE,
 )
+from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
@@ -73,7 +79,11 @@ from meho_backplane.operations.approval_queue import (
     get_request,
     resume_dispatch_after_approval,
 )
-from meho_backplane.operations.approval_rerun import rerun_failed_request
+from meho_backplane.operations.approval_rerun import (
+    RERUN_AUDIT_PATH,
+    RerunNotAllowedError,
+    rerun_failed_request,
+)
 from meho_backplane.operations.composite import run_governed_subop
 from meho_backplane.operations.governed_subops import register_governed_subops
 from meho_backplane.settings import get_settings
@@ -100,6 +110,7 @@ _ONE_STEP = "unreadlist.multi.one"
 _TWO_STEPS = "unreadlist.multi.two"
 _CHILD = "unreadlist.multi.child"
 _CAUGHT = "unreadlist.multi.caught"
+_WRITE = "unreadlist.thing.write"
 _AGENT = "agent-unreadlist"
 _REVIEWER = "reviewer-person"
 
@@ -276,6 +287,25 @@ async def _store_typed(op_id: str) -> None:
     )
 
 
+async def _store_write() -> None:
+    """A change that waits for approval, with a preview that the request saves."""
+    await register_typed_operation(
+        product=_PRODUCT,
+        version="1.x",
+        impl_id="unreadlist",
+        op_id=_WRITE,
+        handler=_direct,
+        summary="Made-up change.",
+        description="Made-up change.",
+        parameter_schema={"type": "object"},
+        safety_level="caution",
+        requires_approval=True,
+        when_to_use=None,
+        embedding_service=_embedding(),
+        **{**_facts(), "effect": "change"},
+    )
+
+
 async def _store_multi(op_id: str, handler: Any, steps: tuple[str, ...]) -> None:
     await register_composite_operation(
         product=_PRODUCT,
@@ -309,6 +339,7 @@ async def stored() -> None:
             await session.commit()
     await _store_typed(_FIRST)
     await _store_typed(_SECOND)
+    await _store_write()
     await _store_multi(_ONE_STEP, one_step, (_FIRST,))
     await _store_multi(_TWO_STEPS, two_steps, (_FIRST, _SECOND))
     await _store_multi(_CHILD, child_step, (_FIRST,))
@@ -642,3 +673,120 @@ async def test_a_console_approve_that_cannot_read_the_list_says_so_in_neutral_wo
     )
     assert (await _request(request_id)).status == ApprovalRequestStatus.PENDING
     assert _SENT == []
+
+
+async def _approved_write(resume_parent: dict[str, Any] | None = None) -> uuid.UUID:
+    """The person asks for the change with its saved preview; a reviewer approves it.
+
+    *resume_parent* is the stored parent when the change is a step.
+    """
+    params = {"op": _WRITE}
+    preview = await preview_dispatch(
+        operator=_person(), connector_id=_CONNECTOR, op_id=_WRITE, target=None, params=params
+    )
+    assert preview["status"] == "ok", preview
+    async with get_sessionmaker()() as session:
+        parked = await create_pending_request(
+            session,
+            operator=_person(),
+            connector_id=_CONNECTOR,
+            op_id=_WRITE,
+            target=None,
+            params=params,
+            params_hash=compute_params_hash(params),
+            proposed_effect={"safety_level": "caution", "registered_level": "caution"},
+            preview_hash=preview["preview_hash"],
+            resume_parent=resume_parent,
+        )
+        await session.commit()
+        request_id = parked.id
+    async with get_sessionmaker()() as session:
+        await approve_request(session, request_id, operator=_reviewer(), params=params)
+        await session.commit()
+    return request_id
+
+
+async def _failed_write() -> uuid.UUID:
+    """An approved change whose run found the list unreadable in the check of its preview."""
+    request_id = await _approved_write()
+    _UNREADABLE.add(_WRITE)
+    result, escaped = await _escaped(
+        resume_dispatch_after_approval(operator=_person(), request=await _request(request_id))
+    )
+    assert escaped is None, f"the error left the run: {escaped!r}"
+    assert _code_and_outcome(result) == ("error", UNAVAILABLE_ERROR_CODE, "not_started"), result
+    return request_id
+
+
+async def _rerun_rows() -> list[tuple[int, Any, Any]]:
+    async with get_sessionmaker()() as session:
+        query = select(AuditLog).where(AuditLog.path == RERUN_AUDIT_PATH)
+        rows = (await session.execute(query)).scalars().all()
+    return [
+        (row.status_code, row.payload.get("result_status"), row.payload.get("refusal"))
+        for row in rows
+    ]
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_run_whose_preview_check_cannot_read_the_list_shows_a_failed_run() -> None:
+    request_id = await _failed_write()
+
+    stored = await _request(request_id)
+    assert approval_result_state(stored) is ApprovalResultState.FAILED
+    assert stored.resume_result["extras"]["error_code"] == UNAVAILABLE_ERROR_CODE
+    assert _SENT == [], "nothing was sent to the target"
+
+    _UNREADABLE.clear()
+    ran = await rerun_failed_request(operator=_person(), request_id=request_id)
+
+    assert ran.result.status == "ok", ran.result
+    assert [f"direct {_WRITE}"] == _SENT
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_preview_check_that_cannot_read_the_list_after_a_sent_step_is_uncertain() -> None:
+    """The parent had sent a request before the step waited: the run is uncertain."""
+    parent = {"op_id": _TWO_STEPS, "params": {}, "target": None, "request_sent": True}
+    request_id = await _approved_write(resume_parent=parent)
+    _UNREADABLE.add(_WRITE)
+
+    result, escaped = await _escaped(
+        resume_dispatch_after_approval(operator=_person(), request=await _request(request_id))
+    )
+
+    assert escaped is None, f"the error left the run: {escaped!r}"
+    assert _code_and_outcome(result) == ("error", UNAVAILABLE_ERROR_CODE, "uncertain"), result
+    assert result.extras["retry"] is False
+    stored = await _request(request_id)
+    assert approval_result_state(stored) is ApprovalResultState.UNCERTAIN
+    assert stored.resume_result["extras"]["error_code"] == UNAVAILABLE_ERROR_CODE
+
+    _UNREADABLE.clear()
+    _, refused = await _escaped(rerun_failed_request(operator=_person(), request_id=request_id))
+
+    assert isinstance(refused, RerunNotAllowedError), refused
+    assert approval_result_state(await _request(request_id)) is ApprovalResultState.UNCERTAIN
+    assert _SENT == [], "nothing was sent to the target"
+
+
+@pytest.mark.usefixtures("stored")
+async def test_a_rerun_that_cannot_read_the_list_answers_503_and_writes_its_row(
+    rest: httpx.AsyncClient,
+) -> None:
+    request_id = await _failed_write()
+
+    refused = await rest.post(f"/api/v1/approvals/{request_id}/rerun", json={}, headers=_signed())
+
+    assert refused.status_code == 503, refused.text
+    assert refused.json() == {"detail": UNAVAILABLE_ERROR_CODE}
+    assert await _rerun_rows() == [(503, "refused", UNAVAILABLE_ERROR_CODE)]
+    assert approval_result_state(await _request(request_id)) is ApprovalResultState.FAILED
+    assert _SENT == []
+
+    _UNREADABLE.clear()
+    ran = await rest.post(f"/api/v1/approvals/{request_id}/rerun", json={}, headers=_signed())
+
+    assert ran.status_code == 200, ran.text
+    assert ran.json()["dispatch_status"] == "ok"
+    assert [f"direct {_WRITE}"] == _SENT

@@ -21,7 +21,9 @@
   when it runs.
 * **Policy for the target** -- an agent grant that refuses the operation on
   one target refuses the call before it waits, and the approved run when
-  the grant was made while the call waited.
+  the grant was made while the call waited. When the check ahead of the
+  wait finds the block list unreadable, the preview and the call answer
+  ``principal_block_check_unavailable``, and no request is stored.
 * **Two targets** -- a call that carries a target of its own and names
   another one by id is refused before it waits and when it runs.
 * **Approval** -- a target that changed while the call waited is not changed,
@@ -47,9 +49,11 @@ from sqlalchemy import select
 
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.registry import deregister_connector_v2, register_connector_v2
 from meho_backplane.connectors.schemas import FingerprintResult, OperationResult, ProbeResult
+from meho_backplane.connectors.targets import high_risk_ops
 from meho_backplane.connectors.targets.high_risk_ops import (
     MARK_CAN_BE_TAKEN_OFF,
     MARK_CHANGE,
@@ -83,6 +87,7 @@ from meho_backplane.db.models import (
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._preview import has_blast_radius_preview
+from meho_backplane.operations._principal_block_gate import UNAVAILABLE_ERROR_CODE
 from meho_backplane.operations._target_connector_limit import connector_id_of, connector_limit
 from meho_backplane.operations.approval_queue import (
     ApprovalGroupForbiddenError,
@@ -1139,6 +1144,61 @@ async def test_an_agent_grant_made_while_the_call_waited_refuses_the_approved_ru
     assert await _mark_of(row.id) == before
     (run,) = [r for r in await _audit_rows() if r.method == "DISPATCH"]
     assert run.target_id == row.id
+
+
+def _list_unreadable_in_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The policy gate of the check ahead of the wait finds the block list unreadable."""
+
+    async def _gate(**kwargs: Any) -> Any:
+        raise PrincipalBlockUnavailableError("OperationalError")
+
+    monkeypatch.setattr(high_risk_ops, "policy_gate", _gate)
+
+
+async def _target_for(op_id: str, name: str) -> TargetORM:
+    return await (_marked(name) if op_id == _UNMARK else _seed(name))
+
+
+def _unavailable(answer: dict[str, Any]) -> tuple[str, str | None, str | None]:
+    extras = answer.get("extras") or {}
+    return answer["status"], extras.get("error_code"), extras.get("execution_outcome")
+
+
+@pytest.mark.parametrize("op_id", [_MARK, _UNMARK])
+async def test_a_preview_whose_check_cannot_read_the_block_list_answers_unavailable(
+    op_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = await _target_for(op_id, f"list-unreadable-preview-{op_id}")
+    params = {"reason": _REASON} if op_id == _UNMARK else {}
+    agent = _agent(TenantRole.TENANT_ADMIN)
+    await give_known_person(agent)
+    _list_unreadable_in_the_check(monkeypatch)
+
+    preview = await preview_operation(agent, _args(op_id, row.id, **params))
+
+    assert _unavailable(preview) == ("error", UNAVAILABLE_ERROR_CODE, "not_started"), preview
+    assert await _approval_rows() == []
+
+
+@pytest.mark.parametrize("op_id", [_MARK, _UNMARK])
+async def test_a_call_whose_check_cannot_read_the_block_list_answers_unavailable(
+    op_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = await _target_for(op_id, f"list-unreadable-call-{op_id}")
+    params = {"reason": _REASON} if op_id == _UNMARK else {}
+    agent = _agent(TenantRole.TENANT_ADMIN)
+    await give_known_person(agent)
+    args = _args(op_id, row.id, **params)
+    preview = await preview_operation(agent, args)
+    assert preview["status"] == "ok", preview
+    before = await _mark_of(row.id)
+    _list_unreadable_in_the_check(monkeypatch)
+
+    call = await call_operation(agent, {**args, "preview_hash": preview["preview_hash"]})
+
+    assert _unavailable(call) == ("error", UNAVAILABLE_ERROR_CODE, "not_started"), call
+    assert await _approval_rows() == []
+    assert await _mark_of(row.id) == before
 
 
 # ---------------------------------------------------------------------------

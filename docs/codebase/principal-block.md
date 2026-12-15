@@ -279,19 +279,35 @@ unreadable list, never the answer of a block. MEHO answers in two forms:
 - An operation call answers `status: "error"` with
   `principal_block_check_unavailable` (`refusal_for_blocked_step` in
   `operations/_principal_block_gate.py`). The answer says `not_started`,
-  or `uncertain` when an earlier step of the same operation was sent.
-  `dispatch()` gives this answer for every check of the call: the policy
+  or `uncertain` when an earlier step of the same operation was sent, or
+  when the run that waited for approval had sent a request.
+  `dispatch()` gives this answer for these checks of the call: the policy
   gate (the cover of a run approval reads the list with no copy), the
-  checks of an approved run, and the step checks. A step notes the
+  check that runs ahead of the wait for approval (`run_park_check` in
+  `operations/_park_check.py`), the checks of an approved run, and the
+  step checks. The preview of a call (`preview_operation`) gives the same
+  answer for the same checks. A step notes the
   refusal (`mark_step_refused`), so its multi-step operation stops with
   it, also when its handler catches the error of the step and goes on
   (the step checks of `operations/composite.py` note it themselves). An approved run that stops so stores the answer as its result: the
-  request shows a failed run.
+  request shows a failed run, or an uncertain run when the answer says
+  `uncertain`. A re-run does not start an uncertain run: a person checks
+  the target and makes a new call. This holds also for the checks that compare
+  the preview, the object and the state with the approval card
+  (`refuse_resume_if_preview_changed` in `operations/approval_queue.py`):
+  nothing is sent. When the stored parent of a step says that the run
+  which waited had sent a request (`request_sent`), the answer says
+  `uncertain`, as above. Any other request shows a failed run that a re-run
+  can start once more.
 - A plain HTTP route answers 503 with the detail
   `principal_block_check_unavailable`
   (`api/block_list_unreadable.py`, registered in `main.py`), for example
-  `POST /api/v1/policy/explain` and the test read of
-  `GET /api/v1/connectors/target-form`. A console page that the browser
+  `POST /api/v1/policy/explain`, the test read of
+  `GET /api/v1/connectors/target-form`, and a re-run
+  (`POST /api/v1/approvals/{id}/rerun`) whose checks find the list unreadable.
+  The re-run does not start, the request stays failed, and its
+  `approval.rerun` audit row says `refused` with
+  `principal_block_check_unavailable`. A console page that the browser
   opens gets the console's error page; an htmx or fetch call of the
   console gets the 503 answer. The answer carries no `Retry-After`
   header, like the other 503 answers of the block list.

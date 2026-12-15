@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import structlog
 
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.operations._errors import is_auth_failed_status, result_park_check_refused
 from meho_backplane.operations._preview import PreviewContext
 
@@ -116,7 +117,11 @@ async def run_park_check(ctx: PreviewContext) -> str | None:
     wait. When the vendor rejects the cached login during the check, the
     login is dropped and the check runs once more. A check that raises
     refuses the call (fail-closed): the reason names the exception class
-    only, so no param value and no vendor text reaches the caller.
+    only, so no param value and no vendor text reaches the caller. A block
+    list that cannot be read is raised as it is
+    (:class:`~meho_backplane.auth.principal_block.PrincipalBlockUnavailableError`):
+    the call and its preview answer ``principal_block_check_unavailable``,
+    as every other check of a call does.
     """
     op_id = ctx.descriptor.op_id
     check = _PARK_CHECKS.get(op_id)
@@ -129,6 +134,8 @@ async def run_park_check(ctx: PreviewContext) -> str | None:
             if not await _refresh_rejected_session(ctx, exc):
                 raise
         return await check(ctx)
+    except PrincipalBlockUnavailableError:
+        raise
     except Exception as exc:
         # The class name only: a traceback with locals could show a param
         # value, a login header or a vendor text.

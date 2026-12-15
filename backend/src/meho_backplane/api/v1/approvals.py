@@ -1880,6 +1880,9 @@ async def rerun_approval_request(
     * 409 — the last run did not fail, another re-run is running, or
       something changed and a new approval is needed.
     * 422 — MEHO does not keep this request's params; send them again.
+    * 503 — a check of the re-run finds the block list unreadable
+      (``principal_block_check_unavailable``). The re-run does not start,
+      and the request stays failed, so it can run again later.
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.rerun",
