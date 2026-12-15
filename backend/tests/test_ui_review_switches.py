@@ -1470,6 +1470,8 @@ async def _copy_import(connector: tuple[str, str, str], *, tenant_id: uuid.UUID 
         values.update(
             id=uuid.uuid4(), product=product, version=version, impl_id=impl_id, tenant_id=tenant_id
         )
+        if model is EndpointDescriptor and product != _PRODUCT:
+            values["rules_version"] = None
         return model(**{**values, **changed})
 
     async with get_sessionmaker()() as session:

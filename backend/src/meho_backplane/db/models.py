@@ -2240,6 +2240,11 @@ class EndpointDescriptor(Base):
     # import writes it. NULL for a row written before the column existed, and
     # for typed ops. Only the attribute suggestion reads it.
     deletes_at_import: Mapped[bool | None] = mapped_column(sa.Boolean(), nullable=True)
+    # The catalog version whose safety rules the import used, for example
+    # ``9.0`` for a row imported under the label ``9.0.2`` (#8129). Each
+    # import writes it. NULL when the product has no catalog row, for typed
+    # ops, and for a row written before the column existed.
+    rules_version: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

@@ -93,6 +93,7 @@ __all__ = [
     "OP_TENANT_OPERATION_SETTING",
     "ConnectorIdAmbiguousError",
     "DrawerCannotShowConnectorError",
+    "OperationDisallowedByAllowlistError",
     "ShownSetting",
     "TenantOperationSettingItem",
     "TenantOperationSettingNotFoundError",
@@ -113,6 +114,14 @@ OP_TENANT_OPERATION_SETTING: Final[str] = "meho_connector_tenant_setting"
 
 class TenantOperationSettingNotFoundError(LookupError):
     """The connector, operation or group has no built-in row."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class OperationDisallowedByAllowlistError(ValueError):
+    """Enabling (or resetting to an enabled default) a forbidden ingested op is refused."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
@@ -504,6 +513,27 @@ async def _audit(
     )
 
 
+async def _disallowed_builtin_op_ids(
+    session: AsyncSession, *, product: str, version: str, impl_id: str
+) -> set[str]:
+    """Load disallowed built-in ingested op_ids without a top-level ingest import cycle."""
+    from meho_backplane.operations.ingest.op_allowlist import disallowed_ingested_op_ids
+    from meho_backplane.operations.ingest.rules_version import UnknownRulesVersionError
+
+    try:
+        return set(
+            await disallowed_ingested_op_ids(
+                session,
+                tenant_id=None,
+                product=product,
+                version=version,
+                impl_id=impl_id,
+            )
+        )
+    except UnknownRulesVersionError as exc:
+        raise OperationDisallowedByAllowlistError(str(exc)) from exc
+
+
 async def set_operation_setting(
     operator: Operator,
     *,
@@ -554,13 +584,24 @@ async def set_operation_setting(
         raise TenantOperationSettingNotFoundError(
             f"operation {op_id!r} not found on connector {connector_id!r}"
         )
+    _, group_key, default_enabled = ops[0]
+    effective_enabled = default_enabled if enabled is None else enabled
+    if effective_enabled:
+        disallowed = await _disallowed_builtin_op_ids(
+            session, product=triple[0], version=triple[1], impl_id=triple[2]
+        )
+        if op_id in disallowed:
+            raise OperationDisallowedByAllowlistError(
+                f"Cannot enable ingested operation {op_id!r}: it is excluded by "
+                "the product's catalog allowlist or has an unknown rules version."
+            )
     if shown is not None:
         await _require_state_as_shown(
             session,
             tenant_id=tenant_id,
             triple=triple,
             op_id=op_id,
-            default_enabled=ops[0][2],
+            default_enabled=default_enabled,
             shown=shown,
         )
     changed = await _apply(
@@ -582,7 +623,6 @@ async def set_operation_setting(
                 "tenant_enabled": enabled,
             },
         )
-    _, group_key, default_enabled = ops[0]
     return _item(op_id, group_key, default_enabled, enabled)
 
 
@@ -639,12 +679,26 @@ async def set_group_setting(
     ops = await _load_builtin_ops(
         session, product=product, version=version, impl_id=impl_id, group_id=group_id, lock=True
     )
+    would_enable_any = enabled is True or (
+        enabled is None and any(default for _, _, default in ops)
+    )
+    disallowed = (
+        await _disallowed_builtin_op_ids(session, product=product, version=version, impl_id=impl_id)
+        if would_enable_any
+        else set()
+    )
+    blocked_op_ids = {
+        op_id
+        for op_id, _, default in ops
+        if op_id in disallowed and (default if enabled is None else enabled)
+    }
+    target_op_ids = [op_id for op_id, _, _ in ops if op_id not in blocked_op_ids]
     changed = await _apply(
         session,
         operator=operator,
         tenant_id=tenant_id,
         triple=(product, version, impl_id),
-        op_ids=[op_id for op_id, _, _ in ops],
+        op_ids=target_op_ids,
         enabled=enabled,
     )
     if changed:
@@ -659,7 +713,17 @@ async def set_group_setting(
                 "ops_changed_count": len(changed),
             },
         )
-    return [_item(op_id, key, default, enabled) for op_id, key, default in ops]
+    existing = (
+        await load_tenant_settings(
+            session, tenant_id=tenant_id, product=product, version=version, impl_id=impl_id
+        )
+        if blocked_op_ids
+        else {}
+    )
+    return [
+        _item(op_id, key, default, existing.get(op_id) if op_id in blocked_op_ids else enabled)
+        for op_id, key, default in ops
+    ]
 
 
 async def list_operation_settings(

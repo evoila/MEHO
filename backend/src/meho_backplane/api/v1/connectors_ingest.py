@@ -1843,6 +1843,11 @@ async def enable_endpoint(
             status_code=http_status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
+    except UncoveredVersionLabel as exc:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=build_uncovered_version_label_detail(exc),
+        ) from exc
     return Response(status_code=http_status.HTTP_204_NO_CONTENT)
 
 
