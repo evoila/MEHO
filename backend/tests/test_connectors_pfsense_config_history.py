@@ -431,9 +431,10 @@ def _op() -> Any:
     return next(op for op in PFSENSE_OPS if op.op_id == "pfsense.config.history")
 
 
-def test_op_is_a_safe_typed_read_in_the_config_group() -> None:
+def test_op_is_a_typed_read_in_the_config_group_that_waits_for_a_person() -> None:
     op = _op()
-    assert (op.safety_level, op.requires_approval, op.group_key) == ("safe", False, "config")
+    assert (op.effect, op.credential) == ("read", "read")
+    assert (op.safety_level, op.requires_approval, op.group_key) == ("dangerous", True, "config")
     assert op.parameter_schema["additionalProperties"] is False
     assert op.llm_instructions["when_to_use"]
     assert "pfsense.config.history" not in _WHEN_TO_USE_BY_GROUP["config"]

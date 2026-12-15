@@ -28,7 +28,10 @@ _WHEN_TO_USE = (
     "revisions from that unix time on. Then call it with one revision's ``time`` "
     "to see what that revision changed against the one before it. "
     "Do not use ``pfsense.config.show`` for this: it returns only the live file, "
-    "with no older revisions to compare."
+    "with no older revisions to compare. The description of a revision and "
+    "the diff are free text. So with the shipped policy a call waits for a "
+    "person, unless a standing grant or a run approval that a person gave "
+    "for this operation covers it."
 )
 
 _ROW_SCHEMA: dict[str, Any] = {
@@ -57,17 +60,35 @@ _SECTION_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+#: The fields next to the list (``rows`` or ``changed_sections``) that a
+#: reduced answer keeps.
+_KEPT_FIELDS: tuple[str, ...] = (
+    "total",
+    "kept",
+    "backup_count",
+    "backup_count_is_default",
+    "revision",
+    "revision_utc",
+    "user",
+    "description",
+    "previous_revision",
+    "changed_total",
+    "diff",
+    "diff_omitted",
+    "note",
+)
+
 CONFIG_HISTORY_OPS: tuple[PfSenseOp, ...] = (
     PfSenseOp(
         op_id="pfsense.config.history",
         handler_attr="config_history",
         summary="List the pfSense configuration change history, or show what one revision changed.",
         description=(
-            "Lists the kept config revisions, or with ``revision`` shows what one "
-            "changed. Known secrets are removed as in ``pfsense.config.show``; free "
-            "text can still hold a secret someone typed in, also in older revisions "
-            "after it was removed from the live file. ``user`` holds the admin's "
-            "source address."
+            "Lists revisions, or what one ``revision`` changed; free text may hold a "
+            "typed in secret, also one removed from the live file. ``user`` has a "
+            "source address. With the shipped policy a call waits for a person, "
+            "unless a standing grant or a run approval that a person gave for this "
+            "operation covers it."
         ),
         parameter_schema={
             "type": "object",
@@ -119,11 +140,20 @@ CONFIG_HISTORY_OPS: tuple[PfSenseOp, ...] = (
         },
         group_key="config",
         tags=("read-only", "config", "history", "pfsense"),
-        safety_level="safe",
-        requires_approval=False,
+        safety_level="dangerous",
+        requires_approval=True,
         llm_instructions={
             "when_to_use": _WHEN_TO_USE,
             "when_to_call": _WHEN_TO_USE,
+            "preconditions": (
+                "With the shipped policy a call waits for a person, unless a "
+                "standing grant or a run approval that a person gave for this "
+                "operation covers it. Ask for it when the question is who "
+                "changed the configuration, when, or what a revision changed. For "
+                "the users, static routes or gateways as they are now, use "
+                "``pfsense.user.list``, ``pfsense.route.static.list`` or "
+                "``pfsense.gateway.list``."
+            ),
             "next_step": (
                 "From the list, call it again with the ``time`` of one row as "
                 "``revision`` to see what that revision changed. If the answer says "
@@ -158,6 +188,10 @@ CONFIG_HISTORY_OPS: tuple[PfSenseOp, ...] = (
                 "content. A long list comes back as a JSONFlux handle; read more with "
                 "``result_query``."
             ),
+            # A credential-class op gets no default copy of the fields next to
+            # a reduced list. These are kept: inline, or stored with the rows
+            # when they are long (the diff).
+            "result_scalars": {"keys": list(_KEPT_FIELDS)},
         },
         effect="read",
         deletes=False,
@@ -165,7 +199,7 @@ CONFIG_HISTORY_OPS: tuple[PfSenseOp, ...] = (
         runs_caller_code=False,
         turns_off_safeguard=False,
         interrupts_service=False,
-        credential="none",
+        credential="read",
         changes_rights=False,
         caller_address=False,
     ),

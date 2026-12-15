@@ -61,10 +61,11 @@ FAKE_PEM_KEY = (
     f"{_DASHES}BEGIN {_PEM_LABEL}{_DASHES}\n{_JUNK_B64}\n{_DASHES}END {_PEM_LABEL}{_DASHES}\n"
 )
 FAKE_RSA_PEM_KEY = FAKE_PEM_KEY.replace(_PEM_LABEL, "RSA " + _PEM_LABEL)
+_OPENVPN_LABEL = "OpenVPN Static" + " key V1"
 FAKE_OPENVPN_KEY = (
-    f"{_DASHES}BEGIN OpenVPN Static key V1{_DASHES}\n"
+    f"{_DASHES}BEGIN {_OPENVPN_LABEL}{_DASHES}\n"
     + "\n".join(["0123456789abcdef" * 2] * 4)
-    + f"\n{_DASHES}END OpenVPN Static key V1{_DASHES}\n"
+    + f"\n{_DASHES}END {_OPENVPN_LABEL}{_DASHES}\n"
 )
 FAKE_BCRYPT = "$2y$10$" + "a" * 22 + "B" * 31
 FAKE_SHA512_CRYPT = "$6$fakesalt$" + "c" * 86
@@ -599,7 +600,7 @@ async def test_handler_fails_closed_on_any_exception(monkeypatch: pytest.MonkeyP
     def _boom(_xml: str) -> tuple[str, int]:
         raise RuntimeError(f"unexpected fault quoting {FAKE_PASSWORD}")
 
-    monkeypatch.setattr(ops_read_module, "redact_config_xml", _boom)
+    monkeypatch.setattr(ops_read_module, "redact_config_sections", _boom)
     connector = PfSenseConnector()
     with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
         mock_cmd.return_value = _proc(_SECRET_CONFIG)
@@ -620,10 +621,10 @@ async def test_handler_command_failure_carries_zero_count() -> None:
     assert "exit 1" in result["error"]
 
 
-def test_config_show_stays_safe_and_schema_declares_redacted_count() -> None:
+def test_config_show_waits_for_a_person_and_schema_declares_redacted_count() -> None:
     op = next(op for op in PFSENSE_OPS if op.op_id == "pfsense.config.show")
-    assert op.safety_level == "safe"
-    assert op.requires_approval is False
+    assert op.safety_level == "dangerous"
+    assert op.requires_approval is True
     assert op.response_schema["properties"]["redacted_count"] == {"type": "integer"}
     validator = Draft202012Validator(op.response_schema)
     validator.validate({"config_xml": "<pfsense/>", "length": 10, "redacted_count": 0})

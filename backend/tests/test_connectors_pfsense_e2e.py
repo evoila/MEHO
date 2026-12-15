@@ -57,6 +57,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from typing import Any
+from unittest.mock import AsyncMock
 
 import asyncssh
 import pytest
@@ -72,7 +73,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
-from meho_backplane.operations.meta_tools import call_operation
+from meho_backplane.operations.meta_tools import call_operation, call_operation_with_approval
 from meho_backplane.operations.reducer import PassThroughReducer
 from tests.test_connectors_pfsense_config_redaction import FAKE_PEM_KEY
 
@@ -467,8 +468,12 @@ def test_pfsense_ops_registration_count() -> None:
     assert len(PFSENSE_OPS) == 32, f"Expected 32 ops, got {len(PFSENSE_OPS)}"
 
 
-_WAIT_AT_DANGEROUS = frozenset(
-    {"pfsense.diag.ping", "pfsense.openvpn.csc.sync", "pfsense.route.static.add"}
+#: The two reads of config text: their answer can hold a secret value.
+_CONFIG_TEXT_READS = frozenset({"pfsense.config.show", "pfsense.config.history"})
+
+_WAIT_AT_DANGEROUS = (
+    frozenset({"pfsense.diag.ping", "pfsense.openvpn.csc.sync", "pfsense.route.static.add"})
+    | _CONFIG_TEXT_READS
 )
 
 
@@ -492,7 +497,8 @@ def test_pfsense_ops_safety_levels_and_approval() -> None:
         if op.op_id in _WAIT_AT_DANGEROUS:
             # Their declared facts give ``dangerous``: the ping goes to an
             # address the caller gives, the VPN override sync changes rights,
-            # and a static route add cannot be undone.
+            # a static route add cannot be undone, and the answer of the two
+            # config text reads can hold a secret value.
             assert (op.safety_level, op.requires_approval) == ("dangerous", True)
             continue
         expected = "caution" if op.op_id in _WRITE_OP_IDS else "safe"
@@ -500,8 +506,15 @@ def test_pfsense_ops_safety_levels_and_approval() -> None:
         assert not op.requires_approval, f"{op.op_id} should not require approval"
 
 
+#: The optional parameters of a read that runs with no params too.
+_OPTIONAL_READ_PARAMS: dict[str, set[str]] = {"pfsense.config.show": {"section"}}
+
+
 def test_pfsense_read_ops_parameter_schemas_are_empty() -> None:
-    """Read ops accept no parameters; every op keeps additionalProperties=False."""
+    """Read ops need no parameters; every op keeps additionalProperties=False.
+
+    ``pfsense.config.show`` takes one optional parameter, ``section``.
+    """
     for op in PFSENSE_OPS:
         schema = op.parameter_schema
         assert schema.get("additionalProperties") is False, (
@@ -514,9 +527,10 @@ def test_pfsense_read_ops_parameter_schemas_are_empty() -> None:
             and op.op_id not in _PARAM_READ_OP_IDS
             and op.op_id not in _USER_WRITE_OP_IDS
         ):
-            assert schema.get("properties") == {}, (
-                f"{op.op_id}: read-op parameter_schema must have empty properties"
-            )
+            assert set(schema.get("properties", {})) == _OPTIONAL_READ_PARAMS.get(
+                op.op_id, set()
+            ), f"{op.op_id}: read-op parameter_schema must have empty properties"
+            assert not schema.get("required"), f"{op.op_id}: a read needs no parameter"
 
 
 def test_pfsense_ops_all_have_llm_instructions() -> None:
@@ -718,7 +732,7 @@ async def test_pfsense_e2e_config_show_dispatches_ok(
     pfsense_e2e: _PfsenseE2EBundle,
 ) -> None:
     """pfsense.config.show returns config_xml and length via fake-shell."""
-    result = await call_operation(
+    result = await call_operation_with_approval(
         _OPERATOR,
         {
             "connector_id": "pfsense-ssh-2.7",
@@ -732,6 +746,39 @@ async def test_pfsense_e2e_config_show_dispatches_ok(
     config_xml = result["result"].get("config_xml", "")
     assert "pfsense" in config_xml.lower() or "WAN_DHCP" in config_xml
     assert result["result"].get("length", 0) > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("op_id", "params"),
+    [
+        ("pfsense.config.show", {}),
+        ("pfsense.config.history", {}),
+        ("pfsense.config.history", {"revision": 1763200000}),
+    ],
+)
+async def test_pfsense_e2e_config_text_read_waits_for_a_person(
+    pfsense_e2e: _PfsenseE2EBundle,
+    monkeypatch: pytest.MonkeyPatch,
+    op_id: str,
+    params: dict[str, Any],
+) -> None:
+    """A call of a config text read waits for approval, and no command runs."""
+    ran = AsyncMock(side_effect=AssertionError("no command may run while the call waits"))
+    monkeypatch.setattr(PfSenseConnector, "_run_command", ran)
+    result = await call_operation(
+        _OPERATOR,
+        {
+            "connector_id": "pfsense-ssh-2.7",
+            "op_id": op_id,
+            "target": {"name": _TARGET_NAME},
+            "params": params,
+        },
+    )
+    assert result["status"] == "awaiting_approval", result
+    assert result.get("extras", {}).get("approval_request_id")
+    assert result.get("result") is None
+    ran.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -753,7 +800,7 @@ async def test_pfsense_e2e_config_show_keeps_secrets_out_of_result_and_audit_row
     )
     monkeypatch.setitem(_FIXTURE_RESPONSES, "cat /cf/conf/config.xml", config)
 
-    result = await call_operation(
+    result = await call_operation_with_approval(
         _OPERATOR,
         {
             "connector_id": "pfsense-ssh-2.7",
@@ -1084,7 +1131,9 @@ async def test_pfsense_e2e_all_ops_write_audit_rows(
     sessionmaker = get_sessionmaker()
 
     for op_id in EXPECTED_OP_IDS:
-        result = await call_operation(
+        # A config text read waits for a person, so it runs here as approved.
+        run = call_operation_with_approval if op_id in _CONFIG_TEXT_READS else call_operation
+        result = await run(
             _OPERATOR,
             {
                 "connector_id": "pfsense-ssh-2.7",
