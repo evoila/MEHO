@@ -286,9 +286,11 @@ first makes and signs the OS-package file. A third job, `release-test`,
 calls `release-test-appliance.yml` (below) after `sign`, so a release run
 can test the update with the signed file. A fourth job, `upload`, runs
 only on a release run and only after a green test: it checks the
-signature and checksums again, signs in to Google Cloud and uploads, then
-adds the marker file `meho-appliance-<version>-published.txt` to the
-GitHub release (its only use of `contents: write`). On a
+signature and checksums again, signs in to Google Cloud, adds the marker
+file `meho-appliance-<version>-published.txt` to the GitHub release (its
+only use of `contents: write`), and uploads. The marker comes first, so an
+upload that fails after it makes the next release's update test fail, not
+skip. On a
 release run `sign` uses the GitHub environment `release` (the signing
 key) and `upload` the environment `release-upload` (only the Google
 Cloud sign-in), so the run waits for two approvals

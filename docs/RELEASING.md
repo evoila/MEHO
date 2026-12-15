@@ -149,11 +149,15 @@ The workflow has four jobs:
    not run, and the release does not ship.
 4. `upload` runs on a GitHub-hosted runner. It checks the signature and
    the checksums again, signs in to Google Cloud and uploads the files.
-   Then it adds the file `meho-appliance-<version>-published.txt` to the
-   GitHub release. That file marks it as an appliance release for the
-   update test of the next release: the bucket answers 403 both for a
-   missing file and for one it refuses to show, so the bucket alone
-   cannot say which releases are there.
+   Just before the upload, it adds the file
+   `meho-appliance-<version>-published.txt` to the GitHub release. That
+   file marks it as an appliance release for the update test of the next
+   release: the bucket answers 403 both for a missing file and for one it
+   refuses to show, so the bucket alone cannot say which releases are
+   there. When the upload fails after the marker, run the `upload` job
+   again: until the files are in the bucket, the next release's update
+   test fails, so no release ships without testing the update from this
+   one.
 
 Only `sign` and `upload` may get a GitHub sign-in token.
 

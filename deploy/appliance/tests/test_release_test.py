@@ -1141,6 +1141,8 @@ class PreviousReleaseTests(unittest.TestCase):
 
     def test_a_marked_release_the_bucket_refuses_fails(self) -> None:
         # 403 is "missing" or "refused": for a marked release, both are errors.
+        # This is also the next release after an upload that failed after
+        # its marker: it stops until the files are in the bucket.
         url, _ = self.bucket(set())
         result = self.find("0.50.0", self.releases(("v0.49.0", self.marker("0.49.0"))), url)
 
@@ -1160,6 +1162,13 @@ class PreviousReleaseTests(unittest.TestCase):
         self.assertEqual("meho-appliance-{version}-published.txt", previous.MARKER)
         self.assertIn('marker="${RUNNER_TEMP}/meho-appliance-${TAG#v}-published.txt"', build)
         self.assertIn('gh release upload "${TAG}" "${marker}"', build)
+        # The marker comes before the bucket upload, so an upload that fails
+        # after it blocks the next release (see the test above) instead of
+        # letting it skip the update test.
+        self.assertLess(
+            build.index("- name: Mark the GitHub release as an appliance release"),
+            build.index("- name: Upload the files to the release bucket"),
+        )
 
     def test_wrong_usage_is_exit_2(self) -> None:
         self.assertEqual(2, self.find("latest", "", "http://x").returncode)
