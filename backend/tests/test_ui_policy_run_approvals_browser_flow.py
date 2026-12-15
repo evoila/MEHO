@@ -390,9 +390,13 @@ def test_page_shows_scoped_agent_rules_and_their_grid(monkeypatch: pytest.Monkey
     assert "Admin, Operator" in row
     assert "harbor-rest-2.x" in row
     assert "<td>safe</td>" in row
-    assert page.text.count("data-policy-cell=") == 4
-    assert 'data-policy-grid-row="personal_agent"' in page.text
-    assert 'data-policy-grid-row="service_agent"' in page.text
+    assert page.text.count('data-policy-cell="wait"') == 4
+    personal_row = page.text.split('data-policy-grid-row="personal_agent"', 1)[1].split("</tr>", 1)[
+        0
+    ]
+    service_row = page.text.split('data-policy-grid-row="service_agent"', 1)[1].split("</tr>", 1)[0]
+    assert personal_row.count('data-policy-cell="wait"') == 2
+    assert service_row.count('data-policy-cell="wait"') == 2
 
 
 def test_explain_form_answers_for_yourself_and_for_groups(
@@ -412,7 +416,7 @@ def test_explain_form_answers_for_yourself_and_for_groups(
         markup = _submit(client, page, form, {"connector_id": _PROBE, "op_id": _PROBE})
     assert form.fields["principal"] == "person"
     assert 'data-policy-explain-answer="wait"' in mine.text, mine.text
-    assert "data-policy-explain-answer=" in agent.text, agent.text
+    assert 'data-policy-explain-answer="deny"' in agent.text, agent.text
     assert "An agent or a service needs login groups." in no_groups.text
     assert "data-policy-explain-error" in markup.text, markup.text
     # Explain runs nothing and asks for nothing.
