@@ -193,7 +193,9 @@ async def _approve(
             context["error"] = _refused(exc.message)
         except PrincipalBlockUnavailableError:
             context["error"] = _refused("MEHO cannot read the list of blocked people. Try again.")
-    context["ra"] = approved_read if approved_read is not None else await _get(operator, run_approval_id)
+    context["ra"] = (
+        approved_read if approved_read is not None else await _get(operator, run_approval_id)
+    )
     return _render(request, session_ctx, "run_approvals/_card.html", context)
 
 
