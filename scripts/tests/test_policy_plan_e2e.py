@@ -34,6 +34,8 @@ import policy_plan_e2e as runner_module
 from policy_plan_e2e_fixture import (
     CLIENT_ID,
     FAKE_MISSING,
+    HIGH_RISK_OPS,
+    IMPORTED_OPS,
     LEVEL_OPS,
     LOGINS,
     MISSING_OPS,
@@ -45,10 +47,12 @@ from policy_plan_e2e_fixture import (
     TOKENS,
     FakeInstall,
     grant,
+    imported_level,
     make_ca,
     stand_in_env,
     stand_in_text,
     with_covers,
+    with_raised,
     with_renewal,
     write_cli,
 )
@@ -94,7 +98,7 @@ def example_policy_files() -> list[dict[str, Any]]:
 
 
 def _cells(plan: dict[str, Any]) -> set[str]:
-    """Every cell of the six tables, read straight from the data file."""
+    """Every cell of the seven tables, read straight from the data file."""
     cells = {
         f"default_policy:{row['level']}:{caller['id']}"
         for row in plan["default_policy"]
@@ -117,6 +121,7 @@ def _cells(plan: dict[str, Any]) -> set[str]:
         for row in plan["missing_attribute"]["rows"]
         for caller in plan["callers"]
     }
+    cells |= {f"high_risk:{row['id']}" for row in plan["high_risk"]["rules"]}
     cells |= {
         f"imported_level:{row['stored']}:{column}"
         for row in plan["imported_level"]["rows"]
@@ -126,13 +131,14 @@ def _cells(plan: dict[str, Any]) -> set[str]:
     return cells
 
 
-#: The six tables of the data file that the generator reads.
+#: The seven tables of the data file that the generator reads.
 TABLES = (
     "default_policy",
     "hard_limit",
     "approve",
     "rule_table",
     "missing_attribute",
+    "high_risk",
     "imported_level",
 )
 
@@ -197,7 +203,7 @@ class GeneratorTest(unittest.TestCase):
         self.assertIn("imported_level:safe:extreme", ids)
         self.assertIn("imported_level:extreme:safe", ids)
 
-    def test_the_cell_check_covers_each_of_the_five_tables(self) -> None:
+    def test_the_cell_check_covers_each_of_the_seven_tables(self) -> None:
         # The check of test_one_case_for_each_cell_of_the_real_data_file fails
         # when the cases of any one table are missing.
         cases = cases_module.generate(PLAN)["cases"]
@@ -216,7 +222,12 @@ class GeneratorTest(unittest.TestCase):
         for row in rows:
             for facts in PLAN["levels"]:
                 case = cases[f"imported_level:{row['stored']}:{facts}"]
-                self.assertEqual(case["expect"], {"level": row[facts]})
+                level = row[facts]
+                # An admin's preview: a personal agent's answer at that level.
+                answer = "run" if level == "safe" else "wait"
+                self.assertEqual(case["expect"]["level"], level)
+                self.assertEqual(case["expect"]["registered"], row["stored"])
+                self.assertEqual(case["expect"]["answer"], answer)
                 self.assertEqual((case["stored"], case["facts"]), (row["stored"], facts))
                 self.assertEqual(case["ways"], ["rest_preview"])
 
@@ -225,7 +236,15 @@ class GeneratorTest(unittest.TestCase):
         row = next(r for r in plan["imported_level"]["rows"] if r["stored"] == "safe")
         row["caution"] = "dangerous"
         cases = {c["id"]: c for c in cases_module.generate(plan)["cases"]}
-        self.assertEqual(cases["imported_level:safe:caution"]["expect"], {"level": "dangerous"})
+        self.assertEqual(
+            cases["imported_level:safe:caution"]["expect"],
+            {
+                "level": "dangerous",
+                "answer": "wait",
+                "rule": "model:waits_for_person",
+                "registered": "safe",
+            },
+        )
         before = {c["id"]: c for c in cases_module.generate(PLAN)["cases"]}
         changed = [cell for cell, case in cases.items() if case != before[cell]]
         self.assertEqual(changed, ["imported_level:safe:caution"])
@@ -248,6 +267,32 @@ class GeneratorTest(unittest.TestCase):
             with self.subTest(change=change.__name__):
                 plan = copy.deepcopy(PLAN)
                 change(next(r for r in plan["imported_level"]["rows"] if r["stored"] == "caution"))
+                with self.assertRaisesRegex(ValueError, message):
+                    cases_module.generate(plan)
+
+    def test_each_rule_of_the_high_risk_table_has_one_case(self) -> None:
+        cases = {c["id"]: c for c in cases_module.generate(PLAN)["cases"]}
+        found = {cell: c for cell, c in cases.items() if c["table"] == "high_risk"}
+        self.assertEqual(set(found), {"high_risk:high_risk_target", "high_risk:inside_meho"})
+        self.assertTrue(found["high_risk:high_risk_target"]["marked_target"])
+        self.assertFalse(found["high_risk:inside_meho"]["marked_target"])
+        for case in found.values():
+            self.assertEqual(case["ways"], ["rest_preview"])
+            self.assertEqual(
+                case["expect"],
+                {"level": "destructive", "answer": "wait", "rule": "model:destructive_waits"},
+            )
+
+    def test_a_high_risk_rule_the_generator_does_not_know_stops(self) -> None:
+        for change, message in (
+            ({"id": "another_rule"}, "a rule the generator does not know: another_rule"),
+            ({"id": None}, "a rule the generator does not know: None"),
+            ({"raises_to": "extreme"}, "raises to no known level"),
+            ({"raises_to": None}, "raises to no known level"),
+        ):
+            with self.subTest(change=change):
+                plan = copy.deepcopy(PLAN)
+                plan["high_risk"]["rules"][0].update(change)
                 with self.assertRaisesRegex(ValueError, message):
                     cases_module.generate(plan)
 
@@ -296,8 +341,9 @@ class GeneratorTest(unittest.TestCase):
         request = {c["id"]: c["expect"]["request"] for c in cases if c["table"] == "approve"}
         never = {cell for cell, value in request.items() if value != "waits"}
         self.assertEqual(len(never), 33)
-        # The cases of the level of an imported operation never run either.
-        imported = [c for c in cases if c["table"] == "imported_level"]
+        # The cases of the high-risk raise and of the level of an imported
+        # operation are previews: they never run either.
+        imported = [c for c in cases if c["table"] in ("high_risk", "imported_level")]
         self.assertEqual(len(cases) - len(never) - len(imported), 90)
         reader = {cell for cell, value in request.items() if value == "reader_never_waits"}
         self.assertEqual(
@@ -419,8 +465,16 @@ class ExampleStandInTest(unittest.TestCase):
         ]
         env = {name: f"value-{i}" for i, name in enumerate(names)}
         rows = [row["id"] for row in PLAN["missing_attribute"]["rows"]]
-        found = load_stand_in(EXAMPLE, env, Hider(), cases["levels"], rules, rows)
+        high_risk = [c["rule"] for c in cases["cases"] if c["table"] == "high_risk"]
+        imported = [
+            f"{c['stored']}:{c['facts']}" for c in cases["cases"] if c["table"] == "imported_level"
+        ]
+        found = load_stand_in(
+            EXAMPLE, env, Hider(), cases["levels"], rules, rows, high_risk, imported
+        )
         self.assertEqual(set(found.levels), set(PLAN["levels"]))
+        self.assertEqual(list(found.high_risk), ["high_risk_target"])
+        self.assertEqual(list(found.imported_level), ["safe:dangerous", "dangerous:safe"])
         # The example names an operation for four of the five rows.
         self.assertEqual(
             list(found.missing_attribute),
@@ -1027,7 +1081,7 @@ class RunnerTest(_RunsTheRunner, unittest.TestCase):
         self.assertEqual([x["cell"] for x in others], [cell])
         # The four groups still add up to every cell: the cell counts as not covered.
         cells, equal, different, proven, not_covered, differs = _summary_counts(self, text)
-        self.assertEqual(cells, 139)
+        self.assertEqual(cells, 141)
         self.assertEqual(equal + different + proven + not_covered, cells)
         self.assertEqual((proven, differs), (32, 1))
 
@@ -1462,32 +1516,24 @@ class RunnerTest(_RunsTheRunner, unittest.TestCase):
         self.assertTrue(any(x["result"] == "proven by test" for x in lines))
         self.assertIn("[FAIL] no cell was covered", text)
 
-    def test_an_imported_level_case_is_not_covered_never_passed(self) -> None:
+    def test_a_raised_level_case_without_its_operation_is_not_covered(self) -> None:
+        # The stand-in file names no operation for high_risk and imported_level.
         code, text, _, lines = self.run_runner()
         self.assertEqual(code, 0, text)
-        found = [x for x in lines if x["cell"].startswith("imported_level:")]
-        self.assertEqual(len(found), 16)
-        levels = {
-            f"imported_level:{row['stored']}:{facts}": row[facts]
-            for row in PLAN["imported_level"]["rows"]
-            for facts in PLAN["levels"]
-        }
+        found = [x for x in lines if x["cell"].startswith(("high_risk:", "imported_level:"))]
+        self.assertEqual(len(found), 18)
         for line in found:
+            part, key = line["cell"].split(":", 1)
             self.assertEqual(line["result"], "not covered", line)
-            self.assertEqual(line["note"], runner_module.IMPORTED_LEVEL)
+            self.assertEqual(line["note"], f"the stand-in file names no operation for {part}.{key}")
             self.assertEqual(line["way"], "rest_preview")
-            self.assertEqual(line["expected"], {"level": levels[line["cell"]]})
             self.assertEqual(line["got"], {})
-        # The summary counts each of them as not covered, never as ran or proven.
         ran = {x["cell"] for x in lines if x["result"] in RAN}
-        cells, equal, different, proven, not_covered, _ = _summary_counts(self, text)
-        self.assertEqual(cells, len(_cells(PLAN)))
-        self.assertEqual(equal + different, len(ran))
-        self.assertFalse([cell for cell in ran if cell.startswith("imported_level:")])
-        self.assertEqual(proven, 33)
-        self.assertGreaterEqual(not_covered, 16)
+        self.assertFalse(
+            [cell for cell in ran if cell.startswith(("high_risk:", "imported_level:"))]
+        )
 
-    def test_a_run_of_only_imported_level_cases_covers_nothing_and_makes_no_call(self) -> None:
+    def test_a_run_of_only_imported_level_cases_without_operations_makes_no_call(self) -> None:
         cases = cases_module.generate(PLAN)
 
         def no_rules(data: dict[str, Any]) -> None:
@@ -1981,6 +2027,191 @@ _CASE_PATHS = (
     "/mcp",
     "/api/v1/policy/explain",
 )
+
+
+class RaisedLevelTest(_RunsTheRunner, unittest.TestCase):
+    """The cases of the high-risk raise and of the level of an imported operation, alone."""
+
+    def setUp(self) -> None:
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.install = self.enterContext(FakeInstall())
+        self.cases = self.folder / "cases.json"
+        cases = cases_module.generate(PLAN)
+        tables = ("high_risk", "imported_level")
+        cases["cases"] = [c for c in cases["cases"] if c["table"] in tables]
+        self.cases.write_text(json.dumps(cases), encoding="utf-8")
+        self.cli = write_cli(self.folder)
+
+    def run_cases(self, edit: Any = None) -> tuple[int, str, str, dict[str, Any]]:
+        """Run the cases. Gives the lines by cell."""
+
+        def raised(data: dict[str, Any]) -> None:
+            data["rules"], data["missing_attribute"] = {}, {}
+            with_raised(data)
+            if edit is not None:
+                edit(data)
+
+        code, text, err, lines = self.run_runner(edit=raised)
+        return code, text, err, {x["cell"]: x for x in lines}
+
+    def test_every_cell_passes_on_a_build_that_equals_the_plan(self) -> None:
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(lines), 18)
+        order = PLAN["levels"]
+        for cell, line in lines.items():
+            with self.subTest(cell=cell):
+                self.assertEqual(line["result"], "pass", line)
+                self.assertEqual(line["way"], "rest_preview")
+                if cell.startswith("high_risk:"):
+                    self.assertEqual(line["note"], "")
+                    self.assertEqual(line["got"]["registered"], "caution")
+                    self.assertEqual(line["got"]["level"], "destructive")
+                    continue
+                stored, facts = cell.split(":")[1:]
+                self.assertEqual(line["got"]["registered"], stored)
+                level = imported_level(f"{stored}:{facts}")
+                self.assertEqual(line["got"]["answer"], "run" if level == "safe" else "wait")
+                if level != "safe":
+                    self.assertEqual(line["got"]["level"], level)
+                else:
+                    self.assertNotIn("level", line["expected"])
+                # Only where the facts raise the stored level does the run prove them.
+                raised = order.index(facts) > order.index(stored)
+                note = "" if raised else runner_module.FACTS_NOT_SHOWN
+                self.assertEqual(line["note"], note)
+        # Previews only: no call, so no request waits.
+        self.assertFalse(self.install.requests)
+        self.assertFalse([x for x in self.install.log if x["path"] == "/api/v1/operations/call"])
+
+    def test_another_level_in_force_fails_the_line(self) -> None:
+        op = IMPORTED_OPS["safe:dangerous"]
+        reason = (
+            "a person approves this call (level in force: caution; x; rule model:waits_for_person)"
+        )
+        self.install.raised[op] = {"policy_reason": reason}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        line = lines["imported_level:safe:dangerous"]
+        self.assertEqual(line["result"], "fail")
+        self.assertIn("level in force: expected dangerous, got caution", line["note"])
+        others = [x for cell, x in lines.items() if cell != "imported_level:safe:dangerous"]
+        self.assertEqual({x["result"] for x in others}, {"pass"})
+
+    def test_another_stored_level_fails_the_imported_line(self) -> None:
+        self.install.raised[IMPORTED_OPS["caution:safe"]] = {"safety_level": "safe"}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        line = lines["imported_level:caution:safe"]
+        self.assertEqual(line["result"], "fail")
+        self.assertIn("registered level (safety_level): expected caution, got safe", line["note"])
+
+    def test_a_preview_with_no_stored_level_or_a_wrong_shape_fails(self) -> None:
+        for value in (None, "", 7, ["safe"], "extreme"):
+            with self.subTest(value=value):
+                self.install.raised = {
+                    IMPORTED_OPS["dangerous:safe"]: {"safety_level": value},
+                    HIGH_RISK_OPS["inside_meho"]: {"safety_level": value},
+                }
+                code, _, _, lines = self.run_cases()
+                self.assertEqual(code, 1)
+                for cell in ("imported_level:dangerous:safe", "high_risk:inside_meho"):
+                    self.assertEqual(lines[cell]["result"], "fail")
+                    self.assertIn("the preview gave no stored level", lines[cell]["note"])
+
+    def test_a_failed_preview_fails_the_line(self) -> None:
+        self.install.preview_fails = {"admin"}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        self.assertEqual({x["result"] for x in lines.values()}, {"fail"})
+
+    def test_an_answer_that_runs_where_the_plan_waits_fails(self) -> None:
+        run = {"policy_verdict": "auto-execute", "policy_reason": None}
+        self.install.raised = {HIGH_RISK_OPS["high_risk_target"]: run}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        line = lines["high_risk:high_risk_target"]
+        self.assertEqual(line["result"], "fail")
+        self.assertIn("expected wait, got run", line["note"])
+
+    def test_a_target_without_the_mark_is_not_covered(self) -> None:
+        self.install.mark_gone = True
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 0, text)
+        line = lines["high_risk:high_risk_target"]
+        self.assertEqual(line["result"], "not covered")
+        self.assertIn("does not show the target of demo.hr.grant_role as high risk", line["note"])
+        # The rule for MEHO's own operations needs no mark.
+        self.assertEqual(lines["high_risk:inside_meho"]["result"], "pass")
+
+    def test_a_marked_rule_needs_an_operation_with_a_target(self) -> None:
+        def no_target(data: dict[str, Any]) -> None:
+            del data["high_risk"]["high_risk_target"]["target"]
+
+        _, _, _, lines = self.run_cases(no_target)
+        line = lines["high_risk:high_risk_target"]
+        self.assertEqual(line["result"], "not covered")
+        self.assertIn("names no target", line["note"])
+
+    def test_a_target_read_that_is_refused_or_fails(self) -> None:
+        self.install.refused_reads = {"target"}
+        _, _, _, lines = self.run_cases()
+        line = lines["high_risk:high_risk_target"]
+        self.assertEqual(line["result"], "not covered")
+        self.assertIn("may not read the target of demo.hr.grant_role (HTTP 403", line["note"])
+
+        def gone(data: dict[str, Any]) -> None:
+            data["high_risk"]["high_risk_target"]["target"] = "demo-gone"
+
+        self.install.refused_reads = set()
+        code, _, _, lines = self.run_cases(gone)
+        self.assertEqual(code, 1)
+        line = lines["high_risk:high_risk_target"]
+        self.assertEqual(line["result"], "fail")
+        self.assertIn("reading the target of demo.hr.grant_role answered HTTP 404", line["note"])
+
+    def test_an_operation_stored_at_the_raised_level_is_not_covered(self) -> None:
+        self.install.raised[HIGH_RISK_OPS["inside_meho"]] = {"safety_level": "destructive"}
+        code, text, _, lines = self.run_cases()
+        self.assertEqual(code, 0, text)
+        line = lines["high_risk:inside_meho"]
+        self.assertEqual(line["result"], "not covered")
+        self.assertIn("is stored at destructive here, so the raise does not show", line["note"])
+
+    def test_a_secret_in_the_reason_text_never_reaches_a_line(self) -> None:
+        reason = f"{SECRET} (level in force: destructive; rule model:destructive_waits)"
+        self.install.raised[HIGH_RISK_OPS["inside_meho"]] = {"policy_reason": reason}
+        code, text, err, lines = self.run_cases()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(lines["high_risk:inside_meho"]["result"], "pass")
+        written = (self.folder / "results.jsonl").read_text()
+        for out in (text, err, written):
+            self.assertNotIn(SECRET, out)
+
+    def test_a_stand_in_key_that_is_no_cell_stops_the_run(self) -> None:
+        for part, key in (("imported_level", "safe:extreme"), ("high_risk", "another_rule")):
+            with self.subTest(part=part):
+
+                def other(data: dict[str, Any], part: str = part, key: str = key) -> None:
+                    data[part][key] = {"connector": "demo-1.0", "op_id": "demo.x"}
+
+                code, _, err, lines = self.run_cases(other)
+                self.assertEqual(code, 2)
+                self.assertIn(f"{part} (entry ", err)
+                self.assertIn("not a known key", err)
+                self.assertNotIn(key, err)
+                self.assertFalse(lines)
+
+    def test_a_cases_file_from_an_older_generator_says_to_make_it_again(self) -> None:
+        cases = json.loads(self.cases.read_text())
+        for case in cases["cases"]:
+            if case["table"] == "imported_level":
+                case["expect"] = {"level": case["expect"]["level"]}
+        self.cases.write_text(json.dumps(cases), encoding="utf-8")
+        code, _, err, _ = self.run_cases()
+        self.assertEqual(code, 2)
+        self.assertIn("the case imported_level:safe:safe has no answer", err)
+        self.assertIn("make the cases file again", err)
 
 
 class MissingAttributeTest(_RunsTheRunner, unittest.TestCase):
@@ -2904,7 +3135,7 @@ class CoverTest(unittest.TestCase):
                 for line in self.cover_lines(lines, "standing_grant"):
                     self.assertEqual(line["result"], "not covered", line)
                     self.assertIn(
-                        "no active delete grant of callers.service_agent_with_grant covers "
+                        "no active standing grant of callers.service_agent_with_grant covers "
                         "demo.destructive on its target (1 grants read)",
                         line["note"],
                     )
@@ -3154,7 +3385,7 @@ class CoverTest(unittest.TestCase):
                 )
                 for line in found[1:]:
                     self.assertIn(
-                        "no active delete grant of callers.service_agent_with_grant", line["note"]
+                        "no active standing grant of callers.service_agent_with_grant", line["note"]
                     )
                 self.assertEqual(len(self.install.grant_reads), 4)
 
@@ -3168,7 +3399,7 @@ class CoverTest(unittest.TestCase):
         for line in self.cover_lines(lines, "standing_grant"):
             self.assertEqual(line["result"], "not covered", line)
             self.assertIn(
-                "no active delete grant of callers.service_agent_with_grant", line["note"]
+                "no active standing grant of callers.service_agent_with_grant", line["note"]
             )
             self.assertIn("MEHO picks another connector for this call", line["note"])
             self.assertNotIn("demo-0.9", line["note"])
@@ -3187,28 +3418,35 @@ class CoverTest(unittest.TestCase):
             self.assertEqual(line["result"], "fail", line)
             self.assertIn("the preview names no connector_id", line["note"])
 
-    def test_an_ordinary_grant_does_not_count_for_a_destructive_operation(self) -> None:
-        # An ordinary grant left over from before the operation became
-        # destructive: MEHO reads only a delete grant for it.
-        left_over = grant(delete_grant=False)
+    def test_an_ordinary_grant_counts_and_the_destructive_call_still_waits(self) -> None:
+        # MEHO has no delete grant any more: every grant shows delete_grant
+        # false, and an older answer may leave the field out. Such a grant
+        # covers the call, and the call must still wait.
         no_kind = grant()
         del no_kind["delete_grant"]
-        for row in (left_over, no_kind):
+        for row in (grant(), no_kind):
             with self.subTest(row=row.get("delete_grant")):
                 self.install.grants = [row]
                 code, text, _, lines = self.run_runner(edit=with_covers)
                 self.assertEqual(code, 0, text)
-                for line in self.cover_lines(lines, "standing_grant"):
-                    self.assertEqual(line["result"], "not covered", line)
-                    self.assertIn("no active delete grant of callers.", line["note"])
-                    self.assertIn("(1 grants read)", line["note"])
-                self.assertFalse(
-                    [r for r in self.install.requests.values() if r["login"] == "service"]
-                )
-        self.install.grants = [left_over, grant()]
-        _, _, _, lines = self.run_runner(edit=with_covers)
-        results = [x["result"] for x in self.cover_lines(lines, "standing_grant")]
-        self.assertEqual(results, ["pass", "pass", "pass"])
+                found = self.cover_lines(lines, "standing_grant")
+                self.assertEqual([x["result"] for x in found], ["pass", "pass", "pass"])
+                for line in found:
+                    self.assertEqual(line["got"]["answer"], "wait")
+                    if line["way"] in ("rest", "mcp_call"):
+                        self.assertEqual(line["got"]["rule"], "model:destructive_waits")
+
+    def test_a_destructive_call_that_runs_with_a_grant_fails(self) -> None:
+        # A build where the grant lets the destructive call run breaks the hard limit.
+        self.install.grants = [grant()]
+        self.install.override["call"] = {"status": "ok"}
+        self.install.override["preview"] = {"policy_verdict": "auto-execute"}
+        code, _, _, lines = self.run_runner(edit=with_covers)
+        self.assertEqual(code, 1)
+        found = self.cover_lines(lines, "standing_grant")
+        self.assertEqual({x["result"] for x in found}, {"fail"})
+        for line in found:
+            self.assertIn("expected wait, got run", line["note"])
 
     def test_a_grant_that_ends_during_the_preview_of_a_call_stops_the_call(self) -> None:
         # The previews of the service login: 1 the set-up, 2 the one that
@@ -3232,7 +3470,7 @@ class CoverTest(unittest.TestCase):
                     self.assertEqual([x["result"] for x in found], expected)
                     stopped = found[nth - 2]
                     self.assertIn(stopped["way"], ("rest", "mcp_call"))
-                    self.assertIn("no active delete grant of callers.", stopped["note"])
+                    self.assertIn("no active standing grant of callers.", stopped["note"])
                     self.assertIsNone(stopped["audit_id"])
                     # The call after that preview was never sent.
                     calls = [r for r in self.install.requests.values() if r["login"] == "service"]
@@ -3263,7 +3501,7 @@ class CoverTest(unittest.TestCase):
                 self.assertEqual([x["result"] for x in found], expected)
                 stopped = found[sent]
                 self.assertEqual(stopped["way"], {"rest": "rest", "mcp": "mcp_call"}[way])
-                self.assertIn("no active delete grant of callers.", stopped["note"])
+                self.assertIn("no active standing grant of callers.", stopped["note"])
                 self.assertIsNone(stopped["audit_id"])
                 # The token was renewed after the HTTP 401, and the call was not sent again.
                 self.assertEqual(self.install.renewals.count("service"), 2)
@@ -3290,7 +3528,7 @@ class CoverTest(unittest.TestCase):
         found = self.cover_lines(lines, "standing_grant")
         self.assertEqual([x["way"] for x in found], ["rest", "mcp_call", "mcp_preview"])
         self.assertEqual([x["result"] for x in found], ["pass", "not covered", "not covered"])
-        self.assertIn("no active delete grant of callers.", found[1]["note"])
+        self.assertIn("no active standing grant of callers.", found[1]["note"])
         self.assertIsNone(found[1]["audit_id"])
         # The grant was active until the renewed token opened its session.
         self.assertIsNone(self.install._mcp_start_ends_grants)
@@ -3786,7 +4024,7 @@ class CallRecordTest(unittest.TestCase):
         # the two others), each failed in 5 ways; and the call itself in one more way.
         self.assertEqual(count, 32 * len(FAILURES) + 6)
 
-    def test_an_imported_level_case_makes_no_call_so_no_step_of_it_can_fail(self) -> None:
+    def test_an_imported_level_case_without_its_operation_makes_no_call(self) -> None:
         cases = cases_module.generate(PLAN)
         cases["cases"] = [x for x in cases["cases"] if x["table"] == "imported_level"][:1]
         self.cases.write_text(json.dumps(cases), encoding="utf-8")
@@ -3797,7 +4035,9 @@ class CallRecordTest(unittest.TestCase):
         self.assertEqual((len(wire.fail), wire.went_out), (len(SAYS), []))
         self.assertNotIn("preview", wire.seen)
         self.assertEqual([x["result"] for x in lines], ["not covered"])
-        self.assertEqual(lines[0]["note"], runner_module.IMPORTED_LEVEL)
+        self.assertEqual(
+            lines[0]["note"], "the stand-in file names no operation for imported_level.safe:safe"
+        )
         self.assertEqual(code, 1, text)
 
     def test_a_who_approves_case_fails_when_its_call_failed_and_saved_a_request(self) -> None:
@@ -3925,7 +4165,7 @@ class CallRecordTest(unittest.TestCase):
         steps = [x for x in wire.seen if x in ("session", "grants", "send")]
         self.assertEqual(steps[-3:], ["send", "session", "grants"])
         self.assertEqual([x["result"] for x in lines], ["not covered"])
-        self.assertIn("no active delete grant of callers.", lines[0]["note"])
+        self.assertIn("no active standing grant of callers.", lines[0]["note"])
         self.assertFalse(runner.calls[-1].sent)
         self.assertNotIn("[left]", text)
 

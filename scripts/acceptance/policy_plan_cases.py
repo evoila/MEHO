@@ -5,7 +5,7 @@
 """Write the end-to-end test cases of the policy plan, from the plan's data file.
 
 The plan's tables are data in ``backend/tests/policy_plan/plan_tables.yaml``.
-This script turns each cell of six tables into one test case:
+This script turns each cell of seven tables into one test case:
 
 * the default policy: one case per risk level and kind of caller;
 * the hard limit: one case per kind of caller, and for the agent columns
@@ -18,8 +18,14 @@ This script turns each cell of six tables into one test case:
   is not declared has no level: its cells are the next table;
 * an operation that leaves out a fact (``missing_attribute``): one case per
   row and kind of caller, with the answer, the rule and the level in force;
+* the high-risk raise (``high_risk``): one case per rule, with the level
+  the rule raises to;
 * the level of an imported operation (``imported_level``): one case per
   stored level and level that the confirmed facts give.
+
+A case of the last two tables is a preview of an admin's token: MEHO
+decides it as a personal agent's call. So each case also holds the answer
+and the rule of that kind of caller at the level the case expects.
 
 Each case holds what MEHO must answer. ``policy_plan_e2e.py`` runs the cases
 against a test install and takes every expected answer from them. This
@@ -86,6 +92,15 @@ _DEFAULT_RULES: dict[tuple[str, bool, str], str] = {
     ("destructive", True, "wait"): "model:destructive_waits",
     ("destructive", False, "wait"): "model:destructive_waits",
 }
+
+#: The kind of caller of a preview of an admin's token (``high_risk`` and
+#: ``imported_level``): REST and MCP make a person's token a personal agent.
+PREVIEW_CALLER = "personal_agent"
+
+#: For each rule of the table ``high_risk``: does it need a target with the
+#: mark "high risk"? A rule that is not here stops the generator: the runner
+#: would not know what to check.
+HIGH_RISK_MARK: dict[str, bool] = {"high_risk_target": True, "inside_meho": False}
 
 #: The approver group kind of each role. A platform admin approves as an Admin.
 GROUP_OF_ROLE: dict[str, str] = {
@@ -331,11 +346,54 @@ def missing_attribute_cases(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return cases
 
 
+def _preview_expect(plan: dict[str, Any], level: str) -> dict[str, Any]:
+    """What an admin's preview shows at *level*: the level, the answer and its rule."""
+    row = next((r for r in plan["default_policy"] if r["level"] == level), None)
+    if row is None:
+        raise ValueError(f"the plan's default policy has no row for the level {level}")
+    answer = _answer_of(row, PREVIEW_CALLER)
+    return {
+        "level": level,
+        "answer": answer,
+        "rule": _rule_of(level, PREVIEW_CALLER, answer),
+    }
+
+
+def high_risk_cases(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """One case per rule of ``high_risk``: an operation that the rule reaches gets its level.
+
+    ``marked_target`` says whether the operation must run on a target with
+    the mark "high risk" (:data:`HIGH_RISK_MARK`). A rule that is not known,
+    or that raises to a level the plan does not have, stops the generator.
+    """
+    cases = []
+    for row in plan["high_risk"]["rules"]:
+        rule, level = row.get("id"), row.get("raises_to")
+        if rule not in HIGH_RISK_MARK:
+            raise ValueError(
+                f"the plan's table high_risk has a rule the generator does not know: {rule}"
+            )
+        if level not in plan["levels"]:
+            raise ValueError(f"the plan's rule {rule} of high_risk raises to no known level")
+        cases.append(
+            {
+                "id": f"high_risk:{rule}",
+                "table": "high_risk",
+                "rule": rule,
+                "marked_target": HIGH_RISK_MARK[rule],
+                "ways": ["rest_preview"],
+                "expect": _preview_expect(plan, level),
+            }
+        )
+    return cases
+
+
 def imported_level_cases(plan: dict[str, Any]) -> list[dict[str, Any]]:
     """One case per cell of ``imported_level``: the stored level and the level the facts give.
 
     Each row must have one cell for each level of the plan, and no other
-    cell; else the generator stops.
+    cell; else the generator stops. ``registered`` is the stored level: a
+    preview shows it as ``safety_level``.
     """
     levels = list(plan["levels"])
     cases = []
@@ -361,7 +419,7 @@ def imported_level_cases(plan: dict[str, Any]) -> list[dict[str, Any]]:
                     "stored": stored,
                     "facts": facts,
                     "ways": ["rest_preview"],
-                    "expect": {"level": level},
+                    "expect": {**_preview_expect(plan, level), "registered": stored},
                 }
             )
     return cases
@@ -384,6 +442,7 @@ def generate(plan: dict[str, Any]) -> dict[str, Any]:
         + approve_cases(plan)
         + rule_table_cases(plan)
         + missing_attribute_cases(plan)
+        + high_risk_cases(plan)
         + imported_level_cases(plan)
     )
     return {
