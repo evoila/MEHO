@@ -449,11 +449,12 @@ version. The bucket name is the repository variable `MEHO_RELEASE_BUCKET`.
 When it is empty, or the bucket does not exist, the step stops with a
 plain message. Any other `gcloud` error stops it too. The step never
 creates a bucket, never changes who can read it and never overwrites a
-file. A second run of the same release with the same content does nothing.
+file. A second run of the same release with the same content does nothing
+when every file is in the folder. It stops when one of them is missing.
 A second run with other content stops. It also stops when `SHA256SUMS`
 does not list a file it would upload, lists a file it would not upload, or
-has a line it cannot read. So the published `SHA256SUMS` names only files
-of its folder.
+has a line that is not `<checksum>  <file>`. So the published `SHA256SUMS`
+names only files of its folder.
 
 **The enterprise OVA.** Each release also has a second appliance,
 `meho-appliance-enterprise-X.Y.Z.ova`, with evoila's signed connector

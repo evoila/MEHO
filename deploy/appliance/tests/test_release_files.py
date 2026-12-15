@@ -793,7 +793,7 @@ class UploadTests(ReleaseFilesCase):
         (self.release / names[0]).write_bytes(b"enterprise ova\n")
         (self.release / names[1]).write_bytes(b"enterprise download\n")
         for name in (f"meho-appliance-{VERSION}.ova", f"meho-appliance-{VERSION}-os-packages.tar"):
-            (self.release / name).unlink()
+            (self.release / name).unlink(missing_ok=True)
         lines = [
             f"{hashlib.sha256((self.release / name).read_bytes()).hexdigest()}  {name}\n"
             for name in names
@@ -900,6 +900,20 @@ class UploadTests(ReleaseFilesCase):
             before, {p.name: p.read_bytes() for p in self.folder().iterdir()}
         )
 
+    def test_a_second_upload_with_a_file_missing_from_the_folder_stops(self) -> None:
+        # The same SHA256SUMS is there, but the download is not: the folder
+        # names a file it does not hold, so the release is not complete.
+        names = self.write_enterprise_release()
+        self.upload("enterprise")
+        (self.folder() / names[1]).unlink()
+
+        result = self.upload("enterprise")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn(f"holds SHA256SUMS, but not {names[1]}", result.stderr)
+        self.assertNotIn("[ok]", result.stdout)
+        self.assertFalse((self.folder() / names[1]).exists())
+
     def test_an_upload_that_stopped_half_way_is_not_continued(self) -> None:
         self.folder().mkdir(parents=True)
         (self.folder() / f"meho-appliance-{VERSION}.ova").write_bytes(b"another ova\n")
@@ -987,28 +1001,68 @@ class UploadTests(ReleaseFilesCase):
     def test_a_mistyped_checksum_line_stops_the_upload(self) -> None:
         names = self.write_enterprise_release()
         sums = self.release / "SHA256SUMS"
-        # The line of the download is right; the line of the OVA has a
-        # digest one sign too short, which sha256sum --check alone skips.
         download_line = sums.read_text().splitlines(keepends=True)[1]
-        sums.write_text(download_line + f"{'0' * 63}  {names[0]}\n")
+        ova_sum = hashlib.sha256((self.release / names[0]).read_bytes()).hexdigest()
+        # The line of the download is right. sha256sum --check alone skips
+        # the first two lines; it reads the BSD form of the third.
+        cases = {
+            "a digest one sign too short": f"{'0' * 63}  {names[0]}\n",
+            "one space between digest and name": f"{ova_sum} {names[0]}\n",
+            "the BSD form": f"SHA256 ({names[0]}) = {ova_sum}\n",
+        }
+        for case, ova_line in cases.items():
+            with self.subTest(case=case):
+                sums.write_text(download_line + ova_line)
 
-        result = self.upload("enterprise")
+                result = self.upload("enterprise")
 
-        self.assertEqual(1, result.returncode)
-        self.assertIn("does not match SHA256SUMS", result.stderr)
-        self.assertEqual([], list(self.store.rglob("*.ova")))
+                self.assertEqual(1, result.returncode)
+                self.assertIn("SHA256SUMS has a line that is not", result.stderr)
+                self.assertFalse(self.log.exists())
+
+    def test_a_name_with_a_space_is_one_name(self) -> None:
+        # A line names the whole rest of the line: "<file> (copy)" is not
+        # <file>, so neither check may take it for <file>.
+        names = self.write_enterprise_release()
+        copy = self.release / f"{names[1]} (copy)"
+        copy.write_bytes(b"a copy\n")
+        copy_line = f"{hashlib.sha256(copy.read_bytes()).hexdigest()}  {copy.name}\n"
+        lines = (self.release / "SHA256SUMS").read_text().splitlines(keepends=True)
+        cases = {
+            "in place of the download": (lines[0] + copy_line, f"SHA256SUMS does not list {names[1]}."),
+            "next to the download": (
+                "".join(lines) + copy_line,
+                f"SHA256SUMS lists {copy.name}, which this upload does not take",
+            ),
+        }
+        for case, (sums, message) in cases.items():
+            with self.subTest(case=case):
+                (self.release / "SHA256SUMS").write_text(sums)
+
+                result = self.upload("enterprise")
+
+                self.assertEqual(1, result.returncode)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.log.exists())
 
     def test_a_listed_file_that_the_upload_does_not_take_stops_it(self) -> None:
         # SHA256SUMS is published: it may name only files of the folder.
-        # Each extra file is in the release folder and its line is right.
+        # The extra file is in the release folder and its line is right,
+        # except in the last case, where the file is not there at all.
         extra = self.release / "extra.tar"
         extra.write_bytes(b"not for this upload\n")
         extra_line = f"{hashlib.sha256(extra.read_bytes()).hexdigest()}  {extra.name}\n"
         public_sums = (self.release / "SHA256SUMS").read_text()
+
+        def without_the_file() -> None:
+            extra.unlink()
+            self.write_enterprise_release(extra_line)
+
         cases = {
             "public": ((), lambda: (self.release / "SHA256SUMS").write_text(public_sums + extra_line)),
             # An empty line first: it lists nothing, and the check goes on.
             "enterprise": (("enterprise",), lambda: self.write_enterprise_release("\n", extra_line)),
+            "enterprise, the file is not in the folder": (("enterprise",), without_the_file),
         }
         for case, (args, write) in cases.items():
             with self.subTest(case=case):
