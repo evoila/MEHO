@@ -1,0 +1,5 @@
+## Note
+With the passkey touch for approvals on (`APPROVAL_PRESENCE_TOUCH` is not `off`), MEHO limits approval steps for each person in each tenant: 10 started passkey touches per minute, and 60 approve, reject and decide calls per minute over REST and in the web console. A step over a limit changes nothing and answers HTTP 429 with "Too many approval steps in a short time. Wait a minute." and a `Retry-After` header. The first refused call of a person in a window writes one `approval.rate_limited` audit row. The counters are in the Valkey store: when it cannot be reached, a passkey touch does not start, and a decision call goes on. With the setting `off` (the default) nothing is counted.
+
+## Action
+None with the default. To change a limit, set the chart values `config.approvalTouchStartLimit` and `config.approvalDecideLimit` (`APPROVAL_TOUCH_START_LIMIT`, `APPROVAL_DECIDE_LIMIT`); `"0"` turns a limit off. `APPROVAL_TOUCH_WINDOW_SECONDS` (default 60) sets the window of the touch limit. A script that approves or rejects more than 60 requests a minute as one person must wait for `Retry-After`, or needs a higher limit.

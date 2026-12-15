@@ -5101,6 +5101,88 @@ PostgreSQL that a failed start and an approve take turns.
 `tests/integration/test_migration_0207_approval_presence_failed_start_pg.py`
 runs the migration forward and back on PostgreSQL with rows.
 
+## Limits on approval steps per person (#6218)
+
+MEHO counts two kinds of approval steps for each person in each tenant.
+A step over its limit changes nothing and gets one plain sentence:
+"Too many approval steps in a short time. Wait a minute."
+
+| What is counted | Setting | Default | Window |
+|---|---|---|---|
+| Started passkey touches (`POST /ui/approvals/{id}/touch/start`) | `APPROVAL_TOUCH_START_LIMIT` (chart `config.approvalTouchStartLimit`) | 10 | `APPROVAL_TOUCH_WINDOW_SECONDS`, default 60 (from 10 to 3600) |
+| Decision calls: approve, reject and decide over REST; Approve, Deny and "Approve group in order" in the console | `APPROVAL_DECIDE_LIMIT` (chart `config.approvalDecideLimit`) | 60 | 60 seconds, fixed |
+
+A started touch sends a prompt to the person's phone or laptop. The
+touch limit keeps that to a few prompts at a time.
+
+**When the limits count.** Only while `APPROVAL_PRESENCE_TOUCH` is not
+`off`. With the setting `off` (the default) nothing is counted and MEHO
+makes no Valkey call for it. A limit of `0` turns that one limit off.
+
+**Who shares a counter.** Nobody. A counter belongs to one kind of step,
+one tenant and one person. Two people never share one, and a person with
+the same id in two tenants has one in each. Touch starts and decision
+calls are counted apart. The three REST routes and the console clicks of
+one person use the same decision counter.
+
+**What counts as a call.** Every call of a signed-in person on a decision
+route, whatever its answer: also a call for an unknown request, a call
+with a bad body, and a call that is refused for another reason. A call
+without a login, and a call of an agent or a service (refused before),
+is not counted. One click on "Approve group in order" counts once,
+however many steps it approves. The step that saves the decision after a
+passkey touch is not counted again: its touch start was.
+
+**The answer over a limit.**
+
+| Where | Answer |
+|---|---|
+| REST `approve`, `reject`, `decide` | `429` with `{"detail": "Too many approval steps in a short time. Wait a minute."}` and a `Retry-After` header (seconds until the window ends). The body is not read, and the request stays pending. |
+| Console, htmx request | The approval window (or the in-order list) comes back with the sentence, with HTTP `200`: htmx does not put a 4xx answer into the page. Nothing is decided and no touch starts. |
+| Console, any other request | The same page with HTTP `429` and `Retry-After`. |
+
+**The audit row.** The first refused call of a person in a window writes
+one audit row: `method='APPROVAL'`, `path='approval.rate_limited'`,
+status `429`, class `policy_decision`, in the person's name. Its payload
+holds `kind` (`touch_start` or `decision`), `limit`, `window_seconds`,
+`retry_after_seconds` and `result_status: rate_limited`. The later
+refused calls of the same person, kind and window write no row of their
+own, so many refused calls do not fill the audit log. Each one is counted
+in the metric `approval_rate_limited_total{kind=...}` and logged as
+`approval_rate_limited`. When the audit row cannot be written, the call
+is still refused and the failure is logged
+(`approval_rate_limited_audit_failed`).
+
+**The counter.** A fixed window on the shared Valkey, the same store and
+the same `INCR` + `EXPIRE` transaction as the announce limit
+(`broadcast/rate_limit.py`, `docs/codebase/rate-limiting.md`). The key is
+`meho:ratelimit:approval:<kind>:<tenant id>:<hash of the person's id>:<window number>`.
+It holds a hash of the person's id, never the id itself. A new window
+starts at zero, and the old key ends by itself.
+
+**When Valkey cannot be reached.** Both cases are logged as
+`approval_rate_limit_unavailable`.
+
+- A touch **does not start**. The approval window comes back with "MEHO
+  could not count this passkey touch, so it did not start. Try again in a
+  moment." (HTTP `503` for a request that is not htmx). No prompt goes
+  out that MEHO could not count. With `observe`, the person can still
+  approve with the sign-in check.
+- A decision call **goes on**. The approve keeps every check of its own
+  (the right to approve, the sign-in, the state of the request), and
+  people can still decide while Valkey is away.
+
+Code: `operations/approval_rate_limit.py` (`count_touch_start`,
+`count_decision`), `api/v1/_approval_step_limit.py` (the REST route
+check), `ui/routes/approvals/step_limit.py` (the console).
+
+Tests: `tests/test_approval_rate_limit.py` (under, at and over each
+limit; two people; two tenants; a new window; the audit row; Valkey
+down; the switch off; the three REST routes),
+`tests/test_ui_approvals_step_limit.py` (Approve, Deny, the in-order run
+and the touch start in the console), and
+`tests/test_chart_dispatch_limits.py` (the two chart values).
+
 ## Catalog `safety_level` on every envelope (#1855)
 
 The per-op preview hook is opt-in, so before #1855 a parked op with no

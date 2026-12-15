@@ -422,7 +422,7 @@ spec:
         # means any change to what the pod consumes — config.*, memory.*,
         # topology.*, or the derived MCP/backplane values — forces a rollout,
         # while an unchanged render leaves the checksum stable (no churn).
-        checksum/config: 9863d70b564b653404a38baa9f2d5ed94f4d0b2c24dde1885f93674980342fe0
+        checksum/config: fdc5640536eefd30e72dd669af8e7a8ba778a7cd3606fbcd1b44b2d2e03f703d
         # Roll the pod when the chart-made metrics token changes, so the
         # token the pod checks is the one the Secret holds. On a cluster
         # `lookup` keeps the value and the checksum stays stable.
@@ -827,6 +827,10 @@ data:
   DISPATCH_MAX_CONCURRENT_OPS: "16"
   MCP_SESSION_START_LIMIT_PER_MINUTE: "60"
   APPROVAL_ONE_TIME_CODE_ACR_VALUES: ""
+  # Limits on approval steps for each person, counted while the passkey
+  # touch for approvals is on. "0" turns a limit off.
+  APPROVAL_TOUCH_START_LIMIT: "10"
+  APPROVAL_DECIDE_LIMIT: "60"
   # Switches for what the agent sees, off by default until model tests
   # show they help: team knowledge before an operation and in the start
   # text, the similar-entry check on a new knowledge entry, and short

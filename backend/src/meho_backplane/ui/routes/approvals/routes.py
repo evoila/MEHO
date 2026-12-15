@@ -240,6 +240,11 @@ from meho_backplane.ui.routes.approvals.run_watch import (
     start_approved_run,
 )
 from meho_backplane.ui.routes.approvals.sign_in import approve_sign_in_state, web_approval_auth
+from meho_backplane.ui.routes.approvals.step_limit import (
+    StepRefusal,
+    mark_refused,
+    refuse_decision,
+)
 from meho_backplane.ui.routes.approvals.touch_attempts import failed_start_note
 from meho_backplane.ui.routes.approvals.waiting import WaitingFirstPager
 from meho_backplane.ui.routes.work_ref_form import (
@@ -1233,6 +1238,21 @@ async def _render_detail_modal(
     return response
 
 
+async def _refused_step_window(
+    request: Request, session: UISessionContext, request_id: uuid.UUID, refusal: StepRefusal
+) -> HTMLResponse:
+    """The approval window with the one sentence of a step over its limit (#6218)."""
+    modal = await _render_detail_modal(
+        request,
+        session,
+        request_id,
+        error_status=refusal.status_code,
+        error_message=refusal.text,
+    )
+    mark_refused(modal, refusal, htmx=_is_htmx(request))
+    return modal
+
+
 def _refusal_code(detail: object) -> str:
     """The known code that starts *detail* (``code: text``), else :data:`REFUSED_CLICK_CODE`."""
     code, colon, _text = str(detail).partition(":")
@@ -1265,6 +1285,11 @@ async def _decide(
     flow.
     """
     operator = await _resolve_operator(session)
+    # A person over the limit of decision clicks gets the window back with
+    # one sentence; nothing is decided (#6218).
+    refusal = await refuse_decision(operator)
+    if refusal is not None:
+        return await _refused_step_window(request, session, request_id, refusal)
     try:
         approval = await _commit_decision(
             operator=operator,

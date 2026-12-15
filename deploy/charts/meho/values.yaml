@@ -714,6 +714,17 @@ config:
   # one-time code step off. The value only changes what the approval row
   # records.
   approvalOneTimeCodeAcrValues: ""
+  # -- Limits on approval steps for each person in each tenant, counted
+  # in the Valkey store while the passkey touch for approvals is on
+  # (`APPROVAL_PRESENCE_TOUCH` is not `off`). `approvalTouchStartLimit`
+  # is how many passkey touches a person may start in one minute.
+  # `approvalDecideLimit` is how many approve, reject and decide calls a
+  # person may send in one minute, over REST and in the web console. A
+  # step over a limit gets HTTP 429 and changes nothing. `"0"` turns a
+  # limit off. Rendered into `APPROVAL_TOUCH_START_LIMIT` and
+  # `APPROVAL_DECIDE_LIMIT`. See `docs/codebase/approvals.md`.
+  approvalTouchStartLimit: "10"
+  approvalDecideLimit: "60"
   # -- Switches for what the agent sees. Each is off (`"false"`) by default
   # and stays off until model tests show it helps, except the three
   # knowledge search switches `kbSearchWordHint`, `kbWikiFilteredSearch`

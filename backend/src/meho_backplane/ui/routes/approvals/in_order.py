@@ -146,6 +146,7 @@ from meho_backplane.ui.routes.approvals.render import (
     set_csrf_cookie,
 )
 from meho_backplane.ui.routes.approvals.sign_in import fresh_sign_in_url
+from meho_backplane.ui.routes.approvals.step_limit import mark_refused, refuse_decision
 from meho_backplane.ui.routes.approvals.touch_attempts import failed_start_note
 from meho_backplane.ui.routes.work_ref_form import (
     filter_work_ref,
@@ -271,6 +272,14 @@ def build_in_order_router() -> APIRouter:
         if refused is not None:
             return _render_refused(request, refused)
         operator = await _routes._resolve_operator(session)
+        # A person over the limit of decision clicks gets the list back
+        # with one sentence; the run approves nothing (#6218).
+        refusal = await refuse_decision(operator)
+        if refusal is not None:
+            run = _Run(steps=await _load_steps(operator, ref), warnings=[refusal.text])
+            answer = await _render(request, session, ref, run, reason=reason, started=False)
+            mark_refused(answer, refusal, htmx=_routes._is_htmx(request))
+            return answer
         confirmed = _parse_confirm_id(confirm_id)
         shown = {_parse_request_id(raw, "step_id") for raw in step_id}
         run = _Run(steps=await _load_steps(operator, ref))

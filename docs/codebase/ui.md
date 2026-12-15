@@ -1519,6 +1519,12 @@ builds the touch on that path.
 The full description is in [`approvals.md`](approvals.md), "Passkey
 touch in the console".
 
+While the setting is not `off`, the console counts each touch start and
+each click on Approve, Deny and "Approve group in order" for the person
+(`ui/routes/approvals/step_limit.py`). A step over its limit changes
+nothing: the approval window comes back with one sentence. See
+[`approvals.md`](approvals.md), "Limits on approval steps per person".
+
 All touch routes need the `operator` role (`require_ui_operator`). A
 `read_only` session gets `403`, as on every console page that is not a
 read page for that role. The return from Keycloak checks the role too.

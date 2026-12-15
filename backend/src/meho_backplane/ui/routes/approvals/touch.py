@@ -27,6 +27,9 @@ The steps:
   password again, not for the passkey. A start that fails is kept in the
   database (:mod:`.touch_attempts`), so an approve without a passkey after
   it says so on its audit row, also after a restart of MEHO.
+  Each start is counted for the person (:mod:`.step_limit`). Over the
+  limit, or when the count cannot be read, no touch starts and the
+  approval window comes back with one sentence.
 * Keycloak sends the browser back to ``/ui/auth/callback``, the one return
   address the console client has. That request checks the touch and saves
   nothing. ``GET /ui/approvals/{id}/touch/finish`` then saves the
@@ -81,6 +84,7 @@ from meho_backplane.ui.csrf import mint_csrf_token
 from meho_backplane.ui.routes.approvals import routes as _routes
 from meho_backplane.ui.routes.approvals.render import set_csrf_cookie
 from meho_backplane.ui.routes.approvals.sign_in import approve_sign_in_state
+from meho_backplane.ui.routes.approvals.step_limit import refuse_touch_start
 from meho_backplane.ui.routes.approvals.touch_attempts import (
     NOT_STARTED_NOT_CONFIGURED,
     NOT_STARTED_UNAVAILABLE,
@@ -213,17 +217,24 @@ async def _start(
 
     With the switch off, no touch starts: the answer is the normal
     approval window, also for a card that was open before the switch went
-    off. A challenge that can no longer be used (it ended while the person
-    read the card, or it is not this person's) gets a new card with a new
-    match code. When MEHO cannot build the request to Keycloak, the card
-    comes back with one sentence: the person can still approve without the
-    touch, as before. The failed start is kept in the database, so the
-    audit row of that approve says that a touch was tried and why it did
-    not start.
+    off. A person over the limit of touch starts gets the approval window
+    with one sentence, and no touch starts. A challenge that can no longer
+    be used (it ended while the person read the card, or it is not this
+    person's) gets a new card with a new match code. When MEHO cannot build
+    the request to Keycloak, the card comes back with one sentence: the
+    person can still approve without the touch, as before. The failed
+    start is kept in the database, so the audit row of that approve says
+    that a touch was tried and why it did not start.
     """
     if get_settings().approval_presence_touch == "off":
         return await _routes._render_detail_modal(request, session, request_id)
     operator = await _routes._resolve_operator(session)
+    # Each start is counted for the person. Over the limit, or when MEHO
+    # cannot count, no touch starts: the approval window comes back with
+    # one sentence (#6218).
+    refusal = await refuse_touch_start(operator)
+    if refusal is not None:
+        return await _routes._refused_step_window(request, session, request_id, refusal)
     async with get_sessionmaker()() as db_session:
         challenge = await open_touch(
             db_session, challenge_id, operator=operator, request_id=request_id

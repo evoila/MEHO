@@ -512,6 +512,16 @@
           "type": "string",
           "description": "Comma-separated `acr` values that mean a one-time code step (#3979). Rendered into `APPROVAL_ONE_TIME_CODE_ACR_VALUES`. Empty (default) = off."
         },
+        "approvalTouchStartLimit": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "How many passkey touches for approvals one person may start in one minute, counted per tenant and person in the Valkey store while `APPROVAL_PRESENCE_TOUCH` is not `off`. Rendered into `APPROVAL_TOUCH_START_LIMIT`. Default `\"10\"`. `\"0\"` turns the limit off. See `docs/codebase/approvals.md`."
+        },
+        "approvalDecideLimit": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "How many approve, reject and decide calls one person may send in one minute, over REST and in the web console, counted per tenant and person in the Valkey store while `APPROVAL_PRESENCE_TOUCH` is not `off`. Rendered into `APPROVAL_DECIDE_LIMIT`. Default `\"60\"`. `\"0\"` turns the limit off. See `docs/codebase/approvals.md`."
+        },
         "teamKnowledgeRecall": {
           "type": "string",
           "enum": ["true", "false"],
