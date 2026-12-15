@@ -29,7 +29,9 @@ The build scripts of the appliance and of the Linux server download also
 use ``curl``. They download large files (a base image, the RKE2 images), so
 a limit of two minutes for each try is too short there. Their form is
 ``--retry 3 --retry-all-errors --speed-limit 1024 --speed-time 60``: a try
-stops when it moves less than 1 KB per second for one minute.
+stops when it moves less than 1 KB per second for one minute. A workflow
+may use this form too, for a large file (the appliance release test
+downloads the previous release's OVA).
 """
 
 from __future__ import annotations
@@ -110,12 +112,16 @@ def _calls_where(text: str, bad: Callable[[str], bool]) -> list[tuple[int, str]]
     ]
 
 
+def _retries(call: str) -> bool:
+    return _FORM in call or _SCRIPT_FORM in call
+
+
 def _missing_retry(text: str) -> list[tuple[int, str]]:
-    return _calls_where(text, lambda call: _FORM not in call)
+    return _calls_where(text, lambda call: not _retries(call))
 
 
 def _missing_fail(text: str) -> list[tuple[int, str]]:
-    return _calls_where(text, lambda call: _FORM in call and not _FAIL.search(call))
+    return _calls_where(text, lambda call: _retries(call) and not _FAIL.search(call))
 
 
 def _workflow_texts() -> list[tuple[Path, str]]:
@@ -130,7 +136,10 @@ def test_every_workflow_curl_download_retries() -> None:
         for path, text in _workflow_texts()
         for line, call in _missing_retry(text)
     ]
-    assert not problems, f"These curl downloads must use '{_FORM}':\n" + "\n".join(problems)
+    assert not problems, (
+        f"These curl downloads must use '{_FORM}' (or '{_SCRIPT_FORM}' for a large file):\n"
+        + "\n".join(problems)
+    )
 
 
 def test_every_retrying_download_fails_on_an_http_error() -> None:
@@ -180,9 +189,11 @@ def test_the_guard_finds_a_retrying_download_without_fail() -> None:
             f'          curl -sS {_FORM} -o /dev/null "$URL"',
             f'          curl -sSL {_FORM} --form-string a=b -o out "$URL"',
             f"          curl -sSL {_FORM} -o x https://example.invalid/x && tar -f x",
+            f'          curl -sSL {_SCRIPT_FORM} -o big.ova "$URL"',
+            f'          curl -fsSL {_SCRIPT_FORM} -o big.ova "$URL"',
         ]
     )
-    assert [line for line, _ in _missing_fail(text)] == [1, 5, 6]
+    assert [line for line, _ in _missing_fail(text)] == [1, 5, 6, 7]
 
 
 def test_the_guard_finds_a_download_without_retry() -> None:

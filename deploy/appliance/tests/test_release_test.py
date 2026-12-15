@@ -61,6 +61,7 @@ def load(name: str):
 
 kc = load("keycloak_first_login")
 wizard = load("wizard")
+previous = load("previous_release")
 
 
 def page(name: str) -> str:
@@ -307,8 +308,8 @@ class WorkflowVmTests(unittest.TestCase):
     workflow = (APPLIANCE.parent.parent / ".github" / "workflows" / "release-test-appliance.yml").read_text()
 
     def test_the_vm_names_are_the_ones_no_old_vms_looks_for(self) -> None:
-        names = re.findall(r"^      VM_[AB]: (.+)$", self.workflow, re.MULTILINE)
-        self.assertEqual(2, len(names))
+        names = re.findall(r"^      VM_[ABC]: (.+)$", self.workflow, re.MULTILINE)
+        self.assertEqual(3, len(names))
         for name in names:
             self.assertTrue(name.startswith("meho-release-test-"), name)
 
@@ -321,12 +322,25 @@ class WorkflowVmTests(unittest.TestCase):
 
 
 class WorkflowMaskTests(unittest.TestCase):
+    def test_c_host_name_is_lowercased_before_it_is_masked(self) -> None:
+        # First start and install.sh print the name in lower case; a mask of
+        # a mixed-case spelling would not hide it.
+        workflow = (APPLIANCE.parent.parent / ".github" / "workflows" / "release-test-appliance.yml").read_text()
+        lower = workflow.index("HOST_C=${HOST_C,,}")
+        self.assertLess(lower, workflow.index('"${HOST_C}" "${ADMIN_NETWORK%/*}"'))
+        self.assertLess(lower, workflow.index('echo "HOST_C=${HOST_C}"'))
+        lowered = subprocess.run(
+            ["bash", "-c", 'v=$1; printf %s "${v,,}"', "bash", "Release-C.Lab.Example"],
+            capture_output=True, text=True, check=True, timeout=10,
+        ).stdout
+        self.assertEqual("release-c.lab.example", lowered)
+
     def test_every_mask_sends_percent_as_25(self) -> None:
         # GitHub decodes %25 in ::add-mask::, so a raw % could mask the wrong
         # text and leave the real value in the log.
         workflow = (APPLIANCE.parent.parent / ".github" / "workflows" / "release-test-appliance.yml").read_text()
         masks = re.findall(r"::add-mask::(\S+?)\"", workflow)
-        self.assertEqual(5, len(masks))
+        self.assertEqual(7, len(masks))
         for mask in masks:
             self.assertRegex(mask, r"^\$\{\w+//\\%/%25\}$")
         value = "Ab1%25x%"
@@ -451,6 +465,7 @@ class ReleaseTestScriptTests(unittest.TestCase):
             "MEHO_TEST_POLL": "1",
             "MEHO_TEST_FIRST_LOGIN_WAIT": "1",
             "MEHO_TEST_FIRST_START_WAIT": "1",
+            "MEHO_TEST_UPDATE_WAIT": "1",
         }
 
     def run_script(self, *args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
@@ -713,6 +728,290 @@ class ReleaseTestScriptTests(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("nmap could not scan 192.0.2.10", result.stderr)
 
+    # --- the update part -------------------------------------------------------
+
+    def stub_remote(self, cases: str) -> None:
+        """A stand-in ssh that runs the remote command here, as the
+        appliance's shell does, with a stand-in sudo; and a stand-in scp."""
+        write_program(self.bin / "ssh", """\
+            echo "ssh $*" >> "$LOG"
+            bash -c "${!#}"
+            """)
+        write_program(self.bin / "sudo", """\
+            read -r password; [[ $password == "$APPLIANCE_PASSWORD" ]] || exit 1
+            [[ "$1 $2 $3" == "-S -p " ]] || exit 1
+            shift 3; exec "$@"
+            """)
+        write_program(self.bin / "scp", 'echo "scp $*" >> "$LOG"\n')
+        for name, body in json.loads(cases).items():
+            write_program(self.bin / name, body)
+
+    def test_cis_prints_one_line_per_rule_and_takes_failing_rules(self) -> None:
+        # oscap exits 2 when a rule fails, and prints a CR before each tab.
+        scan = "Title\r\tx\nRule\r\txccdf_org.ssgproject.content_rule_a\nResult\r\tpass\n" \
+            "Rule\r\txccdf_org.ssgproject.content_rule_b\nResult\r\tfail\n"
+        self.stub_remote(json.dumps({"oscap": f"echo \"oscap $*\" >> \"$LOG\"\nprintf %b {scan!r}\nexit 2\n"}))
+        result = self.run_script("cis", "192.0.2.10")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("pass a\nfail b\n", result.stdout)
+        oscap = [line for line in self.logged() if line.startswith("oscap ")]
+        self.assertIn("--profile xccdf_com.evoila.meho_profile_appliance /opt/meho/appliance/cis/ssg-ubuntu2404-ds.xml", oscap[0])
+
+    def test_cis_with_a_second_address_scans_with_its_files(self) -> None:
+        # The stand-in ssh runs every command here, so "both appliances" are
+        # this machine: only the copy and the scanned folder are checked.
+        scan = "Rule\r\txccdf_org.ssgproject.content_rule_a\nResult\r\tpass\n"
+        self.stub_remote(json.dumps({
+            "oscap": f"echo \"oscap $*\" >> \"$LOG\"\nprintf %b {scan!r}\n",
+            "cat": 'echo "cat $*" >> "$LOG"\n',
+            "mkdir": 'echo "mkdir $*" >> "$LOG"\n',
+        }))
+        result = self.run_script("cis", "192.0.2.11", "192.0.2.10")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("pass a\n", result.stdout)
+        log = self.logged()
+        self.assertIn("cat /opt/meho/appliance/cis/tailoring.xml", log)
+        self.assertIn("cat /opt/meho/appliance/cis/ssg-ubuntu2404-ds.xml", log)
+        copies = [line for line in log if line.startswith("scp ") and "admin@192.0.2.11:/home/admin/cis-candidate/" in line]
+        self.assertEqual(2, len(copies))
+        oscap = next(line for line in log if line.startswith("oscap "))
+        self.assertIn("/home/admin/cis-candidate/tailoring.xml", oscap)
+        self.assertIn("/home/admin/cis-candidate/ssg-ubuntu2404-ds.xml", oscap)
+
+    def test_dns_asks_as_install_sh_does(self) -> None:
+        resolvectl = 'echo "resolvectl $*" >> "$LOG"\nprintf "%s\\n" "$ANSWER"\n'
+        getent = 'echo "getent $*" >> "$LOG"\nprintf "%s\\n" "$ANSWER"\n'
+        for resolved, answer, code in (
+            (True, "c.lab.example: 192.0.2.10                      -- link: ens160", 0),
+            # systemd-resolved with --synthesize=no leaves /etc/hosts out:
+            # no record, no answer.
+            (True, "", 1),
+            (True, "c.lab.example: 192.0.2.100                     -- link: ens160", 1),
+            (False, "192.0.2.10      STREAM c.lab.example", 0),
+            (False, "", 1),
+            # The other columns of getent do not count.
+            (False, "192.0.2.99      STREAM c.lab.example 192.0.2.10", 1),
+        ):
+            with self.subTest(resolved=resolved, answer=answer):
+                self.log.write_text("")
+                self.stub_remote(json.dumps({
+                    "systemctl": "exit 0\n" if resolved else "exit 3\n",
+                    "resolvectl": resolvectl,
+                    "getent": getent,
+                }))
+                self.env["ANSWER"] = answer
+                result = self.run_script("dns", "192.0.2.10", "c.lab.example")
+
+                self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+                if code:
+                    self.assertIn("c.lab.example does not resolve to 192.0.2.10 through DNS", result.stderr)
+                lookup = [line for line in self.logged() if line.startswith(("resolvectl ", "getent "))]
+                if resolved:
+                    self.assertEqual(["resolvectl query --legend=no --synthesize=no --cache=no -4 c.lab.example"], lookup)
+                else:
+                    self.assertEqual(["getent -s dns ahostsv4 c.lab.example"], lookup)
+
+    def test_dns_refuses_a_name_that_holds_an_address(self) -> None:
+        # The update's output hides addresses, so the name would show cut.
+        self.stub_remote(json.dumps({"resolvectl": 'echo "resolvectl $*" >> "$LOG"\n'}))
+        result = self.run_script("dns", "192.0.2.10", "192.0.2.10.lab.example")
+
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("holds an IPv4 address", result.stderr)
+        self.assertNotIn("lab.example", result.stdout + result.stderr)
+        self.assertFalse(any(line.startswith("resolvectl ") for line in self.logged()))
+
+    def test_cis_stops_when_oscap_cannot_scan(self) -> None:
+        self.stub_remote(json.dumps({"oscap": "exit 1\n"}))
+        result = self.run_script("cis", "192.0.2.10")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("oscap could not scan 192.0.2.10", result.stderr)
+
+    def write_list(self, name: str, text: str) -> str:
+        path = self.tmp / name
+        path.write_text(textwrap.dedent(text))
+        return str(path)
+
+    def test_not_worse_fails_on_a_rule_that_passed_on_the_fresh_appliance(self) -> None:
+        fresh = self.write_list("fresh", "pass a\npass b\nfail c\nnotapplicable d\n")
+        cases = [
+            ("pass a\npass b\nfail c\nfail d\n", 0, "passes every CIS rule the fresh one passes"),
+            ("pass a\npass b\npass c\n", 0, "passes every CIS rule the fresh one passes"),
+            ("pass a\nfail b\nfail c\n", 1, "pass on the fresh appliance and not on the updated one: b: fail"),
+            ("pass a\nerror b\n", 1, "b: error"),
+            ("pass a\nfail c\n", 1, "b: missing"),
+        ]
+        for updated, code, message in cases:
+            with self.subTest(updated=updated):
+                result = self.run_script("not-worse", fresh, self.write_list("updated", updated))
+                self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+                self.assertIn(message, result.stdout + result.stderr)
+
+    def test_secrets_hashes_the_data_on_the_appliance(self) -> None:
+        kubectl = self.bin / "kubectl"
+        write_program(kubectl, """\
+            echo "kubectl $*" >> "$LOG"
+            printf '%s\\n' 'meho-db password=c2VjcmV0;user=bWVobw==;' 'meho-tls tls.crt=Y2VydA==;'
+            """)
+        self.env["MEHO_TEST_KUBECTL"] = str(kubectl)
+        self.stub_remote("{}")
+        result = self.run_script("secrets", "192.0.2.10")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(["meho-db", "meho-tls"], [line.split()[0] for line in lines])
+        for line in lines:
+            self.assertRegex(line, r"^\S+ [0-9a-f]{64}$")
+        self.assertNotIn("c2VjcmV0", result.stdout + result.stderr)
+        call = next(line for line in self.logged() if line.startswith("kubectl "))
+        self.assertIn("-n meho get secrets --field-selector type!=helm.sh/release.v1", call)
+        self.assertIn('{{range $k, $v := .data}}{{$k}}={{$v}};{{end}}{{"\\n"}}', call)
+
+    def test_secrets_stops_on_a_read_or_a_hash_that_fails_partway(self) -> None:
+        kubectl = self.bin / "kubectl"
+        self.env["MEHO_TEST_KUBECTL"] = str(kubectl)
+        for kubectl_body, sha256sum_body in (
+            # kubectl prints one Secret, then fails.
+            ("printf '%s\\n' 'meho-db password=c2VjcmV0;'\nexit 1\n", None),
+            ("printf '%s\\n' 'meho-db password=c2VjcmV0;' 'meho-tls tls.crt=Y2VydA==;'\n", "exit 1\n"),
+        ):
+            with self.subTest(sha256sum_fails=sha256sum_body is not None):
+                write_program(kubectl, kubectl_body)
+                self.stub_remote(json.dumps({"sha256sum": sha256sum_body} if sha256sum_body else {}))
+                result = self.run_script("secrets", "192.0.2.10")
+
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn("could not read the Secrets of 192.0.2.10", result.stderr)
+                self.assertEqual("", result.stdout)
+
+    def test_secrets_kept_names_what_is_gone_or_changed(self) -> None:
+        before = self.write_list("before", "a 111\nb 222\nc 333\n")
+        result = self.run_script("secrets-kept", before, self.write_list("after", "a 111\nb 222\nc 333\nd 444\n"))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("kept all 3 Secrets", result.stdout)
+
+        result = self.run_script("secrets-kept", before, self.write_list("after", "a 111\nb 999\n"))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("did not keep these Secrets: b (other data) c (gone)", result.stderr)
+
+    def stub_update(
+        self, *, install_rc: int = 0, reboot: bool = True, check_ok_after: int = 0,
+        meho: str = "0.50.0", keyring: str = "0.50.0",
+    ) -> None:
+        boots = self.tmp / "boots"
+        boots.write_text("0")
+        checks = self.tmp / "checks"
+        checks.write_text("0")
+        self.stub_remote("{}")
+        # The remote commands, matched as the appliance's shell gets them.
+        write_program(self.bin / "ssh", f"""\
+            echo "ssh $*" >> "$LOG"
+            cmd="$*"
+            case $cmd in
+                *" tar -xf "*) exit 0 ;;
+            esac
+            [[ $(cat) == "$APPLIANCE_PASSWORD" ]] || exit 1
+            case $cmd in
+                *install.sh*) echo "[ok]   updated 10.20.30.40 to the new version"; exit {install_rc} ;;
+                *"test -e /run/reboot-required"*) {"exit 0" if reboot else "exit 1"} ;;
+                *boot_id*) echo "boot-$(<{boots})" ;;
+                *"systemctl reboot"*) echo 1 > {boots}; exit 255 ;;
+                *"meho-host check"*) n=$(( $(<{checks}) + 1 )); echo $n > {checks}; (( n > {check_ok_after} )) ;;
+                *"cat /etc/meho/install.json"*) printf '{{\n  "meho_version": "%s"\n}}\n' {meho} ;;
+                *dpkg-query*meho-os-packages-keyring*) printf %s {keyring} ;;
+                *) exit 3 ;;
+            esac
+            """)
+
+    def test_update_follows_the_guide_and_restarts_when_asked(self) -> None:
+        self.stub_update(check_ok_after=1)
+        self.env["MEHO_TEST_UPDATE_WAIT"] = "10"
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/meho-appliance-0.50.0-os-packages.tar", "0.50.0")
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        log = "\n".join(self.logged())
+        self.assertIn("scp -q", log)
+        self.assertIn("/dl/meho-linux-0.50.0-amd64.tar /dl/meho-appliance-0.50.0-os-packages.tar admin@192.0.2.10:", log)
+        self.assertIn("admin@192.0.2.10 tar -xf meho-linux-0.50.0-amd64.tar", log)
+        install = next(line for line in self.logged() if "install.sh" in line)
+        self.assertIn("/home/admin/meho-linux-0.50.0-amd64 /home/admin/meho-appliance-0.50.0-os-packages.tar", install)
+        self.assertIn("--confirm-backup", install)
+        self.assertIn("[ok]   updated <address> to the new version", result.stdout)
+        self.assertNotIn("10.20.30.40", result.stdout + result.stderr)
+        self.assertIn("restarted 192.0.2.10, as the new packages ask", result.stdout)
+        self.assertIn("has no red line after the update", result.stdout)
+        self.assertIn("has MEHO 0.50.0 and the OS packages of 0.50.0", result.stdout)
+        self.assertNotIn(NEW_PASSWORD, log)
+
+    def test_an_update_that_leaves_the_old_versions_stops(self) -> None:
+        for meho, keyring, message in (
+            ("0.49.0", "0.50.0~rc.1", "has MEHO '0.49.0' after the update, not 0.50.0-rc.1"),
+            ("0.50.0-rc.1", "0.49.0", "has meho-os-packages-keyring '0.49.0' after the update, not 0.50.0~rc.1"),
+        ):
+            with self.subTest(meho=meho, keyring=keyring):
+                self.stub_update(reboot=False, meho=meho, keyring=keyring)
+                result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-rc.1-amd64.tar", "/dl/p.tar", "0.50.0-rc.1")
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn(message, result.stderr)
+
+    def test_an_update_to_a_pre_release_checks_the_package_version_with_a_tilde(self) -> None:
+        self.stub_update(reboot=False, meho="0.50.0-rc.1", keyring="0.50.0~rc.1")
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-rc.1-amd64.tar", "/dl/p.tar", "0.50.0-rc.1")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_update_without_a_restart_request_does_not_restart(self) -> None:
+        self.stub_update(reboot=False)
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar", "0.50.0")
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertFalse(any("systemctl reboot" in line for line in self.logged()))
+
+    def test_a_failed_restart_check_is_not_no_restart(self) -> None:
+        self.stub_update()
+        ssh = self.bin / "ssh"
+        before = ssh.read_text()
+        ssh.write_text(before.replace('reboot-required"*) exit 0', 'reboot-required"*) exit 255'))
+        self.assertNotEqual(before, ssh.read_text())
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar", "0.50.0")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("could not check whether 192.0.2.10 asks for a restart", result.stderr)
+        self.assertFalse(any("meho-host check" in line for line in self.logged()))
+
+    def test_a_failed_update_stops(self) -> None:
+        self.stub_update(install_rc=1)
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar", "0.50.0")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("install.sh --os-packages failed on 192.0.2.10", result.stderr)
+        self.assertFalse(any("meho-host check" in line for line in self.logged()))
+
+    def test_an_update_that_never_gets_healthy_stops(self) -> None:
+        self.stub_update(reboot=False, check_ok_after=1000)
+        result = self.run_script("update", "192.0.2.10", "/dl/meho-linux-0.50.0-amd64.tar", "/dl/p.tar", "0.50.0")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("still has a red line", result.stderr)
+
+    def test_host_check_needs_the_firewall_and_the_cis_profile(self) -> None:
+        for checks, code in (
+            ([("firewall", "ok"), ("cis-profile", "ok"), ("disk", "ok")], 0),
+            ([("firewall", "ok"), ("cis-profile", "fail")], 1),
+            ([("firewall", "ok")], 1),
+        ):
+            with self.subTest(checks=checks):
+                answer = json.dumps({"checks": [{"name": n, "status": s, "detail": "host 10.9.8.7"} for n, s in checks]})
+                write_program(self.bin / "ssh", f"""\
+                    cat >/dev/null
+                    echo {answer!r}
+                    """)
+                result = self.run_script("host-check", "192.0.2.10")
+                self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+                self.assertNotIn("10.9.8.7", result.stdout + result.stderr)
+
     # --- destroy and usage ----------------------------------------------------
 
     def test_destroy_deletes_what_exists_and_goes_on_after_a_failure(self) -> None:
@@ -767,6 +1066,165 @@ class ReleaseTestScriptTests(unittest.TestCase):
         for args in ((), ("nothing",), ("ports", "192.0.2.10", "maybe"), ("import", "vm-a"), ("no-old-vms", "x")):
             with self.subTest(args=args):
                 self.assertEqual(2, self.run_script(*args).returncode)
+
+
+class PreviousReleaseTests(unittest.TestCase):
+    """previous_release.py against a stand-in bucket that cannot be listed:
+    a missing file is 403, as on Google Cloud Storage."""
+
+    def test_a_pre_release_sorts_before_its_release(self) -> None:
+        versions = ["0.50.0", "0.50.0-rc.10", "0.49.1", "0.50.0-rc.2", "0.51.0-rc.1"]
+        self.assertEqual(
+            ["0.49.1", "0.50.0-rc.2", "0.50.0-rc.10", "0.50.0", "0.51.0-rc.1"],
+            sorted(versions, key=previous.order),
+        )
+
+    def bucket(self, present: set[str], broken: bool = False) -> tuple[str, list[str]]:
+        asked: list[str] = []
+
+        class Bucket(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self) -> None:
+                asked.append(self.path)
+                code = 500 if broken else 200 if self.path in present else 403
+                self.send_response(code)
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Bucket)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        # Cleanups run last first: stop serving, then close the socket.
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/bucket/", asked
+
+    def find(self, current: str, tags: str, url: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-I", str(RELEASE / "previous_release.py"), current, url],
+            input=tags, capture_output=True, text=True, check=False, timeout=60,
+        )
+
+    @staticmethod
+    def releases(*rows: tuple[str, ...]) -> str:
+        return "".join("\t".join(row) + "\n" for row in rows)
+
+    @staticmethod
+    def marker(version: str) -> str:
+        return f"meho-appliance-{version}-published.txt"
+
+    def test_the_newest_marked_release_below_this_one(self) -> None:
+        url, asked = self.bucket({"/bucket/0.50.0-rc.1/SHA256SUMS"})
+        releases = self.releases(
+            ("v0.51.0", self.marker("0.51.0")),
+            ("v0.50.0", "meho-linux-0.50.0-amd64.tar"),
+            ("v0.50.0-rc.2", "meho-linux-0.50.0-rc.2-amd64.tar"),
+            ("v0.50.0-rc.1", "meho-linux-0.50.0-rc.1-amd64.tar", self.marker("0.50.0-rc.1")),
+            ("v0.49.0", self.marker("0.49.0")),
+            ("not-a-tag", self.marker("not-a-tag")),
+        )
+        result = self.find("0.50.0", releases, url)
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("0.50.0-rc.1\n", result.stdout)
+        self.assertEqual(["/bucket/0.50.0-rc.1/SHA256SUMS"], asked)
+
+    def test_no_marked_release_prints_nothing_and_asks_nothing(self) -> None:
+        url, asked = self.bucket(set())
+        # A release with no files, and one with the marker of another version.
+        releases = self.releases(("v0.49.0",), ("v0.48.0", self.marker("0.47.0")))
+        result = self.find("0.50.0", releases, url)
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stdout)
+        self.assertEqual([], asked)
+
+    def test_a_marked_release_the_bucket_refuses_fails(self) -> None:
+        # 403 is "missing" or "refused": for a marked release, both are errors.
+        # This is also the next release after an upload that failed after
+        # its marker: it stops until the files are in the bucket.
+        url, _ = self.bucket(set())
+        result = self.find("0.50.0", self.releases(("v0.49.0", self.marker("0.49.0"))), url)
+
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertIn("0.49.0 is marked as an appliance release, but the bucket did not give its SHA256SUMS", result.stderr)
+
+    def test_another_answer_of_the_bucket_stops(self) -> None:
+        url, _ = self.bucket(set(), broken=True)
+        result = self.find("0.50.0", self.releases(("v0.49.0", self.marker("0.49.0"))), url)
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("did not give its SHA256SUMS", result.stderr)
+
+    def test_the_upload_job_writes_the_marker_the_finder_reads(self) -> None:
+        build = (APPLIANCE.parent.parent / ".github" / "workflows" / "appliance-build.yml").read_text()
+        self.assertEqual("meho-appliance-{version}-published.txt", previous.MARKER)
+        self.assertIn('name="meho-appliance-${TAG#v}-published.txt"', build)
+        # The marker comes before the bucket upload, so an upload that fails
+        # after it blocks the next release (see the test above) instead of
+        # letting it skip the update test.
+        self.assertLess(
+            build.index("- name: Mark the GitHub release as an appliance release"),
+            build.index("- name: Upload the files to the release bucket"),
+        )
+
+    def test_wrong_usage_is_exit_2(self) -> None:
+        self.assertEqual(2, self.find("latest", "", "http://x").returncode)
+
+    def run_marker_step(self, assets: str, view_fails: bool = False) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
+        """The marker step of appliance-build.yml's upload job, run with a
+        stand-in gh."""
+        build = (APPLIANCE.parent.parent / ".github" / "workflows" / "appliance-build.yml").read_text()
+        step = build[build.index("- name: Mark the GitHub release as an appliance release"):
+                     build.index("- name: Upload the files to the release bucket")]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / "bin").mkdir()
+        log = tmp / "log"
+        log.write_text("")
+        write_program(tmp / "bin" / "gh", """\
+            echo "gh $*" >> "$LOG"
+            case "$1 $2" in
+                "release view") [[ -z $VIEW_FAILS ]] || exit 1; printf '%s\\n' $ASSETS ;;
+                "release upload") cp "$4" "$RUNNER_TEMP/uploaded" ;;
+                *) exit 3 ;;
+            esac
+            """)
+        env = {
+            **os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LOG": str(log),
+            "TAG": "v0.50.0", "RUNNER_TEMP": str(tmp), "GITHUB_REPOSITORY": "evoila/meho",
+            "ASSETS": assets, "VIEW_FAILS": "1" if view_fails else "",
+        }
+        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False, timeout=30)
+        return result, log.read_text().splitlines(), tmp
+
+    def test_the_marker_step_adds_a_missing_marker(self) -> None:
+        result, log, tmp = self.run_marker_step("meho-linux-0.50.0-amd64.tar")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        upload = [line for line in log if line.startswith("gh release upload ")]
+        self.assertEqual(1, len(upload))
+        self.assertIn("meho-appliance-0.50.0-published.txt", upload[0])
+        self.assertNotIn("--clobber", upload[0])
+        self.assertIn("folder 0.50.0/", (tmp / "uploaded").read_text())
+
+    def test_a_second_run_keeps_the_marker(self) -> None:
+        # gh --clobber deletes the old file first: a failed upload after
+        # that would leave no marker, and the next release would skip its
+        # update test.
+        result, log, _ = self.run_marker_step("meho-linux-0.50.0-amd64.tar meho-appliance-0.50.0-published.txt")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("already has the marker", result.stdout)
+        self.assertFalse(any(line.startswith("gh release upload ") for line in log))
+
+    def test_the_marker_step_stops_when_it_cannot_read_the_release(self) -> None:
+        result, log, _ = self.run_marker_step("", view_fails=True)
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertFalse(any(line.startswith("gh release upload ") for line in log))
 
 
 @unittest.skipUnless(shutil.which("expect"), "expect is not installed")

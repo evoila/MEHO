@@ -17,6 +17,8 @@ they always ask the realm MEHO uses for sign-in, never a Keycloak target.
   attribute (``<tenant-uuid>:<tenant>:<Role>``) or its ``tenant_id``
   attribute. A group without them counts through its parent groups, as
   Keycloak copies a parent's attributes into the token too.
+* :func:`role_values` and :func:`has_realm_role` -- what gives a person
+  their role at sign-in (:mod:`meho_backplane.operations.approver_role_now`).
 
 A failed read raises
 :class:`~meho_backplane.auth.keycloak_admin.KeycloakAdminError`. It never
@@ -39,7 +41,10 @@ from meho_backplane.auth.keycloak_admin import (
 __all__ = [
     "RealmUser",
     "RealmUserNotFoundError",
+    "RoleValues",
     "find_realm_user",
+    "has_realm_role",
+    "role_values",
     "user_in_tenant",
 ]
 
@@ -59,6 +64,31 @@ class RealmUser:
 
     id: str
     username: str
+
+
+@dataclass(frozen=True)
+class RoleValues:
+    """The values that give one person their role at sign-in.
+
+    Keycloak takes a value of the person. Else it takes the value of a
+    group, and a group without the value takes the one of its nearest
+    parent group (``docs/decisions/login-role-groups.md``).
+
+    * ``tenant_entries``: the ``meho_tenant`` values of the person and of
+      every group, joined as the token joins them.
+    * ``tenant_ids`` and ``tenant_roles``: every value that can be the one
+      ``tenant_id`` or ``tenant_role`` of the token: the person's own, else
+      those of the groups. MEHO cannot know which group Keycloak reads first.
+    * ``platform_admin``: true only when every such value is ``true``.
+    * ``group_names``: the names and paths of the person's own groups, the
+      groups of the token's ``groups`` claim.
+    """
+
+    tenant_entries: frozenset[str]
+    tenant_ids: frozenset[str]
+    tenant_roles: frozenset[str]
+    platform_admin: bool
+    group_names: frozenset[str]
 
 
 class RealmUserNotFoundError(KeycloakAdminError):
@@ -193,3 +223,99 @@ async def user_in_tenant(kc: KeycloakAdminClient, user_id: str, tenant_id: uuid.
         if isinstance(body.get("parentId"), str):
             parents.append(body["parentId"])
     return False
+
+
+def _strings(attributes: Any, key: str) -> list[str]:
+    raw = attributes.get(key) if isinstance(attributes, dict) else None
+    return [v for v in raw if isinstance(v, str)] if isinstance(raw, list) else []
+
+
+def _nearest(chain: list[dict[str, Any]], key: str) -> list[str]:
+    """The values of *key* that a group gives: its own, else those of its nearest parent group."""
+    for node in chain:
+        values = _strings(node.get("attributes"), key)
+        if values:
+            return values
+    return []
+
+
+async def _with_parents(
+    kc: KeycloakAdminClient, group: dict[str, Any], parents: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The group and all its parent groups, nearest first. *parents* keeps the groups read."""
+    chain = [group]
+    while isinstance(chain[-1].get("parentId"), str):
+        parent_id = chain[-1]["parentId"]
+        if parent_id not in parents:
+            if len(parents) >= MAX_PARENT_READS:
+                raise KeycloakAdminError("the person's groups have too many parent groups to check")
+            status, body = await kc.read(f"/groups/{quote(parent_id, safe='')}")
+            _check_status(status, "a parent group of the person")
+            if not isinstance(body, dict):
+                raise KeycloakAdminError("Keycloak answered a parent group with no object")
+            parents[parent_id] = body
+        if len(chain) > MAX_PARENT_READS:
+            raise KeycloakAdminError("a group of the person is its own parent group")
+        chain.append(parents[parent_id])
+    return chain
+
+
+async def role_values(kc: KeycloakAdminClient, user_id: str) -> RoleValues | None:
+    """The values that give the person *user_id* their role at sign-in.
+
+    ``None`` when their login is turned off, or when a group of theirs and
+    its parent groups carry ``meho_tenant`` values at more than one level,
+    as MEHO cannot tell which of them the token has: then they have no
+    role. Raises :class:`RealmUserNotFoundError` when the person does not
+    exist. A failed read raises
+    :class:`~meho_backplane.auth.keycloak_admin.KeycloakAdminError`.
+    """
+    status, body = await kc.read(f"/users/{quote(user_id, safe='')}")
+    if status == 404:
+        raise RealmUserNotFoundError("MEHO's sign-in realm has no such person")
+    _check_status(status, "the person")
+    if not isinstance(body, dict):
+        raise KeycloakAdminError("Keycloak answered the person with no object")
+    if body.get("enabled") is False:
+        return None
+    own = body.get("attributes")
+    groups = await _user_groups(kc, user_id)
+    parents: dict[str, dict[str, Any]] = {}
+    chains = [await _with_parents(kc, group, parents) for group in groups]
+    if any(sum(bool(_strings(g.get("attributes"), "meho_tenant")) for g in c) > 1 for c in chains):
+        return None
+
+    def one_value(key: str) -> frozenset[str]:
+        return frozenset(
+            _strings(own, key) or [v for chain in chains for v in _nearest(chain, key)]
+        )
+
+    admin = one_value("platform_admin")
+    return RoleValues(
+        tenant_entries=frozenset(
+            _strings(own, "meho_tenant")
+            + [v for chain in chains for v in _nearest(chain, "meho_tenant")]
+        ),
+        tenant_ids=one_value("tenant_id"),
+        tenant_roles=one_value("tenant_role"),
+        platform_admin=bool(admin) and all(v.casefold() == "true" for v in admin),
+        group_names=frozenset(
+            name
+            for group in groups
+            for name in (group.get("name"), group.get("path"))
+            if isinstance(name, str)
+        ),
+    )
+
+
+async def has_realm_role(kc: KeycloakAdminClient, user_id: str, role_name: str) -> bool:
+    """Whether the person *user_id* has the realm role *role_name*, also through a group.
+
+    The name must match exactly, as at sign-in. A failed read raises
+    :class:`~meho_backplane.auth.keycloak_admin.KeycloakAdminError`.
+    """
+    status, body = await kc.read(f"/users/{quote(user_id, safe='')}/role-mappings/realm/composite")
+    _check_status(status, "the realm roles of the person")
+    if not isinstance(body, list):
+        raise KeycloakAdminError("Keycloak answered the realm roles of the person with no list")
+    return any(isinstance(role, dict) and role.get("name") == role_name for role in body)

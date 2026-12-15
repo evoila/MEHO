@@ -222,6 +222,7 @@ class _Console:
         tenant_id: uuid.UUID = _TENANT,
         second_sign_in_age: int | None = 0,
         principal_kind: str | None = None,
+        name: str | None = "Alice",
     ) -> None:
         self.keypair = _KEYPAIR
         self.sub = sub
@@ -229,6 +230,7 @@ class _Console:
         access = mint_token(
             self.keypair,
             sub=sub,
+            name=name,
             tenant_id=str(tenant_id),
             tenant_role="operator",
             principal_kind=principal_kind,

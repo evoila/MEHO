@@ -245,6 +245,7 @@ from meho_backplane.operations.approval_restart_recovery import recover_interrup
 from meho_backplane.operations.approval_stored_values import (
     hide_values_of_requests_that_cannot_run,
 )
+from meho_backplane.operations.approver_role_now import warn_if_role_is_not_read
 from meho_backplane.operations.ingest import (
     build_anthropic_ingest_llm_client,
     load_catalog,
@@ -670,6 +671,9 @@ async def _run_lifespan_startup() -> None:
     # run, and the params hashes use a key made from DATABASE_URL. Warn,
     # but start.
     warn_if_params_hash_key_missing(get_settings().params_hash_key)
+    # Without the Keycloak admin client, MEHO does not read the role of the
+    # person who approved a run approval at the call. Warn, but start.
+    warn_if_role_is_not_read(get_settings())
     # G10.0-T5 (#866) — ensure ``ui/static/dist/`` exists so the
     # StaticFiles mount does not crash on a fresh clone where
     # ``tailwindcss --watch`` has not yet materialised the compiled
