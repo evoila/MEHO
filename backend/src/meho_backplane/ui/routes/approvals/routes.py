@@ -1241,16 +1241,27 @@ async def _render_detail_modal(
 async def _refused_step_window(
     request: Request, session: UISessionContext, request_id: uuid.UUID, refusal: StepRefusal
 ) -> HTMLResponse:
-    """The approval window with the one sentence of a step over its limit (#6218)."""
-    modal = await _render_detail_modal(
-        request,
-        session,
-        request_id,
-        error_status=refusal.status_code,
-        error_message=refusal.text,
-    )
-    mark_refused(modal, refusal, htmx=_is_htmx(request))
-    return modal
+    """The approval window with the one sentence of a step over its limit (#6218).
+
+    The limit is checked before the request is looked up. So an id that
+    names no request of the tenant gets the same status and sentence, in a
+    small window of its own, and not a 404.
+    """
+    try:
+        modal = await _render_detail_modal(
+            request,
+            session,
+            request_id,
+            error_status=refusal.status_code,
+            error_message=refusal.text,
+        )
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_404_NOT_FOUND:
+            raise
+        modal = get_templates().TemplateResponse(
+            request, "approvals/_step_refused.html", {"refusal": refusal}
+        )
+    return mark_refused(modal, refusal)
 
 
 def _refusal_code(detail: object) -> str:

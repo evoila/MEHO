@@ -11,15 +11,17 @@ The console counts the same steps as REST, with the same counters
 * a start of the passkey touch (:func:`refuse_touch_start`).
 
 A refused step changes nothing. The approval window comes back with one
-plain sentence. An htmx request gets it with HTTP 200, because htmx does
-not put a 4xx answer into the page. Any other request gets the status
-of the refusal (429, or 503 when the touch could not be counted) and,
-for 429, a ``Retry-After`` header (:func:`mark_refused`).
+plain sentence and the status of the refusal: 429 with a ``Retry-After``
+header, or 503 when the touch could not be counted (:func:`mark_refused`).
+The answer carries the header :data:`STEP_REFUSED_HEADER`, so the console
+script ``approval-step-refused.js`` puts it into the page like a good
+answer: htmx does not swap a 4xx or 5xx answer by itself.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Final
 
 import structlog
 from fastapi import Response, status
@@ -32,7 +34,17 @@ from meho_backplane.operations.approval_rate_limit import (
     count_touch_start,
 )
 
-__all__ = ["StepRefusal", "mark_refused", "refuse_decision", "refuse_touch_start"]
+__all__ = [
+    "STEP_REFUSED_HEADER",
+    "StepRefusal",
+    "mark_refused",
+    "refuse_decision",
+    "refuse_touch_start",
+]
+
+#: The header of the HTML answer of a refused approval step. The console
+#: script ``approval-step-refused.js`` swaps such an answer into the page.
+STEP_REFUSED_HEADER: Final[str] = "Meho-Approval-Step-Refused"
 
 
 @dataclass(frozen=True)
@@ -78,11 +90,10 @@ async def refuse_touch_start(operator: Operator) -> StepRefusal | None:
     return None
 
 
-def mark_refused(response: Response, refusal: StepRefusal, *, htmx: bool) -> Response:
-    """Give *response* the status of *refusal*, unless htmx must swap it in."""
-    if htmx:
-        return response
+def mark_refused[R: Response](response: R, refusal: StepRefusal) -> R:
+    """Give *response* the status of *refusal*, its header and ``Retry-After``."""
     response.status_code = refusal.status_code
+    response.headers[STEP_REFUSED_HEADER] = "1"
     if refusal.retry_after_seconds is not None:
         response.headers["Retry-After"] = str(refusal.retry_after_seconds)
     return response

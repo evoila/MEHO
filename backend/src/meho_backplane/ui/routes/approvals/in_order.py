@@ -278,8 +278,7 @@ def build_in_order_router() -> APIRouter:
         if refusal is not None:
             run = _Run(steps=await _load_steps(operator, ref), warnings=[refusal.text])
             answer = await _render(request, session, ref, run, reason=reason, started=False)
-            mark_refused(answer, refusal, htmx=_routes._is_htmx(request))
-            return answer
+            return mark_refused(answer, refusal)
         confirmed = _parse_confirm_id(confirm_id)
         shown = {_parse_request_id(raw, "step_id") for raw in step_id}
         run = _Run(steps=await _load_steps(operator, ref))
