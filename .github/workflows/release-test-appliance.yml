@@ -329,10 +329,12 @@ jobs:
             echo "::error::The repository variable MEHO_RELEASE_BUCKET is empty, so the previous release cannot be found. Ask the release owner to set it."
             exit 1
           fi
-          previous=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[] | select(.draft | not) | .tag_name' |
+          # Each release: its tag and its file names. An appliance release
+          # has the marker file of the upload job (see previous_release.py).
+          previous=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[] | select(.draft | not) | [.tag_name, .assets[].name] | @tsv' |
             python3 -I deploy/appliance/tests/release/previous_release.py "${VERSION}" "https://storage.googleapis.com/${BUCKET}")
           if [[ -z "${previous}" ]]; then
-            echo "::warning::The update part is skipped: no appliance release below ${VERSION} is in the release bucket. This is expected only for the first appliance release."
+            echo "::warning::The update part is skipped: no release below ${VERSION} is marked as an appliance release (the upload job adds the marker file). This is expected only for the first appliance release."
             exit 0
           fi
           if [[ -z "${ADDRESS_C}" || -z "${HOST_C}" ]]; then

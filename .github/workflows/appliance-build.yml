@@ -400,7 +400,8 @@ jobs:
     timeout-minutes: 60
     environment: release-upload
     permissions:
-      contents: read
+      # write: only for the marker file on the GitHub release (last step).
+      contents: write
       # The GitHub sign-in token for the Google Cloud sign-in and cosign.
       id-token: write
     env:
@@ -466,3 +467,16 @@ jobs:
         run: |
           set -euo pipefail
           deploy/appliance/upload-release.sh "${TAG#v}" "${RUNNER_TEMP}/ova"
+
+      - name: Mark the GitHub release as an appliance release
+        # The bucket answers 403 both for a missing file and for one it
+        # refuses to show. This file tells the next release's update test
+        # that this release is in the bucket (previous_release.py). Same
+        # content on a second run, so --clobber is safe.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          marker="${RUNNER_TEMP}/meho-appliance-${TAG#v}-published.txt"
+          echo "The appliance files of ${TAG} are in the release bucket, folder ${TAG#v}/." > "${marker}"
+          gh release upload "${TAG}" "${marker}" --clobber --repo "${GITHUB_REPOSITORY}"

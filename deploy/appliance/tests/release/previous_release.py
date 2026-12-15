@@ -2,17 +2,22 @@
 # Copyright (c) 2026 evoila Group
 """previous_release.py: find the appliance release the update test starts from.
 
-Usage: previous_release.py <version> <bucket URL>   (release tags on stdin)
+Usage: previous_release.py <version> <bucket URL>   (releases on stdin)
 
-Reads the repository's release tags (v0.50.0, v0.50.0-rc.1, ...) on
-standard input, one per line. Prints the newest version below <version>
-whose SHA256SUMS is in the bucket (<bucket URL>/<version>/SHA256SUMS), or
-nothing when none is. The bucket cannot be listed, so each candidate is
-asked for by its address, newest first, until one is there. Every older
-tag is asked: "nothing" must mean that no older release is published.
+Reads the repository's releases on standard input, one per line: the tag,
+then the names of its files, with tabs between them. A release is an
+appliance release when it has the file MARKER, which the upload job of
+appliance-build adds after it uploaded the release to the bucket.
 
-Exit codes: 0 done (a version or nothing printed); 1 the bucket gave an
-answer other than "there" or "not there"; 2 wrong usage.
+Prints the newest appliance release below <version>, after a check that
+its SHA256SUMS is in the bucket (<bucket URL>/<version>/SHA256SUMS).
+Prints nothing when no appliance release is below <version>. The bucket
+answers 403 both for a missing file and for one it refuses to show, so
+only the marker can say "not published": a marked release the bucket does
+not give is an error, never "nothing".
+
+Exit codes: 0 done (a version or nothing printed); 1 the bucket did not
+give the SHA256SUMS of the release found; 2 wrong usage.
 """
 
 from __future__ import annotations
@@ -24,6 +29,8 @@ import urllib.request
 
 # The version part of build.sh's VERSION_PATTERN.
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
+# The name appliance-build.yml's upload job gives the marker file.
+MARKER = "meho-appliance-{version}-published.txt"
 
 
 def order(version: str) -> tuple[object, ...]:
@@ -38,16 +45,14 @@ def order(version: str) -> tuple[object, ...]:
     return (int(major), int(minor), int(patch), 0, parts)
 
 
-def published(url: str) -> bool:
-    request = urllib.request.Request(url, method="HEAD")
-    try:
-        with urllib.request.urlopen(request, timeout=30):
-            return True
-    except urllib.error.HTTPError as error:
-        # A bucket that cannot be listed answers 403 for a missing file.
-        if error.code in (403, 404):
-            return False
-        raise
+def appliance_releases(lines: object) -> set[str]:
+    versions = set()
+    for line in lines:
+        tag, *files = line.rstrip("\n").split("\t")
+        version = tag[1:]
+        if tag.startswith("v") and VERSION.match(version) and MARKER.format(version=version) in files:
+            versions.add(version)
+    return versions
 
 
 def main(argv: list[str]) -> int:
@@ -55,24 +60,21 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     current, bucket = argv[1], argv[2].rstrip("/")
-    tags = (line.strip() for line in sys.stdin)
-    versions = {
-        tag[1:] for tag in tags if tag.startswith("v") and VERSION.match(tag[1:])
-    }
-    older = sorted(
-        (v for v in versions if order(v) < order(current)), key=order, reverse=True
-    )
-    for version in older:
-        try:
-            if published(f"{bucket}/{version}/SHA256SUMS"):
-                print(version)
-                return 0
-        except (urllib.error.URLError, OSError) as error:
-            print(
-                f"[FAIL] the bucket did not answer for {version}: {error}",
-                file=sys.stderr,
-            )
-            return 1
+    older = [v for v in appliance_releases(sys.stdin) if order(v) < order(current)]
+    if not older:
+        return 0
+    version = max(older, key=order)
+    url = f"{bucket}/{version}/SHA256SUMS"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30):
+            pass
+    except (urllib.error.URLError, OSError) as error:
+        print(
+            f"[FAIL] {version} is marked as an appliance release, but the bucket did not give its SHA256SUMS: {error}",
+            file=sys.stderr,
+        )
+        return 1
+    print(version)
     return 0
 
 

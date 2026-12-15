@@ -286,7 +286,9 @@ first makes and signs the OS-package file. A third job, `release-test`,
 calls `release-test-appliance.yml` (below) after `sign`, so a release run
 can test the update with the signed file. A fourth job, `upload`, runs
 only on a release run and only after a green test: it checks the
-signature and checksums again, signs in to Google Cloud and uploads. On a
+signature and checksums again, signs in to Google Cloud and uploads, then
+adds the marker file `meho-appliance-<version>-published.txt` to the
+GitHub release (its only use of `contents: write`). On a
 release run `sign` uses the GitHub environment `release` (the signing
 key) and `upload` the environment `release-upload` (only the Google
 Cloud sign-in), so the run waits for two approvals
@@ -317,7 +319,7 @@ update part, below). The steps are in `deploy/appliance/tests/release/`:
 | File | What it does |
 |---|---|
 | `release-test.sh` | One command per step: `import` (`govc import.spec`, then `wizard.py`, then `govc import.ova -options` and power on), `first-login`, `root` (a command with `sudo -S`, the password on standard input), `admin-network` (`meho-host admin-network`, with the answer `yes`; its output shows only on a failure, with the addresses hidden), `no-old-vms` (stops when `meho-release-test-*` VMs are left), `host-check` (`meho-host check --json`: names and states only), `ports` (an `nmap` scan of every TCP port and an SSH login without a key), `cis` (OpenSCAP with the build's content and tailoring, one `<result> <rule>` line per rule), `not-worse` (no rule that passes on the fresh appliance fails on the updated one), `secrets` (a sha256 per Secret of the `meho` namespace, made on the appliance, Helm's release records left out), `secrets-kept`, `update` (copies the form-2 download and the OS-package file, runs `install.sh --os-packages --confirm-backup`, restarts when `/run/reboot-required` asks and waits for a new boot id, then waits until `meho-host check` has no red line; IPv4 addresses in its output are hidden), `destroy` (a failed lookup fails it too). |
-| `previous_release.py` | Finds the release the update part starts from: the newest release tag below this version whose `SHA256SUMS` is in the release bucket. The bucket cannot be listed, so it asks for each candidate by its address (403 or 404 means not there). It asks for every older tag, so "nothing found" means no older release is published. |
+| `previous_release.py` | Finds the release the update part starts from: the newest GitHub release below this version with the marker file `meho-appliance-<version>-published.txt`, which the `upload` job adds. Then it checks that the bucket gives that release's `SHA256SUMS`; any other answer fails. The bucket answers 403 both for a missing file and for one it refuses to show, so only the marker says "not published". |
 | `wizard.py` | Fills the wizard fields into the options file of `govc import.spec`, and stops when the OVA's fields changed. Makes random test passwords that meet the appliance's password rules. |
 | `first-login.exp` | The first Linux login over `ssh -tt`: first start leaves the wizard password expired, and OpenSSH runs no command without a terminal until it is changed. |
 | `keycloak_first_login.py` | The first login to the console through Keycloak's own pages, as a browser makes it: login, code app (the secret read from the page's manual mode), new password, profile, recovery codes, in the order Keycloak asks. It passes only when it went through each of these steps except the profile, stayed on the start URL's HTTPS site, and ended in the console with its session cookie. Standard library only. |

@@ -870,6 +870,23 @@ class ReleaseTestScriptTests(unittest.TestCase):
         self.assertIn("-n meho get secrets --field-selector type!=helm.sh/release.v1", call)
         self.assertIn('{{range $k, $v := .data}}{{$k}}={{$v}};{{end}}{{"\\n"}}', call)
 
+    def test_secrets_stops_on_a_read_or_a_hash_that_fails_partway(self) -> None:
+        kubectl = self.bin / "kubectl"
+        self.env["MEHO_TEST_KUBECTL"] = str(kubectl)
+        for kubectl_body, sha256sum_body in (
+            # kubectl prints one Secret, then fails.
+            ("printf '%s\\n' 'meho-db password=c2VjcmV0;'\nexit 1\n", None),
+            ("printf '%s\\n' 'meho-db password=c2VjcmV0;' 'meho-tls tls.crt=Y2VydA==;'\n", "exit 1\n"),
+        ):
+            with self.subTest(sha256sum_fails=sha256sum_body is not None):
+                write_program(kubectl, kubectl_body)
+                self.stub_remote(json.dumps({"sha256sum": sha256sum_body} if sha256sum_body else {}))
+                result = self.run_script("secrets", "192.0.2.10")
+
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertIn("could not read the Secrets of 192.0.2.10", result.stderr)
+                self.assertEqual("", result.stdout)
+
     def test_secrets_kept_names_what_is_gone_or_changed(self) -> None:
         before = self.write_list("before", "a 111\nb 222\nc 333\n")
         result = self.run_script("secrets-kept", before, self.write_list("after", "a 111\nb 222\nc 333\nd 444\n"))
@@ -1088,40 +1105,61 @@ class PreviousReleaseTests(unittest.TestCase):
             input=tags, capture_output=True, text=True, check=False, timeout=60,
         )
 
-    def test_the_newest_published_release_below_this_one(self) -> None:
+    @staticmethod
+    def releases(*rows: tuple[str, ...]) -> str:
+        return "".join("\t".join(row) + "\n" for row in rows)
+
+    @staticmethod
+    def marker(version: str) -> str:
+        return f"meho-appliance-{version}-published.txt"
+
+    def test_the_newest_marked_release_below_this_one(self) -> None:
         url, asked = self.bucket({"/bucket/0.50.0-rc.1/SHA256SUMS"})
-        tags = "v0.51.0\nv0.50.0\nv0.50.0-rc.2\nv0.50.0-rc.1\nv0.49.0\nnot-a-tag\n"
-        result = self.find("0.50.0", tags, url)
+        releases = self.releases(
+            ("v0.51.0", self.marker("0.51.0")),
+            ("v0.50.0", "meho-linux-0.50.0-amd64.tar"),
+            ("v0.50.0-rc.2", "meho-linux-0.50.0-rc.2-amd64.tar"),
+            ("v0.50.0-rc.1", "meho-linux-0.50.0-rc.1-amd64.tar", self.marker("0.50.0-rc.1")),
+            ("v0.49.0", self.marker("0.49.0")),
+            ("not-a-tag", self.marker("not-a-tag")),
+        )
+        result = self.find("0.50.0", releases, url)
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("0.50.0-rc.1\n", result.stdout)
-        self.assertEqual(["/bucket/0.50.0-rc.2/SHA256SUMS", "/bucket/0.50.0-rc.1/SHA256SUMS"], asked)
+        self.assertEqual(["/bucket/0.50.0-rc.1/SHA256SUMS"], asked)
 
-    def test_nothing_published_prints_nothing(self) -> None:
+    def test_no_marked_release_prints_nothing_and_asks_nothing(self) -> None:
         url, asked = self.bucket(set())
-        tags = "".join(f"v0.{n}.0\n" for n in range(30, 50))
-        result = self.find("0.50.0", tags, url)
+        # A release with no files, and one with the marker of another version.
+        releases = self.releases(("v0.49.0",), ("v0.48.0", self.marker("0.47.0")))
+        result = self.find("0.50.0", releases, url)
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("", result.stdout)
-        self.assertEqual(20, len(asked))
+        self.assertEqual([], asked)
 
-    def test_an_old_release_behind_many_unpublished_tags_is_found(self) -> None:
-        # Eleven newer tags have no appliance files; the eleventh is found.
-        url, asked = self.bucket({"/bucket/0.39.0/SHA256SUMS"})
-        tags = "".join(f"v0.{n}.0\n" for n in range(30, 50))
-        result = self.find("0.50.0", tags, url)
+    def test_a_marked_release_the_bucket_refuses_fails(self) -> None:
+        # 403 is "missing" or "refused": for a marked release, both are errors.
+        url, _ = self.bucket(set())
+        result = self.find("0.50.0", self.releases(("v0.49.0", self.marker("0.49.0"))), url)
 
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual("0.39.0\n", result.stdout)
-        self.assertEqual(11, len(asked))
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertIn("0.49.0 is marked as an appliance release, but the bucket did not give its SHA256SUMS", result.stderr)
 
     def test_another_answer_of_the_bucket_stops(self) -> None:
         url, _ = self.bucket(set(), broken=True)
-        result = self.find("0.50.0", "v0.49.0\n", url)
+        result = self.find("0.50.0", self.releases(("v0.49.0", self.marker("0.49.0"))), url)
 
         self.assertEqual(1, result.returncode)
-        self.assertIn("the bucket did not answer for 0.49.0", result.stderr)
+        self.assertIn("did not give its SHA256SUMS", result.stderr)
+
+    def test_the_upload_job_writes_the_marker_the_finder_reads(self) -> None:
+        build = (APPLIANCE.parent.parent / ".github" / "workflows" / "appliance-build.yml").read_text()
+        self.assertEqual("meho-appliance-{version}-published.txt", previous.MARKER)
+        self.assertIn('marker="${RUNNER_TEMP}/meho-appliance-${TAG#v}-published.txt"', build)
+        self.assertIn('gh release upload "${TAG}" "${marker}"', build)
 
     def test_wrong_usage_is_exit_2(self) -> None:
         self.assertEqual(2, self.find("latest", "", "http://x").returncode)

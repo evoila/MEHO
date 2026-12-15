@@ -273,11 +273,12 @@ command_secrets() {
     (($# == 1)) || usage
     local lines
     # One kubectl call; go-template sorts the keys of .data. Each Secret's
-    # data is hashed on the appliance.
-    # shellcheck disable=SC2016 # the template and $name are for the remote sh
-    lines=$(command_root "$1" sh -c "$KUBECTL"' -n meho get secrets --field-selector type!=helm.sh/release.v1 \
+    # data is hashed on the appliance. pipefail and the hash check: a read
+    # or a hash that fails partway must not give a short list.
+    # shellcheck disable=SC2016 # the template, $name and $hash are for the remote bash
+    lines=$(command_root "$1" bash -c 'set -o pipefail; '"$KUBECTL"' -n meho get secrets --field-selector type!=helm.sh/release.v1 \
         -o go-template="{{range .items}}{{.metadata.name}} {{range \$k, \$v := .data}}{{\$k}}={{\$v}};{{end}}{{\"\\n\"}}{{end}}" |
-        while read -r name data; do printf "%s %s\n" "$name" "$(printf %s "$data" | sha256sum | cut -c1-64)"; done') ||
+        while read -r name data; do hash=$(printf %s "$data" | sha256sum) || exit 1; printf "%s %s\n" "$name" "${hash%% *}"; done') ||
         fail "could not read the Secrets of $1."
     [[ -n $lines ]] || fail "$1 has no Secrets in the meho namespace."
     printf '%s\n' "$lines"

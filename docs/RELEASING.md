@@ -149,6 +149,11 @@ The workflow has four jobs:
    not run, and the release does not ship.
 4. `upload` runs on a GitHub-hosted runner. It checks the signature and
    the checksums again, signs in to Google Cloud and uploads the files.
+   Then it adds the file `meho-appliance-<version>-published.txt` to the
+   GitHub release. That file marks it as an appliance release for the
+   update test of the next release: the bucket answers 403 both for a
+   missing file and for one it refuses to show, so the bucket alone
+   cannot say which releases are there.
 
 Only `sign` and `upload` may get a GitHub sign-in token.
 
@@ -189,7 +194,9 @@ start, and checks:
   tailoring of the build.
 
 **The update part.** In a release run, the test also takes the newest
-appliance release below this one from the release bucket. It checks its
+appliance release below this one: the newest GitHub release with the
+marker file of `upload`. It downloads it from the release bucket; when the
+bucket does not give its files, the test fails. It checks its
 signature and checksum, imports it as a third appliance and makes its
 first login. Then it updates it in place the way the guide says: it
 copies this release's form-2 download and OS-package file to it and runs
@@ -248,8 +255,10 @@ It needs five more repository secrets than the build:
   VM is deleted after a good build): it shows the address the build job
   logged in from. The range must hold every address the runners can get.
 
-Without the first three, the test, and so every `appliance-build` run,
-stops at its first step. The test also reads the repository variable
+Without `MEHO_TEST_ADDRESS_A`, `MEHO_TEST_ADDRESS_B` or
+`MEHO_TEST_ADMIN_NETWORK`, the test, and so every `appliance-build` run,
+stops at its first step. `MEHO_TEST_ADDRESS_C` and `MEHO_TEST_HOSTNAME_C`
+are needed only when a release run has a release to update from. The test also reads the repository variable
 `MEHO_RELEASE_BUCKET` to find the previous release.
 
 **The environment `release`.** Set it up once in the repository settings:
