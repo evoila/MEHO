@@ -1433,6 +1433,9 @@ The web console is the one place where MEHO shows a secret value.
   the tests check the mark in each answer that shows a value.
 - **Audit.** A `secret_value.web_console` row has
   `shown_in: "web_console"`, the operation, the target and the request id.
+  It carries the name of the person who tried in `principal_name`, so an
+  audit search by the name finds it. All fields:
+  [`audit_query.md`](audit_query.md).
   It says what MEHO did, never what was in the answer: no value and no
   field name ([`approvals.md`](approvals.md)). On the value page each try
   writes exactly one row, in one place, after the outcome is known; only
@@ -1501,6 +1504,8 @@ The web console is the one place where MEHO shows a secret value.
   | `error` | `failed` | The try stopped on an error, for example a database error. On the Vault and Operations pages: any exception in the route body. `not_found` comes only from a lookup that answered "no such request". |
 - Tests: `backend/tests/test_ui_secret_values.py`,
   `backend/tests/test_ui_secret_values_no_data.py`,
+  `backend/tests/test_ui_secret_values_person_name.py` (a search by the
+  person's name finds the row),
   `backend/tests/test_ui_vault.py`,
   `backend/tests/test_ui_vault_value_read.py` (a cancelled read, a read
   whose client drops the connection, the `303` in the published API

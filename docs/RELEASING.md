@@ -378,6 +378,18 @@ date apt would refuse its OS updates. Any other run without the file
 builds an OVA without the key and says so in one `[note]` line; that OVA
 cannot take an OS update.
 
+**Who reviews a change of the key.** A pull request that changes the key
+file and its checks together is caught by no test. So the rules of `main`
+(the ruleset "protect main") ask for one approval by a member of the
+evoila team `release-cutters` when a pull request changes one of these
+files: `os-packages-key.asc`, `build.sh`, `os-packages.sh` and
+`os-packages-keyring.sh` in `deploy/appliance/`,
+`.github/workflows/appliance-build.yml`, and
+`deploy/linux-server/lib/update.sh`. GitHub does not count the approval of
+the person who opened the pull request, so another member of the team
+approves. The rule is a repository setting, not a file: a repository admin
+changes it under Settings → Rules → Rulesets.
+
 **Change the key.** A key change reaches only the appliances that take
 the OS-package files of the releases below, in this order. An appliance
 may skip MEHO versions in between, but it must take one OS-package file
