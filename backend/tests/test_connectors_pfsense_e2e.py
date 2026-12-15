@@ -468,14 +468,12 @@ def test_pfsense_ops_registration_count() -> None:
     assert len(PFSENSE_OPS) == 32, f"Expected 32 ops, got {len(PFSENSE_OPS)}"
 
 
-_WAIT_AT_DANGEROUS = frozenset(
-    {
-        "pfsense.diag.ping",
-        "pfsense.openvpn.csc.sync",
-        "pfsense.route.static.add",
-        "pfsense.config.show",
-        "pfsense.config.history",
-    }
+#: The two reads of config text: their answer can hold a secret value.
+_CONFIG_TEXT_READS = frozenset({"pfsense.config.show", "pfsense.config.history"})
+
+_WAIT_AT_DANGEROUS = (
+    frozenset({"pfsense.diag.ping", "pfsense.openvpn.csc.sync", "pfsense.route.static.add"})
+    | _CONFIG_TEXT_READS
 )
 
 
@@ -1133,8 +1131,8 @@ async def test_pfsense_e2e_all_ops_write_audit_rows(
     sessionmaker = get_sessionmaker()
 
     for op_id in EXPECTED_OP_IDS:
-        # The config text read waits for a person, so it runs here as approved.
-        run = call_operation_with_approval if op_id in _WAIT_AT_DANGEROUS else call_operation
+        # A config text read waits for a person, so it runs here as approved.
+        run = call_operation_with_approval if op_id in _CONFIG_TEXT_READS else call_operation
         result = await run(
             _OPERATOR,
             {
