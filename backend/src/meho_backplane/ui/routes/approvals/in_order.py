@@ -27,7 +27,9 @@ lists. Before anything is approved, the POST reads the change ticket
 again and compares: when a pending request of the ticket is not among the
 posted ids (it joined the ticket after the modal was rendered), the run
 approves nothing. It shows the list again with the new steps marked, and
-the operator starts again from there.
+the operator starts again from there. The answer of a click over the limit
+of decision clicks makes the same comparison: it marks such a step as new
+and keeps no yes of the operator (:class:`_InOrderRunRoute`).
 
 How a run goes
 --------------
@@ -314,6 +316,13 @@ class _InOrderRunRoute(_routes.DecisionClickRoute):
     what the person sent: the ticket, the reason, and the step they said
     yes to. A ticket id that MEHO refuses has no list to show, so its
     answer is the small window with the same sentence.
+
+    The list is read again for this answer, so it can hold a pending step
+    that the person has not seen: one that joined the change ticket after
+    the form they sent was shown. Then the answer marks that step as new,
+    drops the yes the person sent, and offers a fresh Start, as the run
+    does for a new step. A second try can so never approve a step the
+    person was not shown.
     """
 
     async def refused_answer(
@@ -331,9 +340,28 @@ class _InOrderRunRoute(_routes.DecisionClickRoute):
         if ticket_refused is not None:
             return refused_step_window(request, refusal, reason=reason)
         run = _Run(steps=await _load_steps(operator, ref), warnings=[refusal.text])
-        run.waiting = _asked_about(run.steps, typed(form, "confirm_id"))
+        run.unseen = _unseen_pending(run.steps, _posted_step_ids(form))
+        if not run.unseen:
+            run.waiting = _asked_about(run.steps, typed(form, "confirm_id"))
         answer = await _render(request, session, ref, run, reason=reason, started=False)
         return mark_refused(answer, refusal)
+
+
+def _posted_step_ids(form: FormData) -> set[uuid.UUID]:
+    """The ids of the steps the form of a refused click listed.
+
+    A value that is no request id names no step. So a pending step is in
+    this set only when the form the person sent really listed it.
+    """
+    shown: set[uuid.UUID] = set()
+    for raw in form.getlist("step_id"):
+        if not isinstance(raw, str):
+            continue
+        try:
+            shown.add(uuid.UUID(raw))
+        except ValueError:
+            continue
+    return shown
 
 
 def _asked_about(steps: list[_Step], raw_confirm_id: str) -> _Step | None:

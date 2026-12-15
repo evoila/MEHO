@@ -166,8 +166,12 @@ def _start(touch: _Touch, *, htmx: bool = True, reason: str = "checked") -> Any:
         )
 
 
-def _in_order(session_id: uuid.UUID, resume: AsyncMock, **form: str) -> Any:
-    """Click "Start: approve in order" in the window of the change ticket, with htmx."""
+def _in_order(session_id: uuid.UUID, resume: AsyncMock, **form: Any) -> Any:
+    """Click "Start: approve in order" in the window of the change ticket, with htmx.
+
+    The form lists every request of the ticket now, as if the window had
+    just been shown. ``step_id=[...]`` sends the list of an older window.
+    """
     csrf = _csrf_token(session_id)
     reviewer = _operator(
         tenant_id=_TENANT_A, sub=_REVIEWER_SUB, role=TenantRole.TENANT_ADMIN, sign_in_age=0
@@ -598,6 +602,79 @@ def test_a_refused_yes_to_a_dangerous_step_asks_about_that_step_again(
     assert _hidden(response.text, "work_ref") == [_REF]
     assert _hidden(response.text, "step_id") == [str(step)]
     assert _request_status(step) == _PENDING
+    resume.assert_not_awaited()
+
+
+def _form_of(window: str) -> dict[str, Any]:
+    """The fields a click in the in-order *window* sends, as the browser reads them."""
+    reason = _hidden(window, "reason") or [_reason_field(window)]
+    form: dict[str, Any] = {
+        "work_ref": _hidden(window, "work_ref")[0],
+        "step_id": _hidden(window, "step_id"),
+        "reason": reason[0],
+    }
+    confirm_id = _hidden(window, "confirm_id")
+    if confirm_id:
+        form["confirm_id"] = confirm_id[0]
+    return form
+
+
+def test_a_retry_after_a_refused_yes_approves_no_step_that_joined_the_ticket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A step joins while the person says yes to a dangerous step, and the yes gets a 429.
+
+    The refused window marks the step as new and keeps no yes. A second try
+    in the next window is a fresh start: it asks about the dangerous step
+    again and approves nothing.
+    """
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    session_id = _session()
+    dangerous = _seed(1, "dangerous")
+    resume = _fake_resume(failing_ops=set())
+    # At the limit: the run stops at the dangerous step and asks.
+    asked = _in_order(session_id, resume, reason=_TYPED)
+    assert _hidden(asked.text, "confirm_id") == [str(dangerous)]
+    joined = _seed(2, "caution")
+
+    refused = _in_order(session_id, resume, **_form_of(asked.text))
+    monkeypatch.setattr(limits, "_now", lambda: _NOW + 60)
+    retry = _in_order(session_id, resume, **_form_of(refused.text))
+
+    _assert_refused(refused)
+    assert retry.status_code == 200, retry.text
+    assert (_request_status(dangerous), _request_status(joined)) == (_PENDING, _PENDING)
+    resume.assert_not_awaited()
+    # The refused window: the new step is marked, and the yes is gone.
+    assert "data-approval-in-order-unseen" in refused.text
+    assert refused.text.count("data-approval-in-order-new") == 1
+    assert _hidden(refused.text, "confirm_id") == []
+    assert _hidden(refused.text, "step_id") == [str(dangerous), str(joined)]
+    assert _reason_field(refused.text) == _TYPED
+    assert 'data-confirm="in-order-start"' in refused.text
+    # The second try asks about the dangerous step, as a fresh start does.
+    assert _hidden(retry.text, "confirm_id") == [str(dangerous)]
+
+
+def test_a_refused_start_marks_a_step_that_joined_the_ticket_as_new(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set(monkeypatch, APPROVAL_DECIDE_LIMIT="1")
+    session_id = _session()
+    resume = _fake_resume(failing_ops=set())
+    assert _in_order(session_id, resume, work_ref="").status_code == 422
+    seen = _seed(1, "caution")
+    joined = _seed(2, "caution")
+
+    response = _in_order(session_id, resume, reason=_TYPED, step_id=[str(seen)])
+
+    _assert_refused(response)
+    assert "data-approval-in-order-unseen" in response.text
+    assert "New: step 2 (op.step2)" in response.text
+    assert response.text.count("data-approval-in-order-new") == 1
+    assert _hidden(response.text, "step_id") == [str(seen), str(joined)]
+    assert _reason_field(response.text) == _TYPED
+    assert (_request_status(seen), _request_status(joined)) == (_PENDING, _PENDING)
     resume.assert_not_awaited()
 
 
