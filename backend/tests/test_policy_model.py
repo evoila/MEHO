@@ -399,3 +399,40 @@ def test_cells_for_call_keeps_legacy_stored_rights_changes_readable() -> None:
     }
     cells, _ = cells_for_call(None, tenant, role="Admin", connector_id="k8s-1.x")
     assert cells == PolicyCells(personal_agent_caution="run")
+
+
+def test_cells_for_call_fails_closed_on_missing_connector_unknown_role_and_corrupt_docs() -> None:
+    # Missing/blank connector must fail closed EVEN when an unscoped general rule exists
+    # alongside a stricter connector rule (never bypass the stricter connector rule).
+    mixed_tenant = {
+        "agents": [
+            {"name": "general", "caller": "personal_agent", "roles": ["Admin"], "up_to": "caution"},
+            {
+                "name": "strict-vm",
+                "caller": "personal_agent",
+                "roles": ["Admin"],
+                "connectors": ["vmware-rest-9.0"],
+                "up_to": "safe",
+            },
+        ]
+    }
+    install = {"limits": {"personal_agent": "dangerous", "service_agent": "dangerous"}}
+    for blank in (None, "", "   "):
+        assert cells_for_call(install, mixed_tenant, role="Admin", connector_id=blank)[0] == (
+            PolicyCells.default()
+        )
+
+    # Unknown role string fails closed.
+    assert cells_for_call(install, mixed_tenant, role="UnknownRole", connector_id="k8s-1.x")[0] == (  # type: ignore[arg-type]
+        PolicyCells.default()
+    )
+
+    # Corrupt stored tenant_document and install_document fail closed.
+    cells, limits = cells_for_call(
+        {"limits": "not-a-mapping"},
+        {"agents": "not-a-list"},
+        role="Admin",
+        connector_id="k8s-1.x",
+    )
+    assert cells == PolicyCells.default()
+    assert limits == AgentLimits(personal_agent="safe", service_agent="safe")

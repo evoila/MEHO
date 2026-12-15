@@ -259,10 +259,18 @@ def cells_for_call(
     Uses :func:`~meho_backplane.policy.agent_rules.rule_for` per caller
     column so connector-scoped and single-role ``agents`` rules take effect
     directly at call time, while keeping outer limits, role limits, and
-    ``destructive`` waits enforced by :func:`decide`.
+    ``destructive`` waits enforced by :func:`decide`. Fails closed
+    (returns :meth:`PolicyCells.default`) when *connector_id* is missing or
+    blank so an unknown connector can never bypass a stricter connector rule.
     """
+    limits = AgentLimits(
+        personal_agent=agent_limit(install_document, "personal_agent"),
+        service_agent=agent_limit(install_document, "service_agent"),
+    )
+    conn = connector_id.strip() if isinstance(connector_id, str) else ""
+    if not conn:
+        return PolicyCells.default(), limits
     rules = rules_from_document(tenant_document)
-    conn = connector_id or ""
     cells: dict[str, Cell] = {}
     for column in AGENT_COLUMNS:
         matched = rule_for(rules, role, conn, caller=column)
@@ -270,8 +278,4 @@ def cells_for_call(
             cells[f"{column}_{level}"] = (
                 "run" if matched is not None and _at_or_below(level, matched.up_to) else "wait"
             )
-    limits = AgentLimits(
-        personal_agent=agent_limit(install_document, "personal_agent"),
-        service_agent=agent_limit(install_document, "service_agent"),
-    )
     return PolicyCells(**cells), limits

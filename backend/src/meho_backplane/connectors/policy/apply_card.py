@@ -51,10 +51,14 @@ def _short(items: Any) -> Any:
 
 
 def _diff_short(diff: dict[str, Any]) -> dict[str, Any]:
-    lists = diff.get("runs_at_once")
-    if not isinstance(lists, dict):
+    updated: dict[str, Any] = {}
+    for key in ("runs_at_once", "service_agent_runs_at_once"):
+        lists = diff.get(key)
+        if isinstance(lists, dict):
+            updated[key] = {role: _short(items) for role, items in lists.items()}
+    if not updated:
         return diff
-    return {**diff, "runs_at_once": {role: _short(items) for role, items in lists.items()}}
+    return {**diff, **updated}
 
 
 def diff_as_read(diff: Any, *, whole: bool) -> Any:

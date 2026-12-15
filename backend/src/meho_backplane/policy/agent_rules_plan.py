@@ -5,15 +5,16 @@
 
 :func:`agents_plan` adds to the diff of :func:`~meho_backplane.policy.service.build_plan`:
 
-* for a tenant's file: ``agents`` (the rules added, changed and removed)
-  and ``runs_at_once`` (for each role, the operations that run at once for
-  a personal agent with the file, and do not run at once with the stored
-  policy). ``agents`` only when one side has a rule; ``runs_at_once`` also
-  when only the ``approvals`` part changes and an operation then runs at
-  once. Without the caller's *custom_policy* flag, only ``agents``.
+* for a tenant's file: ``agents`` (the rules added, changed and removed),
+  ``runs_at_once`` (for each role, the operations that start to run at once
+  for a personal agent), and ``service_agent_runs_at_once`` (when
+  ``service_agent`` rules are present or affected). ``agents`` only when
+  one side has a rule; the run lists also when only ``approvals`` changes
+  and an operation then runs at once.
 * for the install's file, with that flag: ``agents_above_limit``,
-  each tenant with a stored rule above the file's outer limit, with one
-  warning each. Only when there is such a tenant.
+  each tenant with a stored ``personal_agent`` or ``service_agent`` rule
+  above the file's outer limit, with one warning each. Only when there is
+  such a tenant.
 
 ``runs_at_once`` comes from the decision of a call: the policy gate
 (:func:`~meho_backplane.operations._validate.gate_decision`) is asked for

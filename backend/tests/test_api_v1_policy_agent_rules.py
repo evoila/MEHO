@@ -521,3 +521,233 @@ async def test_rights_changes_key_is_refused_on_validate_and_import(
     assert "no longer allowed" in imported.json()["mistakes"][0]
     await _assert_refused("POST", "/api/v1/policy/import", "tenant-admin-a", 422)
     assert await a.stored_tenant() is None
+
+
+@pytest.mark.asyncio
+async def test_scoped_rule_edge_cases_hosted_run_open_row_destructive_and_connector_fallback(
+    embedding: AsyncMock,
+) -> None:
+    from sqlalchemy import select
+
+    from meho_backplane.auth.operator import Operator, TenantRole
+    from meho_backplane.connectors.policy.apply_card import (
+        SHORT_LIST_ITEMS,
+        diff_as_read,
+        policy_card_as_read,
+        with_short_lists,
+    )
+    from meho_backplane.db.engine import get_sessionmaker
+    from meho_backplane.db.models import AgentPermission, EndpointDescriptor, PermissionVerdict
+    from meho_backplane.operations.decide_call import CallFacts, decide_call
+
+    await h.setup_ops(embedding)
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            AgentPermission(
+                tenant_id=h.TENANT,
+                principal_sub="agent:hosted-1",
+                op_pattern="inslim.*",
+                target_scope="*",
+                verdict=PermissionVerdict.AUTO_EXECUTE.value,
+                created_by_sub="admin-a",
+            )
+        )
+    await h.store_install(
+        {
+            "classifications": [],
+            "limits": {"personal_agent": "dangerous", "service_agent": "dangerous"},
+        }
+    )
+    personal_only = (
+        "policy: v1\n"
+        "classifications: []\n"
+        "agents:\n"
+        "  - name: admin-inslim\n"
+        "    caller: personal_agent\n"
+        "    roles: [Admin]\n"
+        "    connectors: [inslim-1.x]\n"
+        "    up_to: dangerous\n"
+    )
+    assert (await a.dispatch_tenant_apply(h.person("admin-a"), personal_only)).status == "ok"
+
+    async with get_sessionmaker()() as session:
+        caution_row = (
+            await session.execute(
+                select(EndpointDescriptor).where(EndpointDescriptor.op_id == "inslim.vm.restart")
+            )
+        ).scalar_one()
+
+    admin_op = Operator(
+        sub="edge-admin",
+        tenant_id=h.TENANT,
+        tenant_role=TenantRole.TENANT_ADMIN,
+        principal_kind=PrincipalKind.USER,
+        raw_jwt="",
+        in_code_kind="personal_agent",
+    )
+
+    # 1. Hosted agent run double-check: personal_agent rule alone must WAIT because
+    # the service_agent column waits; adding a matching service_agent rule lets it RUN.
+    with actor_delegation("agent:hosted-1"):
+        hosted_wait = await decide_call(
+            CallFacts(
+                operator=admin_op,
+                descriptor=caution_row,
+                target=None,
+                connector_id="inslim-1.x",
+                decide_only=True,
+            )
+        )
+    assert hosted_wait.verdict is PermissionVerdict.NEEDS_APPROVAL
+
+    both_rules = (
+        personal_only + "  - name: svc-inslim\n"
+        "    caller: service_agent\n"
+        "    roles: [Admin]\n"
+        "    connectors: [inslim-1.x]\n"
+        "    up_to: dangerous\n"
+    )
+    assert (await a.dispatch_tenant_apply(h.person("admin-a"), both_rules)).status == "ok"
+    with actor_delegation("agent:hosted-1"):
+        hosted_run = await decide_call(
+            CallFacts(
+                operator=admin_op,
+                descriptor=caution_row,
+                target=None,
+                connector_id="inslim-1.x",
+                decide_only=True,
+            )
+        )
+    assert hosted_run.verdict is PermissionVerdict.AUTO_EXECUTE
+    assert hosted_run.rule == "model:agent_cell_runs"
+
+    # 2. Fallback connector resolution: facts.connector_id=None resolves from descriptor
+    # impl_id/version -> runs; empty impl_id/version fails closed -> waits.
+    fallback_run = await decide_call(
+        CallFacts(
+            operator=admin_op,
+            descriptor=caution_row,
+            target=None,
+            connector_id=None,
+            decide_only=True,
+        )
+    )
+    assert fallback_run.verdict is PermissionVerdict.AUTO_EXECUTE
+    assert fallback_run.rule == "model:agent_cell_runs"
+
+    blank_desc = EndpointDescriptor(
+        product=caution_row.product,
+        version="",
+        impl_id="",
+        op_id="synthetic.blank.op",
+        safety_level="caution",
+        effect=caution_row.effect,
+        credential=caution_row.credential,
+        changes_rights=caution_row.changes_rights,
+        caller_address=caution_row.caller_address,
+        cannot_be_undone=caution_row.cannot_be_undone,
+        runs_caller_code=caution_row.runs_caller_code,
+        turns_off_safeguard=caution_row.turns_off_safeguard,
+        interrupts_service=caution_row.interrupts_service,
+        deletes=caution_row.deletes,
+    )
+    blank_wait = await decide_call(
+        CallFacts(
+            operator=admin_op,
+            descriptor=blank_desc,
+            target=None,
+            connector_id=None,
+            decide_only=True,
+        )
+    )
+    assert blank_wait.verdict is PermissionVerdict.NEEDS_APPROVAL
+
+    # 3. Open-row exclusion (missing fact -> no agent rule applies) & destructive hard-wait.
+    open_row = EndpointDescriptor(
+        product=caution_row.product,
+        version=caution_row.version,
+        impl_id=caution_row.impl_id,
+        op_id="inslim.open.op",
+        safety_level="caution",
+        effect=None,
+    )
+    open_wait = await decide_call(
+        CallFacts(
+            operator=admin_op,
+            descriptor=open_row,
+            target=None,
+            connector_id="inslim-1.x",
+            decide_only=True,
+        )
+    )
+    assert open_wait.verdict is PermissionVerdict.NEEDS_APPROVAL
+
+    destructive_row = EndpointDescriptor(
+        product=caution_row.product,
+        version=caution_row.version,
+        impl_id=caution_row.impl_id,
+        op_id="inslim.vm.nuke",
+        safety_level="destructive",
+        effect="change",
+        credential="none",
+        changes_rights=False,
+        caller_address=False,
+        cannot_be_undone=True,
+        runs_caller_code=False,
+        turns_off_safeguard=False,
+        interrupts_service=True,
+        deletes=True,
+    )
+    destr_wait = await decide_call(
+        CallFacts(
+            operator=admin_op,
+            descriptor=destructive_row,
+            target=None,
+            connector_id="inslim-1.x",
+            decide_only=True,
+        )
+    )
+    assert destr_wait.verdict is PermissionVerdict.NEEDS_APPROVAL
+    assert destr_wait.rule == "model:destructive_waits"
+
+    # 4. Below-role exclusion for a service_agent calling an admin-only op.
+    low_svc = Operator(
+        sub="edge-svc-reader",
+        tenant_id=h.TENANT,
+        tenant_role=TenantRole.READ_ONLY,
+        principal_kind=PrincipalKind.SERVICE,
+        raw_jwt="",
+        in_code_kind="service_agent",
+    )
+    below_wait = await decide_call(
+        CallFacts(
+            operator=low_svc,
+            descriptor=caution_row,
+            target=None,
+            connector_id="inslim-1.x",
+            decide_only=True,
+        )
+    )
+    assert below_wait.verdict is PermissionVerdict.NEEDS_APPROVAL
+
+    # 5. Short card views bound service_agent_runs_at_once to SHORT_LIST_ITEMS (50).
+    many = [
+        {"connector_id": "inslim-1.x", "op_id": f"inslim.op.{i}", "risk": "caution", "rule": ""}
+        for i in range(SHORT_LIST_ITEMS + 7)
+    ]
+    raw_diff = {"runs_at_once": {"Admin": many}, "service_agent_runs_at_once": {"Admin": many}}
+    short_diff = diff_as_read(raw_diff, whole=False)
+    assert short_diff["service_agent_runs_at_once"]["Admin"]["count"] == SHORT_LIST_ITEMS + 7
+    assert len(short_diff["service_agent_runs_at_once"]["Admin"]["items"]) == SHORT_LIST_ITEMS
+    assert short_diff["service_agent_runs_at_once"]["Admin"]["more"] == "7 more"
+    short_card = with_short_lists({"diff": raw_diff})
+    assert len(short_card["diff"]["service_agent_runs_at_once"]["Admin"]["items"]) == (
+        SHORT_LIST_ITEMS
+    )
+    short_effect = policy_card_as_read({"preview": {"diff": raw_diff}}, whole=False)
+    assert short_effect["preview"]["diff"]["service_agent_runs_at_once"]["Admin"]["more"] == (
+        "7 more"
+    )
+    # Whole view preserves all items for human REST/console readers.
+    whole_diff = diff_as_read(raw_diff, whole=True)
+    assert len(whole_diff["service_agent_runs_at_once"]["Admin"]) == SHORT_LIST_ITEMS + 7

@@ -14,7 +14,6 @@ admin writes the rules in the tenant's file::
         roles: [Admin]                    # Reader, Operator, Admin
         up_to: dangerous                  # safe, caution or dangerous
         connectors: [vmware-rest-9.0]     # optional
-        rights_changes: allow             # optional, only with connectors
 
 The part is accepted on every install.
 
@@ -257,24 +256,27 @@ def agent_rules_mistakes(
         return []
     if scope == "install":
         return [AGENTS_IN_INSTALL_FILE]
-    rules, mistakes = _parse(document["agents"])
+    raw_agents = document["agents"]
+    if isinstance(raw_agents, list):
+        rc_mistakes = [
+            f"`agents[{index}].rights_changes` is no longer allowed: an agent rule "
+            "never lets an agent run a change of rights without a person. Remove the "
+            "key; risk levels decide instead."
+            for index, item in enumerate(raw_agents)
+            if isinstance(item, Mapping) and item.get("rights_changes") is not None
+        ]
+        if rc_mistakes:
+            return rc_mistakes
+    rules, mistakes = _parse(raw_agents)
     if mistakes:
         return mistakes
-    found: list[str] = []
-    for index, rule in enumerate(rules):
-        if rule.rights_changes is not None:
-            found.append(
-                f"`agents[{index}].rights_changes` is no longer allowed: an agent rule "
-                "never lets an agent run a change of rights without a person. Remove the "
-                "key; risk levels decide instead."
-            )
-        if LIMIT_LEVELS.index(rule.up_to) > LIMIT_LEVELS.index(limits[rule.caller]):
-            found.append(
-                f"`agents[{index}].up_to` is above the outer limit for {_KIND_NAMES[rule.caller]}: "
-                f"the rule `{rule.name}` allows {rule.up_to}, the limit is {limits[rule.caller]}. "
-                "Only a platform admin raises the limit, in the install's policy file."
-            )
-    return found
+    return [
+        f"`agents[{index}].up_to` is above the outer limit for {_KIND_NAMES[rule.caller]}: "
+        f"the rule `{rule.name}` allows {rule.up_to}, the limit is {limits[rule.caller]}. "
+        "Only a platform admin raises the limit, in the install's policy file."
+        for index, rule in enumerate(rules)
+        if LIMIT_LEVELS.index(rule.up_to) > LIMIT_LEVELS.index(limits[rule.caller])
+    ]
 
 
 #: The plain name of each caller of a rule.
@@ -329,14 +331,18 @@ def rule_for(
 ) -> AgentRule | None:
     """The rule that counts for *caller* of *role* calling *connector_id*.
 
-    A Platform Admin counts as ``Admin``. A rule that names the connector
-    wins over a rule without ``connectors`` (when *connector_id* is empty,
-    only unscoped rules match). Between rules that match equally, the
-    stricter one wins (lower ``up_to``).
+    A Platform Admin counts as ``Admin``. Fails closed (returns ``None``)
+    when *connector_id* is missing or blank so an unknown connector never
+    bypasses a stricter connector-scoped rule. Otherwise a rule that names
+    the connector wins over a rule without ``connectors``, and between
+    rules that match equally the stricter one wins (lower ``up_to``).
     """
+    conn = connector_id.strip() if isinstance(connector_id, str) else ""
+    if not conn:
+        return None
     effective_role = "Admin" if role == "Platform Admin" else role
     of_role = [rule for rule in rules if effective_role in rule.roles and rule.caller == caller]
-    named = [rule for rule in of_role if connector_id and connector_id in rule.connectors]
+    named = [rule for rule in of_role if conn in rule.connectors]
     candidates = named or [rule for rule in of_role if not rule.connectors]
     return min(candidates, key=_strictness, default=None)
 

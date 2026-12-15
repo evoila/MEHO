@@ -540,14 +540,14 @@ The steps, in order; the first that fits decides:
 Role refusals are not part of `decide`: `policy_gate` runs them first. A
 hosted agent run asks twice and takes `stricter(a, b)`: `wait` wins.
 
-`cells_of(install_document, tenant_document)` reads the cells from the
-tenant's `agents` rules, the limits from the install's `limits`
-(`agent_limit`), and the stricter approvals from both files. It reads
-only the parts `agents`, `limits` and `approvals`. The cells have no role
-and no connector, so a cell is `run` only when the rules let every role
-that can reach the level run it, on every connector: a rule without
-`connectors` for each such role, and no rule of that role with a lower
-`up_to`.
+`cells_for_call(install_document, tenant_document, role=..., connector_id=...)`
+is what `decide_call` calls on every request: it resolves the matching
+`agents` rule per caller column (`personal_agent`, `service_agent`), role
+(`Platform Admin` counts as `Admin`), and `connector_id` via `rule_for`,
+and fails closed to `PolicyCells.default()` when `connector_id` is missing
+or blank. `cells_of(install_document, tenant_document)` remains available
+for global (unscoped) cell summaries where a cell is `run` only when the
+rules let every eligible role run it on every connector.
 
 ### Who approves
 

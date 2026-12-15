@@ -174,14 +174,16 @@ def test_each_kind_of_agent_has_its_own_outer_limit() -> None:
         ),
         (
             "{name: r, caller: personal_agent, roles: [Admin], up_to: safe, rights_changes: allow}",
-            "`agents[0]`: `rights_changes` needs `connectors`: a rule without connectors "
-            "never allows changes of rights.",
+            "`agents[0].rights_changes` is no longer allowed: an agent rule never lets an "
+            "agent run a change of rights without a person. Remove the key; risk levels "
+            "decide instead.",
         ),
         (
             "{name: r, caller: personal_agent, roles: [Admin], up_to: safe, "
             "connectors: [c-1], rights_changes: yes-please}",
-            "`agents[0].rights_changes` is not a value it can have; use allow, or leave "
-            "the key out.",
+            "`agents[0].rights_changes` is no longer allowed: an agent rule never lets an "
+            "agent run a change of rights without a person. Remove the key; risk levels "
+            "decide instead.",
         ),
         (
             "{name: Not A Name, caller: personal_agent, roles: [Admin], up_to: safe}",
@@ -324,6 +326,10 @@ def test_rule_for_matches_service_agent_and_platform_admin() -> None:
     assert rule_for([svc, personal], "Platform Admin", "c-1", caller="service_agent") == svc
     assert rule_for([svc, personal], "Platform Admin", "c-1", caller="personal_agent") == personal
     assert rule_for([svc], "Admin", "", caller="service_agent") is None
+    assert rule_for([svc], "Admin", "   ", caller="service_agent") is None
+    assert rule_for([svc], "UnknownRole", "c-1", caller="service_agent") is None
+    general = _rule("gen", caller="personal_agent", roles=frozenset({"Admin"}), up_to="caution")
+    assert rule_for([general], "Admin", "", caller="personal_agent") is None
 
 
 def test_rules_above_limits_checks_both_personal_and_service_agent() -> None:
