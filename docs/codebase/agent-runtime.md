@@ -756,7 +756,10 @@ persisted definition (T2 `AgentDefinitionService`), and the durable run row
 - **`stream_events(operator, name, inputs)`** — drives the seam's
   `stream_events` inline (one connection = one run's lifetime), yielding
   `(run_id, AgentRunEvent)` and recording the terminal outcome on the run
-  row so a streamed run is still poll-able afterward.
+  row so a streamed run is still poll-able afterward. An error that ends the
+  loop and is not an event of the run (for example a runtime that fails at
+  the start of its stream) is stored as the run's error: the run ends as
+  failed, and the error goes on to the caller.
 
 ### Whose identity a direct run uses (#4237)
 
@@ -799,6 +802,25 @@ agent never approves. A tenant-admin-only operation (for example
 started it. The run row, the budget check and `poll` / `cancel` still use the
 person's own `Operator`. A child run (`invoke_agent`) inherits the narrowed
 identity of its parent.
+
+The narrowed copy also has no `role_from_platform_admin`, and the run starts
+without the role note of the person's request
+(`auth/current_tenant.py::without_tenant_role_source`, used where
+`_launch_run` starts the loop task and around each step of the loop of
+`stream_events`). So the audit rows of the run's tool calls carry no
+`tenant_role_source: platform_admin`: the agent acts as `operator` at most,
+whatever role the person has. The audit row of the person's own request
+keeps the note.
+
+A streamed run runs in the caller's own context. Only inside a step of the
+run (getting the next event and saving it) is the agent bound as the actor
+and the note cleared. The close of the stream (the heartbeat stop and the
+final run state) binds the agent as the actor, but the caller's note stays
+bound there. At every event the caller gets, and after the stream, the
+caller has its own actor and its own note. So the audit row of the person's
+request names the person and keeps the note, also when the client goes away
+while an event is sent. The tool calls run inside a step, so their rows
+name the agent as the actor.
 
 The policy gate (`operations/_validate.py::policy_gate`) also reads the
 binding. It works out the agent's verdict from its `agent:<name>` grants
