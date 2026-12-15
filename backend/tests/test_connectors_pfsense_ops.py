@@ -1119,9 +1119,14 @@ _CALLER_ADDRESS_OP_IDS = {
 }
 
 
+# The reads of config text: free text in the answer can hold a secret value,
+# so the declared credential fact gives ``dangerous``.
+_CONFIG_TEXT_READ_OP_IDS = {"pfsense.config.show", "pfsense.config.history"}
+
+
 def test_pfsense_read_ops_safe_write_ops_caution_delete_ops_destructive() -> None:
     for op in PFSENSE_OPS:
-        if op.op_id in _DANGEROUS_OP_IDS:
+        if op.op_id in _DANGEROUS_OP_IDS or op.op_id in _CONFIG_TEXT_READ_OP_IDS:
             assert op.safety_level == "dangerous", op.op_id
         elif op.op_id in _DELETE_OP_IDS:
             assert op.safety_level == "destructive", (
@@ -1216,10 +1221,15 @@ def test_pfsense_ops_handler_attrs_exist_on_connector() -> None:
 
 
 def test_pfsense_ops_requires_approval_only_for_governed_ops() -> None:
-    """Only the governed deletes, the filter rule add, the user writes and
-    the reads of a caller address require approval."""
+    """Only the governed deletes, the filter rule add, the user writes, the
+    reads of a caller address and the reads of config text require approval."""
     for op in PFSENSE_OPS:
-        if op.op_id in _DANGEROUS_OP_IDS | _USER_WRITE_OP_IDS | _CALLER_ADDRESS_OP_IDS:
+        if op.op_id in (
+            _DANGEROUS_OP_IDS
+            | _USER_WRITE_OP_IDS
+            | _CALLER_ADDRESS_OP_IDS
+            | _CONFIG_TEXT_READ_OP_IDS
+        ):
             assert op.requires_approval, f"{op.op_id!r} must require approval"
         elif op.op_id in _DELETE_OP_IDS:
             assert op.requires_approval, f"{op.op_id!r} destructive delete must require approval"

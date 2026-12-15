@@ -4088,6 +4088,7 @@ meho pfsense config show [flags]
 
 - `--backplane` — backplane URL (defaults to the URL from the most recent `meho login`)
 - `--json` — emit the full OperationResult envelope as JSON
+- `--section` — return only this top-level element of the configuration, for example filter
 - `--target` — target slug to dispatch against (required)
 
 ### `meho pfsense dhcp`
