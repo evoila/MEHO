@@ -809,6 +809,27 @@ same raise-only update for existing rows. The overlay is keyed on the
 catalog `(product, version)`, like `op_allowlist`. Operator guide:
 `docs/cross-repo/connector-catalog.md`, "Safety overlay".
 
+#### Rules version of an import label (#8129)
+
+An import may use a more exact label than the catalog row: `9.0.2`
+when the catalog row is `9.0`. `rules_version_for` in
+`ingest/rules_version.py` finds the catalog version the label belongs
+to: the label starts with the same numbers, and `x` stands for any
+number (`1.29` belongs to `1.x`). When more than one fits, the one with
+the most numbers wins. The import then runs the allow list, the spec
+corrections, the connector floor, the safety overlay and the attributes
+overlay under that version. The rows keep the typed label in `version`
+(so the connector name does not change) and store the catalog version in
+`endpoint_descriptor.rules_version`. A product with no catalog row has no
+rules version: its rules run under the label, and the column stays
+`NULL`. A product with catalog rows whose versions all miss the label is
+refused before any download (`UnknownRulesVersionError`, a kind of
+`UncoveredVersionLabel`: REST 422, MCP `-32602`). The stored-delete review
+(`delete_review.py`) reads `rules_version`; a row stored before the column
+existed gets it from its label, and a row whose label belongs to no
+catalog version is flagged for a new import. Tests:
+`tests/test_ingest_rules_version.py`.
+
 An ingested read whose answer holds credentials gets two guards, the same
 as its hand-written twin (#4617): a `safety_overlay` rule on its catalog
 row (`caution`, with approval) and a `credential_read` declaration in the

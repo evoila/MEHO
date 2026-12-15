@@ -21,6 +21,11 @@ the floor treats as a removal (the vCenter tag detach actions), or a vendor
 action name that means delete (``POST:/VirtualMachine/{moId}/Destroy_Task``;
 the word list in :mod:`meho_backplane.delete_names`, #4632). A row is
 flagged ``needs_correction`` when it is weaker than that recomputed posture.
+
+The floor and the overlay run under the row's stored ``rules_version``
+(#8129). A row stored before that column existed gets the catalog version
+its label belongs to; when the label belongs to none, the row is flagged
+too: only a new import under a known label can tell which rules hold.
 """
 
 from __future__ import annotations
@@ -31,6 +36,10 @@ from meho_backplane.delete_names import destructive_action_name_in_op_id
 from meho_backplane.operations.ingest._upsert import without_source_marker
 from meho_backplane.operations.ingest.openapi import default_safety_posture
 from meho_backplane.operations.ingest.payload import ConnectorReviewDeleteOp
+from meho_backplane.operations.ingest.rules_version import (
+    UnknownRulesVersionError,
+    rules_version_for,
+)
 from meho_backplane.operations.ingest.safety_floors import (
     apply_safety_floor,
     secret_classes_that_differ,
@@ -47,8 +56,23 @@ __all__ = ["build_delete_review"]
 _SAFETY_RANK: dict[str, int] = {"safe": 0, "caution": 1, "dangerous": 2, "destructive": 3}
 
 
+def _rules_version(
+    row: EndpointDescriptor, scope: ConnectorScope
+) -> str | UnknownRulesVersionError:
+    """The version the row's rules run under, or the refusal of its label."""
+    if row.rules_version is not None:
+        return row.rules_version
+    try:
+        found = rules_version_for(
+            product=scope.product, version=scope.version, impl_id=scope.impl_id
+        )
+    except UnknownRulesVersionError as exc:
+        return exc
+    return found or scope.version
+
+
 def _expected_posture(
-    row: EndpointDescriptor, scope: ConnectorScope, method: str, path: str
+    row: EndpointDescriptor, scope: ConnectorScope, rules: str, method: str, path: str
 ) -> tuple[SafetyLevel, bool, tuple[str, str] | None]:
     """What a fresh ingest of ``(method, path)`` would store today.
 
@@ -72,13 +96,13 @@ def _expected_posture(
     )
     floored = apply_safety_floor(
         product=scope.product,
-        version=scope.version,
+        version=rules,
         impl_id=scope.impl_id,
         proto=proto,
         stored_row=row,
     )
     two_classes = secret_classes_that_differ(
-        product=scope.product, version=scope.version, impl_id=scope.impl_id, proto=proto
+        product=scope.product, version=rules, impl_id=scope.impl_id, proto=proto
     )
     return floored.safety_level, floored.requires_approval, two_classes
 
@@ -115,7 +139,11 @@ def build_delete_review(
         path = row.path or ""
         if not method or not path:
             continue
-        expected_level, expected_approval, two_classes = _expected_posture(row, scope, method, path)
+        rules = _rules_version(row, scope)
+        unknown = rules if isinstance(rules, UnknownRulesVersionError) else None
+        expected_level, expected_approval, two_classes = _expected_posture(
+            row, scope, rules if isinstance(rules, str) else scope.version, method, path
+        )
         if (
             method != "DELETE"
             and expected_level != "destructive"
@@ -130,6 +158,9 @@ def build_delete_review(
         )
         # Every problem that stops a new ingest, in the order the ingest meets them.
         stops: list[str] = []
+        if unknown is not None:
+            needs_correction = True
+            stops.append(str(unknown))
         switch_problem = switch_names_problem(row.parameter_schema, op_id=row.op_id)
         if switch_problem is not None:
             stops.append(
