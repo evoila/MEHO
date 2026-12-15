@@ -263,9 +263,12 @@ async def _with_parents(
 async def role_values(kc: KeycloakAdminClient, user_id: str) -> RoleValues | None:
     """The values that give the person *user_id* their role at sign-in.
 
-    ``None`` when their login is turned off: then they have no role. Raises
-    :class:`RealmUserNotFoundError` when the person does not exist. A failed
-    read raises :class:`~meho_backplane.auth.keycloak_admin.KeycloakAdminError`.
+    ``None`` when their login is turned off, or when a group of theirs and
+    its parent groups carry ``meho_tenant`` values at more than one level,
+    as MEHO cannot tell which of them the token has: then they have no
+    role. Raises :class:`RealmUserNotFoundError` when the person does not
+    exist. A failed read raises
+    :class:`~meho_backplane.auth.keycloak_admin.KeycloakAdminError`.
     """
     status, body = await kc.read(f"/users/{quote(user_id, safe='')}")
     if status == 404:
@@ -279,6 +282,8 @@ async def role_values(kc: KeycloakAdminClient, user_id: str) -> RoleValues | Non
     groups = await _user_groups(kc, user_id)
     parents: dict[str, dict[str, Any]] = {}
     chains = [await _with_parents(kc, group, parents) for group in groups]
+    if any(sum(bool(_strings(g.get("attributes"), "meho_tenant")) for g in c) > 1 for c in chains):
+        return None
 
     def one_value(key: str) -> frozenset[str]:
         return frozenset(

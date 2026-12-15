@@ -72,7 +72,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import quote
@@ -93,7 +93,6 @@ __all__ = [
     "ONLY_ONE_ADMIN",
     "RIGHTS_CHANGE_GUIDE_URL",
     "admin_count",
-    "groups_carry_tenant_values",
     "only_admin_note",
     "platform_admin_count",
     "platform_admin_ids",
@@ -227,8 +226,12 @@ async def _read_list(kc: KeycloakAdminClient, path: str, **params: str) -> list[
     raise _CannotCountError(f"GET {path} has too many pages")
 
 
-async def _all_groups(kc: KeycloakAdminClient) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """Every group at any level, with its attributes (a missing one from the parent)."""
+async def _admin_groups(kc: KeycloakAdminClient, tenant_id: uuid.UUID) -> list[tuple[str, bool]]:
+    """Every group, at any level, that makes its members admins of the tenant.
+
+    Each row is the group id and whether the group gives platform admin rights.
+    """
+    found: list[tuple[str, bool]] = []
     seen = 0
     todo: list[tuple[str, dict[str, Any]]] = [("/groups", {})]
     while todo:
@@ -241,29 +244,11 @@ async def _all_groups(kc: KeycloakAdminClient) -> AsyncIterator[tuple[str, dict[
             if not isinstance(group_id, str) or not group_id:
                 raise _CannotCountError("a group has no id")
             attributes = _inherit(group.get("attributes"), parent_attributes)
-            yield group_id, attributes
+            if _gives_admin(attributes, tenant_id):
+                found.append((group_id, _gives_platform_admin(attributes)))
             if group.get("subGroupCount", 1) != 0:
                 todo.append((f"/groups/{quote(group_id, safe='')}/children", attributes))
-
-
-async def _admin_groups(kc: KeycloakAdminClient, tenant_id: uuid.UUID) -> list[tuple[str, bool]]:
-    """Every group, at any level, that makes its members admins of the tenant.
-
-    Each row is the group id and whether the group gives platform admin rights.
-    """
-    return [
-        (group_id, _gives_platform_admin(attributes))
-        async for group_id, attributes in _all_groups(kc)
-        if _gives_admin(attributes, tenant_id)
-    ]
-
-
-async def groups_carry_tenant_values(kc: KeycloakAdminClient) -> bool:
-    """Whether a group carries a ``meho_tenant`` or ``tenant_id`` value; raises past the cap."""
-    async for _, attributes in _all_groups(kc):
-        if any(_values(attributes, "meho_tenant")) or any(_values(attributes, "tenant_id")):
-            return True
-    return False
+    return found
 
 
 def _is_service_account(user: Mapping[str, Any], prefix: str) -> bool:

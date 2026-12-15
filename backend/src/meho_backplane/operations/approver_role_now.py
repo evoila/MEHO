@@ -11,6 +11,7 @@ the way sign-in gives it. The rules are in ``docs/codebase/run-approvals.md``.
   person and tenant counts, however old. The role stored at the approve
   counts only when MEHO has read no answer for them since it started, or
   when no admin client is set up.
+* The role at the call is never higher than the role stored at the approve.
 * Calls that need the same read wait for one read.
 """
 
@@ -39,7 +40,7 @@ from meho_backplane.auth.realm_users import (
     has_realm_role,
     role_values,
 )
-from meho_backplane.auth.tenant_admins import groups_carry_tenant_values
+from meho_backplane.policy.approvals_part import ROLES
 from meho_backplane.settings import Settings, get_settings
 
 __all__ = ["RoleAtCall", "approver_role_now", "warn_if_role_is_not_read"]
@@ -54,9 +55,6 @@ _KEEP_S: Final[float] = 60.0
 
 #: After a failed read, MEHO reads again only after this many seconds.
 _KEEP_FAILED_S: Final[float] = 5.0
-
-#: The answer whether the realm's groups carry MEHO's values is kept this many seconds.
-_REALM_KEEP_S: Final[float] = 600.0
 
 _PLATFORM_ADMIN: Final[str] = "Platform Admin"
 
@@ -79,10 +77,9 @@ class RoleAtCall:
 
 @dataclass(frozen=True)
 class _Answer:
-    """A read's answer: the role (``None``: no role); with ``stored``, the stored role counts."""
+    """A read's answer: the role (``None``: no role)."""
 
     role: str | None = None
-    stored: bool = False
 
 
 _Key = tuple[str, uuid.UUID, str]
@@ -94,12 +91,8 @@ _kept: dict[_Key, tuple[float, _Answer]] = {}
 #: When the last read of a key failed.
 _failed: dict[_Key, float] = {}
 
-#: Whether the realm's groups carry MEHO's values, per admin URL: (when read; the answer).
-_realm_kept: dict[str, tuple[float, bool]] = {}
-
-#: The reads and the walks of the realm that run now.
+#: The reads that run now.
 _reading: dict[_Key, asyncio.Task[None]] = {}
-_walking: dict[str, asyncio.Task[bool]] = {}
 
 
 def _forget(running: dict[Any, Any], key: Any, task: asyncio.Task[Any]) -> None:
@@ -123,20 +116,6 @@ async def _shared[K, T](
         running[key] = task
         task.add_done_callback(functools.partial(_forget, running, key))
     return await asyncio.shield(task)
-
-
-async def _walk(kc: KeycloakAdminClient, admin_url: str) -> bool:
-    answer = await groups_carry_tenant_values(kc)
-    _realm_kept[admin_url] = (time.monotonic(), answer)
-    return answer
-
-
-async def _realm_uses_values(kc: KeycloakAdminClient, admin_url: str) -> bool:
-    """Whether a group of the realm carries MEHO's values. A failed walk raises."""
-    kept = _realm_kept.get(admin_url)
-    if kept is not None and time.monotonic() - kept[0] < _REALM_KEEP_S:
-        return kept[1]
-    return await _shared(_walking, admin_url, lambda: _walk(kc, admin_url))
 
 
 async def _platform_admin(
@@ -197,8 +176,8 @@ async def _role_of(
             return _Answer()
         return _Answer(role=approver_role_of(group_grant(mine[0].group).role, platform_admin=False))
     if not values.tenant_ids:
-        uses = await _realm_uses_values(kc, settings.keycloak_admin_url)
-        return _Answer() if uses else _Answer(stored=True)
+        # No tenant value of the person or of a group: MEHO cannot see the tenant.
+        return _Answer()
     # A realm without meho_tenant: sign-in reads tenant_id and tenant_role, and
     # refuses a login in two role groups.
     role = _one_role(values.tenant_roles)
@@ -239,6 +218,13 @@ async def _read_and_keep(settings: Settings, key: _Key, person: str, tenant_id: 
         _failed.pop(key, None)
 
 
+def _not_above(role: str | None, stored_role: str | None) -> str | None:
+    """The lower of *role* and *stored_role*; no role when either is none or not a known role."""
+    if role not in ROLES or stored_role not in ROLES:
+        return None
+    return role if ROLES.index(role) <= ROLES.index(stored_role) else stored_role
+
+
 def _admin_client_set_up(settings: Settings) -> bool:
     try:
         KeycloakAdminClient.from_settings(settings)
@@ -269,7 +255,7 @@ async def approver_role_now(
 
     *person* is their Keycloak user id and *stored_role* the role stored at
     the approve. A role of ``None`` means no role: the run approval covers
-    no call.
+    no call. A read role is never higher than *stored_role*.
     """
     settings = get_settings()
     if person is None or not _admin_client_set_up(settings):
@@ -284,6 +270,6 @@ async def approver_role_now(
         newer = _kept.get(key)
         fresh = newer is not None and newer is not kept
         kept = newer
-    if kept is None or kept[1].stored:
+    if kept is None:
         return RoleAtCall(stored_role, "stored")
-    return RoleAtCall(kept[1].role, "realm" if fresh else "last_read")
+    return RoleAtCall(_not_above(kept[1].role, stored_role), "realm" if fresh else "last_read")

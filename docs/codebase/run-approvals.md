@@ -203,32 +203,33 @@ call, it calls `consult_and_record_run_approval`:
     sign-in refuses such a login;
   - the person has no `meho_tenant` value for the row's tenant and is not
     a platform admin;
+  - one of their groups and its parent groups carry `meho_tenant` values at
+    more than one level, as MEHO cannot tell which of them the token has;
   - in a realm whose groups carry `tenant_id` and `tenant_role` but no
     `meho_tenant`: a `tenant_id` value names another tenant, the
     `tenant_role` values are missing, more than one, or unknown, or the
     person is in two role groups by name (`JWT_ROLE_GROUPS`);
-  - the person has no tenant value at all, and a group of the realm
-    carries `meho_tenant` or `tenant_id` (`groups_carry_tenant_values` in
-    `auth/tenant_admins.py`).
-- A platform admin counts as `Platform Admin`: by the `platform_admin`
+  - the person has no tenant value at all: neither they nor a group of
+    theirs carries `meho_tenant` or `tenant_id`. In a realm whose tenant
+    comes from a mapper, and not from such a value, a run approval covers
+    no call.
+- MEHO reads a platform admin from two sources: the `platform_admin`
   value, true only when every value that sign-in can read is `true`
-  (Keycloak reads one group first, and MEHO cannot know which), or by the
-  realm role `JWT_PLATFORM_ADMIN_ROLE_NAME` when it is set. The realm role
-  is read for every person, whatever role was stored at the approve.
-- A read answer is kept for 60 seconds per person and tenant, and the
-  answer about the realm's groups for 10 minutes. So a move to a lower
-  group counts after at most one minute. Calls that need the same read
-  wait for one read.
+  (Keycloak reads one group first, and MEHO cannot know which), and the
+  realm role `JWT_PLATFORM_ADMIN_ROLE_NAME` when it is set.
+- The role at the call is never higher than the stored `approver_role`:
+  MEHO takes the lower of the two. So `Platform Admin` counts only when it
+  is stored and the read gives it. A person moved to a higher group after
+  the approve approves again for the higher role to count.
+- A read answer is kept for 60 seconds per person and tenant. So a move to
+  a lower group counts after at most one minute. Calls that need the same
+  read wait for one read.
 - When a read fails, is refused (403), or takes longer than 2.5 seconds,
   the last answer MEHO read for that person and tenant counts, however
   old. After a failed read MEHO waits 5 seconds before it reads again. The
   stored `approver_role` counts only when MEHO has read no answer for that
-  person and tenant since it started, when no admin client is set up, and
-  for a person with no tenant value in a realm whose groups carry none. A
-  walk of the groups that reaches its cap of 1000 groups is a failed
-  read. A realm that has
-  these values only on users, and on no group, reads as a realm that does
-  not use them. The last answers stay in memory until MEHO stops: one per
+  person and tenant since it started, and when no admin client is set up.
+  The last answers stay in memory until MEHO stops: one per
   person and tenant whose role was read. After a restart, MEHO has no
   last answer, so a failed first read gives the stored role.
 - A role that could not be read writes the warning
