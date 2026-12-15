@@ -5311,6 +5311,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.1</strong></td>
+<td>A hosted agent run that a platform admin starts acts with the agent's own login, with the <code>operator</code> role at most. The audit rows of the run's tool calls carry no <code>tenant_role_source: platform_admin</code> field. In release 0.50.0 and older they could carry it. This holds for new rows: an audit search over rows of release 0.50.0 or older can find tool rows with the field. The audit row of the person's own request keeps the field. The request row of a streamed run that lost its client names the person, not the agent. A streamed run that ends by an error that is not one of its events, for example a runtime that fails at its start, is stored as failed, with the error text. In release 0.50.0 and older such a run could be stored as succeeded.</td>
+<td>None. An audit search on the field finds requests only.</td>
+</tr>
+<tr>
+<td><strong>v0.50.1</strong></td>
 <td>Every start makes the same three changes as the database step of 0.50, ahead of the first request: a per-operation edit with "approval on" becomes the risk level <code>destructive</code>, an "approval off" flag is cleared and the risk level stays, and a live sandbox delete grant ends. So an edit or a grant that 0.49 stores after the database step (with your own PostgreSQL, or with a rolling update) is converted at the next start. A start and a policy edit of the same operation take turns, and the start waits at most 60 seconds for a lock. When it cannot make the changes, MEHO stops its start with a message and serves nothing.</td>
 <td>Make no per-operation edit while a pod of an older release runs. If a start stops with this message, check the database for a session that holds a lock, then start MEHO once more.</td>
 </tr>
