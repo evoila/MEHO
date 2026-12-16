@@ -2040,7 +2040,8 @@ networkPolicy:
   enabled: true
   # -- Namespace label value selecting the ingress controller. `ingress-nginx`
   # is only an example. RKE2 and k3s run Traefik in `kube-system`; set the
-  # namespace of your own controller.
+  # namespace of your own controller. Not used with `global.openshift: true`:
+  # then the rule lets OpenShift's router in by its label.
   ingressControllerNamespace: ingress-nginx
   # -- Let the backplane reach its own console address (`ingress.host`).
   # The first-start `certificate` check opens a TLS connection to it. A

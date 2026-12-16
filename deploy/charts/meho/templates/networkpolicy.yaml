@@ -13,13 +13,20 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # Only the ingress controller's namespace may reach the backplane.
-    # The selector matches RKE2's `ingress-nginx` namespace by default;
-    # override `networkPolicy.ingressControllerNamespace` per environment.
+    # Only the ingress controller may reach the backplane, chosen by the
+    # name of its namespace (`networkPolicy.ingressControllerNamespace`).
+    # With `global.openshift: true` the rule chooses OpenShift's router by
+    # the label OpenShift sets for it instead. In a data center the router
+    # runs on the host network, so its traffic does not come from the
+    # `openshift-ingress` namespace, but this label still matches it.
     - from:
         - namespaceSelector:
             matchLabels:
+              {{- if and .Values.global .Values.global.openshift }}
+              policy-group.network.openshift.io/ingress: ""
+              {{- else }}
               kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressControllerNamespace }}
+              {{- end }}
       ports:
         - port: 8000
           protocol: TCP
