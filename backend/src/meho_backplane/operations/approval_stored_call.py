@@ -11,39 +11,46 @@ operation that reads them
 (:func:`~meho_backplane.operations.grant_approval.register_nobody_approves`)
 must still see the call as it was sent. :func:`stored_call_cannot_run`
 reads the store for it and leaves the stored copy in place, so the
-approved run still finds it.
+approved run still finds it. When the stored copy cannot be read, the
+call cannot run (:data:`STORED_CALL_UNREADABLE`).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import structlog
 
+from meho_backplane.operations.approval_card_inputs import stored_preview_differs
 from meho_backplane.operations.approval_handoff import ApprovalHandoffError
 from meho_backplane.operations.approval_handoff import read as read_handoff
 from meho_backplane.operations.approval_resume_checks import card_of
 from meho_backplane.operations.grant_approval import has_cannot_run_check, nobody_approves_reason
 
 if TYPE_CHECKING:
+    import uuid
+
     from meho_backplane.db.models import ApprovalRequest
 
-__all__ = ["stored_call_cannot_run"]
+__all__ = ["STORED_CALL_UNREADABLE", "stored_call_cannot_run"]
 
 _log = structlog.get_logger(__name__)
 
+#: Why a call cannot run when MEHO cannot read what the encrypted one-time
+#: store keeps for it.
+STORED_CALL_UNREADABLE: Final = (
+    "MEHO cannot read the stored copy of this call, so it cannot check that the call "
+    "can run. Send a new request."
+)
 
-async def _kept_in_store(request: ApprovalRequest) -> dict[str, Any] | None:
+
+async def _kept_in_store(request: ApprovalRequest, handle: uuid.UUID) -> dict[str, Any] | None:
     """What the encrypted one-time store keeps for *request*; ``None`` when it cannot be read."""
     from meho_backplane.db.engine import get_sessionmaker
 
-    if request.execution_handle is None:
-        return None
     try:
         async with get_sessionmaker()() as session:
-            return await read_handoff(
-                session, request.execution_handle, request.id, request.tenant_id
-            )
+            return await read_handoff(session, handle, request.id, request.tenant_id)
     except ApprovalHandoffError:
         _log.warning(
             "approval_stored_call_unreadable",
@@ -58,19 +65,27 @@ async def stored_call_cannot_run(request: ApprovalRequest) -> str | None:
 
     The check gets the params and the preview of the call as the caller
     sent them and as MEHO built it: from the row, or from the encrypted
-    one-time store when the row does not keep them. The store is only read
-    for an operation that has such a check. When the stored copy cannot be
-    read, the check gets what the row holds, and refuses a call it cannot
-    verify. A card that is not an object counts as an empty one
-    (:func:`~meho_backplane.operations.approval_resume_checks.card_of`).
+    one-time store when the request has a stored copy. The store is only
+    read for an operation that has such a check. The call cannot run
+    (:data:`STORED_CALL_UNREADABLE`) when its stored copy cannot be read,
+    or when the card shows another preview than the one MEHO built and the
+    built one is not in the store: the check never decides on what the row
+    holds in their place. A card that is not an object counts as an empty
+    one (:func:`~meho_backplane.operations.approval_resume_checks.card_of`).
     """
     if not has_cannot_run_check(request.op_id):
         return None
     params: Any = request.params
     card: Any = card_of(request)
-    kept = await _kept_in_store(request)
-    if kept is not None:
+    built_preview = False
+    if request.execution_handle is not None:
+        kept = await _kept_in_store(request, request.execution_handle)
+        if kept is None:
+            return STORED_CALL_UNREADABLE
         params = kept.get("params")
         if "preview" in kept:
             card = {**card, "preview": kept["preview"]}
+            built_preview = True
+    if stored_preview_differs(card) and not built_preview:
+        return STORED_CALL_UNREADABLE
     return await nobody_approves_reason(request.op_id, card, params, request.tenant_id, stored=True)

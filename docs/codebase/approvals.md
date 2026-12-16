@@ -613,8 +613,10 @@ Two kinds of rows carry a keyed hash of a call's params:
     the call can still run (`register_nobody_approves`, the policy
     import) reads the params and the built preview from the handoff and
     leaves them there (`stored_call_cannot_run` in
-    `operations/approval_stored_call.py`). When it cannot read them, it
-    refuses the approval. The REST and MCP approval tools leave the two
+    `operations/approval_stored_call.py`). When it cannot read them, or
+    when the card shows another preview and the built one is not in the
+    handoff, it answers that the call cannot run, on its own, before the
+    check runs: no one may approve it, and a new request is needed. The REST and MCP approval tools leave the two
     card keys `stored_preview_differs` and `call_facts` out.
     The approved run reads the params from the
     handoff once and checks them against `params_hash`. A re-run of a

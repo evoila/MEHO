@@ -35,6 +35,7 @@ from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
 from meho_backplane.operations import (
     approval_state_pin,
     dispatch,
+    grant_approval,
     reset_dispatcher_caches,
 )
 from meho_backplane.operations._preview import PreviewContext, register_preview_builder
@@ -47,6 +48,8 @@ from meho_backplane.operations.approval_handoff import (
 from meho_backplane.operations.approval_handoff import discard as discard_handoff
 from meho_backplane.operations.approval_handoff import store as store_handoff
 from meho_backplane.operations.approval_queue import (
+    ApprovalNotFoundError,
+    approve_request,
     expire_stale_requests,
     expiry_operator,
     reject_request,
@@ -54,6 +57,10 @@ from meho_backplane.operations.approval_queue import (
     withdraw_request,
 )
 from meho_backplane.operations.approval_rerun import RerunRefusal, _static_refusal
+from meho_backplane.operations.approval_stored_call import (
+    STORED_CALL_UNREADABLE,
+    stored_call_cannot_run,
+)
 from meho_backplane.operations.approval_stored_values import hide_values_of_requests_that_cannot_run
 from meho_backplane.operations.dispatcher import HANDOFF_KEY_MISSING_REASON
 from meho_backplane.redaction.address_secret import ADDRESS_SECRET_MARKER
@@ -64,6 +71,7 @@ from . import _approval_address_helpers as a
 from . import _composite_wait_audit_helpers as h
 
 _PARAM_MARKER = "[REDACTED:param_name]"
+_OTHER_TENANT_ID = UUID("00000000-0000-0000-0000-00000000427b")
 _LOGIN = "reader" + ":" + a.VALUE
 
 #: Each form of an address with a secret part, as the params of one call.
@@ -612,3 +620,131 @@ async def test_the_clean_up_of_requests_that_cannot_run_hides_the_address_on_the
 
     assert count.params_hidden == 1
     assert a.VALUE not in _row_text(await h.request(row.id))
+
+
+@pytest.fixture
+def checks_seen(monkeypatch: pytest.MonkeyPatch) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """A check of whether a download can run; it records the card preview and params it got."""
+    seen: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    async def _check(
+        preview: dict[str, Any], params: dict[str, Any], tenant_id: UUID, stored: bool
+    ) -> str | None:
+        if stored:
+            seen.append((preview, params))
+        return None
+
+    monkeypatch.setitem(grant_approval._NOBODY_APPROVES, a.DOWNLOAD_OP_ID, _check)
+    return seen
+
+
+async def _replace_store_entry(row: ApprovalRequest, payload: dict[str, Any] | None) -> None:
+    """Replace the stored copy of *row* with *payload*, or with a text that cannot be read."""
+    async with get_sessionmaker()() as s:
+        if payload is None:
+            entry = (await s.scalars(select(ApprovalExecutionPayload))).one()
+            entry.ciphertext = b"not a stored copy"
+        else:
+            await discard_handoff(s, row.id, row.tenant_id)
+            await s.flush()
+            handle = store_handoff(s, row.id, row.tenant_id, payload)
+            stored = await s.get(ApprovalRequest, row.id)
+            assert stored is not None
+            stored.execution_handle = handle
+        await s.commit()
+
+
+async def test_the_check_of_a_stored_call_reads_the_call_as_it_was_sent(
+    ops: AsyncSession, checks_seen: list[tuple[dict[str, Any], dict[str, Any]]]
+) -> None:
+    async def _card(ctx: PreviewContext) -> dict[str, Any]:
+        return {"after_spec": ctx.params["spec"]}
+
+    register_preview_builder(a.DOWNLOAD_OP_ID, _card)
+    params = {"spec": _spec(a.with_query("sig", separator=";"))}
+    row = await _wait(a.DOWNLOAD_OP_ID, params)
+
+    assert await stored_call_cannot_run(row) is None
+
+    assert checks_seen == [({"after_spec": params["spec"]}, params)]
+    assert await _store_entries(row.id) == 1
+
+
+@pytest.mark.parametrize("how", ["gone", "unreadable"])
+async def test_a_stored_call_whose_stored_copy_cannot_be_read_cannot_run(
+    ops: AsyncSession, checks_seen: list[tuple[dict[str, Any], dict[str, Any]]], how: str
+) -> None:
+    row = await _wait(a.DOWNLOAD_OP_ID, {"source_address": a.with_login()})
+    if how == "gone":
+        async with get_sessionmaker()() as s:
+            await discard_handoff(s, row.id, row.tenant_id)
+            await s.commit()
+    else:
+        await _replace_store_entry(row, None)
+
+    assert await stored_call_cannot_run(row) == STORED_CALL_UNREADABLE
+
+    assert checks_seen == []
+
+
+async def test_a_stored_call_whose_built_preview_is_not_in_the_store_cannot_run(
+    ops: AsyncSession, checks_seen: list[tuple[dict[str, Any], dict[str, Any]]]
+) -> None:
+    async def _card(ctx: PreviewContext) -> dict[str, Any]:
+        return {"after_spec": ctx.params["spec"]}
+
+    register_preview_builder(a.DOWNLOAD_OP_ID, _card)
+    params = {"spec": _spec(a.with_query("sig", separator=";"))}
+    row = await _wait(a.DOWNLOAD_OP_ID, params)
+    assert row.proposed_effect[STORED_PREVIEW_DIFFERS] is True
+    await _replace_store_entry(row, {"params": params, "resume_parent": None})
+
+    assert await stored_call_cannot_run(await h.request(row.id)) == STORED_CALL_UNREADABLE
+
+    assert checks_seen == []
+
+
+async def test_a_stored_call_with_no_stored_copy_and_a_preview_that_differs_cannot_run(
+    ops: AsyncSession, checks_seen: list[tuple[dict[str, Any], dict[str, Any]]]
+) -> None:
+    row = await _wait(a.DOWNLOAD_OP_ID, {"name": "web"})
+    assert row.execution_handle is None
+    row.proposed_effect = {**row.proposed_effect, STORED_PREVIEW_DIFFERS: True}
+
+    assert await stored_call_cannot_run(row) == STORED_CALL_UNREADABLE
+
+    assert checks_seen == []
+
+
+async def test_a_second_tenant_cannot_read_approve_or_run_the_stored_call_of_the_first(
+    ops: AsyncSession, checks_seen: list[tuple[dict[str, Any], dict[str, Any]]]
+) -> None:
+    params = {"source_address": a.with_login()}
+    row = await _wait(a.DOWNLOAD_OP_ID, params)
+    other = h.operator(sub="op-approver", tenant_id=_OTHER_TENANT_ID)
+    # A request of the second tenant that names the stored copy of the first.
+    copied = ApprovalRequest(
+        **{
+            c.name: getattr(row, c.name)
+            for c in ApprovalRequest.__table__.columns
+            if c.name != "tenant_id"
+        },
+        tenant_id=_OTHER_TENANT_ID,
+    )
+
+    assert await stored_call_cannot_run(copied) == STORED_CALL_UNREADABLE
+    assert checks_seen == []
+    async with get_sessionmaker()() as s:
+        with pytest.raises(ApprovalNotFoundError):
+            await approve_request(s, row.id, operator=other, params=None)
+    approved = await h.approve(row.id)
+    with pytest.raises(ApprovalNotFoundError):
+        await resume_dispatch_after_approval(operator=other, request=approved, params=None)
+
+    assert a.received == []
+    assert await _store_entries(row.id) == 1
+    result = await resume_dispatch_after_approval(
+        operator=h.operator(sub="op-approver"), request=approved, params=None
+    )
+    assert result.status == "ok", result.error
+    assert a.received == [(a.DOWNLOAD_OP_ID, params)]
