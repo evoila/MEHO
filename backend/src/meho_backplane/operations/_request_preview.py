@@ -70,6 +70,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import structlog
 
+from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.operator import Operator
 from meho_backplane.connectors import resolve_connector_or_label
 from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
@@ -694,8 +695,7 @@ async def _stop_of_the_call(
         return {**envelope, **governance}
     return {
         **envelope,
-        "safety_level": descriptor.safety_level,
-        "requires_approval": descriptor.requires_approval,
+        **_level_fields(descriptor, None),
         "policy_verdict": PermissionVerdict.DENY.value,
         "policy_reason": reveal_refusal(operator)[1],
     }
@@ -786,7 +786,11 @@ async def governance_and_gate(
 ) -> tuple[dict[str, Any], PermissionVerdict]:
     """The risk level and the policy verdict for this caller and target (#4923).
 
-    ``safety_level`` and ``requires_approval`` come off the descriptor.
+    ``safety_level`` is the level in force the gate decided with, as the
+    approval card holds it, and ``registered_level`` is the level of the
+    operation's own row (:func:`_level_fields`, #8077): a multi-step
+    operation that a write step raises shows the raised level, also when
+    the call runs at once. ``requires_approval`` comes off the descriptor.
     ``policy_verdict`` is what the dispatcher would do with the call —
     ``auto-execute``, ``needs-approval`` or ``deny`` — from the same
     :func:`~meho_backplane.operations._validate.policy_gate` the dispatcher
@@ -853,13 +857,49 @@ async def governance_and_gate(
             reason = f"{reason}; but {step_reason}" if reason else step_reason
     # One rule for the final answer: the audit row names it.
     keep_preview_rule(final_rule(stamp, verdict, step_stamp))
-    fields = {
-        "safety_level": descriptor.safety_level,
-        "requires_approval": descriptor.requires_approval,
-        "policy_verdict": verdict.value,
-        "policy_reason": reason,
-    }
+    level = stamp.level if stamp is not None else None
+    if level is None:
+        # A refusal before the policy model works out no level: show the one the call has.
+        level = await _level_in_force(operator, descriptor, target, params)
+    fields = _level_fields(descriptor, level)
+    fields["policy_verdict"] = verdict.value
+    fields["policy_reason"] = reason
     return fields, gate_verdict
+
+
+async def _level_in_force(
+    operator: Operator, descriptor: EndpointDescriptor, target: Any, params: dict[str, Any]
+) -> str:
+    """The level in force of the call, as the policy gate works it out; it decides nothing."""
+    # Imported lazily: the decision code imports this module's importers.
+    from meho_backplane.operations.call_level import call_level
+    from meho_backplane.operations.decide_call import machine_call
+
+    found = await call_level(
+        operator.tenant_id,
+        descriptor,
+        target,
+        params,
+        machine=machine_call(operator, resolve_actor_sub()),
+    )
+    return found.level
+
+
+def _level_fields(descriptor: EndpointDescriptor, level_in_force: str | None) -> dict[str, Any]:
+    """``safety_level``, ``registered_level`` and ``requires_approval`` of a preview (#8077).
+
+    The levels as the approval card holds them
+    (:func:`~meho_backplane.operations.dispatcher.stamp_card_levels`):
+    ``safety_level`` is the level in force the policy gate decided with,
+    never below the row's level; ``registered_level`` is the level of the
+    operation's own row. With no *level_in_force* both are the row's level.
+    """
+    # Imported lazily: the dispatcher imports this module at load time.
+    from meho_backplane.operations.dispatcher import stamp_card_levels
+
+    fields: dict[str, Any] = {"requires_approval": descriptor.requires_approval}
+    stamp_card_levels(fields, descriptor.safety_level, level_in_force)
+    return fields
 
 
 def _invalid_params_envelope(
@@ -1148,7 +1188,7 @@ async def preview_dispatch(
     ``unknown_connector`` / ``target_required`` /
     ``target_connector_mismatch`` / ``connector_not_allowed`` /
     ``unqualified_target_version``) carries
-    ``safety_level``,
+    ``safety_level`` (the level in force), ``registered_level`` (#8077),
     ``requires_approval``, ``policy_verdict`` and ``policy_reason`` (#4923).
     On ``ok``: ``method``, ``resolved_path``, ``query``, ``redacted_body``,
     ``preview_hash`` (#3197 — the binding a caller presents on the governed

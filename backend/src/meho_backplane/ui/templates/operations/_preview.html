@@ -58,6 +58,16 @@
       <span class="text-xs text-subtle">not sent &middot; not run</span>
     </div>
 
+    {#- The level MEHO decides this call at, and the row's own level when it is lower (#8077). -#}
+    {% if envelope.get("safety_level") %}
+      <p class="text-xs" data-preview-level>
+        Risk level: <span class="font-semibold">{{ envelope.safety_level }}</span>
+        {%- if envelope.get("registered_level") and envelope.registered_level != envelope.safety_level %}
+          (registered at {{ envelope.registered_level }})
+        {%- endif %}
+      </p>
+    {% endif %}
+
     {#- Method + resolved path: the literal line meho would put on the wire. -#}
     <div>
       <div class="meho-overline mb-1">Request line</div>

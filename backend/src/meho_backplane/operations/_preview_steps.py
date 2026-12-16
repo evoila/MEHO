@@ -19,7 +19,10 @@ run, because it never contacts the target. So it checks every listed step
 that is not a declared read (its own registered row declares the effect
 ``read``), and the call reads as covered only when each of them is. A
 declared read that writes or makes a credential (its declared class) is
-checked too, because the step gate makes it wait. That can say "waits"
+checked too, because the step gate makes it wait. For an agent's call the
+declared reads are checked as well, each at its own level, because an
+agent grant can ask approval for a read alone (#8027); a read counts only
+when it waits. That can say "waits"
 for a call that then does not need the step; it never says "runs at
 once" for a call whose step will wait.
 
@@ -72,6 +75,7 @@ from meho_backplane.operations.deny_reasons import (
 from meho_backplane.operations.governed_subops import steps_declared
 from meho_backplane.operations.write_steps import (
     WriteStep,
+    declared_read_steps,
     declared_write_steps,
 )
 from meho_backplane.policy.stamp import forget_rule, keep_rule, take_rule
@@ -129,6 +133,33 @@ async def _step_verdict(
     )
 
 
+def _steps_to_check(
+    operator: Operator, op_id: str, connector_id: str
+) -> list[tuple[WriteStep, bool]]:
+    """The steps the preview checks, each with ``True`` for a write step.
+
+    The write steps; for an agent's call the read steps too, because an
+    agent grant can ask approval for a read step alone (#8027).
+    """
+    steps = [(step, True) for step in declared_write_steps(op_id, connector_id)]
+    if agent_acts(operator):
+        steps += [(step, False) for step in declared_read_steps(op_id, connector_id)]
+    return steps
+
+
+def _counted(verdict: PermissionVerdict, *, write: bool) -> PermissionVerdict:
+    """The verdict of a step as the preview counts it.
+
+    A read step counts only when it waits; the up-front check refuses no
+    read. Any other answer of a read step reads as "runs", and its kept
+    rule is dropped.
+    """
+    if write or verdict is PermissionVerdict.NEEDS_APPROVAL:
+        return verdict
+    forget_rule()
+    return PermissionVerdict.AUTO_EXECUTE
+
+
 async def preview_step_verdict(
     *,
     operator: Operator,
@@ -140,7 +171,10 @@ async def preview_step_verdict(
     """The verdict of the operation's write steps, or ``None`` when all may run.
 
     ``None`` also when the operation lists no steps. A denied step gives
-    ``DENY``; else a step that waits gives ``NEEDS_APPROVAL``. The reason
+    ``DENY``; else a step that waits gives ``NEEDS_APPROVAL``. For an
+    agent's call (:func:`agent_acts`) the declared read steps are checked
+    too, each at its own level, and a read step counts only when it waits:
+    an agent grant can ask approval for a read alone (#8027). The reason
     names the steps, and says both cases for a step that waits only in a
     protected realm. The steps come from
     :func:`~meho_backplane.operations.write_steps.declared_write_steps`, with
@@ -156,7 +190,7 @@ async def preview_step_verdict(
     waiting: list[str] = []
     realm_not_known: list[str] = []
     waiting_rule = None
-    for step in declared_write_steps(op_id, connector_id):
+    for step, write in _steps_to_check(operator, op_id, connector_id):
         step_op_id = step.op_id
         verdict, reason = await _step_verdict(
             operator=operator,
@@ -165,6 +199,7 @@ async def preview_step_verdict(
             documents=documents,
             connector_id=connector_id,
         )
+        verdict = _counted(verdict, write=write)
         if verdict is PermissionVerdict.DENY:
             return verdict, f"the step {step_op_id} is denied: {reason or 'denied'}"
         if verdict is PermissionVerdict.NEEDS_APPROVAL:

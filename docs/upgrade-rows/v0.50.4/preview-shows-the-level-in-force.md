@@ -1,0 +1,5 @@
+## Note
+A preview (`preview_operation`, `POST /api/v1/operations/preview`, `meho operation preview`, the Operations page of the web console) now gives in `safety_level` the risk level MEHO decides the call at, as the approval card does, also when the call runs at once or is refused, and gives the level of the operation's own row in the new field `registered_level`. Before, `safety_level` was the row's level, and the level in force was only in the text of `policy_reason`. So a multi-step operation registered at `caution` with a write step now previews `safety_level: "dangerous"` and `registered_level: "caution"`. For an agent's call, the preview of a multi-step operation now also says "waits" when an agent grant asks approval for one of its read steps, as the call does. No decision changes. See https://github.com/evoila/meho/blob/main/docs/codebase/dispatch-request-preview.md.
+
+## Action
+A script or an agent that read `safety_level` of a preview as the row's level reads `registered_level` instead. No schema action.
