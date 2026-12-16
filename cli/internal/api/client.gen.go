@@ -7202,10 +7202,11 @@ type ExplainTodayVerdict string
 
 // FactsConfirmation Who confirmed the facts of an imported operation's group, and when.
 //
-// “confirmed“ is “false“ when nobody confirmed the group, or when the
-// operation is in no group; then “confirmed_by“ and “confirmed_at“ are
-// “null“. “confirmed_by“ is a person's sign-in id, or
-// “pack:<product>/<version>“ when a connector pack confirmed the group.
+// “confirmed“ is “false“ when nobody confirmed the group, when the
+// operation is in no group, or when the confirmation is not whole; then
+// “confirmed_by“ and “confirmed_at“ are “null“. “confirmed_by“ is a
+// person's sign-in id, or “pack:<product>/<version>“ when a connector
+// pack confirmed the group. “confirmed_at“ is in UTC.
 type FactsConfirmation struct {
 	Confirmed   bool       `json:"confirmed"`
 	ConfirmedAt *time.Time `json:"confirmed_at"`
@@ -9027,15 +9028,8 @@ type OperationDescriptor struct {
 	Description       *string `json:"description"`
 
 	// Facts The nine facts the policy model reads. ``null`` means "not stored".
-	Facts StoredFacts `json:"facts"`
-
-	// FactsConfirmation Who confirmed the facts of an imported operation's group, and when.
-	//
-	// ``confirmed`` is ``false`` when nobody confirmed the group, or when the
-	// operation is in no group; then ``confirmed_by`` and ``confirmed_at`` are
-	// ``null``. ``confirmed_by`` is a person's sign-in id, or
-	// ``pack:<product>/<version>`` when a connector pack confirmed the group.
-	FactsConfirmation FactsConfirmation       `json:"facts_confirmation"`
+	Facts             StoredFacts             `json:"facts"`
+	FactsConfirmation *FactsConfirmation      `json:"facts_confirmation"`
 	GroupId           *openapi_types.UUID     `json:"group_id"`
 	GroupKey          *string                 `json:"group_key"`
 	HandlerRef        *string                 `json:"handler_ref"`

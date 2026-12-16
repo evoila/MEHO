@@ -38906,7 +38906,7 @@
           "confirmed_at"
         ],
         "title": "FactsConfirmation",
-        "description": "Who confirmed the facts of an imported operation's group, and when.\n\n``confirmed`` is ``false`` when nobody confirmed the group, or when the\noperation is in no group; then ``confirmed_by`` and ``confirmed_at`` are\n``null``. ``confirmed_by`` is a person's sign-in id, or\n``pack:<product>/<version>`` when a connector pack confirmed the group."
+        "description": "Who confirmed the facts of an imported operation's group, and when.\n\n``confirmed`` is ``false`` when nobody confirmed the group, when the\noperation is in no group, or when the confirmation is not whole; then\n``confirmed_by`` and ``confirmed_at`` are ``null``. ``confirmed_by`` is a\nperson's sign-in id, or ``pack:<product>/<version>`` when a connector\npack confirmed the group. ``confirmed_at`` is in UTC."
       },
       "FeatureStatus": {
         "properties": {
@@ -41893,7 +41893,11 @@
             "$ref": "#/components/schemas/StoredFacts"
           },
           "facts_confirmation": {
-            "$ref": "#/components/schemas/FactsConfirmation",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FactsConfirmation"
+              }
+            ],
             "nullable": true
           }
         },

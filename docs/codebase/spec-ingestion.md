@@ -1842,8 +1842,11 @@ the operation.
   suggestion. A fact that is not stored is `null`. For an imported
   operation, `facts_confirmation` says who confirmed its group and when
   (`confirmed`, `confirmed_by`, `confirmed_at`); `confirmed` is false for a
-  group nobody confirmed and for an operation in no group. For any other
-  operation `facts_confirmation` is `null`.
+  group nobody confirmed and for an operation in no group. It is also false
+  when the confirmation is not whole: a blank name, no time, or a stored
+  answer missing on the operation. Only a group of the operation's own
+  tenant counts, and `confirmed_at` is in UTC. For any other operation
+  `facts_confirmation` is `null`.
 - **See which groups still wait.** `GET /api/v1/connectors/imported-groups`
   (`api/v1/connectors_imported_groups.py`), or the CLI verb
   `meho connector groups [connector_id] [--unconfirmed] [--json]`. One row

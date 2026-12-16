@@ -87,7 +87,7 @@ from typing import Annotated, Any, Final, Literal, get_args
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, WithJsonSchema
 from pydantic.json_schema import SkipJsonSchema
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
@@ -2307,7 +2307,13 @@ async def describe_descriptor(
     async with sessionmaker() as session:
         result = await session.execute(
             select(EndpointDescriptor, OperationGroup)
-            .outerjoin(OperationGroup, EndpointDescriptor.group_id == OperationGroup.id)
+            .outerjoin(
+                OperationGroup,
+                and_(
+                    EndpointDescriptor.group_id == OperationGroup.id,
+                    EndpointDescriptor.tenant_id.is_not_distinct_from(OperationGroup.tenant_id),
+                ),
+            )
             .where(EndpointDescriptor.id == descriptor_id)
         )
         row = result.first()

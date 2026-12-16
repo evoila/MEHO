@@ -13,19 +13,25 @@
 * Another tenant gets ``404`` for a tenant's imported operation, and a
   tenant's confirmation of its own copy does not show on another tenant's
   copy. A Reader gets ``403``, as before.
+* Bad cases: an unknown id gets ``404`` and a malformed id gets ``422``. A
+  confirmation that is not whole (a stored answer missing, a blank name, no
+  time) reads as not confirmed. A group of another tenant never confirms an
+  operation. A stored fact MEHO does not know raises instead of showing. A
+  built-in multi-step operation has no group confirmation.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from meho_backplane.api.v1.connectors_group_attributes import (
     router as group_attributes_router,
@@ -36,6 +42,7 @@ from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationGroup
 from meho_backplane.middleware import RequestContextMiddleware
+from meho_backplane.operations.stored_facts_read import facts_confirmation, stored_facts
 from meho_backplane.settings import get_settings
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
@@ -220,6 +227,7 @@ async def test_confirmed_group_shows_the_confirmed_facts_and_who_confirmed(
     shown_at = datetime.fromisoformat(confirmation["confirmed_at"]).replace(tzinfo=None)
     stored_at = datetime.fromisoformat(confirm.json()["attributes_confirmed_at"])
     assert shown_at == stored_at.replace(tzinfo=None)
+    assert datetime.fromisoformat(confirmation["confirmed_at"]).utcoffset() == timedelta(0)
 
 
 @pytest.mark.asyncio
@@ -366,3 +374,179 @@ async def test_reader_and_operator_cannot_read_the_facts(client: TestClient) -> 
         response = _read(client, tenant, ids["GET:/items"], role=role)
         assert response.status_code == 403, role
         assert "facts" not in response.text
+
+
+_NOT_CONFIRMED = {"confirmed": False, "confirmed_by": None, "confirmed_at": None}
+
+
+async def _change_group(tenant_id: uuid.UUID | None, **values: Any) -> None:
+    async with get_sessionmaker()() as session:
+        group = (
+            await session.execute(
+                select(OperationGroup).where(
+                    OperationGroup.tenant_id == tenant_id, OperationGroup.group_key == _GROUP
+                )
+            )
+        ).scalar_one()
+        for name, value in values.items():
+            setattr(group, name, value)
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_unknown_id_gets_404_and_malformed_id_gets_422(client: TestClient) -> None:
+    tenant = uuid.uuid4()
+
+    unknown = _read(client, tenant, uuid.uuid4())
+    malformed = _send(client, tenant, "GET", "/api/v1/operations/not-a-uuid")
+
+    assert unknown.status_code == 404
+    assert "facts" not in unknown.text
+    assert malformed.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_confirmed_group_with_a_missing_stored_answer_is_not_confirmed(
+    client: TestClient,
+) -> None:
+    tenant = uuid.uuid4()
+    ids = await _seed_import(tenant_id=tenant)
+    assert _send(client, tenant, "POST", _CONFIRM, body={"as_suggested": True}).status_code == 200
+    async with get_sessionmaker()() as session:
+        row = await session.get(EndpointDescriptor, ids["GET:/items"])
+        assert row is not None
+        row.deletes = None
+        await session.commit()
+
+    missing = _read(client, tenant, ids["GET:/items"]).json()
+    whole = _read(client, tenant, ids["POST:/items"]).json()
+
+    assert missing["facts"]["deletes"] is None
+    assert missing["facts_confirmation"] == _NOT_CONFIRMED
+    assert whole["facts_confirmation"]["confirmed"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("confirmed_by", ["", "   "])
+async def test_blank_confirmed_by_is_not_confirmed(client: TestClient, confirmed_by: str) -> None:
+    tenant = uuid.uuid4()
+    ids = await _seed_import(tenant_id=tenant)
+    assert _send(client, tenant, "POST", _CONFIRM, body={"as_suggested": True}).status_code == 200
+    await _change_group(tenant, attributes_confirmed_by=confirmed_by)
+
+    response = _read(client, tenant, ids["GET:/items"])
+
+    assert response.status_code == 200, response.text
+    assert response.json()["facts_confirmation"] == _NOT_CONFIRMED
+
+
+@pytest.mark.asyncio
+async def test_confirmed_by_without_a_time_is_not_confirmed(client: TestClient) -> None:
+    tenant = uuid.uuid4()
+    ids = await _seed_import(tenant_id=tenant)
+    assert _send(client, tenant, "POST", _CONFIRM, body={"as_suggested": True}).status_code == 200
+    await _change_group(tenant, attributes_confirmed_at=None)
+
+    response = _read(client, tenant, ids["GET:/items"])
+
+    assert response.status_code == 200, response.text
+    assert response.json()["facts_confirmation"] == _NOT_CONFIRMED
+
+
+@pytest.mark.asyncio
+async def test_group_of_another_tenant_does_not_confirm_an_operation(
+    client: TestClient,
+) -> None:
+    owner, other = uuid.uuid4(), uuid.uuid4()
+    await _seed_import(tenant_id=owner)
+    assert _send(client, owner, "POST", _CONFIRM, body={"as_suggested": True}).status_code == 200
+    other_ids = await _seed_import(tenant_id=other, grouped=False)
+    # A row of one tenant that points at the confirmed group of another tenant.
+    async with get_sessionmaker()() as session:
+        owner_group = (
+            await session.execute(select(OperationGroup).where(OperationGroup.tenant_id == owner))
+        ).scalar_one()
+        row = await session.get(EndpointDescriptor, other_ids["GET:/items"])
+        assert row is not None
+        row.group_id = owner_group.id
+        for name, value in _answer("GET:/items", effect="read").items():
+            if name not in ("op_id", "credential", "caller_address"):
+                setattr(row, name, value)
+        await session.commit()
+
+    response = _read(client, other, other_ids["GET:/items"])
+
+    assert response.status_code == 200, response.text
+    assert response.json()["group_key"] is None
+    assert response.json()["facts_confirmation"] == _NOT_CONFIRMED
+    assert "op-tenant_admin" not in response.text
+
+
+def _row(**values: Any) -> EndpointDescriptor:
+    base: dict[str, Any] = {
+        "tenant_id": None,
+        "product": "facts-bad",
+        "version": "1.x",
+        "impl_id": "facts-bad",
+        "op_id": "facts.bad",
+        "source_kind": "typed",
+        "parameter_schema": {"type": "object"},
+    }
+    base.update(values)
+    return EndpointDescriptor(**base)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        _row(effect="delete"),
+        _row(credential="root"),
+        _row(source_kind="ingested", op_id="GET:/items", effect="write"),
+    ],
+    ids=["unknown-effect", "unknown-credential", "imported-unknown-effect"],
+)
+def test_unknown_stored_fact_raises_instead_of_showing(row: EndpointDescriptor) -> None:
+    with pytest.raises(ValueError, match="unknown"):
+        stored_facts(row)
+
+
+def test_confirmation_time_is_given_in_utc() -> None:
+    group = OperationGroup(
+        attributes_confirmed_by="op-admin",
+        attributes_confirmed_at=datetime(2026, 1, 2, 3, 4, 5),
+    )
+    row = _row(
+        source_kind="ingested",
+        op_id="GET:/items",
+        **{name: value for name, value in _answer("GET:/items").items() if name != "op_id"},
+    )
+
+    confirmation = facts_confirmation(row, group)
+
+    assert confirmation is not None
+    assert confirmation.confirmed is True
+    assert confirmation.confirmed_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_built_in_multi_step_operation_has_no_group_confirmation(
+    client: TestClient,
+) -> None:
+    async with get_sessionmaker()() as session:
+        composite = _row(
+            product="facts-composite",
+            impl_id="facts-composite",
+            op_id="facts.multi_step",
+            source_kind="composite",
+            handler_ref="tests.facts:multi_step",
+            safety_level="caution",
+            requires_approval=False,
+        )
+        session.add(composite)
+        await session.commit()
+
+    response = _read(client, uuid.uuid4(), composite.id)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["facts_confirmation"] is None
+    assert facts_confirmation(composite, None) is None
