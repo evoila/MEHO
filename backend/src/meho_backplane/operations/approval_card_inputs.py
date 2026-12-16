@@ -92,24 +92,39 @@ def _echo_shown(echo: Any, hidden_name: str | None) -> Any:
     return shown
 
 
+def _hidden_texts(node: Any, out: dict[str, str]) -> None:
+    """Collect every non-empty string value of a declared hidden input for card replacement."""
+    if isinstance(node, str):
+        if node and node != HIDDEN_PARAM_MARKER:
+            out.setdefault(node, HIDDEN_PARAM_MARKER)
+    elif isinstance(node, Mapping):
+        for value in node.values():
+            _hidden_texts(value, out)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            _hidden_texts(item, out)
+
+
 @dataclass(frozen=True)
 class _SecretInputs:
     """What the inputs of a call hold that a card must not repeat."""
 
-    #: Each input text with a secret part of an address, and each address
-    #: inside it, with its shown form. The longest text first: a short
-    #: input may be a part of a long one.
+    #: Each input text with a secret part of an address, each address
+    #: inside it, and any declared hidden input text, with its shown form.
+    #: The longest text first: a short input may be a part of a long one.
     repeats: Mapping[str, str]
     #: Each secret part itself, as the inputs write it.
     parts: frozenset[str]
 
     @classmethod
-    def of(cls, *inputs: Any) -> _SecretInputs:
+    def of(cls, *inputs: Any, hidden_value: Any = None) -> _SecretInputs:
         repeats: dict[str, str] = {}
         parts: set[str] = set()
         for node in inputs:
             address_texts(node, repeats)
             secret_parts(node, parts)
+        if hidden_value is not None:
+            _hidden_texts(hidden_value, repeats)
         ordered = dict(sorted(repeats.items(), key=lambda item: -len(item[0])))
         return cls(ordered, frozenset(parts))
 
@@ -186,7 +201,10 @@ def card_without_secret_inputs(
     made by an older release) is read the same way. *card* is never changed.
     """
     hidden_name = hidden_stored_param(op_id, params) if params is not None else None
-    inputs = _SecretInputs.of(params, resume_parent, card.get(_ECHO_KEY))
+    hidden_value = (
+        params.get(hidden_name) if hidden_name is not None and isinstance(params, Mapping) else None
+    )
+    inputs = _SecretInputs.of(params, resume_parent, card.get(_ECHO_KEY), hidden_value=hidden_value)
     shown: dict[str, Any] = {}
     for key, value in card.items():
         if key in _OWN_KEYS:

@@ -479,3 +479,55 @@ def test_a_stored_card_is_cleaned_from_its_own_echo_when_the_params_are_gone() -
     }
     assert stored_card_cleaned(cleaned, op_id="example.none", params=None) is None
     assert stored_card_cleaned(None, op_id="example.none", params=None) is None
+
+
+@pytest.mark.parametrize(
+    ("raw_suffix", "expected_secret"),
+    [
+        pytest.param("?token=?secretpart", "?secretpart", id="leading-question-mark"),
+        pytest.param("?token=prefix?secretpart", "prefix?secretpart", id="inner-question-mark"),
+        pytest.param(
+            "?token=prefix?secretpart&keep=1", "prefix?secretpart", id="inner-qmark-before-amp"
+        ),
+    ],
+)
+def test_a_question_mark_inside_a_query_secret_value_is_hidden_whole(
+    raw_suffix: str, expected_secret: str
+) -> None:
+    address = f"files.example.invalid/download{raw_suffix}"
+    assert holds_address_secret(address) is True
+    shown, found = hide_address_secrets(address)
+    assert found is True
+    assert expected_secret not in shown
+    assert "secretpart" not in shown
+    assert shown == address.replace(expected_secret, _M)
+
+
+def test_a_declared_hidden_param_repeated_in_preview_is_hidden_and_built_preview_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from meho_backplane.broadcast.events import HIDDEN_PARAM_MARKER
+    from meho_backplane.operations import approval_card_inputs as card_mod
+
+    secret_path_url = "https://hooks.example.invalid/services/T00/B00/PathSecretToken99"
+    monkeypatch.setattr(
+        card_mod,
+        "hidden_stored_param",
+        lambda op_id, params: "webhook_url" if op_id == "example.webhook" else None,
+    )
+    params = {"webhook_url": secret_path_url}
+    built = {"from": secret_path_url, "action": "notify"}
+    card = {"preview": built, "params_echo": params, "summary": f"Send to {secret_path_url}"}
+
+    stored, kept = card_for_store(card, op_id="example.webhook", params=params, resume_parent=None)
+
+    assert kept == built
+    assert stored[STORED_PREVIEW_DIFFERS] is True
+    assert "PathSecretToken99" not in repr(stored)
+    assert stored["preview"]["from"] == HIDDEN_PARAM_MARKER
+    assert stored["params_echo"]["webhook_url"] == HIDDEN_PARAM_MARKER
+    assert stored["summary"] == f"Send to {HIDDEN_PARAM_MARKER}"
+    assert approved_card(stored, {"params": params, "preview": kept}) == {
+        **stored,
+        "preview": built,
+    }

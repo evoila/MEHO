@@ -133,15 +133,25 @@ def _login_spans(word: str, offset: int) -> list[tuple[int, int]]:
 def _query_spans(word: str, offset: int) -> list[tuple[int, int]]:
     """The value of each query parameter of *word* with a secret name.
 
-    A query starts at each ``?`` and ends at ``#``. In a list of addresses
-    the next ``?`` starts the query of the next address, and the name of
-    its first parameter starts after the list mark (``,`` or ``|``).
+    A query starts at the first ``?`` and ends at ``#``. Inside a query, a
+    later ``?`` is part of the parameter value unless a list separator
+    (``,`` or ``|``) has appeared since the last parameter mark, in which
+    case it starts the query of the next address in the list.
     """
     spans: list[tuple[int, int]] = []
     in_query = False
     start = 0
+    checked = 0
+    sep_in_segment = False
     ends = [(mark.start(), mark.group()) for mark in _QUERY_MARK.finditer(word)]
     for pos, char in (*ends, (len(word), "")):
+        if in_query and char == "?":
+            if not sep_in_segment:
+                segment = word[checked:pos]
+                sep_in_segment = "," in segment or "|" in segment
+                checked = pos
+            if not sep_in_segment:
+                continue
         if in_query:
             name, equals, value = word[start:pos].partition("=")
             name = name[max(name.rfind(","), name.rfind("|")) + 1 :]
@@ -152,6 +162,8 @@ def _query_spans(word: str, offset: int) -> list[tuple[int, int]]:
         elif char == "#":
             in_query = False
         start = pos + 1
+        checked = start
+        sep_in_segment = False
     return spans
 
 
