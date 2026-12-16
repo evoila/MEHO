@@ -405,7 +405,7 @@ MOVED_READS: Final[dict[str, int]] = {
     "api/v1/connectors_ingest.py": 1,
     "api/v1/health.py": 4,
     "api/v1/instance_settings.py": 1,
-    "api/v1/policy.py": 2,
+    "api/v1/policy.py": 1,
     "api/v1/principal_blocks.py": 1,
     "api/v1/runbook_runs.py": 2,
     "api/v1/runbook_templates.py": 1,

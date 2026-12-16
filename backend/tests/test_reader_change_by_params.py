@@ -38,7 +38,6 @@ from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.mcp.schemas import INVALID_PARAMS
 from meho_backplane.op_classes import declare_credential_check
 from meho_backplane.operations import dispatch, register_typed_operation
-from meho_backplane.operations.role_floors import READER_CHANGE_CODE
 from tests.test_agent_grant_required import _AGENT, _grant, _seed_vault_target
 from tests.test_approved_run_rights import (
     _required_settings_env,
@@ -49,7 +48,6 @@ from tests.test_approved_run_rights import (
 from tests.test_reader_change_refused import (
     _ANSWER,
     _CONNECTOR,
-    _PLAIN_MCP,
     _READERS,
     _REST_BODY,
     _RUNS,
@@ -71,7 +69,6 @@ PARAMS_READ = "vault.params.read"
 PARAMS_WRITE = "vault.params.write"
 
 _SECRET: dict[str, Any] = {"path": "x", "secret": "made-up"}
-_PLAIN_REST = {"detail": READER_CHANGE_CODE}
 
 
 def secret_in_params(params: Mapping[str, Any]) -> bool:
@@ -134,19 +131,28 @@ def _body(op_id: str, params: object) -> dict[str, Any]:
     }
 
 
-#: (op_id, params) -> True when a Reader gets the code and the sentence,
-#: False when the Reader gets the plain answer of the door.
-_READER_CASES: dict[str, tuple[str, object, bool]] = {
-    "read with secret": (PARAMS_READ, _SECRET, True),
-    "read with no params": (PARAMS_READ, {}, False),
-    "read with a path": (PARAMS_READ, {"path": "x"}, False),
-    "read with a list": (PARAMS_READ, ["secret"], False),
-    "read with a string": (PARAMS_READ, "secret", False),
-    "read with a number": (PARAMS_READ, 7, False),
-    "write with a list": (PARAMS_WRITE, ["secret"], True),
-    "write with a string": (PARAMS_WRITE, "secret", True),
-    "write with a number": (PARAMS_WRITE, 7, True),
+#: (op_id, params) -> what a Reader gets: ``change`` is the code and the
+#: sentence at the door; ``read`` goes on to the policy gate, which runs a
+#: ``safe`` read (an agent with no grant is denied); ``not_an_object`` goes
+#: on and fails the check of the params.
+_READER_CASES: dict[str, tuple[str, object, str]] = {
+    "read with secret": (PARAMS_READ, _SECRET, "change"),
+    "read with no params": (PARAMS_READ, {}, "read"),
+    "read with a path": (PARAMS_READ, {"path": "x"}, "read"),
+    "read with a list": (PARAMS_READ, ["secret"], "not_an_object"),
+    "read with a string": (PARAMS_READ, "secret", "not_an_object"),
+    "read with a number": (PARAMS_READ, 7, "not_an_object"),
+    "write with a list": (PARAMS_WRITE, ["secret"], "change"),
+    "write with a string": (PARAMS_WRITE, "secret", "change"),
+    "write with a number": (PARAMS_WRITE, 7, "change"),
 }
+
+
+def _read_answer(login: str) -> tuple[str, list[str]]:
+    """The ``status`` of a Reader's ``safe`` read, and what ran."""
+    if login == "agent":
+        return "denied", []
+    return "ok", [PARAMS_READ]
 
 
 @pytest.mark.parametrize("case", list(_READER_CASES))
@@ -158,15 +164,24 @@ async def test_a_reader_rest_call_is_a_change_by_its_params_as_at_the_gate(
     case: str,
 ) -> None:
     ac, key = client
-    op_id, params, change = _READER_CASES[case]
+    op_id, params, kind = _READER_CASES[case]
 
     response = await ac.post(
         "/api/v1/operations/call", json=_body(op_id, params), headers=_reader_tokens(key)[login]
     )
 
-    assert response.status_code == 403, response.text
-    assert response.json() == (_REST_BODY if change else _PLAIN_REST)
-    await _assert_nothing_stored_or_run()
+    body = response.json()
+    if kind == "change":
+        assert (response.status_code, body) == (403, _REST_BODY), response.text
+    elif kind == "read":
+        status, ran = _read_answer(login)
+        assert (response.status_code, body["status"]) == (200, status), response.text
+        assert ran == _RUNS
+    else:
+        assert (response.status_code, body["detail"][0]["type"]) == (422, "dict_type")
+    if kind != "read":
+        assert _RUNS == []
+    assert await _count(ApprovalRequest) == 0
 
 
 _MCP_LOGINS = {"person": "person_token", "service": "service", "agent": "agent"}
@@ -183,13 +198,20 @@ async def test_a_reader_mcp_call_is_a_change_by_its_params_as_at_the_gate(
 ) -> None:
     ac, _ = client
     mcp_as(_READERS[_MCP_LOGINS[login]])
-    op_id, params, change = _READER_CASES[case]
+    op_id, params, kind = _READER_CASES[case]
 
     body = await _mcp_call(ac, "call_operation", _body(op_id, params))
 
-    assert body["error"]["code"] == INVALID_PARAMS, body
-    assert body["error"]["message"] == (_ANSWER if change else _PLAIN_MCP)
-    await _assert_nothing_stored_or_run()
+    if kind == "read":
+        status, ran = _read_answer(login)
+        assert body["result"]["structuredContent"]["status"] == status, body
+        assert ran == _RUNS
+    else:
+        assert body["error"]["code"] == INVALID_PARAMS, body
+        expected = _ANSWER if kind == "change" else "tools/call 'call_operation': arguments failed"
+        assert body["error"]["message"].startswith(expected), body
+        assert _RUNS == []
+    assert await _count(ApprovalRequest) == 0
 
 
 @pytest.mark.parametrize("login", ["person_token", "person_console", "service", "agent", "hosted"])

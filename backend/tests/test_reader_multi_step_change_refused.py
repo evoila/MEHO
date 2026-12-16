@@ -82,7 +82,6 @@ _READ_STEPS["plain_name"] = "vault.standin.step.config"
 _LISTED_STEPS = {**_CHANGE_STEPS, **_READ_STEPS}
 _LEVELS = ["safe", "caution"]
 _LOGINS = ["agent", "hosted"]
-_PLAIN_FORBIDDEN = "forbidden: 'call_operation' requires a higher role"
 
 
 @pytest.fixture(autouse=True)
@@ -313,21 +312,28 @@ async def test_a_reader_agent_rest_call_gets_the_code_and_the_sentence(
     assert s.sent == []
 
 
-async def test_a_reader_agent_rest_call_with_no_step_list_keeps_its_answer(
+async def test_a_reader_agent_rest_call_with_no_step_list_refuses_the_change_step(
     client: tuple[httpx.AsyncClient, Any],
 ) -> None:
+    """The ``safe`` operation passes the door; the call refuses its change step."""
     ac, key = client
     headers = _token(key, "reader-agent", role=TenantRole.READ_ONLY, kind="agent", client_id=_AGENT)
 
     response = await ac.post(
         "/api/v1/operations/call",
-        json={"connector_id": s.CONNECTOR_ID, "op_id": s.COMPOSITE_OP_ID, "params": {}},
+        json={
+            "connector_id": s.CONNECTOR_ID,
+            "op_id": s.COMPOSITE_OP_ID,
+            "params": {"step": _CLASS_STEP, "level": "safe"},
+        },
         headers=headers,
     )
 
-    assert response.status_code == 403, response.text
-    assert response.json() != _REST_BODY
-    assert response.json()["detail"] == READER_CHANGE_CODE
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] != "ok", response.text
+    assert _ANSWER in str(response.json()["error"]), response.text
+    assert await _requests() == []
+    assert s.sent == []
 
 
 def _reader_agent() -> Operator:
@@ -357,19 +363,28 @@ async def test_a_reader_agent_mcp_call_gets_the_code_and_the_sentence(
     assert s.sent == []
 
 
-async def test_a_reader_agent_mcp_call_with_no_step_list_keeps_its_answer(
+async def test_a_reader_agent_mcp_call_with_no_step_list_refuses_the_change_step(
     client: tuple[httpx.AsyncClient, Any], mcp_as: Callable[[Operator], None]
 ) -> None:
+    """The ``safe`` operation passes the door; the call refuses its change step."""
     ac, _ = client
     mcp_as(_reader_agent())
 
     body = await _mcp_call(
         ac,
         "call_operation",
-        {"connector_id": s.CONNECTOR_ID, "op_id": s.COMPOSITE_OP_ID, "params": {}},
+        {
+            "connector_id": s.CONNECTOR_ID,
+            "op_id": s.COMPOSITE_OP_ID,
+            "params": {"step": _CLASS_STEP, "level": "safe"},
+        },
     )
 
-    assert body["error"]["message"] == _PLAIN_FORBIDDEN, body
+    content = body["result"]["structuredContent"]
+    assert content["status"] != "ok", body
+    assert _ANSWER in str(content["error"]), body
+    assert await _requests() == []
+    assert s.sent == []
 
 
 # --- The guard over the operations the core registers -------------------------------------

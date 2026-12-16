@@ -253,15 +253,11 @@ def _readers_agent() -> Operator:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("door", ["rest", "mcp"])
-async def test_the_call_routes_refuse_a_reader_before_the_gate(
+async def test_the_call_routes_let_a_readers_agent_run_a_safe_read(
     stored_policy: uuid.UUID,  # noqa: F811
     door: str,
 ) -> None:
-    """REST and MCP ``call_operation`` need the Operator role: a Reader gets no answer of the gate.
-
-    So the Reader cells below ask through the call that a hosted agent run
-    and the web console make.
-    """
+    """REST and MCP ``call_operation`` take every role; the gate runs a Reader's ``safe`` read."""
     op_id = _op_id("safe")
     async with service_client() as client:
         ac, key = client
@@ -269,7 +265,8 @@ async def test_the_call_routes_refuse_a_reader_before_the_gate(
         headers = {"Authorization": f"Bearer {token}"}
         if door == "rest":
             response = await ac.post("/api/v1/operations/call", json=_body(op_id), headers=headers)
-            assert response.status_code == 403, response.text
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == "ok", response.text
         else:
             call = {"name": "call_operation", "arguments": _body(op_id)}
             response = await ac.post(
@@ -277,8 +274,9 @@ async def test_the_call_routes_refuse_a_reader_before_the_gate(
                 json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
                 headers=headers,
             )
-            assert "requires a higher role" in response.json()["error"]["message"]
-    assert await _rows(op_id) == []
+            content = response.json()["result"]["structuredContent"]
+            assert content["status"] == "ok", content
+    assert len(await _rows(op_id)) == 1
 
 
 @pytest.mark.asyncio

@@ -96,17 +96,6 @@ ALL_DOORS: Final[tuple[str, ...]] = (
     "rest_explain",
 )
 
-#: The refusal each door gives a login below the Operator role.
-DOOR_ROLE_REFUSAL: Final[dict[str, str]] = {
-    "console_call": "operator_required",
-    "console_preview": "operator_required",
-    "rest_call": "insufficient_role",
-    "rest_preview": "insufficient_role",
-    "rest_explain": "insufficient_role",
-    "mcp_call": "forbidden: 'call_operation' requires a higher role",
-    "mcp_preview": "forbidden: 'preview_operation' requires a higher role",
-}
-
 #: The HTTP code of a door's refusal by role. An MCP tool refuses inside an HTTP 200 answer.
 DOOR_ROLE_REFUSAL_HTTP: Final[dict[str, int]] = {
     "console_call": 403,
