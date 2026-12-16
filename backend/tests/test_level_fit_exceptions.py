@@ -61,7 +61,7 @@ from tests.test_operations_request_preview import _FakeTarget, _make_operator
 
 #: The size of each list when it was made. Lower these numbers when an
 #: operation leaves a list; never raise them.
-_MOST_AS_ON_MAIN = 56
+_MOST_AS_ON_MAIN = 39
 _MOST_NO_PREVIEW = 110
 _MOST_MOVES_WITH_SWITCH = 0
 
@@ -151,8 +151,25 @@ _UNPINNED: list[ExceptionKey] = [
     ("freeipa-jsonrpc-4.x", "freeipa.hostgroup.delete"),
     ("freeipa-jsonrpc-4.x", "freeipa.role.delete"),
     ("freeipa-jsonrpc-4.x", "freeipa.user.delete"),
+    ("gcloud-rest-1.0", "gcloud.iam.service_accounts.binding.remove"),
+    ("gcloud-rest-1.0", "gcloud.iam.workload_identity_pools.delete"),
+    ("gcloud-rest-1.0", "gcloud.iam.workload_identity_pools.providers.update_keys"),
     ("hyperv-ssh-2022.x", "hyperv.checkpoints.delete"),
     ("hyperv-ssh-2022.x", "hyperv.checkpoints.revert"),
+    ("k8s-1.x", "k8s.apply"),
+    ("k8s-1.x", "k8s.delete"),
+    ("k8s-1.x", "k8s.exec"),
+    ("k8s-1.x", "k8s.job.create"),
+    ("k8s-1.x", "k8s.secret.update"),
+    ("keycloak-admin-26.x", "keycloak.client.update"),
+    ("keycloak-admin-26.x", "keycloak.client_scope.protocol_mapper.update"),
+    ("keycloak-admin-26.x", "keycloak.user.credential.delete"),
+    ("keycloak-admin-26.x", "keycloak.user.required_actions.update"),
+    ("keycloak-admin-26.x", "keycloak.user.reset_password"),
+    ("linux-ssh-1.x", "linux.file.write"),
+    ("linux-ssh-1.x", "linux.firewall.load"),
+    ("linux-ssh-1.x", "linux.script.run"),
+    ("linux-ssh-1.x", "linux.sysctl.write"),
 ]
 
 
