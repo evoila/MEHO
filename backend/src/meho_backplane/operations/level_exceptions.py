@@ -53,31 +53,6 @@ __all__ = [
 type ExceptionKey = tuple[str, str]
 
 _PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {
-    "gcloud-rest-1.0": {
-        "gcloud.iam.service_accounts.binding.remove": ("dangerous", True),
-        "gcloud.iam.workload_identity_pools.delete": ("dangerous", True),
-        "gcloud.iam.workload_identity_pools.providers.update_keys": ("dangerous", True),
-    },
-    "k8s-1.x": {
-        "k8s.apply": ("dangerous", True),
-        "k8s.delete": ("dangerous", True),
-        "k8s.exec": ("dangerous", True),
-        "k8s.job.create": ("dangerous", True),
-        "k8s.secret.update": ("dangerous", True),
-    },
-    "keycloak-admin-26.x": {
-        "keycloak.client.update": ("dangerous", True),
-        "keycloak.client_scope.protocol_mapper.update": ("dangerous", True),
-        "keycloak.user.credential.delete": ("dangerous", True),
-        "keycloak.user.required_actions.update": ("dangerous", True),
-        "keycloak.user.reset_password": ("dangerous", True),
-    },
-    "linux-ssh-1.x": {
-        "linux.file.write": ("dangerous", True),
-        "linux.firewall.load": ("dangerous", True),
-        "linux.script.run": ("dangerous", True),
-        "linux.sysctl.write": ("dangerous", True),
-    },
     "msad-ssh-2022.x": {
         "msad.computer.delete": ("dangerous", True),
         "msad.group.delete": ("dangerous", True),
