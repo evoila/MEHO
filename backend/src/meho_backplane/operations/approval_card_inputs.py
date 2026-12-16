@@ -40,7 +40,11 @@ from meho_backplane.auth.caller_record import CALLER_KIND_KEY
 from meho_backplane.auth.client_identity import CLIENT_PAYLOAD_KEY
 from meho_backplane.broadcast.events import HIDDEN_PARAM_MARKER
 from meho_backplane.op_classes import hidden_stored_param
-from meho_backplane.operations._preview import AGENT_REQUESTER_RECORD_KEY, REQUESTER_RECORD_KEY
+from meho_backplane.operations._preview import (
+    AGENT_REQUESTER_RECORD_KEY,
+    BLAST_RADIUS_KEY,
+    REQUESTER_RECORD_KEY,
+)
 from meho_backplane.operations.approval_handoff import ApprovalHandoffMissingError
 from meho_backplane.operations.approval_resume_checks import CALL_TARGET_KEY
 from meho_backplane.operations.grant_approval import CALL_FACTS, call_facts
@@ -295,7 +299,9 @@ def approved_card(
 
     *from_store* is what the encrypted one-time store kept for the request,
     or ``None``. *card* comes back as it is when its ``preview`` is the one
-    that was built.
+    that was built. The dispatcher copies the ``blast_radius`` block of the
+    ``preview`` to the top level of the card, and the object check reads it
+    there first, so that block comes back as built too.
 
     Raises:
         ApprovalHandoffMissingError: The stored preview of *card* is not the
@@ -306,4 +312,8 @@ def approved_card(
         return card
     if from_store is None or _PREVIEW_KEY not in from_store:
         raise ApprovalHandoffMissingError("the preview of the approved request is unavailable")
-    return {**cast(dict[str, Any], card), _PREVIEW_KEY: from_store[_PREVIEW_KEY]}
+    built = from_store[_PREVIEW_KEY]
+    restored = {**cast(dict[str, Any], card), _PREVIEW_KEY: built}
+    if isinstance(built, Mapping) and BLAST_RADIUS_KEY in built:
+        restored[BLAST_RADIUS_KEY] = built[BLAST_RADIUS_KEY]
+    return restored

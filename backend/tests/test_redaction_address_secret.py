@@ -61,6 +61,10 @@ _WITH_SECRET: dict[str, str] = {
     "inside_a_sentence": "copy from " + a.with_login(scheme=None, slashes=False) + " today",
     "second_address_of_a_text": "https://" + a.HOST + "/a " + a.with_login(scheme=None),
     "address_as_a_query_value": "https://" + a.HOST + "/a?next=" + a.with_login(scheme=None),
+    "login_escaped_slashes": a.with_login().replace("/", "\\/"),
+    "login_two_escaped_slashes": a.with_login(scheme=None).replace("/", "\\/"),
+    "user_only_escaped_slashes": "".join(["https:\\/\\/", a.VALUE, "@", a.HOST, "\\/a"]),
+    "login_in_an_escaped_json_text": '{\\"u\\": \\"' + a.with_login().replace("/", "\\/") + '\\"}',
 }
 
 _NO_SECRET: dict[str, Any] = {
@@ -76,6 +80,8 @@ _NO_SECRET: dict[str, Any] = {
     "image_digest_list": ",".join(["web:1.25" + "@" + "sha256:" + "ab12" * 16] * 2),
     "mail_list": ",".join(["person" + "@" + a.HOST, "team" + "@" + a.HOST]),
     "json_text_with_mail": '{"a":"b","mail":"person' + "@" + a.HOST + '"}',
+    "escaped_slashes": "https:\\/\\/" + a.HOST + "\\/a\\/index",
+    "windows_path": "C:\\data\\index\\",
     "time": "12:30",
     "empty": "",
     "marks_only": "?&;=#//@",
@@ -627,3 +633,84 @@ def test_a_preview_parsed_from_an_input_that_quotes_or_escapes_the_address_shows
     assert stored[STORED_PREVIEW_DIFFERS] is True
     assert kept == built
     assert approved_card(stored, {"params": params, "preview": kept})["preview"] == built
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        pytest.param(
+            a.with_login().replace("/", "\\/"),
+            "https:\\/\\/" + _M + "@" + a.HOST + "\\/a\\/index",
+            id="scheme",
+        ),
+        pytest.param(
+            a.with_login(scheme=None).replace("/", "\\/"),
+            "\\/\\/" + _M + "@" + a.HOST + "\\/a\\/index",
+            id="two_slashes",
+        ),
+        pytest.param(
+            '{\\"u\\": \\"' + a.with_query("token").replace("/", "\\/") + '\\"}',
+            '{\\"u\\": \\"'
+            + a.with_query("token").replace("/", "\\/").replace(a.VALUE, _M)
+            + '\\"}',
+            id="query_value_before_an_escaped_quote",
+        ),
+    ],
+)
+def test_an_address_with_escaped_slashes_keeps_every_mark_around_the_secret(
+    written: str, shown: str
+) -> None:
+    """Only the secret part is replaced; the JSON escapes around it stay."""
+    assert hide_address_secrets(written) == (shown, True)
+
+
+def test_a_stored_card_hides_a_login_written_with_escaped_slashes() -> None:
+    link = a.with_login()
+    written = '{"source": "' + link.replace("/", "\\/") + '"}'
+    params = {"manifest": written}
+    built = {"source": link, "count": 2}
+    card = {"preview": built, "params_echo": params}
+
+    stored, kept = card_for_store(card, op_id="example.none", params=params, resume_parent=None)
+
+    assert a.VALUE not in repr(stored)
+    assert stored["params_echo"]["manifest"] == written.replace(_LOGIN, _M)
+    assert stored["preview"] == {"source": link.replace(_LOGIN, _M), "count": 2}
+    assert kept == built
+    assert approved_card(stored, {"params": params, "preview": kept})["preview"] == built
+
+
+def test_the_approved_card_gives_back_the_top_level_blast_radius_as_built() -> None:
+    """The top-level ``blast_radius`` copy comes back as built, and the stored card stays."""
+    user_id = "f:directory:person" + "@" + a.HOST
+    block = {"object": {"id": user_id}, "children": [], "irreversibility": "reversible"}
+    params = {"user_id": user_id}
+    card = {"preview": {"blast_radius": block}, "blast_radius": block, "params_echo": params}
+
+    stored, kept = card_for_store(card, op_id="example.none", params=params, resume_parent=None)
+    before = repr(stored)
+
+    assert user_id not in before
+    restored = approved_card(stored, {"params": params, "preview": kept})
+    assert restored is not None
+    assert restored["blast_radius"] == block
+    assert restored["preview"] == {"blast_radius": block}
+    assert repr(stored) == before
+
+
+@pytest.mark.parametrize(
+    "preview",
+    [{"item_id": "item-7"}, "text", None],
+    ids=["no_block", "not_a_map", "none"],
+)
+def test_the_approved_card_keeps_the_stored_top_level_block_when_the_built_preview_has_none(
+    preview: Any,
+) -> None:
+    stored = {"preview": {"x": 1}, "blast_radius": {"object": {"id": "o-1"}}}
+    stored[STORED_PREVIEW_DIFFERS] = True
+
+    restored = approved_card(stored, {"params": {}, "preview": preview})
+
+    assert restored is not None
+    assert restored["blast_radius"] == {"object": {"id": "o-1"}}
+    assert restored["preview"] == preview

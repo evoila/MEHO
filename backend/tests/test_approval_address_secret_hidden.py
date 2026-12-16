@@ -33,6 +33,7 @@ from meho_backplane.connectors.registry import clear_registry
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
 from meho_backplane.operations import (
+    approval_queue,
     approval_state_pin,
     dispatch,
     grant_approval,
@@ -789,3 +790,55 @@ async def test_a_second_tenant_cannot_read_approve_or_run_the_stored_call_of_the
     )
     assert result.status == "ok", result.error
     assert a.received == [(a.DOWNLOAD_OP_ID, params)]
+
+
+@pytest.mark.parametrize("moved", [False, True])
+async def test_the_object_check_reads_the_blast_radius_as_built(
+    ops: AsyncSession, monkeypatch: pytest.MonkeyPatch, moved: bool
+) -> None:
+    """The object check compares the live object with the card as built.
+
+    A federated user id (``f:<directory>:<name>@<host>``) reads like an
+    address with a login, so the stored card hides its first part. The
+    card also holds the ``blast_radius`` block at its top level, and the
+    object check reads it there first. So an unchanged object runs only
+    when that block comes back as built too. An object that changed after
+    the approval is still refused.
+    """
+    user_id = "f:directory:person" + "@" + a.HOST
+    live: dict[str, str] = {}
+
+    async def _card(ctx: PreviewContext) -> dict[str, Any]:
+        obj = {"id": live.get("id", ctx.params["user_id"]), "kind": "user"}
+        return {"blast_radius": {"object": obj, "children": [], "irreversibility": "reversible"}}
+
+    register_preview_builder(a.DOWNLOAD_OP_ID, _card)
+    params = {"user_id": user_id}
+    row = await _wait(a.DOWNLOAD_OP_ID, params)
+    assert row.proposed_effect["blast_radius"]["object"]["id"] != user_id
+    assert row.proposed_effect[STORED_PREVIEW_DIFFERS] is True
+    # The object check runs for a request with a stored preview hash; the
+    # preview hash check itself is not what this test is about.
+    async with get_sessionmaker()() as s:
+        stored = await s.get(ApprovalRequest, row.id)
+        assert stored is not None
+        stored.preview_hash = "sha256:" + "0" * 64
+        await s.commit()
+
+    async def _same_preview(*_args: Any, **_kwargs: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(approval_queue, "preview_changed_since_request", _same_preview)
+    if moved:
+        live["id"] = "f:directory:other" + "@" + a.HOST
+
+    result = await _run(row.id)
+
+    if moved:
+        assert (result.extras or {}).get("error_code") == "object_changed_since_approval"
+        assert a.received == []
+    else:
+        assert result.status == "ok", result.error
+        assert a.received == [(a.DOWNLOAD_OP_ID, params)]
+    stored_card = (await h.request(row.id)).proposed_effect
+    assert stored_card["blast_radius"]["object"]["id"] != user_id

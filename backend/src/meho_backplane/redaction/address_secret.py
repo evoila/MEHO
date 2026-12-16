@@ -12,7 +12,8 @@ of a map, and finds these parts:
   :data:`~meho_backplane.redaction.url_secret.URL_SECRET`);
 * a user name and a password before the host, also in an address that
   starts with two slashes and in an address with no scheme; after two
-  slashes a user part alone counts too;
+  slashes a user part alone counts too; a slash may carry the JSON
+  escape (``https:\\/\\/user:pass@host\\/a``);
 * the value of a query parameter with a secret name
   (:func:`~meho_backplane.redaction.url_secret.is_secret_query_name`),
   with ``&`` or ``;`` between the parameters, also in an address with
@@ -54,13 +55,17 @@ ADDRESS_SECRET_MARKER: Final = "[REDACTED:url_secret]"
 
 #: One word of a text. An address holds no white space, no double quote
 #: and no angle bracket. An apostrophe stays in the word: a password may
-#: hold one.
-_WORD: Final = re.compile(r"[^\s\"<>]+")
+#: hold one. A backslash right before a double quote is the JSON escape of
+#: that quote, so it ends the word and stays in the text.
+_WORD: Final = re.compile(r"(?:[^\s\"<>\\]|\\(?!\"))+")
 
 #: The marks that matter for a user name and a password before a host.
 #: A host part ends at ``/``, ``?`` or ``#``. In a list of addresses a new
 #: one starts after ``,``, ``;`` or ``|``.
 _LOGIN_MARK: Final = re.compile(r"[/?#,;|:@]")
+#: What comes right before the second slash of ``//``: a slash, or a slash
+#: and the JSON escape backslash (``\\/\\/`` in a JSON text).
+_SLASH_BEFORE: Final = ("/", "/\\")
 #: The marks that end a query parameter: the separators ``&`` and ``;``,
 #: the ``?`` of the next address of a list, and the ``#`` of a fragment.
 _QUERY_MARK: Final = re.compile(r"[?&;#]")
@@ -116,7 +121,7 @@ def _login_spans(word: str, offset: int) -> list[tuple[int, int]]:
         pos, char = mark.start(), mark.group()
         if char in "/?#":
             close(pos)
-            slashes = char == "/" and pos > 0 and word[pos - 1] == "/"
+            slashes = char == "/" and word.endswith(_SLASH_BEFORE, 0, pos)
             start, colon, ats = (pos + 1 if slashes else None), False, []
         elif start is None:
             if char in ",;|":
