@@ -991,6 +991,11 @@ The guard reads only the listed modules, and only a read that stands in
 the module itself. When you add a module that decides, add it to
 `DECISION_MODULES`.
 
+`operations/op_policy.py` (the check of an edit of a risk level or an
+approval flag) still reads the class guess and a list of names. It is on a
+short list of its own, `HARD_TO_UNDO_ONLY_MODULES`: the guard checks only
+the `hard_to_undo` rule there.
+
 ## The shipped "small team" file
 
 `deploy/policy-profiles/small-team.yaml` is MEHO's default policy. The
