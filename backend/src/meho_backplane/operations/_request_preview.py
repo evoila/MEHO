@@ -696,6 +696,8 @@ async def _stop_of_the_call(
     return {
         **envelope,
         **_level_fields(descriptor, await _level_in_force(operator, descriptor, target, params)),
+        # Refused, so the call does not wait (#8170).
+        "requires_approval": False,
         "policy_verdict": PermissionVerdict.DENY.value,
         "policy_reason": reveal_refusal(operator)[1],
     }
@@ -790,7 +792,9 @@ async def governance_and_gate(
     approval card holds it, and ``registered_level`` is the level of the
     operation's own row (:func:`_level_fields`, #8077): a multi-step
     operation that a write step raises shows the raised level, also when
-    the call runs at once. ``requires_approval`` comes off the descriptor.
+    the call runs at once. ``requires_approval`` is true exactly when
+    ``policy_verdict`` is ``needs-approval`` (#8170): the stored setting
+    alone does not say that a token call of a ``caution`` operation waits.
     ``policy_verdict`` is what the dispatcher would do with the call —
     ``auto-execute``, ``needs-approval`` or ``deny`` — from the same
     :func:`~meho_backplane.operations._validate.policy_gate` the dispatcher
@@ -862,6 +866,8 @@ async def governance_and_gate(
         # A refusal before the policy model works out no level: show the one the call has.
         level = await _level_in_force(operator, descriptor, target, params)
     fields = _level_fields(descriptor, level)
+    # The same answer as ``policy_verdict``, so the two never disagree (#8170).
+    fields["requires_approval"] = verdict is PermissionVerdict.NEEDS_APPROVAL
     fields["policy_verdict"] = verdict.value
     fields["policy_reason"] = reason
     return fields, gate_verdict

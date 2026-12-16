@@ -1204,9 +1204,9 @@ register_mcp_tool(
                 "requires_approval": {
                     "type": "boolean",
                     "description": (
-                        "True when the op is marked as needing a human "
-                        "approval before it runs. Present whenever "
-                        "`safety_level` is."
+                        "True when this call waits for approval: the same "
+                        "answer as `policy_verdict` needs-approval. Present "
+                        "whenever `safety_level` is."
                     ),
                 },
                 "policy_verdict": {

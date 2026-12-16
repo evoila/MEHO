@@ -152,10 +152,33 @@ func TestPrintReviewOpsShowsTenantColumn(t *testing.T) {
 	if !strings.Contains(lines[0], "ten") {
 		t.Fatalf("header has no ten column: %q", lines[0])
 	}
-	if fields := strings.Fields(lines[1]); fields[3] != "Y" || fields[4] != "." {
+	if fields := strings.Fields(lines[1]); fields[4] != "Y" || fields[5] != "." {
 		t.Errorf("want en=Y ten=. for the op turned off, got %q", lines[1])
 	}
-	if fields := strings.Fields(lines[2]); fields[4] != "-" {
+	if fields := strings.Fields(lines[2]); fields[5] != "-" {
 		t.Errorf("want ten=- for the op without a setting, got %q", lines[2])
+	}
+}
+
+// TestPrintReviewOpsShowsTokenCallColumn: `tok` says whether a call made
+// with a token waits, next to the `req` setting (evoila/meho#8170). A
+// caution op not set to wait shows req=. and tok=Y; an old server that
+// sends no answer shows tok=-.
+func TestPrintReviewOpsShowsTokenCallColumn(t *testing.T) {
+	var buf bytes.Buffer
+	printReviewOps(&buf, []api.ConnectorReviewOp{
+		{OpId: "acme.widget.tag", SafetyLevel: "caution", IsEnabled: true, TokenCallWaits: boolPtr(true)},
+		{OpId: "acme.widget.list", SafetyLevel: "safe", IsEnabled: true, TokenCallWaits: boolPtr(false)},
+		{OpId: "acme.widget.count", SafetyLevel: "safe", IsEnabled: true},
+	})
+	lines := strings.Split(buf.String(), "\n")
+	if header := strings.Fields(lines[0]); header[2] != "req" || header[3] != "tok" {
+		t.Fatalf("want req then tok in the header, got %q", lines[0])
+	}
+	for i, want := range []string{"Y", ".", "-"} {
+		fields := strings.Fields(lines[i+1])
+		if fields[2] != "." || fields[3] != want {
+			t.Errorf("line %d: want req=. tok=%s, got %q", i+1, want, lines[i+1])
+		}
 	}
 }

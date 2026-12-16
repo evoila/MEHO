@@ -5266,6 +5266,7 @@ type ConnectorReviewOp struct {
 	Summary                    *string            `json:"summary"`
 	Tags                       []string           `json:"tags"`
 	TenantEnabled              *bool              `json:"tenant_enabled"`
+	TokenCallWaits             *bool              `json:"token_call_waits"`
 }
 
 // ConnectorReviewPayload Top-level review payload returned by :meth:`ReviewService.get_review_payload`.

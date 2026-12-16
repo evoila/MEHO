@@ -107,6 +107,13 @@ class ConnectorReviewOp(BaseModel):
     # payloads built without a descriptor row.
     classified_safety_level: str | None = None
     classified_requires_approval: bool | None = None
+    # #8170: ``requires_approval`` is the setting "always wait, also in the
+    # web console". This one says whether a call made with a token (command
+    # line, REST, MCP, an agent) waits, by the default policy: such a call
+    # runs only ``safe`` operations at once (#3980). ``meho policy explain``
+    # gives the answer of one call. ``None`` only for payloads built without
+    # a descriptor row.
+    token_call_waits: bool | None = None
     # #5029: the reading tenant's own on/off setting for a built-in op.
     # ``None`` means the tenant uses the install default (``is_enabled``),
     # or the payload is not for a built-in connector. The effective value

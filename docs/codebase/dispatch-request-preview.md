@@ -465,6 +465,12 @@ the preview works out the level with `call_level`, as the gate does; it
 decides nothing. A multi-step operation registered at `caution` with a
 write step previews `safety_level: "dangerous"`, `registered_level:
 "caution"`.
+
+`requires_approval` in the preview is not the stored setting: it is true
+exactly when `policy_verdict` is `needs-approval`, and false for
+`auto-execute` and `deny` (a refused call does not wait). So the two fields
+never disagree. Before evoila/meho#8170 a `caution` operation that a token
+call made wait still showed `requires_approval: false`.
 The CLI prints them as one plain line, for example
 "Risk level: dangerous. This call waits for approval." When the two levels
 differ, the line names both: "Risk level: dangerous (registered at

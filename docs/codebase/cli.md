@@ -1227,17 +1227,20 @@ versions:
 - The CLI reads `GET /version` on the backplane. The route needs no
   login. Only `chart_version` is used; `git_sha` cannot be compared
   with a CLI release.
-- Supported: the same major version, and the CLI minor version is the
-  same as the backplane's or one lower (N-1).
-- Outside that range the CLI prints one line on **stderr**, for
-  example `warning: CLI v0.12.0 vs backplane 0.35.12 — this CLI is too
-  old for this backplane. Upgrade: <release page for v0.35.12>`.
+- A CLI older than the backplane always gets a warning, even when it
+  is only one minor or one patch version behind (`0.49.3` against
+  `0.50.0`, or `0.35.11` against `0.35.12`). A newer CLI gets a
+  warning only when its major or minor version differs.
+- The warning is one line on **stderr**, for example `warning: CLI
+  v0.49.3 vs backplane 0.50.0 — this CLI is older than the backplane.
+  Upgrade the CLI: <release page for v0.50.0>`.
   The CLI and the backplane share release tags, so the backplane's
   version names the CLI release to install.
 - No warning when the comparison makes no sense: a `dev` CLI build, a
   backplane without `chart_version`, or any version that is not a plain
-  `X.Y.Z` release (a release candidate, or a main-branch build such as
-  `0.1.<YYYYMMDD>-<sha>` or `0.1.0-main-<sha>`).
+  `X.Y.Z` release (a release candidate, a main-branch build such as
+  `0.1.<YYYYMMDD>-<sha>` or `0.1.0-main-<sha>`, or a number too large
+  to read).
 - The check is best effort. A missing route, a timeout, or a bad body
   prints nothing and never changes the exit code. stdout is not
   touched, so `meho status --json` stays one JSON document.

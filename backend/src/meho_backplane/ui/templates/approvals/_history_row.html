@@ -26,7 +26,9 @@
   Review / View button fills the row width as a large touch target. From
   ``sm`` up the row is one line, as before. A pending row the person may
   approve (``req.waiting_for_me``, Pending tab only) carries a "Waiting for
-  you" badge; the route puts those rows first.
+  you" badge; the route puts those rows first. A pending row that cannot
+  run any more (``req.cannot_run``, the reason in plain words) gets no
+  "Waiting for you" badge and says why nobody can approve it.
 
   Context variables:
     req               -- dict: the projected request; ``req.live`` is where
@@ -183,6 +185,15 @@
         {% endif %}
         <span aria-hidden="true">&middot;</span>
         <span>{{ req.outcome_unknown.advice }}</span>
+      </p>
+    {% endif %}
+    {#- A pending request that cannot run any more, so nobody can approve
+        it (#8034): for example a policy import whose stored policy changed
+        after it was asked for. The row says why and offers no approve. -#}
+    {% if req.get("cannot_run") %}
+      <p class="text-xs [overflow-wrap:anywhere]" data-approval-cannot-run>
+        {{ badge("Nobody can approve", variant="warning", size="sm") }}
+        <span>{{ req.cannot_run }}</span>
       </p>
     {% endif %}
   </div>

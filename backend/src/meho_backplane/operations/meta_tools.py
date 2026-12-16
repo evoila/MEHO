@@ -147,6 +147,7 @@ from meho_backplane.operations.addon_orchestration import (
     resolve_or_open_orchestration_run,
 )
 from meho_backplane.operations.approval_resume_checks import apply_recorded_host
+from meho_backplane.operations.caller_waits import with_caller_waits
 from meho_backplane.operations.delivery_budget import (
     bound_complete_response,
     refuse_undeliverable_receipt,
@@ -1207,6 +1208,11 @@ async def list_operation_groups(
     if raw_block is not None:
         answer["raw_operations"] = raw_block
     if op_lines is not None:
+        # Whether a call waits, for this caller (#8170).
+        op_lines = {
+            key: [with_caller_waits(operator, line) for line in lines]
+            for key, lines in op_lines.items()
+        }
         # No note for a connector whose code is missing: no group is shown at all.
         add_group_operations(answer, op_lines, group_filter=None if code_missing else group_filter)
     return answer
@@ -1633,7 +1639,7 @@ async def search_operations(
             op_id=op_id,
             tenant_id=str(operator.tenant_id),
         )
-        return {"operation": contract.as_payload()}
+        return {"operation": with_caller_waits(operator, contract.as_payload())}
 
     query = arguments["query"]
     group_key: str | None = arguments.get("group")
@@ -1699,7 +1705,9 @@ async def search_operations(
         | (set() if show_scores else set(_SCORE_FIELDS))
     )
     answer: dict[str, Any] = {
-        "hits": [h.model_dump(mode="json", exclude=exclude) for h in hits],
+        "hits": [
+            with_caller_waits(operator, h.model_dump(mode="json", exclude=exclude)) for h in hits
+        ],
         "query_duration_ms": duration_ms,
         "outcome": outcome,
         "advisory": advisory,

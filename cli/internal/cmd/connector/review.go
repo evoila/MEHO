@@ -35,6 +35,11 @@ func newReviewCmd() *cobra.Command {
 			"as appropriate via `meho connector edit-group` and\n" +
 			"`meho connector edit-op` before running\n" +
 			"`meho connector enable <connector_id> --confirm`.\n\n" +
+			"The `req` column is the setting \"always wait, also in the web\n" +
+			"console\". The `tok` column says whether a call made with a token\n" +
+			"(CLI, REST, MCP, an agent) waits for approval: such a call runs\n" +
+			"only safe operations at once. For the answer of one call, run\n" +
+			"`meho policy explain`.\n\n" +
 			"--json returns the full machine-readable payload (suitable for\n" +
 			"piping to jq / saving for a review checkpoint).\n\n" +
 			"If the id matches both a built-in connector and a connector in\n" +
@@ -212,18 +217,22 @@ func printReviewTable(w io.Writer, r *api.ConnectorReviewPayload) {
 // --json carries the full descriptions for the "ok now show me
 // everything" path. `en` is the install default; `ten` is this
 // tenant's own setting for a built-in op (- = the tenant uses `en`).
+// `req` is the setting "always wait, also in the web console"; `tok`
+// says whether a call made with a token (CLI, REST, MCP, an agent)
+// waits for approval (evoila/meho#8170).
 func printReviewOps(w io.Writer, ops []api.ConnectorReviewOp) {
 	if len(ops) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "  %-42s %-9s %3s %3s %3s  %s\n",
-		"op_id", "safety", "req", "en", "ten", "summary",
+	fmt.Fprintf(w, "  %-42s %-9s %3s %3s %3s %3s  %s\n",
+		"op_id", "safety", "req", "tok", "en", "ten", "summary",
 	)
 	for _, op := range ops {
-		fmt.Fprintf(w, "  %-42s %-9s %3s %3s %3s  %s\n",
+		fmt.Fprintf(w, "  %-42s %-9s %3s %3s %3s %3s  %s\n",
 			truncate(op.OpId, 42),
 			op.SafetyLevel,
 			boolFlag(op.RequiresApproval),
+			tenantFlag(op.TokenCallWaits), // - when the server sent no answer
 			boolFlag(op.IsEnabled),
 			tenantFlag(op.TenantEnabled),
 			truncate(strDeref(op.Summary), 70),
