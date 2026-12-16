@@ -341,11 +341,13 @@ FROM python:3.14-slim@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d
 #   libzstd (libzstd1)        >= 1.5.7+dfsg-1+deb13u1
 #   openssl (libssl3t64, openssl, openssl-provider-legacy)
 #                             >= 3.5.10-1~deb13u1
+#   shadow (login.defs, passwd)
+#                             >= 1:4.17.5-0+deb13u1
 # Drop a package from `pkgs` once a base-digest bump lands a rebuilt base
 # already carrying it at (or above) its floor, and drop a floor once no
 # package of its source is left. When `pkgs` is empty, drop this layer.
 RUN set -eu; \
-    pkgs='libc6 libc-bin libzstd1 libssl3t64 openssl openssl-provider-legacy'; \
+    pkgs='libc6 libc-bin libzstd1 libssl3t64 openssl openssl-provider-legacy login.defs passwd'; \
     apt-get update; \
     apt-get install -y --no-install-recommends --only-upgrade $pkgs; \
     rm -rf /var/lib/apt/lists/*; \
@@ -356,6 +358,7 @@ RUN set -eu; \
         glibc)      floor='2.41-12+deb13u6' ;; \
         libzstd)    floor='1.5.7+dfsg-1+deb13u1' ;; \
         openssl)    floor='3.5.10-1~deb13u1' ;; \
+        shadow)     floor='1:4.17.5-0+deb13u1' ;; \
         *) echo "ERROR: ${pkg} (source ${src}) has no security floor in this layer -- add one to the case list" >&2; exit 1 ;; \
       esac; \
       if ! dpkg --compare-versions "${have}" ge "${floor}"; then \
