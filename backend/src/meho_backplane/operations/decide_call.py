@@ -107,6 +107,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
 from meho_backplane.operations._preview import has_blast_radius_preview
 from meho_backplane.operations.call_level import call_level, is_open_row, with_stored_facts
+from meho_backplane.operations.card_reads import remembered
 from meho_backplane.operations.role_floors import asker_floor_denial, role_floor_denial
 from meho_backplane.policy.approvals_part import Role, operation_rule_for
 from meho_backplane.policy.fixed_rules import fixed_rule_for
@@ -260,14 +261,43 @@ def model_role(operator: Operator) -> Role:
 
 
 async def _policy_documents(operator: Operator) -> PolicyDocuments:
-    """The install's and the tenant's stored policy files; the default file for the install."""
+    """The install's and the tenant's stored policy files; the default file for the install.
+
+    Read once per tenant in a request that decides many operations
+    (:func:`~meho_backplane.operations.card_reads.one_request`).
+    """
     from meho_backplane.policy.service import builtin_install_document
     from meho_backplane.policy.store import _documents
 
-    async with get_sessionmaker()() as session:
-        install, tenant = await _documents(session, operator.tenant_id)
-    install_document = install.document if install is not None else builtin_install_document()
-    return PolicyDocuments(install_document, tenant.document if tenant is not None else None)
+    async def load() -> PolicyDocuments:
+        async with get_sessionmaker()() as session:
+            install, tenant = await _documents(session, operator.tenant_id)
+        install_document = install.document if install is not None else builtin_install_document()
+        return PolicyDocuments(install_document, tenant.document if tenant is not None else None)
+
+    return cast("PolicyDocuments", await remembered(("policy_documents", operator.tenant_id), load))
+
+
+async def _level(facts: CallFacts, machine: bool) -> LevelInForce:
+    """The level in force of the call (:func:`~meho_backplane.operations.call_level.call_level`).
+
+    A stored row asked with no target and no params gets one answer per
+    tenant and kind of caller in a request that decides many operations
+    (:func:`~meho_backplane.operations.card_reads.one_request`). A call with
+    a target or params, and a step row built in memory (no ``id``), is
+    worked out every time.
+    """
+    operator, descriptor = facts.operator, facts.descriptor
+
+    async def load() -> LevelInForce:
+        return await call_level(
+            operator.tenant_id, descriptor, facts.target, facts.params, machine=machine
+        )
+
+    if facts.target is not None or facts.params is not None or descriptor.id is None:
+        return await load()
+    key = ("call_level", operator.tenant_id, descriptor.id, machine)
+    return cast("LevelInForce", await remembered(key, load))
 
 
 def _unconfirmed_on_high_risk(descriptor: EndpointDescriptor, target: Any) -> bool:
@@ -656,11 +686,7 @@ async def _inputs(facts: CallFacts, actor_sub: str | None) -> _Inputs:
 
     operator, descriptor = facts.operator, facts.descriptor
     machine = machine_call(operator, actor_sub)
-    level = facts.level
-    if level is None:
-        level = await call_level(
-            operator.tenant_id, descriptor, facts.target, facts.params, machine=machine
-        )
+    level = facts.level or await _level(facts, machine)
     documents = facts.documents or await _policy_documents(operator)
     role = model_role(operator)
     resolved_connector = facts.connector_id

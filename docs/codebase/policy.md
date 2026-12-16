@@ -307,6 +307,14 @@ of `docs-site/guides/policy-file.md`.
   tenant, for an operation with two rows, or for a loaded row or override
   of another tenant, goes to the database as before. Outside the card,
   `load_overrides` reads at most 250 connectors per query.
+- A request that decides many operations without the card's loads opens
+  `one_request()` (`operations/card_reads.py`; the card opens it too). In
+  it the gate reads the stored policy files once per tenant
+  (`_policy_documents` in `operations/decide_call.py`) and works out the
+  level once per operation and kind of caller, for a call with no target
+  and no params (`_level`). Nothing is kept after the block, so the next
+  request sees a changed policy or level. The approval table and the
+  small-team parity test ask in one request each.
   `_visible_rows` leaves out a connector whose code is missing with one
   read (`code_missing_connectors`). The card drops the gate's info lines
   (`quiet_info_lines` in `logging.py`), logs one `policy_card_planned`
