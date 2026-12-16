@@ -49,18 +49,18 @@ def with_login(
     slashes: bool = True,
     path: str = "/a/index",
     user: str = "reader",
-    password: str = VALUE,
+    login_value: str = VALUE,
 ) -> str:
-    """An address with the user name *user* and *password* (:data:`VALUE`) as the password."""
+    """An address with the user name *user* and the password *login_value* (:data:`VALUE`)."""
     start = "" if scheme is None else scheme + ":"
     lead = "//" if slashes else ""
-    return "".join([start, lead, user, ":", password, "@", HOST, path])
+    return "".join([start, lead, user, ":", login_value, "@", HOST, path])
 
 
 def two_logins(separator: str) -> str:
     """Two addresses with no scheme in one text, each with its own password."""
     first = with_login(scheme=None, slashes=False)
-    second = with_login(scheme=None, slashes=False, user="writer", password=OTHER_VALUE)
+    second = with_login(scheme=None, slashes=False, user="writer", login_value=OTHER_VALUE)
     return first + separator + second
 
 

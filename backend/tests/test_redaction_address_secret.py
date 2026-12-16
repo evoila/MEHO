@@ -225,15 +225,15 @@ def test_a_login_before_an_image_digest_in_a_list_is_replaced(separator: str) ->
 
 @pytest.mark.parametrize("mark", [",", ";", "|"])
 def test_a_password_that_holds_a_list_mark_is_replaced_whole(mark: str) -> None:
-    password = a.VALUE + mark + a.OTHER_VALUE
-    text = a.with_login(scheme=None, slashes=False, password=password)
+    value = a.VALUE + mark + a.OTHER_VALUE
+    text = a.with_login(scheme=None, slashes=False, login_value=value)
 
     assert hide_address_secrets(text)[0] == _M + "@" + a.HOST + "/a/index"
 
 
 def test_two_keys_that_read_the_same_after_hiding_stay_two_entries() -> None:
     first = a.with_login(scheme=None, slashes=False)
-    second = a.with_login(scheme=None, slashes=False, user="writer", password=a.OTHER_VALUE)
+    second = a.with_login(scheme=None, slashes=False, user="writer", login_value=a.OTHER_VALUE)
     hidden = _M + "@" + a.HOST + "/a/index"
     tree = {first: "one", "name": "web", second: "two", hidden: "three"}
 
@@ -411,7 +411,7 @@ def test_what_meho_itself_writes_on_the_card_keeps_its_value() -> None:
 
 def test_two_card_keys_that_repeat_two_inputs_stay_two_entries() -> None:
     first = a.with_login(scheme=None, slashes=False)
-    second = a.with_login(scheme=None, slashes=False, user="writer", password=a.OTHER_VALUE)
+    second = a.with_login(scheme=None, slashes=False, user="writer", login_value=a.OTHER_VALUE)
     params = {"routes": {first: "main", second: "spare"}}
     card = {"preview": {"routes": {first: "main", second: "spare"}}, "params_echo": params}
     hidden = _M + "@" + a.HOST + "/a/index"
