@@ -84,6 +84,8 @@ async def wait_notes(
     """
     from meho_backplane.operations._lookup import lookup_descriptor, parse_connector_id
 
+    if not entries:
+        return []
     install_document, tenant_document = await _policy_documents(tenant_id)
     notes: list[RunApprovalWaitNote] = []
     for index, entry in enumerate(entries):
@@ -108,14 +110,16 @@ async def wait_notes(
             reason = await cover_refusal_by_level(
                 tenant_id, entry.op_id, descriptor, target, cover="run approval"
             )
+        if reason is None and (descriptor is None or leaves_out_a_fact(descriptor)):
+            reason = _credential_wait_note(entry.op_id, stored_class)
         if reason is None:
-            reason = (
-                _reveal_note(entry.op_id, stored_class)
-                if descriptor is not None and not leaves_out_a_fact(descriptor)
-                else _wait_reason(entry.op_id, stored_class)
-            )
+            # A policy rule makes every call wait, so it goes ahead of the
+            # reveal note, which is about some calls only.
+            reason = _policy_rule_note(entry.op_id, install_document, tenant_document)
         if reason is None:
-            reason = _policy_or_call_check_note(entry.op_id, install_document, tenant_document)
+            reason = _reveal_note(entry.op_id, stored_class)
+        if reason is None:
+            reason = _call_check_note(entry.op_id)
         if reason is None:
             continue
         notes.append(
@@ -144,10 +148,8 @@ async def _policy_documents(tenant_id: uuid.UUID) -> tuple[Any, Any]:
     return install_document, tenant.document if tenant is not None else None
 
 
-def _policy_or_call_check_note(
-    op_id: str, install_document: Any, tenant_document: Any
-) -> str | None:
-    """The note for an op the policy file or a check of each call makes wait; else ``None``."""
+def _policy_rule_note(op_id: str, install_document: Any, tenant_document: Any) -> str | None:
+    """The note for an op the policy file makes wait on every call; else ``None``."""
     rule = operation_rule_for(op_id, install_document, tenant_document)
     if rule is not None and rule.not_readable:
         return (
@@ -160,6 +162,11 @@ def _policy_or_call_check_note(
             f"op {op_id!r} is named in the policy file under approvals.operations. A run "
             "approval does not cover it: each call waits for a person"
         )
+    return None
+
+
+def _call_check_note(op_id: str) -> str | None:
+    """The note for an op with a check by the values of each call; else ``None``."""
     if has_grant_cover_check(op_id):
         return (
             f"op {op_id!r} checks the values of each call, for example a Keycloak write in a "
@@ -180,8 +187,8 @@ async def _named_target(tenant_id: uuid.UUID, entry: RunApprovalEntry) -> Any:
         return await resolve_target_by_id(session, tenant_id, entry.target_id)
 
 
-def _wait_reason(op_id: str, stored_class: str | None) -> str | None:
-    """The note for *op_id*, or ``None`` when none of its calls wait."""
+def _credential_wait_note(op_id: str, stored_class: str | None) -> str | None:
+    """The note for an op whose every call waits by the class rule, or ``None``."""
     if credential_call_waits(op_id, stored_class):
         action = (
             "uses a credential"
@@ -191,7 +198,7 @@ def _wait_reason(op_id: str, stored_class: str | None) -> str | None:
         return (
             f"op {op_id!r} {action}. A run approval never covers it: each call waits for a person"
         )
-    return _reveal_note(op_id, stored_class)
+    return None
 
 
 def _reveal_note(op_id: str, stored_class: str | None) -> str | None:

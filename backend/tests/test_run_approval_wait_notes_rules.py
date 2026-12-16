@@ -56,7 +56,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
-async def _store_policy(tenant_id: uuid.UUID, document: dict[str, object]) -> None:
+async def _store_policy(tenant_id: uuid.UUID | None, document: dict[str, object]) -> None:
     async with get_sessionmaker()() as session, session.begin():
         session.add(TenantPolicy(tenant_id=tenant_id, document=document, set_by_sub="fixture"))
 
@@ -161,3 +161,60 @@ async def test_the_policy_of_another_tenant_adds_no_note() -> None:
     assert await wait_notes(_TENANT, [_entry(write)]) == []
     (note,) = await wait_notes(_OTHER_TENANT, [_entry(write)])
     assert "approvals.operations" in note.reason
+
+
+# A read that hides its values unless the call asks for them gets a note about
+# those calls only. A policy rule makes every call wait, so its note wins.
+_SECRET_READ = "vault.kv.read"
+_SCOPES = [pytest.param(None, id="install"), pytest.param(_TENANT, id="tenant")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", _SCOPES)
+async def test_a_secret_read_the_policy_file_names_says_every_call_waits(
+    scope: uuid.UUID | None,
+) -> None:
+    rows = await _register_all()
+    read = next(row for row in rows if row.op_id == _SECRET_READ)
+    await _store_policy(scope, _names(_SECRET_READ))
+
+    (note,) = await wait_notes(_TENANT, [_entry(read)])
+
+    assert note.reason == (
+        f"op {_SECRET_READ!r} is named in the policy file under approvals.operations. A run "
+        "approval does not cover it: each call waits for a person"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scope", "named"),
+    [
+        pytest.param(None, "the install", id="install"),
+        pytest.param(_TENANT, "this tenant", id="tenant"),
+    ],
+)
+async def test_a_secret_read_under_an_unreadable_policy_says_every_call_waits(
+    scope: uuid.UUID | None, named: str
+) -> None:
+    rows = await _register_all()
+    read = next(row for row in rows if row.op_id == _SECRET_READ)
+    await _store_policy(scope, {"approvals": {"levels": {"dangerous": 42}}})
+
+    (note,) = await wait_notes(_TENANT, [_entry(read)])
+
+    assert note.reason.startswith(f"op {_SECRET_READ!r}: the stored policy of {named} cannot")
+    assert note.reason.endswith("each call waits for a person")
+
+
+@pytest.mark.asyncio
+async def test_a_secret_read_without_a_policy_rule_keeps_the_reveal_note() -> None:
+    """The second tenant's rule does not reach the first tenant's list."""
+    rows = await _register_all()
+    read = next(row for row in rows if row.op_id == _SECRET_READ)
+    await _store_policy(_OTHER_TENANT, _names(_SECRET_READ))
+
+    (note,) = await wait_notes(_TENANT, [_entry(read)])
+
+    assert "approvals.operations" not in note.reason
+    assert "reveal_secret" in note.reason

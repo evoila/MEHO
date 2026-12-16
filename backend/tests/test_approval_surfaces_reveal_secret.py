@@ -49,6 +49,7 @@ from tests.test_ui_approvals import (
     _RESOLVE_OPERATOR,
     _REVIEWER_SUB,
     _TENANT_A,
+    _TENANT_B,
     _authenticated_client,
     _bff_env,  # noqa: F401 -- autouse fixture: pins the BFF env for these tests
     _operator,
@@ -298,7 +299,8 @@ def test_the_early_step_confirm_of_an_export_says_the_call_is_sent_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Step 2 of a change ticket whose step 1 still waits: the early-approve confirm."""
-    _seed(reveal=False, work_ref=_REF)
+    # Step 1 is older, so the order does not depend on the random ids.
+    _seed(reveal=False, work_ref=_REF, created_at=datetime(2026, 1, 1, 9, 0, tzinfo=UTC))
     rid = _seed_export(monkeypatch, work_ref=_REF)
     body = _modal(rid)
     early = _one_line(html.unescape(body.split('data-approval-confirm="out-of-order"')[1]))
@@ -307,6 +309,55 @@ def test_the_early_step_confirm_of_an_export_says_the_call_is_sent_again(
     assert f"This does not run now. {_CALLS_AGAIN_STEP} It cannot be un-approved." in early
     assert "runs at once" not in early
     assert "gets the values" not in early
+
+
+def _seed_rejected_step(tenant_id: uuid.UUID) -> None:
+    """An earlier step of the change ticket that a person rejected, so it never ran."""
+    _seed_request(
+        tenant_id=tenant_id,
+        op_id="vault.kv.write",
+        work_ref=_REF,
+        status_value=ApprovalRequestStatus.REJECTED.value,
+        reviewed_by=_REVIEWER_SUB,
+        decided_at=datetime(2026, 1, 1, 9, 0, tzinfo=UTC),
+        created_at=datetime(2026, 1, 1, 9, 0, tzinfo=UTC),
+    )
+
+
+def test_the_blocked_step_texts_of_an_export_say_the_call_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An export after a rejected step: neither text says it runs now or on "Show value"."""
+    _seed_rejected_step(_TENANT_A)
+    rid = _seed_export(monkeypatch, work_ref=_REF)
+    body = _modal(rid)
+    banner = _one_line(html.unescape(body.split('data-approval-chain-blocked="rejected"')[1]))
+    banner = banner.split("</p>")[0]
+    confirm = _one_line(html.unescape(body.split('data-approval-confirm="blocked-step"')[1]))
+    confirm = confirm.split("</p>")[0]
+
+    assert "was rejected, so it never ran" in banner
+    assert (
+        "If this step needs it, it runs without it when the hosted agent run continues "
+        "or the person who asked sends the call once more."
+    ) in banner
+    assert f"Approving this step runs nothing now. {_CALLS_AGAIN_STEP}" in confirm
+    for text in (banner, confirm):
+        assert "gets the values" not in text
+        assert "runs this step without it" not in text
+        assert "runs it at once" not in text
+
+
+def test_a_rejected_step_of_another_tenant_does_not_block_an_export(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same change ticket name in a second tenant is a different ticket."""
+    _seed_tenant(_TENANT_B, "tenant-b")
+    _seed_rejected_step(_TENANT_B)
+    body = _modal(_seed_export(monkeypatch, work_ref=_REF))
+
+    assert "data-approval-chain-blocked" not in body
+    assert 'data-approval-confirm="blocked-step"' not in body
 
 
 def test_a_plain_request_has_no_call_again_mark() -> None:

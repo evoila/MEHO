@@ -101,7 +101,9 @@
 
   Context:
     request               -- dict: id / op_id / connector_id / principal_sub /
-                             principal_act / proposed_effect / reveal_secret / status /
+                             principal_act / proposed_effect / reveal_secret /
+                             calls_again (the answer has a field only the
+                             caller gets, so the approve runs nothing) / status /
                              reviewed_by / work_ref / created_at /
                              decided_at / expires_at / chain (#3596:
                              {work_ref, step, total} or None) /
@@ -1213,6 +1215,8 @@
             {{ blocked.message }}
             {% if runs_on_approve %}
               If this step needs it, approving now runs this step without it.
+            {% elif request.calls_again %}
+              If this step needs it, it runs without it when the hosted agent run continues or the person who asked sends the call once more.
             {% else %}
               If this step needs it, it runs without it when the requester gets the values.
             {% endif %}
