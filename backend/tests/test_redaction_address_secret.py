@@ -487,6 +487,12 @@ def test_a_stored_card_is_cleaned_from_its_own_echo_when_the_params_are_gone() -
         pytest.param("?token=?secretpart", "?secretpart", id="leading-question-mark"),
         pytest.param("?token=prefix?secretpart", "prefix?secretpart", id="inner-question-mark"),
         pytest.param(
+            "?token=prefix,?secretpart", "prefix,?secretpart", id="comma-then-question-mark"
+        ),
+        pytest.param(
+            "?token=prefix|?secretpart", "prefix|?secretpart", id="pipe-then-question-mark"
+        ),
+        pytest.param(
             "?token=prefix?secretpart&keep=1", "prefix?secretpart", id="inner-qmark-before-amp"
         ),
     ],
@@ -501,6 +507,13 @@ def test_a_question_mark_inside_a_query_secret_value_is_hidden_whole(
     assert expected_secret not in shown
     assert "secretpart" not in shown
     assert shown == address.replace(expected_secret, _M)
+
+    params = {"source_address": address}
+    built = {"from": address}
+    card = {"preview": built, "params_echo": params}
+    stored, kept = card_for_store(card, op_id="example.none", params=params, resume_parent=None)
+    assert kept == built
+    assert "secretpart" not in repr(stored)
 
 
 def test_a_declared_hidden_param_repeated_in_preview_is_hidden_and_built_preview_kept(

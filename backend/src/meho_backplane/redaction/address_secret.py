@@ -134,18 +134,28 @@ def _query_spans(word: str, offset: int) -> list[tuple[int, int]]:
     """The value of each query parameter of *word* with a secret name.
 
     A query starts at the first ``?`` and ends at ``#``. Inside a query, a
-    later ``?`` is part of the parameter value unless a list separator
-    (``,`` or ``|``) has appeared since the last parameter mark, in which
-    case it starts the query of the next address in the list.
+    later ``?`` is part of the parameter value when the current parameter has
+    a secret name (so ``?token=prefix,?secret`` hides the whole value) or when
+    no list separator (``,`` or ``|``) has appeared since the last parameter
+    mark; otherwise it starts the query of the next address in the list.
     """
     spans: list[tuple[int, int]] = []
     in_query = False
     start = 0
     checked = 0
     sep_in_segment = False
+    secret_param: bool | None = None
     ends = [(mark.start(), mark.group()) for mark in _QUERY_MARK.finditer(word)]
     for pos, char in (*ends, (len(word), "")):
         if in_query and char == "?":
+            if secret_param is None:
+                eq = word.find("=", start, pos)
+                if eq != -1:
+                    raw_name = word[start:eq]
+                    raw_name = raw_name[max(raw_name.rfind(","), raw_name.rfind("|")) + 1 :]
+                    secret_param = is_secret_query_name(unquote_plus(raw_name))
+            if secret_param:
+                continue
             if not sep_in_segment:
                 segment = word[checked:pos]
                 sep_in_segment = "," in segment or "|" in segment
@@ -164,6 +174,7 @@ def _query_spans(word: str, offset: int) -> list[tuple[int, int]]:
         start = pos + 1
         checked = start
         sep_in_segment = False
+        secret_param = None
     return spans
 
 
