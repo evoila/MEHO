@@ -2596,7 +2596,7 @@ def _main_answer(fault: str, after: str) -> _Outcome:
 
 #: Each way a read of the target's secret fails, times what the connector does
 #: after it: the connector, the store ref and the answer of the re-probe. Every
-#: row is main's answer.
+#: row is main's answer, except the one row with a field map (#7810).
 _READ_WAYS: dict[str, tuple[type[_FakeConnector], str | None, _Outcome]] = {
     **{
         f"{fault}-{after}": (_reads_then(after), ref, _main_answer(fault, after))
@@ -2610,6 +2610,14 @@ _READ_WAYS: dict[str, tuple[type[_FakeConnector], str | None, _Outcome]] = {
         _NeedsBasicCredentials,
         f"tenants/{_TENANT_A}/read-way",
         ("leaves", VaultCredentialsReadError, None),
+    ),
+    # Changed on purpose (#7810): the field map names a field the secret does
+    # not have. The check of the map runs first and answers the 422 alert;
+    # on main the connector's own error left as a 500.
+    "field_map_names_a_missing_field": (
+        _NeedsBasicCredentials,
+        f"tenants/{_TENANT_A}/read-way",
+        ("answers", 422, "secret_field_map points to it"),
     ),
     "store_http_status-then_no_ref": (
         _ReadsAgainWithNoRef,
@@ -2625,6 +2633,11 @@ _READ_WAYS: dict[str, tuple[type[_FakeConnector], str | None, _Outcome]] = {
             "the probe of the target failed: ConnectError: connect_failed",
         ),
     ),
+}
+
+#: The field map of a row's target; a row not named here has no map.
+_READ_WAY_FIELD_MAPS: dict[str, dict[str, str]] = {
+    "field_map_names_a_missing_field": {"username": "login", "password": "user"},
 }
 
 #: The longest time one re-probe may take before the test fails.
@@ -2646,7 +2659,7 @@ def _set_up_read_way(monkeypatch: pytest.MonkeyPatch, way: str) -> str | None:
     return secret_ref
 
 
-def _seed_read_way_target(secret_ref: str | None) -> None:
+def _seed_read_way_target(secret_ref: str | None, field_map: dict[str, str] | None) -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_target(
         tenant_id=_TENANT_A, name="read-way", product="fakeprod", fingerprint=dict(_REPROBE_STORED)
@@ -2658,6 +2671,7 @@ def _seed_read_way_target(secret_ref: str | None) -> None:
                 await session.execute(select(TargetORM).where(TargetORM.name == "read-way"))
             ).scalar_one()
             target.secret_ref = secret_ref
+            target.secret_field_map = field_map
 
     asyncio.run(_set_secret())
 
@@ -2703,13 +2717,14 @@ def test_reprobe_answer_for_each_way_a_secret_read_fails(
 ) -> None:
     """Each way a secret read fails, and what the connector does then: the re-probe's answer.
 
-    It is main's answer. An error that leaves is checked by type and text
+    It is main's answer, except the row with a field map (#7810). An error
+    that leaves is checked by type and text
     (only by type for ``field_missing_after_a_good_read``). No answer has store text
     or the class name of a store error; the log line of an error that leaves
     has no such class name either; no log line has store text. The stored
     result stays, except when the connector ended well.
     """
-    _seed_read_way_target(_set_up_read_way(monkeypatch, way))
+    _seed_read_way_target(_set_up_read_way(monkeypatch, way), _READ_WAY_FIELD_MAPS.get(way))
     kind, expected, text = _READ_WAYS[way][2]
     with marker_check(_STORE_PASSWORD) as store_text_hits:
         response = _reprobe_in_time(raise_errors=False)
@@ -2767,6 +2782,135 @@ def test_every_store_call_of_a_reprobe_runs_inside_the_log_guard(
     assert response.status_code == 200, response.text
     assert guard_on, "the re-probe made no store call"
     assert all(guard_on), guard_on
+
+
+class _GoodReadThenConnectError(_FakeConnector):
+    """Reads the target's secret well, then fails to reach the target."""
+
+    async def fingerprint(self, target: Any, operator: Any = None) -> FingerprintResult:
+        await load_vault_secret_data(target, operator)
+        raise httpx.ConnectError("made-up connect error")
+
+
+#: The probe time :func:`_reprobe_target` seeds; a re-probe that stores nothing keeps it.
+_SEEDED_PROBED_AT = "2026-05-25T10:00:00+00:00"
+
+
+def _count_store_reads(monkeypatch: pytest.MonkeyPatch, secret: dict[str, Any]) -> list[str]:
+    """Serve *secret* from the fake store; the list gets one entry per read."""
+    monkeypatch.setenv("VAULT_OIDC_ROLE", "meho-mcp")
+    monkeypatch.setenv("VAULT_OIDC_MOUNT_PATH", "jwt")
+    get_settings.cache_clear()
+    fake = install_fake_client(monkeypatch, secret=secret)
+    reads: list[str] = []
+    read = fake.secrets.kv.v2.read_secret_version
+
+    def _read(*args: Any, **kwargs: Any) -> Any:
+        reads.append(str(kwargs.get("path", args[0] if args else "")))
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(fake.secrets.kv.v2, "read_secret_version", _read)
+    return reads
+
+
+def _audit_text() -> str:
+    async def _do() -> str:
+        async with get_sessionmaker()() as session:
+            rows = (await session.execute(select(AuditLog))).scalars().all()
+            return " ".join(repr(vars(row)) for row in rows)
+
+    return asyncio.run(_do())
+
+
+@pytest.mark.parametrize(
+    "connector",
+    [_LetsTheSecretReadOut, _NeedsBasicCredentials, _GoodReadThenConnectError],
+    ids=["probe_works", "probe_needs_the_field", "probe_fails_after_a_good_read"],
+)
+def test_reprobe_with_a_field_map_that_names_a_missing_field_shows_the_alert(
+    monkeypatch: pytest.MonkeyPatch, connector: type[_FakeConnector]
+) -> None:
+    """A map that names a field the secret does not have: a 422 alert, nothing stored.
+
+    The answer is the same whether the connector's own probe would work or
+    fail (#7751, #7810). The check reads the secret once and the connector
+    does not run. No secret value is on the page, in a log line or in an
+    audit row.
+    """
+    reads = _count_store_reads(monkeypatch, {"user": "made-up-user", "pass": _STORE_PASSWORD})
+    register_connector_v2(product="fakeprod", version="1.0", impl_id="fakeprod", cls=connector)
+    response = _reprobe_target(
+        "bad-map", f"tenants/{_TENANT_A}/bad-map", {"username": "user", "password": "login"}
+    )
+    assert response.status_code == 422, response.text
+    assert "The secret field map names a missing field" in response.text
+    assert "login" in response.text
+    assert "secret_field_map points to it" in response.text
+    assert 'hx-post="/ui/connectors/bad-map/probe"' in response.text
+    assert _STORE_PASSWORD not in response.text
+    assert "made-up-user" not in response.text
+    assert len(reads) == 1, reads
+    assert _stored_fingerprint("bad-map")["probed_at"] == _SEEDED_PROBED_AT
+    assert _STORE_PASSWORD not in _audit_text()
+
+
+@pytest.mark.parametrize("field_map", [{"username": "user"}, {}], ids=["right_map", "empty_map"])
+def test_reprobe_with_a_right_field_map_answers_as_before(
+    monkeypatch: pytest.MonkeyPatch, field_map: dict[str, str]
+) -> None:
+    """A right map, or an empty one: the probe that works stores, the one that fails is a 500."""
+    _count_store_reads(monkeypatch, {"user": "made-up-user", "password": _STORE_PASSWORD})
+    register_connector_v2(
+        product="fakeprod", version="1.0", impl_id="fakeprod", cls=_LetsTheSecretReadOut
+    )
+    response = _reprobe_target("good-map", f"tenants/{_TENANT_A}/good-map", field_map)
+    assert response.status_code == 200, response.text
+    assert 'id="fingerprint-card"' in response.text
+    assert _STORE_PASSWORD not in response.text
+
+
+def test_reprobe_with_a_right_field_map_and_a_failing_probe_answers_as_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A right map and a probe that fails after a good read: the 500 of today, nothing stored."""
+    _count_store_reads(monkeypatch, {"user": "made-up-user", "password": _STORE_PASSWORD})
+    register_connector_v2(
+        product="fakeprod", version="1.0", impl_id="fakeprod", cls=_GoodReadThenConnectError
+    )
+    response = _reprobe_target(
+        "good-map-down", f"tenants/{_TENANT_A}/good-map-down", {"username": "user"}
+    )
+    assert response.status_code == 500, response.text
+    assert "secret field map" not in response.text.lower()
+    assert _STORE_PASSWORD not in response.text
+    assert _stored_fingerprint("good-map-down")["probed_at"] == _SEEDED_PROBED_AT
+
+
+def test_reprobe_of_another_tenants_target_with_a_bad_field_map_is_404(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An admin of a 2nd tenant gets 404 for the target: no read, no alert, nothing stored."""
+    reads = _count_store_reads(monkeypatch, {"user": "made-up-user"})
+    register_connector_v2(
+        product="fakeprod", version="1.0", impl_id="fakeprod", cls=_LetsTheSecretReadOut
+    )
+    # Tenant A's target with a map that names a missing field.
+    response = _reprobe_target("a-only", f"tenants/{_TENANT_A}/a-only", {"username": "login"})
+    assert response.status_code == 422, response.text
+    reads.clear()
+    _seed_tenant(_TENANT_B, "tenant-b")
+    clear_jwks_cache()
+    client, mock, csrf = _authenticated_client_with_role_jwks(
+        tenant_id=_TENANT_B, operator_sub=_OP_ADMIN, role=TenantRole.TENANT_ADMIN
+    )
+    try:
+        response = client.post("/ui/connectors/a-only/probe", headers=_csrf_headers(csrf))
+    finally:
+        mock.stop()
+    assert response.status_code == 404, response.text
+    assert "login" not in response.text
+    assert reads == []
+    assert _stored_fingerprint("a-only")["probed_at"] == _SEEDED_PROBED_AT
 
 
 def test_reprobe_returns_404_for_unknown_target() -> None:
