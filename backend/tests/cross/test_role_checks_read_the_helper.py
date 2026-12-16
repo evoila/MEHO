@@ -224,7 +224,7 @@ ALLOWED: Final[tuple[Stays, ...]] = (
         "It only records the group: the checks of who may decide put it in a "
         "field of the refusal they raise. It decides nothing.",
     ),
-    Stays(_QUEUE, "_load_pending_for_approval", (_ROLE_FIELD,), _REFUSAL_FIELD),
+    Stays(_QUEUE, "_load_pending_for_approval", (_ROLE_FIELD, _ROLE_FIELD), _REFUSAL_FIELD),
     Stays("operations/approval_rerun.py", "_check_caller", (_ROLE_TEXT,), _REFUSAL_TEXT),
     Stays(
         "operations/secondary_target_policy.py",
