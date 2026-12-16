@@ -94,7 +94,7 @@ from meho_backplane.broadcast.events import (
     number_name_is_secret,
     resolve_op_class,
 )
-from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
+from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES, sets_secret_ref
 from meho_backplane.operations.op_class_of import descriptor_op_class
 from meho_backplane.redaction import apply_connector_boundary_redaction, get_default_policy, redact
 from meho_backplane.redaction.secret_text import hide_secret_text, hide_secret_text_leaves
@@ -933,6 +933,18 @@ def _preview_builder(op_id: str, *, for_agent: bool) -> PreviewBuilder | None:
     return _PREVIEW_BUILDERS.get(op_id)
 
 
+def _names_own_secret(ctx: PreviewContext, hook: str) -> bool:
+    """True when the call sets an input that names a secret (:mod:`.secret_ref`).
+
+    Then the card runs no hook of the connector: MEHO reads the named
+    secret only in the call a person approved.
+    """
+    if not sets_secret_ref(ctx.descriptor.op_id, ctx.params):
+        return False
+    _log.info("card_hook_skipped_secret_ref", op_id=ctx.descriptor.op_id, hook=hook)
+    return True
+
+
 def has_preview_builder(op_id: str) -> bool:
     """True when *op_id* has a bespoke preview builder for the caller's preview."""
     return _preview_builder(op_id, for_agent=True) is not None
@@ -963,7 +975,7 @@ async def build_card_warnings(ctx: PreviewContext) -> list[str]:
     the park: the failure is logged and the card has no such line.
     """
     builder = _CARD_WARNINGS.get(ctx.descriptor.op_id)
-    if builder is None:
+    if builder is None or _names_own_secret(ctx, "card_warnings"):
         return []
     try:
         return list(await builder(ctx))
@@ -1023,6 +1035,8 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
     op_id = ctx.descriptor.op_id
     op_class = descriptor_op_class(ctx.descriptor)
     builder = _preview_builder(op_id, for_agent=ctx.agent_preview)
+    if builder is not None and _names_own_secret(ctx, "preview"):
+        builder = None
     if op_class in _SENSITIVE_CLASSES and builder is None:
         # A credential-class op with NO bespoke builder must not surface
         # request/response detail in a durable row -- the *generic*
@@ -1269,7 +1283,7 @@ async def build_permission_preflight(ctx: PreviewContext) -> dict[str, Any] | No
     """
     op_id = ctx.descriptor.op_id
     preflight = _PERMISSION_PREFLIGHTS.get(op_id)
-    if preflight is None:
+    if preflight is None or _names_own_secret(ctx, "permission_preflight"):
         return None
 
     try:

@@ -191,6 +191,7 @@ from meho_backplane.operations.level_fit import (
     registration_facts,
     validate_level_reason,
 )
+from meho_backplane.operations.secret_ref import declare_secret_ref_inputs
 from meho_backplane.operations.switch_registration import check_switch_names
 from meho_backplane.retrieval.embedding import EmbeddingService
 from meho_backplane.settings import get_settings
@@ -1415,6 +1416,9 @@ def _check_registration(
     # A parameter switch name that MEHO does not know stops the op from
     # registering, so a typo never shows a parameter.
     check_switch_names(parameter_schema, op_id=op_id)
+    # An input that names a secret in Vault makes a call that sets it wait
+    # for a person, and its approval card reads nothing.
+    declare_secret_ref_inputs(op_id, parameter_schema)
     return level, approval
 
 

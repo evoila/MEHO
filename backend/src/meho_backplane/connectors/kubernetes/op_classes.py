@@ -68,8 +68,10 @@ declare_op_classes(
     ),
 )
 
-# The compare read returns only "same" or "different", never a value. So it
-# runs without waiting for approval (meho_backplane.operations.credential_read).
+# The compare read returns only "same" or "different", never a value. So the
+# credential read floor does not raise it (meho_backplane.operations.credential_read).
+# Its ``ref`` input names the Vault secret it reads, so every call still waits
+# for a person (meho_backplane.operations.secret_ref).
 declare_no_secret_value(("k8s.secret.compare_to_ref",))
 
 # Every call of these operations waits for a person, and no standing grant,

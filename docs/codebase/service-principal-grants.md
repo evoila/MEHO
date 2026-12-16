@@ -316,6 +316,14 @@ of `targets.register`) waits for a person too: the dispatcher marks that
 call as always waiting (`operations/wait_when_set.py`), so no grant and
 no run approval clears it. A call without these params keeps the rules of
 the op.
+An input that names a secret in Vault for MEHO to read carries the schema
+mark `x-meho-secret-ref: true` (`operations/secret_ref.py`; today the `ref`
+of `k8s.secret.compare_to_ref`). Registration hands the marked inputs to
+`declare_secret_ref_params`, which gives them the same "wait when set"
+rule. On top, the approval card of such a call runs no preview, permission
+check or warning of the connector (`operations/_preview.py`), so MEHO
+reads the named secret only in the call a person approved. A mark that
+sits outside a top-level input stops the registration.
 Parking is not refusal: a service principal can still propose a
 destructive op and read its result after a human approves. The steps are in
 [`approvals.md`](approvals.md#an-add-on-proposes-a-governed-destroy-3478).

@@ -293,6 +293,7 @@
   "tests/test_budget_enforcement_burndown.py": 1.39,
   "tests/test_built_in_checks_no_approval_floor.py": 1.86,
   "tests/test_caller_address_floor.py": 1.34,
+  "tests/test_caller_named_secret_waits.py": 12.0,
   "tests/test_capture_secret_scan.py": 14.86,
   "tests/test_chart_approval_handoff.py": 0.62,
   "tests/test_chart_bring_your_own_render.py": 0.34,

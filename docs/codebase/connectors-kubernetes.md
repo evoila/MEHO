@@ -1387,9 +1387,13 @@ match. `ops_secret_compare.py` answers that without showing the value.
   caller's tenant), `not_found` or `key_not_found`; the call does not
   fail. Other Kubernetes errors, a Vault login failure or an unreachable
   Vault fail the call.
-- `safe`, no approval. The op id is declared `credential_read` in `kubernetes/op_classes.py`, so the
+- `safe`. The op id is declared `credential_read` in `kubernetes/op_classes.py`, so the
   flight recorder never stores the Secret body and the broadcast shows
   only the outcome.
+- The `ref` input names the Vault secret MEHO reads, so it carries the
+  schema mark `x-meho-secret-ref: true` (`operations/secret_ref.py`).
+  Every call waits for a person: no standing grant, no agent rule and no
+  run approval covers it, and the approval card reads nothing.
 
 ### Shared list-op request shape (`ops_listparams.py`)
 
