@@ -103,6 +103,7 @@ from meho_backplane.operations.caller_address import (
     has_caller_address,
     raise_for_caller_address,
 )
+from meho_backplane.operations.card_reads import card_overrides
 from meho_backplane.operations.change_reason import reason_refusal
 from meho_backplane.operations.credential_read import raise_for_credential_read
 from meho_backplane.operations.grant_approval import is_rights_change_op
@@ -313,6 +314,10 @@ def _visible_scope(tenant_id: UUID | None) -> Any:
     return or_(install, OperationPolicyOverride.tenant_id == tenant_id)
 
 
+#: The most connectors one read of :func:`load_overrides` names.
+_CONNECTORS_PER_READ: Final[int] = 250
+
+
 async def load_overrides(
     session: AsyncSession,
     *,
@@ -321,31 +326,41 @@ async def load_overrides(
 ) -> dict[OpKey, list[OperationPolicyOverride]]:
     """Load the overrides that apply to *tenant_id* for *keys*.
 
-    One query, filtered by the connectors the keys belong to. The table
-    holds one row per operator choice, so it stays small.
+    One query per :data:`_CONNECTORS_PER_READ` connectors the keys belong
+    to, so a long list never makes one statement too deep for the database.
+    The table holds one row per operator choice, so it stays small. While
+    the import card is open, the overrides it loaded answer with no read.
     """
     wanted = set(keys)
     if not wanted:
         return {}
-    triples = {(k.product, k.version, k.impl_id) for k in wanted}
-    stmt = select(OperationPolicyOverride).where(
-        _visible_scope(tenant_id),
-        or_(
-            *(
-                and_(
-                    OperationPolicyOverride.product == product,
-                    OperationPolicyOverride.version == version,
-                    OperationPolicyOverride.impl_id == impl_id,
-                )
-                for product, version, impl_id in triples
-            )
-        ),
-    )
+    loaded = card_overrides(tenant_id)
+    if loaded is not None:
+        return {
+            key: list(rows)
+            for key in wanted
+            if (rows := loaded.get((key.product, key.version, key.impl_id, key.op_id)))
+        }
+    triples = sorted({(k.product, k.version, k.impl_id) for k in wanted})
     found: dict[OpKey, list[OperationPolicyOverride]] = {}
-    for row in (await session.execute(stmt)).scalars().all():
-        key = OpKey(row.product, row.version, row.impl_id, row.op_id)
-        if key in wanted:
-            found.setdefault(key, []).append(row)
+    for start in range(0, len(triples), _CONNECTORS_PER_READ):
+        stmt = select(OperationPolicyOverride).where(
+            _visible_scope(tenant_id),
+            or_(
+                *(
+                    and_(
+                        OperationPolicyOverride.product == product,
+                        OperationPolicyOverride.version == version,
+                        OperationPolicyOverride.impl_id == impl_id,
+                    )
+                    for product, version, impl_id in triples[start : start + _CONNECTORS_PER_READ]
+                )
+            ),
+        )
+        for row in (await session.execute(stmt)).scalars().all():
+            key = OpKey(row.product, row.version, row.impl_id, row.op_id)
+            if key in wanted:
+                found.setdefault(key, []).append(row)
     return found
 
 
