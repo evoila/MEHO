@@ -1355,7 +1355,6 @@ async def test_direct_park_resume_reads_the_preview_as_built_from_the_encrypted_
     The run of the agent's own call still reads the preview as it was
     built, and the encrypted copy is gone after it.
     """
-    import meho_backplane.operations.meta_tools as meta_tools_module
     from meho_backplane.agent.approval_wait import _resume_approved_or_already_resumed
     from meho_backplane.operations._preview import approved_preview
     from meho_backplane.operations._validate import compute_params_hash
@@ -1393,7 +1392,7 @@ async def test_direct_park_resume_reads_the_preview_as_built_from_the_encrypted_
         seen.append(approved_preview("apprestest.op"))
         return {"status": "ok"}
 
-    monkeypatch.setattr(meta_tools_module, "call_operation_with_approval", _spy)
+    monkeypatch.setattr("meho_backplane.operations.meta_tools.call_operation_with_approval", _spy)
     resumed = await _resume_approved_or_already_resumed(
         operator=requester,
         call_arguments={

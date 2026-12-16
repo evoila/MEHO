@@ -283,6 +283,17 @@ def test_a_long_text_is_read_in_step_with_its_length() -> None:
     assert time.monotonic() - start < wallclock_limit(10)
 
 
+def test_a_card_map_with_keys_that_are_no_text_keeps_them() -> None:
+    params = {"source_address": a.with_login()}
+    # A key that is no text stays as it is: such a card is never stored as JSON.
+    pair = ("pair", params["source_address"])
+    card = {"preview": {pair: params["source_address"], 7: "seven"}}
+
+    shown = card_without_secret_inputs(card, op_id="example.none", params=params)
+
+    assert shown == {"preview": {pair: a.with_login().replace(_LOGIN, _M), 7: "seven"}}
+
+
 def test_the_card_echo_hides_the_address_and_the_other_fields_stay() -> None:
     params = {"source_address": a.with_login(scheme=None, slashes=False), "name": "web"}
     card = {

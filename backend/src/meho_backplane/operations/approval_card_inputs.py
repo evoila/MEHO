@@ -131,8 +131,9 @@ class _SecretInputs:
 def _without_repeats(node: Any, inputs: _SecretInputs) -> tuple[Any, bool]:
     """*node* with each repeated secret input replaced, and whether one was.
 
-    Reads the values and the keys of a map, at any depth. A map keeps every
-    entry (:func:`~meho_backplane.redaction.address_secret.distinct_keys`).
+    Reads the values and the text keys of a map, at any depth. A key that
+    is no text stays as it is. A map keeps every entry
+    (:func:`~meho_backplane.redaction.address_secret.distinct_keys`).
     """
     if isinstance(node, str):
         shown = inputs.shown(node)
@@ -141,7 +142,7 @@ def _without_repeats(node: Any, inputs: _SecretInputs) -> tuple[Any, bool]:
         keys: list[tuple[Any, bool]] = []
         values: list[Any] = []
         for key, value in node.items():
-            keys.append(_without_repeats(key, inputs))
+            keys.append(_without_repeats(key, inputs) if isinstance(key, str) else (key, False))
             values.append(_without_repeats(value, inputs))
         if not any(changed for _, changed in (*keys, *values)):
             return node, False
