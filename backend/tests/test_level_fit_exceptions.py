@@ -40,7 +40,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationPolicyOverride
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations._request_preview import preview_dispatch
-from meho_backplane.operations.attribute_rules import LEVELS, facts_of, lowest_level
+from meho_backplane.operations.attribute_rules import LEVELS, Decision, facts_of, lowest_level
 from meho_backplane.operations.level_exceptions import (
     AS_ON_MAIN,
     MOVES_WITH_SWITCH,
@@ -49,7 +49,7 @@ from meho_backplane.operations.level_exceptions import (
     member_rows,
     render_members,
 )
-from meho_backplane.operations.level_fit import is_built_in
+from meho_backplane.operations.level_fit import Fit, below_table_allowed, is_built_in
 from meho_backplane.operations.typed_register import (
     clear_typed_op_snapshot,
     register_typed_operation,
@@ -61,7 +61,7 @@ from tests.test_operations_request_preview import _FakeTarget, _make_operator
 
 #: The size of each list when it was made. Lower these numbers when an
 #: operation leaves a list; never raise them.
-_MOST_AS_ON_MAIN = 73
+_MOST_AS_ON_MAIN = 56
 _MOST_NO_PREVIEW = 110
 _MOST_MOVES_WITH_SWITCH = 0
 
@@ -131,6 +131,50 @@ def test_the_member_file_matches_the_lists() -> None:
     assert len(member_rows()) == (
         len(AS_ON_MAIN) + len(NO_BLAST_RADIUS_PREVIEW_YET) + len(MOVES_WITH_SWITCH)
     )
+
+
+#: The operations whose pin was taken out. Each stays on
+#: ``NO_BLAST_RADIUS_PREVIEW_YET`` until it has a blast-radius preview.
+_UNPINNED: list[ExceptionKey] = [
+    ("argocd-api-3.x", "argocd.app.delete"),
+    ("argocd-api-3.x", "argocd.app.rollback"),
+    ("argocd-api-3.x", "argocd.app.set"),
+    ("argocd-api-3.x", "argocd.app.sync"),
+    ("argocd-api-3.x", "argocd.appproject.create"),
+    ("argocd-api-3.x", "argocd.appproject.update"),
+    ("azure-arm-2026.10", "azure.network.dns.recordset.upsert"),
+    ("azure-arm-2026.10", "azure.role.assignment.delete"),
+    ("azure-arm-2026.10", "azure.storage.blob.link.create"),
+    ("bind9-ssh-9.x", "bind9.config.apply_file"),
+    ("bind9-ssh-9.x", "bind9.config.apply_views"),
+    ("freeipa-jsonrpc-4.x", "freeipa.host.delete"),
+    ("freeipa-jsonrpc-4.x", "freeipa.hostgroup.delete"),
+    ("freeipa-jsonrpc-4.x", "freeipa.role.delete"),
+    ("freeipa-jsonrpc-4.x", "freeipa.user.delete"),
+    ("hyperv-ssh-2022.x", "hyperv.checkpoints.delete"),
+    ("hyperv-ssh-2022.x", "hyperv.checkpoints.revert"),
+]
+
+
+def _fit(key: ExceptionKey, level: str, approval: bool, table: str) -> Fit:
+    return Fit(key[0], key[1], level, approval, Decision(table, "made-up rule"), built_in=True)
+
+
+@pytest.mark.parametrize("key", _UNPINNED, ids=[key[1] for key in _UNPINNED])
+def test_an_unpinned_operation_may_only_be_dangerous_with_approval_below_destructive(
+    key: ExceptionKey,
+) -> None:
+    assert key not in AS_ON_MAIN
+    assert key in NO_BLAST_RADIUS_PREVIEW_YET
+    assert below_table_allowed(_fit(key, "dangerous", True, "destructive"))
+    # A lower level, or no approval mark, is left out.
+    for level, approval in [("dangerous", False), ("caution", True), ("safe", False)]:
+        assert not below_table_allowed(_fit(key, level, approval, "destructive")), level
+    # Without the pin, nothing holds the level below a table that is not destructive.
+    assert not below_table_allowed(_fit(key, "caution", True, "dangerous"))
+    # Another connector, or another version, with the same op id gets no exception.
+    other = (f"{key[0]}-other", key[1])
+    assert not below_table_allowed(_fit(other, "dangerous", True, "destructive"))
 
 
 @pytest.mark.asyncio
