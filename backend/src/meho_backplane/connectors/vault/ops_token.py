@@ -70,6 +70,7 @@ from meho_backplane.connectors.vault.ops_token_schemas import (
     VAULT_TOKEN_REVOKE_ACCESSOR_RESPONSE_SCHEMA,
 )
 from meho_backplane.connectors.vault.target_auth import vault_client_for_target
+from meho_backplane.op_classes import declare_per_call_approval
 from meho_backplane.operations._validate import params_problem, register_params_check
 
 __all__ = [
@@ -349,3 +350,8 @@ TOKEN_OP_SPECS: tuple[dict[str, Any], ...] = (
 
 
 register_params_check("vault.token.create", check_token_create)
+
+# A revoked token cannot come back, and the op has no blast-radius preview
+# yet, so it registers below the rule table's ``destructive``. No standing
+# grant and no run approval covers it: a person approves each call.
+declare_per_call_approval(("vault.token.revoke_accessor",))

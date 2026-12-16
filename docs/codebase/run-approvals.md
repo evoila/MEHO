@@ -145,8 +145,8 @@ call, it calls `consult_and_record_run_approval`:
   makes or uses a credential (see below), one a connector marks for per-call
   approval, one that connects to an address the caller gives, one marked
   to wait on every call (`policy_always_wait`), or one with a delete sign
-  (the `destructive` level, the HTTP verb `DELETE`, the `destructive` tag,
-  or a name of the built-in delete list). The standing grant check uses
+  (the `destructive` level, the HTTP verb `DELETE`, or a name of the
+  built-in delete list). The standing grant check uses
   the same function. On top of it, a run approval never covers such an
   operation when it runs a command as root on the host. Those wait for a
   person on each call.
