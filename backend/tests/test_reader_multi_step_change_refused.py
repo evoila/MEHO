@@ -51,7 +51,7 @@ from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
 from meho_backplane.op_classes import _DECLARED, declare_op_classes
-from meho_backplane.operations import declared_effects, dispatch, governed_subops
+from meho_backplane.operations import dispatch, governed_subops
 from meho_backplane.operations.governed_subops import (
     governed_subops_for,
     register_governed_subops,
@@ -66,6 +66,7 @@ from tests import _composite_wait_audit_helpers as h
 from tests import _credential_step_always_waits_helpers as s
 from tests._agent_grants import give_read_everything
 from tests._composite_wait_audit_helpers import NoOpVaultConnector
+from tests._declared_rows import store_step_row
 from tests.test_agent_grant_required import _AGENT, _TENANT, _reset_state, stub_embedding_service
 from tests.test_approved_run_rights import _required_settings_env, _token
 from tests.test_reader_change_refused import _ANSWER, _REST_BODY, _mcp_call, client, mcp_as
@@ -239,8 +240,8 @@ async def test_an_operator_run_with_a_listed_read_step_runs_at_once(
 ) -> None:
     step = _READ_STEPS["list_name"]
     # A declared read, as a real read step is: the operation has no write step.
-    monkeypatch.setitem(declared_effects._READS, (s.CONNECTOR_ID, step), True)
     await _list(step)
+    await store_step_row(s.CONNECTOR_ID, step, "read")
 
     result = await _run(login, TenantRole.OPERATOR, step, "safe")
 
@@ -395,14 +396,15 @@ async def _reads_lost_to_a_step_list() -> list[str]:
         rows = (await session.execute(stmt)).scalars().all()
     assert rows, "the core registered no operation"
     listed = [row for row in rows if governed_subops_for(row.op_id)]
-    return sorted(
+    lost = [
         row.op_id
         for row in listed
-        if not _asks_for_change_without_its_list(row) and asks_for_change(row, {})
-    )
+        if not await _asks_for_change_without_its_list(row) and await asks_for_change(None, row, {})
+    ]
+    return sorted(lost)
 
 
-def _asks_for_change_without_its_list(row: EndpointDescriptor) -> bool:
+async def _asks_for_change_without_its_list(row: EndpointDescriptor) -> bool:
     """Judge *row* by its own class and level, as if it had no step list.
 
     With a step list, a multi-step row counts as a change unless the row
@@ -411,7 +413,7 @@ def _asks_for_change_without_its_list(row: EndpointDescriptor) -> bool:
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(governed_subops, "governed_subops_for", lambda _op_id: ())
-        return asks_for_change(row, {})
+        return await asks_for_change(None, row, {})
 
 
 @pytest.mark.usefixtures("_own_catalog_snapshot")
@@ -430,7 +432,7 @@ async def test_the_guard_names_a_read_with_a_step_list(stub_embedding_service: A
         stmt = select(EndpointDescriptor).where(EndpointDescriptor.tenant_id.is_(None))
         rows = (await session.execute(stmt)).scalars().all()
     reads = [row for row in rows if not governed_subops_for(row.op_id)]
-    reads = [row for row in reads if not asks_for_change(row, {})]
+    reads = [row for row in reads if not await asks_for_change(None, row, {})]
     single = next(row for row in reads if row.source_kind != "composite")
     multi_step = next(row for row in reads if row.source_kind == "composite")
 
