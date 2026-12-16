@@ -195,6 +195,9 @@ async def who_may_decide(request: ApprovalRequest, policy: ApprovePolicy) -> Dec
         if _deadline_has_passed(request, _now(), _resolve_default_ttl()):
             expired = EXPIRED_REASON_MESSAGES[ApprovalExpiredReason.DEADLINE_PASSED]
             return Deciders((), None, expired)
+        # As the approve: a card that is not an object never reaches the op's check.
+        if not isinstance(request.proposed_effect, dict):
+            return Deciders((), None, CANNOT_TELL)
         cannot_run = await nobody_approves_reason(
             request.op_id, request.proposed_effect, request.params, request.tenant_id, stored=True
         )

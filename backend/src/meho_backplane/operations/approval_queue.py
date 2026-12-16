@@ -6201,6 +6201,11 @@ async def _load_pending_for_approval(
     request = await _load_pending(session, request_id, operator)
     if _deadline_has_passed(request, _now(), _resolve_default_ttl()):
         raise ApprovalRequestExpiredError(request_id)
+    # A card that is not an object: MEHO cannot tell who may decide; the op's check never reads it.
+    if not isinstance(request.proposed_effect, dict):
+        raise ApprovalCardUnreadableError(
+            request_id, operator_sub=operator.sub, role=operator.tenant_role.value
+        )
     # A change that cannot run now is refused for every person (``register_nobody_approves``).
     cannot_run = await nobody_approves_reason(
         request.op_id, request.proposed_effect, request.params, request.tenant_id, stored=True
@@ -6247,9 +6252,11 @@ def registered_level(request: ApprovalRequest) -> str | None:
     call: who may approve reads it (:func:`approval_risk_level`).
     ``registered_level`` is the level of the operation's row with the stored
     raises of an edit: the preview binding reads it, here and when the call
-    was stored. ``None`` when the card has no ``registered_level``.
+    was stored. ``None`` when the card has no ``registered_level`` or is not
+    an object.
     """
-    level = (request.proposed_effect or {}).get("registered_level")
+    card = request.proposed_effect
+    level = card.get("registered_level") if isinstance(card, dict) else None
     return level if isinstance(level, str) else None
 
 

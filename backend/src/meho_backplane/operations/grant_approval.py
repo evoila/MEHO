@@ -422,12 +422,18 @@ def nobody_approves_on_policy(request: ApprovalRequest, install: Any, tenant: An
     """Why *request* cannot run, from the stored policy files *install* and *tenant*.
 
     ``None`` when its operation has no such check, or the check finds
-    nothing. Reads nothing.
+    nothing. A card that is not an object gives
+    :data:`~meho_backplane.operations.approval_deciders.CANNOT_TELL`, as the
+    approve does. Reads nothing.
     """
     check = _NOBODY_APPROVES_ON_POLICY.get(request.op_id)
     if check is None:
         return None
-    card = (request.proposed_effect or {}).get("preview")
+    if not isinstance(request.proposed_effect, dict):
+        from meho_backplane.operations.approval_deciders import CANNOT_TELL
+
+        return CANNOT_TELL
+    card = request.proposed_effect.get("preview")
     params = request.params if isinstance(request.params, dict) else {}
     return check(card if isinstance(card, dict) else {}, params, install, tenant)
 

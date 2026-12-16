@@ -37,10 +37,11 @@ import pytest
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.keycloak.ops_write_grant import GRANT_OPS
+from meho_backplane.connectors.policy.apply import NO_PLAN_NOBODY_APPROVES, POLICY_APPLY_OP_ID
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, TenantPolicy
 from meho_backplane.operations._validate import compute_params_hash
-from meho_backplane.operations.approval_deciders import CANNOT_TELL, deciders_of
+from meho_backplane.operations.approval_deciders import CANNOT_TELL, deciders_of, who_may_decide
 from meho_backplane.operations.approval_queue import (
     EXPIRED_REASON_MESSAGES,
     ApprovalCardUnreadableError,
@@ -49,15 +50,23 @@ from meho_backplane.operations.approval_queue import (
     ApprovalRoleFloorError,
     ApprovePolicy,
     NonHumanApprovalError,
+    RightsChangeApprovalError,
     SelfApprovalForbiddenError,
     UnauthorizedApprovalError,
+    approve_request,
     check_may_decide,
     deciding_person,
+    load_approve_policy,
     may_decide,
+    registered_level,
     second_person,
     tenant_role_of,
 )
-from meho_backplane.operations.approval_rights import ApproveRightReason, approve_right
+from meho_backplane.operations.approval_rights import (
+    ApproveRightReason,
+    approve_right,
+    approve_right_on_list,
+)
 from meho_backplane.operations.deciding_person import DecidingPerson
 from meho_backplane.policy.approvals_part import ROLES, Role
 from meho_backplane.policy.document import document_of, parse_policy_file
@@ -408,6 +417,79 @@ def test_a_card_that_is_not_an_object_in_the_second_tenant_is_not_found_here() -
     response = Approver("Platform Admin").approve("rest", theirs)
 
     assert response.status_code == 404, response.text
+
+
+def _park_import(card: Any, tenant: uuid.UUID = TENANT) -> uuid.UUID:
+    """A waiting policy import whose stored card is *card*."""
+    request_id = _park_in(tenant, "dangerous")
+    _set_row(request_id, op_id=POLICY_APPLY_OP_ID, proposed_effect=card)
+    return request_id
+
+
+def _approve_now(request_id: uuid.UUID, operator: Operator) -> None:
+    async def _do() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            await approve_request(session, request_id, operator=operator)
+
+    asyncio.run(_do())
+
+
+def _load(request_id: uuid.UUID) -> ApprovalRequest:
+    async def _do() -> ApprovalRequest:
+        async with get_sessionmaker()() as session:
+            row = await session.get(ApprovalRequest, request_id)
+            assert row is not None
+            return row
+
+    return asyncio.run(_do())
+
+
+@_NOT_A_CARD
+def test_an_import_whose_card_is_not_an_object_says_cannot_tell_as_the_list_does(
+    card: Any,
+) -> None:
+    """The import's own "can it still run" check never reads the card: no "no plan" answer."""
+    request_id = _park_import(card)
+    row = _load(request_id)
+
+    for role in ("Admin", "Platform Admin"):
+        with pytest.raises(ApprovalCardUnreadableError, match=CANNOT_TELL) as refused:
+            _approve_now(request_id, _login(role))
+        assert NO_PLAN_NOBODY_APPROVES not in str(refused.value)
+    assert deciders_of(row, ApprovePolicy()).refusal == CANNOT_TELL
+    assert asyncio.run(who_may_decide(row, ApprovePolicy())).refusal == CANNOT_TELL
+    assert status_of(request_id) == "pending"
+
+
+@_NOT_A_CARD
+def test_the_approvals_list_says_cannot_tell_for_an_import_whose_card_is_not_an_object(
+    card: Any,
+) -> None:
+    row = _load(_park_import(card))
+    policy = asyncio.run(load_approve_policy(TENANT))
+
+    right = approve_right_on_list(_login("Platform Admin"), row, policy=policy)
+
+    assert (right.may_approve, right.message) == (False, CANNOT_TELL)
+    assert registered_level(row) is None
+
+
+def test_an_import_whose_card_has_no_plan_still_says_no_plan() -> None:
+    """An empty object is a card: the import's own check answers, for the click and the list."""
+    request_id = _park_import({})
+
+    with pytest.raises(RightsChangeApprovalError, match=NO_PLAN_NOBODY_APPROVES):
+        _approve_now(request_id, _login("Platform Admin"))
+    found = asyncio.run(who_may_decide(_load(request_id), ApprovePolicy()))
+    assert found.refusal == NO_PLAN_NOBODY_APPROVES
+
+
+def test_an_import_of_the_second_tenant_whose_card_is_not_an_object_is_not_found_here() -> None:
+    theirs = _park_import("not a card", _OTHER_TENANT)
+
+    with pytest.raises(ApprovalNotFoundError):
+        _approve_now(theirs, _login("Platform Admin"))
+    assert status_of(theirs) == "pending"
 
 
 def test_the_empty_card_stays_supported_and_counts_as_destructive() -> None:

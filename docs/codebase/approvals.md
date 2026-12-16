@@ -1766,7 +1766,10 @@ on Approve asks first, in the same order:
    holds also before the background job marks the request as expired.
 2. Can the change still run (`nobody_approves_reason`)? When it cannot,
    for example a policy import whose stored plan has mistakes, no role
-   may approve. The answer then holds the stored refusal.
+   may approve. The answer then holds the stored refusal. A stored card
+   that is not an object never reaches this check: the approve, the list
+   and the approvals list (`nobody_approves_on_policy`) all say "MEHO
+   cannot tell ..." for it, also for a policy import.
 
 There are three answers, and the texts follow them:
 
