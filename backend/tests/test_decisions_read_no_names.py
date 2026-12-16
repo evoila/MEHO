@@ -443,9 +443,7 @@ def test_a_read_of_hard_to_undo_added_to_the_short_list_fails(
 
     found = reads_not_allowed(root, (module,), frozenset({HARD_TO_UNDO}))
 
-    assert [(read.line, read.rule) for read in found] == [
-        (first_new_line + offset, HARD_TO_UNDO)
-    ]
+    assert [(read.line, read.rule) for read in found] == [(first_new_line + offset, HARD_TO_UNDO)]
 
 
 #: One read added to a test copy of a decision module, one case for each rule.
