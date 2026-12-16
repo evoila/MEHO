@@ -61,7 +61,7 @@ from tests.test_operations_request_preview import _FakeTarget, _make_operator
 
 #: The size of each list when it was made. Lower these numbers when an
 #: operation leaves a list; never raise them.
-_MOST_AS_ON_MAIN = 39
+_MOST_AS_ON_MAIN = 19
 _MOST_NO_PREVIEW = 110
 _MOST_MOVES_WITH_SWITCH = 0
 
@@ -170,6 +170,26 @@ _UNPINNED: list[ExceptionKey] = [
     ("linux-ssh-1.x", "linux.firewall.load"),
     ("linux-ssh-1.x", "linux.script.run"),
     ("linux-ssh-1.x", "linux.sysctl.write"),
+    ("msad-ssh-2022.x", "msad.computer.delete"),
+    ("msad-ssh-2022.x", "msad.group.delete"),
+    ("msad-ssh-2022.x", "msad.user.delete"),
+    ("mssql-tds-2022.x", "mssql.backup.restore"),
+    ("mssql-tds-2022.x", "mssql.databases.drop"),
+    ("pfsense-ssh-2.7", "pfsense.openvpn.user.delete"),
+    ("pfsense-ssh-2.7", "pfsense.user.disable"),
+    ("phpipam-rest-1.x", "phpipam.address.release"),
+    ("policy-registry-1.x", "policy.apply"),
+    ("policy-registry-1.x", "policy.classify"),
+    ("proxmox-api-8.x", "proxmox.api.write"),
+    ("rke2-ssh-1.x", "rke2.node.config.update"),
+    ("rke2-ssh-1.x", "rke2.token.rotate"),
+    ("secret-broker-1.x", "secret.handoff.import"),
+    ("secret-broker-1.x", "secret.move"),
+    ("targets-registry-1.x", "targets.remove"),
+    ("winsrv-ssh-2022.x", "winsrv.feature.remove"),
+    ("winsrv-ssh-2022.x", "winsrv.localuser.delete"),
+    ("winsrv-ssh-2022.x", "winsrv.power.shutdown"),
+    ("wsfc-ssh-2022.x", "wsfc.nodes.evict"),
 ]
 
 
