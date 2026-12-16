@@ -67,9 +67,9 @@ For each request, oldest first:
 -----------------------------------------------------------------
 
 The modal shows, for each pending step, whether this person may approve
-it and why not: the same answer the request window shows
-(:func:`~meho_backplane.operations.approval_rights.approve_right`, the
-service checks of ``approve_request``). When a step the run has not
+it and why not: the service checks of ``approve_request``
+(:func:`~meho_backplane.operations.approval_rights.approve_right_on_list`),
+with no approve for a step that cannot run any more. When a step the run has not
 reached yet says no, the modal says where the run will stop. This is not
 a new gate: each step's approval checks again. A step the run approved as
 a self-approval says so on its row, and the done banner counts them.
@@ -124,7 +124,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.approval_rights import (
     WEB_APPROVAL_HINT,
     ApproveRight,
-    approve_right,
+    approve_right_on_list,
     self_approval_confirmation,
 )
 from meho_backplane.operations.approved_reveal import (
@@ -471,7 +471,7 @@ def _right_if_pending(
 ) -> ApproveRight | None:
     if row.status != ApprovalRequestStatus.PENDING.value:
         return None
-    return approve_right(operator, row, policy=policy)
+    return approve_right_on_list(operator, row, policy=policy)
 
 
 def _next_refused(run: _Run) -> _Step | None:
