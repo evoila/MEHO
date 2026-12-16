@@ -86,6 +86,7 @@ from meho_backplane.auth.operator import Operator, TenantRole, is_human_principa
 from meho_backplane.db.connector_usage_lock import lock_connector_usage_exclusive
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditEventClass
+from meho_backplane.operations.caller_waits import token_call_waits
 from meho_backplane.operations.change_reason import reason_refusal
 from meho_backplane.operations.ingest._internals import (
     _UNSET,
@@ -264,15 +265,18 @@ def _review_op(
     settings for a built-in connector (#5029); empty otherwise.
     """
     policy = (policies or {}).get(OpKey.of(op))
+    safety_level = policy.safety_level if policy else op.safety_level
+    requires_approval = policy.requires_approval if policy else op.requires_approval
     return ConnectorReviewOp(
         op_id=op.op_id,
         summary=op.summary,
         description=op.description,
         custom_description=op.custom_description,
-        safety_level=policy.safety_level if policy else op.safety_level,
-        requires_approval=policy.requires_approval if policy else op.requires_approval,
+        safety_level=safety_level,
+        requires_approval=requires_approval,
         classified_safety_level=op.safety_level,
         classified_requires_approval=op.requires_approval,
+        token_call_waits=token_call_waits(safety_level, requires_approval),
         is_enabled=op.is_enabled,
         tags=list(op.tags),
         needs_reingest=op.needs_reingest,
