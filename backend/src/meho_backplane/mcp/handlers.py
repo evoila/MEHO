@@ -441,6 +441,8 @@ async def handle_tools_call(
     # The dispatcher notes the class of the row it runs (``call_operation``).
     ran_class = RanOpClass()
     ran_class_token = ran_op_class_var.set(ran_class)
+    # The tool says whether its row is the row of an audit query.
+    audit_query = False
 
     try:
         if not isinstance(name, str) or not name:
@@ -474,6 +476,7 @@ async def handle_tools_call(
         # The tool as tools/list shows it to this session under the current
         # settings, so the input check below uses the listed schema.
         defn = tool_for_settings(defn, operator)
+        audit_query = defn.audit_query
         # Request usage (#3734): label the request with the registered tool.
         note_request_route(f"tool:{name}")
         audit_payload["op_class"] = resolve_op_class(name, defn.op_class)
@@ -720,6 +723,7 @@ async def handle_tools_call(
                     status_code=status_code,
                     duration_ms=(time.monotonic() - start) * 1000,
                     ran_op_class=ran_class.op_class,
+                    audit_query=audit_query,
                 )
         finally:
             close_classified_record_scope(record_scope)
@@ -769,12 +773,15 @@ async def _write_tool_call_row(
     request_override: Literal["full"] | None,
     status_code: int,
     duration_ms: float,
+    audit_query: bool,
     ran_op_class: str | None = None,
 ) -> None:
     """Write the ``tools/call`` wrapper row.
 
     *ran_op_class* is the class of the row the dispatcher ran for a
     ``call_operation`` (it can be another version than the one named).
+    *audit_query* is what the tool's registration says
+    (``ToolDefinition.audit_query``).
 
     No Broadcast event is published: the feed carries deliberate agent
     announcements only (#3758). The audit row is the record.
@@ -920,6 +927,7 @@ async def _write_tool_call_row(
             status_code=status_code,
             duration_ms=duration_ms,
             payload=audit_payload,
+            audit_query=audit_query,
             # #4672: the tool row and the operation rows the tool wrote
             # share one request id, like the REST wrapper row does.
             request_id=current_request_id(),
@@ -1244,6 +1252,7 @@ async def _write_resource_read_row(
             status_code=status_code,
             duration_ms=duration_ms,
             payload=audit_payload,
+            audit_query=False,
         )
     except Exception:
         _log.exception(

@@ -258,6 +258,7 @@ async def submit_register(
     structlog.contextvars.bind_contextvars(
         audit_op_id="agent_principal.register",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_principal_name=name,
     )
     owner_clean = (owner_sub or "").strip() or None

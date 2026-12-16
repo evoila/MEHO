@@ -495,6 +495,7 @@ async def _refuse_other_caller(
                 operator_sub=operator.sub,
                 tenant_id=operator.tenant_id,
                 event_class=AuditEventClass.POLICY_DECISION,
+                audit_query=False,
                 method="APPROVAL",
                 path=RERUN_AUDIT_PATH,
                 status_code=_FORBIDDEN_STATUS_CODE,

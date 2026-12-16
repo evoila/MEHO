@@ -1026,6 +1026,7 @@ async def _write_audit(
         AuditLog(
             id=audit_id,
             event_class=AuditEventClass.OPERATION_EXECUTION,
+            audit_query=False,
             occurred_at=datetime.now(UTC),
             operator_sub=operator.sub,
             agent_session_id=resolve_audit_session_id(),

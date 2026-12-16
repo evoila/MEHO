@@ -114,6 +114,7 @@ async def list_grants(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = ServicePrincipalGrantService()
     grants = await service.list_(
@@ -136,6 +137,7 @@ async def show_grant(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = ServicePrincipalGrantService()
     entry = await service.get(operator.tenant_id, grant_id)
@@ -176,6 +178,7 @@ async def create_grant(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["create"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=payload.principal_sub,
         audit_created_via="api",
     )
@@ -231,6 +234,7 @@ async def revoke_grant(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["revoke"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_reason=reason,
     )
     service = ServicePrincipalGrantService()

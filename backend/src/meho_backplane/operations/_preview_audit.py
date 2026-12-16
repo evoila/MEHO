@@ -100,6 +100,8 @@ async def write_target_read_row(
             raw_payload=None,
             redaction_manifest=None,
             error_extras=None,
+            # A preview reads the target, never MEHO's own records.
+            audit_query=False,
         ),
         audit_id=audit_id,
     )

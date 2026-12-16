@@ -548,6 +548,7 @@ from meho_backplane.operations.grant_approval import nobody_approves_reason
 from meho_backplane.operations.license_reads import is_license_read
 from meho_backplane.operations.op_class_of import (
     descriptor_op_class,
+    is_audit_query_op,
     note_ran_op_class,
     write_note_op_class,
 )
@@ -4795,7 +4796,8 @@ async def dispatch(
             if not_started is not None:
                 return not_started
             caller_payload: dict[str, Any] = {}
-            apply_caller_block(caller_payload, operator)
+            audit_query = is_audit_query_op(op_id)
+            apply_caller_block(caller_payload, operator, audit_query=audit_query)
             async with track_operation(
                 op_id=op_id,
                 connector_id=connector_id,
@@ -4804,6 +4806,7 @@ async def dispatch(
                 approved_run=_approved,
                 caller=caller_columns(operator),
                 caller_payload=caller_payload,
+                audit_query=audit_query,
             ):
                 return await _dispatch_now(
                     operator=operator,

@@ -318,6 +318,7 @@ def _row(
         tenant_id=operator.tenant_id,
         target_id=target_id,
         event_class=AuditEventClass.SECURITY_EVENT,
+        audit_query=False,
         method="UI",
         path=SECRET_VALUE_AUDIT_PATH,
         status_code=status_code,

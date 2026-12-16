@@ -706,6 +706,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.OPERATOR,
         op_class="audit_query",
+        audit_query=True,
     ),
     handler=_query_audit_handler,
 )
@@ -829,6 +830,7 @@ register_mcp_tool(
         outputSchema=_REPLAY_OUTPUT_SCHEMA,
         required_role=TenantRole.TENANT_ADMIN,
         op_class="audit_query",
+        audit_query=True,
     ),
     handler=_replay_handler,
 )

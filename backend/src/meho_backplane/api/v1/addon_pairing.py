@@ -129,6 +129,7 @@ async def pair_addon(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["pair"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_addon_name=payload.name,
     )
     service = AddonPairingService()
@@ -161,6 +162,7 @@ async def list_pairings(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AddonPairingService()
     items = await service.list_(operator.tenant_id)
@@ -176,6 +178,7 @@ async def show_pairing(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AddonPairingService()
     entry = await service.get(operator.tenant_id, name)
@@ -196,6 +199,7 @@ async def unpair_addon(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["unpair"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_addon_name=name,
     )
     service = AddonPairingService()
@@ -233,6 +237,7 @@ async def heartbeat_pairing(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["heartbeat"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_addon_name=name,
     )
     service = AddonPairingService()
@@ -276,6 +281,7 @@ async def list_step_events(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["events"],
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_addon_name=name,
     )
     service = AddonStepEventService()
