@@ -3030,6 +3030,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0503-2026-12-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.50.3 — 2026-12-16
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0502-2026-12-16" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3833,6 +3844,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0503-2026-12-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.50.3 — 2026-12-16
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0502-2026-12-16" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4459,6 +4481,19 @@ which carries the full detail — every change, and the migration recipe
 for each breaking one.</p>
 <p>MEHO is under active development. Each release below links to its full
 notes.</p>
+<h2 id="v0503-2026-12-16"><a href="https://github.com/evoila/meho/releases/tag/v0.50.3">v0.50.3</a> — 2026-12-16<a class="headerlink" href="#v0503-2026-12-16" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Container image security fix (<code>CVE-2026-150246</code>).</strong> Upgrades Debian
+  <code>login.defs</code> and <code>passwd</code> (<code>shadow &gt;= 1:4.17.5-0+deb13u1</code>) in the runtime
+  container image to address the Trivy security finding and allow the container
+  image to publish with all <code>v0.50.2</code> improvements.</li>
+<li><strong>Policy decision record aligned with <code>0.50</code>.</strong> Updates the policy model
+  decision record to match shipped <code>0.50</code> behavior for connector package
+  operations with missing attributes and declared steps without stored rows.</li>
+<li><strong>Before the upgrade.</strong> No new database migration since <code>v0.50.2</code> (schema
+  head stays <code>0211</code>). If you are upgrading from <code>v0.50.1</code> or earlier, back up
+  the database first and follow the <code>v0.50.2</code> upgrade steps below.</li>
+</ul>
 <h2 id="v0502-2026-12-16"><a href="https://github.com/evoila/meho/releases/tag/v0.50.2">v0.50.2</a> — 2026-12-16<a class="headerlink" href="#v0502-2026-12-16" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Policy and run-approvals pages in the web console.</strong> View, diff, import,
