@@ -374,6 +374,51 @@ async def test_a_step_whose_stored_input_cannot_be_read_is_a_failed_run(
     assert left is None, "the unreadable input is deleted"
 
 
+@pytest.mark.parametrize("where", _WHERE)
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        pytest.param({"params": {"tampered": "yes"}}, id="params-hash-mismatch"),
+        pytest.param({"params": "not-a-dict"}, id="params-not-a-dict"),
+        pytest.param({"resume_parent": "not-a-dict"}, id="parent-not-a-dict"),
+    ],
+)
+async def test_a_step_with_bad_stored_input_shape_or_hash_is_a_failed_run(
+    ops: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+    bad_payload: dict[str, Any],
+) -> None:
+    """Both resume paths refuse mismatched or malformed stored handoff payloads as failed runs."""
+    request = await _step_waits(_SECRET)
+    real_consume = handoff_module.consume
+
+    async def _consume(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        payload = dict(await real_consume(*args, **kwargs))
+        payload.update(bad_payload)
+        return payload
+
+    monkeypatch.setattr(handoff_module, "consume", _consume)
+    monkeypatch.setattr(approval_queue_module, "consume_handoff", _consume)
+
+    await _assert_refused(where, request)
+
+
+@pytest.mark.parametrize("where", _WHERE)
+async def test_a_step_with_a_missing_stored_input_is_a_failed_run(
+    ops: AsyncSession, where: str
+) -> None:
+    """If the one-time store row is already gone, both resume paths record a failed run."""
+    request = await _step_waits(_SECRET)
+    async with get_sessionmaker()() as s:
+        row = await s.get(handoff_module.ApprovalExecutionPayload, request.execution_handle)
+        assert row is not None
+        await s.delete(row)
+        await s.commit()
+
+    await _assert_refused(where, request)
+
+
 # ---------------------------------------------------------------------------
 # The check value
 # ---------------------------------------------------------------------------

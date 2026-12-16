@@ -3791,7 +3791,7 @@ async def resume_dispatch_after_approval(
     # losing concurrent resume returns above without consuming its payload.
     resume_parent_override: dict[str, Any] | None = None
     if request.execution_handle is not None:
-        stored = await _consume_run_input(operator, request)
+        stored = await consume_run_input(operator, request)
         if isinstance(stored, OperationResult):
             return stored
         # Never assign decrypted composite inputs to the ORM row: an
@@ -3892,7 +3892,12 @@ async def _store_params_unavailable(
     )
     if audit_id is not None:
         refusal = refusal.model_copy(update={"audit_id": audit_id})
-    await persist_resume_result(request.id, refusal, parked_op_id=request.op_id)
+    await persist_resume_result(
+        request.id,
+        refusal,
+        parked_op_id=request.op_id,
+        parked_op_class=request_op_class(request.op_id, request.proposed_effect),
+    )
     return refusal
 
 
@@ -3921,13 +3926,14 @@ async def failed_start_without_input(
     return refusal
 
 
-async def _consume_run_input(
+async def consume_run_input(
     operator: Operator, request: ApprovalRequest
 ) -> tuple[dict[str, Any], dict[str, Any] | None] | OperationResult:
     """Read and delete the stored input of a claimed run: its params and its parent.
 
     A failed run (:func:`failed_start_without_input`) when MEHO cannot read
-    it, or when its params do not match the approved request.
+    it, when its params do not match the approved request, or when either
+    ``params`` or ``resume_parent`` has an unexpected shape.
     """
     from meho_backplane.db.engine import get_sessionmaker
 
@@ -3942,9 +3948,12 @@ async def _consume_run_input(
             raise ApprovalHandoffError(
                 "approval execution payload does not match the approved request"
             )
+        resume_parent = handoff.get("resume_parent")
+        if resume_parent is not None and not isinstance(resume_parent, dict):
+            raise ApprovalHandoffError("approval execution payload has a malformed parent")
     except ApprovalHandoffError as error:
         return await failed_start_without_input(operator, request, error)
-    return params, cast(dict[str, Any] | None, handoff.get("resume_parent"))
+    return params, resume_parent
 
 
 def _stored_call(

@@ -72,7 +72,6 @@ from meho_backplane.operations.requester_run_text import (
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
-    from meho_backplane.connectors.schemas import OperationResult
     from meho_backplane.db.models import ApprovalRequest
 
 __all__ = [
@@ -712,12 +711,13 @@ async def _resume_approved_or_already_resumed(
     resume_parent = request.resume_parent
     parent_from_store = resume_parent is not None and request.execution_handle is not None
     if parent_from_store:
-        handoff = await _consume_step_input(operator, request)
-        if not isinstance(handoff, dict):
-            # MEHO cannot read the stored input: the request is a failed run.
-            return handoff.model_dump(mode="json")
-        resume_parent = cast("dict[str, Any] | None", handoff.get("resume_parent"))
-        own_params = dict(cast("dict[str, Any]", handoff.get("params") or {}))
+        from meho_backplane.operations.approval_queue import consume_run_input
+
+        consumed = await consume_run_input(operator, request)
+        if not isinstance(consumed, tuple):
+            # MEHO cannot read or verify the stored input: the request is a failed run.
+            return consumed.model_dump(mode="json")
+        own_params, resume_parent = consumed
     else:
         async with get_sessionmaker()() as session:
             await discard_handoff(session, approval_request_id, operator.tenant_id)
@@ -756,30 +756,6 @@ async def _resume_approved_or_already_resumed(
         parked_op_class=request_op_class(request.op_id, request.proposed_effect),
     )
     return envelope
-
-
-async def _consume_step_input(
-    operator: Operator, request: ApprovalRequest
-) -> dict[str, Any] | OperationResult:
-    """Read and delete the stored input of a step's run: its params and its parent.
-
-    When MEHO cannot read it, the answer is the stored failed run
-    (:func:`~meho_backplane.operations.approval_queue.failed_start_without_input`).
-    """
-    from meho_backplane.db.engine import get_sessionmaker
-    from meho_backplane.operations.approval_handoff import ApprovalHandoffError
-    from meho_backplane.operations.approval_handoff import consume as consume_handoff
-    from meho_backplane.operations.approval_queue import failed_start_without_input
-
-    try:
-        async with get_sessionmaker()() as session:
-            handoff = await consume_handoff(
-                session, cast(uuid.UUID, request.execution_handle), request.id, request.tenant_id
-            )
-            await session.commit()
-    except ApprovalHandoffError as error:
-        return await failed_start_without_input(operator, request, error)
-    return handoff
 
 
 async def _redispatch_approved(
