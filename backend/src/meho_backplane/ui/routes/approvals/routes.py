@@ -755,10 +755,12 @@ async def _render_badge(request: Request, session: UISessionContext) -> HTMLResp
     a recent backlog, not the full pending set). Tenant-scoped via the
     session. A login that may not read the approval requests (the check of
     :func:`~meho_backplane.ui.routes.approvals.access.require_ui_approvals_access`)
-    gets no count, and so does a session that cannot be checked.
+    gets no count. A session that cannot be checked (the sign-in service
+    does not answer) is an error, never a count of 0: an empty queue and
+    an unchecked login must not look the same.
     """
-    operator = await _operator_or_none(session)
-    readable = operator is not None and may_read_approvals(operator)
+    operator = await _resolve_operator(session)
+    readable = may_read_approvals(operator)
     context: dict[str, object] = {"pending_count": await _badge_count(session) if readable else 0}
     return get_templates().TemplateResponse(request, "approvals/_badge.html", context)
 

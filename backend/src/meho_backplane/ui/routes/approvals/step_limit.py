@@ -46,6 +46,7 @@ from starlette.datastructures import FormData
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from meho_backplane.auth.operator import Operator
+from meho_backplane.auth.rbac import require_approvals_access
 from meho_backplane.operations.approval_rate_limit import (
     AUDIT_WRITE_FAILED,
     ApprovalRateLimitAuditError,
@@ -206,7 +207,8 @@ class CountedClickRoute(APIRoute):
     """A console decision route: the click is counted before its form is read.
 
     The handler first runs the session check (the CSRF check ran before
-    the route), then counts the click for the person. Over the limit the
+    the route) and the role check of the approval pages, then counts the
+    click for the person. Over the limit the
     answer is :meth:`refused_answer`, whatever the form holds. Else the
     route runs as every other route, and FastAPI checks the form fields.
 
@@ -244,6 +246,10 @@ class CountedClickRoute(APIRoute):
             await session_check(request)
             session: UISessionContext = request.state.approval_step_session
             operator = await self.operator_of(session)
+            # The role check comes before the count: a Reader gets 403
+            # ``insufficient_role`` and never the refused answer, which
+            # shows the request.
+            require_approvals_access(operator)
             refusal = await refuse_decision(operator)
             if refusal is not None:
                 form = await posted_form(request)

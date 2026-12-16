@@ -527,13 +527,15 @@ def build_operations_router() -> APIRouter:
     async def operations_run_state(
         request: Request,
         run_id: uuid.UUID,
-        session: UISessionContext = _require_operator,
+        session: UISessionContext = _require_any_role,
     ) -> HTMLResponse:
         """Where a Run from this page is now (#5111): the dialog asks this until it ends.
 
         Reads the stored run, so it works on every MEHO server process. Only
         the person who started a run reads it, and only a run started from
-        this page. Any other id is 404, so no id is confirmed.
+        this page. Any other id is 404, so no id is confirmed. Every role
+        may ask: a Reader's read that takes longer than a second is polled
+        here too.
         """
         operator = await _resolve_operator(session)
         try:

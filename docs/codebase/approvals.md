@@ -6167,10 +6167,14 @@ it today, and roles that customers define come later. Every
 `require_ui_approvals_access` (`ui/routes/approvals/access.py`), which
 runs the REST check `require_approvals_access` on the session's login: a
 Reader without the flag gets `403 insufficient_role` on the console pages
-and on a decide click, the same answer as `/api/v1/approvals`. The bell
-badge is the one route that does not refuse: every console page loads
-it, so it shows a count only when `may_read_approvals` holds, and no
-count when the session cannot be checked. Pinned in
+and on a decide click, the same answer as `/api/v1/approvals`. The click
+limit of a decide click (`CountedClickRoute` in `step_limit.py`) runs the
+same check before it counts, so a Reader over the limit still gets `403`
+and never the refused window. The bell badge is the one route that does
+not refuse a Reader: every console page loads it, so it shows a count
+only when `may_read_approvals` holds. When the login cannot be checked
+(the sign-in service does not answer), the badge is an error, never a
+count of 0 that looks like an empty queue. Pinned in
 `test_reader_approval_pages_parity.py`. Two invariants are preserved and pinned in
 `test_ui_approvals.py`: the `sub`-keyed self-approval refusal (#1401) is
 orthogonal to the capability (an approver still cannot decide a request it

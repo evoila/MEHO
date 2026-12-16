@@ -2105,7 +2105,10 @@ body (`_require_ui_role`):
   `POST /ui/operations/call` uses `require_ui_call_role`: every role
   passes, except that a `read_only` session gets the code and the
   sentence for an operation that asks for a change. A Reader's read goes
-  on, and the policy gate decides. It is the
+  on, and the policy gate decides. The Run dialog's poll
+  `GET /ui/operations/runs/{run_id}` uses `require_ui_any_role` too, so a
+  Reader's read that takes longer than a second shows its result; only
+  the person who started the run reads it, any other id is `404`. It is the
   console twin of
   the REST `require_role(TenantRole.OPERATOR)` floor. Every console route that
   queues an operation, or starts, advances or aborts a runbook

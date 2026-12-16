@@ -12,7 +12,10 @@ One person, one signed token, both doors: the console approval pages
   request stays pending.
 * An Operator and an Admin read the requests of their own tenant on both
   doors. A request of a second tenant is in no list and is ``404`` on both.
+* A Reader over the click limit still gets ``403 insufficient_role`` on
+  approve, reject and "approve in order", never the refused window.
 * The bell badge, which every console page loads, shows a Reader no count.
+  When the login cannot be checked, the badge is an error, not a count of 0.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import uuid
 import warnings
 from datetime import timedelta
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import respx
@@ -31,9 +35,12 @@ from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequestStatus, Tenant
 from meho_backplane.main import app as rest_app
+from meho_backplane.operations.approval_rate_limit import TOO_MANY_APPROVAL_STEPS
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME
 from meho_backplane.ui.auth.session_store import create_session
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, mint_csrf_token
+from meho_backplane.ui.routes.approvals import step_limit
+from meho_backplane.ui.routes.approvals.step_limit import StepRefusal
 from tests._oidc_jwt_helpers import make_rsa_keypair, mint_token, public_jwks
 from tests._oidc_jwt_helpers import mock_discovery_and_jwks as mock_jwks
 from tests.test_ui_approvals import _request_status, _seed_request
@@ -176,14 +183,56 @@ def test_the_bell_shows_a_count_only_to_a_login_that_may_read_the_requests(
     assert f'data-pending-count="{count}"' in response.text
 
 
-def test_the_bell_shows_no_count_when_the_session_cannot_be_checked(
+def test_the_bell_is_an_error_when_the_session_cannot_be_checked(
     requests_of_two_tenants: tuple[uuid.UUID, uuid.UUID],
 ) -> None:
-    """The sign-in service does not answer: the badge fails closed with no count."""
+    """The sign-in service does not answer: an error, never a count of 0 like an empty queue."""
     del requests_of_two_tenants
     person = _Person(TenantRole.OPERATOR)
+    person.console = TestClient(_build_app(), follow_redirects=False, raise_server_exceptions=False)
+    person.console.cookies.set(SESSION_COOKIE_NAME, str(person.session_id))
     with respx.mock(assert_all_called=False):
         response = person.console.get("/ui/approvals/badge")
 
-    assert response.status_code == 200, response.text
-    assert 'data-pending-count="0"' in response.text
+    assert response.status_code >= 400, response.text
+    assert "data-pending-count" not in response.text
+
+
+@pytest.mark.parametrize("path", ["{own}/approve", "{own}/reject", "in-order"])
+def test_a_reader_over_the_click_limit_still_gets_403_and_no_request(
+    requests_of_two_tenants: tuple[uuid.UUID, uuid.UUID], path: str
+) -> None:
+    """The role check comes before the click count: a Reader never sees the refused window.
+
+    The count is made to refuse every click, as for a person over the
+    limit. The Reader still gets ``403 insufficient_role``, with htmx, and
+    no part of the request: not its operation, not its change ticket.
+    """
+    own, _other = requests_of_two_tenants
+    person = _Person(TenantRole.READ_ONLY)
+    over = StepRefusal(status_code=429, text=TOO_MANY_APPROVAL_STEPS, retry_after_seconds=30)
+    counted = AsyncMock(return_value=over)
+    csrf = mint_csrf_token(str(person.session_id))
+    person.console.cookies.set(CSRF_COOKIE_NAME, csrf)
+    with (
+        respx.mock(assert_all_called=False) as mock,
+        patch(f"{step_limit.__name__}.refuse_decision", counted),
+    ):
+        mock_jwks(mock, public_jwks(person.key))
+        response = person.console.post(
+            f"/ui/approvals/{path.format(own=own)}",
+            headers={CSRF_HEADER_NAME: csrf, "HX-Request": "true"},
+            data={"reason": "checked", "work_ref": "CHG-PARITY-1", "step_id": [str(own)]},
+        )
+
+    assert _answer(response) == _REFUSED
+    assert counted.await_count == 0
+    for shown in (
+        "parity.box.restart",
+        "CHG-PARITY-1",
+        str(own),
+        "<dialog",
+        TOO_MANY_APPROVAL_STEPS,
+    ):
+        assert shown not in response.text
+    assert _request_status(own) == ApprovalRequestStatus.PENDING.value
