@@ -750,9 +750,18 @@ class PreviewOperationResponse(BaseModel):
     safety_level: str | None = Field(
         default=None,
         description=(
-            "The op's risk level: safe, caution, dangerous or destructive. Present on "
-            "every preview whose op resolved (every status except unknown_op / "
-            "unknown_connector)."
+            "The risk level MEHO decides this call at: safe, caution, dangerous or "
+            "destructive. It is the level in force, never below `registered_level` "
+            "(a multi-step operation with a write step counts at least dangerous), "
+            "also when the call runs at once. Present on every preview whose op "
+            "resolved (every status except unknown_op / unknown_connector)."
+        ),
+    )
+    registered_level: str | None = Field(
+        default=None,
+        description=(
+            "The risk level of the operation's own registered row. Present whenever "
+            "`safety_level` is."
         ),
     )
     requires_approval: bool | None = Field(

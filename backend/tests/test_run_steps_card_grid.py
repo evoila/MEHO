@@ -925,6 +925,10 @@ async def test_an_approved_step_is_checked_as_the_service_login_that_asked(
     monkeypatch: pytest.MonkeyPatch, session: AsyncSession, stub_embedding_service: AsyncMock
 ) -> None:
     """An Admin resumes; the step is a safe read outside the service login's read scope."""
+    # The step's stored row says ``safe``: the step gate takes the higher of
+    # it and the level the handler passes (#7998), so the first run still
+    # waits at ``dangerous`` and the resume checks a ``safe`` read.
+    await h.store_step_rows(_CONNECTOR, (_OFF,), level="safe")
     approved = await _approved_step_request(monkeypatch, session, stub_embedding_service)
     await ServiceReadScopeService().set(
         h.TENANT_ID,

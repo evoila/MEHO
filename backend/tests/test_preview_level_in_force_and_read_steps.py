@@ -16,9 +16,14 @@
   the read step, or no rule for it, keeps "runs at once". A typed read step
   and a ``GET:`` step count the same. A read declared by another version of
   the connector is no read for this call.
-* **The step's own row (#7998).** The step preview takes the level of a
-  write step from the step's own stored row: a ``destructive`` row is
-  checked at ``destructive``, not at the level a handler passes.
+* **A read step that an agent grant refuses (#8027).** A ``deny`` grant on
+  a read step, or no grant that covers it, makes the preview say ``deny``,
+  as the real call is refused.
+* **The step's own row (#7998).** The step preview and the live step gate
+  both take the level of a step from the step's own stored row, next to
+  the level a handler passes: a ``destructive`` row is checked at
+  ``destructive``. A step with no stored row counts at least
+  ``dangerous``, and an override row on the step counts in both.
 * **A second tenant.** Grants and stored rows of another tenant change no
   answer.
 
@@ -33,6 +38,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
@@ -40,6 +46,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     AgentPermission,
     EndpointDescriptor,
+    OperationPolicyOverride,
     PermissionVerdict,
     ServicePrincipalGrant,
 )
@@ -49,6 +56,7 @@ from meho_backplane.operations._preview_steps import preview_step_verdict
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.composite import run_governed_subop
 from meho_backplane.operations.declared_effects import record_declared_effect
+from meho_backplane.operations.step_level import step_check
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.operations.write_steps import (
     WRITE_STEP_LEVEL,
@@ -331,22 +339,60 @@ async def test_an_agent_grant_that_asks_approval_for_a_read_step_makes_the_previ
     assert read_step not in ran
 
 
-@pytest.mark.parametrize("step_rule", [PermissionVerdict.AUTO_EXECUTE, None], ids=["runs", "none"])
+@pytest.mark.parametrize("by_name", [False, True], ids=["wildcard-grant", "step-grant"])
 async def test_a_read_step_that_the_agent_may_run_keeps_runs_at_once(
-    monkeypatch: pytest.MonkeyPatch,
-    session: AsyncSession,
-    stub: AsyncMock,
-    step_rule: PermissionVerdict | None,
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, stub: AsyncMock, by_name: bool
 ) -> None:
     await _register_read_run(monkeypatch, session, stub)
-    await _agent_grant(_READ_RUN, PermissionVerdict.AUTO_EXECUTE)
-    if step_rule is not None:
-        for read_step in _READS:
-            await _agent_grant(read_step, step_rule)
+    if by_name:
+        for op_id in (_READ_RUN, *_READS):
+            await _agent_grant(op_id, PermissionVerdict.AUTO_EXECUTE)
+    else:
+        await _agent_grant("vault.*", PermissionVerdict.AUTO_EXECUTE)
+        await _agent_grant("GET:*", PermissionVerdict.AUTO_EXECUTE)
 
     preview = await _preview(_agent(), _READ_RUN)
 
     assert preview["policy_verdict"] == "auto-execute", preview["policy_reason"]
+    # The real call runs every read step too.
+    result = await _call(_agent(), _READ_RUN)
+    assert result.status == "ok", result.error
+    assert ran == list(_READS)
+
+
+@pytest.mark.parametrize("read_step", _READS, ids=["typed-read", "get-step"])
+async def test_a_read_step_an_agent_grant_denies_previews_as_deny(
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, stub: AsyncMock, read_step: str
+) -> None:
+    await _register_read_run(monkeypatch, session, stub)
+    await _agent_grant("vault.*", PermissionVerdict.AUTO_EXECUTE)
+    await _agent_grant("GET:*", PermissionVerdict.AUTO_EXECUTE)
+    await _agent_grant(read_step, PermissionVerdict.DENY)
+
+    preview = await _preview(_agent(), _READ_RUN)
+
+    assert preview["policy_verdict"] == "deny", preview["policy_reason"]
+    assert read_step in preview["policy_reason"]
+    # The real call is refused at that step too: the step never runs.
+    result = await _call(_agent(), _READ_RUN)
+    assert result.status == "denied", result.error
+    assert read_step not in ran
+
+
+async def test_a_read_step_no_grant_covers_previews_as_deny(
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, stub: AsyncMock
+) -> None:
+    """A grant on the operation alone does not cover its read steps."""
+    await _register_read_run(monkeypatch, session, stub)
+    await _agent_grant(_READ_RUN, PermissionVerdict.AUTO_EXECUTE)
+
+    preview = await _preview(_agent(), _READ_RUN)
+
+    assert preview["policy_verdict"] == "deny", preview["policy_reason"]
+    assert _TYPED_READ in preview["policy_reason"]
+    result = await _call(_agent(), _READ_RUN)
+    assert result.status == "denied", result.error
+    assert ran == []
 
 
 async def test_a_read_step_is_checked_only_for_an_agent(
@@ -445,3 +491,113 @@ async def test_a_step_row_of_another_tenant_does_not_raise_the_step(
 
     assert preview["policy_verdict"] == "auto-execute", preview["policy_reason"]
     assert preview["safety_level"] == "dangerous"
+    # The live step gate reads only this tenant's row too: the step runs.
+    result = await _call(_service(), _WRITE_RUN)
+    assert result.status == "ok", result.error
+    assert ran == [_WRITE]
+
+
+# ---------------------------------------------------------------------------
+# #7998: the live step gate reads the step's own row next to the handler
+# ---------------------------------------------------------------------------
+
+
+async def test_the_live_step_gate_checks_a_step_at_its_own_stored_level(
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, stub: AsyncMock
+) -> None:
+    """The handler passes ``dangerous``; the step's row says ``destructive``.
+
+    The preview says "waits", and the step gate makes the step wait too:
+    it never runs at the lower level the handler passes.
+    """
+    await _register_write_run(monkeypatch, session, stub, "destructive")
+    await give_service_a_known_person(h.TENANT_ID, _SERVICE)
+    for op_id in (_WRITE_RUN, _WRITE):
+        await _service_grant(op_id)
+
+    preview = await _preview(_service(), _WRITE_RUN)
+    result = await _call(_service(), _WRITE_RUN)
+
+    assert preview["policy_verdict"] == "needs-approval", preview["policy_reason"]
+    assert result.status == "awaiting_approval", result.error
+    assert ran == []
+    request = await h.request(UUID(result.extras["approval_request_id"]))
+    assert request.proposed_effect["safety_level"] == "destructive"
+
+
+async def test_an_override_that_raises_a_step_counts_in_the_preview_and_the_step_gate(
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, stub: AsyncMock
+) -> None:
+    await _register_write_run(monkeypatch, session, stub, "caution")
+    await give_service_a_known_person(h.TENANT_ID, _SERVICE)
+    for op_id in (_WRITE_RUN, _WRITE):
+        await _service_grant(op_id)
+    async with get_sessionmaker()() as s, s.begin():
+        s.add(
+            OperationPolicyOverride(
+                tenant_id=h.TENANT_ID,
+                product="vault",
+                version="1.x",
+                impl_id="vault",
+                op_id=_WRITE,
+                safety_level="destructive",
+                set_by_sub="test-admin",
+            )
+        )
+
+    preview = await _preview(_service(), _WRITE_RUN)
+    result = await _call(_service(), _WRITE_RUN)
+
+    assert preview["policy_verdict"] == "needs-approval", preview["policy_reason"]
+    assert result.status == "awaiting_approval", result.error
+    assert ran == []
+
+
+async def test_the_step_gate_counts_a_step_with_no_stored_row_at_least_dangerous() -> None:
+    """A handler that passes ``safe`` for a step MEHO has no row for gets no lower check."""
+    check = await step_check(
+        h.TENANT_ID,
+        _CONNECTOR,
+        "vault.lvl.never_stored",
+        None,
+        machine=True,
+        declared=("safe", False),
+    )
+
+    assert check.stored is False
+    assert check.row.safety_level == WRITE_STEP_LEVEL
+    assert check.level in ("dangerous", "destructive")
+
+
+async def test_the_step_gate_counts_a_level_it_does_not_know_as_destructive() -> None:
+    check = await step_check(
+        h.TENANT_ID,
+        _CONNECTOR,
+        "vault.lvl.never_stored",
+        None,
+        machine=True,
+        declared=("not-a-level", False),
+    )
+
+    assert check.row.safety_level == "destructive"
+
+
+async def test_the_step_gate_keeps_the_approval_flag_of_the_stored_row(
+    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, stub: AsyncMock
+) -> None:
+    await _register_write_run(monkeypatch, session, stub, "caution")
+    async with get_sessionmaker()() as s, s.begin():
+        row = await s.scalar(
+            select(EndpointDescriptor).where(
+                EndpointDescriptor.op_id == _WRITE, EndpointDescriptor.tenant_id.is_(None)
+            )
+        )
+        assert row is not None
+        row.requires_approval = True
+
+    check = await step_check(
+        h.TENANT_ID, _CONNECTOR, _WRITE, None, machine=True, declared=("dangerous", False)
+    )
+
+    assert check.row.requires_approval is True
+    assert check.row.safety_level == "dangerous"

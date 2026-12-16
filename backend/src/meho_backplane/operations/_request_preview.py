@@ -695,7 +695,7 @@ async def _stop_of_the_call(
         return {**envelope, **governance}
     return {
         **envelope,
-        **_level_fields(descriptor, None),
+        **_level_fields(descriptor, await _level_in_force(operator, descriptor, target, params)),
         "policy_verdict": PermissionVerdict.DENY.value,
         "policy_reason": reveal_refusal(operator)[1],
     }

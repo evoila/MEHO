@@ -42,6 +42,20 @@
 {% from "_components.html" import badge %}
 {% from "_icons.html" import icon %}
 
+{#- The level MEHO decides this call at, and the row's own level when it is
+    lower (#8077). Shown on every status that carries a level, as the CLI,
+    REST and MCP show it. -#}
+{% macro preview_level(envelope) %}
+  {% if envelope.get("safety_level") %}
+    <p class="text-xs" data-preview-level>
+      Risk level: <span class="font-semibold">{{ envelope.safety_level }}</span>
+      {%- if envelope.get("registered_level") and envelope.registered_level != envelope.safety_level %}
+        (registered at {{ envelope.registered_level }})
+      {%- endif %}
+    </p>
+  {% endif %}
+{% endmacro %}
+
 {% if error_message %}
   {#- Inline form error (400): malformed params or a missing target name.
       Not an in-envelope status -- the request was never resolved. -#}
@@ -58,15 +72,7 @@
       <span class="text-xs text-subtle">not sent &middot; not run</span>
     </div>
 
-    {#- The level MEHO decides this call at, and the row's own level when it is lower (#8077). -#}
-    {% if envelope.get("safety_level") %}
-      <p class="text-xs" data-preview-level>
-        Risk level: <span class="font-semibold">{{ envelope.safety_level }}</span>
-        {%- if envelope.get("registered_level") and envelope.registered_level != envelope.safety_level %}
-          (registered at {{ envelope.registered_level }})
-        {%- endif %}
-      </p>
-    {% endif %}
+    {{ preview_level(envelope) }}
 
     {#- Method + resolved path: the literal line meho would put on the wire. -#}
     <div>
@@ -150,6 +156,7 @@
       {% if extras.get("validation_errors") %}
         <pre class="mt-2 max-h-40 overflow-auto rounded bg-base-300/40 px-2 py-1 text-xs"><code>{{ extras.get("validation_errors") | tojson(indent=2) }}</code></pre>
       {% endif %}
+      {{ preview_level(envelope) }}
     </div>
   </div>
 {% endif %}

@@ -233,6 +233,9 @@ async def _store_row(op_id: str, level: str, *, changes_rights: bool = False) ->
 )
 async def test_a_step_on_the_card_up_to_its_level_goes_ahead(approver: str, level: str) -> None:
     run = await _approved_run(approver)
+    # The step's stored row, as an install has one: without it the step gate
+    # counts the step at least ``dangerous`` (#7998).
+    await _store_row(_STEPS[level], level)
 
     result = await _step(run, _STEPS[level], level)
 

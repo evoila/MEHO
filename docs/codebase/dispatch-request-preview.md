@@ -318,7 +318,9 @@ whose class writes or makes a credential is checked too
 (`apply_step_policy`). For an agent's call the declared read steps are
 checked too (`declared_read_steps` in `operations/write_steps.py`), each
 at its own level, because an agent grant can ask approval for a read alone
-(#8027). A read step counts only when it waits. A step is a read only when
+or refuse it (#8027). A read step counts like a write step: a read step
+that a `deny` grant meets, or that no grant covers, makes the preview
+`deny`, as the step gate refuses it. A step is a read only when
 the connector of its list and the connector of the call both declare it
 one. A denied step makes the verdict `deny`; a step that
 would wait makes it `needs-approval`, and the reason names those steps.

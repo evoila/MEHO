@@ -796,7 +796,11 @@ The level of the check is the highest of these (`checked_level` in
 handler will declare for it. Then the stored row of the step's operation
 stands in: its level, its approval flag and its parameter schema. A write
 step, and a step with no stored row, counts at least at `dangerous`. So
-where MEHO cannot tell, the card gets the higher level. A stored step whose
+where MEHO cannot tell, the card gets the higher level. When the step
+runs, the stored row still counts next to what the handler declares: the
+higher level and either approval flag, and a step with no stored row
+counts at least at `dangerous` (#7998). So the step gate never checks a
+step below the level the preview and the card show. A stored step whose
 open row a call raises names `step_raised_when_called` on the operation.
 When the row of the step is above its level in force, the answer of the
 check names `stored_step_level`.
