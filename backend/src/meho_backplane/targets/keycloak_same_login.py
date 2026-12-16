@@ -12,7 +12,8 @@ match. :func:`same_login_keys` answers:
   (the same key id and the same public parts; they are compared as
   numbers, so another encoding of the same key is the same key);
 * ``other_login_keys`` -- MEHO proved other keys, with every entry of both
-  lists read;
+  lists read. At least one path must serve a key list: a 404 proves no
+  other keys, also Keycloak's own answer that the realm does not exist;
 * ``not_checked`` -- anything else. The check fails closed.
 
 MEHO reads its own key list fresh from its own login address (no cache),
@@ -125,10 +126,6 @@ _ADMIN_ADDRESS: Final = re.compile(
 #: One part of a host name: 1 to 63 letters, digits and ``-``, with no ``-`` at
 #: the start or the end.
 _HOST_PART: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
-
-#: Keycloak's own answer (with a 404) for a realm it does not have. Its other
-#: 404 answers (a path it has no route for) prove nothing.
-_NO_SUCH_REALM: Final = {"error": "Realm does not exist"}
 
 #: The fields of an entry that are strings when present (RFC 7517 section 4,
 #: RFC 7518 section 6.2.1.1).
@@ -498,7 +495,7 @@ async def _path_verdict(target: Any, realm: str, path: str, own: _KeySet) -> _Pa
         _log.info("login_keys_path_unknown", path=path or "/", error=type(exc).__name__)
         return "unknown"
     if status == _NOT_FOUND:
-        return "other" if body == _NO_SUCH_REALM else "absent"
+        return "absent"
     found = _key_set(body, signing_only=False) if status == _OK else None
     if found is None:
         return "unknown"
@@ -510,8 +507,8 @@ async def _path_verdict(target: Any, realm: str, path: str, own: _KeySet) -> _Pa
 def _combined(verdicts: list[_PathVerdict], own_complete: bool) -> LoginKeysAnswer:
     """Any ``same`` wins.
 
-    ``other`` needs MEHO's whole own list, and every path to be ``other``
-    or ``absent``.
+    ``other`` needs MEHO's whole own list, every path to be ``other`` or
+    ``absent`` (a 404), and at least one path to be ``other``.
     """
     if "same" in verdicts:
         return "same_login_keys"
