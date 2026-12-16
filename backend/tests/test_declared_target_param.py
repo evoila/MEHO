@@ -351,11 +351,15 @@ async def test_a_call_that_carries_another_target_is_refused() -> None:
     assert [r.target_id for r in await _dispatch_rows()] == [named.id]
 
 
-@pytest.mark.parametrize("refused", ["missing name", "another target"])
+@pytest.mark.parametrize("refused", ["missing name", "another target", "not a text"])
 async def test_a_refused_target_leaves_no_target_in_the_log_context(refused: str) -> None:
     named = await _seed("box-log-named")
     carried = await _seed("box-log-carried")
-    name, target = ("box-nowhere", None) if refused == "missing name" else (named.name, carried)
+    name, target = {
+        "missing name": ("box-nowhere", None),
+        "another target": (named.name, carried),
+        "not a text": (7, None),
+    }[refused]
     structlog.contextvars.bind_contextvars(target_id="earlier-id", target_name="earlier-name")
     try:
         with caller_view(_person()):
@@ -502,6 +506,32 @@ async def test_a_profile_made_read_only_while_the_call_waited_refuses_the_approv
 
     # Another person approves and runs it, in the web console with no profile.
     result = await _approve_and_run(call["extras"]["approval_request_id"], _approver())
+
+    assert result.status == "denied", result
+    assert "did not run" in str(result.error)
+    # Another login does not read the name of the profile of the session that asked.
+    assert _ASKER_PROFILE not in str(result.error)
+    assert _ASKED == []
+    assert await _fingerprint_of(row.id) is None
+
+
+async def test_a_person_who_asked_over_mcp_and_runs_it_in_the_console_keeps_that_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = await _seed("box-same-person")
+    asker = _login(
+        "person-asks-and-runs",
+        kind=PrincipalKind.USER,
+        role=TenantRole.TENANT_ADMIN,
+        profile=_ASKER_PROFILE,
+    )
+    call = await call_operation(asker, _args(row.name))
+    assert call["status"] == "awaiting_approval", call
+    _make_asker_profile_read_only(monkeypatch)
+
+    # The same person, in the web console with no profile, approves and runs it.
+    console = asker.model_copy(update={"mcp_tool_profile": None, "web_session": True})
+    result = await _approve_and_run(call["extras"]["approval_request_id"], console)
 
     assert result.status == "denied", result
     assert "did not run" in str(result.error)

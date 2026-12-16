@@ -173,6 +173,7 @@ async def declared_target(
             f"{expected} that names one target",
             f"Name the target in `{declared.param}`, as `list_targets` shows it.",
         )
+        structlog.contextvars.unbind_contextvars("target_id", "target_name")
         return None, result_invalid_params(op_id, [problem], 0.0)
     try:
         found = await _lookup(operator, value, ids_only=declared.ids_only)

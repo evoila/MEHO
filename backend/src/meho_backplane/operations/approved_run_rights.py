@@ -96,6 +96,7 @@ from meho_backplane.operations.secondary_target_policy import (
     act_binding,
     approved_agent_requester,
     approved_requester,
+    text_for_others,
 )
 
 if TYPE_CHECKING:
@@ -627,24 +628,26 @@ def _no_record_refusal(op_id: str, *, agent: bool) -> str:
 
 def _who_to_check(
     operator: Operator, op_id: str, *, requester_runs: bool
-) -> tuple[Operator, Any] | str | None:
-    """The login whose rights count and the context to bind.
+) -> list[tuple[Operator, Any]] | str:
+    """The logins whose rights count, each with the context to bind.
 
-    When another login runs the approved request, the one who asked counts,
-    of every kind (a person, a service login, an agent), rebuilt from the
-    request's record with the MCP profile of the session that asked.
-    ``None`` when no approved request is bound; a refusal text when the
-    request has no readable record of who asked.
+    When the one who asked runs the call: that login as it runs now. With
+    an approved request bound, also the one who asked, of every kind (a
+    person, a service login, an agent), rebuilt from the request's record
+    with the MCP profile of the session that asked: so a person who asked
+    over MCP and runs the call from the console is still held to the
+    profile of the session that asked. Empty when nothing is to check; a
+    refusal text when the request has no readable record of who asked.
     """
-    if requester_runs:
-        return operator, nullcontext()
+    checks: list[tuple[Operator, Any]] = [(operator, nullcontext())] if requester_runs else []
     requester = approved_requester()
     if requester is None:
-        return None
+        return checks
     principal, act = requester
     if principal is None:
         return _no_record_refusal(op_id, agent=approved_agent_requester() is not None)
-    return principal, structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: act})
+    checks.append((principal, structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: act})))
+    return checks
 
 
 def _refusal_text(
@@ -798,28 +801,29 @@ async def _asker_rights_refusal(
     who = _who_to_check(operator, descriptor.op_id, requester_runs=requester_runs)
     if isinstance(who, str):
         return _refusal(run, who, new_approval=True, no_record=True, code=REQUESTER_RECORD_MISSING)
-    if who is None:
-        return None
-    principal, binding = who
-    with binding:
-        verdict, reason = await policy_gate(
-            operator=principal,
-            descriptor=descriptor,
-            target=target,
-            connector_id=connector_id,
-            preview_hash=preview_hash,
-            params=params,
-            decide_only=True,
+    for principal, binding in who:
+        with binding:
+            verdict, reason = await policy_gate(
+                operator=principal,
+                descriptor=descriptor,
+                target=target,
+                connector_id=connector_id,
+                preview_hash=preview_hash,
+                params=params,
+                decide_only=True,
+            )
+        if verdict is not PermissionVerdict.DENY:
+            continue
+        _log.info(
+            "approved_run_rights_refused",
+            op_id=descriptor.op_id,
+            requester_sub=principal.sub,
+            operator_sub=operator.sub,
         )
-    if verdict is not PermissionVerdict.DENY:
-        return None
-    _log.info(
-        "approved_run_rights_refused",
-        op_id=descriptor.op_id,
-        requester_sub=principal.sub,
-        operator_sub=operator.sub,
-    )
-    return _refusal(run, reason or POLICY_DENIED, new_approval=False, code=POLICY_DENIED)
+        # Another login never reads the name of the MCP profile of the session that asked.
+        why = reason if requester_runs else text_for_others(reason)
+        return _refusal(run, why or POLICY_DENIED, new_approval=False, code=POLICY_DENIED)
+    return None
 
 
 def _step_refusal_text(reason: str, parent_op: str | None = None) -> str:
