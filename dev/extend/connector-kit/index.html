@@ -3555,7 +3555,7 @@ tests and its <code>pyproject.toml</code>.</p>
 <p>Your package imports MEHO only through one module:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">meho_connector_kit</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">kit</span>
 </code></pre></div>
-<p>The kit version this page describes: <strong>1.17</strong>.</p>
+<p>The kit version this page describes: <strong>1.18</strong>.</p>
 <p>The names below are the promise. Every other MEHO module is private. It
 can change in any MEHO release, without notice. A module whose path has a
 part that starts with an underscore is private by its name too.</p>
@@ -3772,6 +3772,16 @@ part that starts with an underscore is private by its name too.</p>
 <td>Approvals</td>
 <td><code>register_permission_preflight</code></td>
 <td>Register such a check for one operation.</td>
+</tr>
+<tr>
+<td>Approvals</td>
+<td><code>declare_op_classes</code></td>
+<td>Declare the exact class of an operation whose op id does not tell it: a read whose answer holds a secret (<code>credential_read</code>), a change that makes a new credential (<code>credential_mint</code>), a change that sets a password, key, token or certificate (<code>credential_write</code>), a call that carries or sends a secret but writes none (<code>credential_use</code>), or a change whose op id ends in no write word (<code>write</code>). Call it at import. Needs kit 1.18 or higher.</td>
+</tr>
+<tr>
+<td>Approvals</td>
+<td><code>declare_per_call_approval</code></td>
+<td>Mark the operations that a person approves call by call, for example one that adds a member to a directory group. No standing grant and no run approval covers them. Call it at import. Needs kit 1.18 or higher.</td>
 </tr>
 <tr>
 <td>Approvals</td>
