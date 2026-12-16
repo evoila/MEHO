@@ -6,6 +6,7 @@
 **Replaces:** [2026-11-25-custom-policy-model.md](2026-11-25-custom-policy-model.md) and [sandbox-mode.md](sandbox-mode.md). **Changes:** [approval-groups-and-self-approval.md](approval-groups-and-self-approval.md), [2026-11-18-four-default-roles.md](2026-11-18-four-default-roles.md) and more records. See "This record replaces" below.
 **Changed on 2 December 2026:** one platform admin is enough for a change of rights in MEHO's own login realm: the platform admin who asked may approve it. See decision 4, "Keycloak writes". Not built yet for a request made with a token, the command line or MCP.
 **Changed on 4 December 2026:** the record names the mark "high risk" on a target (decision 14). From release 0.50, an agent with no grant is refused on every install (changed again on 8 December 2026). See decision 11, "Policy, sign-in and approval".
+**Changed on 9 December 2026:** for release 0.50, a connector package operation with a missing attribute keeps its registered level, and only the approval mark or an address from the caller lifts it to `dangerous` (decision 1 and "The double check"). A declared step with no stored row counts as `dangerous` in a connector package (decision 5).
 
 Most of this record is not built yet. Where it says "MEHO will", the code does not do it today.
 
@@ -99,7 +100,7 @@ A change that only adds something is not "cannot be undone", also when MEHO has 
 
 - The highest rule that fits wins.
 - The coder may set a higher level, with a written reason. Never a lower one.
-- A missing attribute counts as the strictest case. For an operation in MEHO's own code, a missing attribute fails CI and stops the registration. For an operation from a connector package or an import, the operation is `destructive` and waits for a person. A Reader cannot run it.
+- In MEHO's own code, a missing attribute counts as the strictest case: it fails CI and stops the registration. A connector package operation with a missing fact keeps its registered level. When it carries the approval mark, or takes an address from the caller, it counts as at least `dangerous`: a call waits for a person. A standing grant or a run approval can cover a call with the approval mark, as for any `dangerous` call. No standing grant and no run approval covers a call that takes an address from the caller: a person approves each such call. Without the mark and the address, MEHO decides the call at the registered level. An imported operation with a missing fact that is stored below `destructive` is `destructive` when it has a preview; with no preview it is `dangerous`, and every call waits for a person. This holds for release 0.50 (the project owner's decisions of 8 and 9 December 2026).
 - An attribute never depends on a parameter of the call. Attributes are set when the operation is written; parameters are known only when the call runs. An operation whose effect depends on a parameter is split into two operations, each with one level. Example: a sync, and a sync with "prune".
 - Keep the number of attributes as low as possible. A new one comes only when a case truly does not fit the existing ones.
 
@@ -119,7 +120,7 @@ A change that only adds something is not "cannot be undone", also when MEHO has 
 
 **The double check:**
 
-- When an operation in MEHO's own code registers, a missing attribute or a level below the table stops it. CI fails. An operation from a connector package or an import with a missing attribute is `destructive` and waits for a person. A Reader cannot run it.
+- When an operation in MEHO's own code registers, a missing attribute or a level below the table stops it. CI fails. A connector package operation with a missing fact keeps its registered level. When it carries the approval mark, or takes an address from the caller, it counts as at least `dangerous`: a call waits for a person. A standing grant or a run approval can cover a call with the approval mark, as for any `dangerous` call. No standing grant and no run approval covers a call that takes an address from the caller: a person approves each such call. Without the mark and the address, MEHO decides the call at the registered level. An imported operation with a missing fact that is stored below `destructive` is `destructive` when it has a preview; with no preview it is `dangerous`, and every call waits for a person.
 - A guard test fails when a decision reads a name, an HTTP verb or a name pattern.
 - Imported operations never run without approval until a person confirms them (decision 9).
 - Every pull request that changes a level lists the operation and the rule that moved it. Every pull request that sets "cannot be undone: no" on a delete names the operation.
@@ -208,6 +209,7 @@ Role rules say who may decide: only an Admin for a change of rights inside MEHO,
 
 - A multi-step operation becomes one official kind of operation in MEHO.
 - Its risk level is the level of its highest step.
+- A declared step that has no stored row: in a multi-step operation of a connector package it counts as `dangerous`; in an imported operation it counts as `destructive`. The operation gets the highest of its own level and its steps, so an operation registered at `destructive` stays `destructive`. A Reader cannot run such an operation. The project owner decided this on 9 December 2026.
 - A person approves once, for the whole operation.
 - The approval covers exactly the steps the person was shown. Nothing more.
 - Every way a call comes in goes through one decision and gets the same answer: a single call, a step of a multi-step run, a child call, a preview, and a run after approval.
