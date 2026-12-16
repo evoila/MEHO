@@ -564,7 +564,7 @@ so no level changes because of it.
 | `read` | `effect` is `read` | `safe` |
 | `change` | `effect` is `change` | `caution` |
 | `credential` | any credential: `read`, `mint`, `write`, `use` | `dangerous` |
-| `changes_rights` | changes rights | `dangerous` |
+| `changes_rights` | changes rights | `dangerous` (an imported operation is `destructive`, see [policy.md](policy.md), "The level in force") |
 | `caller_address` | address from the caller | `dangerous` |
 | `runs_caller_code` | runs code the caller gives | `dangerous` |
 | `turns_off_safeguard` | turns off a safeguard | `dangerous` |

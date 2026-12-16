@@ -67,6 +67,7 @@ from meho_backplane.operations.service_grant_schemas import (
     ServiceGrantRead,
 )
 from meho_backplane.operations.service_grants import (
+    GrantApproveRuleError,
     GrantRoleFloorError,
     GrantValidationError,
     ServicePrincipalGrantService,
@@ -170,6 +171,10 @@ async def create_grant(
     is 403 ``role_floor_required``. A grant for ``targets.register`` or
     ``targets.update`` is refused, because a person approves each call of
     these ops: 422, or 403 ``role_floor_required`` below ``tenant_admin``.
+    The caller must also be a person who may approve the calls the grant
+    covers, by the same approve rule and stored policy entries
+    (``approvals.levels``, ``approvals.operations``) as an approval of a
+    waiting call; otherwise the answer is 403 ``approval_group_required``.
     Audited via the audit middleware; the
     payload's ``created_via`` is ``api``.
     """
@@ -186,7 +191,13 @@ async def create_grant(
             operator.sub,
             payload,
             creator_role=operator.effective_tenant_role,
+            creator_platform_admin=operator.platform_admin,
         )
+    except GrantApproveRuleError as exc:
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail=f"approval_group_required: {exc.message}",
+        ) from exc
     except GrantRoleFloorError as exc:
         raise HTTPException(
             status_code=http_status.HTTP_403_FORBIDDEN,

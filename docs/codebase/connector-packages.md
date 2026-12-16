@@ -161,7 +161,7 @@ first two are always needed:
 
    ```python
    # meho_backplane/connectors/example_widget/op_classes.py
-   from meho_backplane.op_classes import declare_op_classes
+   from meho_connector_kit import declare_op_classes
 
    declare_op_classes(credential_write=("example.widget.set_password",))
    ```
@@ -241,6 +241,11 @@ Rules the code checks at start:
   the operation at `caution` or higher, and it waits for a person's
   approval. The operation contract check fails when an input looks like
   an address and has no marker.
+- Call the kit's `declare_per_call_approval(op_ids)` at import for
+  every operation whose call gives rights, for example one that adds a
+  member to a directory group. Each call then waits for its own
+  approval. A generic op id names its connector with `product` and
+  `impl_id`.
 - Call the kit's `declare_root_shell(op_ids)` at import for every
   operation that changes a host by running a command or script as root
   (for example over SSH with `sudo`). A run approval never covers such
@@ -892,6 +897,15 @@ below `destructive` is `destructive` in force with the mark, and
 `dangerous` with every call waiting for a person without it
 (`policy-classification.md`, "The blast-radius mark of a preview"). No
 decision of MEHO reads it in this version.
+
+From kit 1.18 the kit has `declare_op_classes` and
+`declare_per_call_approval`: the same functions as in `op_classes.py`,
+so a package declares the class and the per-call mark of its operations
+without an import of a core module. The kit does not have
+`declare_no_secret_value`, `declare_credential_capable`,
+`declare_credential_capable_match` or `declare_credential_check`: only
+connectors inside this repository call them today. A package that needs
+one asks for it in a kit change of its own.
 
 For three classes, the kit also promises some of their insides:
 `HttpConnector` (`__init__`, `auth_headers`, `aclose`,
