@@ -69,6 +69,12 @@ The order:
    imported operation: a typed or multi-step row that declares nothing gets
    the raise its op class gives. Every other operation
    keeps its level, and the raise never lowers.
+6. The raise of an imported change of rights. An imported operation that
+   declares ``changes_rights=True`` is ``destructive`` on every target
+   (``imported_changes_rights``), also with no preview, as for the
+   high-risk raise. So no standing grant and no run approval covers it,
+   and a person approves each call. The rule table keeps ``dangerous``
+   for a change of rights, so a typed or multi-step row keeps its level.
 
 The rules for personal agents (``agent_rules.py``) read ``changes_rights``
 too. This function reads it as well, with
@@ -389,4 +395,7 @@ def _answer(
     if raised_by is not None and level != "destructive":
         level = "destructive"
         reasons.append(raised_by)
+    if row.source_kind == "ingested" and row.changes_rights is True and level != "destructive":
+        level = "destructive"
+        reasons.append("imported_changes_rights")
     return LevelInForce(level, tuple(reasons), always_waits)
