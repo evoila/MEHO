@@ -423,11 +423,11 @@ async def _list_panel_for_session(
 ]:
     """List the pending requests for the bell panel, with chain steps (#3596).
 
-    When any change ticket (``work_ref``) has two or more pending requests,
-    the panel lists oldest first, so a chain reads in the order it was sent
-    and the approver meets step 1 before step 2. Otherwise it keeps the
-    newest-first order. Returns the rows, the step of each grouped row, and
-    the earlier steps of each row's ticket that did not run OK.
+    The panel always lists newest first, so a new request shows at the top.
+    A row of a change ticket (``work_ref``) with two or more pending
+    requests still shows its "Step k of N" badge. Returns the rows, the step
+    of each grouped row, and the earlier steps of each row's ticket that did
+    not run OK.
     """
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as db_session:
@@ -438,7 +438,7 @@ async def _list_panel_for_session(
             tenant_id=session.tenant_id,
             status="pending",
             limit=_PENDING_LIMIT,
-            order="oldest" if positions else "newest",
+            order="newest",
         )
     return rows, positions, blocks
 
@@ -816,9 +816,11 @@ async def _build_history_context(
     checked with the shared ticket id rule; a value that breaks it is a 422.
 
     ``order`` (#3596) is the operator's oldest/newest toggle. When it is
-    empty, the Pending tab lists oldest first if a change ticket has two or
-    more pending requests, and every other view lists newest first. The
-    resolved order rides the pager links, so "Load more" keeps it.
+    empty, the Pending tab filtered to one change ticket with two or more
+    pending requests lists oldest first, so the steps read in the order they
+    were sent. Every other view, the unfiltered Pending tab included, lists
+    newest first. The resolved order rides the pager links, so "Load more"
+    keeps it.
     """
     tab = _resolve_history_tab(tab)
     order_choice = _resolve_history_order(order)
@@ -846,7 +848,9 @@ async def _build_history_context(
         )
     pending_tab = tab == "pending"
     resolved_order: ApprovalListOrder
-    if order_choice == "oldest" or (order_choice == "" and pending_tab and positions):
+    if order_choice == "oldest" or (
+        order_choice == "" and pending_tab and bool(work_ref_filter) and bool(positions)
+    ):
         resolved_order = "oldest"
     else:
         resolved_order = "newest"
