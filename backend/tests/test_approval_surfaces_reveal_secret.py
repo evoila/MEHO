@@ -236,6 +236,85 @@ def test_final_confirmation_of_a_plain_request_says_that_approving_runs_it() -> 
     assert SHOW_VALUE_STEP not in confirmation
 
 
+def _seed_export(
+    monkeypatch: pytest.MonkeyPatch, *, reveal: bool = False, work_ref: str | None = None
+) -> uuid.UUID:
+    """A pending ``secret.handoff.export``: its answer has a field only the caller gets."""
+    monkeypatch.setitem(_CALLER_ONLY_FIELDS, "secret.handoff.export", frozenset({"handoff_token"}))
+    return _seed_request(
+        tenant_id=_TENANT_A,
+        op_id="secret.handoff.export",
+        connector_id="secret-broker-1.x",
+        reveal_secret=reveal,
+        work_ref=work_ref,
+    )
+
+
+_CALLS_AGAIN_STEP = (
+    "When a hosted agent run asked and still waits, it runs in that wait. "
+    "Else it runs once, when the person who asked sends the call once more."
+)
+
+
+def test_the_dialog_of_an_export_without_reveal_says_the_call_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The approve creates no handoff: the dialog does not say it runs now."""
+    rid = _seed_export(monkeypatch)
+    assert project_request_to_view(_load(rid))["calls_again"] is True
+    body = _modal(rid)
+    banner = _one_line(html.unescape(_gate_banner(body)))
+    confirmation = _one_line(html.unescape(_approve_confirmation(body)))
+
+    assert "Approving runs nothing" in banner
+    assert _CALLS_AGAIN_STEP in banner
+    assert "data-approval-gate-calls-again" in body
+    assert "Approving runs nothing." in confirmation
+    assert f"does not run now. {_CALLS_AGAIN_STEP}" in confirmation
+    for text in (banner, confirmation):
+        assert "immediately" not in text
+        assert "Approving dispatches" not in text
+        # Not a reveal: there is no value page to name.
+        assert SHOW_VALUE_STEP not in text
+    assert _GATE_MARK not in body
+
+
+def test_the_dialog_of_an_export_with_reveal_keeps_the_value_page_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request stored with ``reveal_secret`` goes the reveal way, not the call-again way."""
+    rid = _seed_export(monkeypatch, reveal=True)
+    assert project_request_to_view(_load(rid))["calls_again"] is False
+    body = _modal(rid)
+    confirmation = _one_line(html.unescape(_approve_confirmation(body)))
+
+    assert _GATE_MARK in body
+    assert "data-approval-gate-calls-again" not in body
+    assert f"runs once, when the person who asked {SHOW_VALUE_STEP}." in confirmation
+    assert _CALLS_AGAIN_STEP not in confirmation
+
+
+def test_the_early_step_confirm_of_an_export_says_the_call_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Step 2 of a change ticket whose step 1 still waits: the early-approve confirm."""
+    _seed(reveal=False, work_ref=_REF)
+    rid = _seed_export(monkeypatch, work_ref=_REF)
+    body = _modal(rid)
+    early = _one_line(html.unescape(body.split('data-approval-confirm="out-of-order"')[1]))
+    early = early.split("</p>")[0]
+
+    assert f"This does not run now. {_CALLS_AGAIN_STEP} It cannot be un-approved." in early
+    assert "runs at once" not in early
+    assert "gets the values" not in early
+
+
+def test_a_plain_request_has_no_call_again_mark() -> None:
+    rid = _seed(reveal=False)
+    assert project_request_to_view(_load(rid))["calls_again"] is False
+    assert "data-approval-gate-calls-again" not in _modal(rid)
+
+
 def test_modal_of_a_decided_reveal_request_still_names_it() -> None:
     rid = _seed(
         reveal=True,
