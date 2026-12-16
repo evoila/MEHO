@@ -79,7 +79,7 @@ def _scan_all() -> tuple[list[str], list[str]]:
     problems: list[str] = []
     for path in sorted(_SRC_ROOT.rglob("*.py")):
         found, bad = _scan_source(
-            path.read_text(encoding="utf-8"), str(path.relative_to(_SRC_ROOT))
+            path.read_text(encoding="utf-8"), path.relative_to(_SRC_ROOT).as_posix()
         )
         said += found
         problems += bad

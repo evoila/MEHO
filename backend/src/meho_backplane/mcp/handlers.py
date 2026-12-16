@@ -450,6 +450,9 @@ async def handle_tools_call(
             raise McpInvalidParamsError("tools/call: missing or empty 'name'")
         if not isinstance(arguments, dict):
             status_code = 400
+            # A refused call of an audit query tool is still the row of an
+            # audit query, so read the tool's flag before refusing.
+            audit_query = _visible_tool_audit_query(name, operator)
             raise McpInvalidParamsError("tools/call: 'arguments' must be an object")
 
         audit_payload["params_hash"] = compute_audit_params_hash(arguments)
@@ -984,6 +987,20 @@ async def _role_refusal_message(
     if sentence is not None:
         return f"{READER_CHANGE_CODE}: {sentence}"
     return plain_role_refusal(name)
+
+
+def _visible_tool_audit_query(name: str, operator: Operator) -> bool:
+    """Return the ``audit_query`` flag of the tool *name* as this session sees it.
+
+    The same lookup as the ``tools/call`` path: a human-only, unknown or
+    hidden tool says ``False``.
+    """
+    if human_only_remediation(name) is not None:
+        return False
+    entry = get_tool(name)
+    if entry is None or not tool_visible_for_settings(entry[0]):
+        return False
+    return tool_for_settings(entry[0], operator).audit_query
 
 
 def _operator_meets_required_role(

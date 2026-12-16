@@ -211,8 +211,10 @@ def _mcp_token(tokens: _Tokens, scopes: list[str] | None) -> str:
     )
 
 
-def _query_audit_over_mcp(tokens: _Tokens, token: str) -> str:
-    """Open a session, call ``query_audit``; return the answer text."""
+def _query_audit_over_mcp(
+    tokens: _Tokens, token: str, tool: str = "query_audit", arguments: object = None
+) -> str:
+    """Open a session, call *tool* (``query_audit``); return the answer text."""
     opened = _mcp(
         tokens,
         token,
@@ -228,7 +230,7 @@ def _query_audit_over_mcp(tokens: _Tokens, token: str) -> str:
         },
     )
     session = opened.headers["Mcp-Session-Id"]
-    call = {"name": "query_audit", "arguments": {"limit": 5}}
+    call = {"name": tool, "arguments": {"limit": 5} if arguments is None else arguments}
     answer = _mcp(
         tokens,
         token,
@@ -255,6 +257,53 @@ def test_the_mcp_audit_query_row_has_no_block_also_when_refused(
     assert all("caller" not in row.payload for row in rows)
     for opened_row in _rows("/mcp/initialize"):
         assert opened_row.payload["caller"] == {"azp": "meho-mcp-code", "tool": "Example Tool"}
+
+
+@pytest.mark.parametrize("tool", ["query_audit", "meho_audit_replay"])
+def test_an_audit_query_tool_refused_for_arguments_not_an_object_has_no_block(
+    monkeypatch: pytest.MonkeyPatch, tokens: _Tokens, tool: str
+) -> None:
+    """``"arguments": []`` is refused first; the row is still an audit query row."""
+    _settings(monkeypatch)
+    monkeypatch.setenv("MCP_RESOURCE_URI", "")
+    _seed_tenant(_TENANT_A, "tenant-a")
+
+    answer = _query_audit_over_mcp(tokens, _mcp_token(tokens, ["mcp:admin"]), tool, [])
+
+    assert "'arguments' must be an object" in answer
+    row = _one_row(f"/mcp/tools/call/{tool}")
+    assert (row.status_code, row.caller_kind) == (400, "personal_agent")
+    assert "caller" not in row.payload
+
+
+@pytest.mark.parametrize(
+    "tool", ["no_such_tool", "meho_approvals_approve", "list_operation_groups"]
+)
+def test_other_tools_refused_for_arguments_not_an_object_keep_the_block(
+    monkeypatch: pytest.MonkeyPatch, tokens: _Tokens, tool: str
+) -> None:
+    """An unknown, a human-only and a plain tool are no audit query."""
+    _settings(monkeypatch)
+    monkeypatch.setenv("MCP_RESOURCE_URI", "")
+    _seed_tenant(_TENANT_A, "tenant-a")
+
+    answer = _query_audit_over_mcp(tokens, _mcp_token(tokens, ["mcp:admin"]), tool, [])
+
+    assert "'arguments' must be an object" in answer
+    row = _one_row(f"/mcp/tools/call/{tool}")
+    assert (row.status_code, row.caller_kind) == (400, "personal_agent")
+    assert row.payload["caller"] == {"azp": "meho-mcp-code", "tool": "Example Tool"}
+
+
+def test_a_hidden_audit_query_tool_says_no_audit_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tool the current settings hide is unknown to the session: no audit query."""
+    from meho_backplane.mcp import handlers
+
+    assert handlers._visible_tool_audit_query("query_audit", _person()) is True
+    monkeypatch.setattr(handlers, "tool_visible_for_settings", lambda _defn: False)
+    assert handlers._visible_tool_audit_query("query_audit", _person()) is False
 
 
 def test_a_second_tenant_follows_the_same_rule_in_its_own_tenant(
