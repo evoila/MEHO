@@ -94,6 +94,61 @@ connector-related release-notes line.
 
 ## [Unreleased]
 
+## [0.50.2] - 2026-12-16
+
+**Policy console, fast policy imports, approval ordering, and zero built-in
+`AS_ON_MAIN` pins.** This patch release adds full policy editing, diff, and
+explain flows plus a run-approvals console page, fixes an N+1 query storm on
+policy import at large catalog sizes, keeps the Pending approvals queue
+newest-first by default, preserves catalog safety rules when importing an API
+spec under a patch version label, and burns down the last 73 built-in
+`AS_ON_MAIN` exception pins to zero. **Action needed on upgrade** if you
+imported an API file under a patch version label (such as `9.0.2`) — see the
+upgrade table in `docs/deploying.md`. The upgrade runs 1 database migration
+(`0211`). The new head is `0211`. No connector-kit version change.
+
+### Added
+- **Web console `/ui/policy` editor and `/ui/run-approvals` page:** Manage
+  tenant and install policy files directly from the web console (view the
+  active grid, preview diffs, import YAML, inspect history, and run inline
+  `explain` checks) and list, inspect, approve, or revoke run approvals on
+  the new `/ui/run-approvals` page (#8173).
+- **Policy console and policy-plan test coverage:** Added browser flow tests
+  for `/ui/policy` and `/ui/run-approvals` (#8176) and extended the live
+  policy-plan runner to cover the console door, high-risk target escalation,
+  imported operation levels, and destructive standing-grant refusal (#8178).
+
+### Fixed
+- **Fixed-query policy import and preview:** Batched descriptor, override,
+  grant, and run-approval reads during policy diff and import so large
+  catalogs run in a constant number of SQL queries without per-operation log
+  spam, and skipped the full-catalog sweep on `/api/v1/policy/validate` and
+  `/api/v1/policy/explain` with inline files (#8180).
+- **Pending approvals stay newest-first by default:** Kept the `/ui/approvals`
+  Pending tab and slide-out panel sorted newest-first even when a multi-step
+  change ticket has pending requests; oldest-first auto-sorting now applies
+  only when filtering by a specific `work_ref` ticket (or explicitly choosing
+  `?order=oldest`) (#8190).
+- **Patch version labels keep catalog safety rules on import:** Importing an
+  API file under a patch label (such as `9.0.2`) now resolves the matching
+  catalog version (`9.0`) for allow lists, floors, and overlays, stores
+  `endpoint_descriptor.rules_version` (migration `0211`), and refuses
+  unmatched labels with HTTP 422 before downloading (#8172).
+- **Go CLI `/version` numeric switch decoding:** Updated `meho status` to
+  decode numeric entries alongside booleans in `/version` `agent_switches`
+  without skew warnings (#8175).
+
+### Changed
+- **Zero built-in `AS_ON_MAIN` policy pins:** Removed all 73 remaining
+  `AS_ON_MAIN` exception pins across built-in connectors (`argocd`, `azure`,
+  `bind9`, `freeipa`, `hyperv`, `gcloud`, `k8s`, `keycloak`, `linux`,
+  `msad`, `mssql`, `pfsense`, `phpipam`, `policy-registry`, `proxmox`,
+  `rke2`, `secret-broker`, `targets-registry`, `winsrv`, `wsfc`, and
+  `vault-1.x`), bringing `AS_ON_MAIN` to `0` (#8177, #8189, #8191, #8192).
+- **Legacy policy evaluator cleanup:** Removed dead pre-0.50 policy
+  evaluator modules and added a two-tenant PostgreSQL policy integration
+  test (#8174).
+
 ## [0.50.1] - 2026-12-15
 
 **Policy, approval, and install hardening for 0.50.** This patch release

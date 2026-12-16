@@ -9,6 +9,31 @@ for each breaking one.
 MEHO is under active development. Each release below links to its full
 notes.
 
+## [v0.50.2](https://github.com/evoila/meho/releases/tag/v0.50.2) — 2026-12-16
+
+- **Policy and run-approvals pages in the web console.** View, diff, import,
+  and explain policy files on `/ui/policy`, and list, inspect, or revoke run
+  approvals on `/ui/run-approvals`.
+- **Fast policy imports on large catalogs.** Policy validate, diff, and
+  import now run in a fixed number of database queries instead of scanning
+  per operation, fixing timeouts on installs with thousands of operations.
+- **Pending approvals stay newest-first.** Both the Pending approvals list
+  and the slide-out bell panel now keep newest requests at the top by
+  default; oldest-first ordering applies only when filtering a specific
+  change ticket (`work_ref`) or picking `oldest` explicitly.
+- **Patch version imports keep safety rules.** Importing an API file under a
+  patch label (such as `9.0.2`) now applies the matching catalog version's
+  safety rules (`9.0`) without changing the connector name or grants, and
+  refuses labels that match no catalog version.
+- **Cleaner CLI and zero legacy built-in pins.** `meho status` decodes
+  numeric settings in `/version` without warnings, all 73 remaining built-in
+  `AS_ON_MAIN` exception pins are removed (`0` left), and dead pre-0.50
+  policy evaluator modules are deleted.
+- **Before the upgrade.** Back up the database first: the upgrade runs 1
+  database migration (schema head becomes `0211`). If you previously
+  imported an API file under a patch version label, re-import it once under
+  the same label so stored operations pick up the catalog's safety rules.
+
 ## [v0.50.1](https://github.com/evoila/meho/releases/tag/v0.50.1) — 2026-12-15
 
 - **Scoped agent rules enforced at call time.** Connector- and role-scoped
