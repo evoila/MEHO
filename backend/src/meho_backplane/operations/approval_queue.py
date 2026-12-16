@@ -94,7 +94,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from meho_backplane.auth.approval_sign_in import ApprovalAuth
+from meho_backplane.auth.approval_sign_in import ApprovalAuth, approval_method
 from meho_backplane.auth.caller_kind import caller_kind
 from meho_backplane.auth.caller_record import (
     CALLER_KIND_KEY,
@@ -2815,7 +2815,7 @@ def touch_missing(request: ApprovalRequest, approval_auth: ApprovalAuth | None) 
         return False
     return (
         approval_auth is None
-        or approval_auth.method != "passkey_touch"
+        or approval_method(approval_auth) != "passkey_touch"
         or approval_auth.presence is None
         or approval_auth.binding is None
         or str(request.id) not in approval_auth.binding.request_ids
@@ -3032,7 +3032,7 @@ async def approve_request(
             "approval_touch_required",
             approval_request_id=str(request.id),
             operator_sub=operator.sub,
-            method=approval_auth.method if approval_auth is not None else None,
+            method=approval_method(approval_auth),
         )
         raise ApprovalTouchRequiredError(request.id)
     if approval_auth is not None:

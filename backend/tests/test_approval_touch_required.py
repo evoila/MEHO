@@ -165,3 +165,17 @@ def test_a_lower_level_is_approved_in_the_console_as_today(level: str) -> None:
     auth = _decision_approval_auth(touch.rid)
     assert isinstance(auth, dict)
     assert auth["method"] == "session"
+
+
+@pytest.mark.parametrize("method", ["passkey_touch", "session", "fresh_sign_in"])
+def test_approval_method_gives_the_sign_in_of_the_proof(method: str) -> None:
+    from meho_backplane.auth.approval_sign_in import ApprovalAuth, approval_method
+
+    proof = ApprovalAuth(channel="web", method=method, auth_time=0)  # type: ignore[arg-type]
+    assert approval_method(proof) == method
+
+
+def test_approval_method_without_a_proof_is_none() -> None:
+    from meho_backplane.auth.approval_sign_in import approval_method
+
+    assert approval_method(None) is None

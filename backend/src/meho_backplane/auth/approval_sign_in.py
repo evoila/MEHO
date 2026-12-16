@@ -72,6 +72,7 @@ __all__ = [
     "ApprovalAuth",
     "TouchBinding",
     "TouchPresence",
+    "approval_method",
     "approval_sign_in_auth",
     "approval_sign_in_required",
     "asked_for_credentials",
@@ -240,6 +241,15 @@ class ApprovalAuth:
         if self.presence_observe is not None:
             payload["presence_observe"] = dict(self.presence_observe)
         return payload
+
+
+def approval_method(approval_auth: ApprovalAuth | None) -> ApprovalMethod | None:
+    """The sign-in *approval_auth* used, or ``None`` when there is no proof.
+
+    The approval queue reads it here, so its own code never reads a
+    ``.method`` field (``tests/test_decisions_read_no_names.py``).
+    """
+    return approval_auth.method if approval_auth is not None else None
 
 
 def fresh_sign_in_required(
