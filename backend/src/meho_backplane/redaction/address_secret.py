@@ -133,48 +133,38 @@ def _login_spans(word: str, offset: int) -> list[tuple[int, int]]:
 def _query_spans(word: str, offset: int) -> list[tuple[int, int]]:
     """The value of each query parameter of *word* with a secret name.
 
-    A query starts at the first ``?`` and ends at ``#``. Inside a query, a
-    later ``?`` is part of the parameter value when the current parameter has
-    a secret name (so ``?token=prefix,?secret`` hides the whole value) or when
-    no list separator (``,`` or ``|``) has appeared since the last parameter
-    mark; otherwise it starts the query of the next address in the list.
+    A query starts at the first ``?`` and ends at ``#``. At an inner ``?``
+    two rules apply together: if the current parameter has a secret name, its
+    span keeps running to the next ``&``, ``;``, ``#`` or end of word (so
+    ``?token=prefix,?secret`` hides the whole value); and a new query also
+    starts after ``?`` (so a nested address like ``?next=host/b?token=secret``
+    hides its secret too). Overlapping spans are joined by :func:`_spans`.
     """
     spans: list[tuple[int, int]] = []
     in_query = False
     start = 0
-    checked = 0
-    sep_in_segment = False
-    secret_param: bool | None = None
+    secret_start: int | None = None
     ends = [(mark.start(), mark.group()) for mark in _QUERY_MARK.finditer(word)]
     for pos, char in (*ends, (len(word), "")):
-        if in_query and char == "?":
-            if secret_param is None:
-                eq = word.find("=", start, pos)
-                if eq != -1:
-                    raw_name = word[start:eq]
-                    raw_name = raw_name[max(raw_name.rfind(","), raw_name.rfind("|")) + 1 :]
-                    secret_param = is_secret_query_name(unquote_plus(raw_name))
-            if secret_param:
-                continue
-            if not sep_in_segment:
-                segment = word[checked:pos]
-                sep_in_segment = "," in segment or "|" in segment
-                checked = pos
-            if not sep_in_segment:
-                continue
         if in_query:
             name, equals, value = word[start:pos].partition("=")
             name = name[max(name.rfind(","), name.rfind("|")) + 1 :]
-            if equals and _is_secret_value(value) and is_secret_query_name(unquote_plus(name)):
-                spans.append((offset + pos - len(value), offset + pos))
+            if equals and is_secret_query_name(unquote_plus(name)):
+                val_start = pos - len(value)
+                if char == "?":
+                    if secret_start is None:
+                        secret_start = val_start
+                elif _is_secret_value(value):
+                    spans.append((offset + val_start, offset + pos))
+        if char != "?" and secret_start is not None:
+            if _is_secret_value(word[secret_start:pos]):
+                spans.append((offset + secret_start, offset + pos))
+            secret_start = None
         if char == "?":
             in_query = True
         elif char == "#":
             in_query = False
         start = pos + 1
-        checked = start
-        sep_in_segment = False
-        secret_param = None
     return spans
 
 

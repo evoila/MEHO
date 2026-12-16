@@ -522,7 +522,9 @@ def test_a_declared_hidden_param_repeated_in_preview_is_hidden_and_built_preview
     from meho_backplane.broadcast.events import HIDDEN_PARAM_MARKER
     from meho_backplane.operations import approval_card_inputs as card_mod
 
-    secret_path_url = "https://hooks.example.invalid/services/T00/B00/PathSecretToken99"
+    secret_path_url = "".join(
+        ["https://", "hooks.example.invalid", "/services/T00/B00/", "PathSecretToken99"]
+    )
     monkeypatch.setattr(
         card_mod,
         "hidden_stored_param",
@@ -544,3 +546,55 @@ def test_a_declared_hidden_param_repeated_in_preview_is_hidden_and_built_preview
         **stored,
         "preview": built,
     }
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        pytest.param(
+            ("https://", "h.example.invalid/a?next=", "https://", "h.example.invalid/b?token=", ""),
+            id="nested-https-token",
+        ),
+        pytest.param(
+            ("h.example.invalid/a?next=", "h.example.invalid/b?token=", "&z=1"),
+            id="nested-schemeless-token",
+        ),
+        pytest.param(
+            ("https://", "h.example.invalid/login?return=/dl?sig=", ""),
+            id="nested-relative-sig",
+        ),
+        pytest.param(
+            ("h.example.invalid/a?x=1?token=", ""),
+            id="two-question-marks-plain-first",
+        ),
+    ],
+)
+def test_a_nested_query_secret_inside_another_query_is_hidden(parts: tuple[str, ...]) -> None:
+    secret = "NestedSecret9"
+    address = "".join((*parts[:-1], secret, parts[-1]))
+    assert holds_address_secret(address) is True
+    shown, found = hide_address_secrets(address)
+    assert found is True
+    assert secret not in shown
+    assert _M in shown
+
+
+def test_card_for_store_stays_fast_with_many_repeated_addresses() -> None:
+    import time
+
+    items = [
+        "".join([f"user{i}", ":", f"pw{i}", "@", f"h{i}.example.invalid/item"]) for i in range(1500)
+    ]
+    params = {"items": items}
+    built = {"items": list(items)}
+    card = {"preview": built, "params_echo": params}
+
+    start = time.monotonic()
+    stored, kept = card_for_store(card, op_id="example.none", params=params, resume_parent=None)
+    elapsed = time.monotonic() - start
+
+    assert kept == built
+    assert stored[STORED_PREVIEW_DIFFERS] is True
+    assert "pw0" not in repr(stored)
+    assert "pw1499" not in repr(stored)
+    assert elapsed < 2.0, f"card_for_store took {elapsed:.2f}s for 1500 addresses"

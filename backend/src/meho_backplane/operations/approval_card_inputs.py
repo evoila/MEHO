@@ -30,6 +30,7 @@ caller sent them.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final, cast
@@ -113,8 +114,10 @@ class _SecretInputs:
     #: inside it, and any declared hidden input text, with its shown form.
     #: The longest text first: a short input may be a part of a long one.
     repeats: Mapping[str, str]
-    #: Each secret part itself, as the inputs write it.
-    parts: frozenset[str]
+    #: Single-pass matcher for all entries of :attr:`repeats`, or ``None``.
+    repeats_re: re.Pattern[str] | None
+    #: Single-pass matcher for any secret part itself, or ``None``.
+    parts_re: re.Pattern[str] | None
 
     @classmethod
     def of(cls, *inputs: Any, hidden_value: Any = None) -> _SecretInputs:
@@ -126,19 +129,28 @@ class _SecretInputs:
         if hidden_value is not None:
             _hidden_texts(hidden_value, repeats)
         ordered = dict(sorted(repeats.items(), key=lambda item: -len(item[0])))
-        return cls(ordered, frozenset(parts))
+        repeats_re = re.compile("|".join(re.escape(key) for key in ordered)) if ordered else None
+        ordered_parts = sorted(parts, key=len, reverse=True)
+        parts_re = (
+            re.compile("|".join(re.escape(part) for part in ordered_parts))
+            if ordered_parts
+            else None
+        )
+        return cls(ordered, repeats_re, parts_re)
 
     def shown(self, text: str) -> str:
         """*text* as the card shows it.
 
-        A repeated input text shows its shown form. A text that still holds
-        a secret part of an input (the card wrote the address in another
-        way) is read by the address rule itself.
+        A repeated input text shows its shown form in one pass. A text that
+        still holds a secret part of an input (the card wrote the address in
+        another way) is read by the address rule itself.
         """
-        for repeat, repeat_shown in self.repeats.items():
-            if repeat in text:
-                text = text.replace(repeat, repeat_shown)
-        if any(part in text for part in self.parts):
+        exact = self.repeats.get(text)
+        if exact is not None:
+            text = exact
+        elif self.repeats_re is not None:
+            text = self.repeats_re.sub(lambda m: self.repeats[m.group(0)], text)
+        if self.parts_re is not None and self.parts_re.search(text) is not None:
             text = hide_address_secrets(text)[0]
         return text
 

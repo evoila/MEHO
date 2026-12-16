@@ -2520,9 +2520,14 @@ async def create_pending_request(
     # The stored card shows no secret part of an address and not the param a
     # connector hides. A preview that this changes stays, as it was built,
     # in the encrypted one-time handoff for the approved run.
-    proposed_effect, built_preview = card_for_store(
-        proposed_effect, op_id=op_id, params=params, resume_parent=resume_parent
+    cleaned_card, built_preview = await asyncio.to_thread(
+        card_for_store,
+        proposed_effect,
+        op_id=op_id,
+        params=params,
+        resume_parent=resume_parent,
     )
+    proposed_effect = cleaned_card
 
     # RFC 8693 ``act`` (#1481): the agent principal acting on the human
     # subject's behalf on a delegated run, read from the same
@@ -2589,7 +2594,7 @@ async def create_pending_request(
         if resume_parent is not None:
             stored_resume_parent = row_parent(resume_parent)
         # The approve checks still decide on the call as the caller sent it.
-        proposed_effect = card_with_call_facts(proposed_effect, op_id=op_id, params=params)
+        proposed_effect = card_with_call_facts(cleaned_card, op_id=op_id, params=params)
     request = ApprovalRequest(
         id=uuid.uuid4(),
         tenant_id=operator.tenant_id,
