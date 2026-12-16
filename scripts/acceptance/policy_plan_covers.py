@@ -11,12 +11,14 @@ matches a grant when it decides a call (``find_live_grant`` and
 ``consult_and_record_grant`` in
 ``backend/src/meho_backplane/operations/service_grants.py``):
 
-* the grant names the connector that MEHO picks for the call. MEHO may pick
-  another version than the call names, so the connector comes from MEHO's
-  own preview of the call (``connector_id``), not from the stand-in file;
-* for a ``destructive`` operation MEHO reads only a delete grant
-  (``delete_grant: true``). An ordinary grant never counts for it, also
-  one that was made while the operation had a lower level.
+the grant names the connector that MEHO picks for the call. MEHO may pick
+another version than the call names, so the connector comes from MEHO's own
+preview of the call (``connector_id``), not from the stand-in file.
+
+MEHO has no delete grant any more (``delete_grant`` is always false), and no
+grant lets a ``destructive`` call run. So for a ``destructive`` operation an
+ordinary grant counts here too: the case then checks that the call still
+waits, with the grant in place.
 """
 
 from __future__ import annotations
@@ -32,8 +34,6 @@ from policy_plan_install import Reply
 GRANTS_PATH = "/api/v1/service-principals/grants"
 #: Rows per page of the grants read.
 PAGE = 100
-#: The level at which MEHO reads only a delete grant, never an ordinary grant.
-DELETE_GRANT_LEVEL = "destructive"
 
 
 def read_grants(rest: Callable[[str], Reply], sub: str) -> tuple[list[Any] | None, Reply | None]:
@@ -106,20 +106,15 @@ def grant_covers(
     connector: str,
     target: Mapping[str, Any] | None,
     now: datetime,
-    *,
-    delete_only: bool,
 ) -> bool:
     """Whether *grant* is active and covers the call of *sub* to *op_id* on *target*.
 
     *connector* is the connector that MEHO picks for the call (the
     ``connector_id`` of its preview). *target* is MEHO's read of the
     operation's target (its ``id``, ``name`` and ``product``), or None when
-    the operation has no target. With *delete_only* (an operation at
-    :data:`DELETE_GRANT_LEVEL`) only a delete grant counts.
+    the operation has no target. The field ``delete_grant`` is not read.
     """
     if not isinstance(grant, dict) or not _active(grant, now):
-        return False
-    if delete_only and grant.get("delete_grant") is not True:
         return False
     if grant.get("principal_sub") != sub:
         return False

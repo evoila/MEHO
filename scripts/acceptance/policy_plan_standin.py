@@ -4,8 +4,10 @@
 """Read the stand-in file of ``policy_plan_e2e.py``.
 
 The stand-in file says, for one install, which real operation stands for
-each risk level, each rule of the rule table and each row of an operation
-that leaves out a fact (``missing_attribute``), and which logins make the
+each risk level, each rule of the rule table, each row of an operation
+that leaves out a fact (``missing_attribute``), each rule of the high-risk
+raise (``high_risk``) and each cell of the level of an imported operation
+(``imported_level``, keyed ``<stored>:<facts>``), and which logins make the
 calls. It names each login's token by the name of an environment variable:
 the file holds no secret. A login may also name a refresh token the same
 way; then ``renew`` gives the token address and the client name of the install.
@@ -127,6 +129,10 @@ class StandIn:
     logins: dict[str, Login]
     #: row of ``missing_attribute`` -> the operation that stands for it.
     missing_attribute: dict[str, Operation] = field(default_factory=dict)
+    #: rule of ``high_risk`` -> the operation that stands for it.
+    high_risk: dict[str, Operation] = field(default_factory=dict)
+    #: cell of ``imported_level`` (``<stored>:<facts>``) -> the operation that stands for it.
+    imported_level: dict[str, Operation] = field(default_factory=dict)
     requesters: dict[str, Login] = field(default_factory=dict)
     #: The PEM file of the CA that HTTPS trusts (None: the system's CA list).
     ca_file: str | None = None
@@ -332,6 +338,8 @@ def load_stand_in(
     levels: list[str],
     rules: list[str],
     missing: list[str] | None = None,
+    high_risk: list[str] | None = None,
+    imported: list[str] | None = None,
 ) -> StandIn:
     """Read *path*. Every token and password it names is added to *hider*.
 
@@ -342,7 +350,8 @@ def load_stand_in(
     another fault, reaches an output.
     """
     try:
-        return _load(path, env, hider, levels, rules, missing or [])
+        known = {"high_risk": high_risk or [], "imported_level": imported or []}
+        return _load(path, env, hider, levels, rules, missing or [], known)
     except StandInError as exc:
         raise StandInError(f"{CANNOT_USE} (StandInError): {exc.args[0]}") from None
     except Exception as exc:
@@ -359,6 +368,7 @@ def _load(
     levels: list[str],
     rules: list[str],
     missing: list[str],
+    known: dict[str, list[str]],
 ) -> StandIn:
     data = _read(path)
     raw_logins = data.get("logins")
@@ -385,6 +395,7 @@ def _load(
         rules=_operations(data.get("rules"), "rules", rules),
         logins=logins,
         missing_attribute=_operations(data.get("missing_attribute"), "missing_attribute", missing),
+        **{part: _operations(data.get(part), part, keys) for part, keys in known.items()},
         requesters=_requesters(logins, data.get("requesters")),
         ca_file=ca_file,
         renew=renewal,
