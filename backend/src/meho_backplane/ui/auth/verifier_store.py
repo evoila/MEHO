@@ -51,6 +51,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Final
 
+from meho_backplane.auth.approval_sign_in import TouchPresence
+
 __all__ = [
     "AUTHORIZATION_FLOW_TTL_SECONDS",
     "MAX_PENDING_FLOWS",
@@ -88,7 +90,9 @@ class TouchFlow:
     ``result`` is ``None`` until Keycloak sent the browser back. Then the
     console checks the touch and keeps the flow with the result: ``ok`` or
     the reason the touch failed. ``nonce`` is the ``nonce`` of the checked
-    ID token. The next step of the console saves the decision with both.
+    ID token. ``presence`` is what the ID token says about a good touch
+    (``acr``, ``amr``, ``auth_time``), ``None`` otherwise. The next step of
+    the console saves the decision with them.
     """
 
     challenge_id: uuid.UUID
@@ -97,6 +101,7 @@ class TouchFlow:
     reason: str = ""
     result: str | None = None
     nonce: str = ""
+    presence: TouchPresence | None = None
 
 
 @dataclass(frozen=True)
