@@ -3941,9 +3941,7 @@ def test_pending_tab_filtered_to_a_chain_can_pick_newest_first() -> None:
 
     with respx.mock(assert_all_called=False):
         client = _authenticated_client(session_id)
-        response = client.get(
-            "/ui/approvals", params={"work_ref": _CHAIN_REF, "order": "newest"}
-        )
+        response = client.get("/ui/approvals", params={"work_ref": _CHAIN_REF, "order": "newest"})
 
     assert response.status_code == 200, response.text
     body = response.text
