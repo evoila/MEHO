@@ -68,13 +68,17 @@ class LiveServer:
 
 
 @asynccontextmanager
-async def live_server(scale: float = 1.0) -> AsyncIterator[LiveServer]:
+async def live_server(scale: float = 1.0, *, lifespan: bool = True) -> AsyncIterator[LiveServer]:
     """Run the app under uvicorn on ``127.0.0.1`` until the block ends.
 
     The server keeps idle connections open for the time the image's start
     command sets, times *scale*. The clients drop an idle connection after
     :data:`CLIENT_IDLE_LIMIT` times *scale*. A small *scale* makes a fast
     test with the same ratio between the two.
+
+    Without *lifespan* the server does not run the start and stop steps of
+    the app, as a test client that is not used in a ``with`` block. A test
+    module that sets up the app's state by itself needs that.
     """
     keep_alive = image_keep_alive() * scale
     operator = build_operator(TenantRole.OPERATOR)
@@ -93,7 +97,7 @@ async def live_server(scale: float = 1.0) -> AsyncIterator[LiveServer]:
     config = uvicorn.Config(
         app,
         log_config=None,
-        lifespan="on",
+        lifespan="on" if lifespan else "off",
         timeout_keep_alive=keep_alive,  # type: ignore[arg-type]
         # A test that fails during a call must not wait for that call for ever.
         timeout_graceful_shutdown=5,

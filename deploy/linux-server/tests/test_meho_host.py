@@ -96,6 +96,7 @@ OK_LINES = [
         "user and the kernel settings the profile needs"
     ),
     "[ok]   console-certificate: valid for meho.example.com until 2027-10-23 (365 days left)",
+    "[ok]   connector-packages: none",
 ]
 CHECK_NAMES = [
     "node",
@@ -105,6 +106,7 @@ CHECK_NAMES = [
     "firewall",
     "cis-profile",
     "console-certificate",
+    "connector-packages",
 ]
 FIREWALL_FIX = (
     "Fix: load the MEHO firewall and keep it on at every start: systemctl enable "
@@ -278,7 +280,7 @@ class CheckTests(CheckTestCase):
 
         self.assertEqual(1, result.returncode)
         lines = result.stdout.splitlines()
-        self.assertEqual(7, len(lines), result.stdout)
+        self.assertEqual(8, len(lines), result.stdout)
         self.assertEqual(
             "[FAIL] node: RKE2 does not answer. Fix: check that RKE2 runs: "
             "systemctl status rke2-server; see RKE2's log: journalctl -u rke2-server -e",
@@ -585,6 +587,28 @@ class CisProfileLineTests(CheckTestCase):
                 self.assertEqual(1, result.returncode)
                 self.assertIn(f"[FAIL] cis-profile: off: {reason}. {CIS_FIX}\n", result.stdout)
                 self.host.host_file(path, before)
+
+
+class ConnectorPackagesLineTests(CheckTestCase):
+    """The connector packages line: from the install record, never red."""
+
+    def test_the_packages_of_the_install_record_are_listed(self) -> None:
+        record = self.host.host_path("/etc/meho/install.json")
+        record.write_text(
+            record.read_text().replace(
+                "{\n", '{\n  "connector_packages": "vmware-connectors 0.2.0, nsx 1.0.0",\n', 1
+            )
+        )
+
+        self.assertEqual(
+            "[ok]   connector-packages: vmware-connectors 0.2.0, nsx 1.0.0",
+            self.line("connector-packages"),
+        )
+
+    def test_without_an_install_record_it_reads_none(self) -> None:
+        self.host.host_path("/etc/meho/install.json").unlink()
+
+        self.assertEqual("[ok]   connector-packages: none", self.line("connector-packages"))
 
 
 class ConsoleCertificateLineTests(CheckTestCase):

@@ -41,6 +41,7 @@ from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.settings import get_settings
 
 from . import _agent_block_paths as p
+from ._agent_grants import give_read_everything
 from ._oidc_jwt_helpers import (
     AUDIENCE,
     ISSUER,
@@ -75,6 +76,9 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 async def world() -> AsyncIterator[tuple[httpx.AsyncClient, Any]]:
     key = make_rsa_keypair("kid-agent-paths")
     await p.seed()
+    # An agent with no grant is refused. With this grant a safe call runs
+    # and a caution call waits for a person.
+    await give_read_everything(p.TENANT_A, p.AGENT)
     await p.register_ops()
     with respx.mock(assert_all_called=False) as router:
         mock_discovery_and_jwks(router, public_jwks(key))

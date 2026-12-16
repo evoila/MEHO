@@ -149,6 +149,7 @@ from meho_backplane.operations.ingest.register_ingested import (
     SafetyChange,
     register_ingested_specs,
 )
+from meho_backplane.operations.ingest.rules_version import rules_version_for
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 from meho_backplane.operations.ingest.service import ReviewService
 from meho_backplane.operations.ingest.source_replacement import (
@@ -818,6 +819,10 @@ class IngestionPipelineService:
         # The rows would run on the class that serves this name; refuse when
         # that class runs only its own hand-written operations.
         assert_ingest_target_accepts(product=product, version=version, impl_id=impl_id)
+        # A label that belongs to none of the product's catalog versions is
+        # refused before any download (#8129): MEHO cannot tell which safety
+        # rules hold for it.
+        rules_version_for(product=product, version=version, impl_id=impl_id)
         connector_id = build_connector_id(product, version, impl_id)
         log = _log.bind(
             connector_id=connector_id,
@@ -1316,7 +1321,10 @@ class IngestionPipelineService:
                 version=version,
                 impl_id=impl_id,
                 tenant_id=tenant_id,
-                overlay_keys=attributes_overlay_for(product, version),
+                overlay_keys=attributes_overlay_for(
+                    product,
+                    rules_version_for(product=product, version=version, impl_id=impl_id) or version,
+                ),
                 joined_op_ids=joined_op_ids,
                 connector_id=build_connector_id(product, version, impl_id),
                 operator_sub=self._operator.sub,

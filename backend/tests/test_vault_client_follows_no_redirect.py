@@ -69,6 +69,7 @@ from meho_backplane.scheduler.vault_credentials import (
     write_agent_secret,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 pytestmark = pytest.mark.asyncio
 
@@ -204,6 +205,8 @@ async def registered() -> AsyncIterator[None]:
     embedding.encode.return_value = [[0.1] * 384]
     embedding.dimension = 384
     await register_vault_typed_operations(embedding_service=embedding)
+    # The agent caller has a grant: an agent with no grant is refused.
+    await give_read_everything(_TENANT, _caller("agent").sub)
     yield
     reset_dispatcher_caches()
     clear_registry()

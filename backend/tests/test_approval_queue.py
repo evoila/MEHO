@@ -87,6 +87,7 @@ from meho_backplane.operations.approval_queue import (
 )
 from meho_backplane.policy.stamp import RuleStamp
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests._people_behind_helpers import give_agent_a_known_person
 from tests._secret_class_standins import (  # noqa: F401 -- standin_ops is a fixture
     NOTE,
@@ -94,6 +95,7 @@ from tests._secret_class_standins import (  # noqa: F401 -- standin_ops is a fix
     made_up_value,
     standin_ops,
 )
+from tests._switches_off import same_call_reuse_off  # noqa: F401 — pytest-discovered fixture
 
 # ---------------------------------------------------------------------------
 # Module-level handlers (closures are rejected by derive_handler_ref)
@@ -363,6 +365,7 @@ async def test_credential_write_terminal_state_discards_handoff(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_credential_handoff_rejects_ciphertext_bound_to_another_request(
     session: AsyncSession,
 ) -> None:
@@ -873,6 +876,7 @@ async def test_platform_admin_decision_row_names_the_role_source(session: AsyncS
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_approve_request_records_reason_in_decision_payload(
     session: AsyncSession,
 ) -> None:
@@ -2551,7 +2555,8 @@ async def test_human_requires_approval_queues_not_denies(
     # Step 3: resume — re-hydrate the target by id and re-dispatch. The
     # handler reads target.name, so a None target would crash the op.
     async with get_sessionmaker()() as s:
-        resolved = await resolve_target_by_id(s, _TENANT_ID, row.target_id)
+        with bound_target_view(WHOLE_TENANT):
+            resolved = await resolve_target_by_id(s, _TENANT_ID, row.target_id)
     assert resolved is not None
     assert resolved.name == "prod-vault"
 

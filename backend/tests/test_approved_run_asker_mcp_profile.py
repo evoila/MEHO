@@ -350,10 +350,9 @@ async def _card_as_read(surface: str, request_id: uuid.UUID, tenant_id: uuid.UUI
     "surface", ["rest as a person", "rest as the agent", "meho_approvals_get", "web console"]
 )
 async def test_no_approvals_read_shows_the_recorded_profile(
-    surface: str, monkeypatch: pytest.MonkeyPatch
+    surface: str,
 ) -> None:
     """The stored record keeps the profile for the run; the card a reader gets has none."""
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "observe")
     get_settings.cache_clear()
     tenant_id, _ = await _seed()
     asker = _asker(tenant_id, PrincipalKind.AGENT)
@@ -1021,3 +1020,83 @@ async def test_a_step_is_refused_when_the_record_has_no_readable_profile(stored:
 
     assert isinstance(judged, str), judged
     assert "ask again with a new request" in judged
+
+
+async def test_a_step_refused_by_the_askers_profile_names_no_profile() -> None:
+    """A step on a connector outside the profile of the one who asked is refused.
+
+    The refusal is read by the login that runs the request, so it says that the
+    profile of the session that asked does not allow the step, and names no
+    profile.
+    """
+    from meho_backplane.operations.composite import enforce_subop_policy
+
+    tenant_id, _ = await _seed()
+    asker = _asker(tenant_id, PrincipalKind.USER)
+    token = approved_run_var.set(True)
+    try:
+        with asked_by(asker):
+            refused = await enforce_subop_policy(
+                operator=_console_admin(tenant_id),
+                connector_id=f"{_OUTSIDE}-1.0",
+                op_id=_OP,
+                safety_level="caution",
+                requires_approval=False,
+                target=None,
+                params={},
+            )
+    finally:
+        approved_run_var.reset(token)
+
+    assert refused is not None
+    assert refused.status == "denied", refused
+    shown = json.dumps(refused.model_dump(mode="json"))
+    assert "the MCP profile of the session that asked does not allow it" in shown
+    assert _PROFILE not in shown
+    assert _SENT == []
+
+
+async def test_every_reader_rebuilds_the_asker_with_the_kind_of_session() -> None:
+    """One read order of the record and one rebuild of who asked, for every reader.
+
+    The card holds MEHO's own record of who asked (with the profile) and an
+    operation's own ``requester`` block without the profile. The run binds
+    MEHO's own record. The rebuilt login has the kind of session the request
+    records and the recorded profile.
+    """
+    from meho_backplane.auth.caller_kind import caller_kind
+    from meho_backplane.auth.caller_record import CALLER_KIND_KEY
+    from meho_backplane.operations.secondary_target_policy import (
+        approved_agent_requester,
+        bind_approved_requester,
+    )
+
+    tenant_id = uuid.uuid4()
+    agent = _asker(tenant_id, PrincipalKind.AGENT)
+    record = requester_subject(agent)
+    block = {key: value for key, value in record.items() if key != MCP_PROFILE_KEY}
+    request = ApprovalRequest(
+        tenant_id=tenant_id,
+        principal_sub=agent.sub,
+        principal_act=None,
+        principal_kind=PrincipalKind.AGENT.value,
+        op_id=_OP,
+        connector_id=_CONNECTOR_ID,
+        params_hash="0" * 64,
+        proposed_effect={
+            REQUESTER_RECORD_KEY: record,
+            CALLER_KIND_KEY: caller_kind(agent, None),
+            "permission_preflight": {"requester": block},
+        },
+    )
+
+    with bind_approved_requester(request):
+        bound = approved_agent_requester()
+
+    assert bound is not None
+    principal, act = bound
+    assert principal is not None
+    assert act is None
+    assert principal.sub == agent.sub
+    assert principal.mcp_tool_profile == _PROFILE
+    assert principal.in_code_kind == caller_kind(agent, None)

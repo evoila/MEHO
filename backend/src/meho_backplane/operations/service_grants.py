@@ -98,6 +98,7 @@ from meho_backplane.op_classes import (
 from meho_backplane.operations._target_connector_limit import target_picks_other_connector
 from meho_backplane.operations.attribute_rules import leaves_out_a_fact
 from meho_backplane.operations.caller_address import has_caller_address
+from meho_backplane.operations.card_reads import card_reads_open, remembered
 from meho_backplane.operations.credential_read import has_credential_read_floor
 from meho_backplane.operations.role_floors import role_floor_denial
 from meho_backplane.operations.service_grant_schemas import ServiceGrantCreate, ServiceGrantRead
@@ -274,9 +275,13 @@ CREDENTIAL_CLASSES: Final[frozenset[str]] = CREDENTIAL_OP_CLASSES
 def credential_grant_reason(op_id: str, stored_op_class: str | None = None) -> str | None:
     """Return why no grant and no run approval covers *op_id*, or ``None`` when one can.
 
-    An operation that reads, writes, makes or uses a credential (the classes
-    in :data:`CREDENTIAL_CLASSES`) waits for a person on each call. No standing
-    grant, no agent grant and no run approval covers it. The class comes
+    For an operation that leaves out a fact, a call that reads, writes, makes
+    or uses a credential (the classes in :data:`CREDENTIAL_CLASSES`) waits
+    for a person on each call: no standing grant, no agent grant and no run
+    approval covers it (:func:`never_covered_reason`). Grant create and run
+    approval create use this reason for such an operation, and for an
+    operation with no stored row. An operation that declares all nine facts
+    is covered by its level (:func:`consult_and_record_grant`). The class comes
     from *stored_op_class* (the class a connector's safety floor stored on
     the row of an ingested operation) and from the op id
     (:func:`resolve_op_class`). A step of a multi-step operation has only
@@ -320,7 +325,11 @@ def credential_refusal(op_id: str, stored_op_class: str | None = None) -> str | 
 
 
 def credential_call_waits(op_id: str, stored_op_class: str | None = None) -> bool:
-    """Return whether a call of *op_id* waits for a person because of its credential class.
+    """Return whether the credential class of *op_id* asks for a person's approval of a call.
+
+    For an operation that declares all nine facts, the gate decides by the
+    level in force, and a standing grant or a run approval can cover a
+    ``dangerous`` call (:func:`consult_and_record_grant`).
 
     True for every ``credential_mint``, ``credential_write`` and
     ``credential_use`` operation.
@@ -405,9 +414,11 @@ def caller_address_grant_reason(descriptor: EndpointDescriptor | None) -> str | 
 
     An operation with a parameter marked ``x-meho-caller-address: true``
     connects to an address the caller gives. A grant covers an operation,
-    a connector and a target, never the address in the call. So a person
-    approves each call of such an operation: grant create refuses it, and
-    :func:`consult_and_record_grant` never lets a grant row clear it.
+    a connector and a target, never the address in the call. So for an
+    operation that leaves out a fact a person approves each call: grant
+    create refuses it, and :func:`consult_and_record_grant` never lets a
+    grant row clear it. An operation that declares all nine facts is
+    covered by its level: up to ``dangerous``.
     """
     if descriptor is None or not has_caller_address(descriptor.parameter_schema):
         return None
@@ -444,6 +455,8 @@ NeverCoveredKind = Literal[
 def never_covered_reason(descriptor: EndpointDescriptor) -> tuple[NeverCoveredKind, str] | None:
     """Return why no standing grant and no run approval covers *descriptor*.
 
+    MEHO asks it only for an operation that leaves out a fact
+    (:func:`~meho_backplane.operations.attribute_rules.leaves_out_a_fact`).
     One rule for both call-time checks: :func:`consult_and_record_grant` and
     the run approval gate
     (:func:`meho_backplane.operations.run_approval_gate.consult_and_record_run_approval`).
@@ -1193,6 +1206,17 @@ def _live_grant_scope_predicates(
     )
 
 
+async def _has_grant_rows(session: AsyncSession, tenant_id: uuid.UUID, principal_sub: str) -> bool:
+    """True when the login has any grant row in the tenant, live or not."""
+    model = ServicePrincipalGrant
+    found = await session.execute(
+        select(model.id)
+        .where(model.tenant_id == tenant_id, model.principal_sub == principal_sub)
+        .limit(1)
+    )
+    return found.first() is not None
+
+
 def _selector_matches(
     grant: ServicePrincipalGrant,
     *,
@@ -1245,6 +1269,12 @@ async def find_live_grant(
       broad selector.
     """
     model = ServicePrincipalGrant
+    if card_reads_open() and not await remembered(
+        ("grant_rows", tenant_id, principal_sub),
+        lambda: _has_grant_rows(session, tenant_id, principal_sub),
+    ):
+        # The import card asks for each operation: a login with no grant row has no grant.
+        return None
     cutoff = now or datetime.now(UTC)
     scope = _live_grant_scope_predicates(
         tenant_id=tenant_id,
@@ -1393,45 +1423,42 @@ async def consult_and_record_grant(
     transaction before returning. The audit row is the record; no
     Broadcast event is published (#3758).
 
-    An op with any delete sign is refused here **before** any grant
-    lookup, with the same rule grant create uses (:func:`delete_grant_reason`):
-    a name pattern of the built-in list, a vendor delete action name, the
-    ``destructive`` tier, the HTTP verb ``DELETE`` or the
-    ``destructive`` tag. So a grant row that is older than the sign (an
-    op promoted into the tier, a
-    row written for a VI-JSON delete) can never auto-approve the op. A
-    composite's inner step arrives as an in-memory record with its
-    declared level only — no method, no tags — so for it the op id is the
-    only sign, and both id signs are checked.
-
     A grant names one connector. When the target picks another connector
     (:func:`~meho_backplane.operations._target_connector_limit.target_picks_other_connector`),
     no grant is looked up and the call waits for a person.
 
-    An operation that declares all nine facts is covered by level only: the
+    An operation that declares all nine facts is covered by its level. The
     policy gate asks for a cover only when the level in force is below
-    ``destructive``, and no class, mark or delete sign refuses the lookup.
-    The rules below hold only for an operation that leaves out a fact
-    (:func:`~meho_backplane.operations.attribute_rules.leaves_out_a_fact`),
-    as before the policy model.
+    ``destructive``, so a ``destructive`` call is never covered. Up to
+    ``dangerous`` a grant covers the call, also an operation that declares
+    a credential, an address from the caller or a delete that can be
+    undone. The gate asks for no cover for a call that always waits
+    (``model:always_waits``). The one mark that refuses the lookup here is
+    :func:`~meho_backplane.op_classes.declare_per_call_approval`
+    (:func:`per_call_approval_grant_reason`): a person approves each call.
 
-    The refusals before any lookup come from :func:`never_covered_reason`,
-    the same rule the run approval gate uses.
+    An operation that leaves out a fact
+    (:func:`~meho_backplane.operations.attribute_rules.leaves_out_a_fact`)
+    is checked by :func:`never_covered_reason` before any lookup, the same
+    rule the run approval gate uses. No grant covers it, and a person
+    approves each call, when one of these holds:
 
-    An op that reads, writes or makes a credential is refused first, before
-    any lookup (:func:`credential_grant_reason`): a grant row never clears
-    it, so a person approves each call.
+    * it reads, writes or makes a credential (:func:`credential_grant_reason`);
+    * a connector marked it with
+      :func:`~meho_backplane.op_classes.declare_per_call_approval`;
+    * a parameter is marked ``x-meho-caller-address: true``
+      (:func:`caller_address_grant_reason`);
+    * it has the "always wait" mark (:func:`always_wait_grant_reason`);
+    * it has a delete sign, by the rule grant create uses
+      (:func:`delete_grant_reason`): a name pattern of the built-in list, a
+      vendor delete action name, the ``destructive`` tier, the HTTP verb
+      ``DELETE`` or the ``destructive`` tag. A composite's inner step
+      arrives as an in-memory record with its declared level only (no
+      method, no tags), so for it the op id is the only sign, and both id
+      signs are checked.
 
-    An op a connector marked with
-    :func:`~meho_backplane.op_classes.declare_per_call_approval` is refused
-    before any lookup too (:func:`per_call_approval_grant_reason`): a person
-    approves each call.
-
-    An op with a parameter marked ``x-meho-caller-address: true`` is refused
-    before any lookup too (:func:`caller_address_grant_reason`). A grant row
-    stored before the marker never auto-approves
-    the op: a person approves each call. The same holds for an op with
-    the "always wait" mark (:func:`always_wait_grant_reason`).
+    For such an operation, a grant row stored ahead of the mark or the sign
+    never covers the call.
 
     ``record=False`` (#4923) only looks the grant up and writes nothing:
     the preview asks "would a grant clear this call?" without using the

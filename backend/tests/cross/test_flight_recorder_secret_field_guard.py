@@ -33,7 +33,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import re
-import sys
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, NamedTuple
 
@@ -44,6 +43,7 @@ from meho_backplane.broadcast.events import is_secret_param_name
 from meho_backplane.connectors.registry import _eager_import_connectors
 from meho_backplane.redaction.flight_recorder import classify_body_exclusion
 from meho_backplane.settings import get_settings
+from tests._registration_swap import registration_helpers_swapped
 
 
 class _Op(NamedTuple):
@@ -101,8 +101,9 @@ def _registered_ops() -> list[_Op]:
     """Run every queued registrar against capture shims; return each registered op.
 
     Connector modules import the register helpers at module top and inside
-    the registrar, so the swap walks ``sys.modules`` and replaces every
-    attribute that is one of the real helpers. Everything is put back after.
+    the registrar, so the swap covers every loaded module, and the real
+    helpers are bound again at the end
+    (:func:`~tests._registration_swap.registration_helpers_swapped`).
     """
     captured: list[_Op] = []
     real_typed = typed_register.register_typed_operation
@@ -111,26 +112,13 @@ def _registered_ops() -> list[_Op]:
     composite_shim = _capture_shim(real_composite, captured)
 
     _eager_import_connectors()
-    patched: list[tuple[Any, str, Any]] = []
-    for module in list(sys.modules.values()):
-        for name in list(vars(module) or {}):
-            current = getattr(module, name, None)
-            if current is real_typed:
-                setattr(module, name, typed_shim)
-                patched.append((module, name, real_typed))
-            elif current is real_composite:
-                setattr(module, name, composite_shim)
-                patched.append((module, name, real_composite))
-    try:
 
-        async def _run_all() -> None:
-            for registrar in typed_register._TYPED_OP_REGISTRARS:
-                await registrar(embedding_service=None)
+    async def _run_all() -> None:
+        for registrar in typed_register._TYPED_OP_REGISTRARS:
+            await registrar(embedding_service=None)
 
+    with registration_helpers_swapped(typed_shim, composite_shim):
         asyncio.run(_run_all())
-    finally:
-        for module, name, original in patched:
-            setattr(module, name, original)
     return captured
 
 

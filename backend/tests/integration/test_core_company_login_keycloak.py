@@ -39,17 +39,17 @@ tokens carry one issuer, whichever port the browser used.
    password form.
 9. A person with a one-time code signs in for an approval with the password
    and the code, never through the company login, and the token carries the
-   approval level ``meho-approve`` and passes MEHO's approval sign-in check,
-   also with ``APPROVAL_SIGN_IN_LEVEL=required``. A sign-in without
-   ``acr_values`` (a CLI of an earlier release) gets the level too.
+   approval level ``meho-approve`` and is the proof of an approve. A
+   sign-in without ``acr_values`` (a CLI of an earlier release) gets the
+   level too.
 10. A sign-in through the company login that starts on the approval page
-    comes back without the approval level, and MEHO refuses it with the
-    usual message under ``required`` (#6281).
-11. The console's approval client ``meho-web-approve`` signs in through the
-    same approval flow: with the password and the code its token carries
-    ``meho-approve`` and passes the console approve check under
-    ``required``; through the company login it comes back without the
-    level and the console approve check refuses it (#6282).
+    comes back without the approval level (#6281). MEHO asks for no level
+    at an approve, so that token is the proof of an approve too.
+11. The console's second sign-in client ``meho-web-approve`` signs in
+    through the same approval flow: with the password and the code its
+    token carries ``meho-approve``; through the company login it comes
+    back without the level. Both are tokens of the console's second
+    sign-in (#6282).
 
 Set ``MEHO_TEST_CORE_KEYCLOAK_IMAGE`` to use a mirror of the subchart's
 image. Skips when Docker is missing or the container cannot start.
@@ -78,15 +78,11 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 import httpx
 import pytest
 import yaml
-from fastapi import HTTPException
 
-from meho_backplane.auth.approval_sign_in import (
-    LEVEL_MISSING_REMEDIATION,
-    check_fresh_approval_sign_in,
-)
+from meho_backplane.auth.approval_sign_in import approval_sign_in_auth
 from meho_backplane.auth.jwt import clear_jwks_cache, verify_jwt_for_audience
 from meho_backplane.auth.operator import TenantRole
-from meho_backplane.auth.web_approval_sign_in import check_web_approval_sign_in
+from meho_backplane.auth.web_approval_sign_in import is_web_approval_sign_in
 from meho_backplane.core.company_login import (
     CLEANUP_CONFIG_KEY,
     MAPPER_PREFIX,
@@ -1083,8 +1079,8 @@ async def test_approval_sign_in_asks_for_the_password_and_the_code_and_passes_th
     keycloak: _Keycloak, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A person with a one-time code signs in for an approval with the password and
-    the code, not through the company login, and MEHO accepts the token as a fresh
-    approval sign-in."""
+    the code, not through the company login, and MEHO accepts the token as the proof
+    of an approve."""
     password, code_secret = _person_with_a_code(keycloak, "code-person")
 
     claims = _approval_sign_in(keycloak, "code-person", password, code_secret)
@@ -1093,18 +1089,16 @@ async def test_approval_sign_in_asks_for_the_password_and_the_code_and_passes_th
     assert claims["acr"] == "meho-approve"
     assert isinstance(claims["auth_time"], int)
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", f"{keycloak.base_url}/realms/meho")
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "required")
     get_settings.cache_clear()
     clear_jwks_cache()
     operator = await verify_jwt_for_audience(
         f"Bearer {claims['_raw']}", expected_audience="meho-backplane"
     )
-    proof = check_fresh_approval_sign_in(operator, get_settings())
+    proof = approval_sign_in_auth(operator, get_settings())
     assert proof.channel == "rest"
-    assert proof.method == "fresh_sign_in"
+    assert proof.method == "approval_sign_in"
     assert proof.auth_time == claims["auth_time"]
     assert proof.acr == "meho-approve"
-    assert proof.level_missing is False
 
 
 async def test_an_approval_sign_in_without_acr_values_gets_the_approval_level(
@@ -1113,7 +1107,7 @@ async def test_an_approval_sign_in_without_acr_values_gets_the_approval_level(
     """A CLI of an earlier release sends no ``acr_values`` (#6281).
 
     The approval client's own flow still runs its level step, so the token
-    carries ``acr`` ``meho-approve`` and MEHO accepts it under ``required``.
+    carries ``acr`` ``meho-approve``, and MEHO accepts it.
     """
     password, code_secret = _person_with_a_code(keycloak, "older-cli-person")
 
@@ -1124,15 +1118,13 @@ async def test_an_approval_sign_in_without_acr_values_gets_the_approval_level(
     assert claims["azp"] == _APPROVAL_CLIENT
     assert claims["acr"] == "meho-approve"
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", f"{keycloak.base_url}/realms/meho")
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "required")
     get_settings.cache_clear()
     clear_jwks_cache()
     operator = await verify_jwt_for_audience(
         f"Bearer {claims['_raw']}", expected_audience="meho-backplane"
     )
-    proof = check_fresh_approval_sign_in(operator, get_settings())
+    proof = approval_sign_in_auth(operator, get_settings())
     assert proof.acr == "meho-approve"
-    assert proof.level_missing is False
 
 
 def _company_link(page: str) -> str | None:
@@ -1201,15 +1193,15 @@ def _approval_sign_in_through_the_company_login(
 
 
 @pytest.mark.parametrize("extra", [{}, {"kc_idp_hint": "company"}], ids=["button", "kc_idp_hint"])
-async def test_a_company_login_from_the_approval_page_gets_no_approval_level(
+async def test_a_company_login_from_the_approval_page_gets_no_approval_level_and_approves(
     keycloak: _Keycloak, monkeypatch: pytest.MonkeyPatch, extra: dict[str, str]
 ) -> None:
     """The approval level comes only from the approval flow's own steps (#6281).
 
     A person who uses the company login's button on the approval page signs
-    in, but the token has no approval level, so MEHO refuses the approve
-    under ``required`` with the usual message. The same holds when the
-    approval link asks for the company login with ``kc_idp_hint``. A
+    in, and the token has no approval level. MEHO asks for no level at an
+    approve, so the token is the proof of an approve. The same holds when
+    the approval link asks for the company login with ``kc_idp_hint``. A
     normal login keeps ``acr`` ``"1"``.
     """
     normal = _company_login(keycloak)
@@ -1219,25 +1211,21 @@ async def test_a_company_login_from_the_approval_page_gets_no_approval_level(
     assert claims["azp"] == _APPROVAL_CLIENT
     assert claims["acr"] not in {"meho-approve", "meho-touch"}
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", f"{keycloak.base_url}/realms/meho")
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "required")
     get_settings.cache_clear()
     clear_jwks_cache()
     operator = await verify_jwt_for_audience(
         f"Bearer {claims['_raw']}", expected_audience="meho-backplane"
     )
-    with pytest.raises(HTTPException) as refused:
-        check_fresh_approval_sign_in(operator, get_settings())
-    assert refused.value.status_code == 401
-    assert "an approve needs a fresh approval sign-in" in str(refused.value.detail)
-    assert str(refused.value.detail).endswith(LEVEL_MISSING_REMEDIATION)
+    proof = approval_sign_in_auth(operator, get_settings())
+    assert (proof.channel, proof.method) == ("rest", "approval_sign_in")
+    assert proof.acr == claims["acr"]
 
 
 async def _console_operator(
     claims: Mapping[str, Any], monkeypatch: pytest.MonkeyPatch, kc: _Keycloak
 ) -> Any:
-    """The checked person of a console approval sign-in token, with ``required`` set."""
+    """The checked person of a console approval sign-in token."""
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", f"{kc.base_url}/realms/meho")
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "required")
     get_settings.cache_clear()
     clear_jwks_cache()
     return await verify_jwt_for_audience(
@@ -1245,11 +1233,11 @@ async def _console_operator(
     )
 
 
-async def test_the_console_approval_sign_in_gets_the_level_and_passes_the_console_check(
+async def test_the_console_approval_sign_in_gets_the_level(
     keycloak: _Keycloak, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The console's approval client signs in with the password and the code, never
-    through the company login, and its token passes the console approve check (#6282)."""
+    through the company login, and its token is a console second sign-in (#6282)."""
     password, code_secret = _person_with_a_code(keycloak, "console-person")
 
     claims = _approval_sign_in(
@@ -1259,12 +1247,9 @@ async def test_the_console_approval_sign_in_gets_the_level_and_passes_the_consol
     assert claims["azp"] == "meho-web-approve"
     assert claims["acr"] == "meho-approve"
     approval = await _console_operator(claims, monkeypatch, keycloak)
-    proof = check_web_approval_sign_in(
-        approval, approval, get_settings(), level_in_force="required"
-    )
-    assert proof.channel == "web"
-    assert proof.acr == "meho-approve"
-    assert proof.level_missing is False
+    assert is_web_approval_sign_in(approval, get_settings())
+    assert approval.acr == "meho-approve"
+    assert approval.auth_time == claims["auth_time"]
 
 
 @pytest.mark.parametrize("extra", [{}, {"kc_idp_hint": "company"}], ids=["button", "kc_idp_hint"])
@@ -1272,14 +1257,12 @@ async def test_a_company_login_from_the_console_approval_page_gets_no_approval_l
     keycloak: _Keycloak, monkeypatch: pytest.MonkeyPatch, extra: dict[str, str]
 ) -> None:
     """With the company login connected, a console approval sign-in through it comes
-    back without the approval level, and the console approve check refuses it under
-    ``required`` (#6282)."""
+    back without the approval level. It is still a token of the console's second
+    sign-in (#6282)."""
     claims = _approval_sign_in_through_the_company_login(keycloak, _CONSOLE_APPROVAL, **extra)
 
     assert claims["azp"] == "meho-web-approve"
     assert claims["acr"] not in {"meho-approve", "meho-touch"}
     approval = await _console_operator(claims, monkeypatch, keycloak)
-    with pytest.raises(HTTPException) as refused:
-        check_web_approval_sign_in(approval, approval, get_settings(), level_in_force="required")
-    assert refused.value.status_code == 401
-    assert str(refused.value.detail).startswith("fresh_sign_in_required: Sign in again to approve")
+    assert is_web_approval_sign_in(approval, get_settings())
+    assert approval.acr == claims["acr"]

@@ -560,7 +560,7 @@ VMware and VCF connectors come with
 Each change below waits for a person's approval, and the admin may
 approve their own. Approve it in the web console on the page
 **Approvals**, or with `meho approvals approve <approval id>`. The
-command opens your browser for a fresh sign-in.
+command opens your browser for a sign-in.
 
 1. Add the target, with your own name, product and address:
 
@@ -708,6 +708,20 @@ shows the installed versions.
 The script also refuses a MEHO version that is older than the installed
 one, because the database changes of an update cannot be undone.
 
+**Connector packages.** The update installs the MEHO of the new download,
+with the connector packages of that download. When your MEHO has
+evoila's connector packages, `sudo meho-host check` lists them in the
+line `connector-packages`. When the new download does not have one of
+them, the script stops before it changes anything. Its `[FAIL]` line
+names the packages. Use the download that has them. A new version of the
+same package is a normal update. To update without the packages, run the
+script again with `--confirm-connector-removal`. Their connectors then
+show `no-package`, and their operations are hidden until the packages
+are installed again. The result of such an update names the removed
+packages. The first update of an install made before v0.50.0 cannot
+check the packages, because its install record does not list them. It
+says so in a `[note]` line.
+
 When a step fails, the script stops with one `[FAIL]` line. The install
 record still names the old version. So you can fix the problem and run
 the update again, or go back to the snapshot.
@@ -739,6 +753,7 @@ The command prints a red/green list:
 | `firewall` | The MEHO host firewall is loaded, and it is loaded again at every start of the machine. |
 | `cis-profile` | The CIS hardening profile of RKE2 is on. |
 | `console-certificate` | The certificate of the console is valid, names the DNS name, and has more than 30 days left. |
+| `connector-packages` | Only information, never red: evoila's connector packages in this MEHO, or `none`. |
 
 Each line is `[ok]`, `[WARN]` or `[FAIL]`. A line that is not ok says
 what to do. The exit code is 0 when every line is ok or a warning, and 1

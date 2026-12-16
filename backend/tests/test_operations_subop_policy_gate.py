@@ -58,6 +58,7 @@ from meho_backplane.operations.composite import (
     enforce_subop_policy,
 )
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._run_after_approval_helpers import as_the_asker
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000024a4")
@@ -170,14 +171,15 @@ async def test_safe_subop_auto_executes(session: AsyncSession) -> None:
 
 
 @pytest.mark.asyncio
-async def test_dangerous_subop_waits_for_agent_without_grant(
+async def test_dangerous_subop_is_refused_for_agent_without_grant(
     session: AsyncSession,
 ) -> None:
-    """A ``dangerous`` sub-op with no grant waits for a person (#3980).
+    """A ``dangerous`` sub-op of an agent with no grant is refused.
 
-    For an agent principal the ``dangerous`` safety default is
-    ``needs-approval``. The seam parks the step, so the write never runs
-    before a person approves it.
+    An agent with no grant is refused on every level. The seam refuses the
+    step with ``agent_no_grant``, so the write never runs and no approval
+    request is written. With a grant the step waits for a person, see
+    ``test_dangerous_subop_waits_outside_an_approved_run``.
     """
     result = await as_the_asker(
         enforce_subop_policy,
@@ -190,11 +192,12 @@ async def test_dangerous_subop_waits_for_agent_without_grant(
         params={"vm": "vm-42"},
     )
     assert result is not None
-    assert result.status == "awaiting_approval"
+    assert result.status == "denied"
+    assert result.extras["error_code"] == "agent_no_grant"
     assert result.op_id == "DELETE:/vcenter/vm/{vm}"
 
     count = await session.scalar(select(func.count()).select_from(ApprovalRequest))
-    assert count == 1
+    assert count == 0
 
 
 async def _seed_needs_approval_grant(op_pattern: str) -> None:
@@ -540,6 +543,8 @@ async def test_after_main_effect_step_may_wait_during_a_resume(session: AsyncSes
     but the new row names the requester of the request being re-run.
     """
     approved = ("POST:/vcenter/ovf/library-item/{ovfLibraryItemId}?action=deploy", "approved")
+    # The agent that acts in the run has a grant: an agent with no grant is refused.
+    await give_read_everything(_TENANT_ID, "agent-x")
     before = await _approval_count(session)
     dispatch_token = composite_dispatch_var.set((_PARENT_OP_ID, _PARENT_PARAMS))
     scope_token = composite_resume_scope_var.set(approved)
@@ -892,6 +897,9 @@ async def test_dangerous_subop_waits_outside_an_approved_run(
     operator = _operator(principal_kind=principal_kind).model_copy(
         update={"web_session": web_session}
     )
+    if principal_kind is PrincipalKind.AGENT:
+        # The agent has a grant: an agent with no grant is refused.
+        await give_read_everything(_TENANT_ID, "ops-operator-sub")
     result = await as_the_asker(
         enforce_subop_policy,
         operator=operator,

@@ -39,6 +39,7 @@ from meho_backplane.connectors.registry import (
 )
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditLog, EndpointDescriptor, IngestedAuthProfile
+from meho_backplane.operations._request_preview import _build_ingested_preview
 from meho_backplane.operations.dispatcher import _resolve_connector_instance
 from meho_backplane.operations.ingest.api_schemas import SpecSource
 from meho_backplane.operations.ingest.connector_registration import resolve_authoring_kind
@@ -296,6 +297,40 @@ async def test_other_replica_loads_the_connector_the_target_prefers(
     assert instance.profile is not None
     assert instance.profile.auth.scheme == "session_login_token"
     assert all_connectors_v2()[_TRIPLE] is first
+
+
+@pytest.mark.asyncio
+async def test_a_preview_first_loads_the_connector_the_target_prefers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The preview loads the saved login setups as the call does, and picks the same class.
+
+    The same set-up as the test above, with the preview asked first, while
+    the preferred connector is not in this replica's table.
+    """
+    await _ingest(monkeypatch, auth_scheme="basic")
+    first = all_connectors_v2()[_TRIPLE]
+    await _ingest(monkeypatch, auth_scheme="session_login_token", impl_id=_OTHER_IMPL_ID)
+    clear_registry()
+    register_connector_v2(product=_PRODUCT, version=_VERSION, impl_id=_IMPL_ID, cls=first)
+    target = _Target(preferred_impl_id=_OTHER_IMPL_ID)
+    descriptor = await _descriptor(_OTHER_IMPL_ID)
+
+    preview = await _build_ingested_preview(
+        operator=_operator(),
+        connector_id=f"{_OTHER_IMPL_ID}-{_VERSION}",
+        op_id=descriptor.op_id,
+        descriptor=descriptor,
+        target=target,
+        params={},
+    )
+    instance, label, _msg = await _resolve_connector_instance(descriptor, target)
+
+    assert preview["status"] == "ok", preview
+    assert label is None
+    assert isinstance(instance, ProfiledRestConnector)
+    assert instance.impl_id == _OTHER_IMPL_ID
+    assert all_connectors_v2()[(_PRODUCT, _VERSION, _OTHER_IMPL_ID)] is type(instance)
 
 
 @pytest.mark.asyncio

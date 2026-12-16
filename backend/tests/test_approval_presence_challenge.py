@@ -62,6 +62,7 @@ from meho_backplane.operations.approval_queue import (
     create_pending_request,
 )
 from meho_backplane.settings import get_settings
+from tests._switches_off import same_call_reuse_off  # noqa: F401 — pytest-discovered fixture
 
 _MODULE = "meho_backplane.operations.approval_presence"
 
@@ -485,6 +486,7 @@ async def test_use_touch_refuses_a_request_that_changed(change: dict[str, Any]) 
     assert await _used_at(challenge.id) is None
 
 
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_use_touch_covers_every_request_of_a_list() -> None:
     tenant_id = await _seed_tenant()
     first = await _park(tenant_id)
@@ -569,15 +571,14 @@ async def test_touch_binding_names_the_row() -> None:
 
 
 def test_audit_payload_without_a_touch_is_as_before() -> None:
-    auth = ApprovalAuth(channel="rest", method="fresh_sign_in", auth_time=1700, sid="s", acr="1")
-    payload = auth.audit_payload("person", single_use=True)
+    auth = ApprovalAuth(channel="rest", method="approval_sign_in", auth_time=1700, sid="s", acr="1")
+    payload = auth.audit_payload("person")
     assert payload == {
         "channel": "rest",
-        "method": "fresh_sign_in",
+        "method": "approval_sign_in",
         "auth_time": 1700,
         "acr": "1",
         "sign_in_key": auth.sign_in_key("person"),
-        "single_use": True,
     }
     assert list(payload) == [
         "channel",
@@ -585,7 +586,6 @@ def test_audit_payload_without_a_touch_is_as_before() -> None:
         "auth_time",
         "acr",
         "sign_in_key",
-        "single_use",
     ]
 
 

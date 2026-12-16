@@ -81,6 +81,7 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 _OP = "keycloak.realm.delete"
@@ -169,7 +170,8 @@ async def kc() -> AsyncIterator[KeycloakConnector]:
 
 async def _target() -> Any:
     async with get_sessionmaker()() as session:
-        return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
 
 
 async def _run(params: dict[str, Any], *, shown_id: str | None = _REALM_ID) -> dict[str, Any]:
@@ -433,7 +435,8 @@ async def test_an_answer_that_is_not_the_managed_realm_gets_no_approval_request(
 async def test_realm_name_is_encoded_in_the_path(kc: KeycloakConnector) -> None:
     """A dot in a realm name stays inside its one path segment."""
     async with get_sessionmaker()() as session:
-        row = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            row = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
         row.extras = {"managed_realm": "a.b", "admin_realm": _ADMIN_REALM}
         await session.commit()
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:

@@ -67,6 +67,7 @@ from meho_backplane.operations._validate import compute_value_fingerprint
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests.conftest import MehoLogs
 
 from ._vault_fakes import install_fake_client
@@ -284,7 +285,10 @@ async def test_client_secret_source_client_not_found(
             f"/admin/realms/{_REALM}/clients/{_CLIENT_UUID}/client-secret"
         ).respond(200, json={"type": "secret", "value": _SENTINEL})
 
-        with pytest.raises(KeycloakClientNotFoundError, match="no client with clientId"):
+        with (
+            pytest.raises(KeycloakClientNotFoundError, match="no client with clientId"),
+            bound_target_view(WHOLE_TENANT),
+        ):
             await endpoint.read_secret(_OPERATOR)
 
     assert list_route.called, "should have attempted the clientId → UUID lookup"
@@ -383,7 +387,10 @@ async def test_client_secret_source_on_another_realm_is_refused_when_the_move_ru
     )
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount_admin_token(mock)
-        with pytest.raises(KeycloakSecretRefError, match=f"works on the realm '{_REALM}' only"):
+        with (
+            pytest.raises(KeycloakSecretRefError, match=f"works on the realm '{_REALM}' only"),
+            bound_target_view(WHOLE_TENANT),
+        ):
             await endpoint.read_secret(_OPERATOR)
     assert not mock.calls, "a ref on another realm must send nothing to Keycloak"
 
@@ -404,12 +411,13 @@ async def test_client_secret_source_on_another_realm_is_refused_before_approval(
         target=None,
         params=params,
     )
-    problem = await check_secret_move_realms(ctx)
-    assert problem is not None
-    assert f"works on the realm '{_REALM}' only" in problem
-    assert _OTHER_REALM not in problem
-    ctx.params["from"] = f"keycloak:{_TARGET_NAME}/{_REALM}/clients/{_CLIENT_ID}#secret"
-    assert await check_secret_move_realms(ctx) is None
+    with bound_target_view(WHOLE_TENANT):
+        problem = await check_secret_move_realms(ctx)
+        assert problem is not None
+        assert f"works on the realm '{_REALM}' only" in problem
+        assert _OTHER_REALM not in problem
+        ctx.params["from"] = f"keycloak:{_TARGET_NAME}/{_REALM}/clients/{_CLIENT_ID}#secret"
+        assert await check_secret_move_realms(ctx) is None
 
 
 @pytest.mark.asyncio

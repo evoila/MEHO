@@ -35,6 +35,8 @@ from meho_backplane.ui.auth.touch_token import TOUCH_OK
 from meho_backplane.ui.routes.approvals import routes as _routes
 from meho_backplane.ui.routes.approvals.touch_attempts import (
     NOT_STARTED_NOT_CONFIGURED,
+    NOT_STARTED_NOT_COUNTED,
+    NOT_STARTED_RATE_LIMITED,
     NOT_STARTED_UNAVAILABLE,
 )
 from meho_backplane.ui.templating import get_templates
@@ -62,6 +64,11 @@ TOUCH_RESULT_TEXT: Final[dict[str, str]] = {
     "request_changed": "The request changed after the passkey touch was started.",
     NOT_STARTED_UNAVAILABLE: "MEHO could not reach Keycloak to start the passkey touch.",
     NOT_STARTED_NOT_CONFIGURED: "MEHO is not set up to start the passkey touch.",
+    NOT_STARTED_NOT_COUNTED: "MEHO could not count the passkey touch, so it did not start it.",
+    NOT_STARTED_RATE_LIMITED: (
+        "MEHO did not start the passkey touch: too many passkey touches were "
+        "started in a short time."
+    ),
 }
 
 #: One plain sentence for each HTTP status of a refused approve, for the result page.
@@ -114,6 +121,7 @@ async def render_touch_page(
     *,
     touch: str | None = None,
     refused: int | None = None,
+    refused_text: str | None = None,
 ) -> HTMLResponse:
     """Render the result page: where the request is now, and how the touch went.
 
@@ -121,7 +129,9 @@ async def render_touch_page(
     stored status and the recorded touch, in "your" words only for the
     person who approved. The step that saves the decision passes the
     result of the touch it had, and the HTTP status of the refusal, when
-    MEHO did not approve.
+    MEHO did not approve. *refused_text* is the sentence of a refusal
+    whose status does not say why, for example a ``409`` for a request
+    that still waits.
     """
     approval = await _routes._get_request_or_404(session, request_id)
     # The step that saves the decision speaks to the person who made it.
@@ -139,7 +149,9 @@ async def render_touch_page(
         "own": own,
         "approved": (refused is None and approval.status == ApprovalRequestStatus.APPROVED.value),
         "refused_text": (
-            None if refused is None else _REFUSED_TEXT.get(refused, _REFUSED_DEFAULT_TEXT)
+            None
+            if refused is None
+            else refused_text or _REFUSED_TEXT.get(refused, _REFUSED_DEFAULT_TEXT)
         ),
         "active_surface": "approvals",
         "page_title": "Passkey touch",

@@ -43,6 +43,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 from ._log_marker import marker_check
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
@@ -185,10 +186,11 @@ async def _stored(name: str) -> Any:
 async def _both_paths() -> tuple[tuple[int, Any], dict[str, Any]]:
     async with get_sessionmaker()() as session, session.begin():
         try:
-            rest: tuple[int, Any] = (
-                200,
-                await targets_api.probe_target("rest-t", operator=_operator(), session=session),
-            )
+            with bound_target_view(WHOLE_TENANT):
+                rest: tuple[int, Any] = (
+                    200,
+                    await targets_api.probe_target("rest-t", operator=_operator(), session=session),
+                )
         except HTTPException as exc:
             rest = (exc.status_code, exc.detail)
     operation = await call_operation(

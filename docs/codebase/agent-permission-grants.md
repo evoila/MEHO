@@ -4,13 +4,9 @@ G11.2-T6 (#819) under Initiative #803 (the P3 agent identity + RBAC + approval g
 
 ## Overview
 
-A newly-registered agent starts with the rows of the starting grant set a person picked (see "Starting grant sets" below), or with **no** `agent_permission` rows. What an agent may do without a matching grant depends on the switch `AGENT_GRANT_REQUIRED` (#6189):
+A newly-registered agent starts with the rows of the starting grant set a person picked (see "Starting grant sets" below), or with **no** `agent_permission` rows. An agent call that no grant matches is refused on every level, also `safe`, with the code `agent_no_grant` (#6189). The agent runs nothing until it has a grant. This holds on every install; there is no setting for it.
 
-- `off` (the default): the policy model decides by the level in force and the agent rules of the tenant's policy file. With the default policy, safe ops run at once; caution, dangerous and destructive ops wait for a person's approval.
-- `on`: the call is refused on every level, also `safe`, with the code `agent_no_grant`. The agent runs nothing until it has a grant.
-- `observe`: the same as `off`, and MEHO logs `agent_no_grant_would_deny` for each call that `on` would refuse.
-
-The full table is in [agent-permission-model.md](agent-permission-model.md#safety-levels-at-a-glance). The switch changes only agent logins; people, service accounts and runners do not use this table. Agents never approve, not their own requests and not anyone else's. Admin-class ops are never auto-granted.
+The full table is in [agent-permission-model.md](agent-permission-model.md#safety-levels-at-a-glance). The rule covers only agent logins; people, service accounts and runners do not use this table. Agents never approve, not their own requests and not anyone else's. Admin-class ops are never auto-granted.
 
 Operators (`tenant_admin`) issue grants to extend agent access for a specific op-pattern on an optional target scope. Grants are permanent by default; supply `expires_at` to create a **time-bounded elevation** (change window) that reverts automatically: the permission resolver (T3 `auth/permissions.py`) ignores rows past their `expires_at` **immediately at expiry**, and the expiry sweeper deletes them on its periodic tick (the sweep is the durable cleanup; the resolver filter makes the revert exact).
 
@@ -131,40 +127,36 @@ call" and "The default policy").
 
 | Agent state | What happens |
 |---|---|
-| No grants, switch `off` or `observe` | The policy model decides: with the default policy, `safe` runs at once; `caution`, `dangerous` and `destructive` wait for a person's approval |
-| No grants, switch `on` | Refused on every level, also `safe` (`agent_no_grant`) |
+| No matching grant | Refused on every level, also `safe` (`agent_no_grant`) |
 | A `deny` row matches | Refused |
 | A `needs-approval` row matches | A `safe` call waits for a person; above `safe` the policy model decides |
-| An `auto-execute` row matches | The policy model decides, as with no grant |
+| An `auto-execute` row matches | The policy model decides by the level in force |
 
 A call that reads, writes or makes a credential counts at least as
 `dangerous`, so with the default policy an agent's call of it waits for a
 person. `AgentGrantService.grant` (create and elevate) still refuses an
 `auto-execute` row whose `op_pattern` is exactly the op id of such a call.
 A pattern with `*`, `?` or `[` is not refused. A `needs-approval` or
-`deny` row is not refused either, and with `AGENT_GRANT_REQUIRED=on` an
-agent needs a row to call the operation at all.
+`deny` row is not refused either, and an agent needs a row to call the
+operation at all.
 
-A call with no target (for example a `net.*` operation) matches only a grant for every target (`target_scope` `*` or empty), never a grant for named targets, so with `AGENT_GRANT_REQUIRED=on` a `read-targets` agent cannot run it.
+A call with no target (for example a `net.*` operation) matches only a grant for every target (`target_scope` `*` or empty), never a grant for named targets, so a `read-targets` agent cannot run it.
 
-### The upgrade row (migration `0155`)
+### An upgrade hands out no grant (migration `0155`)
 
-Migration `0155_agent_read_everything_at_upgrade` gives every agent that
-exists at upgrade one row: `op_pattern="*"`, `target_scope="*"`,
-`verdict="auto-execute"`, `created_by_sub="meho:upgrade-read-everything"`.
-It goes to the `keycloak_client_id` of every agent principal that is not
-revoked, and to every other `principal_sub` that already has a row (for
-example a person's agent login), per tenant. A sub that already has the
-`*`/`*` key is skipped, so the step is safe to run twice.
+An upgrade writes no grant and removes none. An agent with no matching
+grant is refused, so before an upgrade an admin makes a grant for each
+agent that must keep working.
 
-The row gives the same answers as having no row: `safe` runs at once, and
-the default policy makes every other level wait for approval. A more
-specific row still wins, and a `*` row on one target ties with it, so the
-stricter verdict wins. The row matters only when a later switch makes
-"no grant" mean "no access": then existing agents keep working. The
-marker shows in `meho agent grant list` (the `CREATED_BY` column), and an
-admin removes the row like any other grant. The downgrade deletes only
-rows with the marker.
+Migration `0155_agent_read_everything_at_upgrade` changes nothing. It
+stays so that the chain of revisions is whole. Releases 0.47 to 0.49 ran
+it as a data step: every agent that existed then got one row,
+`op_pattern="*"`, `target_scope="*"`, `verdict="auto-execute"`,
+`created_by_sub="meho:upgrade-read-everything"`. A database that ran it
+then keeps those rows. They are ordinary grants: with such a row, `safe`
+runs at once by default, and the default policy makes every other level
+wait for approval. The marker shows in `meho agent grant list` (the `CREATED_BY`
+column), and an admin removes the row like any other grant.
 
 ## Starting grant sets (`agents/grant_sets.py`, #6191)
 
@@ -174,30 +166,28 @@ definition, they pick the agent's first grants in the field
 
 | `set` | Rows written | What the agent can do |
 |---|---|---|
-| `none` | no row | Nothing runs until an admin adds a grant (with `AGENT_GRANT_REQUIRED=on`). Discovery tools still work. |
-| `read-everything` | one row: `op_pattern="*"`, `target_scope="*"`, `auto-execute` | `safe` operations run at once on every target in this tenant, also on targets added later. Everything above `safe` waits for a person under the default policy (the agent rules of the policy file decide it). |
-| `read-targets` | one row per named target: `op_pattern="*"`, `target_scope=<target id>`, `auto-execute` | The same, but only on those targets (with `AGENT_GRANT_REQUIRED=on`). |
-
-The limits of `none` and `read-targets` hold only with
-`AGENT_GRANT_REQUIRED=on`. With `off` (the default) or `observe`, a call
-that no grant covers gets the risk-level default: `safe` operations still
-run at once, on any target. The CLI and the console texts say this (see
-below).
+| `none` | no row | An agent with no grant runs nothing until an admin adds one. Discovery tools still work. |
+| `read-everything` | one row: `op_pattern="*"`, `target_scope="*"`, `auto-execute` | `safe` operations run at once by default on every target in this tenant, also on targets added later. Everything above `safe` waits for a person under the default policy (the agent rules of the policy file decide it). `destructive` always waits. |
+| `read-targets` | one row per named target: `op_pattern="*"`, `target_scope=<target id>`, `auto-execute` | The same, but each row covers only its target. |
 
 Rules:
 
+- A pick only adds rows. It never takes a grant away: an agent that
+  already has a wider grant keeps it, also after a pick of `read-targets`
+  or `none`. To narrow such an agent, revoke the wider grant
+  (`meho agent grant revoke`).
 - `targets` is a list of target names (or aliases), used only by
   `read-targets`. They are resolved in the caller's tenant with
   `targets/resolver.py::resolve_target`. A name that matches no target,
   or more than one, gives 422 (`starting_grants_target_unknown` /
   `starting_grants_target_ambiguous`) and writes nothing. The same target
   named twice gives one row.
-- While `AGENT_GRANT_REQUIRED` is `observe` or `on`, register refuses a
-  request without the field: 422 `starting_grants_required`, with the
-  three choices in the text. The text is true for the switch value: with
-  `observe` it says that MEHO refuses no call yet, so `none` and
-  `read-targets` limit the agent only once the switch is `on`. With `off`
-  the field may be left out.
+- Register refuses a request without the field: 422
+  `starting_grants_required`, with the three choices in the text. The
+  MCP tool `meho_agent_principals_register` lists the field as required
+  in its input schema, so `tools/call` refuses a call without it at the
+  input check ("required property missing"). A machine login gets the
+  people-only answer first (the tool's `caller_check`).
 - For a definition the field is required only when the agent that
   `identity_ref` names has no live (not expired) grant yet. This holds at
   create, and at edit (`PATCH /api/v1/agents/{name}`,
@@ -261,38 +251,25 @@ With `--grants`, it reads the agent's grants after the create or edit
 them; `--json` adds them as `grants`. `meho agent-principal register
 --json` reads and adds them also without `--grants` (an empty list for a
 new agent with no grant), so scripts read one shape (#6389). If that
-read fails, `grants` is `null` and `grants_error` says why. The CLI cannot see the server's
-`AGENT_GRANT_REQUIRED`, so the `--grants` help and the printed choices
-say that `none` and `read-targets` limit the agent only with `on`.
+read fails, `grants` is `null` and `grants_error` says why.
 
 Console (`ui/routes/agents/starting_grants.py`, #6192): the register
 form and the agent definition forms (create and edit) show the three
 choices as radio buttons, none selected at first, and the tenant's
-targets as checkboxes for `read-targets`. While the switch is not `off`
-the register form marks the choice required. The definition forms never
+targets as checkboxes for `read-targets`. The register form marks the
+choice required. The definition forms never
 do: the service asks for the pick only when the agent has no grant yet,
 the same rule as the API (#6389). A missing or wrong pick, or a target
 name that does not resolve, shows the service's text next to the field
 (`ui/routes/agents/form_saves.py` maps the service errors). After a pick
 that writes grants, the console opens `/ui/agents/grants?principal_sub=<the
-agent>`. The help text of each choice follows the current
-`AGENT_GRANT_REQUIRED`: with `off` or `observe`, "None" and "Read some
-targets" say that safe operations still run, and name the value. The
-register modal's container on the principals page lets htmx swap the
+agent>`. The register modal's container on the principals page lets htmx swap the
 register and revoke error answers (404, 409, 422, 502, 503 to a POST), so
 the field error or banner shows in the open modal.
 
-The three MCP tools show the `starting_grants` input and the sentence
-about it only while `AGENT_GRANT_REQUIRED` is `observe` or `on`
-(`mcp/tools/_starting_grants.py`, through the tool's `for_settings`). With
-the switch `off` (the default), an AI client sees the tools exactly as
-before, and a call that sends `starting_grants` is refused by the input
-check. REST and the console take the field in every state. The MCP tools
-refuse it on purpose: the `tools/call` input check uses the same input
-schema that `tools/list` shows (`ToolDefinition.for_settings` in
-`mcp/registry.py`). To accept the field with `off`, the tools would
-have to show it with `off` too, and then a switch that is off would
-change what an AI client sees.
+The three MCP tools always show the `starting_grants` input and a
+sentence about it (`STARTING_GRANTS_JSON_SCHEMA` in
+`agents/grant_sets.py`).
 
 ### Live grants in the create and edit answers (`agents/live_grants.py`)
 
@@ -308,8 +285,7 @@ agent's live grants:
   the plain `AgentDefinitionRead`.
 - **MCP.** `meho_agents_create` and `meho_agents_edit` answer
   `{name, agent, live_grants, live_grants_truncated}`. The tool text names
-  `live_grants` only in the sentence that the switch adds, so with
-  `AGENT_GRANT_REQUIRED=off` the tool list is unchanged.
+  `live_grants`.
 - **CLI.** `meho agent create` and `meho agent edit` without `--grants`
   print "This agent already has these grants; no starting grant is
   needed." and one line per grant (operations, target, verdict, end

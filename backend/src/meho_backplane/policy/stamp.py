@@ -40,7 +40,7 @@ __all__ = [
     "take_rule",
 ]
 
-#: The gate's verdict in the words of the evaluator (``policy.evaluate.Verdict``).
+#: The gate's verdict as the stamp writes it: ``run``, ``wait`` or ``deny``.
 _EVALUATOR_VERDICT: dict[PermissionVerdict, str] = {
     PermissionVerdict.AUTO_EXECUTE: "run",
     PermissionVerdict.NEEDS_APPROVAL: "wait",

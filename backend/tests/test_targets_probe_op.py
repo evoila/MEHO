@@ -71,6 +71,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.settings import get_settings
 
+from ._agent_grants import give_read_everything
 from ._log_marker import SYSTEM_TEXT, marker_check, system_text_error
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import (
@@ -709,6 +710,8 @@ async def test_a_deny_grant_for_the_target_stops_the_probe(by: str) -> None:
     denied = await _seed("denied-system")
     other = await _seed("other-system")
     agent = _operator("agent-denied")
+    # An agent needs a grant for the probe itself. The deny row of one target still wins there.
+    await give_read_everything(_TENANT_ID, agent.sub)
     await _deny_on_target(agent.sub, denied.id)
 
     result = await _approved_probe("denied-system" if by == "name" else str(denied.id), agent)

@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The console approval needs the same sign-in level as the command line (#6282).
+"""The proofs of an approve, and the console's second sign-in client.
 
-:func:`~meho_backplane.auth.web_approval_sign_in.check_web_approval_sign_in`
-takes the console session's person and, when there is one, the token of the
-person's console approval sign-in (client ``meho-web-approve``).
-
-* ``required``: only that token approves, and only with the approval level.
-  A normal console session, also a fresh one, gets the ``401``.
-* ``observe``: the console approves as before and records the level it saw.
-* ``off``: the console approves as before.
+* A console approve takes the session's own sign-in
+  (:func:`~meho_backplane.auth.approval_sign_in.session_auth`): the proof
+  records ``channel: web`` and the method ``session``, whatever the age
+  and the ``acr`` of the sign-in.
+* An approve on the command line or REST needs a person's token of the
+  approval client and nothing more
+  (:func:`~meho_backplane.auth.approval_sign_in.approval_sign_in_auth`).
+* The removal of a person's own block still needs a fresh approval
+  sign-in
+  (:func:`~meho_backplane.auth.approval_sign_in.check_fresh_approval_sign_in`).
+* :func:`~meho_backplane.auth.web_approval_sign_in.is_web_approval_sign_in`
+  tells a token of the console's second sign-in client from every other.
 """
 
 from __future__ import annotations
@@ -21,22 +25,19 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi import HTTPException
-from structlog.testing import capture_logs
 
 from meho_backplane.auth.approval_sign_in import (
-    LEVEL_UNCHECKED_REMEDIATION,
-    WEB_LEVEL_MISSING_REMEDIATION,
+    approval_sign_in_auth,
+    check_fresh_approval_sign_in,
+    session_auth,
 )
-from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.web_approval_sign_in import (
-    check_web_approval_sign_in,
-    is_web_approval_sign_in,
-    web_approval_sign_in_ready,
-)
+from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.web_approval_sign_in import is_web_approval_sign_in
 from meho_backplane.settings import Settings, get_settings
 
 _TENANT = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _SUB = "op-42"
+_TWO_HOURS = 2 * 3600
 
 
 @pytest.fixture(autouse=True)
@@ -45,8 +46,8 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
     for name in (
-        "FRESH_SIGN_IN_MAX_AGE_SECONDS",
         "PER_ACTION_SIGN_IN_MAX_AGE_SECONDS",
+        "KEYCLOAK_CLI_APPROVE_CLIENT_ID",
         "UI_KEYCLOAK_APPROVE_CLIENT_ID",
         "APPROVAL_ONE_TIME_CODE_ACR_VALUES",
     ):
@@ -65,155 +66,182 @@ def _person(
     azp: str | None = "meho-web",
     acr: str | None = "1",
     age: int | None = 10,
-    sub: str = _SUB,
-    sid: str = "kc-sid-1",
+    kind: PrincipalKind = PrincipalKind.USER,
 ) -> Operator:
     return Operator(
-        sub=sub,
+        sub=_SUB,
         raw_jwt="header.payload.signature",
         tenant_id=_TENANT,
         tenant_role=TenantRole.OPERATOR,
+        principal_kind=kind,
         azp=azp,
         acr=acr,
         auth_time=None if age is None else int(time.time()) - age,
-        sid=sid,
+        sid="kc-sid-1",
     )
 
 
-def _approval(*, acr: str | None = "meho-approve", **kwargs: object) -> Operator:
-    return _person(azp="meho-web-approve", acr=acr, sid="kc-sid-2", **kwargs)  # type: ignore[arg-type]
+# ---------------------------------------------------------------------------
+# The console: the session's own sign-in
+# ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["off", "observe", "required"])
-def test_an_approval_sign_in_with_the_level_approves_with_each_switch_value(mode: str) -> None:
-    session = _person()
-    approval = _approval()
+@pytest.mark.parametrize("acr", ["1", "0", None, "meho-approve"])
+def test_a_console_session_two_hours_old_is_the_proof_of_an_approve(acr: str | None) -> None:
+    person = _person(acr=acr, age=_TWO_HOURS)
 
-    proof = check_web_approval_sign_in(session, approval, _settings(), level_in_force=mode)
+    proof = session_auth(person)
 
-    assert proof.channel == "web"
-    assert proof.acr == "meho-approve"
-    assert proof.auth_time == approval.auth_time
-    assert proof.sid == "kc-sid-2"
-    assert proof.level_missing is False
-    assert proof.level_in_force == mode
-    assert web_approval_sign_in_ready(session, approval, _settings(), level_in_force=mode)
+    assert proof.audit_payload(_SUB) == {
+        "channel": "web",
+        "method": "session",
+        "auth_time": person.auth_time,
+        "acr": acr,
+        "sign_in_key": proof.sign_in_key(_SUB),
+    }
+    # The session id itself is not stored, only a hash of the sign-in.
+    assert "kc-sid-1" not in str(proof.audit_payload(_SUB))
 
 
-def test_the_passkey_touch_level_counts_as_the_approval_level() -> None:
-    proof = check_web_approval_sign_in(
-        _person(), _approval(acr="meho-touch"), _settings(), level_in_force="required"
+def test_a_console_session_without_a_sign_in_time_records_zero() -> None:
+    assert session_auth(_person(age=None)).auth_time == 0
+
+
+# ---------------------------------------------------------------------------
+# The command line and REST: a person's token of the approval client
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("acr", ["1", "0", None])
+@pytest.mark.parametrize("age", [5, _TWO_HOURS, None])
+def test_an_approval_client_token_approves_whatever_its_age_and_acr(
+    acr: str | None, age: int | None
+) -> None:
+    person = _person(azp="meho-cli-approve", acr=acr, age=age)
+
+    proof = approval_sign_in_auth(person, _settings())
+
+    assert (proof.channel, proof.method) == ("rest", "approval_sign_in")
+    assert proof.auth_time == (person.auth_time or 0)
+    assert "level_in_force" not in proof.audit_payload(_SUB)
+
+
+@pytest.mark.parametrize("azp", ["meho-cli", "meho-mcp", "meho-web", "meho-web-approve", None])
+def test_any_other_token_gets_the_401_with_the_challenge(azp: str | None) -> None:
+    with pytest.raises(HTTPException) as refused:
+        approval_sign_in_auth(_person(azp=azp, age=1), _settings())
+
+    assert refused.value.status_code == 401
+    assert str(refused.value.detail).startswith("approval_sign_in_required: ")
+    assert refused.value.headers == {
+        "WWW-Authenticate": 'Bearer error="insufficient_user_authentication", max_age=300'
+    }
+
+
+@pytest.mark.parametrize("kind", [PrincipalKind.AGENT, PrincipalKind.SERVICE])
+def test_a_machine_login_with_the_approval_client_is_not_an_approval_sign_in(
+    kind: PrincipalKind,
+) -> None:
+    with pytest.raises(HTTPException) as refused:
+        approval_sign_in_auth(_person(azp="meho-cli-approve", kind=kind), _settings())
+
+    assert refused.value.status_code == 401
+
+
+def test_an_empty_approval_client_setting_means_no_token_approves() -> None:
+    settings = _settings(keycloak_cli_approve_client_id="")
+    with pytest.raises(HTTPException):
+        approval_sign_in_auth(_person(azp=""), settings)
+
+
+def test_a_one_time_code_acr_is_recorded_when_the_setting_names_it() -> None:
+    settings = _settings(approval_one_time_code_acr_values=("otp-step",))
+    person = _person(azp="meho-cli-approve", acr="otp-step", age=_TWO_HOURS)
+
+    assert approval_sign_in_auth(person, settings).method == "one_time_code"
+
+
+# ---------------------------------------------------------------------------
+# The removal of a person's own block: a fresh approval sign-in
+# ---------------------------------------------------------------------------
+
+
+def test_a_fresh_approval_sign_in_is_the_proof_of_an_own_unblock() -> None:
+    person = _person(azp="meho-cli-approve", age=299)
+
+    proof = check_fresh_approval_sign_in(person, _settings(), remediation="sign in again")
+
+    assert (proof.channel, proof.method, proof.auth_time) == (
+        "rest",
+        "fresh_sign_in",
+        person.auth_time,
     )
-    assert proof.acr == "meho-touch"
-
-
-@pytest.mark.parametrize("age", [5, 1])
-def test_required_refuses_a_normal_console_session_also_a_fresh_one(age: int) -> None:
-    session = _person(age=age)
-
-    with pytest.raises(HTTPException) as refused:
-        check_web_approval_sign_in(session, None, _settings(), level_in_force="required")
-
-    assert refused.value.status_code == 401
-    assert str(refused.value.detail).startswith("fresh_sign_in_required: Sign in again to approve")
-    assert not web_approval_sign_in_ready(session, None, _settings(), level_in_force="required")
-
-
-@pytest.mark.parametrize("acr", ["1", None, "0"])
-def test_required_refuses_an_approval_sign_in_without_the_level(acr: str | None) -> None:
-    approval = _approval(acr=acr)
-
-    with pytest.raises(HTTPException) as refused:
-        check_web_approval_sign_in(_person(), approval, _settings(), level_in_force="required")
-
-    assert refused.value.status_code == 401
-    detail = str(refused.value.detail)
-    if acr == "1":
-        assert detail.endswith(WEB_LEVEL_MISSING_REMEDIATION)
-        assert "approvals.web_sign_in" in detail
-    else:
-        assert WEB_LEVEL_MISSING_REMEDIATION not in detail
-
-
-def test_required_names_a_failed_realm_check_when_only_the_level_is_missing() -> None:
-    with pytest.raises(HTTPException) as refused:
-        check_web_approval_sign_in(
-            _person(),
-            _approval(acr="1"),
-            _settings(),
-            level_in_force="required",
-            level_check_failed=True,
-        )
-    assert str(refused.value.detail).endswith(LEVEL_UNCHECKED_REMEDIATION)
 
 
 @pytest.mark.parametrize(
-    "approval",
+    "person",
     [
-        pytest.param(_approval(sub="someone-else"), id="another-person"),
-        pytest.param(_person(azp="meho-cli-approve", acr="meho-approve"), id="cli-client"),
-        pytest.param(_person(azp="meho-web", acr="meho-approve"), id="console-client"),
-        pytest.param(_approval(age=2 * 3600), id="too-old"),
-        pytest.param(_approval(age=None), id="no-auth-time"),
+        _person(azp="meho-cli-approve", age=301),
+        _person(azp="meho-cli-approve", age=None),
+        _person(azp="meho-cli-approve", acr="0"),
+        _person(azp="meho-cli-approve", acr=None),
+        _person(azp="meho-cli"),
+        _person(azp="meho-cli-approve", kind=PrincipalKind.AGENT),
     ],
+    ids=["too-old", "no-sign-in-time", "acr-0", "no-acr", "login-token", "agent"],
 )
-def test_required_refuses_a_token_that_is_not_this_persons_console_approval_sign_in(
-    approval: Operator,
+def test_an_own_unblock_refuses_a_sign_in_that_is_not_a_fresh_approval_sign_in(
+    person: Operator,
 ) -> None:
     with pytest.raises(HTTPException) as refused:
-        check_web_approval_sign_in(_person(), approval, _settings(), level_in_force="required")
+        check_fresh_approval_sign_in(person, _settings(), remediation="sign in again")
+
     assert refused.value.status_code == 401
-    assert WEB_LEVEL_MISSING_REMEDIATION not in str(refused.value.detail)
+    assert refused.value.detail == "fresh_sign_in_required: sign in again"
+    assert refused.value.headers == {
+        "WWW-Authenticate": 'Bearer error="insufficient_user_authentication", max_age=300'
+    }
 
 
-@pytest.mark.parametrize("mode", ["auto", "", "something"])
-def test_an_unknown_level_value_counts_as_required(mode: str) -> None:
-    with pytest.raises(HTTPException):
-        check_web_approval_sign_in(_person(), None, _settings(), level_in_force=mode)
+def test_the_own_unblock_limit_follows_the_per_action_setting() -> None:
+    settings = _settings(per_action_sign_in_max_age_seconds=60)
+    person = _person(azp="meho-cli-approve", age=120)
 
-
-def test_observe_approves_a_normal_session_as_before_and_records_the_missing_level() -> None:
-    session = _person(age=30)
-
-    with capture_logs() as logs:
-        proof = check_web_approval_sign_in(session, None, _settings(), level_in_force="observe")
-
-    assert proof.channel == "web"
-    assert proof.acr == "1"
-    assert proof.auth_time == session.auth_time
-    assert proof.level_missing is True
-    assert proof.level_in_force == "observe"
-    assert proof.audit_payload(_SUB)["level_missing"] is True
-    assert any(log["event"] == "approval_sign_in_level_missing" for log in logs)
-
-
-def test_observe_records_the_missing_level_of_an_approval_sign_in_too() -> None:
-    proof = check_web_approval_sign_in(
-        _person(), _approval(acr="1"), _settings(), level_in_force="observe"
-    )
-    assert proof.acr == "1"
-    assert proof.level_missing is True
-
-
-def test_off_approves_a_normal_session_as_before_and_records_nothing_missing() -> None:
-    with capture_logs() as logs:
-        proof = check_web_approval_sign_in(_person(), None, _settings(), level_in_force="off")
-    assert proof.level_missing is False
-    assert proof.level_in_force == "off"
-    assert not any(log["event"] == "approval_sign_in_level_missing" for log in logs)
-
-
-@pytest.mark.parametrize("mode", ["off", "observe"])
-def test_observe_and_off_still_refuse_an_old_session_sign_in(mode: str) -> None:
-    session = _person(age=10 * 24 * 3600)
     with pytest.raises(HTTPException) as refused:
-        check_web_approval_sign_in(session, None, _settings(), level_in_force=mode)
-    assert refused.value.status_code == 401
-    assert not web_approval_sign_in_ready(session, None, _settings(), level_in_force=mode)
+        check_fresh_approval_sign_in(person, settings, remediation="sign in again")
+
+    assert refused.value.headers == {
+        "WWW-Authenticate": 'Bearer error="insufficient_user_authentication", max_age=60'
+    }
+    assert check_fresh_approval_sign_in(
+        _person(azp="meho-cli-approve", age=30), settings, remediation="sign in again"
+    )
+
+
+# ---------------------------------------------------------------------------
+# The console's second sign-in client
+# ---------------------------------------------------------------------------
+
+
+def test_a_person_with_the_console_approval_client_is_a_console_approval_sign_in() -> None:
+    assert is_web_approval_sign_in(_person(azp="meho-web-approve"), _settings())
+
+
+@pytest.mark.parametrize(
+    "person",
+    [
+        _person(azp="meho-web"),
+        _person(azp="meho-cli-approve"),
+        _person(azp=None),
+        _person(azp="meho-web-approve", kind=PrincipalKind.AGENT),
+    ],
+    ids=["console-login", "command-line-approval-client", "no-azp", "agent"],
+)
+def test_every_other_token_is_not_a_console_approval_sign_in(person: Operator) -> None:
+    assert not is_web_approval_sign_in(person, _settings())
 
 
 def test_an_empty_client_setting_means_no_token_is_a_console_approval_sign_in() -> None:
     settings = _settings(ui_keycloak_approve_client_id="")
-    assert not is_web_approval_sign_in(_approval(), settings)
-    with pytest.raises(HTTPException):
-        check_web_approval_sign_in(_person(), _approval(), settings, level_in_force="required")
+    assert not is_web_approval_sign_in(_person(azp="meho-web-approve"), settings)
+    assert not is_web_approval_sign_in(_person(azp=""), settings)

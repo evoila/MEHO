@@ -41,6 +41,8 @@ from meho_backplane.operations.grant_approval import (
     is_rights_change,
 )
 from meho_backplane.ui.routes.approvals.render import project_request_to_view
+from tests._fresh_sign_in_proof import fresh_proof
+from tests._switches_off import same_call_reuse_off  # noqa: F401 — pytest-discovered fixture
 from tests.test_api_v1_approvals_fresh_sign_in import (
     _TENANT_A,
     _client,  # noqa: F401 -- fixture: the REST test client and its signing key
@@ -122,8 +124,15 @@ async def _park(
 
 
 async def _approve(request_id: uuid.UUID, operator: Operator) -> ApprovalRequest:
+    """Approve in a console session that signed in just now.
+
+    A person who approves their own change of rights needs a fresh
+    sign-in, so the helper brings the proof of one.
+    """
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=operator, params=_PARAMS)
+        request = await approve_request(
+            session, request_id, operator=operator, params=_PARAMS, approval_auth=fresh_proof()
+        )
         await session.commit()
         return request
 
@@ -377,6 +386,7 @@ def test_an_unmarked_row_is_not_a_rights_change_and_the_views_say_so() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_the_rest_and_web_views_show_the_mark() -> None:
     marked = await _row(await _park())
     plain = await _row(await _park(rights_change=False))

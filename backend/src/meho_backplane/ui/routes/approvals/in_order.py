@@ -27,7 +27,9 @@ lists. Before anything is approved, the POST reads the change ticket
 again and compares: when a pending request of the ticket is not among the
 posted ids (it joined the ticket after the modal was rendered), the run
 approves nothing. It shows the list again with the new steps marked, and
-the operator starts again from there.
+the operator starts again from there. The answer of a click over the limit
+of decision clicks makes the same comparison: it marks such a step as new
+and keeps no yes of the operator (:class:`_InOrderRunRoute`).
 
 How a run goes
 --------------
@@ -52,14 +54,14 @@ For each request, oldest first:
   on only when that result is ``ok``. A failed result, no result within
   ``_RESULT_WAIT_SECONDS``, any other status, or a refusal
   (self-approval, role, already decided, expired) stops it;
-* a step whose approval needs a new sign-in -- the run stops there and
-  the modal links to the console login that asks for the password again
-  and comes back to this change ticket. Every step is an approval, so the
-  sign-in behind the console session must be recent and must have asked
-  for the password, and a ``destructive`` step needs a sign-in that
-  approved nothing else (the same rules as a single approve). After the
-  new sign-in the operator starts the run again; the steps that ran OK
-  are skipped.
+* a step whose approval needs a fresh sign-in -- the approve of the
+  operator's own change of rights, and of a policy edit that turns approval
+  off or lowers a risk level (the same rule as a single approve). The run
+  stops there and the modal links to the console login that asks for the
+  password again and comes back to this change ticket.
+  After the new sign-in the operator starts the run again; the steps that
+  ran OK are skipped. Every other step is approved on the session's own
+  sign-in, with no new sign-in between steps.
 
 "May I approve this?" sign and self-approval confirmation (#3329)
 -----------------------------------------------------------------
@@ -100,8 +102,9 @@ from typing import Any, Final
 from urllib.parse import quote
 
 import structlog
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
+from starlette.datastructures import FormData
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
@@ -145,7 +148,15 @@ from meho_backplane.ui.routes.approvals.render import (
     project_request_to_view,
     set_csrf_cookie,
 )
-from meho_backplane.ui.routes.approvals.sign_in import sign_in_url, web_sign_in_level
+from meho_backplane.ui.routes.approvals.sign_in import fresh_sign_in_url
+from meho_backplane.ui.routes.approvals.step_limit import (
+    StepRefusal,
+    counted_click,
+    mark_refused,
+    refused_step_page,
+    refused_step_window,
+    typed,
+)
 from meho_backplane.ui.routes.approvals.touch_attempts import failed_start_note
 from meho_backplane.ui.routes.work_ref_form import (
     filter_work_ref,
@@ -182,13 +193,13 @@ _NOT_ENDED: Final[str] = (
 )
 
 _SIGN_IN_AGAIN: Final[str] = (
-    "This step needs a new sign-in: an approval needs a recent sign-in with your "
-    "password or a passkey, and a destructive step needs a sign-in of its own. "
+    "This step needs a new sign-in: approving your own change of rights, or an "
+    "edit that turns approval off or lowers a risk level, needs a fresh sign-in. "
     "Sign in again, then start this run again. The steps that ran OK are skipped."
 )
 
-#: The machine-readable prefixes of a refusal that a new sign-in fixes.
-_SIGN_IN_PREFIXES: Final[tuple[str, ...]] = ("fresh_sign_in_required", "fresh_sign_in_already_used")
+#: The machine-readable prefix of a refusal that a new sign-in fixes.
+_SIGN_IN_PREFIX: Final[str] = "fresh_sign_in_required"
 
 _require_session = Depends(require_ui_session)
 
@@ -257,7 +268,7 @@ def build_in_order_router() -> APIRouter:
         run.warnings = group_warnings([s.row for s in run.steps])
         return await _render(request, session, ref, run, reason="", started=False)
 
-    @router.post("/ui/approvals/in-order", response_class=HTMLResponse)
+    @counted_click(router, "/ui/approvals/in-order", _InOrderRunRoute)
     async def approvals_in_order_run(
         request: Request,
         session: UISessionContext = _require_session,
@@ -295,6 +306,84 @@ def build_in_order_router() -> APIRouter:
         return response
 
     return router
+
+
+class _InOrderRunRoute(_routes.DecisionClickRoute):
+    """The start of "Approve group in order": the click is counted first.
+
+    A person over the limit of decision clicks gets the list back with one
+    sentence. The run approves nothing. The form of the list holds again
+    what the person sent: the ticket, the reason, and the step they said
+    yes to. A ticket id that MEHO refuses has no list to show, so its
+    answer is the small window with the same sentence.
+
+    The list is read again for this answer, so it can hold a pending step
+    that the person has not seen: one that joined the change ticket after
+    the form they sent was shown. Then the answer marks that step as new,
+    drops the yes the person sent, and offers a fresh Start, as the run
+    does for a new step. A second try can so never approve a step the
+    person was not shown.
+    """
+
+    async def refused_answer(
+        self,
+        request: Request,
+        session: UISessionContext,
+        operator: Operator,
+        refusal: StepRefusal,
+        form: FormData,
+    ) -> Response:
+        reason = typed(form, "reason")
+        if not _routes._is_htmx(request):
+            return refused_step_page(request, refusal, reason=reason)
+        ref, ticket_refused = _ticket(typed(form, "work_ref"))
+        if ticket_refused is not None:
+            return refused_step_window(request, refusal, reason=reason)
+        run = _Run(steps=await _load_steps(operator, ref), warnings=[refusal.text])
+        run.unseen = _unseen_pending(run.steps, _posted_step_ids(form))
+        if not run.unseen:
+            run.waiting = _asked_about(run.steps, typed(form, "confirm_id"))
+        answer = await _render(request, session, ref, run, reason=reason, started=False)
+        return mark_refused(answer, refusal)
+
+
+def _posted_step_ids(form: FormData) -> set[uuid.UUID]:
+    """The ids of the steps the form of a refused click listed.
+
+    A value that is no request id names no step. So a pending step is in
+    this set only when the form the person sent really listed it.
+    """
+    shown: set[uuid.UUID] = set()
+    for raw in form.getlist("step_id"):
+        if not isinstance(raw, str):
+            continue
+        try:
+            shown.add(uuid.UUID(raw))
+        except ValueError:
+            continue
+    return shown
+
+
+def _asked_about(steps: list[_Step], raw_confirm_id: str) -> _Step | None:
+    """The pending step the person said yes to in a click that was refused.
+
+    The window asks about that step again, so a second try sends the same
+    yes. ``None`` when the form named no such step.
+    """
+    try:
+        confirmed = uuid.UUID(raw_confirm_id)
+    except ValueError:
+        return None
+    pending = ApprovalRequestStatus.PENDING.value
+    for step in steps:
+        if (
+            step.row.id == confirmed
+            and step.row.status == pending
+            and step.safety_level in _CONFIRM_LEVELS
+        ):
+            step.outcome = "waiting"
+            return step
+    return None
 
 
 def _ticket(raw: str) -> tuple[str, str | None]:
@@ -567,14 +656,13 @@ async def _approve_step(
             request_id=step.row.id,
             decision="approved",
             reason=reason,
-            session_id=session_id,
             # A passkey touch of this step that could not start in the
             # approval window goes on the audit row of this approve too.
             amend_auth=failed_start_note(session_id, step.row.id, tenant_id=operator.tenant_id),
         )
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
-        if detail.startswith(_SIGN_IN_PREFIXES):
+        if detail.startswith(_SIGN_IN_PREFIX):
             step.outcome, step.detail, step.sign_in_needed = "stopped", _SIGN_IN_AGAIN, True
         else:
             step.outcome = "stopped"
@@ -685,11 +773,7 @@ async def _render(
         "waiting_context": waiting_context,
         "stopped": _project_step(run.stopped, operations) if run.stopped else None,
         "unseen": [_project_step(s, operations) for s in run.unseen],
-        "sign_in_url": (
-            sign_in_url(_ticket_page(work_ref), await web_sign_in_level())
-            if run.sign_in_needed
-            else None
-        ),
+        "sign_in_url": (fresh_sign_in_url(_ticket_page(work_ref)) if run.sign_in_needed else None),
         "approved_now": run.approved_now,
         "self_approved_now": run.self_approved_now,
         "next_refused": _project_step(refused, operations)

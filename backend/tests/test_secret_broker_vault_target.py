@@ -35,6 +35,7 @@ from meho_backplane.db.models import AuditLog
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 from ._vault_fakes import install_fake_client
 
@@ -406,7 +407,8 @@ async def test_preview_names_both_targets_and_merge_flag_without_value(
             "merge": True,
         },
     )
-    preview = await build_secret_move_preview(ctx)
+    with bound_target_view(WHOLE_TENANT):
+        preview = await build_secret_move_preview(ctx)
     assert preview is not None
     assert preview["source"]["target"] == "vault-src"
     assert preview["sink"]["target"] == "vault-dst"

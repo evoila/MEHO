@@ -388,7 +388,9 @@ _CALL_ROUTE_REVEAL_TEXT = (
     f"``reveal_secret``: {REVEAL_FLAG_TEXT} Such a call returns no secret value. "
     'For an operation that takes the flag, the answer is ``status: "denied"`` '
     "with the reason code ``reveal_console_only`` (``agent_reveal_refused`` for "
-    "an agent). "
+    "an agent). When MEHO cannot save the audit record of that refusal, the "
+    'answer is ``status: "error"`` with the error code ``audit_commit_failed`` '
+    "and ``retry: true``: the operation did not run. "
     "With ``async: true`` such a call is refused as bad input "
     '(``error_code="reveal_secret_with_async"``). An answer that is marked '
     "as one that holds a secret value says ``Cache-Control: no-store`` and "

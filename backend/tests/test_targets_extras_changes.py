@@ -45,6 +45,7 @@ from meho_backplane.operations.approval_queue import (
     resume_dispatch_after_approval,
 )
 from meho_backplane.operations.meta_tools import call_operation
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.extras_changes import merge_extras_changes
 from meho_backplane.targets.resolver import resolve_target_by_id, target_by_id_stmt
 from meho_backplane.targets.schemas import TargetCreate, TargetUpdate
@@ -314,7 +315,8 @@ async def test_the_console_change_merges_into_the_extras_of_the_locked_read(
                 .values(extras={"a": 1, "other": "kept"})
                 .execution_options(synchronize_session=False)
             )
-        return await resolve_target_by_id(session, tenant_id, target_id, **kw)
+        with bound_target_view(WHOLE_TENANT):
+            return await resolve_target_by_id(session, tenant_id, target_id, **kw)
 
     monkeypatch.setattr(targets_api, "resolve_target_by_id", other_change_then_lock)
 

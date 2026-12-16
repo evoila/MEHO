@@ -88,6 +88,7 @@ from meho_backplane.operations.service_grants import (
     ServicePrincipalGrantService,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 _CONNECTOR_ID = "keycloak-admin-26.x"
@@ -205,7 +206,8 @@ async def kc() -> AsyncIterator[KeycloakConnector]:
 async def _run(op_id: str, params: dict[str, Any]) -> dict[str, Any]:
     """Run the op as an already-approved call (the handler path)."""
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
@@ -786,7 +788,8 @@ async def _call(operator: Operator, params: dict[str, Any]) -> dict[str, Any]:
 
 async def _target_id() -> uuid.UUID:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     target_id: uuid.UUID = target.id
     return target_id
 
@@ -900,6 +903,8 @@ async def test_a_run_approval_does_not_clear_the_wait(kc: KeycloakConnector) -> 
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="kc-mapper-admin",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
         await session.commit()

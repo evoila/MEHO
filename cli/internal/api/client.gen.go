@@ -1149,6 +1149,13 @@ const (
 	ListEndpointApiV1ConnectorsGetParamsStatusStaged   ListEndpointApiV1ConnectorsGetParamsStatus = "staged"
 )
 
+// Defines values for ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPrefer.
+const (
+	ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPreferBuiltin ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPrefer = "builtin"
+	ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPreferLegacy  ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPrefer = "legacy"
+	ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPreferTenant  ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPrefer = "tenant"
+)
+
 // Defines values for GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParamsPrefer.
 const (
 	GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParamsPreferBuiltin GetReviewEndpointApiV1ConnectorsConnectorIdReviewGetParamsPrefer = "builtin"
@@ -2301,18 +2308,9 @@ type ApprovalSignInStatusState string
 // :func:`meho_backplane.features.build_features_block`; both are
 // state words only, never a key value. “sign_in“ is the state of the
 // approval client's own login flow in Keycloak
-// (:mod:`meho_backplane.auth.approval_sign_in_flow`). “sign_in_level“
-// is the value of “APPROVAL_SIGN_IN_LEVEL“: “off“,
-// “observe“, “auto“ or “required“. “sign_in_level_in_force“ is
-// what MEHO does now with an approval sign-in that lacks the approval
-// level: “off“, “observe“ or “required“ (“auto“ is “observe“
-// only while “sign_in“ shows for sure that the realm does not give the
-// level, and “required“ when it is “ok“ or its read failed).
-// “web_sign_in“ and “web_sign_in_level_in_force“ are the same for the
-// console's approval client: “auto“ reads each client's
-// binding, so the two can differ. “sign_in_level_warning“ is a short
-// sentence whenever the level is not required in practice for either
-// client or a read failed, else “None“.
+// (:mod:`meho_backplane.auth.approval_sign_in_flow`), and “web_sign_in“
+// the same for the console's approval client. Both are shown only: they
+// decide no approve.
 // “rights_change_admins“ is the number of tenant admins and platform
 // admins of the caller's tenant together
 // (:mod:`meho_backplane.auth.tenant_admins`), or “None“ when MEHO cannot
@@ -2323,14 +2321,10 @@ type ApprovalsStatus struct {
 	RightsChangeAdmins       *int   `json:"rights_change_admins"`
 
 	// SignIn The state of the approval sign-in flow and its binding (#6280).
-	SignIn             *ApprovalSignInStatus `json:"sign_in,omitempty"`
-	SignInLevel        *string               `json:"sign_in_level"`
-	SignInLevelInForce *string               `json:"sign_in_level_in_force"`
-	SignInLevelWarning *string               `json:"sign_in_level_warning"`
+	SignIn *ApprovalSignInStatus `json:"sign_in,omitempty"`
 
 	// WebSignIn The state of the approval sign-in flow and its binding (#6280).
-	WebSignIn             *ApprovalSignInStatus `json:"web_sign_in,omitempty"`
-	WebSignInLevelInForce *string               `json:"web_sign_in_level_in_force"`
+	WebSignIn *ApprovalSignInStatus `json:"web_sign_in,omitempty"`
 }
 
 // ApproveRequestBody POST body for “…/approve“.
@@ -2973,8 +2967,11 @@ type BlockCreated struct {
 	// Message One sentence that says the block is stored.
 	Message string `json:"message"`
 	Reason  string `json:"reason"`
-	Scope   string `json:"scope"`
-	Sub     string `json:"sub"`
+
+	// RunApprovalsEnded How many run approvals that this person approved the block revoked.
+	RunApprovalsEnded int    `json:"run_approvals_ended"`
+	Scope             string `json:"scope"`
+	Sub               string `json:"sub"`
 }
 
 // BlockListResponse Response of “GET /api/v1/principals/blocked“.
@@ -4674,7 +4671,7 @@ type CallOperationBody struct {
 	// PreviewHash Preview-result-hash binding for the destructive tier (#3197). The hash a prior preview_operation of the identical (connector_id, op_id, target, params) returned. REQUIRED for a safety_level='destructive' op — the dispatcher refuses to park the approval fail-closed unless it matches the server-recomputed preview hash. Ignored for every non-destructive op. None default keeps a bare call_operation byte-identical to pre-#3197.
 	PreviewHash *string `json:"preview_hash"`
 
-	// RunApprovedRequest Runs your own approved request once. Use it only when the answer of your call had `extras.requester_runs_once: true`: after a second person approved, send the same `connector_id` and `op_id` with this set to its `extras.approval_request_id`. MEHO runs the request as it was stored, once, and only you get the answer. A second send is refused.
+	// RunApprovedRequest Runs your own approved request once. Use it only when the answer of your call had `extras.requester_runs_once: true`: after the approval, send the same `connector_id` and `op_id` with this set to its `extras.approval_request_id`. MEHO runs the request as it was stored, once, and only you get the answer. A second send is refused.
 	RunApprovedRequest *openapi_types.UUID       `json:"run_approved_request,omitempty"`
 	Target             *CallOperationBody_Target `json:"target"`
 
@@ -7536,18 +7533,9 @@ type HealthResponse struct {
 	// :func:`meho_backplane.features.build_features_block`; both are
 	// state words only, never a key value. ``sign_in`` is the state of the
 	// approval client's own login flow in Keycloak
-	// (:mod:`meho_backplane.auth.approval_sign_in_flow`). ``sign_in_level``
-	// is the value of ``APPROVAL_SIGN_IN_LEVEL``: ``off``,
-	// ``observe``, ``auto`` or ``required``. ``sign_in_level_in_force`` is
-	// what MEHO does now with an approval sign-in that lacks the approval
-	// level: ``off``, ``observe`` or ``required`` (``auto`` is ``observe``
-	// only while ``sign_in`` shows for sure that the realm does not give the
-	// level, and ``required`` when it is ``ok`` or its read failed).
-	// ``web_sign_in`` and ``web_sign_in_level_in_force`` are the same for the
-	// console's approval client: ``auto`` reads each client's
-	// binding, so the two can differ. ``sign_in_level_warning`` is a short
-	// sentence whenever the level is not required in practice for either
-	// client or a read failed, else ``None``.
+	// (:mod:`meho_backplane.auth.approval_sign_in_flow`), and ``web_sign_in``
+	// the same for the console's approval client. Both are shown only: they
+	// decide no approve.
 	// ``rights_change_admins`` is the number of tenant admins and platform
 	// admins of the caller's tenant together
 	// (:mod:`meho_backplane.auth.tenant_admins`), or ``None`` when MEHO cannot
@@ -7622,8 +7610,15 @@ type HealthResponse struct {
 	// ``model_dump(mode="json")`` — the same wire shape the
 	// ``meho://tenant/<id>/info`` resource returns.
 	//
+	// ``tenant_role`` is the role MEHO decides with
+	// (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):
+	// ``tenant_admin`` for a platform admin, whatever their role group in
+	// the tenant is. It is the same value as ``operator_role`` of the tenant
+	// info resource.
+	//
 	// ``tenants`` (#5239) lists every tenant of the person, with the role
-	// in each, when the token carries a tenant list (empty otherwise). A
+	// of the person's group in each, when the token carries a tenant list
+	// (empty otherwise). A
 	// login with several tenants that chose none gets ``tenant_id`` and
 	// ``tenant_role`` as ``None``: the status answer then only lists the
 	// tenants.
@@ -8530,8 +8525,15 @@ type LivenessResponse struct {
 	// ``model_dump(mode="json")`` — the same wire shape the
 	// ``meho://tenant/<id>/info`` resource returns.
 	//
+	// ``tenant_role`` is the role MEHO decides with
+	// (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):
+	// ``tenant_admin`` for a platform admin, whatever their role group in
+	// the tenant is. It is the same value as ``operator_role`` of the tenant
+	// info resource.
+	//
 	// ``tenants`` (#5239) lists every tenant of the person, with the role
-	// in each, when the token carries a tenant list (empty otherwise). A
+	// of the person's group in each, when the token carries a tenant list
+	// (empty otherwise). A
 	// login with several tenants that chose none gets ``tenant_id`` and
 	// ``tenant_role`` as ``None``: the status answer then only lists the
 	// tenants.
@@ -9276,8 +9278,15 @@ type OperationRunSummaryResponse struct {
 // “model_dump(mode="json")“ — the same wire shape the
 // “meho://tenant/<id>/info“ resource returns.
 //
+// “tenant_role“ is the role MEHO decides with
+// (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):
+// “tenant_admin“ for a platform admin, whatever their role group in
+// the tenant is. It is the same value as “operator_role“ of the tenant
+// info resource.
+//
 // “tenants“ (#5239) lists every tenant of the person, with the role
-// in each, when the token carries a tenant list (empty otherwise). A
+// of the person's group in each, when the token carries a tenant list
+// (empty otherwise). A
 // login with several tenants that chose none gets “tenant_id“ and
 // “tenant_role“ as “None“: the status answer then only lists the
 // tenants.
@@ -14459,8 +14468,13 @@ type EditGroupEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyPatchParams struct
 
 // ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParams defines parameters for ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPost.
 type ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParams struct {
-	Authorization *string `json:"authorization,omitempty"`
+	// Prefer The copy to confirm when the connector id matches two copies: 'tenant' (your tenant's copy), 'builtin' (the install-wide copy) or 'legacy' (your tenant's old copy under a former product name, which is refused). Without it, two matching copies give 409 connector_scope_ambiguous, which names both.
+	Prefer        *ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPrefer `form:"prefer,omitempty" json:"prefer,omitempty"`
+	Authorization *string                                                                                                  `json:"authorization,omitempty"`
 }
+
+// ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPrefer defines parameters for ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPost.
+type ConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyConfirmAttributesPostParamsPrefer string
 
 // RemoveOpOverrideEndpointApiV1ConnectorsConnectorIdOperationOverridesOpIdDeleteParams defines parameters for RemoveOpOverrideEndpointApiV1ConnectorsConnectorIdOperationOverridesOpIdDelete.
 type RemoveOpOverrideEndpointApiV1ConnectorsConnectorIdOperationOverridesOpIdDeleteParams struct {
@@ -35038,6 +35052,28 @@ func NewConfirmGroupAttributesEndpointApiV1ConnectorsConnectorIdGroupsGroupKeyCo
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.Prefer != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "prefer", runtime.ParamLocationQuery, *params.Prefer); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
 	}
 
 	req, err := http.NewRequest("POST", queryURL.String(), body)
@@ -87828,9 +87864,6 @@ func ParseBlockedPeoplePageUiBlockedPeopleGetResponse(rsp *http.Response) (*Bloc
 		}
 		response.JSON503 = &dest
 
-	case rsp.StatusCode == 503:
-		// Content-type (text/plain) unsupported
-
 	}
 
 	return response, nil
@@ -87867,9 +87900,6 @@ func ParseBlockPersonUiBlockedPeoplePostResponse(rsp *http.Response) (*BlockPers
 			return nil, err
 		}
 		response.JSON503 = &dest
-
-	case rsp.StatusCode == 503:
-		// Content-type (text/plain) unsupported
 
 	}
 
@@ -87934,9 +87964,6 @@ func ParseUnblockPersonUiBlockedPeopleUnblockPostResponse(rsp *http.Response) (*
 		response.JSON503 = &dest
 
 	case rsp.StatusCode == 403:
-	// Content-type (text/plain) unsupported
-
-	case rsp.StatusCode == 503:
 		// Content-type (text/plain) unsupported
 
 	}

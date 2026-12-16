@@ -60,6 +60,7 @@ import re
 import time
 import warnings
 from collections import OrderedDict
+from collections.abc import Iterable
 from typing import Any, NoReturn
 from uuid import UUID
 
@@ -127,7 +128,9 @@ __all__ = [
     "clear_jwks_cache",
     "keycloak_readiness_probe",
     "mark_token_checked",
+    "parse_tenant_entry",
     "refuse_blocked_principal",
+    "role_groups_of",
     "verify_jwt",
     "verify_jwt_for_audience",
     "verify_jwt_platform_admin_way_back",
@@ -852,7 +855,7 @@ def _extract_tenant_role(claims: Any, settings: Settings) -> TenantRole:
 _TENANT_NAME_RE = re.compile(r"[a-z0-9-]+")
 
 
-def _parse_tenant_entry(entry: object) -> TenantMembership | None:
+def parse_tenant_entry(entry: object) -> TenantMembership | None:
     """Parse one ``<tenant-uuid>:<tenant>:<RoleGroup>`` entry.
 
     Returns ``None`` for a bad entry: not a string, not three parts, a
@@ -904,7 +907,7 @@ def _extract_tenants(
         return ()
     tenants: list[TenantMembership] = []
     for entry in raw:
-        membership = _parse_tenant_entry(entry)
+        membership = parse_tenant_entry(entry)
         if membership is None:
             log.warning("malformed_tenant_entry", claim_name=claim_name, entry=entry)
             continue
@@ -941,8 +944,17 @@ def _role_groups_in_token(claims: Any, settings: Settings) -> list[str]:
     raw = claims.get(_GROUPS_CLAIM_NAME)
     if not isinstance(raw, list):
         return []
+    return role_groups_of(raw, settings)
+
+
+def role_groups_of(groups: Iterable[object], settings: Settings) -> list[str]:
+    """Return the role groups that *groups* names, by the rule of the ``groups`` claim.
+
+    :func:`_role_groups_in_token` reads the claim with it. A name that is
+    not a string is left out.
+    """
     names: dict[str, str] = {}
-    for item in raw:
+    for item in groups:
         if isinstance(item, str):
             names.setdefault(_group_key(item), item.lstrip("/"))
     found: list[str] = []
@@ -1356,9 +1368,10 @@ def _extract_platform_admin(claims: Any, settings: Settings) -> bool:
     """Extract the cross-tenant ``platform_admin`` flag from *claims*.
 
     The ``platform_admin`` capability is **optional** and
-    **fail-closed**: a token that carries neither source — every
-    pre-existing token, and every agent / service principal whose
-    Keycloak client does not emit it — resolves to ``False``. The flag is
+    **fail-closed**: a token that carries neither source resolves to
+    ``False``. This function reads the two sources only; the caller
+    keeps the value for a person only, so an agent, service or runner
+    login never holds the fact, whatever its token says. The flag is
     orthogonal to :class:`~meho_backplane.auth.operator.TenantRole`; it
     marks a genuine platform / cross-tenant operator, the substrate a
     later cross-tenant authorization gate checks so that ``tenant_admin``
@@ -1525,7 +1538,7 @@ def _tenants_claim_malformed(claims: Any, settings: Settings) -> bool:
     """Return ``True`` when the ``meho_tenants`` claim is there but not all good.
 
     A value that is not a list, or a list with any entry that
-    :func:`_parse_tenant_entry` refuses, counts as malformed;
+    :func:`parse_tenant_entry` refuses, counts as malformed;
     :func:`_extract_tenants` already logged that claim or entry and kept
     the good entries for :attr:`Operator.tenants`. The SA-Operators flag
     does not trust such a claim: it stays off in every tenant, also after
@@ -1535,7 +1548,7 @@ def _tenants_claim_malformed(claims: Any, settings: Settings) -> bool:
     if settings.jwt_tenants_claim_name not in claims:
         return False
     raw = claims[settings.jwt_tenants_claim_name]
-    return not isinstance(raw, list) or any(_parse_tenant_entry(entry) is None for entry in raw)
+    return not isinstance(raw, list) or any(parse_tenant_entry(entry) is None for entry in raw)
 
 
 def _self_approver_from_tenants(
@@ -1827,7 +1840,12 @@ def _operator_from_claims(claims: Any, raw_jwt: str, settings: Settings) -> Oper
     client_id = _extract_client_id(claims, settings, principal_kind)
     capabilities = _extract_capabilities(claims, settings)
     scopes = _extract_scopes(claims, settings)
-    platform_admin = _extract_platform_admin(claims, settings)
+    # The platform admin fact counts for a person only: an agent, a service
+    # and a runner login keep the rights of their own role in their own
+    # tenant, whatever their token says (the test of ``is_human_principal``).
+    platform_admin = (
+        _extract_platform_admin(claims, settings) and principal_kind not in MACHINE_PRINCIPAL_KINDS
+    )
     runner_id = _extract_runner_id(claims, settings)
     tenants_claim_malformed = _tenants_claim_malformed(claims, settings)
     self_approver = _extract_self_approver(claims, settings, principal_kind, tenant_id, tenants)

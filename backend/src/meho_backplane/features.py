@@ -429,13 +429,13 @@ def _approval_queue_block(settings: Settings) -> dict[str, Any]:
     robot login approves waiting requests in the web console, and a
     delegated decision (an ``Instructed-by:`` block) is allowed.
 
-    ``fresh_sign_in_max_age_seconds`` and ``one_time_code_acr_values``
-    (#3979) show how an approve on the command line or REST must prove a
-    person is present: an approval sign-in no older than that many seconds
-    (the approval window, #5515), and the ``acr`` values that count as a
-    one-time code step (empty = off). ``per_action_sign_in_max_age_seconds``
-    is the limit for a ``destructive`` approve, which also needs a sign-in
-    of its own. ``presence_touch`` (#6215) is ``APPROVAL_PRESENCE_TOUCH``:
+    ``one_time_code_acr_values`` (#3979) are the ``acr`` values that an
+    approval row records as a one-time code step (empty = off).
+    ``per_action_sign_in_max_age_seconds`` is how old a sign-in may be for
+    a step that needs a fresh one: turning approval off or lowering a risk
+    level, removing a block on the person's own login, and approving the
+    person's own change of rights. An approve of any other request needs
+    only a normal session. ``presence_touch`` (#6215) is ``APPROVAL_PRESENCE_TOUCH``:
     whether a console approve of a ``dangerous`` or ``destructive`` request
     also runs a passkey touch (``off`` or ``observe``).
     """
@@ -444,7 +444,6 @@ def _approval_queue_block(settings: Settings) -> dict[str, Any]:
         "configured": agent_runtime["configured"],
         "depends_on": "agent_runtime",
         "yolo_mode": yolo_mode_label(settings),
-        "fresh_sign_in_max_age_seconds": settings.fresh_sign_in_max_age_seconds,
         "per_action_sign_in_max_age_seconds": settings.per_action_sign_in_max_age_seconds,
         "one_time_code_acr_values": list(settings.approval_one_time_code_acr_values),
         "presence_touch": settings.approval_presence_touch,

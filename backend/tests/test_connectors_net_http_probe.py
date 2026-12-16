@@ -64,6 +64,7 @@ from meho_backplane.db.models import AuditLog, EndpointDescriptor
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._lookup import parse_connector_id
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 _CONNECTOR_ID = "net-probe-1.x"
 _OP_ID = "net.http_probe"
@@ -903,7 +904,10 @@ async def test_self_signed_https_server_reads_tls_error(
     server = await asyncio.start_server(_handle, "127.0.0.1", 0, ssl=server_ctx)
     port = server.sockets[0].getsockname()[1]
     try:
-        result = await net_http_probe(_make_operator(), None, {"url": f"https://127.0.0.1:{port}/"})
+        with bound_target_view(WHOLE_TENANT):
+            result = await net_http_probe(
+                _make_operator(), None, {"url": f"https://127.0.0.1:{port}/"}
+            )
     finally:
         server.close()
         await server.wait_closed()
@@ -1034,11 +1038,12 @@ async def test_host_header_sends_host_and_sni_on_https(
     monkeypatch.setenv(PROBE_ALLOWLIST_ENV, "203.0.113.9")
     async with respx.mock(base_url="https://203.0.113.9") as mock:
         route = mock.head("/health").respond(200, headers={"X-App": "vcfa"})
-        result = await net_http_probe(
-            _make_operator(),
-            None,
-            {"url": "https://203.0.113.9/health", "host_header": "vcfa.corp.example:8443"},
-        )
+        with bound_target_view(WHOLE_TENANT):
+            result = await net_http_probe(
+                _make_operator(),
+                None,
+                {"url": "https://203.0.113.9/health", "host_header": "vcfa.corp.example:8443"},
+            )
 
     assert route.called
     req = route.calls[0].request
@@ -1060,7 +1065,8 @@ async def test_host_header_omitted_dispatches_byte_identically(
     monkeypatch.setenv(PROBE_ALLOWLIST_ENV, "203.0.113.9")
     async with respx.mock(base_url="https://203.0.113.9") as mock:
         route = mock.head("/x").respond(200)
-        await net_http_probe(_make_operator(), None, {"url": "https://203.0.113.9/x"})
+        with bound_target_view(WHOLE_TENANT):
+            await net_http_probe(_make_operator(), None, {"url": "https://203.0.113.9/x"})
 
     req = route.calls[0].request
     assert req.headers["host"] == "203.0.113.9"

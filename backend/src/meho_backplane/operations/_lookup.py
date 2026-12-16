@@ -52,11 +52,12 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Final, cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy import ColumnElement, SQLColumnExpression, and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from meho_backplane.connector_packages import installed_connector_package_names
@@ -65,6 +66,7 @@ from meho_backplane.connectors.registry import all_connectors_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationGroup, TenantOperationSetting
 from meho_backplane.operations._left_out import left_out_row_clause
+from meho_backplane.operations.card_reads import NOT_LOADED, card_usable_row, remembered
 from meho_backplane.operations.op_policy import apply_effective_policy
 
 __all__ = [
@@ -86,7 +88,9 @@ __all__ = [
     "package_visible_group_clause",
     "parse_connector_id",
     "shipped_profile_triples",
+    "usable_row",
     "visible_scope_clause",
+    "why_not_usable",
 ]
 
 
@@ -323,6 +327,36 @@ def enabled_for_tenant_clause(*, tenant_id: UUID | None) -> ColumnElement[bool]:
     )
 
 
+def imported_and_off_clause(*, tenant_id: UUID | None) -> ColumnElement[bool]:
+    """Return the predicate "this row was imported from a spec and its own switch is off".
+
+    Such a row (``source_kind='ingested'``, ``is_enabled`` false) is off
+    because nobody switched it on after the import, or because a person
+    switched it off; the row does not tell which, so its reason says only
+    what is true of both (:data:`IMPORTED_NOT_SWITCHED_ON`). A built-in row
+    that the tenant turned off with its own setting is not such a row: that
+    "off" is the tenant's own choice (:data:`TURNED_OFF`).
+    """
+    off = and_(
+        EndpointDescriptor.source_kind == "ingested", EndpointDescriptor.is_enabled.is_(False)
+    )
+    if tenant_id is None:
+        return off
+    tenant_off = (
+        select(TenantOperationSetting.id)
+        .where(
+            TenantOperationSetting.tenant_id == tenant_id,
+            TenantOperationSetting.product == EndpointDescriptor.product,
+            TenantOperationSetting.version == EndpointDescriptor.version,
+            TenantOperationSetting.impl_id == EndpointDescriptor.impl_id,
+            TenantOperationSetting.op_id == EndpointDescriptor.op_id,
+            TenantOperationSetting.enabled.is_(False),
+        )
+        .exists()
+    )
+    return and_(off, or_(EndpointDescriptor.tenant_id.is_not(None), ~tenant_off))
+
+
 def group_visible_for_tenant_clause(*, tenant_id: UUID | None) -> ColumnElement[bool]:
     """Return the predicate "this ``operation_group`` row is shown to *tenant_id*".
 
@@ -405,32 +439,209 @@ async def lookup_descriptor(
     """
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        result = await session.execute(
-            select(EndpointDescriptor).where(
-                visible_scope_clause(
-                    EndpointDescriptor,
-                    tenant_id=tenant_id,
-                    product=product,
-                    version=version,
-                    impl_id=impl_id,
-                ),
-                EndpointDescriptor.product == product,
-                EndpointDescriptor.version == version,
-                EndpointDescriptor.impl_id == impl_id,
-                EndpointDescriptor.op_id == op_id,
-                enabled_for_tenant_clause(tenant_id=tenant_id),
-                installed_owner_clause(),
-            )
+        row = await usable_row(
+            session,
+            tenant_id=tenant_id,
+            product=product,
+            version=version,
+            impl_id=impl_id,
+            op_id=op_id,
         )
-        row = result.scalar_one_or_none()
         if row is None:
             return None
-        # Imported here: the module imports this one.
-        from meho_backplane.operations._code_presence import row_code_missing
-
-        if await row_code_missing(session, tenant_id=tenant_id, row=row):
-            return None
         return await apply_effective_policy(session, tenant_id=tenant_id, row=row)
+
+
+async def usable_row(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    product: str,
+    version: str,
+    impl_id: str,
+    op_id: str,
+) -> EndpointDescriptor | None:
+    """The stored row of *op_id* that *tenant_id* may use, or ``None``.
+
+    The one way MEHO finds the row of an operation, for a direct call
+    (:func:`lookup_descriptor`) and for a step of a multi-step operation:
+    the tenant's view of the connector (:func:`visible_scope_clause`), the
+    tenant's on/off setting (:func:`enabled_for_tenant_clause`), an
+    installed package (:func:`installed_owner_clause`), and the code of the
+    connector (:func:`~meho_backplane.operations._code_presence.row_code_missing`).
+    The row is the stored one, with no operator override applied.
+    """
+    result = await session.execute(
+        select(EndpointDescriptor).where(
+            visible_scope_clause(
+                EndpointDescriptor,
+                tenant_id=tenant_id,
+                product=product,
+                version=version,
+                impl_id=impl_id,
+            ),
+            EndpointDescriptor.product == product,
+            EndpointDescriptor.version == version,
+            EndpointDescriptor.impl_id == impl_id,
+            EndpointDescriptor.op_id == op_id,
+            enabled_for_tenant_clause(tenant_id=tenant_id),
+            installed_owner_clause(),
+        )
+    )
+    row = result.scalar_one_or_none()
+    if row is None:
+        return None
+    # Imported here: the module imports this one.
+    from meho_backplane.operations._code_presence import row_code_missing
+
+    if await row_code_missing(session, tenant_id=tenant_id, row=row):
+        return None
+    return row
+
+
+#: Why a stored row of an operation is not one the tenant may use.
+TURNED_OFF: Final[str] = "the tenant turned this operation off"
+IMPORTED_NOT_SWITCHED_ON: Final[str] = "this operation is imported and not switched on"
+PACKAGE_NOT_INSTALLED: Final[str] = "the package of this operation is not installed"
+CODE_MISSING: Final[str] = "the code of this operation is not in this MEHO"
+LEFT_OUT_AT_START: Final[str] = "MEHO left this operation out when it started"
+NOT_IN_TENANT_COPY: Final[str] = (
+    "the tenant's own copy of the connector does not have this operation"
+)
+#: A stored row the tenant may not use, for no reason MEHO knows by name.
+NOT_USABLE_HERE: Final[str] = "this operation cannot be used here"
+
+
+async def why_not_usable(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    product: str,
+    version: str,
+    impl_id: str,
+    op_id: str,
+) -> str | None:
+    """Why the tenant may not use a stored row of *op_id*, or ``None``.
+
+    ``None`` when the tenant may use the row (:func:`usable_row` finds it),
+    and when neither a built-in row nor a row of the tenant itself is stored
+    for the operation, in any state or any package: a row of another tenant
+    never counts. Otherwise one of :data:`TURNED_OFF` (only for the tenant's
+    own "off" setting of a built-in row), :data:`IMPORTED_NOT_SWITCHED_ON`
+    (a row imported from a spec whose own switch is off,
+    :func:`imported_and_off_clause`), :data:`PACKAGE_NOT_INSTALLED`, :data:`LEFT_OUT_AT_START`,
+    :data:`CODE_MISSING`, :data:`NOT_IN_TENANT_COPY` and, for a row no
+    named reason covers, :data:`NOT_USABLE_HERE`: a check that cannot tell
+    why refuses.
+
+    While the import card is open (:mod:`~meho_backplane.operations.card_reads`),
+    a row the tenant can use needs no read, and each other answer is read once.
+    """
+    found = card_usable_row(tenant_id, product, version, impl_id, op_id)
+    if found is NOT_LOADED:
+        return await _why_not_usable(
+            session,
+            tenant_id=tenant_id,
+            product=product,
+            version=version,
+            impl_id=impl_id,
+            op_id=op_id,
+        )
+    if found is not None:
+        return None
+    return cast(
+        "str | None",
+        await remembered(
+            ("why_not_usable", tenant_id, product, version, impl_id, op_id),
+            lambda: _why_not_usable(
+                session,
+                tenant_id=tenant_id,
+                product=product,
+                version=version,
+                impl_id=impl_id,
+                op_id=op_id,
+            ),
+        ),
+    )
+
+
+async def _why_not_usable(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    product: str,
+    version: str,
+    impl_id: str,
+    op_id: str,
+) -> str | None:
+    key = (
+        EndpointDescriptor.product == product,
+        EndpointDescriptor.version == version,
+        EndpointDescriptor.impl_id == impl_id,
+        EndpointDescriptor.op_id == op_id,
+    )
+    if await usable_row(
+        session,
+        tenant_id=tenant_id,
+        product=product,
+        version=version,
+        impl_id=impl_id,
+        op_id=op_id,
+    ):
+        return None
+    own_or_built_in = or_(
+        EndpointDescriptor.tenant_id.is_(None), EndpointDescriptor.tenant_id == tenant_id
+    )
+    stored = select(EndpointDescriptor.id).where(own_or_built_in, *key).limit(1)
+    if (await session.execute(stored)).first() is None:
+        return None
+    scope = visible_scope_clause(
+        EndpointDescriptor,
+        tenant_id=tenant_id,
+        product=product,
+        version=version,
+        impl_id=impl_id,
+    )
+    seen = (
+        await session.execute(select(EndpointDescriptor).where(scope, *key).limit(1))
+    ).scalar_one_or_none()
+    if seen is None:
+        return NOT_IN_TENANT_COPY
+    one_row = EndpointDescriptor.id == seen.id
+    turned_on = select(EndpointDescriptor.id).where(
+        one_row, enabled_for_tenant_clause(tenant_id=tenant_id)
+    )
+    if (await session.execute(turned_on)).first() is None:
+        imported = select(EndpointDescriptor.id).where(
+            one_row, imported_and_off_clause(tenant_id=tenant_id)
+        )
+        if (await session.execute(imported)).first() is not None:
+            return IMPORTED_NOT_SWITCHED_ON
+        # The tenant's sentence only for the tenant's own "off" setting: a
+        # built-in row that is off for the whole install gets the general one.
+        own_off = select(TenantOperationSetting.id).where(
+            TenantOperationSetting.tenant_id == tenant_id,
+            TenantOperationSetting.product == product,
+            TenantOperationSetting.version == version,
+            TenantOperationSetting.impl_id == impl_id,
+            TenantOperationSetting.op_id == op_id,
+            TenantOperationSetting.enabled.is_(False),
+        )
+        if seen.tenant_id is None and (await session.execute(own_off)).first() is not None:
+            return TURNED_OFF
+        return NOT_USABLE_HERE
+    installed = select(EndpointDescriptor.id).where(one_row, _package_installed_clause())
+    if (await session.execute(installed)).first() is None:
+        return PACKAGE_NOT_INSTALLED
+    kept = select(EndpointDescriptor.id).where(one_row, left_out_row_clause())
+    if (await session.execute(kept)).first() is None:
+        return LEFT_OUT_AT_START
+    # Imported here: the module imports this one.
+    from meho_backplane.operations._code_presence import row_code_missing
+
+    if await row_code_missing(session, tenant_id=tenant_id, row=seen):
+        return CODE_MISSING
+    return NOT_USABLE_HERE
 
 
 async def descriptor_exists_any_state(

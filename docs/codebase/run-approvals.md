@@ -23,7 +23,8 @@ operations one run may use and approve it once.
    the `work_ref` of `call_operation`). A call that is on the list runs
    without a new approval.
 5. **It ends** when the add-on calls `.../{id}/end`, when a person revokes
-   it, or at `expires_at` (default 24 hours, at most 7 days).
+   it, or at `expires_at` (default 24 hours, at most 7 days). A block of
+   the person who approved it revokes it too (see below).
 
 **Design choice for the add-on gate (comment of 2026-10-21 on the issue).**
 The add-on does not decide anything itself. It asks MEHO for a run
@@ -41,9 +42,13 @@ It is not built yet.
 
 - `RunApproval` (`db/models.py`, table `run_approval`, migration `0143`):
   `principal_sub`, `work_ref`, `entries` (JSON), `reason`, `requested_at`,
-  `expires_at`, `approved_at` / `approved_by_sub`, `revoked_at` /
+  `expires_at`, `approved_at` / `approved_by_sub`, `approver_role` /
+  `approver_relation` (migration `0209`), `revoked_at` /
   `revoked_by_sub` / `revoked_reason`, `ended_at`, `expired_at`. Rows are
-  never deleted. The partial unique index `run_approval_open_run_idx`
+  never deleted. The approve stores in `approver_role` and
+  `approver_relation` the role and the relation that the approve rule read
+  for the person who approved the list. A row with no value in them covers
+  no call. The partial unique index `run_approval_open_run_idx`
   lets one run hold at most one open row (see below).
 - `Tenant.run_approval_target_kinds_enabled` (migration `0143`, default
   `false`): the tenant setting for target kinds
@@ -92,50 +97,161 @@ The status of that row stays `expired`.
 
 ## Control flow at call time
 
-Since release 0.50 the policy gate decides with `decide_call`: it asks
-for a standing grant, then a run approval, only for a waiting call of a
-service login below `destructive`, and reads no fixed rule. Three kinds
-of call get no cover: a write in MEHO's own login realm
-(`grant_cover_refusal`), a call that always waits by a rule for the call
-itself ("wait when set", a credential call by its input or its
-connector's mark), and an operation marked "a person approves each call".
-The rules below (`never_covered_reason`, the root shell mark) hold only
-for an open row: an operation that leaves out one of the nine facts. The
-text below describes the gate before release 0.50.
+The policy gate decides with `decide_call` (`operations/decide_call.py`).
+It asks for a standing grant, then a run approval, only for a waiting call
+of a service login below `destructive` (`_caller_answer`, `_coverable`,
+`_cover`). Five kinds of call wait for a person on every call, and no
+run approval covers them:
 
-The policy gate (`_validate.py::_service_grant_verdict`) runs for a
-service principal whose call would wait for approval. First it asks
-`policy/fixed_rules.py::fixed_rule_for` which fixed rule holds for the
-call ([policy-evaluator.md](policy-evaluator.md)). When it names a rule (a credential call, a change of rights or of the
-policy, a destructive operation, a delete, a caller-address field), the
-gate looks up no standing grant and no run approval. It logs
-`policy_gate_fixed_rule_no_grant` with the rule id, and the call waits.
-The wait reason the caller reads stays the same. In the other cases, it
-looks for a standing grant
-([service-principal-grants.md](service-principal-grants.md)). When none
-covers the call, it calls `consult_and_record_run_approval`:
+- a Keycloak write in a protected realm (MEHO's own login realm,
+  Keycloak's `master` realm, or the target's admin realm; a write that sets
+  only harmless keys such as a display name is not held): the operation's
+  check of the call's input says no (`grant_cover_refusal` in
+  `operations/grant_cover_check.py`, registered in
+  `connectors/keycloak/ops_write_login_realm_rule.py`), so `_cover` looks
+  up no grant and no run approval;
+- a call with a rule for the call itself: a parameter marked "wait when
+  set", or a call that handles a credential by its input or by its
+  connector's mark. `call_level` in `operations/call_level.py` makes such
+  a call always wait, so its answer (`model:always_waits`) is not one that
+  `_coverable` lets a cover clear;
+- an operation that its connector marked "a person approves each call"
+  (`declare_per_call_approval`): `call_level` makes every call of it
+  always wait in the same way, and `_never_covered` in
+  `operations/run_approval_gate.py` refuses it too;
+- an operation named under `approvals.operations` of the policy file: its
+  answer is `model:operation_waits` (`decide` in `policy/model.py`), which
+  `_coverable` does not let a cover clear;
+- a call for which a stored part of the policy file cannot be read: every
+  call waits, also a `safe` read. Its answer is
+  `model:policy_not_readable_waits` (`decide` in `policy/model.py`), which
+  `_coverable` does not let a cover clear either.
+
+For an operation that leaves out one of the nine facts, `_cover` looks up
+nothing when a fixed rule holds for it (`policy/fixed_rules.fixed_rule_for`,
+[policy-evaluator.md](policy-evaluator.md)). Otherwise `_cover` calls
+`_grant_or_run_approval` in `operations/_validate.py`.
+When no standing grant
+([service-principal-grants.md](service-principal-grants.md)) covers the
+call, it calls `consult_and_record_run_approval`:
 
 - It reads the run reference from `work_ref_var` (bound from
   `Meho-Work-Ref`). No run reference: no cover.
-- It never covers an operation that `service_grants.never_covered_reason`
-  names: one that reads, writes or makes a credential (see below), one a connector marks
-  for per-call approval, one that connects to an address the caller
-  gives, one marked to wait on every call (`policy_always_wait`), or one
-  with a delete sign (the `destructive` level, the HTTP verb `DELETE`, the
-  `destructive` tag, or a name of the built-in delete list). The standing grant
-  check uses the same
-  function. On top of it, a run approval never covers an operation that
-  runs a command as root on the host. Those wait for a person on each call.
+- An operation that declares all nine facts is covered by its level: of
+  the marks of the operation, only "a person approves each call" refuses
+  it (`_never_covered` in `operations/run_approval_gate.py`). An operation
+  that leaves out one of the nine facts is never covered when
+  `service_grants.never_covered_reason` names it: one that reads, writes,
+  makes or uses a credential (see below), one a connector marks for per-call
+  approval, one that connects to an address the caller gives, one marked
+  to wait on every call (`policy_always_wait`), or one with a delete sign
+  (the `destructive` level, the HTTP verb `DELETE`, the `destructive` tag,
+  or a name of the built-in delete list). The standing grant check uses
+  the same function. On top of it, a run approval never covers such an
+  operation when it runs a command as root on the host. Those wait for a
+  person on each call.
 - It looks for a live row: same tenant, same token subject (`sub`), same
   run reference, approved, not revoked, not ended, before `expires_at`.
   The key is the `sub`, never a client name.
+- A revoked row of the same run whose list names the call never covers
+  it: the gate skips it before any other check, and writes no use for it.
+  The wait reason names it with the words of `no_cover_wait_note`. The
+  words do not say why it covers no call (a block, or a person's revoke).
 - An entry must match the connector id and op id exactly, and the target
   as in the table above. An exact target wins over a target kind.
+- A matching row covers no call while the person who approved it is
+  blocked in the row's tenant (`is_principal_blocked`, read from the
+  database with no copy, so a block that another process stored counts at
+  once). This holds also for a block that did not revoke the row. The call
+  waits for a person, and the gate logs `run_approval_approver_blocked`.
+  Its wait reason names the run approval and says that it covers no call
+  at this time (`no_cover_wait_note`); it does not say that a person is
+  blocked, because only admins see blocks. When the block list cannot be
+  read, a call does not run and a call or its preview answers
+  `status: "error"` with `principal_block_check_unavailable` and
+  `not_started` (`unavailable_refusal`, the same answer on REST, MCP and
+  the command line), while the approve, a plain HTTP route, answers 503
+  with the same word.
+- A matching row covers the call only while the person who approved it
+  may approve this call. The gate asks the one approve rule
+  (`approved_run_rights.approve_rule_answer`, the same rule as for one
+  approved call) with the person's role at the call and the row's
+  `approver_relation`, the level in force that `decide_call` decided with, and the policy files
+  it decided with: the stored ones, or the file given to
+  `POST /api/v1/policy/explain`. It reads neither of them a second time.
+  So a level raised after the approve (also by an override), or a stricter
+  `approvals` entry stored after it, can end the cover of that call. The
+  call then waits for a person, and its wait reason names the run approval
+  and says that the person who approved it may not approve the call at
+  this level (`approver_wait_note`). The id comes from the cover lookup
+  itself, so the reason names the run approval also when it ends right
+  after that lookup. The row and its other entries stay as
+  they are, and the gate looks at the other live rows. It logs
+  `run_approval_approver_may_not_approve`.
+- The role at the call comes from MEHO's own sign-in realm, read with the
+  backplane's Keycloak admin client the way sign-in gives it
+  (`operations/approver_role_now.py`, with `role_values` in
+  `auth/realm_users.py`). The admin client needs the `view-users` role of
+  the realm's `realm-management` client; the shipped client has
+  `manage-users`, which also gives these reads. The read follows
+  Keycloak's rule for a value (`docs/decisions/login-role-groups.md`): the
+  person's own value, else the value of each group, and a group without
+  the value takes the one of its nearest parent group. The person has no
+  role, and the row covers no call, when:
+  - the person is gone, or their login is turned off;
+  - the person is in two role groups of any one tenant (`meho_tenant`), as
+    sign-in refuses such a login;
+  - the person has no `meho_tenant` value for the row's tenant and is not
+    a platform admin;
+  - one of their groups and its parent groups carry `meho_tenant` values at
+    more than one level, as MEHO cannot tell which of them the token has;
+  - in a realm whose groups carry `tenant_id` and `tenant_role` but no
+    `meho_tenant`: a `tenant_id` value names another tenant, the
+    `tenant_role` values are missing, more than one, or unknown, or the
+    person is in two role groups by name (`JWT_ROLE_GROUPS`);
+  - the person has no tenant value at all: neither they nor a group of
+    theirs carries `meho_tenant` or `tenant_id`. In a realm whose tenant
+    comes from a mapper, and not from such a value, a run approval covers
+    no call.
+- MEHO reads a platform admin from two sources: the `platform_admin`
+  value, true only when every value that sign-in can read is `true`
+  (Keycloak reads one group first, and MEHO cannot know which), and the
+  realm role `JWT_PLATFORM_ADMIN_ROLE_NAME` when it is set.
+- The role at the call is never higher than the stored `approver_role`:
+  MEHO takes the lower of the two. So `Platform Admin` counts only when it
+  is stored and the read gives it. A person moved to a higher group after
+  the approve approves again for the higher role to count.
+- A read answer is kept for 60 seconds per person and tenant. So a move to
+  a lower group counts after at most one minute. Calls that need the same
+  read wait for one read.
+- When a read fails, is refused (403), or takes longer than 2.5 seconds,
+  the last answer MEHO read for that person and tenant counts, however
+  old. After a failed read MEHO waits 5 seconds before it reads again. The
+  stored `approver_role` counts only when MEHO has read no answer for that
+  person and tenant since it started, and when no admin client is set up.
+  The last answers stay in memory until MEHO stops: one per
+  person and tenant whose role was read. After a restart, MEHO has no
+  last answer, so a failed first read gives the stored role.
+- A role that could not be read writes the warning
+  `run_approval_approver_role_not_read` with a `reason`: `failed`,
+  `too_slow`, `forbidden` or `person_not_found` (a 404 for the person,
+  which gives no role). With no admin client, MEHO writes this warning
+  once at start, with the reason `no_admin_client`.
+- The gate reads the role only for a row that is not revoked and whose
+  approver is not blocked, so a call that waits anyway makes no read of
+  the realm. A row whose person has no role at the call gets the words of
+  `no_cover_wait_note`, which do not say why, and the gate logs
+  `run_approval_approver_has_no_role`. A person whose role may not approve
+  the call gets the words of `approver_wait_note`.
 - On a match it writes one `approval.decision` audit row (the same shape
   as a standing-grant use: `decision=auto-approved`,
   `reviewed_by=run_approval:<id>`, plus `run_approval_id`,
   `approved_by_sub`, `matched_by`) in its own transaction, before the
-  call runs. It also binds `audit_run_approval_id`, so the call's own
+  call runs. The row also names the role that counted at the call
+  (`approver_role_at_call`) and where it came from
+  (`approver_role_source`: `realm` for a read of the last minute,
+  `last_read` for the last answer after a failed read, `stored` for the
+  role stored at the approve). It also binds `audit_run_approval_id`, so the call's own
   `DISPATCH` row carries `run_approval_id`. The dispatcher drops that
   binding when the call ends.
 - The preview (`decide_only`) only reports the cover and writes nothing.
@@ -151,9 +267,10 @@ and each write step must be on the list.
 Since release 0.50 this holds only for an open row: a typed or
 multi-step operation that leaves out one of the nine facts (every
 connector package operation today). For every other operation a run
-approval covers a waiting call by level only, up to `dangerous`, never
-`destructive`; only the mark "a person approves each call" and a call
-that always waits keep it from covering
+approval covers a waiting call by its level, up to `dangerous`, never
+`destructive`, and only while the person who approved it may approve the
+call at that level. Besides that, only the mark "a person approves each
+call" and a call that always waits keep it from covering
 ([policy.md](policy.md), "The decision of a call").
 
 The automation design decided that a call that runs a command as root on a
@@ -233,9 +350,10 @@ Details: [approvals.md](approvals.md#steps-of-an-approved-multi-step-operation).
 Since release 0.50 this holds only for an open row: a typed or
 multi-step operation that leaves out one of the nine facts (every
 connector package operation today). For every other operation a run
-approval covers a waiting call by level only, up to `dangerous`, never
-`destructive`; only the mark "a person approves each call" and a call
-that always waits keep it from covering
+approval covers a waiting call by its level, up to `dangerous`, never
+`destructive`, and only while the person who approved it may approve the
+call at that level. Besides that, only the mark "a person approves each
+call" and a call that always waits keep it from covering
 ([policy.md](policy.md), "The decision of a call").
 
 A connector marks an operation with `declare_per_call_approval(op_ids)`
@@ -284,9 +402,10 @@ Marked today:
 Since release 0.50 this holds only for an open row: a typed or
 multi-step operation that leaves out one of the nine facts (every
 connector package operation today). For every other operation a run
-approval covers a waiting call by level only, up to `dangerous`, never
-`destructive`; only the mark "a person approves each call" and a call
-that always waits keep it from covering
+approval covers a waiting call by its level, up to `dangerous`, never
+`destructive`, and only while the person who approved it may approve the
+call at that level. Besides that, only the mark "a person approves each
+call" and a call that always waits keep it from covering
 ([policy.md](policy.md), "The decision of a call").
 
 A call that reads, writes, makes or uses a credential always waits for a
@@ -369,8 +488,12 @@ role for the highest level in force of the list:
   request.
 - A refusal is 403 `approval_group_required: ...`; the text names the
   entry, the rule and the roles that may approve.
-- An entry that is a change of rights: never the requester and never a
-  person behind it (`rights_change_required`).
+- An entry whose operation MEHO marks as a change of rights
+  (`is_rights_change_op` in `operations/grant_approval.py`): nobody
+  approves it (`rights_change_required`). An operation that MEHO does not
+  mark, but that declares "changes rights", goes by its level in force:
+  at `dangerous` a list can cover it; on a high-risk target it is
+  `destructive`, and no list covers it.
 
 **Who may turn a pending list down.** `RunApprovalService.revoke` on a
 `pending` list asks the same function as the approve
@@ -381,11 +504,11 @@ person who may not approve the list may not turn it down, the answer is
 
 Nobody can approve two kinds of list:
 
-- A list with a change of rights. Nobody can turn it down either, also
-  not an Admin or a Platform Admin: the turn-down gets the answer of the
-  approve (`rights_change_required`). The list stays pending and covers
-  no call. It ends when the add-on ends its run (`.../{id}/end`) or at
-  `expires_at`.
+- A list with an operation that MEHO marks as a change of rights.
+  Nobody can turn it down either, also not an Admin or a Platform Admin:
+  the turn-down gets the answer of the approve (`rights_change_required`).
+  The list stays pending and covers no call. It ends when the add-on ends
+  its run (`.../{id}/end`) or at `expires_at`.
 - A list with an entry whose operation or target MEHO cannot find. That
   entry counts as `destructive` in a turn-down, so only a person with the
   role for the strictest level ends such a list.
@@ -404,27 +527,80 @@ See [The people behind a request](approvals.md#the-people-behind-a-request).
 
 | Verb | Path | Who |
 |---|---|---|
-| `POST` | `/api/v1/service-principals/run-approvals` | a service principal; others get 403 `service_principal_required`. 422 for a delete entry, an entry that runs a command as root on the host, a target kind the tenant does not allow, a bad expiry; 409 when the run already has a live request. 422 also for an entry that reads, writes or makes a credential |
+| `POST` | `/api/v1/service-principals/run-approvals` | a service principal; others get 403 `service_principal_required`. 422 for an entry whose operation id, connector id or target kind is a pattern (`*`), an entry that runs a command as root on the host, an entry whose target is not found, a target kind the tenant does not allow, a bad expiry; 409 when the run already has a live request. 422 also for an entry that the check of the request refuses (`_entry_refusal`, when the request is made): for an operation that declares all nine facts, one that its connector marked "a person approves each call" or credential capable, one whose level in force is `destructive`, or one whose every call waits for a person; for an operation that leaves out one of the nine facts, one that is `destructive` (on the target it names), one marked "a person approves each call", one that reads, writes, makes or uses a credential, one that takes an address from the caller, one marked to wait on every call, or one with a delete sign. A `dangerous` operation that declares its facts and reads a credential can be listed. A 201 does not mean that each listed call runs without a person: the five kinds of call of "Control flow at call time" are checked when the operation is called, so such a call waits although the request was accepted, for example an operation named under `approvals.operations` of the policy file or a Keycloak write in a protected realm |
 | `GET` | `/api/v1/service-principals/run-approvals` | approvals access (`operator` role or `approver`); filters `principal_sub`, `status` |
 | `GET` | `.../{id}` | approvals access; 404 across tenants |
-| `POST` | `.../{id}/approve` | a person with approvals access and a fresh approval sign-in, like approving one request: a machine token gets 403 `human_principal_required`, a stored login token gets 401 with the RFC 9470 challenge. 409 when not pending; 403 `role_floor_required` when an entry needs a higher role; 403 `approval_group_required` when the one approve rule does not let the person's role approve an entry at its level in force, the same rule as approving one request; 422 when MEHO cannot find an entry's operation in the tenant, because its risk level is not known |
-| `POST` | `.../{id}/revoke` | a person with approvals access. Body `{"reason": ...}` (optional). Works on a pending request too (turns it down); then 403 `approval_group_required` when the one approve rule does not let the person approve the list, and the list stays pending |
+| `POST` | `.../{id}/approve` | a person with approvals access and a token of the approval client, like approving one request: a machine token gets 403 `human_principal_required`, a stored login token gets 401 `approval_sign_in_required` with the RFC 9470 challenge. Nothing else about the sign-in is asked. The approve takes the lock of its sign-in and commits the audit row of the request (`run_approval.approve`, with the sign-in in `approval_auth`) together with the approve, so the removal of the person's own block sees it (`auth/sign_in_use.py`). Only one person approves a pending request: the approve is stored only while the request is still pending (`_approve_if_still_pending`), so of two approves at the same moment one gets 200 and the other 409, and the request names the one person who approved it. The decision is stored only inside the deadline: the approve locks the row first and reads the time of the write after the lock, and the same update asks that `expires_at` lies after that time. So an approve after the deadline (for example one that waited for the lock of its sign-in, or for the row while another write held it and rolled back) answers 409 and stores no approve. The route records the 409 as a refusal in the audit row of the request; no successful approve is recorded, and the sign-in is not counted as used. The whole answer, with `entries_that_wait`, is built before the commit: 200 means the approve is stored, and an error means it is not. 409 when not pending; 403 `role_floor_required` when an entry needs a higher role; 403 `approval_group_required` when the one approve rule does not let the person's role approve an entry at its level in force, the same rule as approving one request; 422 when MEHO cannot find an entry's operation in the tenant, because its risk level is not known; 403 `principal_blocked` when the person is blocked in the tenant, and 503 `principal_block_check_unavailable` when the block list cannot be read: then nothing is stored (see "A block of the person who approved") |
+| `POST` | `.../{id}/revoke` | a person with approvals access. Body `{"reason": ...}` (optional). Works on a pending request too (turns it down); then 403 `approval_group_required` when the one approve rule does not let the person approve the list, and the list stays pending. The revoke is written only while the row is not revoked and not ended: a block or an end at the same moment keeps its own values, and the revoke gets 409 |
 | `POST` | `.../{id}/end` | the principal that asked; 404 for anyone else |
 
 There is no MCP tool. Approving is a person's decision (v0.1-spec §7).
 `test_run_approvals_rest_plane_has_cli_parity` checks the CLI verbs.
 
+## Web console
+
+`/ui/run-approvals` (`ui/routes/run_approvals/routes.py`) lists the run
+approvals of the tenant (filter by status), shows one with its operation
+list, and has Approve and Revoke. The pages call `RunApprovalService` with
+the checks of the REST routes:
+
+- a Reader gets 403 `operator_required`, like on every console page; the
+  person then needs approvals access (`operator` role or `approver`);
+- approve and revoke need a person (403 `human_principal_required`);
+- approve also needs a fresh sign-in (`console_run_auth`, at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old), because it lets the listed
+  calls run without a wait. Without one the card shows a link to sign in
+  again and nothing is stored. The approve commits its audit row
+  (`run_approval.approve`) with the approve, like the REST route;
+- a row of another tenant is 404.
+
+A refused approve or revoke answers 200 with the card and the reason, and
+the audit row says `refused`.
+
 ## Known limits
 
-- No web console page yet. The add-on can show the request id and the
-  CLI command.
 - No push to the add-on when the decision is made; the add-on polls the
   show route.
+
+## A block of the person who approved
+
+When an admin blocks a person (`block_principal` in
+`auth/principal_block.py`), the same transaction revokes every live run
+approval that this person approved, in the block's scope: the admin's
+tenant, or every tenant for a platform admin's block
+(`end_for_blocked_approver` in `operations/run_approvals.py`).
+
+- A live run approval is approved, not revoked, not ended and before
+  `expires_at`. A pending, revoked, ended or expired one is left alone.
+- Each revoke stores the admin in `revoked_by_sub` and "The person who
+  approved it was blocked." in `revoked_reason`. It writes one
+  `run_approval.revoke` audit row in the tenant of the run approval, with
+  the admin as the one who acted.
+  The row carries the session id of the block request
+  (`resolve_audit_session_id`), so a replay of the admin's session shows
+  the revokes.
+- The REST answer of the block says how many ended
+  (`run_approvals_ended`). The console page of the block does not show it.
+- An approve and a block of the same person take turns. Both take the
+  lock of the person (`APPROVER_LOCK_SCOPE`, key = the login id, in every
+  tenant). The approve takes it before it locks the row, and then reads
+  the block list from the database with no copy. So an approve that
+  committed first is revoked by the block, and an approve after the block
+  gets 403 `principal_blocked` and stores nothing. A block list that
+  cannot be read at the approve gives 503
+  `principal_block_check_unavailable` and stores nothing. Every path takes
+  its locks in one order: the sign-in lock, the block rows, the lock of
+  the person, the run approval rows. The turn-taking uses a PostgreSQL
+  lock. An install runs on PostgreSQL; SQLite is the database of
+  development and tests, and takes no such lock.
+- An unblock does not bring a revoked run approval back. The add-on asks
+  for a new one. A live run approval that no block revoked (for example
+  one from an older release) covers calls again after the unblock.
 
 ## Tests
 
 `tests/test_run_approvals.py` (call time, dispatch, revoke, end, expiry,
-destructive, root commands, tenants, target kinds),
+destructive, root commands, tenants, target kinds, a blocked approver),
 `tests/test_approve_rule_run_approvals.py` (who may approve the list and
 who may turn a pending one down, the level in force of an entry with its
 named target, the note on the card before and after the approve),
@@ -433,4 +609,7 @@ read, from the registry; the notes of show and approve), `tests/test_credential_
 (every registered credential read, write and mint, from the registry;
 refusals at create time), `tests/test_api_v1_run_approvals.py`
 (REST rules), `tests/migrations/test_migration_0143_add_run_approval.py`,
+`tests/migrations/test_migration_0209_add_run_approval_approver_role.py`
+(the approver's role and relation),
 `cli/internal/cmd/approvals/runs_test.go`.
+`tests/test_ui_run_approvals.py` covers the web console pages.

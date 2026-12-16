@@ -51,6 +51,7 @@ from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.explain import CallQuestion, explain_call
 from meho_backplane.policy.explain_asker import WHAT_IF_SUB, WHAT_IF_SUB_REFUSAL, what_if_operator
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 from ._oidc_jwt_helpers import (
     DEFAULT_TENANT_ID,
@@ -169,6 +170,8 @@ async def test_no_caller_sees_classification_entries(
 ) -> None:
     await _setup(embedding)
     await _store_policy(_INSTALL_POLICY)
+    # An agent needs a grant. With it, its caution call waits like the Operator's.
+    await give_read_everything(_TENANT, "agent-a")
     key = make_rsa_keypair("kid-explacc-see")
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
@@ -265,9 +268,15 @@ async def test_a_what_if_question_never_reads_the_callers_or_a_hosted_agents_gra
     with actor_delegation("agent:helper"):
         # The caller's own question counts the hosted agent's deny grant.
         assert (await explain_call(question(me=True))).answer == "deny"
-        for principal in ("person", "agent", "service"):
+        for principal in ("person", "service"):
             answer = await explain_call(question(me=False, principal=principal))
             assert answer.answer == "run", (principal, answer)
+        # A made-up agent has no grant of its own, so it is refused for that,
+        # not for the deny grant of the caller or of the hosted agent.
+        made_up = await explain_call(question(me=False, principal="agent"))
+        assert made_up.answer == "deny", made_up
+        assert made_up.today is not None
+        assert (made_up.today.reason or "").startswith("agent_no_grant:"), made_up
 
 
 # ---------------------------------------------------------------------------

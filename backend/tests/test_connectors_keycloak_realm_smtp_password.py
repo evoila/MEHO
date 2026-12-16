@@ -66,6 +66,7 @@ from meho_backplane.operations.approval_handoff import ApprovalExecutionPayload,
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 _OP = "keycloak.realm.update"
@@ -192,7 +193,8 @@ async def operator(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Operator]:
 
 async def _dispatch(operator: Operator, params: dict[str, Any], *, approved: bool) -> Any:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, operator.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, operator.tenant_id, _TARGET_NAME)
     return await dispatch(
         operator=operator,
         connector_id=_CONNECTOR_ID,
@@ -377,7 +379,8 @@ async def test_inline_password_with_a_reference_is_refused_too(operator: Operato
 @pytest.mark.asyncio
 async def test_preview_refuses_an_inline_password_the_same_way(operator: Operator) -> None:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, operator.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, operator.tenant_id, _TARGET_NAME)
     envelope = await preview_dispatch(
         operator=operator,
         connector_id=_CONNECTOR_ID,

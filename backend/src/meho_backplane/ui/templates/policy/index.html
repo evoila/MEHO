@@ -2,7 +2,10 @@
   SPDX-License-Identifier: Apache-2.0
   Copyright (c) 2026 evoila Group
 
-  The "Policy" page (``GET /ui/policy``), read only. It has no form and no save.
+  The "Policy" page (``GET /ui/policy``). The page itself stores nothing: the
+  file form asks for an import that waits for approval, and
+  the explain form runs nothing. Each form posts with htmx and its own
+  CSRF header; the page has no inline script.
 
   Context contract:
     * ``fixed_rules`` -- list[(id, sentence)]: each fixed rule, with its
@@ -13,6 +16,13 @@
                   set_at, ...}).
     * ``policy_not_readable`` -- str: the stored policy whose part cannot
                   be read ("the install", "this tenant"), else empty.
+    * ``grid`` -- list[(column, [cell per level], outer limit)]: the agent grid.
+    * ``grid_levels`` -- the levels of the grid's cells (caution, dangerous).
+    * ``stricter_levels`` -- dict: risk level to the lowest role that approves.
+    * ``agent_rules`` -- list[AgentRule]: the rules of the tenant's file.
+    * ``agent_rules_error`` -- str: explicit error when stored ``agents`` cannot be read.
+    * ``history`` -- list[dict]: the imported files, newest first.
+    * ``csrf_token`` -- str: the token each form sends.
 -#}
 
 {% extends "base.html" %}
@@ -24,8 +34,8 @@
   <header class="space-y-1">
     <h1 class="flex items-center gap-2 text-2xl font-semibold">Policy{% include "_maturity_badge.html" %}</h1>
     <p class="text-sm text-muted">
-      This page shows two lists: the fixed rules and the risk-level edits.
-      It changes nothing.
+      This page shows the fixed rules, the risk-level edits, the rules for
+      agents and the imported policy files. An import waits for approval.
     </p>
   </header>
 
@@ -106,6 +116,115 @@
       </div>
     {% else %}
       <p class="text-sm text-muted" data-policy-risk-edits-empty>No risk-level edits.</p>
+    {% endif %}
+  </section>
+
+  <section class="space-y-2" data-policy-grid>
+    <h2 class="text-lg font-semibold">Agents: run or wait</h2>
+    <p class="text-sm text-muted">
+      What a call of an agent does at each risk level. A call runs only up to
+      the outer limit of the install. A safe call always runs, and a
+      destructive call always waits for a person.
+    </p>
+    <table class="table table-sm w-auto">
+      <thead><tr><th>Who calls</th>{% for level in grid_levels %}<th>{{ level }}</th>{% endfor %}<th>Outer limit</th></tr></thead>
+      <tbody>
+        {% for column, cells, limit in grid %}
+          <tr data-policy-grid-row="{{ column }}">
+            <td>{{ column | replace("_", " ") }}</td>
+            {% for cell in cells %}<td data-policy-cell="{{ cell }}">{{ cell }}</td>{% endfor %}
+            <td>{{ limit }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if stricter_levels %}
+      <ul class="text-sm" data-policy-stricter>
+        {% for level, role in stricter_levels.items() %}
+          <li>A {{ level }} request needs {{ role }} or higher to approve.</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </section>
+
+  <section class="space-y-2" data-policy-agent-rules>
+    <h2 class="text-lg font-semibold">Rules for agents</h2>
+    {% if agent_rules_error %}
+      <div role="alert" class="alert alert-error text-sm" data-policy-agent-rules-error>
+        <p>{{ agent_rules_error }}</p>
+      </div>
+    {% elif agent_rules %}
+      <table class="table table-sm">
+        <thead><tr><th>Name</th><th>Who calls</th><th>Roles</th><th>Runs up to</th><th>Connectors</th></tr></thead>
+        <tbody>
+          {% for rule in agent_rules %}
+            <tr data-policy-agent-rule="{{ rule.name }}">
+              <td class="font-mono text-xs">{{ rule.name }}</td>
+              <td>{{ rule.caller | replace("_", " ") }}</td>
+              <td>{{ rule.roles | sort | join(", ") }}</td>
+              <td>{{ rule.up_to }}</td>
+              <td class="font-mono text-xs">{{ rule.connectors | sort | join(", ") or "all" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-sm text-muted" data-policy-agent-rules-empty>The tenant's policy file has no rules for agents.</p>
+    {% endif %}
+  </section>
+
+  <section class="space-y-2" data-policy-file>
+    <h2 class="text-lg font-semibold">Import a policy file</h2>
+    <p class="text-sm text-muted">
+      The file replaces the whole policy of this tenant. First MEHO shows what
+      changes. Then you can ask for the import. It waits for approval.
+    </p>
+    <form hx-post="/ui/policy/file/preview" hx-encoding="multipart/form-data"
+          hx-target="#policy-file-result" hx-swap="innerHTML"
+          hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' class="flex flex-wrap items-end gap-3">
+      <input type="file" name="file" accept=".yaml,.yml,.json" class="file-input file-input-bordered file-input-sm" />
+      <button type="submit" class="btn btn-sm btn-primary" data-policy-file-preview>Show what changes</button>
+    </form>
+    <div id="policy-file-result" aria-live="polite"></div>
+  </section>
+
+  <section class="space-y-2" data-policy-explain>
+    <h2 class="text-lg font-semibold">Explain a call</h2>
+    <p class="text-sm text-muted">
+      Ask whether a call runs, waits or is denied with the stored policy, and
+      who may approve it. MEHO runs nothing. Leave the groups empty to ask
+      for yourself.
+    </p>
+    <form hx-post="/ui/policy/explain" hx-target="#policy-explain-result" hx-swap="innerHTML"
+          hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' class="grid gap-2 sm:grid-cols-3 max-w-3xl">
+      <input name="connector_id" required maxlength="256" placeholder="<connector-id>" class="input input-bordered input-sm" />
+      <input name="op_id" required maxlength="512" placeholder="<op-id>" class="input input-bordered input-sm" />
+      <input name="target" maxlength="256" placeholder="target name (optional)" class="input input-bordered input-sm" />
+      <input name="groups" maxlength="512" placeholder="login groups, e.g. Operators" class="input input-bordered input-sm" />
+      <select name="principal" class="select select-bordered select-sm">
+        <option value="person">a person</option>
+        <option value="agent">an agent</option>
+        <option value="service">a service</option>
+      </select>
+      <button type="submit" class="btn btn-sm" data-policy-explain-ask>Explain</button>
+    </form>
+    <div id="policy-explain-result" aria-live="polite"></div>
+  </section>
+
+  <section class="space-y-2" data-policy-history>
+    <h2 class="text-lg font-semibold">Imported files</h2>
+    {% if history %}
+      <ul class="space-y-2">
+        {% for rev in history %}
+          <li class="rounded-box border border-base-300 p-3 text-sm" data-policy-revision="{{ rev.id }}">
+            {{ rev.ts.strftime("%Y-%m-%d %H:%M UTC") }}: imported by {{ rev.imported_by_sub }},
+            approved by {{ rev.approved_by_sub }}.
+            <details><summary class="cursor-pointer">The file</summary><pre class="text-xs whitespace-pre-wrap">{{ rev.file }}</pre></details>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-sm text-muted" data-policy-history-empty>No policy file was imported yet.</p>
     {% endif %}
   </section>
 </section>

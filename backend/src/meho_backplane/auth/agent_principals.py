@@ -147,8 +147,7 @@ class AgentPrincipalCreate(BaseModel):
 
     name: str = Field(max_length=NAME_MAX_LENGTH)
     owner_sub: str | None = None
-    #: The agent's first grants (#6191). Required while
-    #: ``AGENT_GRANT_REQUIRED`` is not ``off``.
+    #: The agent's first grants (#6191). Required.
     starting_grants: StartingGrants | None = None
 
 
@@ -202,8 +201,8 @@ class AgentPrincipalService:
         AgentPrincipalExistsError
             Duplicate ``(tenant_id, name)`` (DB unique-index or Keycloak 409).
         StartingGrantsError
-            No starting grant pick while the switch is not ``off``, or a
-            target name that does not resolve (a ``ValueError``).
+            No starting grant pick, or a target name that does not
+            resolve (a ``ValueError``).
         KeycloakAdminNotConfiguredError / KeycloakAdminError
             Keycloak admin unconfigured / any Admin API failure.
         SchedulerVaultBrokerError

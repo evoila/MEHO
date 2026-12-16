@@ -1279,3 +1279,72 @@ def test_list_rejects_bad_query_values(client: TestClient, query: str) -> None:
         headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
         response = client.get(f"/api/v1/approvals{query}", headers=headers)
     assert response.status_code == 422, response.text
+
+
+def test_a_card_stored_with_a_profile_refusal_shows_no_profile_name(client: TestClient) -> None:
+    """A ``targets.probe`` card in the older format: its refusal text named the profile.
+
+    The card names the MCP profile of the session that asked in
+    ``requester_reason``. Every reader gets one fixed text instead, which
+    names no profile, also over REST.
+    """
+    import asyncio
+
+    from meho_backplane.db.engine import get_sessionmaker
+    from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
+    from meho_backplane.operations._validate import compute_params_hash
+
+    request_id = uuid.uuid4()
+    refusal = (
+        "policy_denied: targets.probe on probe-box: the connector of the target is not "
+        "in your 'fence-secret-team' profile"
+    )
+
+    async def _seed() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            session.add(
+                ApprovalRequest(
+                    id=request_id,
+                    tenant_id=_TENANT_A,
+                    run_id=None,
+                    principal_sub="svc-parker",
+                    op_id="targets.probe",
+                    connector_id="targets-registry",
+                    target_id=None,
+                    params_hash=compute_params_hash({"name": "probe-box"}),
+                    params={"name": "probe-box"},
+                    proposed_effect={
+                        "op_id": "targets.probe",
+                        "connector_id": "targets-registry",
+                        "safety_level": "caution",
+                        "registered_level": "caution",
+                        "permission_preflight": {
+                            "requester": {
+                                "sub": "svc-parker",
+                                "principal_kind": "service",
+                                "client_id": None,
+                                "tenant_role": "operator",
+                                "act": None,
+                            },
+                            "requester_denied": True,
+                            "requester_reason": refusal,
+                        },
+                    },
+                    status=ApprovalRequestStatus.PENDING.value,
+                )
+            )
+
+    asyncio.run(_seed())
+    key = make_rsa_keypair("kid-op")
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        headers = {"Authorization": f"Bearer {_token(key, role=TenantRole.OPERATOR)}"}
+        shown = client.get(f"/api/v1/approvals/{request_id}", headers=headers)
+
+    assert shown.status_code == 200, shown.text
+    preflight = shown.json()["proposed_effect"]["permission_preflight"]
+    assert preflight["requester_denied"] is True
+    assert preflight["requester_reason"] == (
+        "the MCP profile of the session that asked does not allow it"
+    )
+    assert "fence-secret-team" not in shown.text

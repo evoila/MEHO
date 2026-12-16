@@ -48,6 +48,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.api.v1.targets import (
+    PROBE_SETTINGS_CHANGED,
     FingerprintFailed,
     probe_and_store_fingerprint,
     update_target,
@@ -274,6 +275,8 @@ def _probe_http_failure(exc: HTTPException, target: TargetORM) -> str:
     detail = exc.detail
     if exc.status_code == 501:
         return f"No connector matches the product {target.product!r} of this target."
+    if exc.status_code == 409 and detail == PROBE_SETTINGS_CHANGED:
+        return "The target changed while MEHO probed it. Nothing was stored. Probe it again."
     if exc.status_code == 409:
         return (
             f"More than one connector matches the product {target.product!r}. Pick one on "
@@ -400,7 +403,7 @@ async def _check_product(session: AsyncSession, operator: Operator, target: Targ
         # as an error stores nothing here; the card shows its reason.
         with watch_secret_reads() as secret_read_failures:
             fp = await probe_and_store_fingerprint(
-                session, target, operator=operator, store_target_errors=False
+                session, target, operator=operator, asked_as=target.name, store_target_errors=False
             )
     except (TargetSecretNotFoundError, TargetSecretForbiddenError) as secret_exc:
         return _secret_failure(secret_exc, operator)
@@ -538,7 +541,7 @@ _ERROR_TEXTS: Final[dict[str, str]] = {
     ),
     "no_connector": "No connector matches this target's product and version.",
     "unknown_op": "The connector does not know this read. Check that its operations are on.",
-    "awaiting_approval": "This read waits for a second person's approval, so it did not run.",
+    "awaiting_approval": "This read waits for approval, so it did not run.",
     "denied": "MEHO's policy refused this read.",
 }
 

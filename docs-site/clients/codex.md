@@ -129,7 +129,7 @@ explained in [MCP surface and scopes](mcp-surface-and-scopes.md).
 
 Every call from Codex uses your login token, so MEHO's approval rules
 apply. Safe operations run at once. An operation with a higher risk level
-waits until a second person approves it in the operator console or the
+waits until a person approves it in the operator console or the
 CLI. An agent cannot approve its own work. The tool-approval settings
 inside Codex do not replace this.
 

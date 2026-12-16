@@ -51,8 +51,9 @@ from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.operations.rights_change_console import params_write_credential
-from meho_backplane.policy.shadow import asked_of
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
+from tests._agent_grants import give_read_everything
 
 _CONNECTOR_ID = "keycloak-admin-26.x"
 _TARGET_NAME = "keycloak-console-rights"
@@ -138,6 +139,12 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_required_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT_ID, "console-rights-admin", "agent:helper")
+
+
 @pytest.fixture
 async def keycloak() -> AsyncIterator[KeycloakConnector]:
     set_default_reducer(PassThroughReducer())
@@ -176,7 +183,8 @@ _PLATFORM_GROUP = {"name": "MEHO-Platform-Admins", "path": "/MEHO-Platform-Admin
 
 async def _add(operator: Operator) -> dict[str, Any]:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=operator, connector_id=_CONNECTOR_ID, op_id=_ADD, target=target, params=_PARAMS
     )
@@ -339,7 +347,8 @@ async def test_a_keycloak_write_that_is_not_a_change_of_one_login_or_group_waits
     )
     assert descriptor is not None
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
 
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
@@ -446,8 +455,6 @@ async def test_a_change_of_rights_whose_params_carry_a_credential_waits(
 
     assert verdict.value == "needs-approval"
     assert params_write_credential(op_id, params) is True
-    asked = asked_of(descriptor, connector_id=_CONNECTOR_ID, target=None, params=params)
-    assert "credential_waits" in asked.op_class
 
 
 @pytest.mark.asyncio
@@ -465,8 +472,6 @@ async def test_a_client_update_without_a_credential_is_not_a_credential_write(
     params = {"client_id": "console-client", "representation": {"redirectUris": []}}
 
     assert params_write_credential("keycloak.client.update", params) is False
-    asked = asked_of(descriptor, connector_id=_CONNECTOR_ID, target=None, params=params)
-    assert "credential_waits" not in asked.op_class
 
 
 # -- a tenant admin's protocol mapper in the login realm ------------------------
@@ -498,7 +503,8 @@ async def _create_mapper(operator: Operator) -> tuple[dict[str, Any], respx.Rout
         },
     }
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
         mock.get(f"/admin/realms/{_REALM}/clients/{_CLIENT_UUID}").respond(

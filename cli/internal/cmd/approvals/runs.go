@@ -264,7 +264,7 @@ func fetchRunApproval(ctx context.Context, client *api.AuthedClient, id uuid.UUI
 // new sign-in and tries once more.
 func postRunApprove(ctx context.Context, client *api.AuthedClient, id uuid.UUID, signIn *approvalSignIn) (*api.RunApprovalRead, error) {
 	post := func() (*api.ApproveRunApprovalApiV1ServicePrincipalsRunApprovalsRunApprovalIdApprovePostResponse, error) {
-		token, err := signIn.bearer(ctx, false)
+		token, err := signIn.bearer(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -287,7 +287,6 @@ func postRunApprove(ctx context.Context, client *api.AuthedClient, id uuid.UUID,
 	if resp.JSON200 == nil {
 		return nil, &httpResponseError{statusCode: resp.StatusCode(), body: resp.Body}
 	}
-	signIn.approved(false)
 	return resp.JSON200, nil
 }
 

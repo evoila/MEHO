@@ -105,6 +105,7 @@ from meho_backplane.operations.ingest.shown_rows import RowNotAsShownError
 from meho_backplane.operations.tenant_operation_settings import (
     ConnectorIdAmbiguousError,
     DrawerCannotShowConnectorError,
+    OperationDisallowedByAllowlistError,
     ShownSetting,
     TenantOperationSettingNotFoundError,
     TenantOwnsConnectorError,
@@ -155,6 +156,7 @@ _SETTING_REFUSALS: Final = (
     TenantOwnsConnectorError,
     ConnectorIdAmbiguousError,
     DrawerCannotShowConnectorError,
+    OperationDisallowedByAllowlistError,
     TenantOperationSettingNotFoundError,
     RowNotAsShownError,
     AmbiguousConnectorScopeError,
@@ -432,7 +434,6 @@ async def submit_ungrouped_switch(
             op_id,
             EditOpBody(is_enabled=is_enabled),
             operator,
-            person_present=True,
             prefer=prefer,
             one_copy_only=True,
             in_no_group_only=True,

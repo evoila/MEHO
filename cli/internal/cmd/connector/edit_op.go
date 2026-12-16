@@ -372,7 +372,7 @@ func printEditOpWarnings(w io.Writer, warnings []api.EditOpWarning) {
 
 // freshSignInCode is the classifier the backplane puts at the start of
 // the 401 detail when an action needs a fresh sign-in (#4711).
-const freshSignInCode = "approval_off_needs_fresh_sign_in"
+const freshSignInCode = "needs_fresh_sign_in"
 
 // isFreshSignInRequired reports whether a 401 body is the fresh sign-in
 // refusal rather than an expired or invalid token.

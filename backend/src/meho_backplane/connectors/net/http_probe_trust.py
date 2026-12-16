@@ -37,6 +37,7 @@ from meho_backplane.connectors.net.allowlist import (
 )
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import Target
+from meho_backplane.targets.caller_view import rows_in_view
 
 __all__ = [
     "TRUST_RESPONSE_PROPERTIES",
@@ -133,7 +134,7 @@ async def resolve_probe_trust(tenant_id: UUID, params: dict[str, Any]) -> ProbeT
         names.add(vhost.lower())
 
     stmt = (
-        select(Target.name, Target.tls_ca_pin, Target.port)
+        select(Target)
         .where(
             Target.tenant_id == tenant_id,
             Target.deleted_at.is_(None),
@@ -143,7 +144,9 @@ async def resolve_probe_trust(tenant_id: UUID, params: dict[str, Any]) -> ProbeT
         .order_by(Target.name)
     )
     async with get_sessionmaker()() as session:
-        rows = (await session.execute(stmt)).all()
+        # Only a target inside the view of the caller counts: the answer
+        # names the target whose pin it used.
+        rows = await rows_in_view((await session.execute(stmt)).scalars().all())
     if not rows:
         return ProbeTrust()
     # Prefer the target registered with the probed port; else the first by name.

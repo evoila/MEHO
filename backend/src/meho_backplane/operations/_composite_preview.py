@@ -192,7 +192,7 @@ async def _target_read_connector(
     """
     if target is None or not preview_reads_target(descriptor.op_id):
         return None, None
-    if operator.tenant_role not in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
+    if operator.effective_tenant_role not in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
         return None, TARGET_READ_NOT_ALLOWED_NOTE
     verdict, _reason = await policy_gate(
         operator=operator,

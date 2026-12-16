@@ -43,6 +43,10 @@ from meho_backplane.operations.ingest.connector_registration import (
     resolved_profiled_connector_class,
 )
 from meho_backplane.operations.ingest.exceptions import ConnectorNotFoundError
+from meho_backplane.operations.ingest.op_allowlist import (
+    disallowed_ingested_op_ids,
+    is_ingested_row_allowed,
+)
 
 _log = structlog.get_logger(__name__)
 
@@ -69,6 +73,7 @@ __all__ = [
     "legacy_tenant_products",
     "load_group",
     "load_groups",
+    "load_ingested_rows_in_scope",
     "load_op",
     "load_ops_in_groups",
     "load_ops_outside_groups",
@@ -525,6 +530,29 @@ async def load_ingested_writes_in_scope(
     return list(result.scalars().all())
 
 
+async def load_ingested_rows_in_scope(
+    session: AsyncSession, scope: ConnectorScope
+) -> list[EndpointDescriptor]:
+    """Return every ingested descriptor row in *scope*, sorted by ``op_id``.
+
+    Used by the review payload so unknown-version or removed-catalog rows are
+    flagged even when they are reads or already marked ``destructive`` (#8129).
+    """
+    stmt = select(EndpointDescriptor).where(
+        EndpointDescriptor.product == scope.product,
+        EndpointDescriptor.version == scope.version,
+        EndpointDescriptor.impl_id == scope.impl_id,
+        EndpointDescriptor.source_kind == "ingested",
+    )
+    if scope.tenant_id is None:
+        stmt = stmt.where(EndpointDescriptor.tenant_id.is_(None))
+    else:
+        stmt = stmt.where(EndpointDescriptor.tenant_id == scope.tenant_id)
+    stmt = stmt.order_by(EndpointDescriptor.op_id)
+    result = await session.execute(stmt)
+    return list(result.scalars().all())
+
+
 # ---------------------------------------------------------------------------
 # Audit emission
 # ---------------------------------------------------------------------------
@@ -846,9 +874,20 @@ async def cascade_is_enabled(
         stmt = stmt.where(EndpointDescriptor.tenant_id.is_(None))
     else:
         stmt = stmt.where(EndpointDescriptor.tenant_id == scope.tenant_id)
-    if excluded_op_ids:
+    effective_excluded = list(excluded_op_ids)
+    if target:
+        effective_excluded.extend(
+            await disallowed_ingested_op_ids(
+                session,
+                tenant_id=scope.tenant_id,
+                product=scope.product,
+                version=scope.version,
+                impl_id=scope.impl_id,
+            )
+        )
+    if effective_excluded:
         stmt = stmt.where(
-            EndpointDescriptor.op_id.notin_(excluded_op_ids),
+            EndpointDescriptor.op_id.notin_(effective_excluded),
         )
     # The cast is to CursorResult because AsyncSession.execute is
     # typed to return the generic Result whose rowcount mypy can't
@@ -952,6 +991,11 @@ def apply_op_overrides(
         fields_updated.append("custom_description")
         _mark_admin_edited(op_row, "custom_description")
     if is_enabled is not None:
+        if is_enabled and not is_ingested_row_allowed(op_row):
+            raise ValueError(
+                f"Cannot enable ingested operation {op_row.op_id!r}: it is excluded by "
+                "the product's catalog allowlist or has an unknown rules version."
+            )
         op_row.is_enabled = is_enabled
         fields_updated.append("is_enabled")
     if llm_instructions is not None:

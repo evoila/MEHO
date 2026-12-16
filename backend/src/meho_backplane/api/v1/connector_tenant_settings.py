@@ -56,6 +56,7 @@ from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import authorize_tenant_scope, require_role
 from meho_backplane.operations.tenant_operation_settings import (
     ConnectorIdAmbiguousError,
+    OperationDisallowedByAllowlistError,
     TenantOperationSettingItem,
     TenantOperationSettingNotFoundError,
     TenantOperationSettingsResponse,
@@ -108,13 +109,19 @@ _SERVICE_ERRORS = (
     TenantOwnsConnectorError,
     ConnectorIdAmbiguousError,
     TenantOperationSettingNotFoundError,
+    OperationDisallowedByAllowlistError,
 )
 
 
 def _http_error(
-    exc: TenantOwnsConnectorError | ConnectorIdAmbiguousError | TenantOperationSettingNotFoundError,
+    exc: (
+        TenantOwnsConnectorError
+        | ConnectorIdAmbiguousError
+        | TenantOperationSettingNotFoundError
+        | OperationDisallowedByAllowlistError
+    ),
 ) -> HTTPException:
-    """Map a service error to 409 (the tenant's own rows, or an id of two connectors) or 404."""
+    """Map a service error to 409, 422, or 404."""
     if isinstance(exc, TenantOwnsConnectorError):
         return HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
@@ -124,6 +131,11 @@ def _http_error(
         return HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail={"detail": "connector_id_ambiguous", "message": exc.message},
+        )
+    if isinstance(exc, OperationDisallowedByAllowlistError):
+        return HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"detail": "operation_disallowed_by_allowlist", "message": exc.message},
         )
     return HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=exc.message)
 

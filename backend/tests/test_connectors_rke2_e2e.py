@@ -39,6 +39,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from typing import Any
+from unittest.mock import AsyncMock
 
 import asyncssh
 import pytest
@@ -53,8 +54,9 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations.dispatcher import set_default_reducer
-from meho_backplane.operations.meta_tools import call_operation
+from meho_backplane.operations.meta_tools import call_operation, call_operation_with_approval
 from meho_backplane.operations.reducer import PassThroughReducer
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 # ---------------------------------------------------------------------------
 # Module-level key material (generated once per session)
@@ -523,7 +525,7 @@ async def test_rke2_e2e_config_get_dispatches_ok_and_redacts(
     masked before it can reach the result envelope (and therefore the audit
     ``raw_payload``, which stores the raw handler result).
     """
-    result = await call_operation(
+    result = await call_operation_with_approval(
         _OPERATOR,
         {
             "connector_id": _CONNECTOR_ID,
@@ -546,11 +548,35 @@ async def test_rke2_e2e_config_get_dispatches_ok_and_redacts(
 
 
 @pytest.mark.asyncio
+async def test_rke2_e2e_config_get_waits_for_a_person(
+    rke2_e2e: _Rke2E2EBundle,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A call of rke2.node.config.get waits for approval, and no command runs."""
+    ran = AsyncMock(side_effect=AssertionError("no command may run while the call waits"))
+    monkeypatch.setattr(Rke2SshConnector, "_run_command", ran)
+    result = await call_operation(
+        _OPERATOR,
+        {
+            "connector_id": _CONNECTOR_ID,
+            "op_id": "rke2.node.config.get",
+            "target": {"name": _TARGET_NAME},
+            "params": {},
+        },
+    )
+    assert result["status"] == "awaiting_approval", result
+    assert result.get("extras", {}).get("approval_request_id")
+    assert result.get("result") is None
+    ran.assert_not_called()
+    assert _CONFIG_TOKEN_CANARY not in repr(result)
+
+
+@pytest.mark.asyncio
 async def test_rke2_e2e_config_get_read_failure_is_an_error(
     rke2_e2e: _Rke2E2EBundle,
 ) -> None:
     """A config file the login may not read ends the call as an error, not OK."""
-    result = await call_operation(
+    result = await call_operation_with_approval(
         _OPERATOR,
         {
             "connector_id": _CONNECTOR_ID,
@@ -571,7 +597,7 @@ async def test_rke2_e2e_config_get_cannot_check_is_an_error(
     rke2_e2e: _Rke2E2EBundle,
 ) -> None:
     """A path the login cannot check ends the call as an error, not as an empty answer."""
-    result = await call_operation(
+    result = await call_operation_with_approval(
         _OPERATOR,
         {
             "connector_id": _CONNECTOR_ID,
@@ -592,7 +618,7 @@ async def test_rke2_e2e_config_get_yaml_error_holds_no_token(
     rke2_e2e: _Rke2E2EBundle, path: str
 ) -> None:
     """A YAML read error ends as an error, and the token is in no part of the answer."""
-    result = await call_operation(
+    result = await call_operation_with_approval(
         _OPERATOR,
         {
             "connector_id": _CONNECTOR_ID,
@@ -611,7 +637,7 @@ async def test_rke2_e2e_config_get_not_utf8_is_invalid_yaml(
     rke2_e2e: _Rke2E2EBundle,
 ) -> None:
     """Raw output that is not UTF-8 ends as "not valid YAML" with the path, and no file text."""
-    result = await call_operation(
+    result = await call_operation_with_approval(
         _OPERATOR,
         {
             "connector_id": _CONNECTOR_ID,
@@ -661,7 +687,8 @@ async def test_rke2_e2e_etcd_snapshot_save_runs_once_approved(
     """An approved rke2.etcd-snapshot.save runs and returns the snapshot name + path."""
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        resolved = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            resolved = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     result = (
         await dispatch(
             operator=_OPERATOR,
@@ -749,7 +776,8 @@ def _fake_vault_write(version: int = 3):
 async def _dispatch_rotate(bundle: _Rke2E2EBundle, *, approved: bool) -> dict[str, Any]:
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        resolved = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            resolved = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     # The sudo credential resolves off the target's Vault secret; the seeded
     # connector's _auth_config doesn't cover _resolve_secret, so stub it.
     with patch.object(

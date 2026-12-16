@@ -47,6 +47,7 @@ from meho_backplane.operations._audit import reveal_secret_var
 from meho_backplane.operations._secret_values import hide_secret_values
 from meho_backplane.redaction.secret_text import hide_secret_text, hide_secret_text_leaves
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 # Made-up values, built from parts so secret scanners do not flag the source.
 _FAKE = "FAKE" + "-made-up-7731"
@@ -224,6 +225,9 @@ async def _register(
 
 
 async def _read(operator: Operator, *, reveal: bool, op_id: str = "k8s.configmap.info") -> Any:
+    # An agent needs a grant. With it, a ``safe`` read runs at once.
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(operator.tenant_id, operator.sub)
     params: dict[str, Any] = {"name": "app"}
     if reveal:
         params["reveal_secret"] = True

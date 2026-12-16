@@ -47,7 +47,7 @@ from uuid import UUID
 import structlog
 from fastapi import Depends, HTTPException, Request, status
 
-from meho_backplane.auth.approval_sign_in import ApprovalAuth, check_fresh_approval_sign_in
+from meho_backplane.auth.approval_sign_in import ApprovalAuth, approval_sign_in_auth
 from meho_backplane.auth.operator import Operator, TenantRole, is_human_principal
 from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.settings import get_settings
@@ -472,26 +472,18 @@ def require_human_principal(
     return operator
 
 
-async def require_fresh_approval_sign_in(
+def require_approval_sign_in(
     operator: Operator = Depends(verify_jwt_and_bind),
 ) -> ApprovalAuth:
-    """FastAPI dependency: the token must come from a fresh approval sign-in (#3979, #5515).
+    """FastAPI dependency: the token must be a person's token of the approval client.
 
     Returns the :class:`~meho_backplane.auth.approval_sign_in.ApprovalAuth`
-    the route passes on to the approvals service, or raises ``401`` with
-    the RFC 9470 challenge. Attach it after :func:`require_human_principal`
-    so a machine principal still gets its ``403`` first. Only for approve:
-    a reject never runs anything and needs no fresh sign-in.
+    the route passes on to the approvals service, or raises ``401``
+    ``approval_sign_in_required`` with the RFC 9470 challenge
+    (:func:`~meho_backplane.auth.approval_sign_in.approval_sign_in_auth`).
+    Nothing else about the sign-in is asked. Attach it after
+    :func:`require_human_principal` so a machine principal still gets its
+    ``403`` first. Only for approve: a reject never runs anything and needs
+    no approval sign-in.
     """
-    # Imported here: the check reads Keycloak through the Keycloak connector
-    # package, and loading that package registers the connector.
-    from meho_backplane.auth.approval_sign_in_flow import sign_in_level_in_force
-
-    settings = get_settings()
-    level = await sign_in_level_in_force(settings)
-    return check_fresh_approval_sign_in(
-        operator,
-        settings,
-        level_in_force=level.in_force,
-        level_check_failed=level.check_failed,
-    )
+    return approval_sign_in_auth(operator, get_settings())

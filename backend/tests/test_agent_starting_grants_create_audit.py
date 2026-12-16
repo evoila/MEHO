@@ -26,7 +26,6 @@ from tests.test_agent_starting_grants import (  # noqa: F401 -- the autouse fixt
     _seed_tenants,
     _settings_env,
     _stub_vault_write,
-    _switch,
     client,
 )
 
@@ -34,11 +33,9 @@ from tests.test_agent_starting_grants import (  # noqa: F401 -- the autouse fixt
 @pytest.mark.asyncio
 async def test_rest_create_names_the_agent_that_gets_the_grants(
     client: TestClient,  # noqa: F811 -- the fixture imported above
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
-    _switch(monkeypatch, "on")
     resp = _post(client, "/api/v1/agents", _definition(sub, {"set": "read-everything"}))
     assert resp.status_code == 201, resp.text
     audit = (await _audit_rows())[-1].payload
@@ -48,12 +45,9 @@ async def test_rest_create_names_the_agent_that_gets_the_grants(
 
 
 @pytest.mark.asyncio
-async def test_mcp_create_names_the_agent_that_gets_the_grants(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_mcp_create_names_the_agent_that_gets_the_grants() -> None:
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
-    _switch(monkeypatch, "on")
     structlog.contextvars.clear_contextvars()
     await _create_handler(_operator(), _definition(sub, {"set": "read-everything"}))
     bound = structlog.contextvars.get_contextvars()

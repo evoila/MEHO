@@ -18,8 +18,11 @@ the signed-in session only.
 Every form is a plain ``POST`` form with the CSRF token and the page's
 tenant (``meho_tenant``) in hidden fields, so it works without
 JavaScript, and a form from a page of another tenant gets ``409``. When
-MEHO cannot read the block list, the page and both steps of an unblock
-answer ``503`` with ``principal_block_check_unavailable``. A
+MEHO cannot read the block list, the page, the block form and both steps
+of an unblock give the answer of the shared handler
+(:mod:`meho_backplane.api.block_list_unreadable`): the console's error
+page for a page that the browser opens, else ``503`` with
+``principal_block_check_unavailable``. No block is stored or removed. A
 change answers ``303`` back to the page. The unblock button of a row
 opens a confirm page first; only the form of that page (``confirm=yes``)
 removes blocks. That form carries the set of blocks the page showed
@@ -32,9 +35,9 @@ tenant of that block, with a fresh sign-in. It removes only the block of
 that tenant. A block in every tenant stays until another platform admin
 removes it. A tenant admin cannot remove a block on their own login.
 Another tenant admin of that tenant removes a block of that tenant, and a
-platform admin with `tenant_admin` in the current tenant removes every
-block of another login, on the Blocked people page or with
-`meho principal unblock`. Only a platform admin removes a block in every
+platform admin removes every block of another login, on the Blocked people
+page or with `meho principal unblock`, whatever their role group in the
+current tenant is. Only a platform admin removes a block in every
 tenant. Each block and unblock writes one audit row named
 ``principal.block`` or ``principal.unblock``. The row names the console
 route of the form, not the REST route; the request record of the form
@@ -56,7 +59,6 @@ from meho_backplane.auth.principal_block import (
     BlockedPerson,
     BlockSetChangedError,
     CannotBlockSelfError,
-    PrincipalBlockUnavailableError,
     PrincipalNotBlockedError,
     UnknownLoginError,
     block_principal,
@@ -93,9 +95,9 @@ _OWN_LOGIN_UNBLOCK = (
     "A block in every tenant stays until another platform admin removes it. "
     "A tenant admin cannot remove a block on their own login. "
     "Another tenant admin of that tenant removes a block of that tenant, "
-    "and a platform admin with `tenant_admin` in the current tenant "
-    "removes every block of another login, "
-    "on the Blocked people page or with `meho principal unblock`. "
+    "and a platform admin removes every block of another login, "
+    "on the Blocked people page or with `meho principal unblock`, "
+    "whatever their role group in the current tenant is. "
     "Only a platform admin removes a block in every tenant."
 )
 _CONFIRMED = "yes"
@@ -139,8 +141,8 @@ async def _page(
     context = {
         "page_title": "Blocked people",
         "active_surface": "blocked-people",
-        "blocked": await _readable_blocks(operator),
-        "agents": await _readable_agents(operator),
+        "blocked": await list_blocked(operator),
+        "agents": await agents_in_reach(operator),
         "scope_all": BLOCK_SCOPE_ALL,
         "platform_admin": operator.platform_admin,
         "own_sub": operator.sub,
@@ -156,22 +158,6 @@ async def _page(
     )
     _set_csrf_cookie(response, token)
     return response
-
-
-async def _readable_blocks(operator: Operator) -> list[BlockedPerson]:
-    """The blocks the admin may see; ``503`` when MEHO cannot read the list."""
-    try:
-        return await list_blocked(operator)
-    except PrincipalBlockUnavailableError as exc:
-        raise _unavailable() from exc
-
-
-async def _readable_agents(operator: Operator) -> list[str]:
-    """The agents the admin may pick; ``503`` when MEHO cannot read them."""
-    try:
-        return await agents_in_reach(operator)
-    except PrincipalBlockUnavailableError as exc:
-        raise _unavailable() from exc
 
 
 def _picked_or_typed(agent: str, sub: str) -> tuple[str, dict[str, str]]:
@@ -217,8 +203,6 @@ async def block_person(
             errors = {field: _SELF_BLOCK_MESSAGE}
         except UnknownLoginError as exc:
             errors = {field: str(exc)}
-        except PrincipalBlockUnavailableError as exc:
-            raise _unavailable() from exc
         else:
             return _back_to_page()
     values = {"sub": sub, "agent": agent, "reason": reason}
@@ -258,13 +242,6 @@ def _not_blocked() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="principal_not_blocked")
 
 
-def _unavailable() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="principal_block_check_unavailable",
-    )
-
-
 async def unblock_person(
     request: Request,
     sub: str = Form(min_length=1, max_length=255),
@@ -278,15 +255,13 @@ async def unblock_person(
     if confirm == _CONFIRMED:
         try:
             await unblock_principal(operator, sub, shown=shown, route=("POST", _UNBLOCK_PAGE))
-        except PrincipalBlockUnavailableError as exc:
-            raise _unavailable() from exc
         except PrincipalNotBlockedError as exc:
             raise _not_blocked() from exc
         except BlockSetChangedError:
             pass
         else:
             return _back_to_page()
-    blocks = [b for b in await _readable_blocks(operator) if b.sub == sub]
+    blocks = [b for b in await list_blocked(operator) if b.sub == sub]
     if not blocks:
         raise _not_blocked()
     return await _confirm_page(
@@ -306,10 +281,11 @@ _JSON_OR_TEXT = {**_JSON_DETAIL, "text/plain": {"schema": {"type": "string"}}}
 _UNREADABLE: dict[int | str, dict[str, Any]] = {
     503: {
         "description": (
-            "MEHO cannot read the block list now. The page answers with JSON; "
-            "the session check before the page answers with plain text."
+            "MEHO cannot read the block list now. A page that the browser opens "
+            "shows the console's error page, with the status 500; any other "
+            "request gets this JSON answer."
         ),
-        "content": _JSON_OR_TEXT,
+        "content": _JSON_DETAIL,
     }
 }
 _OTHER_TENANT: dict[int | str, dict[str, Any]] = {

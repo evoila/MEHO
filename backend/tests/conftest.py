@@ -44,8 +44,9 @@ import shutil
 import sys
 import time
 import warnings
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Final
 
 import httpx
@@ -383,6 +384,26 @@ def _default_approval_handoff_encryption_key(
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def approval_step_counter(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Count approval steps in memory, one new counter store for each test.
+
+    A touch start and a decision call always count on the shared Valkey
+    (``operations/approval_rate_limit.py``), whatever
+    ``APPROVAL_PRESENCE_TOUCH`` says. A test has no Valkey, and a touch
+    start that cannot be counted does not start. A test that needs a
+    Valkey that is down replaces ``get_broadcast_client`` of that module
+    itself. Returns the store.
+    """
+    from tests._runner_enroll_fakes import FakeValkey
+
+    fake = FakeValkey()
+    monkeypatch.setattr(
+        "meho_backplane.operations.approval_rate_limit.get_broadcast_client", lambda: fake
+    )
+    return fake
+
+
 @pytest.fixture(scope="session")
 def _shared_model_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> str:
     """A single fastembed cache dir reused by every test in the worker.
@@ -580,36 +601,6 @@ def _keycloak_answers_the_managed_realm(
 @pytest.fixture
 def real_managed_realm_check() -> None:
     """Opt out: the connector really reads the realm before it uses it."""
-
-
-@pytest.fixture(autouse=True)
-def _no_background_compare_write(
-    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
-) -> None:
-    """Drop the write of a policy compare result that would start in the background.
-
-    A test that calls the shadow run of the old policy evaluator
-    starts that write on the request's event loop. A test client used
-    without ``with client:`` closes that loop right after the request, and
-    a write cut off in the close can keep the loop thread alive until the
-    test times out. A write that waits for a session's close runs inside
-    the request, so it still runs. A test of the stored compare results
-    requests :func:`real_compare_write` to opt out.
-    """
-    if "real_compare_write" in request.fixturenames:
-        return
-    from meho_backplane.policy import shadow, shadow_results
-
-    def _record_soon(operator: Any, *, after: Any = None, **kwargs: Any) -> None:
-        if after is not None:
-            shadow_results.record_soon(operator, after=after, **kwargs)
-
-    monkeypatch.setattr(shadow, "record_soon", _record_soon)
-
-
-@pytest.fixture
-def real_compare_write() -> None:
-    """Opt out: a policy compare result is written in the background, as in MEHO."""
 
 
 @pytest.fixture(autouse=True)
@@ -1067,16 +1058,58 @@ def _reset_test_mode_banner() -> Iterator[None]:
     set_yolo_banner_on(False)
 
 
-@pytest.fixture(autouse=True)
-def _isolate_global_registries() -> Iterator[None]:
+type _Table = dict[Any, Any] | set[Any] | list[Any]
+
+
+def _copy_of_table(value: Any) -> Any:
+    """A copy of *value* when it is a dict, a set or a list; a table inside it is copied too."""
+    if isinstance(value, dict):
+        return {key: _copy_of_table(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_of_table(item) for item in value]
+    if isinstance(value, set):
+        return set(value)
+    return value
+
+
+def _save_tables(module: ModuleType) -> list[tuple[str, _Table, _Table]]:
+    """Every module-level dict, set and list of *module*: its name, the object and a copy."""
+    return [
+        (name, value, _copy_of_table(value))
+        for name, value in vars(module).items()
+        if isinstance(value, dict | set | list) and not name.startswith("__")
+    ]
+
+
+def _restore_tables(module: ModuleType, saved: list[tuple[str, _Table, _Table]]) -> None:
+    """Give each saved table its saved content again, under its name in *module*.
+
+    The content goes back into the object that was there at the save, so
+    every holder of that object sees it. The name is bound to that object
+    again, also when a test bound it to another one.
+    """
+    for name, table, content in saved:
+        if isinstance(table, list):
+            table[:] = content
+        else:
+            table.clear()
+            table.update(content)
+        setattr(module, name, table)
+
+
+def isolate_global_registries() -> Generator[None]:
     """Snapshot/restore every process-global registry around each test.
+
+    The body of the autouse fixture :func:`_isolate_global_registries`,
+    as a plain generator: ``next`` saves, the next ``next`` puts back. A
+    test that checks the save and the restore drives it directly.
 
     The backplane keeps mutable module-level registries that the app
     lifespan and ``@register_*`` decorators populate:
     ``mcp.registry._TOOLS`` / ``_RESOURCES``,
     ``connectors.registry._REGISTRY`` / ``_REGISTRY_V2`` / ``_TENANT_REGISTRY``,
     ``operations.typed_register._TYPED_OP_REGISTRARS``,
-    ``operations._preview._PREVIEW_BUILDERS`` / ``_PERMISSION_PREFLIGHTS``,
+    every table of ``operations._preview`` (:func:`_save_tables`),
     ``operations._park_check._PARK_CHECKS``,
     ``operations.ingest.safety_floors._FLOORS``,
     and the dispatcher's per-process caches
@@ -1146,8 +1179,11 @@ def _isolate_global_registries() -> Iterator[None]:
     # ``test_all_eight_write_composites_register_a_preview_builder`` saw its
     # ``is``-identity check fail under ``--dist loadscope`` bucketing. Snapshot
     # + restore them with the other process-global registries.
-    preview_builders = dict(preview_reg._PREVIEW_BUILDERS)
-    permission_preflights = dict(preview_reg._PERMISSION_PREFLIGHTS)
+    # Every table of the module is covered, not a list of names: the set of
+    # marks (``_BLAST_RADIUS_PREVIEWS``) and the other tables are read by
+    # tests that look at every registered operation, and a table that is
+    # added to the module later is covered at once.
+    preview_tables = _save_tables(preview_reg)
     park_checks = dict(park_check_reg._PARK_CHECKS)
     # Connector safety floors register as an import side effect. A test that
     # clears the connector registry and re-imports one connector leaves only
@@ -1172,15 +1208,18 @@ def _isolate_global_registries() -> Iterator[None]:
         handler_resolve._HANDLER_CACHE.update(handler_cache)
         handler_resolve._CONNECTOR_INSTANCE_CACHE.clear()
         handler_resolve._CONNECTOR_INSTANCE_CACHE.update(instance_cache)
-        preview_reg._PREVIEW_BUILDERS.clear()
-        preview_reg._PREVIEW_BUILDERS.update(preview_builders)
-        preview_reg._PERMISSION_PREFLIGHTS.clear()
-        preview_reg._PERMISSION_PREFLIGHTS.update(permission_preflights)
+        _restore_tables(preview_reg, preview_tables)
         park_check_reg._PARK_CHECKS.clear()
         park_check_reg._PARK_CHECKS.update(park_checks)
         safety_floors_reg._FLOORS.clear()
         safety_floors_reg._FLOORS.update(ingest_safety_floors)
         set_default_reducer(default_reducer)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_global_registries() -> Iterator[None]:
+    """Snapshot/restore every process-global registry (:func:`isolate_global_registries`)."""
+    yield from isolate_global_registries()
 
 
 @pytest.fixture(autouse=True)
@@ -1722,3 +1761,28 @@ def _no_similar_kb_entries(
 @pytest.fixture
 def real_similar_check() -> None:
     """Opt out of :func:`_no_similar_kb_entries`: run the real similar-entries search."""
+
+
+_BACKEND_DIR: Final = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def _target_view_of_listed_test_files(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Bind the view of the whole tenant for a test file on the one list.
+
+    The list is ``tests/_target_view_test_default.py``: test files that read
+    targets with no entrance. Every other test gets no view, so a missing
+    binding at an entrance fails its test.
+    """
+    from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
+    from tests._target_view_test_default import NO_ENTRANCE_FILES
+
+    test_file = Path(str(request.node.path)).resolve()
+    if not test_file.is_relative_to(_BACKEND_DIR):
+        yield
+        return
+    if test_file.relative_to(_BACKEND_DIR).as_posix() not in NO_ENTRANCE_FILES:
+        yield
+        return
+    with bound_target_view(WHOLE_TENANT):
+        yield

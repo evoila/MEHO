@@ -39,7 +39,6 @@ from tests.test_ui_agent_starting_grants import (
     _create_form,
     _grant_rows,
     _seed_target,
-    _switch,
     requires_node,
 )
 from tests.test_ui_agent_starting_grants_audit import _audited_app  # noqa: F401 -- autouse
@@ -76,10 +75,7 @@ def _post_create(**extra: Any) -> Any:
         mock.stop()
 
 
-def test_refused_edit_audit_row_has_status_422_and_no_grant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+def test_refused_edit_audit_row_has_status_422_and_no_grant() -> None:
     _seed_definition_and_new_agent()
     response = _patch(
         "agent-new", starting_grants="read-targets", starting_grant_targets=["no-such-target"]
@@ -91,18 +87,14 @@ def test_refused_edit_audit_row_has_status_422_and_no_grant(
     assert _grant_rows("agent-new") == []
 
 
-def test_saved_edit_audit_row_has_status_204(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch(monkeypatch, "on")
+def test_saved_edit_audit_row_has_status_204() -> None:
     _seed_definition_and_new_agent()
     response = _patch("agent-new", starting_grants="read-everything")
     assert response.status_code == 204, response.text
     assert _audit_row("agent.edit").status_code == 204
 
 
-def test_refused_create_audit_row_has_status_422_and_no_grant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+def test_refused_create_audit_row_has_status_422_and_no_grant() -> None:
     _seed_principal(tenant_id=_TENANT_A, keycloak_client_id="agent-triage")
     response = _post_create(
         starting_grants="read-targets", starting_grant_targets=["no-such-target"]
@@ -133,10 +125,7 @@ def _swap_hook(page_text: str) -> str:
 
 @requires_node
 @pytest.mark.parametrize("path", ["/ui/agents", "/ui/agents/triage"])
-def test_the_modal_container_swaps_a_422_answer_in(
-    monkeypatch: pytest.MonkeyPatch, path: str
-) -> None:
-    _switch(monkeypatch, "on")
+def test_the_modal_container_swaps_a_422_answer_in(path: str) -> None:
     _seed_definition_and_new_agent()
     client, mock, csrf = _admin_client()
     try:

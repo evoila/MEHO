@@ -44,6 +44,7 @@ handler, both with the same :class:`SecondaryTargetWrite`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
@@ -79,6 +80,7 @@ __all__ = [
     "secondary_target_refusal",
     "seen_by_caller",
     "target_viewer",
+    "text_for_others",
 ]
 
 #: The key of the requester record that holds the MCP profile of the session
@@ -88,6 +90,20 @@ MCP_PROFILE_KEY = "mcp_profile"
 
 #: What others read when the MCP profile of the session that asked refuses a call.
 _ASKER_PROFILE_REFUSES = "the MCP profile of the session that asked does not allow it"
+
+#: A refusal text that names the MCP profile of a session: ``your '<name>' profile``.
+_PROFILE_NAMED = re.compile(r"your '[^']*' profile")
+
+
+def text_for_others(text: str | None) -> str | None:
+    """*text* as another login reads it: a text that names an MCP profile is one fixed text.
+
+    The fixed text names no profile. Every other text comes back as it is.
+    """
+    if isinstance(text, str) and _PROFILE_NAMED.search(text):
+        return _ASKER_PROFILE_REFUSES
+    return text
+
 
 _log = structlog.get_logger(__name__)
 
@@ -106,8 +122,10 @@ class _Requester(NamedTuple):
     """The requester of an approved request.
 
     ``sub``, ``act`` and ``kind`` come from the approval row. ``subject`` is
-    the card's ``permission_preflight["requester"]`` record, or ``None`` when
-    the card has none or its ``sub`` does not match the row.
+    MEHO's own record of who asked, read with
+    :func:`~meho_backplane.operations.approval_queue.requester_of`, or
+    ``None`` when the card has none or its ``sub`` does not match the row.
+    ``caller_kind`` is the kind of session the request records.
     """
 
     tenant_id: Any
@@ -116,6 +134,8 @@ class _Requester(NamedTuple):
     subject: Mapping[str, Any] | None
     #: The row's ``principal_kind``; ``None`` on a row parked before it existed.
     kind: str | None = None
+    #: The kind of session that asked (``proposed_effect["caller_kind"]``).
+    caller_kind: str | None = None
 
 
 #: The requester of the approved request a reviewer is running. Bound by
@@ -170,7 +190,9 @@ async def _refusal(
         if verdict is PermissionVerdict.NEEDS_APPROVAL and approved:
             continue  # satisfied by this operation's own approval
         if for_others and reason is not None:
-            profile_reason = await _profile_denial(operator, descriptor, write.connector_id, target)
+            profile_reason = await _profile_denial(
+                operator, descriptor, write.connector_id, target, None
+            )
             reason = _ASKER_PROFILE_REFUSES if reason == profile_reason else reason
         if verdict is PermissionVerdict.NEEDS_APPROVAL:
             return (
@@ -189,6 +211,7 @@ def requester_subject(operator: Operator) -> dict[str, Any]:
         "principal_kind": operator.principal_kind.value,
         "client_id": operator.client_id,
         "tenant_role": operator.tenant_role.value,
+        "platform_admin": operator.platform_admin,
         "act": resolve_actor_sub(),
         MCP_PROFILE_KEY: operator.mcp_tool_profile,
     }
@@ -207,8 +230,11 @@ def card_without_asker_profile(effect: dict[str, Any]) -> dict[str, Any]:
     The profile is part of the stored record that the run of the request
     uses. It is taken out of each record of who asked that a card can hold:
     the one the card shows under ``permission_preflight["requester"]``, and
-    the two MEHO keeps for its own checks. A new dict; the stored card is
-    never changed. *effect* itself when no record holds a profile.
+    the two MEHO keeps for its own checks. A refusal text of the card that
+    names a profile (``permission_preflight["requester_reason"]``, as a card
+    of an earlier release holds it) is shown as
+    one fixed text that names no profile. A new dict; the stored card is
+    never changed. *effect* itself when nothing names a profile.
     """
     from meho_backplane.operations._preview import (
         AGENT_REQUESTER_RECORD_KEY,
@@ -222,9 +248,15 @@ def card_without_asker_profile(effect: dict[str, Any]) -> dict[str, Any]:
             shown[key] = record
     preflight = effect.get("permission_preflight")
     if isinstance(preflight, Mapping):
+        changed: dict[str, Any] = {}
         record = _without_profile(preflight.get("requester"))
         if record is not preflight.get("requester"):
-            shown["permission_preflight"] = {**preflight, "requester": record}
+            changed["requester"] = record
+        reason = preflight.get("requester_reason")
+        if text_for_others(reason) is not reason:
+            changed["requester_reason"] = text_for_others(reason)
+        if changed:
+            shown["permission_preflight"] = {**preflight, **changed}
     return {**effect, **shown} if shown else effect
 
 
@@ -272,13 +304,8 @@ def _run_starter(operator: Operator) -> tuple[Operator, str | None] | None:
     requester = resume_requester_var.get()
     if requester is None or requester.subject is None or requester.sub == operator.sub:
         return None
-    bound = _Requester(
-        operator.tenant_id, requester.sub, requester.act, requester.subject, requester.kind
-    )
-    try:
-        return _requester_operator(bound, requester.subject), requester.act
-    except (KeyError, TypeError, ValueError):
-        return None
+    rebuilt = _asker(operator.tenant_id, requester)
+    return None if rebuilt is None else (rebuilt, requester.act)
 
 
 #: The answer when a run after an approval cannot tell who asked for it.
@@ -305,6 +332,28 @@ NO_ASKER_FOR_THE_TARGET = (
 def _asker(tenant_id: Any, requester: ResumeRequester | None) -> Operator | None:
     """The one who asked for a request, rebuilt from the request's record.
 
+    The one rebuild of who asked (:func:`_rebuilt_asker`), for a requester
+    read with :func:`~meho_backplane.operations.approval_queue.requester_of`.
+    ``None`` when the request has no readable record of who asked, of that
+    kind of session or of that profile.
+    """
+    if requester is None:
+        return None
+    return _rebuilt_asker(
+        _Requester(
+            tenant_id,
+            requester.sub,
+            requester.act,
+            requester.subject,
+            requester.kind,
+            requester.caller_kind,
+        )
+    )
+
+
+def _rebuilt_asker(requester: _Requester) -> Operator | None:
+    """The one rebuild of who asked, for every reader of the record.
+
     With the kind of session the request records (``caller_kind``: the web
     console, a token, an agent) and the MCP profile of that session.
     ``None`` when the request has no readable record of who asked, of that
@@ -312,13 +361,10 @@ def _asker(tenant_id: Any, requester: ResumeRequester | None) -> Operator | None
     """
     from meho_backplane.caller_kinds import CALLER_KINDS
 
-    if requester is None or requester.subject is None:
+    if requester.subject is None or requester.caller_kind not in CALLER_KINDS:
         return None
-    if requester.caller_kind not in CALLER_KINDS:
-        return None
-    bound = _Requester(tenant_id, requester.sub, requester.act, requester.subject, requester.kind)
     try:
-        rebuilt = _requester_operator(bound, requester.subject)
+        rebuilt = _requester_operator(requester, requester.subject)
     except (KeyError, TypeError, ValueError):
         return None
     return rebuilt.model_copy(update={"in_code_kind": requester.caller_kind})
@@ -413,24 +459,23 @@ def bind_approved_requester(request: ApprovalRequest) -> Iterator[None]:
     """Bind *request*'s requester while a reviewer runs it.
 
     Who asked comes from the row (``principal_sub`` / ``principal_act``).
-    The card's requester record
-    (:func:`~meho_backplane.operations._preview.stored_requester_record`)
-    is kept only when its ``sub`` matches the row. Operations that
-    call :func:`secondary_target_refusal` read the binding, and so does the
+    The record of who asked is read with
+    :func:`~meho_backplane.operations.approval_queue.requester_of`.
+    Operations that call :func:`secondary_target_refusal` read the binding,
+    and so does the
     step check of an agent's approved multi-step call
     (:func:`approved_agent_requester`, #6314).
     """
-    from meho_backplane.operations._preview import stored_requester_record
+    from meho_backplane.operations.approval_queue import requester_of
 
-    subject = stored_requester_record(request.proposed_effect)
-    if not isinstance(subject, Mapping) or subject.get("sub") != request.principal_sub:
-        subject = None
+    saved = requester_of(request)
     requester = _Requester(
         request.tenant_id,
-        request.principal_sub,
-        request.principal_act,
-        subject,
-        request.principal_kind,
+        saved.sub,
+        saved.act,
+        saved.subject,
+        saved.kind,
+        saved.caller_kind,
     )
     token = _approved_requester_var.set(requester)
     try:
@@ -463,13 +508,7 @@ def approved_agent_requester() -> tuple[Operator | None, str | None] | None:
         return None
     if requester.kind != PrincipalKind.AGENT.value and requester.act is None:
         return None
-    if requester.subject is None:
-        return None, requester.act
-    try:
-        principal = _requester_operator(requester, requester.subject)
-    except (KeyError, TypeError, ValueError):
-        return None, requester.act
-    return principal, requester.act
+    return _rebuilt_asker(requester), requester.act
 
 
 def approved_requester_subject() -> dict[str, Any] | None:
@@ -506,7 +545,9 @@ def _requester_operator(requester: _Requester, subject: Mapping[str, Any]) -> Op
     """Rebuild the requester as an :class:`Operator` for the policy gate.
 
     With the MCP profile of the session that asked, so the gate and every
-    target lookup see what that session saw.
+    target lookup see what that session saw. Only a person comes back as a
+    Platform Admin, and only when the record says so; a record with no such
+    key is not a Platform Admin.
     """
     kind = PrincipalKind(subject["principal_kind"])
     return Operator(
@@ -514,6 +555,7 @@ def _requester_operator(requester: _Requester, subject: Mapping[str, Any]) -> Op
         raw_jwt="",
         tenant_id=requester.tenant_id,
         tenant_role=TenantRole(subject["tenant_role"]),
+        platform_admin=kind is PrincipalKind.USER and subject.get("platform_admin") is True,
         principal_kind=kind,
         client_id=subject.get("client_id"),
         mcp_tool_profile=_recorded_profile(subject),
@@ -543,9 +585,8 @@ async def _approved_requester_refusal(
             f"{cannot_check} (the approval card has no requester record for "
             f"{requester.sub!r}) -- ask again so a new request records it"
         )
-    try:
-        principal = _requester_operator(requester, requester.subject)
-    except (KeyError, TypeError, ValueError):
+    principal = _rebuilt_asker(requester)
+    if principal is None:
         return f"{cannot_check} (the approval card's requester record is unreadable)"
     with structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: requester.act}):
         reason = await _refusal(

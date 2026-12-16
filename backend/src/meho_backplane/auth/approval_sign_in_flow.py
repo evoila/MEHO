@@ -6,8 +6,8 @@
 On the command line and REST, only a token of the approval client
 (:attr:`~meho_backplane.settings.Settings.keycloak_cli_approve_client_id`,
 default ``meho-cli-approve``) approves a request
-(:mod:`meho_backplane.auth.approval_sign_in`). That client must sign in
-through its own login flow ``meho approval sign-in level``: the level step
+(:mod:`meho_backplane.auth.approval_sign_in`). The realm file binds that
+client to its own login flow ``meho approval sign-in level``: the level step
 (approval level 2, ``meho-approve``, asked for at every sign-in), the password
 form, then the one-time code when the person has set one up. No other step.
 
@@ -34,20 +34,15 @@ admin client and says one of:
   ``keycloak_timeout``, ``keycloak_unexpected_answer``,
   ``keycloak_unreachable`` or ``keycloak_check_error``.
 
-``APPROVAL_SIGN_IN_LEVEL=auto`` (the default) only records a missing
-approval level when MEHO knows for sure that the realm does not give it:
-the read worked and the state is ``flow_missing``, ``flow_differs`` or
-``not_bound``, or the state is ``not_checked`` because MEHO has no admin
-client (``keycloak_admin_not_configured``) or the admin client may not read
-(``no_right_*``). In every other case, also a read that failed, the level is
-required (:func:`sign_in_level_in_force`). A failure means "refuse", never
-"allow".
+The state is shown only: it decides no approve. An approve needs a
+person's token of the approval client and nothing more about the sign-in
+(:mod:`meho_backplane.auth.approval_sign_in`).
 
 A failed read is never ``ok``. The answer of a read is kept for
 :data:`_KEEP_S` seconds, so ``/api/v1/health`` and ``meho_status``, which
 are called often, do not log in to Keycloak on every call. A failed read
 (:func:`read_failed`) is kept only :data:`_KEEP_FAILED_S` seconds, so one
-short error does not hold approvals back for long.
+short error is not shown for long.
 
 Reading login flows and the realm needs ``view-realm`` or ``manage-realm``
 on the admin client; the built-in realm gives ``meho-admin`` ``manage-realm``.
@@ -57,7 +52,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal
 from urllib.parse import quote
 
 import structlog
@@ -90,21 +85,12 @@ from meho_backplane.settings import Settings, get_settings
 __all__ = [
     "ApprovalSignInState",
     "ApprovalSignInStatus",
-    "SignInLevel",
-    "SignInLevelInForce",
     "read_approval_sign_in",
     "read_failed",
     "read_web_approval_sign_in",
-    "sign_in_level_for_status",
-    "sign_in_level_in_force",
-    "sign_in_level_warning",
-    "web_sign_in_level_warning",
 ]
 
 ApprovalSignInState = Literal["ok", "flow_missing", "flow_differs", "not_bound", "not_checked"]
-
-#: What MEHO does with a token of the approval client that lacks the level.
-SignInLevelInForce = Literal["off", "observe", "required"]
 
 #: The client attribute that turns on the device grant.
 _DEVICE_GRANT = "oauth2.device.authorization.grant.enabled"
@@ -128,9 +114,6 @@ _KNOWN_NOT_CHECKED = frozenset(
         "no_right_to_read_clients",
     }
 )
-
-#: The states in which the read worked and the realm does not give the level.
-_NO_LEVEL_STATES = frozenset({"flow_missing", "flow_differs", "not_bound"})
 
 #: The ``detail`` of the console's state when its approval client setting is empty.
 _NO_WEB_CLIENT = "UI_KEYCLOAK_APPROVE_CLIENT_ID is empty"
@@ -307,7 +290,7 @@ async def _read(settings: Settings, client_id: str) -> ApprovalSignInStatus:
             "approval_sign_in_check_failed", error_class=type(exc).__name__
         )
         return not_checked("keycloak_unreachable")
-    # Any other error is a failed read too: refuse, never allow.
+    # Any other error is a failed read too: the state is never ``ok`` then.
     except Exception as exc:
         structlog.get_logger(__name__).warning(
             "approval_sign_in_check_failed", error_class=type(exc).__name__
@@ -325,38 +308,11 @@ def read_failed(status: ApprovalSignInStatus) -> bool:
     return status.state == "not_checked" and status.detail not in _KNOWN_NOT_CHECKED
 
 
-def _only_records(status: ApprovalSignInStatus) -> bool:
-    """Whether ``auto`` only records: MEHO knows for sure the realm does not give the level."""
-    if status.state in _NO_LEVEL_STATES:
-        return True
-    return status.state == "not_checked" and not read_failed(status)
-
-
-def sign_in_level_for_status(mode: str, status: ApprovalSignInStatus | None) -> SignInLevelInForce:
-    """What MEHO does for *mode* (the setting) when the approval sign-in is *status*."""
-    if mode == "off":
-        return "off"
-    if mode == "observe" or (mode == "auto" and status is not None and _only_records(status)):
-        return "observe"
-    return "required"
-
-
-class SignInLevel(NamedTuple):
-    """What MEHO does now with a token of the approval client that lacks the level.
-
-    ``check_failed`` is ``True`` when ``auto`` requires the level only
-    because the read of the approval sign-in failed.
-    """
-
-    in_force: SignInLevelInForce
-    check_failed: bool = False
-
-
 async def read_web_approval_sign_in(settings: Settings | None = None) -> ApprovalSignInStatus:
     """The state of the console's approval client, read like the command line's (#6282).
 
     An empty ``UI_KEYCLOAK_APPROVE_CLIENT_ID`` counts as a missing client
-    (``not_bound``), without a read: the console then has no approval
+    (``not_bound``), without a read: the console then has no second
     sign-in to offer.
     """
     settings = settings or get_settings()
@@ -364,88 +320,3 @@ async def read_web_approval_sign_in(settings: Settings | None = None) -> Approva
     if not client_id:
         return ApprovalSignInStatus(state="not_bound", client="", detail=_NO_WEB_CLIENT)
     return await read_approval_sign_in(settings, client_id=client_id)
-
-
-async def sign_in_level_in_force(settings: Settings, *, web: bool = False) -> SignInLevel:
-    """What MEHO does now with a token of the approval client that lacks the level (#6281).
-
-    ``off``, ``observe`` and ``required`` are the setting itself, with no
-    read of the realm. ``auto`` reads the approval sign-in
-    (:func:`read_approval_sign_in`, kept for a short time): ``observe``
-    only when MEHO knows for sure that the realm does not give the level,
-    else ``required``; also when the read failed. *web* reads the
-    console's approval client instead (:func:`read_web_approval_sign_in`,
-    #6282).
-    """
-    mode = settings.approval_sign_in_level
-    if mode != "auto":
-        return SignInLevel(sign_in_level_for_status(mode, None))
-    if web:
-        status = await read_web_approval_sign_in(settings)
-    else:
-        status = await read_approval_sign_in(settings)
-    return SignInLevel(sign_in_level_for_status(mode, status), check_failed=read_failed(status))
-
-
-def _sign_in_fix(status: ApprovalSignInStatus | None) -> str:
-    """The fix the health warning names for *status*."""
-    detail = status.detail if status is not None else None
-    if detail == "keycloak_admin_not_configured":
-        return (
-            "Give MEHO its Keycloak admin client (KEYCLOAK_ADMIN_URL, KEYCLOAK_ADMIN_CLIENT_ID, "
-            "KEYCLOAK_ADMIN_CLIENT_SECRET; keycloakAdmin in the chart)."
-        )
-    if detail in _KNOWN_NOT_CHECKED:
-        role = "view-clients" if detail == "no_right_to_read_clients" else "view-realm"
-        return f"Give MEHO's Keycloak admin client the realm-management role {role} ({detail})."
-    return "Fix the approval sign-in in Keycloak."
-
-
-def sign_in_level_warning(mode: str, status: ApprovalSignInStatus | None) -> str | None:
-    """The health warning when the level is not required in practice, or the read failed."""
-    if mode == "auto" and status is not None and read_failed(status):
-        return (
-            "MEHO could not check the approval sign-in of the realm "
-            f"(approvals.sign_in is not_checked: {status.detail}). Until a check works, "
-            "MEHO refuses an approval sign-in without the approval level."
-        )
-    if sign_in_level_for_status(mode, status) == "required":
-        return None
-    if mode == "auto":
-        state = status.state if status is not None else None
-        return (
-            "MEHO does not require the approval level: APPROVAL_SIGN_IN_LEVEL is auto and "
-            f"approvals.sign_in is {state}, not ok. {_sign_in_fix(status)}"
-        )
-    return (
-        f"MEHO does not require the approval level: APPROVAL_SIGN_IN_LEVEL is {mode}. "
-        "Set it to auto or required."
-    )
-
-
-def web_sign_in_level_warning(mode: str, status: ApprovalSignInStatus | None) -> str | None:
-    """The health warning for the console's approval client (#6282), else ``None``.
-
-    Only ``auto`` can differ between the two approval clients: it reads
-    each client's binding. For the other values,
-    :func:`sign_in_level_warning` already says it for both.
-    """
-    if mode != "auto" or status is None:
-        return None
-    if read_failed(status):
-        return (
-            "MEHO could not check the console approval client "
-            f"(approvals.web_sign_in is not_checked: {status.detail}). Until a check works, "
-            "MEHO refuses a console approval sign-in without the approval level."
-        )
-    if sign_in_level_for_status(mode, status) == "required":
-        return None
-    fix = (
-        "Set UI_KEYCLOAK_APPROVE_CLIENT_ID."
-        if status.detail == _NO_WEB_CLIENT
-        else _sign_in_fix(status)
-    )
-    return (
-        "The console does not require the approval level: APPROVAL_SIGN_IN_LEVEL is auto and "
-        f"approvals.web_sign_in is {status.state}, not ok. {fix}"
-    )

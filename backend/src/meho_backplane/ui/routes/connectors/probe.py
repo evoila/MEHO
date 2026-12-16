@@ -59,7 +59,6 @@ fails on the 403 from
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -67,6 +66,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from meho_backplane.api.v1.targets import PROBE_SETTINGS_CHANGED, finish_probe, probe_facts
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.store_errors import logs_without_store_text
 from meho_backplane.connectors._shared.credential_backend import SecretReadFailure
@@ -174,6 +174,7 @@ async def _do_probe(
 ) -> HTMLResponse:
     """Re-run the connector probe and return the refreshed card or alert."""
     target = await resolve_target(db_session, session_ctx.tenant_id, target_name)
+    facts = probe_facts(target)
     cls, label, message = resolve_connector_or_label(target, for_probe=True)
     if label == "no_connector":
         return _render_alert(
@@ -234,12 +235,19 @@ async def _do_probe(
             message=str(detail["message"]),
             status_code=422,
         )
-    # ``model_dump(mode='json')`` produces a JSONB-safe dict; plain
-    # ``model_dump()`` would leak Python-native types into the JSON
-    # column. Mirror the REST route's write shape exactly.
-    target.fingerprint = fp.model_dump(mode="json")
-    target.updated_at = datetime.now(UTC)
-    await db_session.flush()
+    # The one end of every probe: it stores, or raises the answer of a gone target.
+    try:
+        await finish_probe(db_session, target, facts, fp, operator=operator, asked_as=target_name)
+    except HTTPException as changed:
+        if changed.detail != PROBE_SETTINGS_CHANGED:
+            raise
+        return _render_alert(
+            request,
+            target_name=target_name,
+            title="The target changed",
+            message=PROBE_SETTINGS_CHANGED,
+            status_code=409,
+        )
     _log.info(
         "ui_target_reprobe_success",
         target_id=str(target.id),

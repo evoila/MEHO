@@ -523,9 +523,10 @@ Practical consequences for an operator standing up a v0.2 deploy:
 holds the cross-tenant *platform* capability (e.g. an MSP operator
 managing every tenant). The backplane reads it into
 `Operator.platform_admin` and defaults it to **`False`** when the claim
-is absent or malformed, so every existing token — and every agent /
-service principal — is non-platform-admin unless the realm explicitly
-grants the claim (fail-closed). The backplane reads the claim under the
+is absent or malformed (fail-closed). The fact counts for a person
+only: an agent, service or runner login is never a platform admin,
+also when the realm grants it the claim or the realm role. Such a
+login has the rights of its own role in its own tenant. The backplane reads the claim under the
 name `platform_admin` by default, overridable with
 `JWT_PLATFORM_ADMIN_CLAIM_NAME`.
 
@@ -659,15 +660,23 @@ print(json.loads(base64.urlsafe_b64decode(p)).get("approver"))
 
 **Check B — the decouple #3243 promises (operator execution step).**
 Requires a deployed backplane and a parked `requires_approval` request.
-With a `read_only` **+** `approver=true` token, the approvals decide route
-clears the gate while dispatch stays refused. An approval on the command
-line or REST needs a token from a fresh approval sign-in (the
-`meho-cli-approve` client, as `meho approvals approve` gets it). With a
-normal login token, the decide route answers 401
-`insufficient_user_authentication` and the request stays pending:
+MEHO does not read the `approver` claim, so a `read_only` **+**
+`approver=true` token is a Reader's token. A Reader decides no request,
+and dispatch stays refused.
+The decide route checks the role first. So a Reader gets 403
+`insufficient_role` with a normal login token and with a token of
+the approval client, and the request stays pending. Signing in
+again does not help a Reader. The answer 401
+`approval_sign_in_required` is for a caller who passes the role
+check (an Operator or higher) and sends a normal login token: an
+approval on the command line or REST needs a person's token of the
+approval client (the `meho-cli-approve` client, as
+`meho approvals approve` gets it).
+
+For a Reader's token:
 
 ```bash
-# Clears require_approvals_access (200, decision applied):
+# Refused (HTTP 403 insufficient_role); the request stays pending:
 curl -sS -X POST -H "Authorization: Bearer $APPROVER_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"decision":"approved"}' \
@@ -701,26 +710,14 @@ and `::test_approver_flag_does_not_grant_dispatch` pin the gate decouple;
 `test_api_v1_approvals.py` pins `read_only + approver` → **403
 `insufficient_role`** on `POST /api/v1/operations/call`.
 
-### Operator console admits the same capability (#3282)
+### The web console gives a Reader no decide right
 
-The complete human approver workflow needs **both** the claim provisioned
-(this recipe) **and** a surface that admits it. Both surfaces are live:
-
-- **REST** — the routes above, gated by `require_approvals_access`.
-- **Operator console** — `/ui/approvals*` reconstructs the `Operator` via
-  the same `_operator_from_claims` (which lifts the `approver` claim) and
-  delegates to the shared `approve_request` / `reject_request`, so a
-  `read_only + approver` operator can approve / reject from the console
-  bell and the full-page queue. This parity is pinned by
-  [#3282](https://github.com/evoila/meho/issues/3282) /
-  PR [#3285](https://github.com/evoila/meho/pull/3285) (merged
-  `b03ad98e`); the 403 banner names **both** levers ("operator role OR
-  the approver capability"). No separate console flag is needed.
-
-Ordering: the console admission (#3282) already merged, so the only
-remaining gap this recipe closes is realm-side provisioning. Once a member
-of `MEHO-Approvers` logs in, the REST decide path and the console are both
-immediately usable by that approver.
+The web console asks the same checks as REST. A `read_only` login with
+`approver=true` decides no request there: the one approve rule lets no
+Reader approve or reject, also with the flag. The console refuses the
+approve and the reject, and the request stays pending.
+`test_approver_read_only_cannot_reject_via_bff` in
+`backend/tests/test_ui_approvals.py` checks this.
 
 ### Rollback / removal
 

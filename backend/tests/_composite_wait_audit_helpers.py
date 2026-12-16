@@ -40,6 +40,7 @@ from meho_backplane.db.models import AgentPermission, ApprovalRequest, AuditLog,
 from meho_backplane.operations import DispatchChild, dispatch, register_typed_operation
 from meho_backplane.operations.approval_queue import approve_request
 from meho_backplane.operations.composite import composite_resume_state, enforce_subop_policy
+from tests._agent_grants import give_read_everything
 
 TENANT_ID = UUID("00000000-0000-0000-0000-00000000427a")
 CONNECTOR_ID = "vault-1.x"
@@ -330,7 +331,13 @@ async def register_composite(
 
 
 async def deny_step_for(who: Operator) -> None:
-    """Give *who* a ``deny`` row for the denied step (an agent's request would wait, #3980)."""
+    """Give *who* a ``deny`` row for the denied step (an agent's request would wait, #3980).
+
+    *who* also gets the "read everything" grant, so the call of the
+    operation itself is not refused for a missing grant. The ``deny`` row
+    names the step, so it decides for the step.
+    """
+    await give_read_everything(who.tenant_id, who.sub)
     async with get_sessionmaker()() as s:
         s.add(
             AgentPermission(

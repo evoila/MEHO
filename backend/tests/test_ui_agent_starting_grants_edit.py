@@ -18,7 +18,6 @@ import asyncio
 import re
 from typing import Any
 
-import pytest
 from sqlalchemy import select
 
 from meho_backplane.db.engine import get_sessionmaker
@@ -30,7 +29,6 @@ from tests.test_ui_agent_starting_grants import (
     _definition_names,
     _grant_rows,
     _radios,
-    _switch,
 )
 from tests.test_ui_agents import (  # noqa: F401 -- the autouse fixtures apply by import
     _OP_A,
@@ -81,11 +79,7 @@ def _pick_error(body: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["observe", "on"])
-def test_create_form_does_not_mark_the_pick_required(
-    monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
-    _switch(monkeypatch, mode)
+def test_create_form_does_not_mark_the_pick_required() -> None:
     client, mock, _csrf = _admin_client(with_csrf=False)
     try:
         body = client.get(_CREATE).text
@@ -97,10 +91,7 @@ def test_create_form_does_not_mark_the_pick_required(
     assert "MEHO needs this pick when the agent has no grants yet." in body
 
 
-def test_create_for_an_agent_with_a_grant_needs_no_pick(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+def test_create_for_an_agent_with_a_grant_needs_no_pick() -> None:
     client, mock, csrf = _admin_client()
     _seed_principal(tenant_id=_TENANT_A, keycloak_client_id="agent-triage")
     _seed_live_grant("agent-triage")
@@ -149,10 +140,7 @@ def _seed_definition_and_new_agent() -> None:
     _seed_agent(tenant_id=_TENANT_A, name="triage", identity_ref="agent-old")
 
 
-def test_edit_to_an_agent_without_a_grant_shows_the_pick_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+def test_edit_to_an_agent_without_a_grant_shows_the_pick_error() -> None:
     _seed_definition_and_new_agent()
     response = _patch("agent-new")
     # 422; the modal container's before-swap hook swaps the form back in.
@@ -165,10 +153,7 @@ def test_edit_to_an_agent_without_a_grant_shows_the_pick_error(
     assert _identity_ref_of("triage") == "agent-old"
 
 
-def test_edit_to_an_agent_without_a_grant_with_a_pick_writes_the_grant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+def test_edit_to_an_agent_without_a_grant_with_a_pick_writes_the_grant() -> None:
     _seed_definition_and_new_agent()
     response = _patch("agent-new", starting_grants="read-everything")
     assert response.status_code == 204, response.text
@@ -178,8 +163,7 @@ def test_edit_to_an_agent_without_a_grant_with_a_pick_writes_the_grant(
     assert _identity_ref_of("triage") == "agent-new"
 
 
-def test_edit_that_keeps_the_agent_needs_no_pick(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch(monkeypatch, "on")
+def test_edit_that_keeps_the_agent_needs_no_pick() -> None:
     _seed_definition_and_new_agent()
     response = _patch("agent-old")
     assert response.status_code == 204, response.text
@@ -187,10 +171,7 @@ def test_edit_that_keeps_the_agent_needs_no_pick(monkeypatch: pytest.MonkeyPatch
     assert _grant_rows("agent-old") == []
 
 
-def test_edit_unknown_target_keeps_the_pick_and_writes_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+def test_edit_unknown_target_keeps_the_pick_and_writes_nothing() -> None:
     _seed_definition_and_new_agent()
     response = _patch(
         "agent-new", starting_grants="read-targets", starting_grant_targets=["no-such-target"]

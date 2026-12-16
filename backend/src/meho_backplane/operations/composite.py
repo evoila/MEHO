@@ -94,6 +94,7 @@ References
 from __future__ import annotations
 
 import enum
+import functools
 import time
 import uuid
 from contextlib import nullcontext
@@ -103,8 +104,12 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 import structlog
 
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.principal_block import raise_if_send_refused
+from meho_backplane.auth.principal_block import (
+    PrincipalBlockUnavailableError,
+    raise_if_send_refused,
+)
 from meho_backplane.auth.principal_block_run import (
+    mark_step_refused,
     mark_step_sent,
     raise_if_step_was_refused,
     request_was_sent,
@@ -1084,6 +1089,28 @@ def _replayed_subop(journal: StepJournal, op_id: str, replayed: dict[str, Any]) 
     return SubopStep(stopped=_stopped_at_unfinished(journal, op_id))
 
 
+def _notes_unreadable_list[**P, T](
+    check: Callable[P, Awaitable[T]],
+) -> Callable[P, Awaitable[T]]:
+    """When the block list cannot be read in a step check, note it, then raise it.
+
+    The note stops the multi-step operation
+    (:func:`~meho_backplane.auth.principal_block_run.mark_step_refused`), also
+    when its handler catches every error of the step and goes on.
+    """
+
+    @functools.wraps(check)
+    async def _check(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return await check(*args, **kwargs)
+        except PrincipalBlockUnavailableError as unreadable:
+            mark_step_refused(unreadable)
+            raise
+
+    return _check
+
+
+@_notes_unreadable_list
 async def _read_again_refusal(
     journal: StepJournal,
     *,
@@ -1101,36 +1128,35 @@ async def _read_again_refusal(
     :func:`policy_gate`). ``None`` when the policy lets the read go ahead
     with no person. Any other answer (it must wait, or it is denied) stops
     the run with ``composite_resume_read_not_sent``, and the read is not
-    sent. An approval of this run does not cover the read here.
+    sent. An approval of this run does not cover the read here. In a run
+    after a person's approval, the read is judged as the one who asked
+    (:func:`~meho_backplane.operations.secondary_target_policy.run_step_caller`),
+    as at its first send; with no readable record of who asked, it is not sent.
     """
-    from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
-    from meho_backplane.operations._lookup import parse_connector_id
+    from meho_backplane.db.models import PermissionVerdict
     from meho_backplane.operations._validate import policy_gate
     from meho_backplane.operations.op_policy import apply_step_policy
+    from meho_backplane.operations.secondary_target_policy import act_binding, run_step_caller
     from meho_backplane.operations.wait_when_set import raise_descriptor_for_call
+    from meho_backplane.operations.write_steps import step_gate_row
     from meho_backplane.policy.stamp import take_rule
 
-    product, version, impl_id = parse_connector_id(connector_id)
-    descriptor = EndpointDescriptor(
-        product=product,
-        version=version,
-        impl_id=impl_id,
-        op_id=op_id,
-        source_kind="composite",
-        safety_level=safety_level,
-        requires_approval=requires_approval,
-        parameter_schema={},
-    )
+    descriptor = step_gate_row(connector_id, op_id, safety_level, requires_approval)
     await apply_step_policy(tenant_id=operator.tenant_id, step=descriptor)
     # The rules of this call, as at the first send; a step never asks for hidden values.
     raise_descriptor_for_call(descriptor, params, reveal_secret=False)
-    verdict, _reason = await policy_gate(
-        operator=operator,
-        descriptor=descriptor,
-        target=target,
-        connector_id=connector_id,
-        params=params,
-    )
+    caller = run_step_caller(operator)
+    if isinstance(caller, str):
+        return _stopped_at_unfinished(journal, op_id)
+    judged, judged_act = caller
+    with act_binding(judged_act):
+        verdict, _reason = await policy_gate(
+            operator=judged,
+            descriptor=descriptor,
+            target=target,
+            connector_id=connector_id,
+            params=params,
+        )
     take_rule()
     if verdict is PermissionVerdict.AUTO_EXECUTE:
         _log.info("composite_step_read_again", composite_op_id=journal.composite_op_id, op_id=op_id)
@@ -1150,6 +1176,7 @@ class _GoAhead(enum.Enum):
 # code-quality-allow: the long policy and approval gate of a direct sub-op,
 # kept in one piece; the step record lives in ``enforce_subop_policy`` and
 # ``run_governed_subop`` above.
+@_notes_unreadable_list
 async def _gate_subop(
     *,
     operator: Operator,
@@ -1200,6 +1227,7 @@ async def _gate_subop(
     )
     from meho_backplane.operations.approved_run_rights import (
         REQUESTER_RECORD_MISSING,
+        STEP_DECLARED_KEY,
         approved_step_refusal_now,
     )
     from meho_backplane.operations.decide_call import machine_call
@@ -1212,7 +1240,11 @@ async def _gate_subop(
         stamp_card_levels,
     )
     from meho_backplane.operations.run_step_rules import highest_level, run_step_wait_reason
-    from meho_backplane.operations.secondary_target_policy import act_binding, run_step_caller
+    from meho_backplane.operations.secondary_target_policy import (
+        act_binding,
+        run_step_caller,
+        text_for_others,
+    )
     from meho_backplane.operations.step_level import step_check
     from meho_backplane.policy.stamp import take_rule
 
@@ -1325,7 +1357,8 @@ async def _gate_subop(
         )
         if step_refusal is None:
             return _GoAhead.PERSON
-        return await _refuse_step(step_refusal.text, step_refusal.code)
+        # Another login reads the refusal: it names no MCP profile of who asked.
+        return await _refuse_step(text_for_others(step_refusal.text) or "", step_refusal.code)
 
     # In every run the gate decides at the one level of this step
     # (``step_level``).
@@ -1338,6 +1371,10 @@ async def _gate_subop(
             params=params,
             level=step_level,
         )
+        if runs_after_approval():
+            # The step is judged as the one who asked, and another login reads
+            # the answer: it names no MCP profile of who asked.
+            reason = text_for_others(reason)
         step_rule = take_rule()
         # The reason MEHO stores when a step of a run after an approval waits
         # for its own approval; ``None`` for every other wait.
@@ -1429,6 +1466,8 @@ async def _gate_subop(
                 highest_level((descriptor, *rule_rows)),
                 step_rule.level if step_rule is not None else None,
             )
+            # The run checks the step with what its handler declared before the parent enters.
+            proposed_effect[STEP_DECLARED_KEY] = [safety_level, requires_approval]
 
             # #294: a ``destructive``-tier sub-op must fail closed rather than park
             # with only the identifier-only envelope -- the same binding the

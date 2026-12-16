@@ -240,9 +240,8 @@ func runInOrderWithMock(t *testing.T, rows []groupRow, stdin string, jsonOut boo
 
 // TestInOrderMixedGroup is the acceptance case: every pending step waits
 // for a yes, the run stops at the step whose run failed, and the later
-// steps stay pending (no decide call). One sign-in covers the caution
-// and dangerous steps; the destructive step gets a sign-in of its own,
-// and the step after it a new one (#5515).
+// steps stay pending (no decide call). One sign-in covers every step,
+// also the destructive one.
 func TestInOrderMixedGroup(t *testing.T) {
 	rows := []groupRow{
 		{status: "pending", level: "caution", dispatch: "ok"},
@@ -277,10 +276,10 @@ func TestInOrderMixedGroup(t *testing.T) {
 			t.Errorf("prompt does not show %q; stderr:\n%s", p, stderr)
 		}
 	}
-	if *rec.signIns != 3 {
-		t.Errorf("sign-ins = %d, want 3 (shared, destructive, after destructive)", *rec.signIns)
+	if *rec.signIns != 1 {
+		t.Errorf("sign-ins = %d, want 1 for all four steps", *rec.signIns)
 	}
-	if got := strings.Join(rec.bearers, ","); got != "sign-in-1,sign-in-1,sign-in-2,sign-in-3" {
+	if got := strings.Join(rec.bearers, ","); got != "sign-in-1,sign-in-1,sign-in-1,sign-in-1" {
 		t.Errorf("decide tokens = %s", got)
 	}
 	if !strings.Contains(stderr, "writes a file on the host") {

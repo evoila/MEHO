@@ -22,6 +22,7 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
@@ -71,6 +72,7 @@ from meho_backplane.runner.work_item_signing import (
     verify_remote_write_item,
 )
 from meho_backplane.settings import get_settings
+from tests._block_order import _block_written_after_the_end_step
 
 _TENANT = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _MINTER_SUB = "minter-sub"
@@ -804,7 +806,6 @@ async def _refusal_case_setup(
     """Set up one refusal *case*; return the approval request id the mint names."""
     from meho_backplane.auth.principal_block import (
         PrincipalBlockUnavailableError,
-        block_principal,
         reset_block_cache,
     )
 
@@ -819,11 +820,16 @@ async def _refusal_case_setup(
     elif case == "blocked_asker":
         reset_block_cache()
         admin = _caller("admin-person", PrincipalKind.USER, TenantRole.TENANT_ADMIN)
-        await block_principal(admin, _MINTER_SUB, "left the team")
+        await _block_written_after_the_end_step(admin, _MINTER_SUB)
         reset_block_cache()
     elif case == "block_list_unreadable":
 
-        async def _unreadable(sub: str, tenant_id: uuid.UUID) -> bool:
+        async def _unreadable(
+            sub: str,
+            tenant_id: uuid.UUID,
+            agent_name: str | None = None,
+            max_age: float | None = None,
+        ) -> bool:
             raise PrincipalBlockUnavailableError(sub)
 
         monkeypatch.setattr(gc, "is_principal_blocked", _unreadable)
@@ -1071,13 +1077,13 @@ async def test_mint_remote_write_refuses_a_blocked_asker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The mint refuses when the login that asked is on the block list."""
-    from meho_backplane.auth.principal_block import block_principal, reset_block_cache
+    from meho_backplane.auth.principal_block import reset_block_cache
 
     approval_id = await _seed_committed_approval()
     await _seed_write_allowlist()
     admin = _caller("admin-person", PrincipalKind.USER, TenantRole.TENANT_ADMIN)
     reset_block_cache()
-    await block_principal(admin, _MINTER_SUB, "left the team")
+    await _block_written_after_the_end_step(admin, _MINTER_SUB)
     reset_block_cache()
 
     result = await _mint_caution(monkeypatch, approval_id=approval_id)
@@ -1097,7 +1103,12 @@ async def test_mint_remote_write_refuses_when_the_block_list_cannot_be_read(
     approval_id = await _seed_committed_approval()
     await _seed_write_allowlist()
 
-    async def _unreadable(sub: str, tenant_id: uuid.UUID) -> bool:
+    async def _unreadable(
+        sub: str,
+        tenant_id: uuid.UUID,
+        agent_name: str | None = None,
+        max_age: float | None = None,
+    ) -> bool:
         raise PrincipalBlockUnavailableError(sub)
 
     monkeypatch.setattr(gc, "is_principal_blocked", _unreadable)
@@ -1707,3 +1718,35 @@ async def test_revoked_runner_delivery_skips_remote_write_keeps_safe() -> None:
         )
         await session.commit()
     assert row is not None and row.id == write_cmd
+
+
+async def test_a_block_between_the_mints_read_and_its_claim_mints_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The mint reads "not blocked", the block is written, the mint's claim refuses."""
+    approval_id = await _seed_committed_approval()
+    await _seed_write_allowlist()
+    read = gc._asker_block_refusal
+
+    async def blocked_right_after_the_read(*args: Any, **kwargs: Any) -> Any:
+        answer = await read(*args, **kwargs)
+        admin = _caller("admin-person", PrincipalKind.USER, TenantRole.TENANT_ADMIN)
+        await _block_written_after_the_end_step(admin, _MINTER_SUB)
+        return answer
+
+    from meho_backplane.auth.principal_block import reset_block_cache
+
+    monkeypatch.setattr(gc, "_asker_block_refusal", blocked_right_after_the_read)
+
+    try:
+        result = await _mint_caution(monkeypatch, approval_id=approval_id)
+    finally:
+        reset_block_cache()
+
+    assert not result.minted
+    assert result.refusal_code is MintRefusalCode.ASKER_BLOCKED
+    rows = await _mint_refusal_rows()
+    assert [row.id for row in rows] == [result.refusal_audit_id]
+    assert rows[0].payload["result_status"] == MintRefusalCode.ASKER_BLOCKED.value
+    assert await _count(GatewayCommand) == 0
+    assert await _approval_resumed_at(approval_id) is None

@@ -25,7 +25,9 @@
 # install, checks the machine and the version step, asks for a backup,
 # installs the appliance's OS packages with --os-packages, updates RKE2 and
 # the core, and leaves the firewall, the one-time files, the data and the
-# Secrets alone. On a half-installed machine it stops and changes nothing.
+# Secrets alone. It stops before any change when the download does not have a
+# connector package of the install, unless --confirm-connector-removal is
+# given. On a half-installed machine it stops and changes nothing.
 #
 # --from-disk runs only the steps that need the host name: RKE2's settings,
 # the start of RKE2, and steps 4 to 6. Before the start it also runs the
@@ -89,6 +91,7 @@ ADMIN_NETWORK=""
 TARGET_NETWORKS_GIVEN=""
 FROM_DISK=0
 CONFIRM_BACKUP=0
+CONFIRM_CONNECTOR_REMOVAL=0
 OS_PACKAGES_FILE=""
 RECORD_FROM_DISK=0
 # The options of a first install that this run got. An update refuses them.
@@ -173,6 +176,12 @@ Options:
   --os-packages <file>       Only for an update of the MEHO appliance: first
                              install the OS updates from the appliance's
                              OS-package file, with no network.
+  --confirm-connector-removal
+                             Only for an update: this download does not
+                             have a connector package that is installed,
+                             and the update may remove it. Without this
+                             option, such an update stops before it
+                             changes anything.
   -h, --help                 Show this help and stop.
 
 Each option with a value also takes the form --option=value.
@@ -221,6 +230,11 @@ parse_options() {
                 ;;
             --confirm-backup)
                 CONFIRM_BACKUP=1
+                shift
+                continue
+                ;;
+            --confirm-connector-removal)
+                CONFIRM_CONNECTOR_REMOVAL=1
                 shift
                 continue
                 ;;
@@ -277,8 +291,8 @@ validate_options() {
     if ((FROM_DISK)) && [[ -n $PUBLIC_ADDRESS ]]; then
         usage_error "--from-disk runs no DNS check, so --public-address has no effect. Leave it out."
     fi
-    if ((FROM_DISK)) && { ((CONFIRM_BACKUP)) || [[ -n $OS_PACKAGES_FILE ]]; }; then
-        usage_error "--from-disk installs the core again and updates nothing, so --confirm-backup and --os-packages have no effect. Leave them out."
+    if ((FROM_DISK)) && { ((CONFIRM_BACKUP || CONFIRM_CONNECTOR_REMOVAL)) || [[ -n $OS_PACKAGES_FILE ]]; }; then
+        usage_error "--from-disk installs the core again and updates nothing, so --confirm-backup, --confirm-connector-removal and --os-packages have no effect. Leave them out."
     fi
     if [[ -n $OS_PACKAGES_FILE ]]; then
         [[ -f $OS_PACKAGES_FILE && -r $OS_PACKAGES_FILE ]] ||
@@ -304,7 +318,7 @@ on_error() {
 # record until it wrote the record again.
 find_the_install() {
     local update_options=0
-    if ((CONFIRM_BACKUP)) || [[ -n $OS_PACKAGES_FILE ]]; then
+    if ((CONFIRM_BACKUP || CONFIRM_CONNECTOR_REMOVAL)) || [[ -n $OS_PACKAGES_FILE ]]; then
         update_options=1
     fi
     check_root
@@ -416,6 +430,7 @@ update_meho() {
     fi
     check_rke2_step "$(record_value rke2_version)" "$RKE2_VERSION"
     check_meho_step "$installed_version" "$MEHO_VERSION"
+    check_connector_removal "$CONFIRM_CONNECTOR_REMOVAL"
 
     update_step "confirm a backup"
     confirm_backup "$CONFIRM_BACKUP"
@@ -448,6 +463,7 @@ update_meho() {
     write_install_record "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         "$HOSTNAME_FQDN" "$PUBLIC_ADDRESS" "$FIRST_TENANT_ID" "$ADMIN_USER" \
         "$CLUSTER_CIDR" "$SERVICE_CIDR" "$JOIN_ADDRESS" "$TARGET_NETWORKS" "$RECORD_FROM_DISK"
+    refresh_console_banner "$DOWNLOAD_DIR"
     print_update_result "$HOSTNAME_FQDN" "$installed_version"
 }
 

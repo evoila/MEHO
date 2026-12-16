@@ -1,0 +1,82 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  The card of one run approval, and the answer of its Approve and Revoke
+  forms (``POST /ui/run-approvals/{id}/approve`` and ``.../revoke``).
+
+  Context contract:
+    * ``ra``          -- RunApprovalRead.
+    * ``csrf_token``  -- str: the token each form sends.
+    * ``done``        -- "approved" or "revoked" after a stored decision.
+    * ``error``       -- str: why MEHO refused the decision; nothing was stored.
+    * ``sign_in_url`` -- str: the link to a fresh sign-in, when approve needs one.
+-#}
+<div id="run-approval-card" class="space-y-4" data-run-approval="{{ ra.id }}" data-status="{{ ra.status }}">
+  <header class="space-y-1">
+    <h1 class="text-2xl font-semibold">Run approval <span class="badge">{{ ra.status }}</span></h1>
+    <p class="text-sm">Run <span class="font-mono">{{ ra.work_ref }}</span>, asked by
+      <span class="font-mono">{{ ra.principal_sub }}</span>
+      at {{ ra.requested_at.strftime("%Y-%m-%d %H:%M UTC") }}.
+      It ends at {{ ra.expires_at.strftime("%Y-%m-%d %H:%M UTC") }}.</p>
+    <p class="text-sm">Reason: {{ ra.reason }}</p>
+    {% if ra.approved_by_sub %}<p class="text-sm">Approved by {{ ra.approved_by_sub }}.</p>{% endif %}
+    {% if ra.revoked_by_sub %}<p class="text-sm">Taken back by {{ ra.revoked_by_sub }}{% if ra.revoked_reason %}: {{ ra.revoked_reason }}{% endif %}.</p>{% endif %}
+  </header>
+
+  {% if done %}
+    <p class="alert alert-success text-sm" data-run-approval-done="{{ done }}">
+      {{ "Approved. The run calls these operations without a wait." if done == "approved" else "Taken back. The next call of the run waits for a person." }}
+    </p>
+  {% endif %}
+  {% if error %}
+    <div role="alert" class="alert alert-error text-sm" data-run-approval-error>
+      <p>{{ error }}</p>
+      {% if sign_in_url %}<a class="link" href="{{ sign_in_url }}" data-run-approval-sign-in>Sign in again</a>{% endif %}
+    </div>
+  {% endif %}
+
+  <div class="overflow-x-auto">
+    <table class="table table-sm" data-run-approval-entries>
+      <thead><tr><th>Connector</th><th>Operation</th><th>Target</th></tr></thead>
+      <tbody>
+        {% for entry in ra.entries %}
+          <tr>
+            <td class="font-mono text-xs">{{ entry.connector_id }}</td>
+            <td class="font-mono text-xs">{{ entry.op_id }}</td>
+            <td class="font-mono text-xs">{% if entry.target_id %}{{ entry.target_id }}{% elif entry.target_product %}All {{ entry.target_product }} targets{% else %}No target{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% for note in ra.entries_that_wait or [] %}
+    <p class="alert alert-warning text-sm" data-run-approval-wait-note>
+      {{ note.connector_id }} {{ note.op_id }}: {{ note.reason }}
+    </p>
+  {% endfor %}
+
+  {% if ra.status in ("pending", "approved") %}
+    <div class="flex flex-wrap items-end gap-3">
+      {% if ra.status == "pending" %}
+        <form hx-post="/ui/run-approvals/{{ ra.id }}/approve" hx-target="#run-approval-card" hx-swap="outerHTML"
+              hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
+              hx-confirm="Approve the whole list? The run then calls these operations without a wait.">
+          <button type="submit" class="btn btn-sm btn-warning" data-run-approval-approve>Approve</button>
+        </form>
+      {% endif %}
+      <form class="flex items-end gap-2" hx-post="/ui/run-approvals/{{ ra.id }}/revoke"
+            hx-target="#run-approval-card" hx-swap="outerHTML"
+            hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+        <label class="form-control">
+          <span class="label-text text-xs">Reason (optional)</span>
+          <input name="reason" class="input input-bordered input-sm" maxlength="2048" autocomplete="off" />
+        </label>
+        <button type="submit" class="btn btn-sm" data-run-approval-revoke>
+          {{ "Turn down" if ra.status == "pending" else "Take back" }}
+        </button>
+      </form>
+    </div>
+  {% endif %}
+</div>

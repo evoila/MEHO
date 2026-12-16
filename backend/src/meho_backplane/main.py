@@ -63,6 +63,7 @@ from meho_backplane.agents import (
     start_grant_expiry_sweeper,
     stop_grant_expiry_sweeper,
 )
+from meho_backplane.api.block_list_unreadable import block_list_unreadable_handler
 from meho_backplane.api.openapi_maturity import inject_maturity_extensions
 from meho_backplane.api.request_validation import request_validation_exception_handler
 from meho_backplane.api.v1.addon_capability import router as api_v1_addon_capability_router
@@ -179,6 +180,7 @@ from meho_backplane.auth.jwt import (
     AUDIENCE_NOT_CONFIGURED_REMEDIATION,
     keycloak_readiness_probe,
 )
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.auth.role_refusal import RoleRefusedError, role_refused_handler
 from meho_backplane.auth.vault import plain_login_mount, vault_readiness_probe
 from meho_backplane.broadcast import (
@@ -245,6 +247,7 @@ from meho_backplane.operations.approval_restart_recovery import recover_interrup
 from meho_backplane.operations.approval_stored_values import (
     hide_values_of_requests_that_cannot_run,
 )
+from meho_backplane.operations.approver_role_now import warn_if_role_is_not_read
 from meho_backplane.operations.ingest import (
     build_anthropic_ingest_llm_client,
     load_catalog,
@@ -254,6 +257,7 @@ from meho_backplane.operations.ingest import (
     validate_shipped_artifacts,
 )
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
+from meho_backplane.operations.old_policy_rows import convert_old_policy_rows
 from meho_backplane.operations.operation_run_reaper import (
     start_operation_run_reaper,
     stop_operation_run_reaper,
@@ -294,6 +298,7 @@ from meho_backplane.session_store.retention import (
     stop_session_store_cleanup,
 )
 from meho_backplane.settings import get_settings, parse_bool_env
+from meho_backplane.targets.caller_view import SYSTEM, bound_target_view
 from meho_backplane.topology import (
     start_topology_history_retention_sweeper,
     start_topology_refresh_scheduler,
@@ -668,6 +673,9 @@ async def _run_lifespan_startup() -> None:
     # run, and the params hashes use a key made from DATABASE_URL. Warn,
     # but start.
     warn_if_params_hash_key_missing(get_settings().params_hash_key)
+    # Without the Keycloak admin client, MEHO does not read the role of the
+    # person who approved a run approval at the call. Warn, but start.
+    warn_if_role_is_not_read(get_settings())
     # G10.0-T5 (#866) — ensure ``ui/static/dist/`` exists so the
     # StaticFiles mount does not crash on a fresh clone where
     # ``tailwindcss --watch`` has not yet materialised the compiled
@@ -680,14 +688,18 @@ async def _run_lifespan_startup() -> None:
     await _preload_embedding_model()
     # Warn when the stored vectors come from another model than the set one.
     # The readiness check is added only then, and only with the switch
-    # EMBEDDING_MODEL_HEALTH_CHECK on, so by default the health answer (and
-    # so meho_status) stays as it was.
+    # EMBEDDING_MODEL_HEALTH_CHECK on (the default). With the same model, or
+    # with the switch off, the health answer (and so meho_status) has no
+    # such check.
     model_differs = await check_embedding_model_at_start()
     if model_differs and get_settings().embedding_model_health_check:
         register_probe("embedding_model", embedding_model_probe)
     # #5030: an approval covers one exact release. End every waiting
     # approval made under another release before MEHO serves a request.
     await _expire_approvals_from_older_release()
+    # An edit or delete grant of the old policy model that 0.49 stored after
+    # migration 0206 is converted here. A failure stops the start.
+    await convert_old_policy_rows()
     # A request that ended without a run, or an approved request of another
     # release, keeps no secret value and no encrypted handoff row.
     await _hide_values_of_requests_that_cannot_run()
@@ -937,10 +949,15 @@ async def _start_background_tasks_or_none() -> _BackgroundTasks:
     (#5019). A start that raises here rolls that transaction back, and
     this function makes sure no loop from the failed start keeps running
     against rows that were never committed.
+
+    Every loop starts with the view of MEHO's own work bound
+    (:data:`~meho_backplane.targets.caller_view.SYSTEM`): a task keeps the
+    view bound when it was made, so a target read in a loop has a view.
     """
     started: list[asyncio.Task[None]] = []
     try:
-        return _start_background_tasks(started)
+        with bound_target_view(SYSTEM):
+            return _start_background_tasks(started)
     except BaseException:
         for task in started:
             task.cancel()
@@ -1196,6 +1213,10 @@ app.add_exception_handler(Exception, web_server_error_handler)
 # Its own exception type, so it is matched before the two above and
 # keeps the wording this handler was added for.
 app.add_exception_handler(RoleRefusedError, role_refused_handler)
+# A route outside an operation call where the block list cannot be read (policy
+# explain, the test read of the target form) answers 503
+# ``principal_block_check_unavailable``, as the sign-in check does.
+app.add_exception_handler(PrincipalBlockUnavailableError, block_list_unreadable_handler)
 # A 422 for a bad request body that encodes even when the refused input
 # holds a lone surrogate (FastAPI's stock handler answers that with a 500).
 app.add_exception_handler(RequestValidationError, request_validation_exception_handler)

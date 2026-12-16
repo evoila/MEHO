@@ -56,6 +56,7 @@ from meho_backplane.main import app
 from meho_backplane.mcp.registry import get_tool
 from meho_backplane.mcp.server import McpInvalidParamsError
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.ui.routes.sensors.views import project_sensor_to_row
 from meho_backplane.ui.templating import get_templates
 
@@ -314,22 +315,24 @@ def test_no_warning_when_meho_cannot_tell(connector_id: str, target: _Target) ->
 async def test_create_on_mismatched_connector_is_refused() -> None:
     await _seed()
     await _seed_target("old-appliance", probed="8.0.3")
-    with pytest.raises(SensorConnectorMismatchError) as caught:
+    with pytest.raises(SensorConnectorMismatchError) as caught, bound_target_view(WHOLE_TENANT):
         await SensorAdminService().create(
             _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "old-appliance")
         )
     assert caught.value.matching_connector_id == _CONNECTOR_8
     assert "Set force to create the Sensor anyway." in str(caught.value)
-    assert await SensorAdminService().list_(_TENANT_A) == []
+    with bound_target_view(WHOLE_TENANT):
+        assert await SensorAdminService().list_(_TENANT_A) == []
 
 
 @pytest.mark.asyncio
 async def test_create_with_force_keeps_the_warning() -> None:
     await _seed()
     await _seed_target("old-appliance", probed="8.0.3")
-    created = await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "old-appliance", force=True)
-    )
+    with bound_target_view(WHOLE_TENANT):
+        created = await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "old-appliance", force=True)
+        )
     assert created.connector_fit is not None
     assert created.connector_fit.matching_connector_id == _CONNECTOR_8
     assert created.connector_fit.warning is not None
@@ -339,9 +342,10 @@ async def test_create_with_force_keeps_the_warning() -> None:
 async def test_create_on_fitting_connector_shows_target_version() -> None:
     await _seed()
     await _seed_target("new-appliance", probed="9.0.2")
-    created = await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "new-appliance")
-    )
+    with bound_target_view(WHOLE_TENANT):
+        created = await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "new-appliance")
+        )
     assert created.connector_fit is not None
     assert created.connector_fit.target_version == "9.0.2"
     assert created.connector_fit.warning is None
@@ -351,9 +355,10 @@ async def test_create_on_fitting_connector_shows_target_version() -> None:
 async def test_create_with_unknown_target_is_not_refused() -> None:
     """A target MEHO cannot find is reported by the runner, as before."""
     await _seed()
-    created = await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "not-there")
-    )
+    with bound_target_view(WHOLE_TENANT):
+        created = await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "not-there")
+        )
     assert created.connector_fit is None
 
 
@@ -361,14 +366,17 @@ async def test_create_with_unknown_target_is_not_refused() -> None:
 async def test_list_warns_after_a_new_probe_changes_the_version() -> None:
     await _seed()
     target_id = await _seed_target("appliance", probed="9.0.2")
-    await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "appliance")
-    )
-    await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("no-target", _CONNECTOR_9, None)
-    )
+    with bound_target_view(WHOLE_TENANT):
+        await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "appliance")
+        )
+    with bound_target_view(WHOLE_TENANT):
+        await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("no-target", _CONNECTOR_9, None)
+        )
 
-    before = {s.name: s for s in await SensorAdminService().list_(_TENANT_A)}
+    with bound_target_view(WHOLE_TENANT):
+        before = {s.name: s for s in await SensorAdminService().list_(_TENANT_A)}
     assert before["no-target"].connector_fit is None
     fit = before["s1"].connector_fit
     assert fit is not None
@@ -376,7 +384,8 @@ async def test_list_warns_after_a_new_probe_changes_the_version() -> None:
 
     await _probe_again(target_id, "8.0.3")
 
-    after = {s.name: s for s in await SensorAdminService().list_(_TENANT_A)}
+    with bound_target_view(WHOLE_TENANT):
+        after = {s.name: s for s in await SensorAdminService().list_(_TENANT_A)}
     fit = after["s1"].connector_fit
     assert fit is not None
     assert fit.target_version == "8.0.3"
@@ -391,10 +400,12 @@ async def test_list_reads_targets_of_the_sensor_tenant_only() -> None:
     await _seed(_TENANT_B)
     await _seed_target("shared-name", probed="9.0.2", tenant_id=_TENANT_A)
     await _seed_target("shared-name", probed="8.0.3", tenant_id=_TENANT_B)
-    await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "shared-name")
-    )
-    [sensor] = await SensorAdminService().list_(_TENANT_A)
+    with bound_target_view(WHOLE_TENANT):
+        await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "shared-name")
+        )
+    with bound_target_view(WHOLE_TENANT):
+        [sensor] = await SensorAdminService().list_(_TENANT_A)
     assert sensor.connector_fit is not None
     assert sensor.connector_fit.target_version == "9.0.2"
     assert sensor.connector_fit.warning is None
@@ -404,11 +415,13 @@ async def test_list_reads_targets_of_the_sensor_tenant_only() -> None:
 async def test_list_does_not_leave_a_target_in_the_audit_context() -> None:
     await _seed()
     await _seed_target("appliance", probed="9.0.2")
-    await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "appliance")
-    )
+    with bound_target_view(WHOLE_TENANT):
+        await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "appliance")
+        )
     structlog.contextvars.clear_contextvars()
-    await SensorAdminService().list_(_TENANT_A)
+    with bound_target_view(WHOLE_TENANT):
+        await SensorAdminService().list_(_TENANT_A)
     context = structlog.contextvars.get_contextvars()
     assert "target_id" not in context
     assert "target_name" not in context
@@ -440,16 +453,17 @@ async def test_create_vault_sensor_on_openbao_without_force() -> None:
     await _seed_target("bao", probed="2.7.1", product="vault", probed_product="openbao")
     await _seed_target("vault-2", probed="2.0.0", product="vault", probed_product="vault")
 
-    created = await SensorAdminService().create(
-        _TENANT_A,
-        "op-admin",
-        _payload("bao-sensor", "vault-1.x", "bao", op_id="vault.fit.check"),
-    )
+    with bound_target_view(WHOLE_TENANT):
+        created = await SensorAdminService().create(
+            _TENANT_A,
+            "op-admin",
+            _payload("bao-sensor", "vault-1.x", "bao", op_id="vault.fit.check"),
+        )
     assert created.connector_fit is not None
     assert created.connector_fit.target_version == "2.7.1"
     assert created.connector_fit.warning is None
 
-    with pytest.raises(SensorConnectorMismatchError):
+    with pytest.raises(SensorConnectorMismatchError), bound_target_view(WHOLE_TENANT):
         await SensorAdminService().create(
             _TENANT_A,
             "op-admin",
@@ -502,23 +516,26 @@ async def test_create_on_a_target_that_never_answered_is_refused() -> None:
     await _seed()
     target_id = await _seed_silent_target("silent")
     await _seed_call(target_id, 500)
-    with pytest.raises(SensorTargetNeverAnsweredError) as caught:
+    with pytest.raises(SensorTargetNeverAnsweredError) as caught, bound_target_view(WHOLE_TENANT):
         await SensorAdminService().create(
             _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent")
         )
     assert "This target has never answered." in str(caught.value)
     assert "Set force to create the Sensor anyway." in str(caught.value)
-    assert await SensorAdminService().list_(_TENANT_A) == []
+    with bound_target_view(WHOLE_TENANT):
+        assert await SensorAdminService().list_(_TENANT_A) == []
 
 
 @pytest.mark.asyncio
 async def test_create_on_a_target_that_never_answered_saves_with_force() -> None:
     await _seed()
     await _seed_silent_target("silent")
-    created = await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent", force=True)
-    )
-    assert [s.id for s in await SensorAdminService().list_(_TENANT_A)] == [created.id]
+    with bound_target_view(WHOLE_TENANT):
+        created = await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent", force=True)
+        )
+    with bound_target_view(WHOLE_TENANT):
+        assert [s.id for s in await SensorAdminService().list_(_TENANT_A)] == [created.id]
 
 
 @pytest.mark.asyncio
@@ -526,9 +543,10 @@ async def test_create_is_not_refused_after_one_good_call() -> None:
     await _seed()
     target_id = await _seed_silent_target("silent")
     await _seed_call(target_id, 200)
-    created = await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent")
-    )
+    with bound_target_view(WHOLE_TENANT):
+        created = await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent")
+        )
     assert created.name == "s1"
 
 
@@ -538,7 +556,7 @@ async def test_a_good_call_in_another_tenant_does_not_count() -> None:
     await _seed(_TENANT_B)
     target_id = await _seed_silent_target("silent")
     await _seed_call(target_id, 200, tenant_id=_TENANT_B)
-    with pytest.raises(SensorTargetNeverAnsweredError):
+    with pytest.raises(SensorTargetNeverAnsweredError), bound_target_view(WHOLE_TENANT):
         await SensorAdminService().create(
             _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent")
         )
@@ -549,7 +567,7 @@ async def test_a_mismatch_refusal_names_a_target_that_never_answered() -> None:
     """Both warnings come in the first refusal, so force does not skip one."""
     await _seed()
     await _seed_silent_target("silent", version="8.0.3")
-    with pytest.raises(SensorConnectorMismatchError) as caught:
+    with pytest.raises(SensorConnectorMismatchError) as caught, bound_target_view(WHOLE_TENANT):
         await SensorAdminService().create(
             _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent")
         )
@@ -557,9 +575,10 @@ async def test_a_mismatch_refusal_names_a_target_that_never_answered() -> None:
     assert f"Connector {_CONNECTOR_8} fits this target." in message
     assert "This target has never answered." in message
     assert message.endswith("Set force to create the Sensor anyway.")
-    created = await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent", force=True)
-    )
+    with bound_target_view(WHOLE_TENANT):
+        created = await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent", force=True)
+        )
     assert created.name == "s1"
 
 
@@ -587,11 +606,12 @@ async def test_a_good_runner_result_does_not_count_as_an_answer() -> None:
     """A result that a remote runner sent does not count; the target keeps the warning."""
     await _seed()
     await _seed_silent_target("silent")
-    first = await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent", force=True)
-    )
+    with bound_target_view(WHOLE_TENANT):
+        first = await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "silent", force=True)
+        )
     await _seed_good_runner_result(first.id)
-    with pytest.raises(SensorTargetNeverAnsweredError):
+    with pytest.raises(SensorTargetNeverAnsweredError), bound_target_view(WHOLE_TENANT):
         await SensorAdminService().create(
             _TENANT_A, "op-admin", _payload("s2", _CONNECTOR_9, "silent")
         )
@@ -602,9 +622,10 @@ async def test_a_never_probed_target_is_not_refused() -> None:
     """No probe result at all is not a failed probe."""
     await _seed()
     await _seed_target("fresh", probed=None)
-    created = await SensorAdminService().create(
-        _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "fresh")
-    )
+    with bound_target_view(WHOLE_TENANT):
+        created = await SensorAdminService().create(
+            _TENANT_A, "op-admin", _payload("s1", _CONNECTOR_9, "fresh")
+        )
     assert created.name == "s1"
 
 
@@ -683,12 +704,13 @@ async def test_mcp_create_refuses_with_the_warning_and_accepts_force() -> None:
     definition, handler = tool
     assert definition.inputSchema["properties"]["force"]["type"] == "boolean"
     arguments = _rest_body("s1")
-    with pytest.raises(McpInvalidParamsError) as caught:
+    with pytest.raises(McpInvalidParamsError) as caught, bound_target_view(WHOLE_TENANT):
         await handler(_mcp_admin(), arguments)
     assert "sensor_connector_mismatch" in str(caught.value)
     assert _CONNECTOR_8 in str(caught.value)
 
-    result = await handler(_mcp_admin(), {**arguments, "force": True})
+    with bound_target_view(WHOLE_TENANT):
+        result = await handler(_mcp_admin(), {**arguments, "force": True})
     assert result["sensor"]["connector_fit"]["matching_connector_id"] == _CONNECTOR_8
 
 
@@ -719,7 +741,7 @@ async def test_rest_and_mcp_refuse_a_target_that_never_answered(client: TestClie
     tool = get_tool("meho_sensor_create")
     assert tool is not None
     _definition, handler = tool
-    with pytest.raises(McpInvalidParamsError) as caught:
+    with pytest.raises(McpInvalidParamsError) as caught, bound_target_view(WHOLE_TENANT):
         await handler(_mcp_admin(), {**body, "name": "s2"})
     assert "sensor_target_never_answered" in str(caught.value)
     assert "This target has never answered." in str(caught.value)
@@ -736,11 +758,14 @@ async def test_sensors_page_row_shows_target_version_and_warning() -> None:
     await _seed_target("old-appliance", probed="8.0.3")
     await _seed_target("new-appliance", probed="9.0.2")
     service = SensorAdminService()
-    await service.create(
-        _TENANT_A, "op-admin", _payload("bad", _CONNECTOR_9, "old-appliance", force=True)
-    )
-    await service.create(_TENANT_A, "op-admin", _payload("good", _CONNECTOR_9, "new-appliance"))
-    rows = {s.name: project_sensor_to_row(s) for s in await service.list_(_TENANT_A)}
+    with bound_target_view(WHOLE_TENANT):
+        await service.create(
+            _TENANT_A, "op-admin", _payload("bad", _CONNECTOR_9, "old-appliance", force=True)
+        )
+    with bound_target_view(WHOLE_TENANT):
+        await service.create(_TENANT_A, "op-admin", _payload("good", _CONNECTOR_9, "new-appliance"))
+    with bound_target_view(WHOLE_TENANT):
+        rows = {s.name: project_sensor_to_row(s) for s in await service.list_(_TENANT_A)}
     assert rows["bad"]["target_label"] == f"{_PRODUCT} 8.0.3"
     assert rows["good"]["fit_warning"] is None
 

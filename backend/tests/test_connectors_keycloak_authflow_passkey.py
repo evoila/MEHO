@@ -75,6 +75,7 @@ from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.operations.result_query import read_result_window
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 _OP = "keycloak.authflow.ensure_passkey_code_skip"
@@ -173,7 +174,8 @@ async def kc() -> AsyncIterator[KeycloakConnector]:
 
 async def _run(params: dict[str, Any] | None = None) -> dict[str, Any]:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=_operator(),
         connector_id=_CONNECTOR_ID,
@@ -515,7 +517,8 @@ async def test_op_waits_for_approval_and_the_card_names_realm_and_flows(
 ) -> None:
     fake = _fake()
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         fake.mount(mock)
         parked = await dispatch(

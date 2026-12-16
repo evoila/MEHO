@@ -66,6 +66,8 @@ _VALID_BODY: dict[str, Any] = {
     "turn_budget": 25,
     "output_schema": {"type": "object"},
     "enabled": True,
+    # The agent has no grant yet, so MEHO asks for the pick.
+    "starting_grants": {"set": "none"},
 }
 
 
@@ -575,7 +577,9 @@ async def test_partial_edit_changes_only_the_set_field(
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    want = {k: v for k, v in _VALID_BODY.items() if k != "name"} | expected
+    # The pick is no field of the stored definition.
+    stored = {k: v for k, v in _VALID_BODY.items() if k not in ("name", "starting_grants")}
+    want = stored | expected
     for field, value in want.items():
         assert body[field] == value, field
     rows = await _fetch_defs(_TENANT_A)

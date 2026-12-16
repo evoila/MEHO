@@ -213,7 +213,7 @@ from meho_backplane.api.v1.policy_op_edit import (
     policy_edit_answer,
     remove_override_params,
 )
-from meho_backplane.auth.fresh_sign_in import fresh_sign_in_challenge, has_fresh_sign_in
+from meho_backplane.auth.fresh_sign_in import fresh_sign_in_challenge
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import require_role
 from meho_backplane.connectors.policy.op_edit import (
@@ -866,7 +866,7 @@ async def get_ingest_job_endpoint(
         job = await registry.get(
             job_id,
             tenant_id=operator.tenant_id,
-            is_tenant_admin=operator.tenant_role is TenantRole.TENANT_ADMIN,
+            is_tenant_admin=operator.effective_tenant_role is TenantRole.TENANT_ADMIN,
             is_platform_admin=operator.platform_admin,
         )
     except IngestJobNotFoundError as exc:
@@ -1638,13 +1638,7 @@ async def edit_op_endpoint(
     if edit_waits(body):
         params = op_edit_params(connector_id, op_id, body, operator)
         return await _ask_policy_edit(operator, POLICY_OP_EDIT_OP_ID, params)
-    return await apply_op_edit(
-        connector_id,
-        op_id,
-        body,
-        operator,
-        person_present=has_fresh_sign_in(operator),
-    )
+    return await apply_op_edit(connector_id, op_id, body, operator)
 
 
 async def _ask_policy_edit(operator: Operator, op_id: str, params: dict[str, Any]) -> JSONResponse:
@@ -1676,7 +1670,6 @@ async def apply_op_edit(
     body: EditOpBody,
     operator: Operator,
     *,
-    person_present: bool,
     prefer: ConnectorScopePreference | None = None,
     one_copy_only: bool = False,
     in_no_group_only: bool = False,
@@ -1684,7 +1677,7 @@ async def apply_op_edit(
     """Run one per-op edit and map service errors to HTTP errors.
 
     Shared by the REST route and the console (which calls it in-process
-    with ``person_present=True``: the web session is the person, #4711).
+    with the login of its session, #4711).
     The console names the copy the person picked with *prefer*, as on the
     review read, and sets *one_copy_only*: an edit that names no copy of an
     id stored in more than one copy is refused with ``409``. The switch of
@@ -1703,7 +1696,6 @@ async def apply_op_edit(
         "requires_approval": body.requires_approval,
         "is_enabled": body.is_enabled,
         "reason": body.reason,
-        "person_present": person_present,
         "prefer": prefer,
         "one_copy_only": one_copy_only,
         "in_no_group_only": in_no_group_only,
@@ -1751,7 +1743,7 @@ async def apply_op_edit(
 def _policy_edit_http_error(exc: OpPolicyEditError) -> HTTPException:
     """Map a refused risk level / approval edit to its HTTP error (#4711)."""
     detail = f"{exc.code}: {exc}"
-    if exc.code == "approval_off_needs_fresh_sign_in":
+    if exc.code == "needs_fresh_sign_in":
         return fresh_sign_in_challenge(detail)
     if exc.code == "approval_off_needs_platform_admin":
         return HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail=detail)
@@ -1850,6 +1842,11 @@ async def enable_endpoint(
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail=str(exc),
+        ) from exc
+    except UncoveredVersionLabel as exc:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=build_uncovered_version_label_detail(exc),
         ) from exc
     return Response(status_code=http_status.HTTP_204_NO_CONTENT)
 

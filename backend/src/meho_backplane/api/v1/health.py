@@ -91,9 +91,6 @@ from meho_backplane.auth.approval_sign_in_flow import (
     ApprovalSignInStatus,
     read_approval_sign_in,
     read_web_approval_sign_in,
-    sign_in_level_for_status,
-    sign_in_level_warning,
-    web_sign_in_level_warning,
 )
 from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.jwt import verify_jwt_allow_unchosen
@@ -203,8 +200,15 @@ class OperatorIdentity(BaseModel):
     ``model_dump(mode="json")`` — the same wire shape the
     ``meho://tenant/<id>/info`` resource returns.
 
+    ``tenant_role`` is the role MEHO decides with
+    (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):
+    ``tenant_admin`` for a platform admin, whatever their role group in
+    the tenant is. It is the same value as ``operator_role`` of the tenant
+    info resource.
+
     ``tenants`` (#5239) lists every tenant of the person, with the role
-    in each, when the token carries a tenant list (empty otherwise). A
+    of the person's group in each, when the token carries a tenant list
+    (empty otherwise). A
     login with several tenants that chose none gets ``tenant_id`` and
     ``tenant_role`` as ``None``: the status answer then only lists the
     tenants.
@@ -236,8 +240,8 @@ def _operator_identity(operator: Operator) -> OperatorIdentity:
 
     def _entry_role(entry: TenantMembership) -> TenantRole:
         role = group_grant(entry.group).role
-        if in_agent_run and not role_at_least(operator.tenant_role, role):
-            return operator.tenant_role
+        if in_agent_run and not role_at_least(operator.effective_tenant_role, role):
+            return operator.effective_tenant_role
         return role
 
     return OperatorIdentity(
@@ -245,7 +249,7 @@ def _operator_identity(operator: Operator) -> OperatorIdentity:
         name=operator.name,
         email=operator.email,
         tenant_id=operator.tenant_id if chosen else None,
-        tenant_role=operator.tenant_role if chosen else None,
+        tenant_role=operator.effective_tenant_role if chosen else None,
         tenants=[
             TenantEntry(
                 tenant_id=entry.tenant_id,
@@ -368,18 +372,9 @@ class ApprovalsStatus(BaseModel):
     :func:`meho_backplane.features.build_features_block`; both are
     state words only, never a key value. ``sign_in`` is the state of the
     approval client's own login flow in Keycloak
-    (:mod:`meho_backplane.auth.approval_sign_in_flow`). ``sign_in_level``
-    is the value of ``APPROVAL_SIGN_IN_LEVEL``: ``off``,
-    ``observe``, ``auto`` or ``required``. ``sign_in_level_in_force`` is
-    what MEHO does now with an approval sign-in that lacks the approval
-    level: ``off``, ``observe`` or ``required`` (``auto`` is ``observe``
-    only while ``sign_in`` shows for sure that the realm does not give the
-    level, and ``required`` when it is ``ok`` or its read failed).
-    ``web_sign_in`` and ``web_sign_in_level_in_force`` are the same for the
-    console's approval client: ``auto`` reads each client's
-    binding, so the two can differ. ``sign_in_level_warning`` is a short
-    sentence whenever the level is not required in practice for either
-    client or a read failed, else ``None``.
+    (:mod:`meho_backplane.auth.approval_sign_in_flow`), and ``web_sign_in``
+    the same for the console's approval client. Both are shown only: they
+    decide no approve.
     ``rights_change_admins`` is the number of tenant admins and platform
     admins of the caller's tenant together
     (:mod:`meho_backplane.auth.tenant_admins`), or ``None`` when MEHO cannot
@@ -391,11 +386,7 @@ class ApprovalsStatus(BaseModel):
     custody: str
     delegated_decision_posture: str
     sign_in: ApprovalSignInStatus | None = None
-    sign_in_level: str | None = None
-    sign_in_level_in_force: str | None = None
     web_sign_in: ApprovalSignInStatus | None = None
-    web_sign_in_level_in_force: str | None = None
-    sign_in_level_warning: str | None = None
     rights_change_admins: int | None = None
 
 
@@ -923,9 +914,11 @@ async def _federation_status_for(operator: Operator, log: Any) -> VaultStatus:
 
     A caller below :data:`_FEDERATION_CHECK_ROLE` gets
     :data:`_FEDERATION_NOT_CHECKED_FOR_ROLE`: no login to the credential
-    backend and no secret read, whatever the backend is.
+    backend and no secret read, whatever the backend is. The role is the
+    one every role check reads, so a platform admin holds it in every
+    tenant.
     """
-    if not role_at_least(operator.tenant_role, _FEDERATION_CHECK_ROLE):
+    if not role_at_least(operator.effective_tenant_role, _FEDERATION_CHECK_ROLE):
         return _FEDERATION_NOT_CHECKED_FOR_ROLE
     return await _probe_federation(operator, log)
 
@@ -1040,7 +1033,6 @@ def _approvals_and_features() -> tuple[ApprovalsStatus, list[FeatureStatus]]:
             if yolo_mode_active(settings)
             else "production_own_hand_only"
         ),
-        sign_in_level=settings.approval_sign_in_level,
     )
     features = [
         FeatureStatus(
@@ -1056,25 +1048,8 @@ def _approvals_and_features() -> tuple[ApprovalsStatus, list[FeatureStatus]]:
 def _with_sign_in(
     approvals: ApprovalsStatus, sign_in: ApprovalSignInStatus, web_sign_in: ApprovalSignInStatus
 ) -> ApprovalsStatus:
-    """Add the state of both approval clients and what it means for the level (#6281, #6282)."""
-    mode = approvals.sign_in_level or "auto"
-    warnings = [
-        w
-        for w in (
-            sign_in_level_warning(mode, sign_in),
-            web_sign_in_level_warning(mode, web_sign_in),
-        )
-        if w
-    ]
-    return approvals.model_copy(
-        update={
-            "sign_in": sign_in,
-            "sign_in_level_in_force": sign_in_level_for_status(mode, sign_in),
-            "web_sign_in": web_sign_in,
-            "web_sign_in_level_in_force": sign_in_level_for_status(mode, web_sign_in),
-            "sign_in_level_warning": " ".join(warnings) or None,
-        }
-    )
+    """Add the state of both approval clients (#6280, #6282)."""
+    return approvals.model_copy(update={"sign_in": sign_in, "web_sign_in": web_sign_in})
 
 
 async def build_health_response(operator: Operator) -> HealthResponse:

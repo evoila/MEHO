@@ -61,6 +61,7 @@ from meho_backplane.operations._handler_resolve import (
     reset_handler_cache,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests.test_connectors_profiled_auth import _connector as _profiled_connector
 from tests.test_connectors_profiled_auth import _StubTarget
@@ -509,7 +510,8 @@ async def test_the_proxmox_ticket_login_follows_the_same_origin_and_ends_on_anot
     try:
         await _seed_proxmox(server.port)
         async with get_sessionmaker()() as s:
-            target = await resolve_target(s, _PROXMOX_TENANT, _PROXMOX_TARGET)
+            with bound_target_view(WHOLE_TENANT):
+                target = await resolve_target(s, _PROXMOX_TENANT, _PROXMOX_TARGET)
         operator = Operator(
             sub="proxmox-kind-demo",
             name="Proxmox Kind Demo Operator",

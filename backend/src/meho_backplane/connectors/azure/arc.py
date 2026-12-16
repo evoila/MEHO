@@ -14,7 +14,7 @@
   work on the customer's machine, but installs no updates.
 
 The four reads are ``safe``. The ids say "patching", because "patch" is a
-write word (:data:`meho_backplane.delete_names.WRITE_WORDS`).
+write word (``WRITE_WORDS`` in ``backend/tests/_write_words.py``).
 
 This module holds the group text, the guidance for the AI, the operation
 table (:data:`OPS`) and the mixin :class:`ArcOps`, whose thin methods

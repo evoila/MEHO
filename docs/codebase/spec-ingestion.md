@@ -735,8 +735,7 @@ finds the field, and returns a copy of the operation with
     `credential_grant_reason` and `never_covered_reason`): none covers an
     op of any credential class, stored on the row or given by its op id.
     Grant create and a run approval request refuse such an op, and an
-    existing grant or run approval does not run it. The shadow policy marks
-    use the same check (`policy/shadow.py`).
+    existing grant or run approval does not run it.
   - The call trace (`flight_recorder/capture.py` and `typed.py`, through
     `classify_body_exclusion`): no request body and no answer body is
     recorded. For a stored `credential_write`, the trace address also
@@ -808,6 +807,27 @@ matches counts as governed in `has_safety_floor`, so re-ingest uses the
 same raise-only update for existing rows. The overlay is keyed on the
 catalog `(product, version)`, like `op_allowlist`. Operator guide:
 `docs/cross-repo/connector-catalog.md`, "Safety overlay".
+
+#### Rules version of an import label (#8129)
+
+An import may use a more exact label than the catalog row: `9.0.2`
+when the catalog row is `9.0`. `rules_version_for` in
+`ingest/rules_version.py` finds the catalog version the label belongs
+to: the label starts with the same numbers, and `x` stands for any
+number (`1.29` belongs to `1.x`). When more than one fits, the one with
+the most numbers wins. The import then runs the allow list, the spec
+corrections, the connector floor, the safety overlay and the attributes
+overlay under that version. The rows keep the typed label in `version`
+(so the connector name does not change) and store the catalog version in
+`endpoint_descriptor.rules_version`. A product with no catalog row has no
+rules version: its rules run under the label, and the column stays
+`NULL`. A product with catalog rows whose versions all miss the label is
+refused before any download (`UnknownRulesVersionError`, a kind of
+`UncoveredVersionLabel`: REST 422, MCP `-32602`). The stored-delete review
+(`delete_review.py`) reads `rules_version`; a row stored before the column
+existed gets it from its label, and a row whose label belongs to no
+catalog version is flagged for a new import. Tests:
+`tests/test_ingest_rules_version.py`.
 
 An ingested read whose answer holds credentials gets two guards, the same
 as its hand-written twin (#4617): a `safety_overlay` rule on its catalog
@@ -1017,8 +1037,32 @@ class says whether ingested operations may run on it:
   `preview_operation`. Nothing reaches the vendor. A refused call writes
   one `policy_decision` audit row with `result_status` `denied` and the
   code under `payload["error"]`; a refused preview writes none.
+- **The import name is one of the class's own names.** MEHO's code keeps
+  the safety rules for imported operations under a connector name: the
+  connector's safety floor and its per-operation and batch corrections
+  (by product and impl id), the op classes and per-call marks a connector
+  declares (by product and impl id), and the catalog's safety overlay and
+  operation allow list (by product and version). MEHO applies them at
+  import, by the name of the import. So a class that accepts ingested
+  operations runs an imported operation only when it was imported under
+  one of the class's own names: a product and connector name (impl id)
+  the class is registered under, in the view of the target's tenant
+  (`connectors_for_tenant`, the view the resolver picks the class from;
+  `import_name_refusal` in `operations/_ingested_owner.py`). MEHO does not
+  compare rule sets: another product or connector name, also one with the
+  same rules, is refused. The name check passes for every version label
+  of the own name; which rules then hold is decided by the import's label.
+  The version label is checked by the class's version range, as before.
+  Otherwise the call
+  answers `imported_under_another_name`, at the same places as
+  `ingested_ops_not_accepted` and with the same audit row. The message
+  names the import name and the names the class registers, and says to
+  import the description under a name the connector registers. For
+  example, the Hetzner Robot file imported as `hzx-rest` is refused on a
+  Hetzner target: the class registers `hetzner/hetzner-rest`.
 
-Tests: `tests/test_operations_ingested_ops_owner.py`.
+Tests: `tests/test_operations_ingested_ops_owner.py`,
+`tests/test_ingested_import_name_rules.py`.
 
 #### Applying corrected floors to existing rows
 
@@ -1469,7 +1513,7 @@ is in the service, so every way in gets it.
 | set the level back to the classification | same scope | same scope | override field removed, value from code applies |
 | remove an override (`remove_override`, `ReviewService.remove_op_override`) | platform admin: any scope; tenant admin: own tenant only | the named scope | override row deleted; when that ends approval in the scope, the approval-off checks apply |
 | a level below the classification | anyone | - | refused, `risk_level_below_classification`: open a pull request |
-| `requires_approval=false` where the classification requires it | platform admin, with a non-empty `reason` and a person present | whole install (built-in) or the row's tenant | override `false`; listed in the reduced-approval report |
+| `requires_approval=false` where the classification requires it | platform admin, with a non-empty `reason` and a fresh sign-in | whole install (built-in) or the row's tenant | override `false`; listed in the reduced-approval report |
 | `requires_approval=false` on a destructive operation | anyone | - | always refused, `approval_off_destructive` |
 | `requires_approval=false` on an operation with a caller-address parameter | anyone | - | always refused, `approval_off_caller_address` |
 | `requires_approval=false` on an operation registered as a change of rights (`register_rights_change_op`, `register_grant_op`) | anyone | - | always refused, `approval_off_rights_change`; an older override row with approval off does not count either |
@@ -1489,7 +1533,7 @@ wait.
 **Every edit that ends approval passes the same checks.** The rule looks
 at the result, not at the field in the request. When the effective
 approval goes from required to not required, the edit needs
-`platform_admin`, a reason and a person present, and it is refused for a
+`platform_admin`, a reason and a fresh sign-in, and it is refused for a
 destructive operation and by the MCP tool. This also covers removing an
 override that required approval, and setting a level back from
 `destructive` (which ends the approval that `destructive` brings). A
@@ -1543,15 +1587,20 @@ level and approval edits"). The caller names only an override of the
 tenant they act in, or the install-wide one: a request that names
 another tenant's override gets `403`, also for a platform admin. When
 the removal ends approval in that scope, the request needs
-`platform_admin` (`403`) and a reason (`400`). It needs no fresh
-sign-in: the click in the web console is the proof. `404`
+`platform_admin` (`403`) and a reason (`400`). The ask needs no fresh
+sign-in: the sign-in that counts is the one of the person who approves
+it. `404`
 when the scope has no override. The audit row is a
 `meho_connector_edit_op` row with `override_removed=true` and
 `override_tenant_id`.
 
-"A person present" is the fresh sign-in check on REST
-(`auth/fresh_sign_in.py`, see `approvals.md`) and the web session in the
-console. A tenant admin may now edit the risk level and approval of a
+An edit that ends approval in any scope it reaches, lowers the level in
+force in any of them, or asks to turn approval off, needs a fresh sign-in of the
+person who changes it: the sign-in time of that login is at most
+`PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (`op_policy._refuse_without_fresh_sign_in`,
+`auth/fresh_sign_in.py`, see `approvals.md`). That holds on every door:
+the edit in the console reads the session's login, and the approved run
+reads the login of the person who clicked. A tenant admin may now edit the risk level and approval of a
 built-in operation without `platform_admin`: the change is an override
 for their tenant, not a write to the shared row. Every other field of a
 built-in row still needs `platform_admin`.
@@ -1567,8 +1616,9 @@ refuses `requires_approval=false` and any level below the current one
 with an admin's token. REST maps refusals to `400` and a tenant admin
 turning approval off to `403`. An edit of the risk level or approval
 answers `202` and waits until an admin approves it in the web console;
-it needs no fresh sign-in (see `policy.md`, "Risk level and approval
-edits").
+the ask needs no fresh sign-in (see `policy.md`, "Risk level and approval
+edits"). The MCP tool also refuses an install-wide edit that would lower
+the level of a tenant's own copy.
 
 **Audit.** The `meho_connector_edit_op` row carries `changes`
 (`{field: {"old", "new"}}` for the risk level, approval and
@@ -1650,7 +1700,7 @@ the operation.
   answer.
 - **The confirmation.** `POST /api/v1/connectors/{connector_id}/groups/{group_key}/confirm-attributes`
   (`api/v1/connectors_group_attributes.py`), the CLI verb
-  `meho connector confirm-group <connector_id> <group_key> (--as-suggested | --file <answers.json>)`,
+  `meho connector confirm-group <connector_id> <group_key> (--as-suggested | --file <answers.json>) [--prefer tenant|builtin]`,
   or the button "Confirm as suggested" in the console review drawer. The
   body is `{"as_suggested": true}`, or `{"operations": [...]}` with one
   answer per imported operation of the group: its `op_id` and all nine
@@ -1676,15 +1726,18 @@ the operation.
   when another operation of the group has no delete answer.
 - **Who.** The role is checked against the group's scope after MEHO finds
   the group: an Admin of the tenant for a tenant import, a platform admin
-  for an install import (whatever their role in the current tenant, also a
-  Reader), and only a person: a machine login gets
-  `403 human_principal_required`. The console shows "Confirm as
-  suggested" to a tenant admin and a platform admin. The console review
-  drawer opens for an Operator or an Admin of the tenant, and for a
-  platform admin on an install import. When MEHO cannot read the
-  connector (the "ambiguous" or "not found" panel), it shows the panel
-  only to an Operator or an Admin of the tenant; any other person, also a
-  platform admin with the Reader role, gets `403 operator_required`. The
+  for an install import, and only a person: a machine login gets
+  `403 human_principal_required`. A platform admin counts as an Admin of
+  the tenant, whatever their role group there is (also Readers), in the
+  console and over REST (`Operator.effective_tenant_role`). The REST
+  route checks the Operator role first (`require_role(TenantRole.OPERATOR)`,
+  the rule of the console drawer): a person below it gets
+  `403 insufficient_role`, before any copy is named. The console
+  shows "Confirm as suggested" to an Admin of the tenant. The console
+  review drawer opens for an Operator or an Admin of the tenant. When
+  MEHO cannot read the connector (the "ambiguous" or "not found" panel),
+  it shows the panel only to such a person; any other person gets
+  `403 operator_required`. The
   two console confirm routes (the single "Confirm as suggested" and the
   bulk step) check this read role first. A refusal that tells about the
   connector (not found, a former product name, no Admin role) is shown
@@ -1700,8 +1753,7 @@ the operation.
   (`ui/routes/connectors/review_copy.py`, `_review_pick_copy.html`; the
   header `Meho-Review-Pick-Copy` lets `review-pick-copy.js` swap it in).
   It lists the copies the person may read: every copy for an Operator or
-  an Admin of the tenant, only the install-wide copy for a platform admin
-  with another role. The parts of the drawer answer the same way when the
+  an Admin of the tenant; a platform admin counts as an Admin. The parts of the drawer answer the same way when the
   request names no copy: the group body, the table "Groups not confirmed"
   and the line "Operations in no group". With one copy, also one under a former product name,
   the drawer opens as before, with no `prefer`. A click opens the drawer
@@ -1732,9 +1784,8 @@ the operation.
   drawer opened on the only copy, with a second copy imported before or
   during the click. The console then shows the
   dialog "Pick a copy" in place of the drawer, with the line that nothing
-  was stored. The dialog lists the copies the person may act on, so a
-  platform admin with the Reader role in the tenant gets the install-wide
-  copy, and the role check runs on the copy that is picked. It holds for
+  was stored. The dialog lists the copies the person may act on, and the
+  role check runs on the copy that is picked. It holds for
   the confirm of a group, the confirm of the line "Operations in no group"
   and the edit of one operation. The REST routes keep their own rules.
 - **Risk level and approval with more than one copy.** An edit of the
@@ -3188,16 +3239,21 @@ operator-facing HTTP surface. RBAC: read paths (`GET /`, `GET
 other routes require `tenant_admin`: `POST /ingest`, `GET
 /ingest/jobs/{job_id}`, `PATCH /groups`, `PATCH /operations`,
 `DELETE /{id}/operation-overrides/{op_id}`, `POST /enable`, `POST
-/enable-reads` (always refused), `POST /disable`, `POST
-/{id}/groups/{group_key}/confirm-attributes` and `DELETE /{id}`. Tenant scoping
+/enable-reads` (always refused), `POST /disable` and `DELETE /{id}`.
+`POST /{id}/groups/{group_key}/confirm-attributes` requires `operator`;
+the service then checks the Admin role of the tenant, or `platform_admin`
+for the built-in row, on the copy it confirms. Tenant scoping
 derives from the JWT — there is no body / query parameter that can
 override the operator's tenant — with one deliberate exception:
 `POST /ingest` accepts an optional body `tenant_id` that selects the
 *write* scope. Omitted or null means the built-in scope, which needs
-`platform_admin`. The operator's own tenant UUID means their tenant
-scope. Any other UUID gets a 403 from the service-layer guard, unless
-the caller has `platform_admin` (see "Platform-admin ingest into
-another tenant" below).
+a person who is a `platform_admin`. The operator's own tenant UUID
+means their tenant scope. Any other UUID gets a 403 from the
+service-layer guard, unless the caller is a person who is a
+`platform_admin` (see "Platform-admin ingest into another tenant"
+below). The platform admin fact counts for a person only, so an agent,
+service or runner login gets 403 for the built-in scope and for
+another tenant.
 
 Mutating an *existing* built-in (global, `tenant_id IS NULL`) row is
 a stricter case: `PATCH /groups`, `PATCH /operations`, `POST
@@ -3211,7 +3267,9 @@ built-in row is shared by every tenant, mutating it requires
 `builtin_connector_write_forbidden` (MCP `-32602`) rather than the
 historical 404 or a silent all-tenant write. When the id maps to
 *both* a tenant row and a built-in row, `/enable` / `/disable` /
-edit / confirm act on the tenant row.
+edit act on the tenant row. A confirm that names no copy answers
+`409 connector_scope_ambiguous`, which names both; the query `prefer`
+(`tenant` or `builtin`) names the copy to confirm.
 
 **"Switch on all reads by verb" is refused (#7327).** MEHO no longer
 decides by the HTTP verb. `POST /{id}/enable-reads` answers `410` with

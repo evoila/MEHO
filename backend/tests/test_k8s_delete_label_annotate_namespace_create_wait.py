@@ -63,8 +63,6 @@ from meho_backplane.operations.service_grants import (
     credential_grant_reason,
 )
 from meho_backplane.operations.wait_when_set import raise_descriptor_for_params
-from meho_backplane.policy.evaluate import Verdict
-from meho_backplane.policy.shadow import evaluate_call
 from meho_backplane.policy.store import connector_id_of
 from tests._grant_rows import seed_grant_row, soon
 from tests.test_credential_calls_always_wait import (
@@ -170,32 +168,6 @@ async def _gate(
     return verdict, reason or ""
 
 
-async def _explained(row: EndpointDescriptor, params: dict[str, Any]) -> Verdict:
-    """What the policy explain gives for a service login's call of *row*."""
-    descriptor = await lookup_descriptor(
-        tenant_id=_TENANT,
-        product=row.product,
-        version=row.version,
-        impl_id=row.impl_id,
-        op_id=row.op_id,
-    )
-    assert descriptor is not None, row.op_id
-    raise_descriptor_for_params(descriptor, params)
-    token = work_ref_var.set(_RUN)
-    try:
-        decision = await evaluate_call(
-            operator=_service(),
-            descriptor=descriptor,
-            target=None,
-            connector_id=connector_id_of(descriptor),
-            decide_only=True,
-            params=params,
-        )
-    finally:
-        work_ref_var.reset(token)
-    return decision.verdict
-
-
 async def _step(operator: Operator, op_id: str, params: dict[str, Any]) -> Any:
     """Gate *op_id* as a step of a multi-step run that no person approved."""
     token = work_ref_var.set(_RUN)
@@ -255,6 +227,8 @@ async def _seed_run_approval(row: EndpointDescriptor) -> None:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
 
@@ -343,7 +317,6 @@ async def test_a_delete_grant_row_covers_nothing() -> None:
     verdict, reason = await _gate(_service(), row, dict(_POD))
     assert verdict is PermissionVerdict.NEEDS_APPROVAL, reason
     assert "auto-granted" not in reason
-    assert await _explained(row, dict(_POD)) is Verdict.WAIT
     assert await _step_waits(_service(), _DELETE, dict(_POD))
 
 

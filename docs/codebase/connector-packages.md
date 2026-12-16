@@ -126,7 +126,9 @@ job "Connector package template" (`.github/workflows/ci.yml`) copies the
 sample into the checkout, runs its tests and the operation contract check,
 and runs the overlay wheel checks on its wheel. It runs on every pull
 request that is not docs-only, so a kit change that breaks the sample fails
-in the same pull request.
+in the same pull request. From MEHO 0.50.0, a package test that looks up its
+own target binds the view of its operator around that lookup only, as
+the template's test helpers do (see its README).
 
 The folder's `__init__.py` can do five things when MEHO imports it. The
 first two are always needed:
@@ -693,6 +695,11 @@ MEHO (ingested ops are `NULL` too).
 "Installed" is per MEHO process. Two servers with different images can
 share one database: each one hides only the rows of the packages it does
 not have.
+
+On a Linux server and the appliance, an update with a download that does
+not have an installed package stops before it changes anything, unless
+the person runs it with `--confirm-connector-removal`
+([linux-server-install.md](linux-server-install.md#the-connector-packages)).
 
 ### Rows with no package name
 

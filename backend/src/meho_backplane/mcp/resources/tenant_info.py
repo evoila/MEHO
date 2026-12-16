@@ -98,7 +98,7 @@ async def _tenant_info_handler(
         "id": str(tenant.id),
         "slug": tenant.slug,
         "name": tenant.name,
-        "operator_role": operator.tenant_role.value,
+        "operator_role": operator.effective_tenant_role.value,
         # G4.5-T1: the tenant's provisioned capability keys, sorted for a
         # deterministic wire shape. ONE source of truth for provisioning
         # — MCP clients and the CLI (T5) read what's enabled from here

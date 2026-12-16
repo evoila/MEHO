@@ -2213,8 +2213,10 @@ class EndpointDescriptor(Base):
     # Two more facts from the op's own definition in code. ``effect`` is
     # ``read`` (a call changes nothing in the target and nothing in MEHO's
     # stores) or ``change``. ``deletes`` is true when a call removes an
-    # object, an entry or a membership. NULL means "not declared". No rule
-    # reads them yet. Ingested ops leave both NULL.
+    # object, an entry or a membership. NULL means "not declared". A
+    # confirmed group of an import stores the facts on its rows. The rule of
+    # a change (``role_floors.asks_for_change``) reads ``effect``: the Reader
+    # check and the read-only check of an MCP profile both use it.
     effect: Mapped[str | None] = mapped_column(Text, nullable=True)
     deletes: Mapped[bool | None] = mapped_column(sa.Boolean(), nullable=True)
     # Four more yes/no facts from the op's own definition in code: no later
@@ -2238,6 +2240,11 @@ class EndpointDescriptor(Base):
     # import writes it. NULL for a row written before the column existed, and
     # for typed ops. Only the attribute suggestion reads it.
     deletes_at_import: Mapped[bool | None] = mapped_column(sa.Boolean(), nullable=True)
+    # The catalog version whose safety rules the import used, for example
+    # ``9.0`` for a row imported under the label ``9.0.2`` (#8129). Each
+    # import writes it. NULL when the product has no catalog row, for typed
+    # ops, and for a row written before the column existed.
+    rules_version: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -6824,6 +6831,12 @@ class RunApproval(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by_sub: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The role and the relation that the one approve rule read for the
+    # person who approved it (operations/run_approvals.py). A call asks the
+    # rule again with them (operations/run_approval_gate.py). NULL on a row
+    # approved before migration 0209: such a row covers no call.
+    approver_role: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approver_relation: Mapped[str | None] = mapped_column(Text, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by_sub: Mapped[str | None] = mapped_column(Text, nullable=True)
     revoked_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -8178,14 +8191,17 @@ class ApprovalPresenceChallenge(Base):
 APPROVAL_PRESENCE_NOT_STARTED_REASONS: tuple[str, ...] = (
     "not_started_keycloak_unavailable",
     "not_started_not_configured",
+    "not_started_counter_unavailable",
+    "not_started_rate_limited",
 )
 
 
 class ApprovalPresenceFailedStart(Base):
     """A passkey touch of a console approve that could not start (#7979).
 
-    When the console cannot send a person to Keycloak for the touch, MEHO
-    makes this row. An approve without a passkey, in the same console
+    When the console cannot send a person to Keycloak for the touch, or
+    does not start the touch because of the limit on started touches,
+    MEHO makes this row. An approve without a passkey, in the same console
     session, then says on its audit row that a touch was tried and why it
     did not start. The row is in the database, so a restart of MEHO does
     not lose it. Written and read by
@@ -8209,7 +8225,8 @@ class ApprovalPresenceFailedStart(Base):
     An approve in the console deletes the rows of its request. While the
     switch is not off, the daily clean-up of the touch rows deletes the
     rows of every request that no longer waits. Added by migration
-    ``0207``.
+    ``0207``; migration ``0210`` added the two reasons of the limit on
+    started touches to the CHECK.
     """
 
     __tablename__ = "approval_presence_failed_start"

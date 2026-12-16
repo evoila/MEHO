@@ -463,7 +463,11 @@ async def create_session(
     session.add(row)
     await session.flush()
     mark_session_validated(
-        row.id, tenant_id=tenant_id, tenant_admin=tenant_admin, access_token=access_token
+        row.id,
+        tenant_id=tenant_id,
+        tenant_admin=tenant_admin,
+        access_token=access_token,
+        tenant_chosen=tenant_chosen,
     )
     return DecryptedSession(
         id=row.id,

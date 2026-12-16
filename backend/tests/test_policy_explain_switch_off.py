@@ -11,8 +11,10 @@ person in a hosted agent run.
 
 The ``approvers`` part of each answer is the list of the one approve rule:
 the roles that may approve, at the level in force of the call, and the
-rule that sets the lowest one. An agent or service login with nobody
-known behind it needs an Admin at every level. An answer of a call that
+rule that sets the lowest one. A service login with nobody known behind
+it needs an Admin at every level. The agent login has a known person
+behind it: the person who gave its grant (an agent with no grant is
+refused, so it could not ask). An answer of a call that
 waits also holds the ``own_approval`` part: may the person who asked
 approve the request of their own call.
 

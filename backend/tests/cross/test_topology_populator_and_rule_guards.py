@@ -34,7 +34,6 @@ import ast
 import asyncio
 import inspect
 import re
-import sys
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -57,6 +56,7 @@ from meho_backplane.topology.declarative import (
     get_declarative_rules,
 )
 from meho_backplane.topology.refresh import _has_populator
+from tests._registration_swap import registration_helpers_swapped
 
 #: Connectors whose ``discover_topology`` shipped before ``TOPOLOGY_ESTATE_GRAPH``.
 _PRE_SWITCH_POPULATORS: frozenset[str] = frozenset(
@@ -202,31 +202,14 @@ def _collect_registered_ops(
     composite_shim = _capture_shim(real_composite, captured)
 
     _eager_import_connectors()
-    patched: list[tuple[Any, str, Any]] = []
-    for module in list(sys.modules.values()):
-        if module is None:
-            continue
-        mod_dict = getattr(module, "__dict__", None)
-        if not isinstance(mod_dict, dict):
-            continue
-        for name, current in list(mod_dict.items()):
-            if current is real_typed:
-                setattr(module, name, typed_shim)
-                patched.append((module, name, real_typed))
-            elif current is real_composite:
-                setattr(module, name, composite_shim)
-                patched.append((module, name, real_composite))
 
     async def _drain() -> None:
         queue = typed_register._TYPED_OP_REGISTRARS if registrars is None else registrars
         for registrar in list(queue):
             await registrar(embedding_service=None)
 
-    try:
+    with registration_helpers_swapped(typed_shim, composite_shim):
         asyncio.run(_drain())
-    finally:
-        for module, name, original in patched:
-            setattr(module, name, original)
     return captured
 
 

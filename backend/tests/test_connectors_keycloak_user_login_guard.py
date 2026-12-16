@@ -61,6 +61,7 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests._keycloak_access_guard_helpers import platform_admins_not_counted
 
@@ -245,7 +246,8 @@ class _Keycloak:
 
 async def _target(name: str) -> Any:
     async with get_sessionmaker()() as session:
-        return await resolve_target(session, _TENANT_ID, name)
+        with bound_target_view(WHOLE_TENANT):
+            return await resolve_target(session, _TENANT_ID, name)
 
 
 async def _run(op_id: str, params: dict[str, Any], target: str) -> dict[str, Any]:

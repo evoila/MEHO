@@ -75,6 +75,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.main import app
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp.tools._call_operation_run_approved import _PROPERTY
 from meho_backplane.mcp.tools.operations import _call_operation_handler
 from meho_backplane.operations import approval_queue, dispatch, reset_dispatcher_caches
 from meho_backplane.operations._preview import PreviewContext
@@ -101,6 +102,7 @@ from meho_backplane.operations.operation_run_service import OperationRunService
 from meho_backplane.operations.requester_run_text import HOSTED_WAIT_ENDED_STEP
 from meho_backplane.operations.reveal_console_only import reveal_refusal_text
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.ssrf_guard import TARGET_SSRF_ALLOWLIST_ENV
 from tests.mcp_test_fixtures import post_mcp
 
@@ -505,7 +507,7 @@ async def test_import_writes_value_into_the_other_store(
     exported = await _export_on_a(instances)
     instances.on_b()
 
-    with structlog.testing.capture_logs() as logs:
+    with structlog.testing.capture_logs() as logs, bound_target_view(WHOLE_TENANT):
         result = await secret_handoff_import(
             _operator(_TENANT_B),
             None,
@@ -532,9 +534,10 @@ async def test_import_handoff_used_twice_fails_plainly(
     exported = await _export_on_a(instances)
     instances.on_b()
     params = _import_params(exported["handoff_token"])
-    await secret_handoff_import(_operator(_TENANT_B), None, params)
+    with bound_target_view(WHOLE_TENANT):
+        await secret_handoff_import(_operator(_TENANT_B), None, params)
 
-    with pytest.raises(SecretHandoffInvalidError) as excinfo:
+    with pytest.raises(SecretHandoffInvalidError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(_operator(_TENANT_B), None, params)
 
     message = str(excinfo.value)
@@ -553,7 +556,7 @@ async def test_import_wrong_address_fails_plainly(
     await _seed_target(_STORE_TARGET, product="vault", host="wrong-host.test.invalid")
     instances.on_b()
 
-    with pytest.raises(SecretHandoffUnreachableError) as excinfo:
+    with pytest.raises(SecretHandoffUnreachableError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
         )
@@ -573,7 +576,7 @@ async def test_import_refused_by_the_other_store_fails_plainly(
     instances.on_b()
     instances.store_a.unwrap_status = 403
 
-    with pytest.raises(SecretHandoffInvalidError) as excinfo:
+    with pytest.raises(SecretHandoffInvalidError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(_operator(_TENANT_B), None, _import_params("not-a-handoff"))
     assert "sys/wrapping/unwrap" in str(excinfo.value)
     assert instances.store_b.writes == []
@@ -586,7 +589,7 @@ async def test_import_refused_sink_login_says_handoff_is_used(
     instances.on_b()
     instances.store_b.login_exc = hvac.exceptions.Forbidden("role denied")
 
-    with pytest.raises(SecretHandoffSinkWriteError) as excinfo:
+    with pytest.raises(SecretHandoffSinkWriteError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
         )
@@ -632,7 +635,10 @@ async def test_import_digest_mismatch_writes_nothing(
     exported = await _export_on_a(instances)
     instances.on_b()
 
-    with pytest.raises(SecretHandoffDigestMismatchError) as excinfo:
+    with (
+        pytest.raises(SecretHandoffDigestMismatchError) as excinfo,
+        bound_target_view(WHOLE_TENANT),
+    ):
         await secret_handoff_import(
             _operator(_TENANT_B),
             None,
@@ -650,13 +656,14 @@ async def test_import_checks_the_fingerprint_without_case(
     exported = await _export_on_a(instances)
     instances.on_b()
 
-    result = await secret_handoff_import(
-        _operator(_TENANT_B),
-        None,
-        _import_params(
-            exported["handoff_token"], expect_fingerprint=exported["value_fingerprint"].upper()
-        ),
-    )
+    with bound_target_view(WHOLE_TENANT):
+        result = await secret_handoff_import(
+            _operator(_TENANT_B),
+            None,
+            _import_params(
+                exported["handoff_token"], expect_fingerprint=exported["value_fingerprint"].upper()
+            ),
+        )
 
     assert result["value_fingerprint"] == exported["value_fingerprint"]
     assert instances.store_b.kv[_SINK_PATH] == {"password": _VALUE}
@@ -670,7 +677,10 @@ async def test_import_of_a_handoff_without_key_refuses_the_fingerprint_check(
     instances.store_a.handoffs[token] = {"value": _VALUE}
     instances.on_b()
 
-    with pytest.raises(SecretHandoffDigestMismatchError, match="older MEHO version") as excinfo:
+    with (
+        pytest.raises(SecretHandoffDigestMismatchError, match="older MEHO version") as excinfo,
+        bound_target_view(WHOLE_TENANT),
+    ):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(token, expect_fingerprint="f" * 64)
         )
@@ -688,7 +698,8 @@ async def test_import_of_a_handoff_without_key_answers_this_installs_fingerprint
     instances.store_a.handoffs[token] = {"value": _VALUE}
     instances.on_b()
 
-    result = await secret_handoff_import(_operator(_TENANT_B), None, _import_params(token))
+    with bound_target_view(WHOLE_TENANT):
+        result = await secret_handoff_import(_operator(_TENANT_B), None, _import_params(token))
 
     assert result == {
         "status": "imported",
@@ -707,7 +718,10 @@ async def test_import_refuses_a_handoff_with_a_broken_key(
     instances.store_a.handoffs[token] = {"value": _VALUE, "check_key": check_key}
     instances.on_b()
 
-    with pytest.raises(SecretHandoffStoreError, match="check_key") as excinfo:
+    with (
+        pytest.raises(SecretHandoffStoreError, match="check_key") as excinfo,
+        bound_target_view(WHOLE_TENANT),
+    ):
         await secret_handoff_import(_operator(_TENANT_B), None, _import_params(token))
 
     assert _VALUE not in str(excinfo.value)
@@ -752,7 +766,10 @@ async def test_import_refuses_a_store_target_that_is_not_vault(instances: _Insta
     await _seed_target(_STORE_TARGET, product="linux")
     instances.on_b()
 
-    with pytest.raises(SecretHandoffStoreError, match="product 'linux'"):
+    with (
+        pytest.raises(SecretHandoffStoreError, match="product 'linux'"),
+        bound_target_view(WHOLE_TENANT),
+    ):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
         )
@@ -832,7 +849,7 @@ async def test_import_does_not_follow_a_redirect(instances: _Instances, store_ta
     instances.on_b()
     instances.store_a.unwrap_status = 302
 
-    with pytest.raises(SecretHandoffStoreError) as excinfo:
+    with pytest.raises(SecretHandoffStoreError) as excinfo, bound_target_view(WHOLE_TENANT):
         await secret_handoff_import(
             _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
         )
@@ -854,9 +871,10 @@ async def test_import_sends_the_handoff_as_the_vault_token(
 ) -> None:
     exported = await _export_on_a(instances)
     instances.on_b()
-    await secret_handoff_import(
-        _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
-    )
+    with bound_target_view(WHOLE_TENANT):
+        await secret_handoff_import(
+            _operator(_TENANT_B), None, _import_params(exported["handoff_token"])
+        )
 
     (request,) = instances.remote_requests
     assert request.method == "POST"
@@ -1210,6 +1228,14 @@ async def test_on_mcp_the_run_needs_its_switch_and_the_wait_says_so(
     answer = await _call_operation_handler(asker, {**_CALL, "run_approved_request": request_id})
     assert answer["status"] == "ok", answer
     assert answer["result"]["handoff_token"] in instances.store_a.handoffs
+
+
+def test_the_mcp_text_of_run_approved_request_has_the_words_of_the_rest_field() -> None:
+    words = "after the approval, send the same `connector_id` and `op_id`"
+
+    assert words in (CallOperationBody.model_fields["run_approved_request"].description or "")
+    assert words in _PROPERTY["description"]
+    assert "second person" not in _PROPERTY["description"]
 
 
 @pytest.mark.parametrize("status_on", [False, True])

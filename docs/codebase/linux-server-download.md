@@ -28,6 +28,7 @@ is owned by root (0/0), and only root can change it. `install.sh`,
 | Path | What | Source |
 | --- | --- | --- |
 | `install.sh`, `meho-host`, `lib/*.sh`, `storage/local-path-storage.yaml` | the install script and the host command ([linux-server-install.md](linux-server-install.md), [linux-server-meho-host.md](linux-server-meho-host.md)) | `deploy/linux-server/` |
+| `appliance/banner.sh` | the appliance's console banner script; an update of an appliance installs it ([appliance-firststart.md](appliance-firststart.md)) | `deploy/appliance/firststart/` |
 | `VERSION` | `MEHO_VERSION`, `MEHO_IMAGE_TAG`, `CHART_VERSION`, `RKE2_VERSION`, `HELM_VERSION`, `BUILD_DATE`, one `KEY=value` per line | written by the build |
 | `rke2/install.sh` | RKE2's installer at the RKE2 release tag | GitHub, `rancher/rke2` at `v1.37.1+rke2r1`, sha256 pinned |
 | `rke2/rke2.linux-amd64.tar.gz`, `rke2/rke2-images.linux-amd64.tar.zst`, `rke2/sha256sum-amd64.txt` | RKE2 and its images | the RKE2 release; the checksum file is pinned by sha256 and checks the other two |
@@ -75,19 +76,19 @@ environment:
 | `MEHO_SIGNER_REF` | `refs/tags/v<version>` | the git ref in the cosign identity of `chart.yml` and `image.yml` |
 | `MEHO_WAIT_SECONDS` | `0` | how long to wait for the chart and the image |
 | `MEHO_DOWNLOAD_MAX_BYTES` | `2040109465` (1.9 GiB) | the size limit |
-| `MEHO_OVERLAY_IMAGE`, `MEHO_OVERLAY_SIGNER`, `MEHO_OVERLAY_OIDC_ISSUER`, `MEHO_OVERLAY_LICENCE` | empty | an overlay image instead of `ghcr.io/evoila/meho` (see [Build with an overlay image](#build-with-an-overlay-image)) |
+| `MEHO_OVERLAY_IMAGE`, `MEHO_OVERLAY_SIGNER`, `MEHO_OVERLAY_OIDC_ISSUER`, `MEHO_OVERLAY_PUBLIC_KEY`, `MEHO_OVERLAY_LICENCE` | empty | an overlay image instead of `ghcr.io/evoila/meho` (see [Build with an overlay image](#build-with-an-overlay-image)) |
 | `MEHO_REGISTRY`, `MEHO_REGISTRY_USERNAME`, `MEHO_REGISTRY_PASSWORD` | empty | a login for a private registry |
 
 Steps, in order:
 
-1. Copy `install.sh`, `meho-host`, `lib/`, `storage/` and `values-single-node.yaml`.
+1. Copy `install.sh`, `meho-host`, `lib/`, `storage/`, `values-single-node.yaml` and `appliance/banner.sh`.
 2. Download Helm and check its sha256. The build uses this `helm` too.
 3. Check and copy the CLI.
 4. Wait until the chart and the image of the version are on ghcr.io and
    `cosign verify` passes for both, with the exact identity
    `https://github.com/evoila/meho/.github/workflows/<chart.yml|image.yml>@<MEHO_SIGNER_REF>`.
    With an overlay image, the image must be signed by `MEHO_OVERLAY_SIGNER`
-   instead.
+   instead, or with the key of `MEHO_OVERLAY_PUBLIC_KEY`.
    On a tag, `chart.yml` and `image.yml` run at the same time as the build,
    so the release run waits up to 60 minutes.
 5. `helm pull` the chart. The digest `helm pull` prints must be the digest
@@ -240,22 +241,30 @@ them, so a release download always has the public image.
 | Setting | What |
 | --- | --- |
 | `MEHO_OVERLAY_IMAGE` | The image repository with its registry and without a tag, for example `registry.example.com/team/meho-overlay`. Its tag is `MEHO_IMAGE_TAG` (default `v<version>`). |
-| `MEHO_OVERLAY_SIGNER` | Required with an overlay. The exact cosign certificate identity that signed the image, for example `https://github.com/<org>/<repo>/.github/workflows/<file>@refs/tags/<tag>`. Any other signer stops the build. |
+| `MEHO_OVERLAY_SIGNER` | The exact cosign certificate identity that signed the image, for example `https://github.com/<org>/<repo>/.github/workflows/<file>@refs/tags/<tag>`. Any other signer stops the build. |
 | `MEHO_OVERLAY_OIDC_ISSUER` | The OIDC issuer of that identity. Default: `https://token.actions.githubusercontent.com`. |
+| `MEHO_OVERLAY_PUBLIC_KEY` | In place of the two above, for an image signed with a key: the file of the cosign public key. The build runs `cosign verify --key <file> --insecure-ignore-tlog=true`, because a key signature has no entry in the public transparency log. An overlay needs `MEHO_OVERLAY_SIGNER` or this, never both. |
 | `MEHO_OVERLAY_LICENCE` | Required with an overlay. The line of the overlay in `LICENSES/README.txt`: `<licence files> <source>`, in the format of `packaging/image-sources.txt`. The licence files must be files that `LICENSES/` holds. |
 | `MEHO_REGISTRY`, `MEHO_REGISTRY_USERNAME`, `MEHO_REGISTRY_PASSWORD` | A login for a private registry, all three or none. `check-download.sh` reads them too, because it asks the registry for the digest of the overlay tag. |
 
 What changes with an overlay:
 
-- `cosign verify` checks the overlay image against `MEHO_OVERLAY_SIGNER`.
-  The chart is still the public chart, signed by `chart.yml`. With a wrong
-  signer, the build stops with one `[FAIL]` line that names the expected
-  identity.
+- `cosign verify` checks the overlay image against `MEHO_OVERLAY_SIGNER`,
+  or against the key of `MEHO_OVERLAY_PUBLIC_KEY`. The chart is still the
+  public chart, signed by `chart.yml`. With a wrong signer or key, the build
+  stops with one `[FAIL]` line that names the expected identity or key file.
 - The build adds `image.repository: <overlay>` to the end of
   `chart/values-single-node.yaml` in the download. `install.sh`, the update
   and `check-download.sh` pass this file to Helm, so all of them use the
   overlay image. The archive holds the overlay image, not the public one.
   The check "the chart uses the signed image" looks for the overlay.
+- The build reads `/app/connector-packages.json` from the checked image
+  (`regctl image get-file`) and writes the packages into the download's
+  `VERSION` file: `CONNECTOR_PACKAGES=<name> <version>, ...`. A list it
+  cannot read, an entry without a name or a version, or names with
+  other signs than letters, digits and `._+!-`, stop the build. `install.sh` copies the line into
+  `/etc/meho/install.json`, and the appliance's banner and
+  `meho-host check` show it.
 - `LICENSES/README.txt` names the overlay image with `MEHO_OVERLAY_LICENCE`.
   `packaging/image-sources.txt` does not change.
 

@@ -46,6 +46,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import Target
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests._targets_helpers import _insert_target
 
 _TENANT = UUID(int=0)
@@ -207,9 +208,10 @@ async def test_without_a_pin_the_private_ca_reads_tls_error(tmp_path: Path) -> N
     pki = _make_pki(tmp_path)
     server = await _start_https(pki)
     try:
-        result = await net_http_probe(
-            _operator(), None, {"url": f"https://127.0.0.1:{_port(server)}/"}
-        )
+        with bound_target_view(WHOLE_TENANT):
+            result = await net_http_probe(
+                _operator(), None, {"url": f"https://127.0.0.1:{_port(server)}/"}
+            )
     finally:
         await _stop(server)
     assert result["reachable"] is False
@@ -258,11 +260,12 @@ async def test_fqdn_match_through_host_header_uses_the_pin(tmp_path: Path) -> No
     )
     server = await _start_https(pki)
     try:
-        result = await net_http_probe(
-            _operator(),
-            None,
-            {"url": f"https://127.0.0.1:{_port(server)}/", "host_header": "localhost"},
-        )
+        with bound_target_view(WHOLE_TENANT):
+            result = await net_http_probe(
+                _operator(),
+                None,
+                {"url": f"https://127.0.0.1:{_port(server)}/", "host_header": "localhost"},
+            )
     finally:
         await _stop(server)
     assert result["reachable"] is True
@@ -277,9 +280,10 @@ async def test_pin_of_another_tenant_is_never_used(tmp_path: Path) -> None:
     )
     server = await _start_https(pki)
     try:
-        result = await net_http_probe(
-            _operator(), None, {"url": f"https://127.0.0.1:{_port(server)}/"}
-        )
+        with bound_target_view(WHOLE_TENANT):
+            result = await net_http_probe(
+                _operator(), None, {"url": f"https://127.0.0.1:{_port(server)}/"}
+            )
     finally:
         await _stop(server)
     assert result["reason"] == "tls_error"
@@ -301,9 +305,10 @@ async def test_pin_of_a_deleted_target_is_never_used(tmp_path: Path) -> None:
         await session.commit()
     server = await _start_https(pki)
     try:
-        result = await net_http_probe(
-            _operator(), None, {"url": f"https://127.0.0.1:{_port(server)}/"}
-        )
+        with bound_target_view(WHOLE_TENANT):
+            result = await net_http_probe(
+                _operator(), None, {"url": f"https://127.0.0.1:{_port(server)}/"}
+            )
     finally:
         await _stop(server)
     assert result["reason"] == "tls_error"
@@ -318,9 +323,10 @@ async def test_pin_is_not_used_after_a_redirect_to_another_host(tmp_path: Path) 
     second = await _start_https(pki)
     first = await _start_https(pki, location=f"https://localhost:{_port(second)}/")
     try:
-        result = await net_http_probe(
-            _operator(), None, {"url": f"https://127.0.0.1:{_port(first)}/"}
-        )
+        with bound_target_view(WHOLE_TENANT):
+            result = await net_http_probe(
+                _operator(), None, {"url": f"https://127.0.0.1:{_port(first)}/"}
+            )
     finally:
         await _stop(first, second)
     # The first host answered with the pin; the other host fails the default trust.
@@ -337,9 +343,10 @@ async def test_pin_is_used_for_a_redirect_to_the_same_host(tmp_path: Path) -> No
     second = await _start_https(pki)
     first = await _start_https(pki, location=f"https://127.0.0.1:{_port(second)}/")
     try:
-        result = await net_http_probe(
-            _operator(), None, {"url": f"https://127.0.0.1:{_port(first)}/"}
-        )
+        with bound_target_view(WHOLE_TENANT):
+            result = await net_http_probe(
+                _operator(), None, {"url": f"https://127.0.0.1:{_port(first)}/"}
+            )
     finally:
         await _stop(first, second)
     assert result["reachable"] is True
@@ -354,9 +361,10 @@ async def test_cookie_from_a_redirect_is_sent_with_the_pin(tmp_path: Path) -> No
     )
     server = await _start_cookie_https(pki)
     try:
-        result = await net_http_probe(
-            _operator(), None, {"url": f"https://127.0.0.1:{_port(server)}/"}
-        )
+        with bound_target_view(WHOLE_TENANT):
+            result = await net_http_probe(
+                _operator(), None, {"url": f"https://127.0.0.1:{_port(server)}/"}
+            )
     finally:
         await _stop(server)
     assert result["reachable"] is True
@@ -373,11 +381,13 @@ async def test_target_on_port_443_wins_for_the_default_port(url: str) -> None:
     await _insert_target(
         tenant_id=_TENANT, name="b-port-443", host="127.0.0.1", port=443, tls_ca_pin="PIN-443"
     )
-    trust = await resolve_probe_trust(_TENANT, {"url": url})
+    with bound_target_view(WHOLE_TENANT):
+        trust = await resolve_probe_trust(_TENANT, {"url": url})
     assert trust.target_name == "b-port-443"
     assert trust.ca_pem == "PIN-443"
 
-    other = await resolve_probe_trust(_TENANT, {"url": "https://127.0.0.1:8443/"})
+    with bound_target_view(WHOLE_TENANT):
+        other = await resolve_probe_trust(_TENANT, {"url": "https://127.0.0.1:8443/"})
     assert other.target_name == "a-port-8443"
 
 

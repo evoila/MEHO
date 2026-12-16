@@ -49,7 +49,7 @@ const inOrderHelp = "With --filter-work-ref REF --in-order, approve takes every 
 	"step and go on; anything else stops the run. The run stops at a " +
 	"step that runs a script, without asking: approve that request on " +
 	"its own, with its id. One sign-in covers " +
-	"the steps; a destructive step gets a sign-in of its own.\n\n" +
+	"all the steps, also the destructive ones.\n\n" +
 	"Run it again after a stop: steps that were approved and ran OK " +
 	"are skipped. A step that was approved but whose run failed " +
 	"cannot run again from here; ask the requester to send it again. " +
@@ -271,7 +271,7 @@ func (r *inOrderRunner) runStep(ctx context.Context, item *api.ApprovalRequestVi
 		reason := r.opts.Reason
 		body.Reason = &reason
 	}
-	resp, err := sendDecide(ctx, r.client, item.Id, body, r.signIn, step.SafetyLevel == "destructive")
+	resp, err := sendDecide(ctx, r.client, item.Id, body, r.signIn)
 	if err != nil {
 		return &stepStop{detail: "the approval was refused: " + err.Error(), err: err}
 	}

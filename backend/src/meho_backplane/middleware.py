@@ -110,6 +110,7 @@ from meho_backplane.auth.machine_logins import note_machine_login
 from meho_backplane.auth.operator import Operator, PrincipalKind
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.metrics import HTTP_REQUEST_DURATION_SECONDS, HTTP_REQUESTS_TOTAL
+from meho_backplane.targets.caller_view import bind_signed_in_rest_view
 from meho_backplane.tenancy import ensure_tenant
 
 __all__ = [
@@ -614,4 +615,7 @@ async def _bind_operator(request: Request, operator: Operator) -> Operator:
     async with get_sessionmaker()() as session, session.begin():
         await ensure_tenant(operator.tenant_id, session)
         await note_machine_login(session, operator)
+    # Signed in, tenant known: the call reads the targets of the whole
+    # tenant. REST has no MCP profile and no agent connector list.
+    bind_signed_in_rest_view()
     return operator

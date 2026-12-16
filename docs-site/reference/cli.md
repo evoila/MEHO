@@ -224,7 +224,7 @@ meho agent create <name> [flags]
 
 - `--backplane` — backplane URL to query (defaults to the URL recorded by the most recent `meho login`)
 - `--disabled` — create the definition parked (enabled=false; default is enabled)
-- `--grants` — the agent's first grants: none, read-everything or read-targets. none: no grant; with AGENT_GRANT_REQUIRED=on the agent runs nothing until an admin adds a grant. read-everything: safe operations run at once on every target; everything else waits for a person's approval. read-targets: safe operations run at once on the targets you name with --target; with AGENT_GRANT_REQUIRED=on, only there. Note: with AGENT_GRANT_REQUIRED off (the default) or observe, the agent can also run safe operations that no grant covers, on any target
+- `--grants` — the agent's first grants: none, read-everything or read-targets. none: no grant; an agent with no grant runs nothing until an admin adds one. read-everything: one grant for every operation on every target: safe calls run at once by default; the policy decides if caution and dangerous calls wait (with the default policy they wait for a person); destructive calls always wait. read-targets: one such grant for each target you name with --target. a pick adds grants and never takes one away; to narrow an agent that already has a wider grant, revoke that grant (meho agent grant revoke)
 - `--identity-ref` — reference to the agent principal whose permissions bound the toolset
 - `--json` — emit raw AgentDefinitionRead JSON instead of the human summary
 - `--model-tier` — logical model tier: standard | fast | deep
@@ -257,7 +257,7 @@ meho agent edit <name> [flags]
 - `--backplane` — backplane URL to query (defaults to the URL recorded by the most recent `meho login`)
 - `--disabled` — disable (park) the definition
 - `--enabled` — enable the definition
-- `--grants` — the agent's first grants: none, read-everything or read-targets. none: no grant; with AGENT_GRANT_REQUIRED=on the agent runs nothing until an admin adds a grant. read-everything: safe operations run at once on every target; everything else waits for a person's approval. read-targets: safe operations run at once on the targets you name with --target; with AGENT_GRANT_REQUIRED=on, only there. Note: with AGENT_GRANT_REQUIRED off (the default) or observe, the agent can also run safe operations that no grant covers, on any target
+- `--grants` — the agent's first grants: none, read-everything or read-targets. none: no grant; an agent with no grant runs nothing until an admin adds one. read-everything: one grant for every operation on every target: safe calls run at once by default; the policy decides if caution and dangerous calls wait (with the default policy they wait for a person); destructive calls always wait. read-targets: one such grant for each target you name with --target. a pick adds grants and never takes one away; to narrow an agent that already has a wider grant, revoke that grant (meho agent grant revoke)
 - `--identity-ref` — new identity reference
 - `--json` — emit raw AgentDefinitionRead JSON instead of the human summary
 - `--model-tier` — new model tier: standard | fast | deep
@@ -463,7 +463,7 @@ meho agent-principal register <name> [flags]
 ```
 
 - `--backplane` — backplane URL (defaults to the URL recorded by the most recent `meho login`)
-- `--grants` — the agent's first grants: none, read-everything or read-targets. none: no grant; with AGENT_GRANT_REQUIRED=on the agent runs nothing until an admin adds a grant. read-everything: safe operations run at once on every target; everything else waits for a person's approval. read-targets: safe operations run at once on the targets you name with --target; with AGENT_GRANT_REQUIRED=on, only there. Note: with AGENT_GRANT_REQUIRED off (the default) or observe, the agent can also run safe operations that no grant covers, on any target
+- `--grants` — the agent's first grants: none, read-everything or read-targets. none: no grant; an agent with no grant runs nothing until an admin adds one. read-everything: one grant for every operation on every target: safe calls run at once by default; the policy decides if caution and dangerous calls wait (with the default policy they wait for a person); destructive calls always wait. read-targets: one such grant for each target you name with --target. a pick adds grants and never takes one away; to narrow an agent that already has a wider grant, revoke that grant (meho agent grant revoke)
 - `--json` — emit raw AgentPrincipalRead JSON instead of the human summary
 - `--owner-sub` — OIDC sub of the kill-switch owner (defaults to the caller's sub)
 - `--target` — a target name for --grants read-targets; repeat the flag for more targets
@@ -964,7 +964,7 @@ meho audit replay <session-id> [flags]
 
 Fetch a single audit row by id
 
-The summary prints `secret_read_as` when the row has it. It is the id of the login that the secret store accepted when the secret this call used was read. That read can be in this call, or in an earlier call when the call used a login MEHO kept in memory. So a value does not prove that this call read the store again. It can also be one of three fixed texts: `meho` (the store saw MEHO's own identity), `check-runner` (the check runner read it, and its login has no id), or `kept-login:reader-unknown` (the call used a login MEHO kept in memory, and it is not known whose login read it). The line is missing when no login read a secret for this call. The backplane sends the field only while the switch `AUDIT_SECRET_READ_AS` is on (off by default).
+The summary prints `secret_read_as` when the row has it. It is the id of the login that the secret store accepted when the secret this call used was read. That read can be in this call, or in an earlier call when the call used a login MEHO kept in memory. So a value does not prove that this call read the store again. It can also be one of three fixed texts: `meho` (the store saw MEHO's own identity), `check-runner` (the check runner read it, and its login has no id), or `kept-login:reader-unknown` (the call used a login MEHO kept in memory, and it is not known whose login read it). The line is missing when no login read a secret for this call. The backplane sends the field only while the switch `AUDIT_SECRET_READ_AS` is on (on by default).
 
 ```
 meho audit show <audit-id> [flags]
@@ -1381,6 +1381,7 @@ meho connector confirm-group <connector_id> <group_key> [flags]
 - `--backplane` — backplane URL to query (defaults to the URL recorded by the most recent `meho login`)
 - `--file` — JSON file with one answer per imported operation of the group
 - `--json` — emit machine-readable JSON to stdout instead of the human summary
+- `--prefer` — which connector to use when the id matches both a built-in connector and one in your tenant: tenant, builtin, or legacy (your tenant's old copy stored under a former product name; the copy delete removes first) (default: stop with an error that asks you to pick one)
 
 ### `meho connector delete`
 
@@ -1498,7 +1499,7 @@ meho connector ingest [flags]
 - `--save-converted` — manual mode: when a --spec is a Swagger 2.0 file the CLI converts to OpenAPI 3, also write the converted file here so you can check it and keep it next to the original
 - `--spec` — spec URI; repeat for multi-spec merge under one connector_id; manual mode
 - `--spec-info-versions-compatible` — manual mode: declare that the spec's info.version is compatible with --version even when they differ (e.g. a vendor /api/v2 surface self-versioning as info.version=v2 ingested under --version 9.0). Each entry is a glob (2.x, 9.0.x) or a PEP 440 specifier set (>=2,<3); repeatable or comma-separated. Without it, a spec/label major mismatch is rejected; mutually exclusive with --catalog (the catalog row carries its own band)
-- `--tenant-id` — write scope for the ingested rows (works with both modes): omit for the built-in / global scope (tenant_id left unset — visible to every tenant; needs platform_admin); pass your own tenant UUID for a tenant-curated ingest (another tenant's UUID is rejected with HTTP 403 unless you hold platform_admin)
+- `--tenant-id` — write scope for the ingested rows (works with both modes): omit for the built-in / global scope (tenant_id left unset — visible to every tenant; needs a person who is a platform_admin); pass your own tenant UUID for a tenant-curated ingest (another tenant's UUID is rejected with HTTP 403 unless you are a person who holds platform_admin)
 - `--version` — product version (e.g. 9.0, 1.x); manual mode
 
 ### `meho connector ingest-status`
@@ -4088,6 +4089,7 @@ meho pfsense config show [flags]
 
 - `--backplane` — backplane URL (defaults to the URL from the most recent `meho login`)
 - `--json` — emit the full OperationResult envelope as JSON
+- `--section` — return only this top-level element of the configuration, for example filter
 - `--target` — target slug to dispatch against (required)
 
 ### `meho pfsense dhcp`
@@ -4370,7 +4372,9 @@ meho principal blocked [flags]
 
 ### `meho principal unblock`
 
-Unblock a person in MEHO (tenant_admin; a platform admin for their own block)
+Unblock a person in MEHO (tenant_admin; a platform admin in every tenant)
+
+On another person's login, a tenant admin removes the block of their own tenant. A platform admin removes every block of that login, the block of the current tenant and a block in every tenant, whatever their role group in the current tenant is. The Blocked people page of the web console does the same for another person's login. On your own login (a platform admin whom a tenant admin blocked), the command removes only the block of the current tenant, with --reason and a fresh sign-in in the browser.
 
 ```
 meho principal unblock <sub> [flags]

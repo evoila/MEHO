@@ -253,7 +253,7 @@ async def _is_admin(session_ctx: UISessionContext) -> bool:
     a hidden-but-forged action is still a 403.
     """
     operator = await _resolve_role(session_ctx)
-    return operator is not None and operator.tenant_role == TenantRole.TENANT_ADMIN
+    return operator is not None and operator.effective_tenant_role == TenantRole.TENANT_ADMIN
 
 
 def _render_steps(template: ShowTemplateResponse) -> list[dict[str, object]]:
@@ -402,7 +402,7 @@ async def _render_detail(
     re-auth redirect (#2114).
     """
     operator = await _resolve_role(session)
-    is_admin = operator is not None and operator.tenant_role == TenantRole.TENANT_ADMIN
+    is_admin = operator is not None and operator.effective_tenant_role == TenantRole.TENANT_ADMIN
     admin_lift_degraded = operator is None
     detail = await _resolve_detail(session, slug, version, is_admin=is_admin)
     csrf_token = mint_csrf_token(str(session.session_id))

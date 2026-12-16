@@ -417,13 +417,20 @@ async def test_platform_admin_role_is_noted_on_audit_rows() -> None:
 
 
 async def test_platform_admin_role_payload_for_writers_with_their_own_payload() -> None:
-    """Audit writers that do not read the contextvars get the same marker."""
+    """Audit writers that do not read the contextvars get the same marker.
+
+    A platform admin whose role group in the tenant is lower than
+    ``tenant_admin`` (here Readers in lab-a) gets it too: the role helper
+    gives them ``tenant_admin`` from the platform admin group.
+    """
     await _seed_tenant(_TENANT_C, "team3")
     picked = await select_current_tenant(
         _operator(platform_admin=True, meho_tenants=[_ENTRY_A_READERS]), "team3"
     )
     assert tenant_role_source_payload(picked) == {"tenant_role_source": "platform_admin"}
-    assert tenant_role_source_payload(await select_current_tenant(picked, "lab-a")) == {}
+    assert tenant_role_source_payload(await select_current_tenant(picked, "lab-a")) == {
+        "tenant_role_source": "platform_admin"
+    }
     assert tenant_role_source_payload(_operator()) == {}
 
 

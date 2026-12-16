@@ -17,8 +17,8 @@ is no stand-in identity.
   (`call_operation`) runs as this caller: its principal kind (person,
   agent or service login), client id, role and token.
 - So the same rules apply as for a direct call of the operation:
-  - an agent is checked against its grants (`AgentPermission`), also the
-    `AGENT_GRANT_REQUIRED` switch;
+  - an agent is checked against its grants (`AgentPermission`); with no
+    matching grant its call is refused;
   - a service login is checked against its read scope and its standing
     grants;
   - a person is checked against the role floor of the operation;

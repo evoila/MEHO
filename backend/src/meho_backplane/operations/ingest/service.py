@@ -108,7 +108,7 @@ from meho_backplane.operations.ingest._internals import (
     legacy_tenant_products,
     load_group,
     load_groups,
-    load_ingested_writes_in_scope,
+    load_ingested_rows_in_scope,
     load_op,
     load_ops_in_groups,
     load_ops_outside_groups,
@@ -213,7 +213,6 @@ from meho_backplane.operations.tenant_operation_settings import (
     set_group_setting,
     set_operation_setting,
 )
-from meho_backplane.settings import get_settings
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
@@ -493,7 +492,7 @@ class ReviewService:
         (#3800). Every review and enable path keeps the strict check.
         """
         if tenant_id is None:
-            if self._operator.tenant_role is not TenantRole.TENANT_ADMIN:
+            if self._operator.effective_tenant_role is not TenantRole.TENANT_ADMIN:
                 raise ConnectorNotFoundError(
                     connector_id=connector_id,
                     tenant_id=tenant_id,
@@ -829,8 +828,9 @@ class ReviewService:
     ) -> ConnectorScope:
         """Resolve ``(connector_id, tenant_id)`` for a mutating state/edit action.
 
-        *prefer* names the copy; *one_copy_only* (the console) picks the only
-        copy of a write that names none (:meth:`_resolve_picked_copy`).
+        *prefer* names the copy; *one_copy_only* (the console's writes and the
+        REST group confirm) picks the only copy of a write that names none
+        (:meth:`_resolve_picked_copy`).
 
         *builtin_needs_platform_admin* ``False`` skips the ``platform_admin``
         gate on a built-in row. :meth:`edit_op` passes it for an edit of only
@@ -859,12 +859,11 @@ class ReviewService:
         * neither → :class:`ConnectorNotFoundError` (the ``404``
           conflation every sibling method uses).
 
-        Unlike :meth:`_resolve_existing_scope` this does **not** raise
-        :class:`AmbiguousConnectorScopeError` when both a tenant row and a built-in row
-        exist (except with *one_copy_only*): the transition + edit surfaces never wired
-        the #1801 disambiguation (only ``/review`` has it), so they have always silently
-        acted on the tenant row in that case and that behaviour is deliberately
-        preserved. When ``tenant_id is None`` (the MCP admin path's explicit built-in
+        With *one_copy_only*, two or more copies raise
+        :class:`AmbiguousConnectorScopeError`, as :meth:`_resolve_existing_scope`
+        does. Without it, when both a tenant row and a built-in row exist, the
+        write acts on the tenant row: the REST and MCP enable, disable and edit
+        paths. When ``tenant_id is None`` (the MCP admin path's explicit built-in
         probe) the tenant branch is skipped and the built-in row is resolved (still
         behind the ``platform_admin`` gate). A cross-tenant ``tenant_id`` never
         reaches here: :meth:`_resolve_scope` -> :meth:`_authorize_scope` already
@@ -920,7 +919,7 @@ class ReviewService:
     async def _lock_copies_for_console_write(
         session: AsyncSession, scope: ConnectorScope, one_copy_only: bool
     ) -> None:
-        """Take, for a console write, the lock of the connector's product and implementation.
+        """Lock the connector's product and implementation for a write with *one_copy_only*.
 
         An import of the connector and the start step take this lock too
         (:func:`lock_connector_op_classes`), so no copy of the id comes or
@@ -965,7 +964,7 @@ class ReviewService:
         probe: Callable[[AsyncSession, ConnectorScope], Awaitable[bool]],
         builtin_needs_platform_admin: bool,
     ) -> ConnectorScope:
-        """The copy of a console write: the one *prefer* names, else the only copy of the id.
+        """The copy of a write with *one_copy_only*: the one *prefer* names, else the only copy.
 
         A named copy resolves as :meth:`_resolve_named_writable_scope` does.
         For a write that names no copy, one read of the copies
@@ -973,7 +972,7 @@ class ReviewService:
         the write goes to exactly that copy: no second query chooses one. Two
         or more copies raise :class:`AmbiguousConnectorScopeError` (the
         ``409`` of the drawer). A copy under a former product name is refused
-        as on the other write paths. A console write holds the lock of an
+        as on the other write paths. Such a write holds the lock of an
         import of the connector from before this read until its commit
         (:meth:`_resolve_writable_scope`), so an import of a second copy
         commits before the read or after the write.
@@ -1007,7 +1006,7 @@ class ReviewService:
         policy_edit: bool = False,
         scope: ConnectorScope | None = None,
     ) -> None:
-        """Refuse a console write (*one_copy_only*), before its commit, that the copies forbid.
+        """Refuse a write with *one_copy_only*, before its commit, that the copies forbid.
 
         *scope* is the tenant scope of a write that found its connector
         already; without it the id is read here (:meth:`_resolve_scope`).
@@ -1167,7 +1166,7 @@ class ReviewService:
         # fresh ingest would give, so an operator sees which rows still run
         # without approval before one of them is hit live.
         delete_review = build_delete_review(
-            await load_ingested_writes_in_scope(session, scope), scope
+            await load_ingested_rows_in_scope(session, scope), scope
         )
         # #2291: durable per-spec provenance for this connector scope,
         # ordered by ``uri``. Empty for connectors ingested before the
@@ -1270,7 +1269,6 @@ class ReviewService:
         is_enabled: bool | None = None,
         llm_instructions: dict[str, object] | None = None,
         reason: str | None = None,
-        person_present: bool = False,
         tighten_only: bool = False,
         policy_scope_tenant_id: UUID | _UnsetType | None = _UNSET,
         card_check: Callable[[PolicyEditResult, UUID | None, UUID | None], None] | None = None,
@@ -1345,7 +1343,6 @@ class ReviewService:
             is_enabled=is_enabled,
             llm_instructions=llm_instructions,
             reason=reason,
-            person_present=person_present,
             tighten_only=tighten_only,
             policy_scope_tenant_id=policy_scope_tenant_id,
             card_check=card_check,
@@ -1369,7 +1366,6 @@ class ReviewService:
         is_enabled: bool | None,
         llm_instructions: dict[str, object] | None,
         reason: str | None,
-        person_present: bool,
         tighten_only: bool,
         policy_scope_tenant_id: UUID | _UnsetType | None,
         card_check: Callable[[PolicyEditResult, UUID | None, UUID | None], None] | None,
@@ -1409,7 +1405,6 @@ class ReviewService:
                 safety_level=safety_level,
                 requires_approval=requires_approval,
                 reason=reason,
-                person_present=person_present,
                 tighten_only=tighten_only,
                 scope_tenant_id=policy_scope_tenant_id,
             )
@@ -1467,9 +1462,9 @@ class ReviewService:
         safety_level: str | None,
         requires_approval: bool | None,
         reason: str | None,
-        person_present: bool,
         tighten_only: bool,
         scope_tenant_id: UUID | _UnsetType | None = _UNSET,
+        check_only: bool = False,
     ) -> PolicyEditResult:
         """Store a risk level / approval edit as an override; return what changed.
 
@@ -1479,10 +1474,11 @@ class ReviewService:
 
         The rules are in :func:`~meho_backplane.operations.op_policy.apply_policy_edit`:
         the risk level can only go up; turning approval off needs
-        ``platform_admin``, a reason and *person_present* (a fresh sign-in on
-        REST, the web session in the console) and is never allowed for a
-        destructive operation; *tighten_only* (the MCP tool) refuses every
-        loosening. *scope_tenant_id*, when given, replaces that choice of
+        ``platform_admin`` and a reason, and is never allowed for a
+        destructive operation; an edit that turns approval off or lowers the
+        level in force needs a fresh sign-in of the operator, unless
+        *check_only* (the checks of an ask); *tighten_only* (the MCP tool)
+        refuses every loosening. *scope_tenant_id*, when given, replaces that choice of
         scope: the approved run of ``policy.op_edit`` stores the override in
         the scope its approval card names, not in the approver's scope.
         """
@@ -1500,9 +1496,8 @@ class ReviewService:
             safety_level=safety_level,
             requires_approval=requires_approval,
             reason=reason,
-            person_present=person_present,
             tighten_only=tighten_only,
-            max_age_seconds=get_settings().per_action_sign_in_max_age_seconds,
+            check_only=check_only,
         )
 
     def _policy_scope_tenant_id(self, scope: ConnectorScope) -> UUID | None:
@@ -1531,8 +1526,9 @@ class ReviewService:
         """Run the checks of one :meth:`edit_op` and write nothing.
 
         For an edit that waits for an admin's click in the web console
-        (``policy.op_edit``). The checks run as for a person with a fresh
-        sign-in, because the approved run is that click. *row_edit* says
+        (``policy.op_edit``). The checks skip the fresh sign-in
+        (``check_only``): the sign-in that counts is the one of the person
+        who clicks, at the run. *row_edit* says
         whether the edit also sets ``custom_description`` or ``is_enabled``.
         *policy_scope_tenant_id* is where the override goes; left out, it is
         worked out from the operator, as :meth:`edit_op` does.
@@ -1560,9 +1556,9 @@ class ReviewService:
                 safety_level=safety_level,
                 requires_approval=requires_approval,
                 reason=reason,
-                person_present=True,
                 tighten_only=tighten_only,
                 scope_tenant_id=policy_scope_tenant_id,
+                check_only=True,
             )
             result = await _with_both_values(
                 session, result, OpKey.of(op_row), policy_scope_tenant_id, op_row
@@ -1591,9 +1587,9 @@ class ReviewService:
     ) -> tuple[PolicyEditResult, UUID | None]:
         """Run the checks of one :meth:`remove_op_override` and write nothing.
 
-        Like :meth:`check_op_edit`: the checks run as for a person with a
-        fresh sign-in. Returns what would change (always the old and new
-        risk level and approval) and the tenant of the operation row that
+        Like :meth:`check_op_edit`: the checks skip the fresh sign-in.
+        Returns what would change (always the old and new risk level and
+        approval) and the tenant of the operation row that
         the scope sees (``None`` for the install's row). Raises the errors
         of :meth:`remove_op_override`.
         """
@@ -1606,8 +1602,7 @@ class ReviewService:
                 scope_tenant_id=override_tenant_id,
                 operator=self._operator,
                 reason=reason,
-                person_present=True,
-                max_age_seconds=get_settings().per_action_sign_in_max_age_seconds,
+                check_only=True,
             )
             result = await _with_both_values(session, result, key, override_tenant_id, row)
             row_tenant_id = None if row is None else row.tenant_id
@@ -1621,7 +1616,6 @@ class ReviewService:
         *,
         override_tenant_id: UUID | None,
         reason: str | None,
-        person_present: bool,
         card_check: Callable[[PolicyEditResult, UUID | None, UUID | None], None] | None = None,
     ) -> None:
         """Remove one stored risk level / approval override (#4711).
@@ -1635,8 +1629,9 @@ class ReviewService:
 
         When the removal ends approval in that scope, or for a tenant whose
         own copy of the operation the install-wide override reached, it
-        passes the same checks as turning approval off: ``platform_admin``,
-        a reason and *person_present* (:class:`OpPolicyEditError`
+        passes the same checks as turning approval off: ``platform_admin``
+        and a reason. A removal that ends approval or lowers the level in
+        force needs a fresh sign-in of the operator (:class:`OpPolicyEditError`
         otherwise). A scope without an override raises
         :class:`~meho_backplane.operations.op_policy.OverrideNotFoundError`.
 
@@ -1655,8 +1650,6 @@ class ReviewService:
                 scope_tenant_id=override_tenant_id,
                 operator=self._operator,
                 reason=reason,
-                person_present=person_present,
-                max_age_seconds=get_settings().per_action_sign_in_max_age_seconds,
             )
             if card_check is not None:
                 card_check(
@@ -1925,8 +1918,8 @@ class ReviewService:
         *answers* ``None`` confirms the suggestion of each operation. The
         role is checked on the resolved scope, not by a role floor of the
         route: an Admin of the tenant for a tenant import; a platform admin
-        for an install import, whatever their role in the current tenant
-        (also a Reader). The
+        for an install import. A platform admin counts as an Admin of the
+        tenant, whatever their role group there is (also Readers). The
         attributes, the group's "confirmed by, at" and one audit row
         commit together; a refusal
         (:class:`~meho_backplane.operations.ingest.group_attributes.AttributesNotConfirmableError`)
@@ -1938,7 +1931,7 @@ class ReviewService:
             scope = await self._resolve_writable_scope(
                 connector_id, tenant_id, session, prefer=prefer, one_copy_only=one_copy_only
             )
-            if scope.tenant_id is not None and self._operator.tenant_role is not (
+            if scope.tenant_id is not None and self._operator.effective_tenant_role is not (
                 TenantRole.TENANT_ADMIN
             ):
                 raise ConfirmNeedsTenantAdminError()
@@ -2167,7 +2160,7 @@ class ReviewService:
                 prefer=prefer,
                 one_copy_only=one_copy_only,
             )
-            if scope.tenant_id is not None and self._operator.tenant_role is not (
+            if scope.tenant_id is not None and self._operator.effective_tenant_role is not (
                 TenantRole.TENANT_ADMIN
             ):
                 raise ConfirmNeedsTenantAdminError()

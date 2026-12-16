@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""One fresh sign-in is used once, across the own-login unblock and an approve.
+"""The sign-in of an own-login unblock must not have approved anything.
 
-A sign-in that removed the person's own block cannot approve a destructive
-request. A sign-in that already approved a request cannot remove the
-person's own block. Both refusals are the fresh sign-in challenge, so the
-person signs in again. Another person's unblock spends no sign-in.
+A sign-in that already approved a request cannot remove the person's own
+block. The refusal is the fresh sign-in challenge, so the person signs in
+again. An approve asks nothing about its sign-in: a sign-in that removed
+the person's own block still approves, also a ``destructive`` request.
+Another person's unblock spends no sign-in.
 """
 
 from __future__ import annotations
@@ -222,7 +223,7 @@ def _assert_used(response: httpx.Response) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_sign_in_that_removed_the_own_block_cannot_approve_a_destructive_request(
+async def test_a_sign_in_that_removed_the_own_block_still_approves_a_destructive_request(
     _client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     ac, key = _client
@@ -230,12 +231,9 @@ async def test_a_sign_in_that_removed_the_own_block_cannot_approve_a_destructive
     destructive = await _park(destructive=True)
 
     assert (await _unblock(ac, _sign_in(key, "s-unblock-first"))).status_code == 200
-    refused = await _approve(ac, destructive, _sign_in(key, "s-unblock-first"))
+    approved = await _approve(ac, destructive, _sign_in(key, "s-unblock-first"))
 
-    _assert_used(refused)
-    assert await _status(destructive) == ApprovalRequestStatus.PENDING.value
-    # A second sign-in works for the second step.
-    assert (await _approve(ac, destructive, _sign_in(key, "s-second"))).status_code == 200
+    assert approved.status_code == 200, approved.text
     assert await _status(destructive) == ApprovalRequestStatus.APPROVED.value
 
 
@@ -297,7 +295,7 @@ async def test_removing_the_block_of_another_person_does_not_use_up_a_sign_in(
 
 
 @pytest.mark.asyncio
-async def test_a_sign_in_that_removed_the_own_block_in_one_tenant_cannot_approve_in_another(
+async def test_a_sign_in_that_removed_the_own_block_in_one_tenant_still_approves_in_another(
     _client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     ac, key = _client
@@ -305,10 +303,10 @@ async def test_a_sign_in_that_removed_the_own_block_in_one_tenant_cannot_approve
     destructive = await _park(destructive=True, tenant=_TENANT_B)
 
     assert (await _unblock(ac, _sign_in(key, "s-tenants-unblock"))).status_code == 200
-    refused = await _approve(ac, destructive, _sign_in(key, "s-tenants-unblock"), _TENANT_B)
+    approved = await _approve(ac, destructive, _sign_in(key, "s-tenants-unblock"), _TENANT_B)
 
-    _assert_used(refused)
-    assert await _status(destructive) == ApprovalRequestStatus.PENDING.value
+    assert approved.status_code == 200, approved.text
+    assert await _status(destructive) == ApprovalRequestStatus.APPROVED.value
     assert not await _blocked()
 
 
@@ -467,6 +465,40 @@ def test_a_reject_is_not_a_use_of_the_sign_in(decision: str, counts: bool) -> No
     key = "sign-in-key"
     payload = {"decision": decision, "approval_auth": {"sign_in_key": key, "single_use": False}}
 
-    use = _use_of("approval.decision", payload, key)
+    use = _use_of("approval.decision", 200, payload, key)
+
+    assert (use is not None) is counts
+
+
+_RUN_APPROVE_PATH = "/api/v1/service-principals/run-approvals/7f0c/approve"
+
+
+@pytest.mark.parametrize(
+    ("path", "status_code", "op_id", "row_key", "counts"),
+    [
+        (_RUN_APPROVE_PATH, 200, "run_approval.approve", "sign-in-key", True),
+        (_RUN_APPROVE_PATH, 409, "run_approval.approve", "sign-in-key", False),
+        (_RUN_APPROVE_PATH, 403, "run_approval.approve", "sign-in-key", False),
+        (_RUN_APPROVE_PATH, 500, "run_approval.approve", "sign-in-key", False),
+        (_RUN_APPROVE_PATH, 200, "run_approval.approve", "another-sign-in", False),
+        (_RUN_APPROVE_PATH, 200, "run_approval.revoke", "sign-in-key", False),
+        ("/api/v1/approvals/7f0c/approve", 200, "run_approval.approve", "sign-in-key", False),
+    ],
+    ids=[
+        "approved",
+        "refused-409",
+        "refused-403",
+        "failed-500",
+        "another-sign-in",
+        "another-step-of-the-run",
+        "another-route",
+    ],
+)
+def test_only_an_answered_approve_of_a_run_is_a_use_of_the_sign_in(
+    path: str, status_code: int, op_id: str, row_key: str, counts: bool
+) -> None:
+    payload = {"op_id": op_id, "approval_auth": {"sign_in_key": row_key}}
+
+    use = _use_of(path, status_code, payload, "sign-in-key")
 
     assert (use is not None) is counts

@@ -53,6 +53,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.approval_rights import approve_right
 from meho_backplane.operations.approval_sign_in_writes import approval_sign_in_check
 from meho_backplane.operations.grant_approval import ASKED_IN_WEB_CONSOLE
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests.test_keycloak_login_realm_every_write import (
     _MAPPER_ID,
@@ -282,7 +283,8 @@ async def test_a_platform_admin_s_update_of_the_approval_client_writes_nothing(
     keycloak: KeycloakConnector,  # noqa: F811
 ) -> None:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     client_path = f"/admin/realms/{_REALM}/clients/{_CLIENT_UUID}"
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
@@ -329,7 +331,8 @@ async def test_the_sign_in_guard_refuses_a_flow_change_of_an_approval_client(
     overrides: dict[str, str],
 ) -> None:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     client_path = f"/admin/realms/{_REALM}/clients/{_CLIENT_UUID}"
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
@@ -365,7 +368,8 @@ async def test_the_sign_in_guard_refuses_a_new_login_flow_of_the_login_realm(
     keycloak: KeycloakConnector,  # noqa: F811
 ) -> None:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount(mock, group=_PLAIN_GROUP)
         put = mock.put(f"/admin/realms/{_REALM}").respond(204)

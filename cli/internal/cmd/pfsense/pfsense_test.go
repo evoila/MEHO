@@ -627,3 +627,154 @@ func TestPrintConfigShowTruncatesAt40Lines(t *testing.T) {
 		t.Errorf("expected truncation note for >40 lines; got:\n%s", out)
 	}
 }
+
+// TestPrintConfigShowListsTheSections — an answer with no XML and a
+// list of sections renders the note and each section with its length.
+func TestPrintConfigShowListsTheSections(t *testing.T) {
+	r := &CallResult{
+		Status: "ok",
+		OpID:   "pfsense.config.show",
+		Result: json.RawMessage(`{"config_xml":null,"length":0,"redacted_count":2,` +
+			`"sections":{"system":5120,"filter":394907},` +
+			`"note":"The configuration is too large for one answer."}`),
+	}
+	var buf bytes.Buffer
+	printConfigShow(&buf, r)
+	out := buf.String()
+	for _, want := range []string{
+		"note: The configuration is too large for one answer.",
+		"sections (read one with --section <name>):",
+		"filter  394907 chars",
+		"system  5120 chars",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("printConfigShow output missing %q; got:\n%s", want, out)
+		}
+	}
+	if strings.Index(out, "filter  ") > strings.Index(out, "system  ") {
+		t.Errorf("sections are not sorted by name; got:\n%s", out)
+	}
+}
+
+// TestConfigShowParamsCarryTheSection — no --section sends no params;
+// --section sends the one name.
+func TestConfigShowParamsCarryTheSection(t *testing.T) {
+	if got := configShowParams(""); got != nil {
+		t.Fatalf("no section should send no params; got %+v", got)
+	}
+	got := configShowParams("filter")
+	if len(got) != 1 || got["section"] != "filter" {
+		t.Fatalf("section should be the only param; got %+v", got)
+	}
+}
+
+// TestConfigShowRefusesAnEmptySection — `--section ""` (for example from
+// an empty shell variable) ends with an error, and no call is sent.
+func TestConfigShowRefusesAnEmptySection(t *testing.T) {
+	srv := mockBackplane(t, map[string]mockHandler{
+		"": func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("a request was sent: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(500)
+		},
+	})
+	defer srv.Close()
+	primeToken(t, srv.URL)
+
+	for _, args := range [][]string{
+		{"--target", "fw-01", "--backplane", srv.URL, "--section", ""},
+		{"--target", "fw-01", "--backplane", srv.URL, "--section="},
+	} {
+		cmd := newConfigShowCmd()
+		var stdout, stderr bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err == nil {
+			t.Fatalf("%v: an empty --section should end with an error", args)
+		}
+		if !strings.Contains(stderr.String(), "--section needs the name") {
+			t.Errorf("%v: error does not name the flag; got:\n%s", args, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("%v: nothing should be printed; got:\n%s", args, stdout.String())
+		}
+	}
+}
+
+// TestConfigShowWithNoSectionFlagAsksForTheWholeConfig — with the flag
+// left out the call is sent, and it carries no section.
+func TestConfigShowWithNoSectionFlagAsksForTheWholeConfig(t *testing.T) {
+	calls := 0
+	srv := mockBackplane(t, map[string]mockHandler{
+		"POST /api/v1/operations/call": func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			var body map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode body: %v", err)
+				w.WriteHeader(400)
+				return
+			}
+			if strings.Contains(string(body["params"]), "section") {
+				t.Errorf("params should carry no section; got %s", body["params"])
+			}
+			writeJSON(t, w, 200, CallResult{
+				Status: "ok",
+				OpID:   "pfsense.config.show",
+				Result: json.RawMessage(`{"config_xml":"<pfsense/>","length":10,"redacted_count":0}`),
+			})
+		},
+	})
+	defer srv.Close()
+	primeToken(t, srv.URL)
+
+	cmd := newConfigShowCmd()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--target", "fw-01", "--backplane", srv.URL})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("config show: %v; stderr:\n%s", err, stderr.String())
+	}
+	if calls != 1 {
+		t.Fatalf("calls sent: got %d want 1", calls)
+	}
+	if !strings.Contains(stdout.String(), "<pfsense/>") {
+		t.Errorf("output should show the XML; got:\n%s", stdout.String())
+	}
+}
+
+// TestConfigShowHelpShowsTheStepsOfAWaitingCall — the help names the
+// section flag and reads the XML from the stored result of the approved
+// request, not from the answer of the first call.
+func TestConfigShowHelpShowsTheStepsOfAWaitingCall(t *testing.T) {
+	cmd := newConfigShowCmd()
+	if cmd.Flags().Lookup("section") == nil {
+		t.Fatal("config show has no --section flag")
+	}
+	for _, want := range []string{
+		".extras.approval_request_id",
+		"meho approvals result \"$id\" --json",
+		".result.result.config_xml",
+		"--section filter",
+	} {
+		if !strings.Contains(cmd.Example, want) {
+			t.Errorf("example missing %q; got:\n%s", want, cmd.Example)
+		}
+	}
+	if strings.Contains(cmd.Example, "jq -r .result.config_xml") {
+		t.Errorf("example reads the XML from the first answer; got:\n%s", cmd.Example)
+	}
+	// The XML goes to a temporary file first, so a result with no XML
+	// leaves the file of the last export as it is.
+	for _, want := range []string{
+		"tmp=$(mktemp \"$out.XXXXXX\")",
+		".result.result.config_xml > \"$tmp\"; then mv \"$tmp\" \"$out\"; else rm -f \"$tmp\"; fi",
+	} {
+		if !strings.Contains(cmd.Example, want) {
+			t.Errorf("example missing %q; got:\n%s", want, cmd.Example)
+		}
+	}
+	if strings.Contains(cmd.Example, "config_xml > config.xml") {
+		t.Errorf("example writes straight to the export file; got:\n%s", cmd.Example)
+	}
+}

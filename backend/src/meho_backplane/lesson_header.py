@@ -157,15 +157,16 @@ def add_candidate_expiry(
 def may_confirm(operator: Operator) -> bool:
     """Say whether *operator* may set ``status: confirmed`` on a knowledge or memory entry.
 
-    A tenant admin may. A reviewer may: a person who can decide approvals
-    in this tenant. An agent may not; it saves a ``candidate``, and the
-    weekly upkeep report lists used candidates for a reviewer.
+    A tenant admin may; a platform admin counts as one in every tenant
+    (:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`).
+    A reviewer may: a person who can decide approvals in this tenant. An
+    agent may not; it saves a ``candidate``, and the weekly upkeep report
+    lists used candidates for a reviewer.
     """
-    if operator.tenant_role == TenantRole.TENANT_ADMIN:
+    role = operator.effective_tenant_role
+    if role == TenantRole.TENANT_ADMIN:
         return True
-    return is_human_principal(operator) and (
-        operator.tenant_role != TenantRole.READ_ONLY or operator.approver
-    )
+    return is_human_principal(operator) and (role != TenantRole.READ_ONLY or operator.approver)
 
 
 def header_expires_at(metadata: Mapping[str, Any] | None) -> datetime | None:

@@ -7,11 +7,10 @@ Each test goes through the whole path: the real ``dispatch`` makes the
 call wait for approval, a person approves it, and then the call runs: on
 the REST approve route, in the agent's own wait, and through the REST
 re-run route after a failed first run. The operation is a stand-in that
-counts its runs. Each test runs with ``AGENT_GRANT_REQUIRED`` ``off`` and
-``on``.
+counts its runs.
 
 * The grants of an agent that asked count again: a ``deny`` grant, or a
-  grant taken away (``on``), refuses the run, and nothing runs. A re-run
+  grant taken away, refuses the run, and nothing runs. A re-run
   also checks the caller's role from the caller's token now.
 * A risk level that went up past what the person who approved may approve
   refuses the run.
@@ -65,7 +64,6 @@ from tests.test_agent_grant_required import (
     _operator,
     _reset_state,
     _seed_vault_target,
-    _switch,
     stub_embedding_service,
 )
 from tests.test_operations_dispatcher import _NoOpVaultConnector
@@ -91,7 +89,6 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_JWKS_CACHE_TTL_SECONDS", "300")
     monkeypatch.setenv("KEYCLOAK_JWT_LEEWAY_SECONDS", "30")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("AGENT_GRANT_REQUIRED", raising=False)
     monkeypatch.delenv("GIT_SHA", raising=False)
     monkeypatch.delenv("CHART_VERSION", raising=False)
     get_settings.cache_clear()
@@ -99,14 +96,6 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
     get_settings.cache_clear()
     clear_jwks_cache()
-
-
-@pytest.fixture(params=["off", "on"])
-def switch(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
-    """The grant switch; every test runs with ``off`` and ``on``."""
-    mode = str(request.param)
-    _switch(monkeypatch, mode)
-    return mode
 
 
 async def _handler(operator: Operator, target: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -300,9 +289,9 @@ async def _set_grant(verdict: str) -> None:
 
 
 async def _revoke_grant() -> None:
-    """An admin takes the agent's grant for the operation away."""
+    """An admin takes every grant of the agent away."""
     async with get_sessionmaker()() as session:
-        await session.execute(delete(AgentPermission).where(AgentPermission.op_pattern == _OP))
+        await session.execute(delete(AgentPermission))
         await session.commit()
 
 
@@ -338,9 +327,7 @@ async def _assert_refused_and_kept(
 
 
 @pytest.mark.usefixtures("op")
-async def test_rerun_with_nothing_changed_runs(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
-) -> None:
+async def test_rerun_with_nothing_changed_runs(client: tuple[httpx.AsyncClient, Any]) -> None:
     await _grant(_OP, "needs-approval")
     request_id = await _park_and_fail_first_run(client, _operator())
 
@@ -352,9 +339,7 @@ async def test_rerun_with_nothing_changed_runs(
 
 
 @pytest.mark.usefixtures("op")
-async def test_rerun_after_a_deny_grant_is_refused(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
-) -> None:
+async def test_rerun_after_a_deny_grant_is_refused(client: tuple[httpx.AsyncClient, Any]) -> None:
     await _grant(_OP, "needs-approval")
     request_id = await _park_and_fail_first_run(client, _operator())
     await _set_grant("deny")
@@ -376,37 +361,28 @@ async def test_rerun_after_a_deny_grant_is_refused(
 
 
 @pytest.mark.usefixtures("op")
-async def test_rerun_after_the_grant_is_taken_away(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
-) -> None:
-    """``on``: a new call has no grant, so the re-run is refused.
-
-    ``off``: a new call would wait for a person, and the approval covers it.
-    """
+async def test_rerun_after_the_grant_is_taken_away(client: tuple[httpx.AsyncClient, Any]) -> None:
+    """A new call has no grant, so the re-run is refused."""
     await _grant(_OP, "needs-approval")
     request_id = await _park_and_fail_first_run(client, _operator())
     await _revoke_grant()
 
     response = await _rerun(client, request_id, _requester_token(client[1], "agent"))
 
-    if switch == "on":
-        await _assert_refused_and_kept(
-            response,
-            request_id,
-            status=403,
-            detail="approval_rerun_refused",
-            refusal="rights_refused",
-        )
-        assert "agent_no_grant" in response.json()["detail"]
-    else:
-        assert response.status_code == 200, response.text
-        assert len(_RUNS) == 2
+    await _assert_refused_and_kept(
+        response,
+        request_id,
+        status=403,
+        detail="approval_rerun_refused",
+        refusal="rights_refused",
+    )
+    assert "agent_no_grant" in response.json()["detail"]
 
 
 @pytest.mark.parametrize("kind", ["person", "service"])
 @pytest.mark.usefixtures("op")
 async def test_rerun_with_a_read_only_token_is_refused(
-    switch: str, client: tuple[httpx.AsyncClient, Any], kind: str
+    client: tuple[httpx.AsyncClient, Any], kind: str
 ) -> None:
     """The same answer as a new call: 403 ``insufficient_role``."""
     request_id = await _park_and_fail_first_run(client, _requester(kind), approver=_ADMIN_SUB)
@@ -429,7 +405,7 @@ async def test_rerun_with_a_read_only_token_is_refused(
 
 @pytest.mark.usefixtures("op")
 async def test_rerun_after_the_risk_level_went_up_needs_a_new_approval(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     """A person with the operator role approved a ``caution`` call; it is now ``dangerous``."""
     await _grant(_OP, "needs-approval")
@@ -450,7 +426,7 @@ async def test_rerun_after_the_risk_level_went_up_needs_a_new_approval(
 
 @pytest.mark.usefixtures("op")
 async def test_rerun_after_the_risk_level_went_up_runs_when_the_approver_may_approve_it(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     """An admin approved it, and an admin may approve a ``dangerous`` call."""
     await _grant(_OP, "needs-approval")
@@ -469,7 +445,7 @@ async def test_rerun_after_the_risk_level_went_up_runs_when_the_approver_may_app
 @pytest.mark.parametrize("change", ["deny", "revoke"])
 @pytest.mark.usefixtures("op")
 async def test_first_run_on_the_approve_route_checks_the_agent_again(
-    switch: str, client: tuple[httpx.AsyncClient, Any], change: str
+    client: tuple[httpx.AsyncClient, Any], change: str
 ) -> None:
     """The grant changes while the call waits; the person approves it afterwards."""
     await _grant(_OP, "needs-approval")
@@ -479,10 +455,6 @@ async def test_first_run_on_the_approve_route_checks_the_agent_again(
     response = await _approve_on_route(client, request_id)
 
     assert response.status_code == 200, response.text
-    if change == "revoke" and switch == "off":
-        # A new call would wait for a person, and the approval covers it.
-        assert len(_RUNS) == 1
-        return
     assert response.json()["dispatch_status"] == "denied", response.text
     assert _RUNS == []
     request = await _request(request_id)
@@ -491,7 +463,7 @@ async def test_first_run_on_the_approve_route_checks_the_agent_again(
 
 @pytest.mark.parametrize("change", ["deny", "revoke", "none"])
 @pytest.mark.usefixtures("op")
-async def test_first_run_in_the_agent_wait_checks_the_agent_again(switch: str, change: str) -> None:
+async def test_first_run_in_the_agent_wait_checks_the_agent_again(change: str) -> None:
     from meho_backplane.agent.approval_wait import _resume_approved_or_already_resumed
 
     await _grant(_OP, "needs-approval")
@@ -515,8 +487,7 @@ async def test_first_run_in_the_agent_wait_checks_the_agent_again(switch: str, c
         approval_request_id=request_id,
     )
 
-    runs_now = change == "none" or (change == "revoke" and switch == "off")
-    if runs_now:
+    if change == "none":
         assert envelope["status"] == "ok", envelope
         assert len(_RUNS) == 1
         return
@@ -527,7 +498,7 @@ async def test_first_run_in_the_agent_wait_checks_the_agent_again(switch: str, c
 
 @pytest.mark.usefixtures("op")
 async def test_first_run_on_the_approve_route_after_the_risk_level_went_up(
-    switch: str, client: tuple[httpx.AsyncClient, Any]
+    client: tuple[httpx.AsyncClient, Any],
 ) -> None:
     """The card says ``caution``; the operation is ``dangerous`` when a reviewer approves it."""
     await _grant(_OP, "needs-approval")

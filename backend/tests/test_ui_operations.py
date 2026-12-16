@@ -102,6 +102,7 @@ from tests._secret_value_sign_in import (
     keep_second_sign_in,
     second_sign_in_token,
     secret_value_row_status_codes,
+    sign_in_clock_stopped,
     time_passes_during,
 )
 
@@ -110,6 +111,9 @@ _TENANT_A = uuid.UUID("11111111-1111-1111-1111-111111111111")
 _OP_OPERATOR = "op-operator"
 _OP_ADMIN = "op-admin"
 _OP_READ_ONLY = "op-read-only"
+
+# The fixture of the stopped sign-in clock runs for every test of this module (autouse).
+__all__ = ["sign_in_clock_stopped"]
 
 #: The per-op agent prompt text the operator-render must never carry. Used
 #: as the substring grep both ways in the RBAC drawer tests.
@@ -2309,6 +2313,7 @@ def test_operations_ui_run_modal_requires_approval_renders_safety_banner() -> No
     # The confirm gate is rendered for a requires_approval op.
     assert 'data-run-gate="confirm"' in body
     assert "data-run-requires-approval" in body
+    assert "can run at once" not in " ".join(body.split())
     # The confirm POST targets the call route and carries its own CSRF echo.
     assert 'hx-post="/ui/operations/call"' in body
     assert "X-CSRF-Token" in body

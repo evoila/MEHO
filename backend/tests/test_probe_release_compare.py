@@ -91,6 +91,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import DEFAULT_TENANT_ID
@@ -643,7 +644,8 @@ async def _rest(name: str, systems: _StandIns) -> dict[str, Any]:
     )
     try:
         async with get_sessionmaker()() as session, session.begin():
-            answer = await targets_api.probe_target(name, operator=operator, session=session)
+            with bound_target_view(WHOLE_TENANT):
+                answer = await targets_api.probe_target(name, operator=operator, session=session)
     except HTTPException as exc:
         return {
             "status": exc.status_code,

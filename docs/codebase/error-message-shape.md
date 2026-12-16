@@ -87,6 +87,20 @@ Examples in current use:
   Message: `ingested_ops_not_accepted: connector <class> runs only its
   own hand-written operations; ...` — see `docs/codebase/spec-ingestion.md`,
   "Which connector class ingested operations run on")
+- `imported_under_another_name` (`call_operation` and `preview_operation`:
+  an ingested op whose product and connector name are not one of the
+  names the connector class of its target registers, in the view of the
+  target's tenant. The name check passes for every version label of the
+  own name; the version label is checked by the class's version range, as
+  before.
+  Refused at the same places as `ingested_ops_not_accepted`, with the same
+  audit row; nothing reaches the vendor. Message:
+  `imported_under_another_name: this operation was imported under the name
+  <product>/<connector name>; connector <class> runs an imported operation
+  only under a name it registers (<names>). Import the description under a name the connector
+  registers` — see
+  `docs/codebase/spec-ingestion.md`, "Which connector class ingested
+  operations run on")
 - `target_connector_mismatch` (`call_operation` and `preview_operation`:
   a typed or multi-step operation whose handler is a method of one
   connector class, called on a target whose connector does not have that
@@ -126,9 +140,12 @@ Examples in current use:
   again. Applies to reads and writes)
 - `connector_scope_ambiguous` (connector review: a
   `connector_id` resolves to both a tenant row and a built-in row —
-  #1801; the message names the `prefer=tenant|builtin` retry — #2029;
-  the CLI shows this code with a hint to retry with
-  `--prefer tenant` or `--prefer builtin` — #3799)
+  #1801; the message names the `prefer=tenant|builtin` retry — #2029.
+  A group confirm that names no copy, over REST and in the console,
+  answers it when the id has more than one copy, also the tenant's old
+  copy under a former product name; `candidates` lists them.
+  The CLI shows this code with a hint to retry with `--prefer`, for the
+  copies in `candidates` that can be confirmed — #3799)
 - `connector_not_found` (the six `meho_connector_*` `connector_id`
   tools that resolve a connector — review/edit_group/edit_op/enable/disable/delete:
   an unknown or cross-tenant label maps to `-32602 connector_not_found`

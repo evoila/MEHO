@@ -57,6 +57,7 @@ from meho_backplane.operations.approval_queue import (
     resume_dispatch_after_approval,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 from ._oidc_jwt_helpers import DEFAULT_TENANT_ID, make_rsa_keypair, mock_discovery_and_jwks
 from ._oidc_jwt_helpers import public_jwks as _public_jwks
@@ -335,13 +336,14 @@ async def _agent_preview(op_id: str, params: dict[str, Any]) -> dict[str, Any]:
         tenant_id=_TENANT_ID,
         tenant_role=TenantRole.TENANT_ADMIN,
     )
-    return await preview_dispatch(
-        operator=operator,
-        connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
-        op_id=op_id,
-        target=None,
-        params=params,
-    )
+    with bound_target_view(WHOLE_TENANT):
+        return await preview_dispatch(
+            operator=operator,
+            connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
+            op_id=op_id,
+            target=None,
+            params=params,
+        )
 
 
 async def test_the_agent_preview_of_a_change_shows_the_values_only_with_the_switch_on(

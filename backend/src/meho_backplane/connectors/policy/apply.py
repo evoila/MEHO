@@ -25,8 +25,9 @@ An import is a change of rights:
   only a platform admin asks for ``scope: install``
   (:func:`policy_apply_requester_refusal`). The policy gate checks this on
   every path (``call_operation``, the REST dispatch route, the CLI), before
-  the plan is built. The approval card records who asked
-  (:func:`record_policy_apply_requester`), and the run checks it again.
+  the plan is built. The approval card shows who asked
+  (:func:`record_policy_apply_requester`); the run checks MEHO's own
+  record of who asked again.
 
 When it runs it plans again
 (:func:`~meho_backplane.policy.service.apply_policy`). When the stored
@@ -328,7 +329,7 @@ async def import_named_refusal(
 
 
 async def record_policy_apply_requester(ctx: PreviewContext) -> dict[str, Any]:
-    """Who asked, stored on the approval card, so the run can check them again."""
+    """Who asked, shown on the approval card; the run reads MEHO's own record instead."""
     operator = ctx.operator
     return {
         "requester": {

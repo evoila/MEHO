@@ -19,6 +19,7 @@ wait for the first and then read what it wrote, so it is refused.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 
 import pytest
@@ -100,6 +101,8 @@ def _platform_admin() -> Operator:
         tenant_id=uuid.uuid4(),
         tenant_role=TenantRole.TENANT_ADMIN,
         platform_admin=True,
+        # A removal that ends approval needs a sign-in of just now.
+        auth_time=int(time.time()),
     )
 
 
@@ -130,7 +133,7 @@ async def _override_scopes(key: OpKey) -> list[uuid.UUID | None]:
 
 async def _remove_without_reason(connector_id: str, scope: uuid.UUID | None) -> None:
     await ReviewService(_platform_admin()).remove_op_override(
-        connector_id, _OP, override_tenant_id=scope, reason=None, person_present=False
+        connector_id, _OP, override_tenant_id=scope, reason=None
     )
 
 
@@ -154,8 +157,6 @@ async def test_second_removal_waits_for_the_first_then_is_refused(
             scope_tenant_id=first,
             operator=_platform_admin(),
             reason=None,
-            person_present=False,
-            max_age_seconds=300,
         )
 
         second_task = asyncio.create_task(_remove_without_reason(connector_id, second))

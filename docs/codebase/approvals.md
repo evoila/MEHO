@@ -302,33 +302,33 @@ waiter (`agent/approval_wait.py`) and the re-run after a failure
 `operations/approval_resume_checks.py`.
 
 **Target settings.** `create_pending_request` stores
-`approval_request.target_hash` (migration `0130`): a SHA-256 over the
-target's connection fields (`TARGET_HASH_FIELDS`: `product`, `host`,
-`port`, `fqdn`, `secret_ref`, `secret_field_map`, `auth_model`,
-`vpn_required`, `verify_tls`, `tls_ca_pin`, `tls_server_name`, `extras`).
-It reads the stored row, not the in-memory target of the call, so a
-per-call `fqdn` does not count (the agent waiter applies it again after
-the check, see below). `rehydrate_resume_target` loads the target
-by id as before and compares the hash. When it differs, the run is refused
-with `error_code = "target_changed_since_approval"` and nothing is sent.
-A target that no longer resolves (deleted or revoked after the request
-was made) refuses the run with `error_code = "target_gone_since_approval"`.
-The requester asks again. A rename, new aliases, notes, a new detected
-version or a new fingerprint do not change the hash. A request with no
-target, and a row saved before the column, has no hash and is not checked.
+`approval_request.target_hash`: a SHA-256 over the target's connection
+fields (`TARGET_HASH_FIELDS`). When the call named a per-call host
+(`fqdn`), that host is in the hash (`park_time_target_hash`). The one
+reader of this record is `recorded_target` in
+`operations/approval_resume_checks.py`. It answers "no target" (no id, no
+hash, `call_target` of `{"fqdn": null}`), "a recorded target" (an id, a
+hash, `call_target` of exactly `{"fqdn": host or null}`), or "broken". A
+broken record, also a target with no recorded hash, does not run: it is
+refused with `target_not_recorded`. A hash that differs gives
+`target_changed_since_approval`; a target that no longer resolves gives
+`target_gone_since_approval`. Nothing is sent, and the requester asks
+again. A rename, new aliases, notes or a new detected version do not
+change the hash. The full rule is in "Per-call `fqdn`" further down.
 
 **The view of the one who asked.** An MCP session with a connector list
 (a profile of `MCP_CONNECTOR_PROFILES`) sees only the targets of those
 connectors. The request records the profile of the session that asked, in
 its record of who asked (`mcp_profile` in `requester_subject`,
 `operations/secondary_target_policy.py`; `null` for a session with no
-profile). `rehydrate_resume_target` looks at the loaded target as that
-login, with that profile (`request_asker`, `hidden_from_asker`), whoever
+profile). `rehydrate_resume_target` loads the target with the view the
+request saved (`asker_view` in `targets/caller_view.py`: the recorded
+profile and the connector list a hosted agent's request stored), whoever
 runs the request: a person in the web console, the agent's own wait or
-the re-run. A target whose connector is now outside that profile (for
-example its preferred connector changed while the request waited) is
-answered like a target that no longer resolves
-(`target_gone_since_approval`), and nothing is sent. A request with no
+the re-run. A target whose connector is outside that view (for example
+its preferred connector changed while the request waited) is answered
+like a target that does not resolve (`target_gone_since_approval`), and
+nothing is sent. A request with no
 readable record of who asked, or whose record has no `mcp_profile` (a
 request made before v0.50.0), does not run: the answer has
 `reason_code = "requester_record_missing"` and asks for a new request. So
@@ -351,7 +351,18 @@ the answer of a missing target there. The row is not changed, no probe is
 sent and no probe result is stored. `targets.update` and `targets.remove`
 read the row with a lock (`for_update=True`), so the row that is changed
 is the row that was checked.
-One function rebuilds the login for all of them (`_asker`).
+One function rebuilds the login for every reader of the record
+(`_rebuilt_asker`): the run, the step checks, the re-run and the check of
+the one who asked on a second target. It gives the login the kind of
+session the request records, and the Platform Admin flag of a person's
+record; an agent or service record and a record with no flag give no
+Platform Admin. So a step or a child call of a Platform Admin's approved
+run is judged as a call of an Admin of the tenant. The record of who asked
+is MEHO's own record, the one record (`requester_of`): `requester_record`
+for a person or a service login, `agent_requester_record` for an agent. A
+`requester` block that an operation puts on the card is never read as it.
+A step of the run that the profile of the one who asked refuses gets a
+refusal text that names no profile (`text_for_others`).
 
 `seen_by_caller` applies the whole view of the caller. Next to the
 profile, that is the connector list of a hosted agent
@@ -361,11 +372,10 @@ that may use only the target registry gets, for the id or name of a target
 of another connector, the preview and the answer of a missing target, with
 no name and no host of that target.
 
-A test reads the source and keeps this true
-(`tests/test_target_lookups_use_the_caller_view.py`). Every call that
-loads a target by id or name in `connectors/targets/` and in
-`operations/secondary_target_policy.py` is inside `seen_by_caller`, or it
-is on the reviewed list of that test with its reason.
+Every lookup of a target uses the bound view of the caller; see "The view
+of the targets that every lookup uses" in `docs/codebase/targets.md`. A
+test reads the source and keeps this true
+(`tests/cross/test_target_lookups_use_the_caller_view.py`).
 
 The saved record counts whoever runs the request. An operation that
 checks the policy of the one who asked on a second target
@@ -539,7 +549,28 @@ Two kinds of rows carry a keyed hash of a call's params:
       `password_1`), or it is a bare `community` in an SNMP place or the
       name of a name/value pair. `true`, `false` and `null` never count.
       The card of the waiting call uses the same rule, so a number that
-      keeps the params in the store is hidden on the card too.
+      keeps the params in the store is hidden on the card too. A text
+      param counts too when the text step of the answers changes it
+      (`hide_secret_text_leaves` in `redaction/secret_text.py`): a JSON,
+      YAML or XML text with a secret-named field, such as a ConfigMap
+      entry of a `k8s.apply` manifest. The text step also hides a name of
+      a Secret under a secret-named key, so four everyday shapes are kept
+      in the store too, although they hold no secret value: the `secrets`
+      list of a ServiceAccount, `imagePullSecrets`, a volume with
+      `secret: {secretName: ...}`, and a Helm values text with
+      `existingSecret`. A key that is no secret name stays on the row:
+      `envFrom.secretRef`, `valueFrom.secretKeyRef`, the `tls.secretName`
+      of an Ingress and the `secretName` of a cert-manager Certificate. A
+      text with a character the YAML reader cannot encode (a lone
+      surrogate) is hidden whole, so it is kept in the store too. The
+      card of the waiting call runs the same text step after the
+      value-shape engine (`_redact_echoed_params` in
+      `operations/_preview.py`), over the card a connector's preview
+      builder makes, and over the error text of a preview that failed, so
+      the card and the warning log show the text with the value of a
+      secret-named field hidden. The check and the card read a text in a
+      worker thread, as the answer path does, so a large text does not
+      hold up other requests.
     - a call whose params, or whose parent (its params, saved state and
       saved steps), hold a secret part of an address, in a value or in a
       key at any depth (`holds_address_secret` in
@@ -552,7 +583,8 @@ Two kinds of rows carry a keyed hash of a call's params:
       with a list of addresses (`,`, `;` or `|` between them) is read
       address by address. An operation that takes a secret in any other
       part of an address declares that param with
-      `declare_hidden_stored_param`.
+      `declare_hidden_stored_param`. This check also runs in a worker
+      thread.
 
     The row keeps no params (`params` is NULL), and the parent of a step
     keeps only `op_id` and `request_sent`, also when the request is
@@ -593,9 +625,9 @@ Two kinds of rows carry a keyed hash of a call's params:
     letting it wait, with the text "MEHO cannot keep this call while it
     waits: the encrypted one-time store has no valid key
     (APPROVAL_HANDOFF_ENCRYPTION_KEY)." (`HANDOFF_KEY_MISSING_REASON` in
-    `operations/dispatcher.py`). A `k8s.apply` gets its own refusal text,
-    which says what to set (`declare_hidden_stored_param(...,
-    refusal=...)`).
+    `operations/dispatcher.py`). A `k8s.apply` kept in the handoff, by any
+    of these rules, gets its own refusal text, which says what to set in
+    the Helm chart (`declare_hidden_stored_param(..., refusal=...)`).
   - For every other call they are stored in `approval_request.params`,
     in plain form only while the request waits. As soon as the run claim
     is won (`claim_resume`), or the request is rejected, withdrawn or
@@ -1280,6 +1312,27 @@ own approval (not_on_the_approval_card)`. A fixed rule is named as
 `level_above_the_approval`, `card_has_no_level`,
 `approver_role_not_recorded` and `no_approval_of_the_run`.
 
+**The note on the approval card of a run.** When MEHO makes the card of a
+multi-step operation, it lists the steps of the card that may ask for their
+own approval (`card_steps_ask_again` of `proposed_effect`, an entry
+`[connector id, operation id]`, `operations/card_ask_again.py`).
+The card makes no promise about a step: each entry means "may ask". It
+lists every step of the run except a plain read (`_plain_read`). A plain
+read is proven from the stored row of the step on its own connector: a
+declared read (`is_write_step` is false) at `safe`, with the credential
+fact `none`, no approval flag and no address parameter; and no rule of the
+call can make it wait (a credential read, the per-call mark, a param rule,
+a check that no grant may clear the call, the root shell mark). A step
+with no stored row, or with a fact MEHO cannot read, is listed.
+With one entry or more, the card also carries one sentence
+(`card_ask_again_note`): after a step asked for its own approval, each later
+write step of the run that needs a person asks for a new approval as well,
+because the run goes on under that step's request; a step that a standing
+grant covers runs with no question; a read step can also wait for a person
+when the stored policy says so. The REST and MCP approval reads and the web
+console show both. A card made in a run that goes on after an approval gets
+no note, and a card stored without the list shows none.
+
 The step gate builds the step's row in memory from the level and the
 approval flag that the handler passes for the step. It does not read the
 stored rows of the step's operation. The override rows of the step's
@@ -1308,6 +1361,25 @@ it is above the `safety_level` on the step's approval card, the step stops
 (rule `level_rose_since_approval`), with the same two rules as above: a
 rise to `destructive` always, a rise to `dangerous` when the person who
 approved may not approve that level.
+
+The saved step is checked with this same rule before the parent operation
+enters again (`_saved_step_stop` in `operations/approved_run_rights.py`,
+called from `approved_run_refusal`). Its row is the one the step gate builds,
+with the level and the approval flag the step's handler declared. Only the
+step gate (`_gate_subop` in `operations/composite.py`) writes them, from the
+values it used, on the step's approval card as `step_declared`
+(`[level, flag]`); this check is the one reader. Its target is the step's
+own target as the resume loaded it, with the host the request recorded, and
+its level in force has the target's "high risk" mark. When the approval does
+not cover the step, the run stops with the step's refusal before the parent
+enters, so no step of the run is sent again, also not a credential read that
+a resume may repeat. The answer names the step's `op_id`. The `denied` audit
+row is a policy decision row of the parent operation, and it must commit:
+when it does not, the answer is `audit_commit_failed`. Both resume paths pass
+the step's params and target for this check. A re-run never comes back to a
+saved step: MEHO refuses the re-run of a step's request (`multi_step_run`).
+A request that waited before the upgrade has no `step_declared` and is
+checked at its step. So is a step with no stored row.
 
 On both resume paths (the agent's own wait and the requester's re-run)
 and before an approved step clears, the person who approved is checked
@@ -1427,8 +1499,8 @@ model, or resume endpoint):
    console, or runs the import with `--work-ref`. Then a person goes
    through all its rows with
    `meho approvals approve --filter-work-ref <ref> --in-order`, which asks
-   for a yes at each row. The person who ran the import can approve its
-   rows this way only after a fresh approval sign-in.
+   for a yes at each row. The run opens one browser sign-in for all its
+   rows.
 
    Only `verify_access_token_with_refresh`
    (`backend/src/meho_backplane/ui/auth/refresh.py`) sets
@@ -1446,7 +1518,7 @@ model, or resume endpoint):
    - the approver's role: Reader, Operator, Admin or Platform Admin. A
      platform admin counts as the highest role in every tenant, whatever
      their role group there is. `Operator.effective_tenant_role` is the
-     one place of this rule, and every tenant role check reads it: the
+     one place of this rule. These role checks read the helper: the
      shared role check of the REST routes (`require_role` in
      `auth/rbac.py`), the role check of the web console
      (`_require_ui_role`, so also the passkey step
@@ -1455,14 +1527,37 @@ model, or resume endpoint):
      the role check of the run after the approval (`dispatcher.py`),
      the check that refuses a Reader who asks for a change
      (`reader_change_denial` in `operations/role_floors.py`, for a new
-     call and for a re-run of one's own approved request), and the role
+     call and for a re-run of one's own approved request), the role
      floor of an operation for the person who asks for it
-     (`asker_floor_denial` in `operations/role_floors.py`). So the role
+     (`asker_floor_denial` in `operations/role_floors.py`), and the role
+     checks of the MCP door (`mcp/registry.py`, `mcp/handlers.py`,
+     `operations/reader_call.py`; see `mcp.md`), and the role checks of
+     the shared code behind the doors: the memory scopes
+     (`memory/rbac.py`), the session store (`session_store/rights.py`),
+     the previews that read the live system, the stop of a run, the
+     scores of the search for operations, the read of a built-in
+     connector in the connector review
+     (`operations/ingest/service.py`), and `targets.probe` and
+     `targets.remove`, and the role checks inside the REST routes
+     (`api/v1/`): the ingest job of a built-in connector, the Vault
+     check and the `tenant_role` field of the status answer, `policy
+     explain` for one's own call, the unblock of a login, the list and
+     the end of the runbook runs, the read of a runbook template, the
+     role floor of a standing grant, and the Admin checks of the
+     settings, policy and tenant routes, and the role checks inside the
+     pages of the web console (`ui/`): the write pages and forms, the
+     Admin buttons of the read pages, the menu entry "Blocked people",
+     the copies of the connector review, the list of the runbook runs
+     and the role on the account page, and the confirm of the groups of
+     a tenant import (`operations/ingest/service.py`), in the console
+     and over REST. A guard test fails when new
+     code reads the role group for a decision
+     (`tests/cross/test_role_checks_read_the_helper.py`). So the role
      floor of `targets.register` refuses no platform admin who asks, also
      one in a tenant's Operator or Readers group. The usual approval
      policy then decides whether the call runs at once or waits: over
-     REST, a `targets.register` request waits for approval like an
-     Admin's. A person's own request still follows the
+     REST and over MCP, a `targets.register` request waits for approval
+     like an Admin's. A person's own request still follows the
      approve rule for one's own request. And a
      platform admin in a tenant's Operator group approves a waiting
      `policy.apply` request there, and the approved operation runs;
@@ -1602,6 +1697,11 @@ approvals surface, the call runs as that person; its steps and child calls
 are judged as the one who asked. Every refusal of the approved call
 carries its code, on the first run (the `reason_code` of the result and
 of the audit row) and in the 409 answer of a re-run.
+An approved multi-step operation whose step lists hold a step the tenant
+may not use now does not start: its code is `step_not_available`, and its
+answer is the sentence a first call gets ("'<operation>' runs nothing,
+because its step '<step>' is not available: <why>"). A re-run of it gets
+403 `approval_rerun_refused` (`rights_refused`) with that sentence.
 MEHO does not read the role of the login that asked again then, because
 it has no newer token of that login. A role lowered while the request
 waits counts at a re-run. To stop a login at once, block it.
@@ -1736,31 +1836,35 @@ plan data), `tests/test_approval_window_names_who_decides.py` (the
 window before any click) and `tests/test_approval_deciders.py` (the edge
 cases of one request).
 
-**How a person approves.** The web interface is the normal place.
+**How a person approves.** The web interface is the normal place. An
+approval needs only a normal session.
 
-- **Web interface:** a click on **Approve**. When the approval level is
-  required (see below), the console first sends the person to its own
-  approval sign-in (the client `meho-web-approve`, #6282). Otherwise the
-  sign-in behind the console session must be recent
-  (`FRESH_SIGN_IN_MAX_AGE_SECONDS`, default 15 minutes) and must have
-  asked for the password or a passkey. A `destructive` change needs a
-  sign-in of its own, at most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old
-  (default 5 minutes). When the sign-in cannot approve, the console
-  offers **Sign in to approve**.
-- **Command line:** `meho approvals approve <id>` opens a browser
-  sign-in made only for approvals (the client `meho-cli-approve`, #3979,
-  #5515). It asks for the password, and for the code from the person's
-  authenticator app when the realm asks for one. The same age limits
-  apply. One sign-in may approve several requests inside the window; a
-  `destructive` change needs a sign-in of its own. The stored `meho
-  login` token, an MCP token and an API token never approve.
-- **REST:** the same rule as the command line: the token must come from
-  the approval sign-in. Details:
-  [Approve needs a fresh approval sign-in](#rest-backendsrcmeho_backplaneapiv1approvalspy).
-- **Reject** needs no fresh sign-in, on every surface.
+- **Web interface:** a signed-in person with the right role clicks
+  **Approve**. One click is enough, also for a `destructive` change. The
+  console asks for no new sign-in. The proof on the approval row is the
+  session's own sign-in (`channel: web`, method `session`).
+- **Command line:** `meho approvals approve <id>` opens one browser
+  sign-in per run, made only for approvals (the client
+  `meho-cli-approve`, #3979, #5515). This is how the command line gets a
+  person's session. One sign-in approves every request of the run, also
+  several `destructive` ones. The stored `meho login` token, an MCP
+  token, an API token and an agent token never approve.
+- **REST:** the same rule as the command line: the token must be a
+  person's token of the approval client. Details:
+  [Approve needs a person's token of the approval client](#rest-backendsrcmeho_backplaneapiv1approvalspy).
+- **Reject** needs no approval sign-in, on every surface.
+- **One approve needs a fresh sign-in:** a person who approves their own
+  change of rights needs a sign-in at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (default 5 minutes), the limit
+  of the dangerous settings (`fresh_sign_in_missing` in
+  `operations/approval_queue.py`). When another Admin approves the
+  change, a normal session is enough. In the console the approval window
+  then shows **Sign in to approve**: a link to the console login that
+  asks for the credentials again. In test mode the robot login is not
+  asked.
 
-**The approval sign-in flow is checked (#6280).** The client
-`meho-cli-approve` must sign in through its own Keycloak login flow
+**The approval sign-in flow is shown in health (#6280).** The realm file
+binds the client `meho-cli-approve` to its own Keycloak login flow
 `meho approval sign-in level`: one conditional sub-flow with the level
 step (approval level 2, maximum age 0), the password form, then the
 one-time code step when the person has a code app. No other step. The built-in realm has it
@@ -1783,19 +1887,19 @@ the backplane's Keycloak admin client and puts the state into
 A failed read is never `ok`. The answer is kept for 60 seconds per
 admin URL and client (`_KEEP_S`), because `/api/v1/health` and
 `meho_status` are called often; a fix in Keycloak shows up within a
-minute. A failed read is kept only 5 seconds (`_KEEP_FAILED_S`), so one
-short error does not hold approvals back for a minute. The expected steps are the ones of
+minute. A failed read is kept only 5 seconds (`_KEEP_FAILED_S`). The expected steps are the ones of
 `keycloak.authflow.ensure_approval_flow` (`approval_flow_difference` in
 `connectors/keycloak/ops_authflow.py`), so the check, the operation and the
 realm file agree. `meho doctor` turns the state into its line `approval
 sign-in` (`cli/internal/cmd/doctor_approval.go`): `ok` passes, every other
-state is a warning with the fix. Under `auto`, the approve path reads this
-check to decide whether it requires the approval level (see below).
+state is a warning with the fix. The state is shown only. It decides no
+approve: in every state an approve needs a person's token of the approval
+client and nothing more.
 
-**The approval level (#6281).** With no level names in the realm,
-Keycloak gives `acr` `"1"` to every sign-in that asked for credentials,
-whatever flow ran. So the realm names its levels in the realm attribute
-`acr.loa.map`, one table shared with the passkey touch:
+**The sign-in levels of the realm (#6281).** With no level names in the
+realm, Keycloak gives `acr` `"1"` to every sign-in that asked for
+credentials, whatever flow ran. So the realm names its levels in the realm
+attribute `acr.loa.map`, one table shared with the passkey touch:
 
 | Level | `acr` | Given by |
 |---|---|---|
@@ -1803,52 +1907,20 @@ whatever flow ran. So the realm names its levels in the realm attribute
 | 2 | `meho-approve` | the approval sign-in flow (its level step: level 2, maximum age 0) |
 | 3 | `meho-touch` | the passkey touch flow |
 
-A higher level counts where a lower one is asked for
-(`APPROVAL_LEVEL_ACRS` in `auth/approval_sign_in.py`). `meho approvals
-approve` sends `acr_values=meho-approve` (`cli/internal/auth/freshsignin.go`).
-Keycloak's level condition is true on the first pass of a sign-in, so the
-flow reaches level 2 also without the request. A sign-in through a
-company login does not run the flow's steps: Keycloak gives it no level,
-so `acr` stays `"1"`.
+`meho approvals approve` and the console's second sign-in send
+`acr_values=meho-approve` (`cli/internal/auth/freshsignin.go`,
+`ui/auth/approval_sign_in_routes.py`). MEHO asks for no level at an
+approve: it records the `acr` it saw on the approval row
+(`approval_auth.acr`) and checks nothing about it. So a person who signs
+in only through a company login approves like every other person.
 
-`APPROVAL_SIGN_IN_LEVEL` (`off` | `observe` | `auto` | `required`,
-default `auto`) decides what `check_fresh_approval_sign_in` does with a
-token of the approval client whose `acr` is not one of those names
-(`has_approval_level`). The routes resolve the setting first with
-`sign_in_level_in_force` (`auth/approval_sign_in_flow.py`). `auto` is
-`observe` only when MEHO knows for sure that the realm does not give the
-level: the read worked and the state is `flow_missing`, `flow_differs` or
-`not_bound`, or the state is `not_checked` for a setup MEHO knows (no
-admin client, no right to read). In every other case `auto` is
-`required`: when the state is `ok`, and also when the read failed. A
-failure means "refuse", never "allow". A caller that passes no resolved
-value gets an unresolved `auto` as `required` (fail closed).
-
-- `off`: accepted as before;
-- `observe`: accepted, the warning `approval_sign_in_level_missing` is
-  logged, and `approval_auth.level_missing` is `true` in the
-  `approval.decision` audit row (next to the `acr` it saw);
-- `required`: the same `401` as an old sign-in. When the level is the
-  one missing part, the detail ends with `LEVEL_MISSING_REMEDIATION`
-  ("Your sign-in did not reach the approval level. An admin must check
-  approvals.sign_in in /api/v1/health."). When `auto` requires the
-  level only because the read failed, the detail ends with
-  `LEVEL_UNCHECKED_REMEDIATION` instead ("MEHO could not check the
-  approval sign-in of the realm. Try again in a moment."). The refusal
-  log `approval_sign_in_not_fresh` carries `approval_level`.
-
-The `approval.decision` audit row records the mode in force for the
-approve in `approval_auth.level_in_force` (`off`, `observe` or
-`required`), next to the `acr` it saw.
-
-**The console approval asks for the same level (#6282).** The console's
-normal login (`meho-web`) is bound to the passkey touch flow and never
-gives `meho-approve`, also right after a new login. So the console has
-its own approval client, `meho-web-approve`
-(`UI_KEYCLOAK_APPROVE_CLIENT_ID`): a confidential client with the secret
-of `meho-web`, bound to the same flow `meho approval sign-in level`, used
-only for the sign-in before an approve. Its redirect URI is
-`<public URL>/ui/auth/approval-callback`.
+**The console's second sign-in client (#6282).** The console has its own
+approval client, `meho-web-approve` (`UI_KEYCLOAK_APPROVE_CLIENT_ID`): a
+confidential client with the secret of `meho-web`, bound to the same flow
+`meho approval sign-in level`. The console uses it for one thing: the
+fresh sign-in before it shows a secret value
+(`ui/routes/secret_values/sign_in.py`). An approve does not use it. Its
+redirect URI is `<public URL>/ui/auth/approval-callback`.
 
 - `GET /ui/auth/approval-sign-in?return_to=…`
   (`ui/auth/approval_sign_in_routes.py`) needs a console session. It
@@ -1863,56 +1935,13 @@ only for the sign-in before an approve. Its redirect URI is
   when `azp` is the approval client and `sub` is the session's person.
   Else `403 approval_sign_in_other_person`. The normal login is
   unchanged.
-- The approve (`ui/routes/approvals/sign_in.py`,
-  `auth/web_approval_sign_in.py:check_web_approval_sign_in`) resolves the
-  setting with `sign_in_level_in_force(…, client_id=meho-web-approve)`,
-  so `auto` reads the binding of the console's approval client. When
-  `UI_KEYCLOAK_APPROVE_CLIENT_ID` is empty, `auto` only records (the
-  console has no approval sign-in to offer); an explicit `required`
-  still refuses.
-  `required`: only the kept token approves, and only with the approval
-  level, a recent `auth_time`, `acr` not `"0"` and the same person; the
-  modal shows **Sign in to approve** with the approval sign-in link in
-  place of the button. `observe` and `off`: the console approves as
-  before on the session's own sign-in (or on a kept token that passes
-  the other checks); `observe` logs `approval_sign_in_level_missing` and
-  sets `approval_auth.level_missing`.
-- The `approval.decision` row records `channel` (`web` or `rest`),
-  `acr` and `level_in_force` on both paths.
 
-Known limit: once the console needs the level, a person who signs in
-only through a company login (no MEHO password) cannot approve in the
-console and not on the command line, until they have a MEHO password and
-a one-time code. On built-in Keycloak with the default `auto` this starts
-with the upgrade: it adds `meho-web-approve` and binds it. A company
-login started from the approval page does not run the flow's steps, so
-its token has no level and MEHO refuses it
-(`test_core_company_login_keycloak.py` proves it). What the operator can
-do: give these approvers a MEHO password and a one-time code, or set
-`APPROVAL_SIGN_IN_LEVEL=observe` for now. The approval page still shows
-the company login's button. Keycloak can set a login theme for one
-client, and such a theme could hide the button; MEHO does not ship one
-yet.
-
-`/api/v1/health` shows the value in `approvals.sign_in_level`,
-what is in force in `approvals.sign_in_level_in_force`, and
-`approvals.sign_in_level_warning` whenever the level is not required in
-practice, and its own warning when the read failed ("MEHO could not
-check the approval sign-in of the realm ..."). The console's approval
-client has its own state and level in `approvals.web_sign_in` and
-`approvals.web_sign_in_level_in_force`
+`/api/v1/health` shows the state of the command line's approval client in
+`approvals.sign_in` and the state of the console's client in
+`approvals.web_sign_in`
 (`approval_sign_in_flow.read_web_approval_sign_in`; an empty
-`UI_KEYCLOAK_APPROVE_CLIENT_ID` is `not_bound`). Under `auto` the two
-clients can differ, so the warning also says when the console does not
-require the level ("The console does not require the approval level
-...") or MEHO could not read the console's client ("MEHO could not
-check the console approval client ..."); the sentences of both clients
-are joined. A console refusal for a missing level names
-`approvals.web_sign_in` ("An admin must check approvals.web_sign_in in
-/api/v1/health."). When MEHO has no admin
-client, or the admin client may not read, the warning names that fix:
-the admin client settings, or the realm-management role `view-realm`
-(`view-clients` for `no_right_to_read_clients`). `meho doctor` shows the last two in its line `approval level`.
+`UI_KEYCLOAK_APPROVE_CLIENT_ID` is `not_bound`). It shows no sign-in
+level: MEHO asks for none.
 `approvals.sign_in` is `ok` only when the realm really gives the level:
 the flow steps, the level step settings (`loa-condition-level` 2,
 `loa-max-age` 0), `acr.loa.map` with `meho-approve` = 2 and no other name
@@ -1933,8 +1962,9 @@ bound to it; the earlier flow `meho approval sign-in` stays unused.
 
 Every approval records who approved (`reviewed_by`), whether it was a
 self-approval (`self_approved`), which rule allowed it (`approval_rule`)
-and how the person proved they were present (`approval_auth`: channel
-`web` or `rest`, method `fresh_sign_in` or `one_time_code`).
+and the proof of the approve (`approval_auth`: channel `web` or `rest`,
+method `session`, `approval_sign_in`, `one_time_code` or
+`test_mode_robot_session`).
 
 With `AUDIT_CLIENT_IDENTITY` on (off by default), approvals also name the
 login client (see the `client` block in [audit_query.md](audit_query.md)):
@@ -2195,9 +2225,9 @@ answers a refused click on Approve or Reject with a page, often with HTTP
 200. The one audit row of the click has `outcome: refused` in its payload
 and the kind of reason in `error`: `exception_class` (for example
 `RightsChangeApprovalError`), or `error_code` `fresh_sign_in_required`
-when the sign-in of the session cannot approve. `error_code` always holds
-a code, never a sentence. It is a known code (`REFUSAL_CODES`:
-`fresh_sign_in_required`, `fresh_sign_in_already_used`) when the text
+when the session's sign-in is too old to approve the person's own change
+of rights. `error_code` always holds a code, never a sentence. It is a
+known code (`REFUSAL_CODES`: `fresh_sign_in_required`) when the text
 starts with that code and a colon. Every other text gets `approval_refused`.
 
 Run approvals (`RunApprovalService.approve`): a list with a rights-change
@@ -2216,9 +2246,7 @@ MEHO's own login realm only a platform admin approves it
 `params_write_credential` (with the check a connector registers with
 `register_credential_params_check`; the Keycloak writes register
 `carries_credential`, which looks for keys such as a client's `secret`, a
-user's `credentials` or a `password`), `register_no_login_realm_op`, and
-`console_check`, which only the old shadow code (`policy/shadow.py`)
-asks; no product code calls that code.
+user's `credentials` or a `password`).
 
 In the login
 realm the guard of `connectors/keycloak/ops_meho_own_login_guard.py`
@@ -2537,8 +2565,8 @@ an older request that stored them still carry `approver_rule` and
    (`PreviewBindingMissingError`).
 
 Then `approve_request` checks a delegated decision (allowed only while
-test mode is on) and the sign-in (its age, and for a `destructive`
-request a sign-in of its own).
+test mode is on) and, only for the approver's own change of rights, the
+age of the sign-in (`fresh_sign_in_missing`).
 
 `approve_right` in `operations/approval_rights.py` asks the same
 `check_may_decide`, so the console sign and the approval card, the REST
@@ -2990,6 +3018,7 @@ There is no MCP tool for it; the agent working surface is unchanged.
 |---|---|
 | The caller made the request (`sub == principal_sub`). | 403 `not_request_owner` |
 | `result_state` is `failed`. Not `executed`, not `uncertain` (MEHO does not know if the change happened, so it never runs it again), not `started` (still running), not a request that is not `approved`. | 409 `approval_rerun_not_allowed` |
+| The stored result is not the refusal of a blocked asker (`principal_blocked`). That refusal is final: the block came after the approve, ahead of the run or between two steps of it, so the approval covers no later run, also after the block is lifted. (The approve of a request whose asker is blocked is refused, and nothing is stored.) MEHO checks this rule first, also for a secret reveal and a call whose answer only the caller gets. The claim does not match such a result either. | 409 `approval_rerun_needs_new_approval` (`asker_blocked`) |
 | The request is not for a step of a multi-step operation (`resume_parent` is not set). A re-run would send the steps after the approved step again, so the requester starts a new run of the operation. | 409 `approval_rerun_needs_new_approval` (`multi_step_run`) |
 | MEHO has params to run with: the caller sent them, or the request stored them. | 422 `approval_rerun_params_required` |
 | The `expires_at` deadline has not passed. | 409 `approval_rerun_needs_new_approval` (`deadline_passed`) |
@@ -3001,8 +3030,9 @@ There is no MCP tool for it; the agent working surface is unchanged.
 | A `destructive` request: a new server-side preview has the approved `preview_hash`. | same (`preview_changed`) |
 | A `destructive` request: the live card builds, and the object it names is still the one on the approval card, or is gone (`approval_object_check.py`, same check as every approved run). | same (`object_changed`) |
 | An operation whose card shows the object as it is now: that state is still the one on the approval card (`approval_state_pin.py`, same check as every approved run). | same (`object_changed`) |
+| No step on the step lists of a multi-step operation is an operation the tenant may not use now (`step_not_available`, the same check as a first call). | 403 `approval_rerun_refused` (`rights_refused`) |
 | The caller's role is `operator` or higher, from the caller's token now. | 403 `insufficient_role` (`insufficient_role`); a Reader also gets the plain sentence in `message` |
-| A new call of the caller, made now, would not be refused: no `deny` grant, a grant when the grant switch is `on` (also for the steps of a multi-step operation), a role that meets the operation's floor, an agent login MEHO has not revoked (`approved_run_rights.py`, the same checks as every approved run). | 403 `approval_rerun_refused` (`rights_refused`) |
+| A new call of the caller, made now, would not be refused: no `deny` grant, a matching grant (also for the steps of a multi-step operation), a role that meets the operation's floor, an agent login MEHO has not revoked (`approved_run_rights.py`, the same checks as every approved run). | 403 `approval_rerun_refused` (`rights_refused`) |
 | The risk level did not go up to `destructive`, and not to `dangerous` past what the person who approved may approve. | 409 `approval_rerun_needs_new_approval` (`risk_raised`) |
 | The level in force of the call now (the same function as for a new call, with the target's "high risk" mark) did not rise above the `safety_level` on the approval card to `destructive`, and not to `dangerous` past what the person who approved may approve. | 409 `approval_rerun_needs_new_approval` (`level_rose_since_approval`) |
 | The decision of the approval records the role of the person who approved. | 409 `approval_rerun_needs_new_approval` (`approver_role_not_recorded`) |
@@ -3182,7 +3212,9 @@ for the person who asked, not a run. The code is in
   class `security_event`). Its payload says `shown_in: "web_console"`,
   with or without `AUDIT_CLIENT_IDENTITY`, and names `op_id`,
   `connector_id`, the target, `approval_request_id` (`null` for a direct
-  run). It never holds a value or a field name.
+  run), and the person who tried (`principal_name`, the same key as on
+  the `approval.request` and `approval.reveal` rows). It never holds a
+  value or a field name.
   `outcome` is `released`, `refused` or `failed`. `released` means that MEHO built the answer with the secret values put back and let it go to the browser; the row is written before the answer leaves, so it does not say that the browser got it.
   `reason` says why no value was released; the list of reasons is in [`ui.md`](ui.md). On the
   value page each try writes exactly one row, after the outcome is known
@@ -3268,8 +3300,14 @@ for the person who asked, not a run. The code is in
     refused with `is_a_reveal`; nothing is used up. Its text names only the
     one place that gives the answer: the value page of the web console,
     `/ui/secret-values/{id}`. The refusal comes before the check of the
-    approval, so the text promises no run: it says that the page shows
-    whether the value can still be seen.
+    status and of the approval, so the text promises no value and fits a
+    request in any state. It says the rule sentence (`REVEAL_RULE_TEXT`),
+    and that the page shows the state of the request. It says that the
+    person who asked presses "Show value" in the web console if the page
+    shows it, and that the page then says whether the value can still be
+    seen. The page of a request that is not approved has no "Show value".
+    The page shows the button of an approved request also after the time
+    limit; only a press gives the answer.
   - **Size limit.** The answer of the run goes through the response size
     limit of every `call_operation` answer
     (`RESULT_COMPLETE_RESPONSE_WIRE_MAX_BYTES`), on REST and on MCP. Over
@@ -3555,7 +3593,7 @@ for approval.
   `extras.approval_request_id` and `extras.approval_request_reused: true`.
   No new row, no new `approval.request` audit row, no second
   `approval.pending` event. The first row's audit record stands.
-  With the switch `APPROVAL_RETRY_OWN_AUDIT_ROW` on (off by default), the
+  With the switch `APPROVAL_RETRY_OWN_AUDIT_ROW` on (on by default), the
   retry writes one `approval.reuse` audit row of its own, in the same
   transaction (`_reuse_for_key_retry`, the same row the same-call path
   writes). It names the reused `approval_request_id`, the `params_hash`
@@ -3633,11 +3671,11 @@ for approval.
   to the way the call was asked (see "Asked the same way"). Two requesters,
   two logins with one `principal_sub` but other people behind them, two
   acting agents, two agent runs, or two runs with different `work_ref`
-  values, never share one request. With the switch `APPROVAL_SAME_CALL_REUSE` off (the default),
-  a call with no key makes a new request every time. With it on, see
+  values, never share one request. With the switch `APPROVAL_SAME_CALL_REUSE` off,
+  a call with no key makes a new request every time. With it on (the default), see
   "The same call without the same key" below.
 
-### The same call without the same key (`APPROVAL_SAME_CALL_REUSE`, off by default)
+### The same call without the same key (`APPROVAL_SAME_CALL_REUSE`, on by default)
 
 Two agent sessions can ask for the same change with no key, or with keys
 that differ. Without the switch, each call makes its own request and the
@@ -3670,6 +3708,11 @@ of this is the same:
   who asked). A call from a session with no profile and the same call from
   a session with a limited profile get two requests, because each request
   runs with the view of its own session.
+- the connection settings of the target (`target_hash`, the hash the run
+  after the approval compares). A request asked before the port, the host
+  or another connection setting of the target changed would be refused at
+  its run (`target_changed_since_approval`), so the call gets a new
+  request.
 
 The check of a step of a multi-step operation (`enforce_subop_policy`)
 passes `allow_same_call_reuse=False` to `create_pending_request`, so a step
@@ -3724,9 +3767,9 @@ second `approval.request` row:
   first call. `parent_audit_id` is the first call's `approval.request` row.
 - The answer's `audit_id` is the id of this new row.
 
-With `APPROVAL_RETRY_OWN_AUDIT_ROW` off (the default), a retry with the same
+With `APPROVAL_RETRY_OWN_AUDIT_ROW` off, a retry with the same
 key writes no such row, and its `audit_id` is the first call's
-`approval.request` row. With `APPROVAL_RETRY_OWN_AUDIT_ROW` on, a retry with
+`approval.request` row. With `APPROVAL_RETRY_OWN_AUDIT_ROW` on (the default), a retry with
 the same key also writes this row, and its `audit_id` is this row.
 A key that is different from the key of the waiting request does
 not matter. MEHO keeps that other key in the table `approval_request_key`
@@ -4331,7 +4374,9 @@ Three invariants make the hook safe to wire on the park path:
    identifier default a reviewer can't tell from a small action. The
    reason string is the exception's type + message. The message is
    redacted with the packaged default credential policy (the same one
-   the `connector_error` envelope uses) and then truncated at 500 chars,
+   the `connector_error` envelope uses), then goes through the text step
+   of the answers (a connector can echo a manifest or a config file in
+   its error), and is then truncated at 500 chars,
    because a builder fault can echo an upstream error body — for example
    a Kubernetes admission webhook denial that quotes a password (#3876).
    Redaction runs before the cut so a secret cannot survive as a
@@ -4678,10 +4723,17 @@ every edit that ends approval, also removing an override that required
 it (`meho connector remove-override`, `DELETE
 /api/v1/connectors/{id}/operation-overrides/{op_id}`), and also when
 approval ends only for a tenant's own copy of a built-in operation that
-an install-wide override reached: in the console
-the web session is the person (the same rule as an approval click); on
-REST it is the **fresh sign-in check**,
-`auth/fresh_sign_in.py:has_fresh_sign_in`:
+an install-wide override reached. Such an edit, and every edit that
+lowers the level in force in any scope it reaches, also needs the
+**fresh sign-in check** of the person who changes it
+(`operations/op_policy.py:_refuse_without_fresh_sign_in`, which calls
+`auth/fresh_sign_in.py:has_fresh_sign_in`). It holds on every door: the
+edit of one operation in the console (the session's login), and the run
+of an approved `policy.op_edit` or `policy.op_remove_override` (the login
+of the person who clicked). A REST or CLI edit waits for approval, and
+the check of that ask skips the sign-in (`check_only`). A refusal has the
+code `needs_fresh_sign_in`; the approved run keeps that sentence and does
+not answer "The policy changed". The check:
 
 * the caller is a human principal (`PrincipalKind.USER`); agents,
   service principals and runners always fail;
@@ -4689,19 +4741,22 @@ REST it is the **fresh sign-in check**,
   most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (default `300`, from 30
   to 3600; `get_settings()` reads the environment variable, and the same
   value sets the check and the `max_age` in the challenge). This is the
-  limit for an action that needs a fresh sign-in each time (#5515). The
-  approval window `FRESH_SIGN_IN_MAX_AGE_SECONDS` never covers it. A
+  limit for an action that needs a fresh sign-in each time (#5515). A
   token refresh keeps `auth_time` (RFC 9470 section 6.1), so a
   long-lived refreshed CLI token does not pass; a token without
   `auth_time` fails.
 
-A failed check answers `401` with `WWW-Authenticate: Bearer
+A failed check over REST answers `401` with `WWW-Authenticate: Bearer
 error="insufficient_user_authentication", max_age=<N>`
 (`fresh_sign_in_challenge`, RFC 9470 section 3). The CLI prints the
-message and says to run `meho login` again. The MCP edit tool never
-loosens, so this check has no MCP path. The check is shared: the
-approval decision on CLI and REST (#3979) reuses it with the approval
-window as its limit (`has_fresh_sign_in(..., max_age_seconds=...)`). Two edits of
+message and says to run `meho login` again. The console shows the "Sign
+in again" panel. The MCP edit tool never loosens, so this check has no
+MCP path. The same limit is asked in more places: when a person removes
+a block on their own login (`check_fresh_approval_sign_in`, see
+`principal-block.md`), and at the approve (`fresh_sign_in_missing`) of a
+person's own change of rights and of a policy edit whose card turns
+approval off or lowers the level. An approve of any other request needs
+no fresh sign-in. Two edits of
 the same operation cannot slip past the check together: edits and
 removals of one operation run one at a time, across all scopes, under
 a per-operation lock (see `spec-ingestion.md`, "Edits of one operation
@@ -4927,8 +4982,11 @@ Templates: `approvals/_touch.html` (the card),
    operation does not run now. For a secret reveal it runs when the
    requester fetches the value. For a call whose answer has a field only
    the caller gets (`runs_when_called_again`, for example
-   `secret.handoff.export`), it runs when the requester sends the call
-   again with the approval id.
+   `secret.handoff.export`), the card uses the words of the approve
+   answer: a hosted agent run that asked and still waits runs it in that
+   wait; else it runs once, when the requester sends the call again with
+   the approval id. The card after the approve (`_run_state.html`) says
+   the same two ways.
 3. The button sends the browser to Keycloak. The person touches the
    passkey and comes back to the result page.
 4. A person with no passkey reads one sentence on the card that says
@@ -5024,6 +5082,8 @@ saved. Else, in this order:
 | `other_person`, `nonce_mismatch`, `auth_time_before_challenge`, `acr_not_touch_level`, `amr_without_passkey` | One claim check failed. |
 | `not_found`, `used`, `expired`, `request_changed` | The challenge row could not be used. |
 | `not_started_keycloak_unavailable`, `not_started_not_configured` | The touch could not start, and the person approved without a passkey. |
+| `not_started_counter_unavailable` | MEHO could not count the start of the touch for the person (the counter store could not be reached), so it started no touch. The person approved without a passkey. |
+| `not_started_rate_limited` | The person was over the limit on started touches, so MEHO started no touch. The person approved without a passkey. The refusal has its own `approval.rate_limited` row. |
 
 The `presence` and `binding` fields stay empty in `observe`: they mean
 that a touch decided, and here the sign-in decided.
@@ -5044,6 +5104,11 @@ in-order approve of a change ticket. The in-order approve runs no touch
 of its own, but it names a failed start of its step from the approval
 window. A start that works drops the failed one.
 
+A touch that MEHO did not start because of the limit on started touches
+is kept the same way, with a reason of its own
+(`not_started_counter_unavailable` or `not_started_rate_limited`, see
+"Limits on approval steps per person").
+
 The row of a failed start:
 
 | Column | What it holds |
@@ -5051,7 +5116,7 @@ The row of a failed start:
 | `tenant_id`, `request_id` | The tenant and the approval request. |
 | `session_mark` | A keyed hash (HMAC-SHA256 with `UI_SESSION_ENCRYPTION_KEY`) of the console session id. The id itself is the value of the session cookie, so MEHO does not store it here. |
 | `challenge_id` | The touch challenge that could not start. Empty when there was none. |
-| `reason` | `not_started_keycloak_unavailable` or `not_started_not_configured`. A CHECK of the table refuses any other text. |
+| `reason` | `not_started_keycloak_unavailable`, `not_started_not_configured`, `not_started_counter_unavailable` or `not_started_rate_limited` (migration `0210` added the last two). A CHECK of the table refuses any other text. |
 | `created_at` | When the start failed. |
 
 The row holds no token, no code of the sign-in and no cookie. A new
@@ -5092,6 +5157,195 @@ what the row holds, and when it goes.
 PostgreSQL that a failed start and an approve take turns.
 `tests/integration/test_migration_0207_approval_presence_failed_start_pg.py`
 runs the migration forward and back on PostgreSQL with rows.
+`tests/integration/test_migration_0210_touch_limit_not_started_reasons_pg.py`
+does the same for the two reasons of the limit on started touches.
+
+## Limits on approval steps per person (#6218)
+
+MEHO counts two kinds of approval steps for each person in each tenant.
+A step over its limit changes nothing and gets one plain sentence:
+"Too many approval steps in a short time. Wait a minute."
+
+| What is counted | Setting | Default | Window |
+|---|---|---|---|
+| Started passkey touches (`POST /ui/approvals/{id}/touch/start`) | `APPROVAL_TOUCH_START_LIMIT` (chart `config.approvalTouchStartLimit`) | 10 | `APPROVAL_TOUCH_WINDOW_SECONDS`, default 60 (from 10 to 3600) |
+| Decision calls: approve, reject and decide over REST; Approve, Deny and "Approve group in order" in the console | `APPROVAL_DECIDE_LIMIT` (chart `config.approvalDecideLimit`) | 60 | 60 seconds, fixed |
+
+A started touch sends a prompt to the person's phone or laptop. The
+touch limit keeps that to a few prompts at a time.
+
+**When the limits count.** On every install. No other setting turns them
+on or off.
+
+- The decision limit counts whatever `APPROVAL_PRESENCE_TOUCH` says, also
+  with its default (`off`).
+- The touch limit counts wherever a touch starts. The start route sends a
+  browser to Keycloak only while `APPROVAL_PRESENCE_TOUCH` is not `off`,
+  so the limit has no check of that setting of its own.
+- A limit of `0` turns that one limit off.
+- A value that is no whole number, also an empty one, stops the start of
+  MEHO with a message that names the setting.
+
+**Who shares a counter.** Nobody. A counter belongs to one kind of step,
+one tenant and one person. Two people never share one, and a person with
+the same id in two tenants has one in each. Touch starts and decision
+calls are counted apart. The three REST routes and the console clicks of
+one person use the same decision counter.
+
+**What counts as a decision call.** Every call of a signed-in person on a
+decision route, whatever its answer: also a call for an unknown request, a
+call with a bad body, and a call that is refused for another reason. In
+the console that includes a click with a reason that is too long, and a
+start of "Approve group in order" with a ticket id that MEHO refuses. A
+call without a login, and a call of an agent or a service (refused
+before), is not counted. One click on "Approve group in order" counts
+once, however many steps it approves. The step that saves the decision
+after a passkey touch is not counted again: its touch start was.
+
+**The count comes first.** The limit is checked before the request is
+looked up and before the body is read. A person over the limit gets the
+429 whatever the call holds:
+
+- Over REST, also for a body that is not JSON. FastAPI reads the body of
+  a request before it runs the checks of a route, so the three decision
+  routes use a route class of their own (`CountedFirstRoute`). It runs the
+  checks that say who the caller is, counts the call, and only then lets
+  FastAPI read the body.
+- In the console, also for a form that MEHO would refuse, and for an id
+  that names no request of the tenant. The three decision routes (Approve,
+  Deny, the in-order run) use a route class of their own
+  (`CountedClickRoute`). It runs after the CSRF check, checks the
+  session, counts the click, and only then lets FastAPI read the form. For
+  an id that names no request, and for a ticket id that MEHO refuses, the
+  answer is a small window with the same sentence, and not a 404 or 422.
+
+**What counts as a started touch.** A start that is ready to send the
+browser to Keycloak. A start that sends no prompt uses up no touch: a
+card whose challenge has ended (the person gets a new card with a new
+match code), and a start for which MEHO cannot build the request to
+Keycloak.
+
+**A refused touch stores no pending sign-in.** The start first builds the
+redirect to Keycloak (`prepare_authorization_request`), then counts the
+touch, and stores the pending sign-in only when the count allows the
+touch. The store of pending sign-ins has a size limit and drops its
+oldest entry when it is full. A refused start adds nothing to it, so it
+never pushes out a sign-in of another person.
+
+**A touch start over the limit is kept as a touch that did not start.**
+MEHO keeps it for the console session and the request, with the reason
+`not_started_rate_limited` (table `approval_presence_failed_start`, see
+"A touch that could not start"). With `observe`, the audit row of a later
+approve without a passkey then says that a touch was tried and that the
+limit was the cause. The result page says "MEHO did not start the passkey
+touch: too many passkey touches were started in a short time." The
+refusal itself still writes its own `approval.rate_limited` row. A start
+that works later drops the kept one.
+
+**The answer over a limit.**
+
+| Where | Answer |
+|---|---|
+| REST `approve`, `reject`, `decide` | `429` with `{"detail": "Too many approval steps in a short time. Wait a minute."}` and a `Retry-After` header (seconds until the window ends). The body is not read, and the request stays pending. |
+| Console (Approve, Deny, the in-order run, the touch start) | The window of the step with the sentence, HTTP `429`, a `Retry-After` header and the header `Meho-Approval-Step-Refused: 1`. Nothing is decided and no touch starts. |
+
+**The window keeps what the person typed.** A second try sends the same
+fields as the first:
+
+- Approve and Deny: the approval window, with the typed reason in the
+  reason field.
+- The in-order run: the list, with the typed reason. When the click was
+  the yes to a dangerous or destructive step, the window asks about that
+  step again, and its form holds the same yes and the same reason.
+  The list is read again for this answer. So MEHO first compares it with
+  the steps the refused click listed. When a pending step joined the
+  change ticket in the meantime, the window marks it as new, keeps no
+  yes, and offers a fresh Start, as the run does for a new step. A second
+  try then approves no step the person did not see.
+- The touch start: the same touch card, with the same match code. Both
+  of its forms ("Touch to approve" and "Approve without a passkey") hold
+  the typed reason.
+- A small window without a form (an unknown id, a refused ticket id)
+  shows the typed reason as text.
+
+**A plain form post gets a page.** A form post without htmx replaces the
+whole page, and no script opens a window there. Its answer is a full page
+(`approvals/step_refused.html`) with the sentence, the typed reason and a
+link back to the approvals, with the same status and headers.
+
+htmx does not put a 4xx or 5xx answer into the page by itself. The console
+script `static/src/app/approval-step-refused.js` listens for
+`htmx:beforeSwap` and turns the swap on for a 429 or 503 HTML answer with
+the `Meho-Approval-Step-Refused` header. So the person sees the sentence
+in the approval window, as for every other refusal of an approve. Every
+console page loads the script (`_head_assets.html`).
+
+**The audit row.** Every refused call writes one audit row:
+`method='APPROVAL'`, `path='approval.rate_limited'`, status `429`, class
+`policy_decision`, in the person's name. Its payload holds `kind`
+(`touch_start` or `decision`), `limit`, `window_seconds`,
+`retry_after_seconds` and `result_status: rate_limited`. The row carries
+the session id of the request (`resolve_audit_session_id`, the resolver
+the other audit writers use). So a refused call of the command line, which
+sends `Meho-Session-Id`, is in the replay of that login session. Each
+refused call is also counted in the metric
+`approval_rate_limited_total{kind=...}` and logged as
+`approval_rate_limited`.
+
+**When the audit row cannot be written.** The step stays refused: nothing
+is decided and no touch starts. The answer is HTTP `500` with
+`audit_write_failed`, the answer of every failed audit write, over REST
+and in the console. MEHO never answers 429 for a refusal that has no
+audit row. The failure is logged (`approval_rate_limited_audit_failed`).
+
+**The counter.** A fixed window on the shared Valkey, the same store and
+the same `INCR` + `EXPIRE` transaction as the announce limit
+(`broadcast/rate_limit.py`, `docs/codebase/rate-limiting.md`). The key is
+`meho:ratelimit:approval:<kind>:<tenant id>:<hash of the person's id>:<window number>`.
+It holds a hash of the person's id, never the id itself. A new window
+starts at zero, and the old key ends by itself.
+
+**When Valkey cannot be reached.** Both cases are logged as
+`approval_rate_limit_unavailable`.
+
+- A touch **does not start**. The touch card comes back with "MEHO
+  could not count this passkey touch, so it did not start. Try again in a
+  moment.", HTTP `503` and the `Meho-Approval-Step-Refused` header. No
+  prompt goes out that MEHO could not count. With `observe`, the person
+  can still approve with the sign-in check. MEHO keeps this start with
+  the reason `not_started_counter_unavailable`. So the audit row of that
+  approve says that a touch was tried and that the counter store was the
+  cause, and the result page says "MEHO could not count the passkey
+  touch, so it did not start it."
+- A decision call **goes on**, without a count. The reason: an approval
+  must stay possible while the counter store is away. The limit only
+  slows a person down. It is not what decides who may approve: the
+  approve keeps every check of its own (the right to approve, the
+  sign-in, the state of the request). A refused approve would stop every
+  change that waits for a person, for as long as Valkey is away. The call
+  waits for the short timeout of the Valkey client first (3 seconds to
+  connect, 5 seconds to answer).
+
+Code: `operations/approval_rate_limit.py` (`count_touch_start`,
+`count_decision`), `api/v1/_approval_step_limit.py` (the REST route class
+and its check), `ui/routes/approvals/step_limit.py` (the console: the
+route class, the refusal answers), `ui/auth/flow.py`
+(`prepare_authorization_request`),
+`ui/static/src/app/approval-step-refused.js` (the console script).
+
+Tests: `tests/test_approval_rate_limit.py` (under, at and over each
+limit; two people; two tenants; a new window; one audit row for every
+refusal, with the session id; an audit row that cannot be written; Valkey
+down; the passkey setting off and on; a setting that is no whole number;
+the three REST routes, also with a body that is not JSON),
+`tests/test_ui_approvals_step_limit.py` (Approve, Deny, the in-order run
+and the touch start in the console, with the passkey setting off and on;
+an unknown id; a reason that is too long; a refused ticket id; the typed
+fields in the refused window; a plain form post; the store of pending
+sign-ins; a challenge that ended; the console script), and
+`tests/test_chart_dispatch_limits.py` (the two chart values). The tests
+set the clock of the counter (`approval_rate_limit._now`), so a test
+never runs across the end of a window.
 
 ## Catalog `safety_level` on every envelope (#1855)
 
@@ -5620,141 +5874,94 @@ example an add-on's approval bridge) still lists the tenant queue. The gate remo
 only machine kinds: the `approver` capability model (#3243) and the seniority
 self-approval rules are preserved unchanged for **human** principals.
 
-**Approve needs a fresh approval sign-in (#3979, #5515).** An approval is
-a person's decision. On every surface the sign-in behind the approve must
-be recent and must have asked for the credentials. On REST (and so on the
-CLI) the token must prove it:
+**Approve needs a person's token of the approval client (#3979, #5515).**
+An approval is a person's decision. A normal session is enough for it. On
+REST (and so on the CLI) the token must show that it is a person's
+session made for approvals:
 
 - `POST /approve`, and `POST /decide` with `decision=approved`, run
-  `check_fresh_approval_sign_in` (`auth/approval_sign_in.py`; on
-  `/approve` through the `require_fresh_approval_sign_in` dependency in
-  `auth/rbac.py`). It runs after `require_human_principal`, so a machine
-  principal (agent, service, runner) still gets its 403 first.
+  `approval_sign_in_auth` (`auth/approval_sign_in.py`; on `/approve`
+  through the `require_approval_sign_in` dependency in `auth/rbac.py`).
+  It runs after `require_human_principal`, so a machine principal (agent,
+  service, runner) still gets its 403 first.
 - **Only the approval client.** The token's `azp` claim
   (`Operator.azp`) must be the approval client,
   `KEYCLOAK_CLI_APPROVE_CLIENT_ID` (default `meho-cli-approve`, chart
   `config.keycloakCliApproveClientId`; the built-in realm has it), and
   the principal must be a person (`is_approval_sign_in`). Every other
-  token gets the same 401 as an old sign-in, whatever its `auth_time`:
-  a stored `meho login` token (`meho-cli`), a person's MCP token
-  (`meho-mcp`), or any token without `azp`. An empty setting means no
-  token approves; only the console can.
-- **The approval window.** The token's `auth_time` claim
-  (`Operator.auth_time`) must be no older than
-  `FRESH_SIGN_IN_MAX_AGE_SECONDS` (default 900 = 15 minutes, chart
-  `config.freshSignInMaxAgeSeconds`). It uses the shared
-  `has_fresh_sign_in` in `auth/fresh_sign_in.py` (see
-  [Operator overrides and the fresh sign-in check](#operator-overrides-and-the-fresh-sign-in-check-4711)).
-  The window counts from the sign-in: a refreshed token keeps the time of
-  the first sign-in (RFC 9470 §6.1), and approving does not move it. A
-  token without `auth_time` is refused. Each risk level has its own
-  limit (`approval_sign_in_max_age` in `auth/approval_sign_in.py`): the
-  window for every request but a `destructive` one, which uses
-  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` instead (see below). Neither
-  limit caps the other: with a window of 120 seconds and the
-  destructive limit at 300, a 180-second-old sign-in approves a
-  destructive request and not a plain one. The route's dependency
-  (`require_fresh_approval_sign_in`) runs before the request is read,
-  so it refuses only a sign-in older than both limits; `approve_request`
-  applies the limit of the request's risk level
-  (`ApprovalSignInTooOldError`, mapped to 401 `fresh_sign_in_required:`
-  with that limit as `max_age`).
-- **A sign-in that asked for credentials.** The token's `acr` claim
-  (`Operator.acr`) must be set and must not be `"0"`
-  (`asked_for_credentials`). With no level-of-authentication mapping,
-  Keycloak 26 gives `"1"` to a sign-in that asked for the password and
-  `"0"` to one that did not (`AcrProtocolMapper`, from the client
-  session; a refreshed token keeps it). The approval client's own login
-  flow `meho approval sign-in level` has only the level step, the
-  password form and the conditional one-time code step, so its tokens
-  carry `meho-approve`. A token without `acr` is refused.
-- **A passkey sign-in counts (#6006).** A passkey (WebAuthn) sign-in is
-  not made from the session cookie, so Keycloak gives it `acr` `"1"` and
-  a new `auth_time`, like a password sign-in. The checks need no passkey
-  case: they never read `amr`. The password form of both the browser
-  flow and `meho approval sign-in level` offers the passkey when the realm has
-  passkeys on. Only the browser flow has Keycloak's step that skips the
-  one-time code after a passkey, so on the command line a person with a
-  code still types it. `tests/test_approval_passkey_sign_in.py` pins a
-  passkey token on REST and in the console.
-- **One sign-in, several approvals.** Inside the window one sign-in may
-  approve several requests. Each approval is still bound to one request
+  token gets 401 `approval_sign_in_required: <text>`: a stored
+  `meho login` token (`meho-cli`), a person's MCP token (`meho-mcp`), an
+  API token, or any token without `azp`. The text says: approve with
+  `meho approvals approve`, which opens the browser, or in the web
+  console. The answer carries
+  `WWW-Authenticate: Bearer error="insufficient_user_authentication",
+  max_age=<N>` (the shared `fresh_sign_in_challenge`, RFC 9470 §3), so an
+  older command line still opens its browser sign-in. The request stays
+  pending. An empty setting means no token approves; only the console can.
+- **Nothing else about the sign-in is asked.** Not how old it is
+  (`auth_time`), not its `acr`, not a sign-in level, and not what else
+  the sign-in approved. One sign-in approves any number of requests,
+  also `destructive` ones. Each approval is still bound to one request
   id, so to its stored operation, parameters, target and version; the
   parameter hash check (when `params` are sent) and the destructive
   preview binding stay.
-- **A destructive request needs a sign-in of its own.** For a request
-  whose `proposed_effect.safety_level` is `destructive`,
-  `approve_request` runs `_check_sign_in_use` (`operations/approval_queue.py`):
-  - the sign-in must be at most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old
-    (default 300), whatever the window is; else
-    `ApprovalSignInTooOldError`, mapped to 401 `fresh_sign_in_required:`
-    with `max_age=300`;
-  - the sign-in must not have approved anything else, and must not have
-    removed the person's own block (`principal.unblock` audit row with the
-    same sign-in key; `auth/sign_in_use.py` reads both kinds of row; a
-    reject row is no use); else
-    `ApprovalSignInReusedError`, mapped to 401
-    `fresh_sign_in_already_used:` with `max_age=300`;
-  - after it, that sign-in approves nothing more: its audit row carries
-    `"single_use": true`, and a later approve with the same sign-in gets
-    the same `fresh_sign_in_already_used` 401.
-
-  "The same sign-in" means an earlier `approval.decision` row of the same
-  person, written since that sign-in, with the same `sign_in_key`: a hash
-  of `sub`, `sid` and `auth_time`. The audit row keeps the hash, not the
-  session id. The scan starts 60 seconds (`CLOCK_SKEW_SECONDS`, the
-  allowed clock drift of the fresh sign-in check) before `auth_time`. On
-  PostgreSQL the check first takes a transaction-level advisory lock on
-  the sign-in key, so two approves with one sign-in at the same moment
-  run one after the other
-  (`tests/integration/test_approval_sign_in_once_pg.py`).
+- **The one approve that needs a fresh sign-in.** A person who approves
+  their own change of rights (`is_rights_change` and `is_self_approval`)
+  needs a sign-in at most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old
+  (default 300), the limit of the dangerous settings (see
+  [Operator overrides and the fresh sign-in check](#operator-overrides-and-the-fresh-sign-in-check-4711)).
+  `approve_request` asks `fresh_sign_in_missing`
+  (`operations/approval_queue.py`) after the role checks; a sign-in that
+  is too old raises `ApprovalSignInTooOldError`, mapped to 401
+  `fresh_sign_in_required: <text>` with that limit as `max_age`. A
+  refreshed token keeps the time of the first sign-in (RFC 9470 §6.1). No
+  sign-in level is asked. When another Admin approves the change, a
+  normal session is enough. The robot login of test mode is not asked.
+  A change of rights is approved only in the web console (the command
+  line and REST get 403 from the role checks first), so today only the
+  console reaches this check. The REST routes keep the mapping to 401
+  as a safety net.
 - A token whose `acr` is in `APPROVAL_ONE_TIME_CODE_ACR_VALUES` (empty =
-  off) is recorded as a one-time code approval. It needs the same checks:
-  an `acr` alone is not enough.
-- The refusal is 401 `fresh_sign_in_required: <text>` with
-  `WWW-Authenticate: Bearer error="insufficient_user_authentication",
-  max_age=<N>` (the shared `fresh_sign_in_challenge`, RFC 9470 §3). The
-  request stays pending.
+  off) is recorded as a one-time code approval. The value only changes
+  what the row records.
 - **In the web interface the console session's own sign-in is the
-  proof.** `POST /ui/approvals/{id}/approve` runs
-  `check_fresh_web_approval_sign_in` (`auth/approval_sign_in.py`) on the
-  operator the console builds from the session's access token: the same
-  `acr` check and the same age limits as REST, without the client check
-  (the console got the token from its own `meho-web` login, and the
-  browser never holds it). `approve_request` then applies the limit of
-  the request's risk level and the destructive one-use rule, exactly as
-  for REST (`ApprovalSignInTooOldError` / `ApprovalSignInReusedError`,
-  mapped to 401 in `ui/routes/approvals/routes.py`). A refusal re-renders
-  the detail modal with the banner "Sign in again to approve" and a link
-  to `/ui/auth/login?return_to=/ui/approvals&fresh_sign_in=1`. That login
+  proof.** `POST /ui/approvals/{id}/approve` takes `web_approval_auth`
+  (`ui/routes/approvals/sign_in.py`): the session's own sign-in, with no
+  check of its age or its `acr`. A signed-in person with the right role
+  approves with one click, also a `destructive` request, and the approve
+  page of a change ticket asks for no new sign-in between steps. Only
+  the approve of the person's own change of rights is checked as above
+  (`ApprovalSignInTooOldError`, mapped to 401 in
+  `ui/routes/approvals/routes.py`). That refusal re-renders the detail
+  modal with the banner "Sign in again to approve" and a link to
+  `/ui/auth/login?return_to=/ui/approvals&fresh_sign_in=1`. That login
   carries `prompt=login` and `max_age=0` (`build_authorization_request`
   in `ui/auth/flow.py`), so Keycloak asks for the credentials also in a
   remembered browser; the new console session's token then has a fresh
-  `auth_time` and `acr` `"1"`. When the session's sign-in is already too
-  old for any approval, the modal shows "Sign in to approve" (the same
-  link) in place of the Approve button (`approve_needs_sign_in` in
+  `auth_time`. When the session's sign-in is already too old for that
+  approve, the modal shows "Sign in to approve" (the same link) in place
+  of the Approve button (`approve_needs_sign_in` in
   `_render_detail_modal`); the POST checks again either way. Deny needs
-  no new sign-in. The audit row carries `"channel": "web"`. The console
-  session itself is unchanged: it ends after its own limits, and a plain
-  console login still sends no `prompt`.
+  no new sign-in. The console session itself is unchanged: it ends after
+  its own limits, and a plain console login still sends no `prompt`.
 - Every approve writes `payload["approval_auth"]` on its
   `approval.decision` row: `{"channel": "rest" | "web", "method":
-  "fresh_sign_in" | "one_time_code", "auth_time": <int>, "acr":
-  <str|null>, "sign_in_key": <hash>}` plus `"single_use": true` for a
-  destructive approve. Rows written before this rule carry `"method":
-  "web_click"` with no `sign_in_key`. An approve with a passkey touch
-  also has `"presence"` and `"binding"` (see "Passkey touch: the
-  challenge row and the binding hash"). Without a touch the block is
-  exactly as above.
-- The window never covers turning approval off or lowering a risk level
-  (it uses `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`, see above), and the
-  login and permission changes do not read it.
-- Reject and `/decide` with `decision=rejected` need no fresh sign-in: a
-  reject never runs anything.
+  "approval_sign_in" | "session" | "one_time_code" |
+  "test_mode_robot_session", "auth_time": <int>, "acr": <str|null>,
+  "sign_in_key": <hash>}`. `sign_in_key` is a hash of `sub`, `sid` and
+  `auth_time`; the row keeps the hash, not the session id. `auth_time` is
+  `0` when the token has none. Rows written by older releases can carry
+  `"method": "fresh_sign_in"` or `"web_click"`, and `"single_use"`,
+  `"level_in_force"` or `"level_missing"`; nothing reads those three any
+  more. An approve with a passkey touch also has `"presence"` and
+  `"binding"` (see "Passkey touch: the challenge row and the binding
+  hash"). Without a touch the block is exactly as above.
+- Reject and `/decide` with `decision=rejected` need no approval sign-in:
+  a reject never runs anything.
 - `/ready` shows the settings under `features.approval_queue`
-  (`fresh_sign_in_max_age_seconds`, `per_action_sign_in_max_age_seconds`,
-  `one_time_code_acr_values`). `GET /api/v1/auth-config` names the
-  approval client as `cli_approve_client_id`.
+  (`per_action_sign_in_max_age_seconds`, `one_time_code_acr_values`).
+  `GET /api/v1/auth-config` names the approval client as
+  `cli_approve_client_id`.
 
 MEHO does not read an `approver` claim from the token, so the realm needs
 no claim recipe for approval.
@@ -5764,8 +5971,8 @@ no claim recipe for approval.
 | `GET` | `/api/v1/approvals` | operator **or** approver | List, newest first, filtered by `status` (default: `pending`; `all` = every state, #5129). Optional `limit` (1..500, no limit when omitted) and `offset`. Optional `order=oldest\|newest` (default `newest`, #3596): `oldest` lists `created_at ASC`. |
 | `GET` | `/api/v1/approvals/{id}` | operator **or** approver | **Inspect one request** (T5). 404 on cross-tenant. |
 | `GET` | `/api/v1/approvals/{id}/result` | **request owner** (any role) | **Read the approved dispatch's result** (#3209). Principal-scoped: only `principal_sub` reads it; any other principal gets 403 `not_request_owner`. Writes an `approval.result` audit row. |
-| `POST` | `/api/v1/approvals/{id}/approve` | **human** operator **or** approver, **fresh approval sign-in** | Approve. 401 `fresh_sign_in_required` / `fresh_sign_in_already_used` without a fresh approval sign-in, or for a destructive request without a sign-in of its own. Requires `params` (hash-verified). Re-hydrates the target by id, then re-dispatches with `dispatch(..., _approved=True)`. 403 `self_approval_forbidden` when the one approve rule refuses the approver's own request or their own agent's; 403 `approval_group_required` when it refuses any other request (by default a Reader, or an Operator for a `destructive` change; the `approvals` part of the policy file can ask for a higher role); 403 `human_principal_required` for a machine `principal_kind`. |
-| `POST` | `/api/v1/approvals/{id}/decide` | **human** operator **or** approver; **fresh sign-in** for `approved` | Decide (`approved` / `rejected`) by id alone. `approved` needs a fresh approval sign-in like `/approve` (#3979, #5515). On every approval it runs the op with the **stored** params (#1503) and returns the outcome in `dispatch_*`. This is the same for a direct op and an agent-run request (#2293): `claim_resume` lets only one caller run it, so when the waiting agent ran it first, `dispatch_status` is `already_resumed`. 403 `human_principal_required` for a machine `principal_kind`. |
+| `POST` | `/api/v1/approvals/{id}/approve` | **human** operator **or** approver, **approval client token** | Approve. 401 `approval_sign_in_required` for a token that is not a person's token of the approval client. Requires `params` (hash-verified). Re-hydrates the target by id, then re-dispatches with `dispatch(..., _approved=True)`. 403 `self_approval_forbidden` when the one approve rule refuses the approver's own request or their own agent's; 403 `approval_group_required` when it refuses any other request (by default a Reader, or an Operator for a `destructive` change; the `approvals` part of the policy file can ask for a higher role); 403 `human_principal_required` for a machine `principal_kind`. |
+| `POST` | `/api/v1/approvals/{id}/decide` | **human** operator **or** approver; **approval client token** for `approved` | Decide (`approved` / `rejected`) by id alone. `approved` needs a person's token of the approval client like `/approve` (#3979, #5515). On every approval it runs the op with the **stored** params (#1503) and returns the outcome in `dispatch_*`. This is the same for a direct op and an agent-run request (#2293): `claim_resume` lets only one caller run it, so when the waiting agent ran it first, `dispatch_status` is `already_resumed`. 403 `human_principal_required` for a machine `principal_kind`. |
 | `POST` | `/api/v1/approvals/{id}/reject` | **human** operator **or** approver | Reject. The op never executes. 403 `approval_group_required` or `self_approval_forbidden` when the one approve rule does not let the person decide the request; it stays pending. 403 `human_principal_required` for a machine `principal_kind`. |
 | `POST` | `/api/v1/approvals/{id}/withdraw` | **request sender** (any role, any principal kind) | The sender takes back its own pending request (#4987). Not a decision. 403 `not_request_sender` for anyone else; 409 on a closed request. Writes an `approval.withdraw` audit row. |
 | `POST` | `/api/v1/approvals/{id}/outcome-check` | **human** operator **or** approver | Record what a person found on the target of an approved run whose outcome MEHO does not know (#5026): `verdict` `happened` / `did_not_happen` and a `note`. Runs nothing; writes an `approval.outcome_check` audit row. 409 `outcome_not_unknown` / `outcome_already_checked`. `GET /api/v1/approvals?outcome_unknown=true` lists these requests. |
@@ -5825,18 +6032,17 @@ The token goes on `/decide` through a per-request editor. It stays in
 memory for this one run (`approvalSignIn`): it is never written to the
 token store, a file, an environment variable or the output.
 The approval client gives no refresh token, and its access token lasts
-900 seconds, the default approval window. When the token runs out,
+900 seconds. When the token runs out,
 `auth.FreshSignInTokenSource` returns `auth.ErrFreshSignInExpired`;
 `approvalSignIn.bearer` then prints "The approval sign-in has run out.
 Sign in again in the browser." (several-ids and in-order runs) and opens
 a new sign-in. Where an identity provider does give a refresh token, the
 source renews the token in memory with it; the renewal keeps
-`auth_time`. One run reuses the
-sign-in for several approves. Before a destructive request whose sign-in
-was already used, and after a destructive approve, it opens a new
-sign-in. When `/decide` still answers 401 with
-`error="insufficient_user_authentication"`, it opens one new sign-in and
-tries once more. When no browser can be opened (no `DISPLAY` /
+`auth_time`. One run uses one
+sign-in for every approve, also for several destructive requests. When
+`/decide` answers 401 with `error="insufficient_user_authentication"`
+(an older MEHO asks this way for a sign-in that is too old or used up),
+it opens one new sign-in and tries once more. When no browser can be opened (no `DISPLAY` /
 `WAYLAND_DISPLAY` on Linux, or the opener fails to start or ends with an
 error within 3 seconds) it prints the sign-in link and says to approve in
 the web interface, and exits non-zero (auth_expired).
@@ -5984,7 +6190,8 @@ the orthogonal `approver` flag, `Operator.approver`; MEHO does not read an
 `approve_request` / `reject_request`; their `_check_reviewer_role` admits
 a principal that is `operator`-or-higher **or** carries `approver`, and
 refuses only a `read_only` principal *without* the flag (403, re-rendered
-in the modal banner naming both levers). A `read_only` principal
+in the modal banner, which says only that the role is too low to decide
+approval requests). A `read_only` principal
 with `approver=true` passes this first check only: the approve rule then
 refuses it, for an approve and for a reject, because a Reader decides
 nothing. MEHO keeps the flag in the code; no role gives
@@ -6008,7 +6215,7 @@ no new gate, service call, route, or migration.
 | `GET` | `/ui/approvals` | Content-negotiated. A normal navigation (no `HX-Request`) → the **full-page console**: status tabs (Pending / Approved / Rejected / Expired / All, plus an "Outcome unknown" tab, #5026), a `work_ref` filter, an oldest/newest toggle (`order`, #3596), and the decision-history list. The bell's `hx-get` (`HX-Request: true`) → the pending **panel** modal fragment, oldest first with step numbers when a change ticket has two or more pending requests (#3596). (G10.8-T #1827) |
 | `GET` | `/ui/approvals/list` | Decision-history partial — the HTMX swap target for the status tabs / `work_ref` filter / oldest-newest toggle / "Load more" offset pager. Reuses `list_pending(status=…, work_ref=…, offset=…, order=…)`; `tab=all` passes `status=None`. `order` is `oldest`, `newest`, or empty (the default rule in "Chains of requests under one change ticket" below); any other value is a 422. Pages with a real offset, not the badge's 50-row glance cap. (G10.8-T #1827) |
 | `GET` | `/ui/approvals/{id}` | Request-detail modal. A pending row offers Approve/Deny; a **decided** row renders read-only with a decision banner ("Approved/Rejected by X at T"). An approved row also shows how its run ended; a failed run turns the banner red (#3543). The `proposed_effect` envelope renders **structurally** (#2447), not as raw JSON (below). |
-| `POST` | `/ui/approvals/{id}/approve` | Approve in-process + start the parked op in the background + the fail-open `approval.approved` add-on step event. Answers within about a second, however long the op runs (#5110, below). Needs a recent console sign-in that asked for the credentials (the fresh approval sign-in rule above); otherwise the modal re-renders with the sign-in link. |
+| `POST` | `/ui/approvals/{id}/approve` | Approve in-process + start the parked op in the background + the fail-open `approval.approved` add-on step event. Answers within about a second, however long the op runs (#5110, below). The session's own sign-in is enough. The approve of the person's own change of rights, and of an edit that turns approval off or lowers a risk level, needs a fresh sign-in, also from the robot login of test mode for such an edit; then the modal re-renders with the sign-in link. |
 | `GET` | `/ui/approvals/{id}/run` | The run part of the outcome card, as it is now (#5110). Asks again every 3 seconds while the run goes on. |
 | `GET` | `/ui/approvals/{id}/row` | One row of the history list, as it is now (#5110). Asks again every 3 seconds while the run goes on. |
 | `GET` | `/ui/runs/notices?run_id=` | The "the run has ended" notices for up to 20 runs this person started (#5110, below). |
@@ -6016,6 +6223,12 @@ no new gate, service call, route, or migration.
 | `GET` | `/ui/approvals/in-order?work_ref=` | The "Approve group in order" modal: the change ticket's requests oldest first and a Start button (#3597). |
 | `POST` | `/ui/approvals/in-order` | Runs the steps in order (form: `work_ref`, `reason`, `confirm_id`, one `step_id` per step shown); renders what happened to each step (#3597). Approves nothing when a pending request of the ticket is not among the posted `step_id`s. |
 | `POST` | `/ui/approvals/{id}/outcome-check` | "Mark as checked" in the modal of a request on the "Outcome unknown" tab (#5026): form `verdict` and `note`. Runs nothing; the modal shows the recorded check. |
+
+**Pending order.** The bell panel and the unfiltered Pending tab always
+list newest first, so a new request shows at the top. The panel row above
+keeps its step numbers but no longer flips to oldest first. Only the
+Pending tab filtered to one change ticket with two or more pending
+requests lists oldest first when no `order` is given.
 
 **Approve answers at once; the page follows the run (#5110).** Approving
 used to run the whole operation inside the web request, so the dialog
@@ -6130,13 +6343,14 @@ shows that order on the surfaces an approver uses. Nothing here changes what
   `newest`) and `GET /api/v1/approvals?order=` (default `newest`, so a
   client that does not send it gets the same answer as before). `oldest`
   sorts on `created_at ASC, id ASC`, the same order the step numbers use.
-- **Bell panel.** When any change ticket has two or more pending requests,
-  the panel lists oldest first and shows "Step k of N in change ticket
-  `<work_ref>`" on each grouped row. Otherwise it stays newest first. The
-  approver does not need to type a filter.
-- **Full-page console.** The Pending tab uses the same rule when no
-  `order` is given (the rule looks only at the `work_ref` filter when one
-  is set). Every other tab is newest first by default. The "Oldest first" /
+- **Bell panel.** The panel always lists newest first, so a new request
+  shows at the top. When a change ticket has two or more pending requests,
+  each of its rows shows "Step k of N in change ticket `<work_ref>`".
+- **Full-page console.** With no `order` given, the Pending tab lists
+  oldest first only when it is filtered to one change ticket that has two
+  or more pending requests. The unfiltered Pending tab stays newest first,
+  so one waiting chain does not turn the whole queue upside down. Every
+  other tab is newest first by default. The "Oldest first" /
   "Newest first" toggle sets `order` explicitly; the live refresh and the
   `work_ref` box keep that choice, a tab switch drops it, and "Load more"
   carries the order the first page used. Pending rows in a group show the
@@ -6317,8 +6531,8 @@ requester.
   `proposed_effect` from `GET /api/v1/approvals/{id}`: operation,
   connector with its version, target, risk level, parameters) on stderr
   and reads a line from stdin; only `yes` goes on. All steps share one
-  approval sign-in; a destructive step gets a sign-in of its own (see
-  "Approve needs a fresh approval sign-in"). On a stop it exits non-zero and names the step and the
+  approval sign-in, also the destructive ones (see
+  "Approve needs a person's token of the approval client"). On a stop it exits non-zero and names the step and the
   steps it did not run. A refusal returns the same error and exit code the
   single-id `approve` returns. `--json` prints `{work_ref, completed,
   stopped_at, warnings, steps[]}`.
@@ -6330,12 +6544,12 @@ requester.
   run on the server, through the same `_commit_decision` +
   `resume_dispatch_after_approval` calls the single Approve button uses;
   after `already_resumed` it re-reads the row until `resume_result` is
-  stored. Every step is an approval, so the sign-in behind the console
-  session must pass the same checks as a single approve (see "Approve
-  needs a fresh approval sign-in"): a `destructive` step needs a sign-in
-  that approved nothing else, and after it that sign-in approves no
-  further step. When a step's approval is refused for its sign-in
-  (`fresh_sign_in_required` / `fresh_sign_in_already_used`), the run
+  stored. Every step is approved on the session's own sign-in, like a
+  single approve (see "Approve needs a person's token of the approval
+  client"): the page asks for no new sign-in between steps, also not for
+  a `destructive` step. Only a step that is the operator's own change of
+  rights needs a fresh sign-in. When that step's approval is refused for
+  its sign-in (`fresh_sign_in_required`), the run
   stops there and the modal shows **Sign in again**: the console login
   with `fresh_sign_in=1`, which comes back to the Pending tab filtered to
   the ticket. The operator then starts the run again; the steps that ran
@@ -7088,11 +7302,10 @@ Because the request names the caller who started the run:
   login that runs the re-run. An agent's request keeps its record under
   `agent_requester_record`; a person's or a service login's request, and
   the child request of a run they started, keep it only under
-  `requester_record`, which only `requester_of` reads. `requester_of`
-  reads `requester_record` first, so a `requester` block that an operation
-  puts on the card itself (for example the policy operations) never
-  stands in for it. Both keys are internal: the REST and MCP approval
-  tools leave them out.
+  `requester_record`. `requester_of` reads only these two keys, so a
+  `requester` block that an operation puts on the card itself (for example
+  the policy operations) is never the record of who asked. Both keys are
+  internal: the REST and MCP approval tools leave them out.
 
 **The risk, and the two checks that limit it.** With the guard relaxed, safety
 depends on the composite: its re-run must really skip every earlier write.
@@ -7332,7 +7545,7 @@ never approves. The rule is recorded in
 
 | Principal kind | Destructive op | Code |
 |---|---|---|
-| `agent` | Waits for a person's approval. It needs a matching preview hash first. No grant lets it run without a person: the grant limit is `needs-approval`. With no matching grant, it waits while `AGENT_GRANT_REQUIRED` is `off` (the default) or `observe`, and is refused (`agent_no_grant`) with `on`. Agents never approve. | `auth/permissions.py:134` `_SAFETY_DEFAULT` + `:150` `_SAFETY_CEILING`; agent branch of `operations/_validate.py:825` `policy_gate` |
+| `agent` | Waits for a person's approval. It needs a matching preview hash first. No grant lets it run without a person: the grant limit is `needs-approval`. With no matching grant, it is refused (`agent_no_grant`). Agents never approve. | `auth/permissions.py:134` `_SAFETY_DEFAULT` + `:150` `_SAFETY_CEILING`; agent branch of `operations/_validate.py:825` `policy_gate` |
 | `service` | Waits for approval. No grant can approve it in advance (see [service-principal-grants.md](service-principal-grants.md)). | `operations/_validate.py` `_non_agent_park_reason` (the `destructive` branch, called by `_non_agent_verdict`); `operations/service_grants.py:1272` `consult_and_record_grant` refuses the tier before any grant lookup |
 | `user` | Waits for approval. | `operations/_validate.py:724` `_non_agent_verdict` |
 

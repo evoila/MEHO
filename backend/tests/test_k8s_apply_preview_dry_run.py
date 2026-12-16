@@ -127,7 +127,7 @@ class _StandInCluster:
 
 @pytest.fixture(autouse=True)
 def _switch_off(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.delenv(_SWITCH, raising=False)
+    monkeypatch.setenv(_SWITCH, "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

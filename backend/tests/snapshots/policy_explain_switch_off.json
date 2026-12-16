@@ -1369,10 +1369,11 @@
     "approvers": {
       "reason": null,
       "roles": [
+        "Operator",
         "Admin",
         "Platform Admin"
       ],
-      "rule": "approve:admin_all"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1418,10 +1419,11 @@
     "approvers": {
       "reason": null,
       "roles": [
+        "Operator",
         "Admin",
         "Platform Admin"
       ],
-      "rule": "approve:admin_all"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],
@@ -1552,10 +1554,11 @@
     "approvers": {
       "reason": null,
       "roles": [
+        "Operator",
         "Admin",
         "Platform Admin"
       ],
-      "rule": "approve:admin_all"
+      "rule": "approve:operator_up_to_dangerous"
     },
     "asker": {
       "groups": [],

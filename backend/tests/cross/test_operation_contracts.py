@@ -31,7 +31,7 @@ registers at start-up, of every connector, against fourteen rules:
 10. ``write_name`` -- a ``safe`` operation is no write. It passes only when
     its row has the effect ``read`` and its id has no write word
     (``create``, ``delete``, ``set``, ``start``, ...; the list is
-    :data:`meho_backplane.delete_names.WRITE_WORDS`). The real reads whose
+    ``WRITE_WORDS`` in ``tests/_write_words.py``). The real reads whose
     id holds such a word are in :data:`READS_WITH_A_WRITE_WORD`, each with
     a reason. The rule has no exception for a write: it reads the row and
     nothing else, so a ``safe`` row with another effect always fails.
@@ -89,7 +89,6 @@ from sqlalchemy import select
 
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationGroup
-from meho_backplane.delete_names import write_word_in_op_id
 from meho_backplane.operations._param_errors import describe_violation
 from meho_backplane.operations._preview import _PREVIEW_BUILDERS
 from meho_backplane.operations.op_policy import SAFETY_RANK
@@ -103,6 +102,7 @@ from tests._operation_contract_addresses import (
     unmarked_address_fields,
 )
 from tests._operation_contract_placeholders import PLACEHOLDER, example_value_problems
+from tests._write_words import write_word_in_op_id
 
 GAPS_FILE: Final[Path] = Path(__file__).parents[1] / "data" / "operation_contract_gaps.yaml"
 

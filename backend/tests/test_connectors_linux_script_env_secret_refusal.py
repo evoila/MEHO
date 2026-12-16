@@ -29,6 +29,7 @@ from meho_backplane.connectors.linux.ops_write import (
     linux_script_run,
 )
 from meho_backplane.operations.dispatcher import dispatch
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests.test_connectors_linux_write import (
     _CONNECTOR_ID,
     _OPERATOR,
@@ -55,7 +56,8 @@ async def _call(env: dict[str, str], **extra: Any) -> dict[str, Any]:
     from meho_backplane.targets.resolver import resolve_target
 
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,

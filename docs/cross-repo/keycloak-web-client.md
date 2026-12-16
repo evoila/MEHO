@@ -19,7 +19,7 @@ Copyright (c) 2026 evoila Group
 
 **The console approval client.** The console also needs a second client,
 `meho-web-approve`, with the same secret as `meho-web`, used only for
-the sign-in before an approve. Its settings are in
+the fresh sign-in before the console shows a secret value. Its settings are in
 [the Keycloak realm guide](../../docs-site/install/keycloak-realm.md#the-console-approval-client-meho-web-approve).
 The built-in Keycloak has it already.
 

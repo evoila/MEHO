@@ -71,6 +71,7 @@ __all__ = [
     "declared_op_class",
     "declared_op_ids",
     "generic_op_key",
+    "has_param_rule",
     "hidden_stored_map_values",
     "hidden_stored_param",
     "hidden_stored_param_refusal",
@@ -514,6 +515,15 @@ def params_make_credential_call(op_id: str, params: Mapping[str, Any]) -> bool:
         return True
 
 
+def has_param_rule(op_id: str) -> bool:
+    """True when the values of a call of *op_id* can make it wait for a person.
+
+    A param of :func:`declare_wait_when_set`, or a check of
+    :func:`declare_credential_check`.
+    """
+    return op_id in _WAIT_WHEN_SET or op_id in _CREDENTIAL_CHECKS
+
+
 def call_always_waits(op_id: str, params: Mapping[str, Any]) -> bool:
     """Return ``True`` when a call of *op_id* with *params* waits for a person every time.
 
@@ -553,13 +563,15 @@ def declare_hidden_stored_param(
 
 
 def hidden_stored_param_refusal(op_id: str, params: Mapping[str, Any]) -> str | None:
-    """The refusal *op_id* declared for a request whose param is kept only in the hand-off.
+    """The refusal *op_id* declared for a request whose params are kept only in the hand-off.
 
-    ``None`` when *op_id* declared no refusal text, or when
-    :func:`hidden_stored_param` does not hide a param of *params*.
+    The text names what to set for the hand-off key. It answers every call of
+    *op_id* that MEHO cannot keep for want of the key, whatever rule kept its
+    params in the hand-off. ``None`` when *op_id* declared no refusal text, or
+    when *params* has no such param.
     """
     entry = _HIDDEN_STORED_PARAMS.get(op_id)
-    if entry is None or entry[2] is None or hidden_stored_param(op_id, params) is None:
+    if entry is None or entry[2] is None or entry[0] not in params:
         return None
     return entry[2]
 

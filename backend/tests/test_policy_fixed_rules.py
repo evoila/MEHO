@@ -11,7 +11,6 @@ and no platform admin can lower. These tests check:
   a service login and a hosted agent run);
 * that the call gate gives the same answer as before the module, for each
   rule and each kind of caller, also when the caller holds a grant;
-* that the rule ids of ``policy/floors.py`` come from the module;
 * that over the approval table every row with a fixed rule gets one.
 """
 
@@ -64,7 +63,6 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "off")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -273,6 +271,8 @@ async def _seed_grants() -> None:
             expires_at=now + timedelta(hours=1),
             approved_at=now,
             approved_by_sub="test-approver",
+            approver_role="Platform Admin",
+            approver_relation="any_agent",
         )
     )
     async with get_sessionmaker()() as session, session.begin():
@@ -418,15 +418,8 @@ def test_the_policy_change_ops_are_the_policy_operations() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The floors and the approval table
+# The approval table
 # ---------------------------------------------------------------------------
-
-
-def test_the_floors_take_their_rule_ids_from_the_module() -> None:
-    from meho_backplane.policy import floors
-
-    assert floors.DESTRUCTIVE_WAITS is fixed_rules.DESTRUCTIVE_WAITS
-    assert floors.CREDENTIAL_WAITS is fixed_rules.CREDENTIAL_WAITS
 
 
 #: Operations a person approves on each call for a reason that is not a

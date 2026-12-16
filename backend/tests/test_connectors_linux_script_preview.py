@@ -43,6 +43,7 @@ from meho_backplane.connectors.linux.script_preview import (
     script_matches_expected,
     script_preview_fields,
 )
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests.test_connectors_linux_write import (
     _ARG_CANARY,
     _CONNECTOR_ID,
@@ -287,7 +288,8 @@ async def test_parked_row_preview_carries_the_script(
 
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,

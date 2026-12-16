@@ -24,9 +24,10 @@ change as a change of rights:
 
 * only a person asks (no agent, service login or hosted agent run):
   :func:`policy_classify_requester_refusal`. The policy gate checks this
-  on every path, the approval card records who asked
+  on every path, the approval card shows who asked
   (:func:`~meho_backplane.connectors.policy.apply.record_policy_apply_requester`),
-  and the run checks it again. A run without an approval changes nothing.
+  and the run checks MEHO's own record of who asked again. A run without
+  an approval changes nothing.
 
 The approval card shows how many operations the entry matches now, the
 first of them, and that a pattern also matches operations added later

@@ -287,20 +287,20 @@ def test_ready_yolo_mode_reports_on() -> None:
     assert block["approval_queue"]["yolo_mode"] == "on"
 
 
-def test_ready_shows_the_approval_sign_in_settings() -> None:
-    """#3979, #5515: ``/ready`` shows how fresh a sign-in must be to approve."""
+def test_ready_shows_the_sign_in_settings_that_are_left() -> None:
+    """``/ready`` shows the limit of a fresh sign-in, and no approval window."""
     block = build_features_block(_settings_with())
-    assert block["approval_queue"]["fresh_sign_in_max_age_seconds"] == 900
+    assert "fresh_sign_in_max_age_seconds" not in block["approval_queue"]
     assert block["approval_queue"]["per_action_sign_in_max_age_seconds"] == 300
     assert block["approval_queue"]["one_time_code_acr_values"] == []
 
     block = build_features_block(
         _settings_with(
-            fresh_sign_in_max_age_seconds=120,
+            per_action_sign_in_max_age_seconds=120,
             approval_one_time_code_acr_values=("otp",),
         )
     )
-    assert block["approval_queue"]["fresh_sign_in_max_age_seconds"] == 120
+    assert block["approval_queue"]["per_action_sign_in_max_age_seconds"] == 120
     assert block["approval_queue"]["one_time_code_acr_values"] == ["otp"]
 
 

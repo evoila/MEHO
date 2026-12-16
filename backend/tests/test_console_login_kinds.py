@@ -12,10 +12,10 @@ step gives its login ``in_code_kind="person"``:
 * the console sign-in (``/ui/auth/callback``);
 * the tenant choice (``POST /ui/tenant/switch``);
 * the reset of a session whose tenant is gone;
-* the read of the approval sign-in, the proof of a console approve.
+* the read of the console's second sign-in.
 
-A whole-path test signs in through the real approval sign-in route, then
-approves a waiting request: the approve and its proof carry ``person``.
+A whole-path test signs in to the console, then approves a waiting
+request on that session: the approver carries ``person``.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ import respx
 from meho_backplane.auth.caller_kind import caller_kind
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.models import ApprovalRequestStatus
-from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth import approval_sign_in_routes, approval_token_store
 from meho_backplane.ui.auth import routes as auth_routes
 from meho_backplane.ui.auth import tenant as auth_tenant
@@ -39,7 +38,6 @@ from meho_backplane.ui.auth.routes import SESSION_COOKIE_NAME
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
 from meho_backplane.ui.routes import tenant as tenant_routes
 from meho_backplane.ui.routes.approvals import routes as approvals_routes
-from meho_backplane.ui.routes.approvals import sign_in as approvals_sign_in
 from tests.conftest import (
     DEFAULT_AUDIENCE,
     DEFAULT_TENANT_ID,
@@ -202,26 +200,17 @@ def test_the_console_sign_in_and_the_approval_sign_in_are_a_person(
     _assert_person(approval)
 
 
-def test_an_approve_after_the_real_approval_sign_in_carries_person(
+def test_an_approve_on_the_console_session_carries_person(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "required")
-    get_settings.cache_clear()
     approvers: list[Operator] = []
-    proofs: list[Operator | None] = []
     real_approve = approvals_routes.approve_request
-    real_check = approvals_sign_in.check_web_approval_sign_in
 
     async def _approve(*args: Any, operator: Operator, **kwargs: Any) -> Any:
         approvers.append(operator)
         return await real_approve(*args, operator=operator, **kwargs)
 
-    def _check(operator: Operator, approval: Operator | None, *args: Any, **kwargs: Any) -> Any:
-        proofs.append(approval)
-        return real_check(operator, approval, *args, **kwargs)
-
     monkeypatch.setattr(approvals_routes, "approve_request", _approve)
-    monkeypatch.setattr(approvals_sign_in, "check_web_approval_sign_in", _check)
     key = make_rsa_keypair("test-kid")
     client = _https_client(_approvals_app())
     with (
@@ -243,8 +232,3 @@ def test_an_approve_after_the_real_approval_sign_in_carries_person(
     assert _request_status(rid) == ApprovalRequestStatus.APPROVED.value
     (approver,) = approvers
     assert caller_kind(approver, None) == "person"
-    (proof,) = proofs
-    assert proof is not None
-    _assert_person(proof)
-    for login in (approver, proof):
-        assert caller_kind(login, None) not in ("system", "personal_agent")

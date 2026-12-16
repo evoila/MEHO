@@ -41,9 +41,15 @@ from contextlib import contextmanager
 
 import structlog
 
-from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 
-__all__ = ["ACTOR_SUB_KEY", "actor_delegation", "delegated_operator", "resolve_actor_sub"]
+__all__ = [
+    "ACTOR_SUB_KEY",
+    "acting_agent_login",
+    "actor_delegation",
+    "delegated_operator",
+    "resolve_actor_sub",
+]
 
 #: structlog contextvar key carrying the RFC 8693 actor (agent) principal.
 #: Shared by the binder (:func:`actor_delegation`) and the readers
@@ -86,6 +92,23 @@ def resolve_actor_sub() -> str | None:
     return raw if isinstance(raw, str) and raw else None
 
 
+def acting_agent_login(operator: Operator, actor_sub: str) -> Operator:
+    """The login of the hosted agent *actor_sub* that acts for *operator*.
+
+    A copy of *operator* with the agent's ``sub`` and ``client_id`` and the
+    kind ``agent``. The platform admin fact counts for a person only, so the
+    copy never holds it, whatever *operator* holds.
+    """
+    return operator.model_copy(
+        update={
+            "sub": actor_sub,
+            "principal_kind": PrincipalKind.AGENT,
+            "client_id": actor_sub,
+            "platform_admin": False,
+        }
+    )
+
+
 def delegated_operator(operator: Operator) -> Operator:
     """Return the identity the agent's tool calls use in a direct run.
 
@@ -96,7 +119,10 @@ def delegated_operator(operator: Operator) -> Operator:
     approves, so a ``tenant_admin`` caller is narrowed to ``operator``
     here, and the ``approver``, self-approval and ``platform_admin`` flags
     are cleared, and so are the group kind and the categories the bindings
-    of the policy file gave the caller. A lower role is kept as it is.
+    of the policy file gave the caller. A lower role is kept as it is. The
+    role of the run never comes from the platform admin group, so the copy
+    has no ``role_from_platform_admin`` either: the audit rows of the
+    agent's tool calls carry no ``tenant_role_source`` note.
 
     The policy gate does the same for grants (the stricter of the caller's
     and the agent's verdict wins), so a direct run may do only what both
@@ -112,6 +138,7 @@ def delegated_operator(operator: Operator) -> Operator:
             "self_approver": False,
             "old_group": None,
             "platform_admin": False,
+            "role_from_platform_admin": False,
             "bound_kind": None,
             "bound_categories": frozenset(),
         }

@@ -104,6 +104,8 @@ async def test_a_call_of_another_operation_does_not_go_ahead_under_the_approval(
     _PARENT_RUNS.clear()
     await _register_parent(stub_embedding_service)
     await _grant(lv._OP, "needs-approval")
+    # The agent may call the parent: an agent with no grant is refused.
+    await _grant(_PARENT, "auto-execute")
     target = await lv._seed_target()
     first = await dispatch(
         operator=_operator(), connector_id=lv._CONNECTOR, op_id=_PARENT, target=target, params={}

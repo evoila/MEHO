@@ -10,7 +10,9 @@ delete sign at call time (none, HTTP ``DELETE``, tag ``destructive``,
 delete name only) x grant (none, ordinary, delete grant) x gate (a direct
 call, a step gate) -- the policy gate's verdict is recorded as ``runs``,
 ``waits`` or ``refused``. The person here calls with a token (no web
-session), so only ``safe`` runs at once for them.
+session), so only ``safe`` runs at once for them. The agent and the hosted
+agent hold the "read everything" agent grant: with no agent grant, every
+cell of theirs is ``refused``.
 
 Every cell equals the checked-in table
 (``tests/data/sandbox_mode_verdict_table_off.json``). A row in the old
@@ -48,6 +50,7 @@ from meho_backplane.db.models import (
 )
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._grant_rows import seed_grant_row, soon
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-000000004623")
@@ -131,6 +134,11 @@ def _descriptor(level: str, requires_approval: str, sign: str, gate: str) -> End
 
 
 async def _seed_grants() -> None:
+    # The grant column is about the standing grant and the old delete grant.
+    # An agent with no agent grant is refused in every cell, so the agent and
+    # the hosted agent hold the "read everything" agent grant.
+    agents = [_sub("agent", grant) for grant in _GRANTS]
+    await give_read_everything(_TENANT, *agents, "agent:hosted-run")
     for kind in _KINDS:
         for op_id in _OP_IDS.values():
             await seed_grant_row(

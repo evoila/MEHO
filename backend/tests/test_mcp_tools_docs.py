@@ -55,13 +55,17 @@ from meho_backplane.db.models import AgentPermission, AuditLog, Tenant
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.main import app
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
+from meho_backplane.mcp.handlers import handle_tools_call
 from meho_backplane.mcp.schemas import INTERNAL_ERROR, INVALID_PARAMS
+from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.operations._target_connector_limit import connector_limit
 from meho_backplane.untrusted_text import (
     BLOCK_END,
     BLOCK_START,
     NEUTRALISED_DELIMITER,
     wrap_untrusted_text,
 )
+from tests._agent_grants import give_read_everything
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
     isolated_registry,  # noqa: F401 — pytest-discovered autouse fixture
@@ -1296,6 +1300,7 @@ def test_tools_call_search_docs_deny_row_for_another_target_does_not_block(
     _seed_collection_sync(backend=_SOFT_SCOPE_ON)
     asyncio.run(_seed_target())
     asyncio.run(_deny_target(str(uuid.uuid4())))
+    asyncio.run(give_read_everything(OPERATOR_TENANT_ID, _AGENT_CLIENT_ID))
     fake = _fake_corpus(_SAMPLE_CHUNK)
     with patch(_CORPUS_SEAM, new=fake):
         response = _search_call(agent_docs_client, {"collection": "vmware", "target": "vcenter-01"})
@@ -1317,3 +1322,39 @@ def test_tools_call_search_docs_human_operator_is_not_gated_by_agent_rows(
         response = _search_call(client, {"collection": "vmware", "target": "vcenter-01"})
     assert response.json()["result"]["isError"] is False
     assert fake.captured["soft_scope"] == _TARGET_DEFAULT_SCOPE  # type: ignore[attr-defined]
+
+
+#: A hosted agent with this list may use the target registry and no vCenter target.
+_REGISTRY_ONLY = frozenset({"targets-registry"})
+
+
+async def _search_docs_refusal(operator: Operator, target: str) -> dict[str, Any]:
+    """The ``-32602`` refusal of a ``search_docs`` tool call that names *target*."""
+    arguments = {"query": "upgrade pre-check fails", "collection": "vmware", "target": target}
+    with pytest.raises(McpInvalidParamsError) as refused:
+        await handle_tools_call(operator, {"name": "search_docs", "arguments": arguments})
+    return {"message": str(refused.value), "data": refused.value.data}
+
+
+async def test_search_docs_answers_a_target_outside_the_view_like_no_target() -> None:
+    """A hosted agent's connector list hides the vCenter target.
+
+    The answer is the one of a name with no target, field by field.
+    """
+    await seed_doc_collection(backend=_SOFT_SCOPE_ON)
+    await _seed_target()
+    operator = _operator(role=TenantRole.OPERATOR, capabilities=_ENTITLED)
+    fake = _fake_corpus(_SAMPLE_CHUNK)
+
+    with patch(_CORPUS_SEAM, new=fake), connector_limit(_REGISTRY_ONLY):
+        hidden = await _search_docs_refusal(operator, "vcenter-01")
+        no_target = await _search_docs_refusal(operator, "vcenter-zz")
+
+    assert json.dumps(hidden).replace("vcenter-01", "<target>") == json.dumps(no_target).replace(
+        "vcenter-zz", "<target>"
+    )
+    assert hidden["data"]["error_code"] == "no_target"
+    assert hidden["data"]["matches"] == []
+    # The fake is typed ``Any``; its record of the search it got is a dict.
+    searched: dict[str, Any] = fake.captured
+    assert searched == {}

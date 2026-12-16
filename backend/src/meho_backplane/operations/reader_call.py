@@ -5,9 +5,11 @@
 
 REST ``POST /api/v1/operations/call`` and the MCP tool ``call_operation``
 need the ``operator`` role. A Reader is refused there, and MEHO stores
-nothing and runs nothing. Which refusal the Reader gets depends on the
-operation, so the door looks it up first, the same way :func:`dispatch`
-does (the connector id, then
+nothing and runs nothing. The role is the one every role check reads
+(:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`), so
+a Platform Admin is a Reader in no tenant. Which refusal the Reader gets
+depends on the operation, so the door looks it up first, the same way
+:func:`dispatch` does (the connector id, then
 :func:`~meho_backplane.operations._lookup.lookup_descriptor`):
 
 * an operation that asks for a change
@@ -49,7 +51,8 @@ async def reader_call_refusal(operator: Operator, arguments: object) -> str | No
     plain role answer: the caller is not a Reader, the arguments name no
     operation, the operation cannot be found, or the call is not a change.
     """
-    if operator.tenant_role is not TenantRole.READ_ONLY or not isinstance(arguments, dict):
+    role = operator.effective_tenant_role
+    if role is not TenantRole.READ_ONLY or not isinstance(arguments, dict):
         return None
     connector_id = arguments.get("connector_id")
     op_id = arguments.get("op_id")
@@ -82,6 +85,4 @@ async def reader_call_refusal(operator: Operator, arguments: object) -> str | No
     raise_descriptor_for_reveal(descriptor, reveal_secret=reveal_secret)
     if params is not None:
         raise_descriptor_for_params(descriptor, params)
-    return reader_change_refusal(
-        operator.tenant_role, is_change=asks_for_change(descriptor, params)
-    )
+    return reader_change_refusal(role, is_change=asks_for_change(descriptor, params))

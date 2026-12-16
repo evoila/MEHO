@@ -75,6 +75,7 @@ from meho_backplane.operations._preview import (
 )
 from meho_backplane.operations.typed_register import run_typed_op_registrars
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 _TENANT_ID: Final[uuid.UUID] = uuid.UUID(int=7881)
 
@@ -221,7 +222,8 @@ async def _effect(
         connector_id=f"{descriptor.impl_id}-{descriptor.version}",
         agent_preview=False,
     )
-    return await asyncio.wait_for(build_proposed_effect(ctx), _BUILDER_TIME_LIMIT_S)
+    with bound_target_view(WHOLE_TENANT):
+        return await asyncio.wait_for(build_proposed_effect(ctx), _BUILDER_TIME_LIMIT_S)
 
 
 def _with_block_on_top(effect: dict[str, Any] | None) -> dict[str, Any] | None:

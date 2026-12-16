@@ -11,9 +11,10 @@
 #   - while first start is not done: the [FAIL] line of the step that
 #     stopped, or that first start has not finished
 #   - when it is done: the console address, this appliance's IPv4 address
-#     (agetty's \4, so a DHCP address shows too), the one-time files that
-#     are still there, and a warning when the admin password expires in
-#     less than 30 days
+#     (agetty's \4, so a DHCP address shows too), evoila's connector
+#     packages in it (from the install record, or "none"), the one-time
+#     files that are still there, and a warning when the admin password
+#     expires in less than 30 days
 #   - it tells the admin to log in only when the admin account takes a
 #     login; a locked or disabled account gets the way in through the boot
 #     menu instead
@@ -28,6 +29,9 @@ readonly ISSUE_FILE=/etc/issue
 readonly DONE_FILE=/var/lib/meho/firststart.done
 readonly FAILED_FILE=/var/lib/meho/firststart/failed
 readonly VERSION_FILE=/opt/meho/appliance/download/VERSION
+# install.sh writes it at every install and update, so it names the
+# connector packages of the MEHO that runs now.
+readonly INSTALL_RECORD=/etc/meho/install.json
 readonly ONE_TIME_FILES=(/var/lib/meho/first-login-passwords /var/lib/meho/unseal-key /var/lib/meho/bootloader-password)
 readonly ADMIN_USER=admin
 readonly WARN_DAYS=30
@@ -72,7 +76,7 @@ days_until_password_expiry() {
 }
 
 banner() {
-    local version hostname file days problem fix
+    local version hostname file days problem fix packages
     version=$(sed -n 's/^MEHO_VERSION=//p' "${HOST_ROOT}${VERSION_FILE}" 2>/dev/null || true)
     printf 'MEHO appliance %s\n\n' "$version"
     if [[ -f ${HOST_ROOT}${FAILED_FILE} ]]; then
@@ -94,6 +98,8 @@ banner() {
     hostname=$(cat "${HOST_ROOT}/etc/hostname")
     printf '  Console:  https://%s/ui/\n' "$hostname"
     printf '  Address:  \\4\n'
+    packages=$(awk -F'"' '$2 == "connector_packages" { print $4; exit }' "${HOST_ROOT}${INSTALL_RECORD}" 2>/dev/null || true)
+    printf '  Connectors: %s\n' "${packages:-none}"
     for file in "${ONE_TIME_FILES[@]}"; do
         if [[ -e ${HOST_ROOT}${file} ]]; then
             printf '  One-time file (root only; copy it to your key store, then delete it): %s\n' "$file"

@@ -127,6 +127,28 @@ uv run pytest tests/example_widget tests/cross/test_operation_contracts.py
 - `tests/test_example_widget.py` runs both operations through MEHO. It may
   use MEHO's own test helpers: they carry no promise, so check them against
   each new release.
+
+From MEHO release 0.50.0, every read of a target needs a view of the
+targets: which targets the caller may see. MEHO's own ways in (`dispatch`,
+`call_operation`, `preview_operation`, the MCP tools, REST and the web
+console) bind one. A test that looks up its own target with
+`resolve_target` (or `resolve_target_by_id`) is no way in, so it binds the
+view of its own operator around that lookup, as `_call` and `_target` in
+`tests/test_example_widget.py` do:
+
+```python
+from meho_backplane.targets.caller_view import caller_view
+
+with caller_view(operator):
+    target = await resolve_target(session, tenant_id, name)
+```
+
+Without it the lookup raises `NoTargetViewError`. In a pack copied from an
+older template, add these lines to each test helper that looks up a target
+itself, and build for MEHO 0.50.0 or later. A pack test never binds the view
+around the call of the handler itself, only around its own lookup:
+`dispatch` binds the caller's view for the handler, so a handler that reads
+a target outside it fails its test.
 - `tests/test_kit_imports.py` fails when a file of the package imports a
   MEHO module other than the kit or the package's own folder.
 - `tests/test_version_range.py` fails when a connector class of the package

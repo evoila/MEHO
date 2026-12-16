@@ -295,9 +295,7 @@ async def _person_raises_list_widgets() -> None:
             safety_level="dangerous",
             requires_approval=True,
             reason="The team treats this call as risky.",
-            person_present=True,
             tighten_only=True,
-            max_age_seconds=300,
         )
         row.custom_description = "Our own text."
         row.is_enabled = True

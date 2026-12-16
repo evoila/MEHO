@@ -48,6 +48,7 @@ from meho_backplane.operations._errors import _sanitize_free_text
 from meho_backplane.operations._param_errors import describe_violation
 from meho_backplane.operations.param_text_rule import nul_character_errors
 from meho_backplane.operations.role_floors import (
+    asks_for_change,
     reader_change_denial,
     requester_change_denial,
     requester_check_denial,
@@ -56,6 +57,7 @@ from meho_backplane.policy.stamp import RuleStamp, forget_rule, keep_rule
 from meho_backplane.settings import get_settings
 
 if TYPE_CHECKING:
+    from meho_backplane.operations.approval_queue import ApprovePolicy
     from meho_backplane.operations.call_level import LevelInForce
     from meho_backplane.operations.decide_call import CallDecision, CallFacts, PolicyDocuments
 
@@ -591,8 +593,17 @@ async def _grant_or_run_approval(
     preview_hash: str | None,
     params: dict[str, Any] | None,
     decide_only: bool,
+    level: str,
+    policy: ApprovePolicy,
+    refused: list[str] | None = None,
 ) -> tuple[Literal["standing_grant", "run_approval"], str] | None:
-    """A live standing grant or run approval that covers the call: its kind and a reason."""
+    """A live standing grant or run approval that covers the call: its kind and a reason.
+
+    *level* is the level in force the policy gate decided with, and *policy*
+    the policy files it decided with; the run approval's cover asks the
+    approve rule with both. *refused* gets the wait reason's words for each
+    run approval that lists the call but does not cover it.
+    """
     from meho_backplane.operations.run_approval_gate import consult_and_record_run_approval
     from meho_backplane.operations.service_grants import consult_and_record_grant
 
@@ -623,6 +634,9 @@ async def _grant_or_run_approval(
         descriptor=descriptor,
         target=target,
         connector_id=connector_id,
+        level=level,
+        policy=policy,
+        refused=refused,
         record=not decide_only,
     )
     if run_approval_id is not None:
@@ -721,22 +735,28 @@ REFUSALS_BEFORE_MODEL: Final[dict[str, str]] = {
     "reader_change": "a caller with the Reader role may not ask for a change",
     "requester_check": "the operation's own check refuses who asks for this call",
     "mcp_profile": "the MCP profile of the session refuses this call",
+    "step_not_available": (
+        "a step of the call has an operation that the tenant may not use, so it is not sent"
+    ),
 }
+
+
+def refused_before_model_rule(rule_id: str) -> RuleStamp:
+    """The rule ``gate:<rule_id>`` of a refusal before the policy model, for the audit row."""
+    return RuleStamp(
+        source="gate",
+        rule_id=rule_id,
+        text=REFUSALS_BEFORE_MODEL[rule_id],
+        decided=True,
+        verdict="deny",
+    )
 
 
 def _refused_before_model(rule_id: str, reason: str) -> CallDecision:
     """Refuse a call before the policy model, and keep the rule ``gate:<rule_id>`` for the row."""
     from meho_backplane.operations.decide_call import CallDecision
 
-    keep_rule(
-        RuleStamp(
-            source="gate",
-            rule_id=rule_id,
-            text=REFUSALS_BEFORE_MODEL[rule_id],
-            decided=True,
-            verdict="deny",
-        )
-    )
+    keep_rule(refused_before_model_rule(rule_id))
     return CallDecision(PermissionVerdict.DENY, reason, f"gate:{rule_id}", None)
 
 
@@ -791,8 +811,9 @@ async def policy_gate(
 async def gate_decision(facts: CallFacts) -> CallDecision:
     """The answer of the policy gate for *facts*, with the rule and the level in force.
 
-    Three refusals run first: an agent login that MEHO revoked, a caller who
-    may not ask for this call at all (a Reader who asks for a change, the
+    Four refusals run first: an agent login that MEHO revoked, a step whose
+    operation the tenant may not use (:func:`unavailable_step`), a caller
+    who may not ask for this call at all (a Reader who asks for a change, the
     operation's own requester check), and an MCP profile with a connector
     list (#6099). Each keeps its own rule for the audit row
     (:data:`REFUSALS_BEFORE_MODEL`, ``gate:<rule>``). Then
@@ -805,23 +826,119 @@ async def gate_decision(facts: CallFacts) -> CallDecision:
     preview, ``meho policy explain``, the import card of a policy file and
     the approval table.
     """
+    from meho_backplane.operations.call_level import step_as_stored
     from meho_backplane.operations.decide_call import decide_call
+    from meho_backplane.operations.write_steps import is_step_row
 
     operator, descriptor, params = facts.operator, facts.descriptor, facts.params
     forget_rule()
     revoked = await _revoked_agent_denial(operator)
     if revoked is not None:
         return _refused_before_model("agent_revoked", revoked)
-    reader_denial = _reader_change_denial(operator, descriptor, params)
+    unavailable = await unavailable_step(operator.tenant_id, descriptor)
+    if unavailable is not None:
+        return _refused_before_model("step_not_available", unavailable)
+    # The row the checks below read to tell whether the call is a change. For
+    # a step of a multi-step operation it is the stored row of the step's
+    # operation, and the handler's label never makes the step lighter.
+    asked = (
+        await step_as_stored(operator.tenant_id, descriptor)
+        if is_step_row(descriptor)
+        else descriptor
+    )
+    reader_denial = _reader_change_denial(operator, asked, params)
     if reader_denial is not None:
         return _refused_before_model("reader_change", reader_denial)
     requester_denial = _requester_denial(operator, descriptor, params)
     if requester_denial is not None:
         return _refused_before_model("requester_check", requester_denial)
-    profile_denial = await _profile_denial(operator, descriptor, facts.connector_id, facts.target)
+    profile_denial = await _profile_denial(
+        operator, asked, facts.connector_id, facts.target, params
+    )
     if profile_denial is not None:
         return _refused_before_model("mcp_profile", profile_denial)
     return await decide_call(facts)
+
+
+async def unavailable_step(tenant_id: Any, descriptor: EndpointDescriptor) -> str | None:
+    """Why a step of this call may not be sent, or ``None``.
+
+    A step's operation is found the way a direct call finds it
+    (:func:`~meho_backplane.operations.call_level.step_not_available`).
+
+    * The hard rule: a step row whose operation the tenant may not use is
+      refused at the step, on every path that reaches the gate.
+    * The early refusal: for a multi-step operation, every step on its
+      registered step lists counts, also the steps of a multi-step operation
+      on such a list (:func:`_first_unavailable_step`). The call is refused
+      before anything runs and before any approval request is made. The
+      approved run of a multi-step operation asks the same before it starts
+      (:func:`~meho_backplane.operations.approved_run_rights.approved_run_refusal`).
+
+    A step whose operation has no stored row at all keeps the rule of a step
+    with no stored row.
+    """
+    from meho_backplane.operations._lookup import connector_key
+    from meho_backplane.operations.call_level import step_not_available
+    from meho_backplane.operations.write_steps import is_step_row
+
+    if is_step_row(descriptor):
+        why = await step_not_available(tenant_id, descriptor)
+        if why is None:
+            return None
+        return f"policy_denied: the step {descriptor.op_id!r} is not sent: {why}."
+    if descriptor.source_kind != "composite":
+        return None
+    called = connector_key(descriptor.product, descriptor.version, descriptor.impl_id)
+    found = await _first_unavailable_step(
+        tenant_id, descriptor.op_id, (called,), (descriptor.op_id,), set()
+    )
+    if found is None:
+        return None
+    step, why = found
+    return (
+        f"policy_denied: {descriptor.op_id!r} runs nothing, because its step "
+        f"{step!r} is not available: {why}."
+    )
+
+
+async def _first_unavailable_step(
+    tenant_id: Any,
+    op_id: str,
+    connectors: tuple[str, ...],
+    path: tuple[str, ...],
+    checked: set[tuple[str, tuple[str, ...]]],
+) -> tuple[str, str] | None:
+    """The first step on the step lists of *op_id* that the tenant may not use, with why.
+
+    Each step is checked on the connector that declared its list and on each
+    connector in *connectors* (the connector of the call, and of the lists
+    above), because a list declared under one version of a product also
+    counts for a call on another version. A step that is itself a
+    multi-step operation with step lists is walked the same way. *path*
+    holds the operations on the way to this one, so a list that leads back
+    ends. *checked* holds each nested operation with the connectors it was
+    walked on, so an operation that several lists share is walked once for
+    each set of connectors, and again for another set.
+    """
+    from meho_backplane.operations.call_level import step_not_available
+    from meho_backplane.operations.governed_subops import governed_subops_for
+    from meho_backplane.operations.write_steps import step_gate_row
+
+    for surface in governed_subops_for(op_id):
+        on = tuple(dict.fromkeys((surface.connector_id, *connectors)))
+        for step in surface.sub_op_ids:
+            for connector_id in on:
+                why = await step_not_available(tenant_id, step_gate_row(connector_id, step))
+                if why is not None:
+                    return step, why
+            if step in path or (step, on) in checked or not governed_subops_for(step):
+                continue
+            checked.add((step, on))
+            found = await _first_unavailable_step(tenant_id, step, on, (*path, step), checked)
+            if found is not None:
+                return found
+    return None
 
 
 async def _revoked_agent_denial(operator: Operator) -> str | None:
@@ -863,21 +980,29 @@ async def _revoked_agent_denial(operator: Operator) -> str | None:
 
 
 async def _profile_denial(
-    operator: Operator, descriptor: EndpointDescriptor, connector_id: str | None, target: Any
+    operator: Operator,
+    descriptor: EndpointDescriptor,
+    connector_id: str | None,
+    target: Any,
+    params: dict[str, Any] | None,
 ) -> str | None:
     """Why the session's MCP profile refuses this call, or ``None`` (#6099).
 
-    The connector that runs comes from the target, so the target's
-    connector is checked too, not only the ``connector_id`` argument.
+    A read-only profile refuses a call that a Reader may not ask for
+    (:func:`~meho_backplane.operations.role_floors.asks_for_change`) and a
+    call :func:`_is_mutating` names a change. For a step of a multi-step
+    operation, *descriptor* is the stored row of the step's operation
+    (:func:`gate_decision`). The connector that runs comes from the target,
+    so the target's connector is checked too, not only the ``connector_id``
+    argument.
     """
     if operator.mcp_tool_profile is None:
         return None
     # Imported here: the ``mcp`` package imports this module.
     from meho_backplane.mcp.profiles import profile_denial, profile_target_denial
 
-    denial = profile_denial(
-        operator.mcp_tool_profile, connector_id, mutating=_is_mutating(descriptor)
-    )
+    mutating = asks_for_change(descriptor, params) or _is_mutating(descriptor)
+    denial = profile_denial(operator.mcp_tool_profile, connector_id, mutating=mutating)
     if denial is not None:
         return denial
     return await profile_target_denial(operator.mcp_tool_profile, target)

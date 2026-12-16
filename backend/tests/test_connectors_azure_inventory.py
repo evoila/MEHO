@@ -70,6 +70,8 @@ from meho_backplane.operations._handler_resolve import (
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
+from tests._agent_grants import give_read_everything
 from tests._azure_fixtures import (
     ARM_BASE,
     ARM_HOST,
@@ -677,6 +679,8 @@ async def test_without_names_only_the_calling_target_is_read(azure: AzureConnect
 async def test_an_agent_cannot_read_a_subscription_it_may_not_use(azure: AzureConnector) -> None:
     """A deny grant on target B keeps B out of the query; a needs-approval grant too."""
     agent = _caller(PrincipalKind.AGENT, "agent-azure-reader")
+    # The agent may read everything else; the grants below are on B and C only.
+    await give_read_everything(MEHO_TENANT, agent.sub)
     target_b = await _add_target("azure-sub-b", SUBSCRIPTION_B)
     target_c = await _add_target("azure-sub-c", SUBSCRIPTION_C)
     async with get_sessionmaker()() as session:
@@ -937,15 +941,16 @@ async def test_the_stored_result_cap_stops_the_read_and_is_named(
                 httpx.Response(200, json=_graph(_vm_rows(SUBSCRIPTION_B, 2))),
             ]
         )
-        result = await read_over_set(
-            azure,
-            operator(),
-            AzureTargetStub(),
-            ["azure-sub-b", "azure-sub-c"],
-            op_id=GRAPH_QUERY_OP_ID,
-            query="Resources",
-            limits=PageLimits(max_rows=3),
-        )
+        with bound_target_view(WHOLE_TENANT):
+            result = await read_over_set(
+                azure,
+                operator(),
+                AzureTargetStub(),
+                ["azure-sub-b", "azure-sub-c"],
+                op_id=GRAPH_QUERY_OP_ID,
+                query="Resources",
+                limits=PageLimits(max_rows=3),
+            )
 
     assert graph.call_count == 2
     assert len(result["value"]) == 3
@@ -1140,7 +1145,8 @@ async def test_discover_lists_the_subscriptions_that_are_not_targets_yet(
     with respx.mock() as mock:
         _login(mock)
         mock.get(SUBSCRIPTIONS_URL).respond(200, json={"value": listed})
-        candidates = await azure.list_candidates(seed, operator=operator())
+        with bound_target_view(WHOLE_TENANT):
+            candidates = await azure.list_candidates(seed, operator=operator())
 
     assert [candidate.name for candidate in candidates] == [
         "azure-example-prod-eu-11111111",

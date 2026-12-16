@@ -95,6 +95,7 @@ SURFACE_FEATURE: dict[str, str] = {
     "grants": "approvals",
     # The policy page shows which operations wait for approval.
     "policy": "approvals",
+    "run-approvals": "approvals",
     "blocked-people": "auth_tenancy",
     "audit": "audit",
     # The settings file page writes tenant policies, conventions and targets.

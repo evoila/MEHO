@@ -46,13 +46,11 @@ func delegatedReasonHelp(verb string) string {
 
 // approveSignInHelp is the part of `meho approvals approve --help` that
 // explains the approval sign-in (#3979, #5515).
-const approveSignInHelp = "An approval needs proof that you are present: a fresh " +
+const approveSignInHelp = "An approval is a person's decision, so it needs a " +
 	"sign-in in the browser, made only for approvals. Your `meho login` " +
 	"token never approves. So approve opens your browser and asks you to " +
-	"sign in again. One sign-in covers approvals for 15 minutes (the " +
-	"server can set another time), so one run can approve several " +
-	"requests with one sign-in. A destructive operation needs a sign-in " +
-	"of its own: approve opens the browser again for it. The CLI keeps " +
+	"sign in. One sign-in per run: it approves every request of the run, " +
+	"also several destructive ones. The CLI keeps " +
 	"the sign-in in memory for this one run only. It never stores it. " +
 	"Without a browser it prints the sign-in link and stops; approve in " +
 	"the web interface instead. Reject needs no new sign-in."
@@ -370,12 +368,12 @@ func postDecision(
 		inBackground := true
 		body.Async = &inBackground
 	}
-	resp, err := sendDecide(ctx, client, requestID, body, signIn, false)
+	resp, err := sendDecide(ctx, client, requestID, body, signIn)
 	if body.Async != nil && refusedAsyncField(err) {
 		// An older MEHO does not know the field and refused the call
 		// before it saved anything. Approve the old way.
 		body.Async = nil
-		resp, err = sendDecide(ctx, client, requestID, body, signIn, false)
+		resp, err = sendDecide(ctx, client, requestID, body, signIn)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -396,18 +394,16 @@ func postDecision(
 //
 // A reject uses the stored login, with a one-shot refresh on 401. An
 // approve uses the run's approval sign-in instead (#5515): the stored
-// login never approves. destructive says whether the request's
-// operation is destructive; such a request gets a sign-in of its own.
+// login never approves.
 func sendDecide(
 	ctx context.Context,
 	client *api.AuthedClient,
 	requestID uuid.UUID,
 	body api.DecideRequestBody,
 	signIn *approvalSignIn,
-	destructive bool,
 ) (*api.DecideApprovalRequestApiV1ApprovalsRequestIdDecidePostResponse, error) {
 	if body.Decision == "approved" && signIn != nil {
-		return sendApprove(ctx, client, requestID, body, signIn, destructive)
+		return sendApprove(ctx, client, requestID, body, signIn)
 	}
 	resp, err := client.DecideApprovalRequestApiV1ApprovalsRequestIdDecidePostWithResponse(ctx, requestID, nil, body)
 	if err != nil {
@@ -429,19 +425,18 @@ func sendDecide(
 }
 
 // sendApprove posts one approve with the token of the approval sign-in.
-// When MEHO refuses that sign-in (the RFC 9470 challenge: too old, or
-// used up by a destructive request), it opens one new sign-in and tries
-// once more.
+// When MEHO asks for a newer sign-in (the RFC 9470 challenge; an older
+// MEHO asks this way for a sign-in that is too old or used up), it
+// opens one new sign-in and tries once more.
 func sendApprove(
 	ctx context.Context,
 	client *api.AuthedClient,
 	requestID uuid.UUID,
 	body api.DecideRequestBody,
 	signIn *approvalSignIn,
-	destructive bool,
 ) (*api.DecideApprovalRequestApiV1ApprovalsRequestIdDecidePostResponse, error) {
 	post := func() (*api.DecideApprovalRequestApiV1ApprovalsRequestIdDecidePostResponse, error) {
-		token, err := signIn.bearer(ctx, destructive)
+		token, err := signIn.bearer(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -464,7 +459,6 @@ func sendApprove(
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
 		return nil, &httpResponseError{statusCode: resp.StatusCode(), body: resp.Body}
 	}
-	signIn.approved(destructive)
 	return resp, nil
 }
 
@@ -484,10 +478,10 @@ func needsFreshSignIn(resp *http.Response) bool {
 }
 
 // noBrowserError is the message when no browser could be opened for
-// the fresh sign-in. It points to the web interface and gives the link.
+// the approval sign-in. It points to the web interface and gives the link.
 func noBrowserError(signInURL string) *output.StructuredError {
 	return output.AuthExpired(
-		"this approval needs a fresh sign-in, and no browser could be opened. " +
+		"this approval needs a sign-in in the browser, and no browser could be opened. " +
 			"Approve in the web interface: that is the normal place to approve. " +
 			"Or run this command on a computer where a browser can open. " +
 			"Sign-in link: " + signInURL)

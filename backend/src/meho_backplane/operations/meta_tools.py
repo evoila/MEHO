@@ -90,6 +90,7 @@ from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import func, select
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationGroup, PermissionVerdict, Target
 from meho_backplane.operations._audit import work_ref_var
@@ -119,6 +120,7 @@ from meho_backplane.operations._lookup import (
     parse_connector_id,
     visible_scope_clause,
 )
+from meho_backplane.operations._principal_block_gate import unavailable_refusal
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations._search import hybrid_search, resolve_group_id
 from meho_backplane.operations._search_call_hints import hidden_call_hint_fields
@@ -163,6 +165,7 @@ from meho_backplane.operations.switch_params import (
 )
 from meho_backplane.retrieval.retriever import RRF_K
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import binds_caller_view
 from meho_backplane.targets.host_name import is_plain_host_name
 from meho_backplane.targets.resolver import (
     AmbiguousTargetError,
@@ -631,7 +634,7 @@ class CallOperationBody(BaseModel):
         description=(
             "Runs your own approved request once. Use it only when the "
             "answer of your call had `extras.requester_runs_once: true`: "
-            "after a second person approved, send the same `connector_id` "
+            "after the approval, send the same `connector_id` "
             "and `op_id` with this set to its `extras.approval_request_id`. "
             "MEHO runs the request as it was stored, once, and only you get "
             "the answer. A second send is refused."
@@ -1627,7 +1630,8 @@ async def search_operations(
     group_key: str | None = arguments.get("group")
     limit = min(max(int(arguments.get("limit", 10)), 1), SEARCH_LIMIT_MAX)
     show_scores = (
-        bool(arguments.get("include_scores")) and operator.tenant_role == TenantRole.TENANT_ADMIN
+        bool(arguments.get("include_scores"))
+        and operator.effective_tenant_role == TenantRole.TENANT_ADMIN
     )
     started = time.monotonic()
     sessionmaker = get_sessionmaker()
@@ -1893,6 +1897,7 @@ def apply_target_fqdn_override(resolved_target: Any, target_arg: Any) -> None:
     apply_recorded_host(resolved_target, target_arg.get("fqdn"))
 
 
+@binds_caller_view
 async def _call_operation_impl(
     operator: Operator,
     arguments: dict[str, Any],
@@ -2129,6 +2134,7 @@ async def _service_may_read_targets(operator: Operator, target_ids: set[uuid.UUI
     return True
 
 
+@binds_caller_view
 async def preview_operation(
     operator: Operator,
     arguments: dict[str, Any],
@@ -2207,14 +2213,26 @@ async def preview_operation(
     if target_error is not None:
         return target_error
 
-    envelope = await preview_dispatch(
-        operator=operator,
-        connector_id=connector_id,
-        op_id=op_id,
-        target=resolved_target,
-        params=params,
-        console_value_page=console_value_page,
-    )
+    try:
+        envelope = await preview_dispatch(
+            operator=operator,
+            connector_id=connector_id,
+            op_id=op_id,
+            target=resolved_target,
+            params=params,
+            console_value_page=console_value_page,
+        )
+    except PrincipalBlockUnavailableError:
+        # The cover of a run approval reads the block list with no copy. When
+        # it cannot, the preview gets the answer of the call.
+        refused = unavailable_refusal(op_id)
+        return {
+            "status": "error",
+            "op_id": op_id,
+            "connector_id": connector_id,
+            "error": refused.error,
+            "extras": dict(refused.extras),
+        }
     # A call the policy refuses gets no topology note: no dependent names, no health.
     # The note needs read access to the target, and to every target of the
     # nodes it walks, whatever the verdict is: a call that waits for approval

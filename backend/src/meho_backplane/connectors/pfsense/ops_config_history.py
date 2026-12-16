@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""pfSense safe read of the configuration change history (``pfsense.config.history``).
+"""pfSense read of the configuration change history (``pfsense.config.history``).
 
 pfSense keeps every saved configuration as a revision: the live file
 ``/cf/conf/config.xml`` and one backup file per older revision,

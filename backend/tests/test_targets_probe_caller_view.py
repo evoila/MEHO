@@ -17,23 +17,35 @@ rows and two connectors of one made-up product:
   name with no target, no probe is sent and no result is stored;
 * the control: with no change of the target the probe runs;
 * a hosted agent that may use only the target registry gets the answer of
-  a name with no target for a target of another connector.
+  a name with no target for a target of another connector;
+* the target leaves the profile while MEHO waits for the system: MEHO reads
+  it a second time under a row lock and only then stores, so nothing is
+  stored and the answer is the one of a name with no target;
+* the audit of such a probe goes through a real approved run, by name and
+  by alias: the test reads the stored audit rows of the run, and a row of
+  the MCP audit writer written after it in the same context;
+* a change between two connectors of the view during the probe stores
+  nothing and answers 409.
 """
 
 from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+import structlog
+from sqlalchemy import select
 
+from meho_backplane.api.v1.targets import PROBE_SETTINGS_CHANGED
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.connectors._shared.vault_creds import TargetSecretNotFoundError
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.registry import deregister_connector_v2, register_connector_v2
 from meho_backplane.connectors.schemas import FingerprintResult, OperationResult, ProbeResult
@@ -43,8 +55,9 @@ from meho_backplane.connectors.targets.probe import (
     register_targets_probe_operation,
 )
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest
+from meho_backplane.db.models import ApprovalRequest, AuditEventClass, AuditLog
 from meho_backplane.db.models import Target as TargetORM
+from meho_backplane.mcp.audit import write_mcp_audit_row
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._target_connector_limit import connector_limit
 from meho_backplane.operations.approval_queue import (
@@ -71,6 +84,8 @@ _REGISTRY_ONLY = frozenset({TARGETS_REGISTRY_CONNECTOR_ID})
 
 #: The name of every target a connector was asked to detect.
 _PROBED: list[str] = []
+#: What happens while a connector detects a target, as another login would do it.
+_WHILE_PROBING: list[Callable[[], Awaitable[None]]] = []
 
 
 class _FenceConnector(Connector):
@@ -81,6 +96,8 @@ class _FenceConnector(Connector):
 
     async def fingerprint(self, target: Any, operator: Operator | None = None) -> FingerprintResult:
         _PROBED.append(str(target.name))
+        for change in _WHILE_PROBING:
+            await change()
         return FingerprintResult(
             vendor="example-vendor",
             product="fence",
@@ -120,6 +137,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     clear_jwks_cache()
     reset_dispatcher_caches()
     _PROBED.clear()
+    _WHILE_PROBING.clear()
     for cls in (_FenceRest, _FenceSoap):
         register_connector_v2(product="fence", version="1.0", impl_id=cls.impl_id, cls=cls)
     yield
@@ -382,4 +400,258 @@ async def test_a_hosted_agent_probes_no_target_outside_its_connector_list(by: st
     assert _cut(hidden, value=value) == _cut(no_target, value=missing)
     assert row.host not in json.dumps(hidden.model_dump(mode="json"))
     assert _PROBED == []
+    assert await _stored_result(row.id) is None
+
+
+# ---------------------------------------------------------------------------
+# A change while MEHO waits for the system
+# ---------------------------------------------------------------------------
+
+
+async def test_a_target_that_leaves_the_profile_during_the_probe_stores_nothing() -> None:
+    """The target moves outside the profile while MEHO waits for the system's answer.
+
+    MEHO reads the target a second time under a row lock, checks the view of
+    the caller on the locked values, and only then stores the result. The
+    target is outside the view then, so nothing is stored, and the answer
+    is the one of a name with no target.
+    """
+    row = await _seed("probe-leaves")
+    twin = await _seed("probe-leaves-twin")
+    asker = _asker()
+
+    async def leave() -> None:
+        await _set(row.id, "preferred_impl_id", _OUTSIDE)
+
+    async def run(name: str) -> Any:
+        return await dispatch(
+            operator=asker,
+            connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
+            op_id=TARGETS_PROBE_OP_ID,
+            target=None,
+            params={"name": name},
+            _approved=True,
+        )
+
+    _WHILE_PROBING.append(leave)
+    hidden = await run(row.name)
+    _WHILE_PROBING.clear()
+    no_target = await run("no-such-target")
+    # The same name, asked again now that the target is outside the view.
+    asked_again = await run(row.name)
+
+    assert [row.name] == _PROBED
+    assert hidden.status == "error", hidden
+    assert "no_target" in _error_text(hidden)
+    assert _cut(hidden, value=row.name) == _cut(asked_again, value=row.name)
+    assert twin.name in _error_text(hidden)
+    assert "no_target" in _error_text(no_target)
+    assert row.host not in json.dumps(hidden.model_dump(mode="json"))
+    assert await _stored_result(row.id) is None
+
+
+@pytest.mark.parametrize("by", ["name", "alias"])
+async def test_a_probe_target_that_leaves_the_view_is_not_in_the_audit_row(by: str) -> None:
+    """A session of the profile asks; the target leaves the profile while MEHO probes it.
+
+    The answer is the one of a name with no target. No audit row of the run
+    holds the target's id or host, or a ``target_name``; the name shows only
+    as the ``query`` the caller sent. An MCP audit row written after the run
+    in the same context names no target.
+    """
+    row = await _insert_target(
+        tenant_id=_TENANT_ID,
+        name="probe-leaves-audit",
+        aliases=["probe-leaves-alias"],
+        product="fence",
+        host="probe-leaves-audit.example.test",
+        preferred_impl_id=_INSIDE,
+    )
+    request_id = await _wait(_asker(), row.name if by == "name" else "probe-leaves-alias")
+
+    async def leave() -> None:
+        await _set(row.id, "preferred_impl_id", _OUTSIDE)
+
+    approver = _login("p-approver", web_session=True)
+    async with get_sessionmaker()() as session:
+        request = await approve_request(session, request_id, operator=approver)
+        await session.commit()
+        before = set((await session.execute(select(AuditLog.id))).scalars().all())
+    _WHILE_PROBING.append(leave)
+    structlog.contextvars.clear_contextvars()
+    ran = await resume_dispatch_after_approval(operator=approver, request=request)
+    audit_id = await write_mcp_audit_row(
+        event_class=AuditEventClass.OPERATION_EXECUTION,
+        operator=_asker(),
+        method="tools/call",
+        path="/mcp",
+        status_code=200,
+        duration_ms=1.0,
+        payload={"op_id": TARGETS_PROBE_OP_ID},
+    )
+    async with get_sessionmaker()() as session:
+        audit = await session.get_one(AuditLog, audit_id)
+        written = [
+            r for r in (await session.execute(select(AuditLog))).scalars() if r.id not in before
+        ]
+
+    shown = json.dumps([r.payload for r in written])
+    assert [row.name] == _PROBED
+    assert written
+    assert all(r.target_id is None for r in written)
+    # The name shows only as the ``query`` the caller sent, as for a name with no target.
+    assert all("target_name" not in (r.payload or {}) for r in written)
+    assert str(row.id) not in shown
+    assert row.host not in shown
+    assert ran.status != "ok", ran
+    assert "no_target" in _error_text(ran)
+    assert audit.target_id is None
+    assert row.name not in json.dumps(audit.payload)
+    assert await _stored_result(row.id) is None
+
+
+_FAILURES: dict[str, Callable[[TargetORM], BaseException]] = {
+    "time-out": lambda row: TimeoutError("the system did not answer"),
+    "target error": lambda row: ConnectionRefusedError("the system refused the connection"),
+    "credential error": lambda row: TargetSecretNotFoundError(
+        target_name=row.name, secret_ref=f"targets/{row.name}"
+    ),
+}
+
+
+@pytest.mark.parametrize("by", ["alias", "id"])
+@pytest.mark.parametrize("failure", sorted(_FAILURES))
+async def test_a_failed_probe_of_a_target_that_left_the_view_answers_like_a_new_lookup(
+    by: str, failure: str
+) -> None:
+    """Asked and approved; the target leaves the profile, then the probe fails.
+
+    The view is checked first on every way out of a probe: the answer is the
+    one of a new lookup of the typed value, and no audit row of the run
+    holds the target's name, id, host or secret path.
+    """
+    way = failure.replace(" ", "-")
+    name = f"probe-fails-{way}-{by}"
+    row = await _insert_target(
+        tenant_id=_TENANT_ID,
+        name=name,
+        aliases=[f"typed-{way}"],
+        product="fence",
+        host=f"{name}.example.test",
+        preferred_impl_id=_INSIDE,
+    )
+    typed = f"typed-{way}" if by == "alias" else str(row.id)
+    request_id = await _wait(_asker(), typed)
+    approver = _login("p-approver", web_session=True)
+    async with get_sessionmaker()() as session:
+        request = await approve_request(session, request_id, operator=approver)
+        await session.commit()
+        before = set((await session.execute(select(AuditLog.id))).scalars().all())
+
+    async def leave_then_fail() -> None:
+        await _set(row.id, "preferred_impl_id", _OUTSIDE)
+        raise _FAILURES[failure](row)
+
+    _WHILE_PROBING.append(leave_then_fail)
+    structlog.contextvars.clear_contextvars()
+    ran = await resume_dispatch_after_approval(operator=approver, request=request)
+    _WHILE_PROBING.clear()
+    fresh = await dispatch(
+        operator=_asker(),
+        connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
+        op_id=TARGETS_PROBE_OP_ID,
+        target=None,
+        params={"name": typed},
+        _approved=True,
+    )
+    async with get_sessionmaker()() as session:
+        written = [
+            r for r in (await session.execute(select(AuditLog))).scalars() if r.id not in before
+        ]
+    shown = json.dumps([r.payload for r in written], default=str)
+    answer = json.dumps(ran.model_dump(mode="json"), default=str)
+
+    assert ran.status != "ok", ran
+    assert _error_text(ran) == _error_text(fresh)
+    assert all(r.target_id != row.id for r in written)
+    assert all("target_name" not in (r.payload or {}) for r in written)
+    for fact in (row.name, row.host, f"targets/{row.name}"):
+        assert fact not in shown
+        assert fact not in answer
+
+
+async def test_a_change_between_two_visible_connectors_during_the_probe_stores_nothing() -> None:
+    """With no profile, both connectors are in view; the preferred one changes while MEHO probes.
+
+    The result came from the connector that was preferred before, so MEHO
+    stores nothing and asks to probe the target again.
+    """
+    row = await _seed("probe-switches-connector")
+
+    async def switch() -> None:
+        await _set(row.id, "preferred_impl_id", _OUTSIDE)
+
+    _WHILE_PROBING.append(switch)
+    ran = await dispatch(
+        operator=_login("p-no-profile"),
+        connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
+        op_id=TARGETS_PROBE_OP_ID,
+        target=None,
+        params={"name": row.name},
+        _approved=True,
+    )
+
+    assert [row.name] == _PROBED
+    assert ran.status != "ok", ran
+    assert PROBE_SETTINGS_CHANGED in _error_text(ran)
+    assert await _stored_result(row.id) is None
+
+
+async def test_a_target_that_stays_in_the_profile_during_the_probe_stores_the_result() -> None:
+    """The control: a change that keeps the target inside the profile, and the result is stored."""
+    row = await _seed("probe-stays")
+
+    async def touch() -> None:
+        await _set(row.id, "notes", "changed while probing")
+
+    _WHILE_PROBING.append(touch)
+    ran = await dispatch(
+        operator=_asker(),
+        connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
+        op_id=TARGETS_PROBE_OP_ID,
+        target=None,
+        params={"name": row.name},
+        _approved=True,
+    )
+
+    assert ran.status == "ok", ran
+    stored = await _stored_result(row.id)
+    assert stored is not None
+    assert stored["version"] == "2.4.1"
+
+
+async def test_a_host_change_during_the_probe_stores_nothing_and_asks_to_probe_again() -> None:
+    """The target's host changes while MEHO waits for the system: the answer is for the old host.
+
+    MEHO compares the connection settings it probed with the locked row and
+    stores nothing; the answer says to probe the target again.
+    """
+    row = await _seed("probe-moves-host")
+
+    async def move() -> None:
+        await _set(row.id, "host", "other-host.example.test")
+
+    _WHILE_PROBING.append(move)
+    ran = await dispatch(
+        operator=_asker(),
+        connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
+        op_id=TARGETS_PROBE_OP_ID,
+        target=None,
+        params={"name": row.name},
+        _approved=True,
+    )
+
+    assert [row.name] == _PROBED
+    assert ran.status == "error", ran
+    assert "Probe the target again" in _error_text(ran)
     assert await _stored_result(row.id) is None

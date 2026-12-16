@@ -41,6 +41,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
 from meho_backplane.operations import (
     dispatch,
+    governed_subops,
     meta_tools,
     register_typed_operation,
     reset_dispatcher_caches,
@@ -55,7 +56,9 @@ from meho_backplane.operations.approval_queue import (
     approve_request,
 )
 from meho_backplane.operations.deny_reasons import CONNECTOR_NOT_ALLOWED
+from meho_backplane.operations.governed_subops import declare_no_governed_subops
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._target_hash_helpers import record_target_hash
 
 _TENANT = UUID("00000000-0000-0000-0000-0000000013a7")
@@ -147,10 +150,19 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _registry() -> Iterator[None]:
+async def _agents_have_a_grant(_settings_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(_TENANT, "agent:limited")
+
+
+@pytest.fixture(autouse=True)
+def _registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     reset_dispatcher_caches()
     clear_registry()
     _RUNS.clear()
+    # The multi-step stand-in runs its steps as child calls; it has no checked step.
+    monkeypatch.setattr(governed_subops, "_NO_STEPS", set(governed_subops._NO_STEPS))
+    declare_no_governed_subops(["hostos.check_both"])
     register_connector_v2(product="hostos", version="1.0", impl_id="hostos-ssh", cls=_HostConnector)
     register_connector_v2(
         product="clusteros", version="1.0", impl_id="clusteros-ssh", cls=_ClusterConnector

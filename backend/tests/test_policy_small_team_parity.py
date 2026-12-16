@@ -13,7 +13,7 @@
   whole install, every operation keeps its risk level, its "always wait",
   who may approve it, and the answer of the real policy check
   (``policy_gate``: run, wait or refuse, and the reason) for seven kinds of
-  caller, with grants and a run approval, also with ``AGENT_GRANT_REQUIRED=on``.
+  caller, with grants and a run approval.
   A file with a stricter approve entry or a named operation fails this check. A
   binding in the file fails the ``validate`` check: an install's file may not
   hold bindings.
@@ -52,7 +52,6 @@ from meho_backplane.policy import service
 from meho_backplane.policy.approve_rule import roles_that_may_approve
 from meho_backplane.policy.classification import DEFAULT_TAXONOMY, taxonomy_from_documents
 from meho_backplane.policy.document import document_of, parse_policy_file
-from meho_backplane.policy.evaluate import Asker, AskerKind, Lookups, Via, evaluate
 from meho_backplane.policy.service import (
     NO_CHANGE,
     POLICY_CHANGED,
@@ -62,7 +61,6 @@ from meho_backplane.policy.service import (
     builtin_install_document,
     export_policy,
 )
-from meho_backplane.policy.shadow import asked_of
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
 
@@ -83,7 +81,6 @@ class _Caller:
 
     name: str
     operator: Operator
-    asker: Asker
     run_approval: bool = False
 
 
@@ -98,10 +95,6 @@ def _operator(sub: str, kind: PrincipalKind, role: TenantRole, **extra: Any) -> 
     )
 
 
-def _asker(kind: AskerKind, sub: str, *roles: str, via: Via = "token") -> Asker:
-    return Asker(kind=kind, sub=sub, tenant_id=_TENANT, roles=frozenset(roles), via=via)
-
-
 _USER, _AGENT, _SERVICE = PrincipalKind.USER, PrincipalKind.AGENT, PrincipalKind.SERVICE
 _OPERATOR, _ADMIN = TenantRole.OPERATOR, TenantRole.TENANT_ADMIN
 
@@ -113,37 +106,30 @@ _CALLERS: tuple[_Caller, ...] = (
     _Caller(
         "person in the console",
         _operator("p-web", _USER, _OPERATOR, web_session=True),
-        _asker("person", "p-web", "operator", via="web"),
     ),
     _Caller(
         "person with a token",
         _operator("p-token", _USER, _OPERATOR),
-        _asker("person", "p-token", "operator"),
     ),
     _Caller(
         "admin",
         _operator("p-admin", _USER, _ADMIN, approver=True),
-        _asker("person", "p-admin", "tenant_admin", "approver", "sa_operator"),
     ),
     _Caller(
         "service with a standing grant",
         _operator("svc-grant", _SERVICE, _OPERATOR),
-        _asker("service", "svc-grant", "operator"),
     ),
     _Caller(
         "agent with a grant",
         _operator("agent-grant", _AGENT, _OPERATOR),
-        _asker("agent", "agent-grant", "operator"),
     ),
     _Caller(
         "agent without a grant",
         _operator("agent-none", _AGENT, _OPERATOR),
-        _asker("agent", "agent-none", "operator"),
     ),
     _Caller(
         "service with a run approval",
         _operator("svc-run", _SERVICE, _OPERATOR),
-        _asker("service", "svc-run", "operator"),
         run_approval=True,
     ),
 )
@@ -227,6 +213,8 @@ async def _seed_grants(rows: list[EndpointDescriptor]) -> None:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="test-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
 
@@ -268,7 +256,6 @@ async def _answers(rows: list[EndpointDescriptor]) -> dict[tuple[str, str], dict
             relation="other_person",
             stricter=approve_policy.stricter(row.op_id),
         )
-        asked = asked_of(descriptor, connector_id=connector_id, target=None)
         answers[(connector_id, row.op_id)] = {
             "risk": descriptor.safety_level,
             "requires_approval": descriptor.requires_approval,
@@ -277,7 +264,6 @@ async def _answers(rows: list[EndpointDescriptor]) -> dict[tuple[str, str], dict
             "labels": dict(descriptor.policy_labels or {}),
             "approvers": approvers,
             "gate": {c.name: await _gate(c, descriptor) for c in _CALLERS},
-            "evaluator": {c.name: evaluate(c.asker, asked, Lookups()).verdict for c in _CALLERS},
         }
     return answers
 
@@ -444,25 +430,6 @@ async def test_importing_the_file_changes_no_operation() -> None:
     assert all(
         changed[k]["gate"] == with_file[k]["gate"] for k in with_file if k[1] != waits_now[1]
     )
-
-
-@pytest.mark.asyncio
-async def test_importing_the_file_changes_no_operation_when_agents_need_a_grant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Same comparison with ``AGENT_GRANT_REQUIRED=on``: the file still changes no answer."""
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "on")
-    await _register_all()
-    rows = await _all_rows()
-    assert len(rows) > 100, "the registrars registered too few operations"
-    await _seed_grants(rows)
-
-    without_file = await _answers(rows)
-
-    await _store_install_policy(_small_team())
-    with_file = await _answers(rows)
-
-    assert with_file == without_file
 
 
 @pytest.mark.asyncio

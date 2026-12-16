@@ -3,16 +3,20 @@
 
 """Chart-render checks for the removed policy and sandbox keys, and for test mode.
 
-The chart has no key of an old policy switch and no sandbox mode key:
-``config.policy.*``, ``sandboxMode.*`` and ``config.approvalAllowSelfApproval``
-are gone, because MEHO no longer reads their install variables. Helm
-refuses a values file that still sets one of them ("additional properties
-... not allowed"), so an upgrade with such a file does not run. No render
-holds an install variable of a removed key, and the install notes say
-nothing about sandbox mode.
+The chart has no key of an old policy switch, no sandbox mode key and no
+key of the fresh sign-in at approval: ``config.policy.*``,
+``sandboxMode.*``, ``config.approvalAllowSelfApproval``,
+``config.freshSignInMaxAgeSeconds`` and ``config.approvalSignInLevel`` are
+gone, because MEHO no longer reads their install variables. Helm refuses a
+values file that still sets one of them ("additional properties ... not
+allowed"), so an upgrade with such a file does not run. No render holds an
+install variable of a removed key, and the install notes say nothing about
+sandbox mode.
 
-Two sign-in keys stay and render as they did:
-``config.freshSignInMaxAgeSeconds`` and ``config.approvalSignInLevel``.
+The rule "an agent with no grant is refused" has no chart key either:
+Helm refuses ``config.agentGrantRequired`` like any key it does not know,
+and no render holds ``AGENT_GRANT_REQUIRED``.
+
 Skips where ``helm`` is absent unless ``MEHO_REQUIRE_HELM=1``.
 
 Test mode (``config.yoloMode``) renders ``YOLO_MODE`` and
@@ -121,17 +125,6 @@ def test_the_install_notes_say_nothing_about_sandbox_mode(tmp_path: Path) -> Non
     assert "sandbox" not in notes.lower()
 
 
-# ---------------------------------------------------------------------------
-# The keys that stay: each still fills its install variable
-# ---------------------------------------------------------------------------
-
-#: Each key that stays, its install variable, the chart default and a set value.
-_KEPT_KEYS: dict[str, tuple[str, str, str]] = {
-    "config.freshSignInMaxAgeSeconds": ("FRESH_SIGN_IN_MAX_AGE_SECONDS", "900", "600"),
-    "config.approvalSignInLevel": ("APPROVAL_SIGN_IN_LEVEL", "auto", "required"),
-}
-
-
 def _nested(key: str, value: Any) -> dict[str, Any]:
     """``a.b.c`` and a value as the nested mapping of a values file."""
     for part in reversed(key.split(".")):
@@ -146,25 +139,6 @@ def _values_file(tmp_path: Path, values: dict[str, Any]) -> str:
     return str(path)
 
 
-def test_default_renders_the_defaults_of_the_keys_that_stay() -> None:
-    data = _configmap_data()
-    assert {variable: data.get(variable) for variable, _, _ in _KEPT_KEYS.values()} == {
-        variable: default for variable, default, _ in _KEPT_KEYS.values()
-    }
-
-
-@pytest.mark.parametrize("key", sorted(_KEPT_KEYS))
-def test_a_key_that_stays_fills_its_install_variable(tmp_path: Path, key: str) -> None:
-    """A values file that sets the key renders, and only this variable changes."""
-    variable, _default, value = _KEPT_KEYS[key]
-    before = _configmap_data()
-    after = _configmap_data("-f", _values_file(tmp_path, _nested(key, value)))
-    assert after[variable] == value
-    assert {
-        name for name in before.keys() | after.keys() if before.get(name) != after.get(name)
-    } == {variable}
-
-
 # ---------------------------------------------------------------------------
 # The keys that are gone: Helm refuses them
 # ---------------------------------------------------------------------------
@@ -172,6 +146,8 @@ def test_a_key_that_stays_fills_its_install_variable(tmp_path: Path, key: str) -
 #: Each removed key, a value an old values file could hold, and the name Helm must say.
 _REMOVED_KEYS: dict[str, tuple[Any, str]] = {
     "config.approvalAllowSelfApproval": ("false", "approvalAllowSelfApproval"),
+    "config.approvalSignInLevel": ("auto", "approvalSignInLevel"),
+    "config.freshSignInMaxAgeSeconds": ("900", "freshSignInMaxAgeSeconds"),
     "config.policy.classification": ("false", "policy"),
     "config.policy.engineShadow": ("false", "policy"),
     "config.policy.approverRouting": ("true", "policy"),
@@ -181,10 +157,14 @@ _REMOVED_KEYS: dict[str, tuple[Any, str]] = {
     "sandboxMode.deleteGrantsFromApi": (True, "sandboxMode"),
 }
 
-#: The install variables that the removed keys filled.
+#: The install variables that the removed keys filled, and the removed
+#: agent grant setting, which never had a chart key.
 _REMOVED_VARIABLES = (
+    "AGENT_GRANT_REQUIRED",
     "APPROVAL_ALLOW_SELF_APPROVAL",
+    "APPROVAL_SIGN_IN_LEVEL",
     "CUSTOM_POLICY",
+    "FRESH_SIGN_IN_MAX_AGE_SECONDS",
     "MEHO_SANDBOX_DELETE_GRANTS_FROM_API",
     "MEHO_SANDBOX_MODE",
     "MEHO_SANDBOX_MODE_CONFIRM",
@@ -224,11 +204,26 @@ def test_a_removed_key_on_the_command_line_is_refused(key: str) -> None:
     assert name in result.stderr, result.stderr
 
 
+@pytest.mark.parametrize("value", ["on", "off", "observe"])
+def test_a_values_file_with_an_agent_grant_key_is_refused(tmp_path: Path, value: str) -> None:
+    """No chart key switches the agent grant rule: Helm says "additional properties"."""
+    values = _values_file(tmp_path, _nested("config.agentGrantRequired", value))
+    result = _helm_template(_CHART_DIR, "-f", values)
+    assert result.returncode != 0
+    assert result.stdout == ""
+    refusals = [line for line in result.stderr.splitlines() if _NOT_ALLOWED.search(line)]
+    assert [line for line in refusals if "agentGrantRequired" in line], result.stderr
+    # Without the key the same chart renders.
+    assert _helm_template(_CHART_DIR).returncode == 0
+
+
 def test_the_values_file_and_its_schema_name_no_removed_key() -> None:
     for name in ("values.yaml", "values.schema.json"):
         text = (_CHART_DIR / name).read_text(encoding="utf-8")
         assert "sandboxMode" not in text, name
         assert "approvalAllowSelfApproval" not in text, name
+        assert "approvalSignInLevel" not in text, name
+        assert "freshSignInMaxAgeSeconds" not in text, name
         for variable in _REMOVED_VARIABLES:
             assert variable not in text, (name, variable)
 

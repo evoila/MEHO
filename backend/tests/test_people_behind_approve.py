@@ -10,8 +10,7 @@ When MEHO knows nobody behind the login, only an Admin may approve.
 Every surface gives the same answer: the approve itself
 (:func:`~meho_backplane.operations.approval_queue.approve_request`), the
 "may I approve?" answer behind the button, the lists, the waiting count and
-web push (:mod:`~meho_backplane.operations.approval_rights`), and the policy
-evaluator (:mod:`~meho_backplane.policy.approve`).
+web push (:mod:`~meho_backplane.operations.approval_rights`).
 """
 
 from __future__ import annotations
@@ -54,10 +53,9 @@ from meho_backplane.operations.approval_rights import (
     approve_right,
     approve_right_any_status,
 )
-from meho_backplane.policy.approve import may_approve
-from meho_backplane.policy.shadow import approval_ask_of, asker_of
 from meho_backplane.settings import get_settings
 from meho_backplane.web_push.send import _snapshot as push_snapshot
+from tests._fresh_sign_in_proof import fresh_proof
 
 _TENANT = uuid.UUID("00000000-0000-0000-0000-0000000b0101")
 _AGENT_SUB = "agent-sa-sub"
@@ -145,14 +143,21 @@ async def _load(request_id: uuid.UUID) -> ApprovalRequest:
 
 
 async def _approve(request_id: uuid.UUID, approver: Operator) -> ApprovalRequest:
+    """Approve as *approver*, signed in just now.
+
+    A person behind the agent that asked for a change of rights needs a
+    fresh sign-in, like for their own change.
+    """
     async with get_sessionmaker()() as session:
-        decided = await approve_request(session, request_id, operator=approver, params=_PARAMS)
+        decided = await approve_request(
+            session, request_id, operator=approver, params=_PARAMS, approval_auth=fresh_proof()
+        )
         await session.commit()
         return decided
 
 
 async def _surfaces_agree(request_id: uuid.UUID, approver: Operator) -> bool:
-    """The "may I approve?" answers, web push and the policy evaluator; they must agree."""
+    """The "may I approve?" answers and web push; they must agree."""
     row = await _load(request_id)
     right = approve_right(approver, row, policy=ApprovePolicy())
     assert (
@@ -164,8 +169,6 @@ async def _surfaces_agree(request_id: uuid.UUID, approver: Operator) -> bool:
         approve_right_any_status(approver, push_copy, policy=ApprovePolicy()).may_approve
         == right.may_approve
     )
-    allowed, _ = may_approve(asker_of(approver), approval_ask_of(approver, row))
-    assert allowed == right.may_approve
     return right.may_approve
 
 

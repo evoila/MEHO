@@ -218,6 +218,47 @@ async def test_the_platform_admin_who_approves_sees_every_part_and_the_run_appli
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("switches")
+@pytest.mark.parametrize(
+    "record", ["not a platform admin", "no platform_admin key"], ids=["false", "older-record"]
+)
+async def test_an_install_import_of_a_person_who_is_no_platform_admin_writes_nothing(
+    client: TestClient, embedding: AsyncMock, record: str
+) -> None:
+    """The same file and the same console approve route, asked by no Platform Admin.
+
+    MEHO's record of who asked says the person is no Platform Admin, or, as an
+    older record, does not say it: that counts as no Platform Admin, never as
+    one. The Platform Admin who approves runs the request, and nothing is
+    written for the install.
+    """
+    from meho_backplane.operations._preview import REQUESTER_RECORD_KEY
+
+    await setup_ops(embedding)
+    key, request_id, _stored = await _ask_as(client, "kid-card-no-pa", tenant_data=False)
+    async with get_sessionmaker()() as session, session.begin():
+        row = await session.get(ApprovalRequest, request_id)
+        assert row is not None
+        effect = copy.deepcopy(row.proposed_effect)
+        asked = effect[REQUESTER_RECORD_KEY]
+        assert asked["platform_admin"] is True
+        if record == "not a platform admin":
+            asked["platform_admin"] = False
+        else:
+            del asked["platform_admin"]
+        row.proposed_effect = effect
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        await console_session(
+            client, key, sub="admin-b", role=TenantRole.TENANT_ADMIN, platform_admin=True
+        )
+        clicked = await console_approve(client, key, request_id, sub="admin-b")
+
+    assert clicked.status_code == 200, clicked.text
+    assert await stored_install() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switches")
 async def test_no_audit_row_and_no_broadcast_event_names_the_other_tenant(
     client: TestClient, embedding: AsyncMock
 ) -> None:

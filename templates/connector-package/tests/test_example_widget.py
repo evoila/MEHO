@@ -43,6 +43,7 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import caller_view
 from meho_backplane.targets.resolver import resolve_target
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-00000000e1d9")
@@ -123,9 +124,14 @@ async def widgets() -> AsyncIterator[ExampleWidgetConnector]:
 
 
 async def _call(op_id: str, params: dict[str, Any], *, approved: bool = False) -> dict[str, Any]:
-    """Run one operation through MEHO's dispatcher, as the operator."""
+    """Run one operation through MEHO's dispatcher, as the operator.
+
+    The test looks up its own target with the view of its operator. The
+    dispatcher then binds the caller's view for the handler.
+    """
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with caller_view(_OPERATOR):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=CONNECTOR_ID,
@@ -150,8 +156,10 @@ def _mount_pages(mock: respx.MockRouter, pages: list[dict[str, Any]]) -> respx.R
 
 
 async def _target() -> Any:
+    """The test's own target, looked up with the view of its operator."""
     async with get_sessionmaker()() as session:
-        return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with caller_view(_OPERATOR):
+            return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
 
 
 async def test_fingerprint_reads_the_version(widgets: ExampleWidgetConnector) -> None:

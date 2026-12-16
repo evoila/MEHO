@@ -162,7 +162,7 @@ download_name() { printf 'meho-linux-%s-amd64' "$1"; }
 # (DOWNLOAD_FILES in lib/common.sh).
 expected_layout() {
     local chart_version=$1 file
-    printf '%s\n' install.sh meho-host VERSION
+    printf '%s\n' install.sh meho-host VERSION appliance/banner.sh
     for file in "$LINUX_SERVER_DIR"/lib/*.sh; do
         printf 'lib/%s\n' "${file##*/}"
     done

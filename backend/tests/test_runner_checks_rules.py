@@ -45,6 +45,7 @@ from meho_backplane.mcp.tools import sensor_pause as pause_tools
 from meho_backplane.mcp.tools import sensors as sensor_tools
 from meho_backplane.runner import wire
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 from ._targets_helpers import (
     _empty_connector_registry,  # noqa: F401  (autouse)
@@ -98,14 +99,15 @@ def _principal() -> wire.RunnerPrincipal:
 
 async def _assignment_refs() -> list[str]:
     async with get_sessionmaker()() as session:
-        assignment = await materialize_assignment(
-            session,
-            tenant_id=_TENANT,
-            runner_name="runner-a",
-            principal=_principal(),
-            runner_package_set=wire_empty_digest(),
-            runner_features=frozenset({wire.FEATURE_SCHEDULED_CHECKS}),
-        )
+        with bound_target_view(WHOLE_TENANT):
+            assignment = await materialize_assignment(
+                session,
+                tenant_id=_TENANT,
+                runner_name="runner-a",
+                principal=_principal(),
+                runner_package_set=wire_empty_digest(),
+                runner_features=frozenset({wire.FEATURE_SCHEDULED_CHECKS}),
+            )
     return [item.check_ref for item in assignment.items]
 
 
@@ -590,14 +592,15 @@ async def test_sensor_items_carry_the_check_schedule(switch_on: None) -> None:
         )
         await session.commit()
     async with get_sessionmaker()() as session:
-        assignment = await materialize_assignment(
-            session,
-            tenant_id=_TENANT,
-            runner_name="runner-a",
-            principal=_principal(),
-            runner_package_set=wire_empty_digest(),
-            runner_features=frozenset({wire.FEATURE_SCHEDULED_CHECKS}),
-        )
+        with bound_target_view(WHOLE_TENANT):
+            assignment = await materialize_assignment(
+                session,
+                tenant_id=_TENANT,
+                runner_name="runner-a",
+                principal=_principal(),
+                runner_package_set=wire_empty_digest(),
+                runner_features=frozenset({wire.FEATURE_SCHEDULED_CHECKS}),
+            )
     items = {item.check_ref: item for item in assignment.items}
     assert items[str(every_minute)].interval_seconds == 60
     assert items[str(every_minute)].cron_expr is None

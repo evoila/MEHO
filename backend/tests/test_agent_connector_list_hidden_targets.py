@@ -4,9 +4,11 @@
 """A hosted agent with a connector list gets ``no_target`` for a target
 outside its list.
 
-With a ``connectors`` list on the agent's toolset, a name or alias that
-fits only targets outside the list answers ``no_target`` with no close
-names. This holds for ``call_operation``,
+With a ``connectors`` list on the agent's toolset, a target outside the
+list is no target for the agent: a name or alias that fits only targets
+outside the list gets the answer of a name that no target has, and the
+close names come only from targets inside the list. A name or alias that
+also fits a target inside the list finds that target. This holds for ``call_operation``,
 ``preview_operation``, the ``target`` filter of ``meho_connector_list`` and
 the docs tools: all of them look the target up with the target resolver.
 
@@ -206,14 +208,15 @@ async def test_alias_of_a_target_inside_and_one_outside_names_only_the_inside_on
         }
     )
     with connector_limit(_ONLY_FENCE):
-        assert await _resolver_answer("shared") == ("ambiguous_target", ["mix-fence"])
+        # The alias finds the one target inside the list, by its own name.
+        assert await _resolver_answer("shared") == "mix-fence"
         assert await _resolver_answer("solo") == "mix-fence"
     assert await _resolver_answer("shared") == ("ambiguous_target", ["mix-fence", "mix-other"])
 
 
 @pytest.mark.asyncio
 async def test_name_of_an_outside_target_that_is_an_alias_inside_answers_no_target() -> None:
-    """The exact-name hit outside the list is refused; the lookup does not go on."""
+    """The exact-name hit outside the list is no hit; the alias step finds the target inside."""
     await _add_targets(
         {
             "xname": ("other", []),
@@ -221,7 +224,8 @@ async def test_name_of_an_outside_target_that_is_an_alias_inside_answers_no_targ
         }
     )
     with connector_limit(_ONLY_FENCE):
-        assert await _resolver_answer("xname") == ("no_target", [])
+        # Found by its own name, not by the word the caller typed.
+        assert await _resolver_answer("xname") == "alias-holder"
     assert await _resolver_answer("xname") == "xname"
 
 
@@ -243,7 +247,7 @@ async def test_alias_of_two_targets_inside_and_one_outside_names_only_the_inside
 
 @pytest.mark.asyncio
 async def test_shared_alias_outside_the_list_adds_no_close_name() -> None:
-    """A target inside the list whose name starts with the alias is not suggested."""
+    """The answer of a name that no target has: a target inside the list may be a close name."""
     await _add_targets(
         {
             "dup-out-a": ("other", ["dup"]),
@@ -252,13 +256,13 @@ async def test_shared_alias_outside_the_list_adds_no_close_name() -> None:
         }
     )
     with connector_limit(_ONLY_FENCE):
-        assert await _resolver_answer("dup") == ("no_target", [])
+        assert await _resolver_answer("dup") == ("no_target", ["dup-inside"])
     assert await _resolver_answer("dup") == ("ambiguous_target", ["dup-out-a", "dup-out-b"])
 
 
 @pytest.mark.asyncio
 async def test_name_and_alias_of_one_target_outside_the_list_add_no_close_name() -> None:
-    """Targets inside the list whose names start with the name or alias are not suggested."""
+    """The answer of a name that no target has: targets inside the list may be close names."""
     await _add_targets(
         {
             "one-out": ("other", ["one-al"]),
@@ -267,8 +271,8 @@ async def test_name_and_alias_of_one_target_outside_the_list_add_no_close_name()
         }
     )
     with connector_limit(_ONLY_FENCE):
-        assert await _resolver_answer("one-out") == ("no_target", [])
-        assert await _resolver_answer("one-al") == ("no_target", [])
+        assert await _resolver_answer("one-out") == ("no_target", ["one-out-inside"])
+        assert await _resolver_answer("one-al") == ("no_target", ["one-al-inside"])
     assert await _resolver_answer("one-out") == "one-out"
     assert await _resolver_answer("one-al") == "one-out"
 
@@ -287,16 +291,17 @@ async def _near_match_names(query: str) -> list[str]:
 async def test_near_matches_with_a_list_only_leave_out_targets_outside_it(
     hidden_count: int,
 ) -> None:
-    """The list adds no near-match and keeps the order of the answer without a list."""
+    """The near-match names come only from targets inside the list, up to five of them.
+
+    Targets outside the list never take the place of one inside it.
+    """
     hidden = {f"near-{i}": ("other", []) for i in range(hidden_count)}
     await _add_targets({"near-a": ("fence", []), **hidden, "near-z": ("fence", [])})
     without_list = await _near_match_names("near-")
     with connector_limit(_ONLY_FENCE):
         with_list = await _near_match_names("near-")
     assert len(without_list) <= 5
-    assert with_list == [n for n in without_list if n in {"near-a", "near-z"}]
-    if hidden_count == 2:
-        assert sorted(with_list) == ["near-a", "near-z"]
+    assert with_list == ["near-a", "near-z"]
 
 
 # --- call_operation and preview_operation -------------------------------------

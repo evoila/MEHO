@@ -94,13 +94,13 @@ approval card (:func:`~meho_backplane.policy.stamp.keep_rule`).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
-from typing import Any, Final, NamedTuple, cast
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
 import structlog
 
 from meho_backplane.auth.caller_kind import caller_kind
-from meho_backplane.auth.delegation import resolve_actor_sub
+from meho_backplane.auth.delegation import acting_agent_login, resolve_actor_sub
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole, is_human_principal
 from meho_backplane.auth.permissions import matched_grant, resolve_verdict
 from meho_backplane.db.engine import get_sessionmaker
@@ -117,13 +117,17 @@ from meho_backplane.policy.model import (
     Cover,
     ModelAnswer,
     PolicyCells,
-    cells_of,
+    cells_for_call,
     column_of,
     decide,
     stricter,
 )
 from meho_backplane.policy.stamp import RuleStamp, keep_rule
+from meho_backplane.policy.store import connector_id_of
 from meho_backplane.targets.high_risk import is_high_risk
+
+if TYPE_CHECKING:
+    from meho_backplane.operations.approval_queue import ApprovePolicy
 
 __all__ = [
     "REALM_NOT_KNOWN",
@@ -282,8 +286,13 @@ class _Inputs:
     cells: PolicyCells
     limits: AgentLimits
     op_rule: Any
+    #: The policy files of this decision, as the approve rule reads them.
+    approve_policy: ApprovePolicy
     #: An agent, a service login or a hosted run whose role is below the operation's role.
     below_role: bool = False
+    #: The wait reason's words for each run approval that lists the call but
+    #: does not cover it; the cover lookup fills it, and the wait reason has the first.
+    refused_run_approvals: list[str] = field(default_factory=list)
 
 
 def _ask(inputs: _Inputs, column: str, cover: Cover | None = None) -> ModelAnswer:
@@ -370,15 +379,7 @@ def _agents(operator: Operator, actor_sub: str | None) -> list[Operator]:
     if operator.principal_kind is PrincipalKind.AGENT:
         agents.append(operator)
     if actor_sub is not None:
-        agents.append(
-            operator.model_copy(
-                update={
-                    "sub": actor_sub,
-                    "principal_kind": PrincipalKind.AGENT,
-                    "client_id": actor_sub,
-                }
-            )
-        )
+        agents.append(acting_agent_login(operator, actor_sub))
     return agents
 
 
@@ -470,8 +471,12 @@ async def _input_needs_person(facts: CallFacts) -> bool:
     return refusal is not None
 
 
-async def _cover(facts: CallFacts) -> tuple[Cover, str] | None:
-    """A live standing grant or run approval that covers a waiting service call."""
+async def _cover(facts: CallFacts, inputs: _Inputs) -> tuple[Cover, str] | None:
+    """A live standing grant or run approval that covers a waiting service call.
+
+    A run approval's cover asks the approve rule at the level in force and
+    with the policy files of this decision (*inputs*).
+    """
     from meho_backplane.operations._validate import _grant_or_run_approval
     from meho_backplane.operations.grant_cover_check import grant_cover_refusal
 
@@ -494,11 +499,16 @@ async def _cover(facts: CallFacts) -> tuple[Cover, str] | None:
         preview_hash=facts.preview_hash,
         params=facts.params,
         decide_only=facts.decide_only,
+        level=inputs.level.level,
+        policy=inputs.approve_policy,
+        refused=inputs.refused_run_approvals,
     )
     return cleared
 
 
-async def _cover_in_an_ordinary_realm(facts: CallFacts) -> tuple[Cover, str] | None:
+async def _cover_in_an_ordinary_realm(
+    facts: CallFacts, inputs: _Inputs
+) -> tuple[Cover, str] | None:
     """With no params: the grant or run approval that would cover the call in an ordinary realm.
 
     A call with no params does not name the realm it writes, so the input check
@@ -528,6 +538,8 @@ async def _cover_in_an_ordinary_realm(facts: CallFacts) -> tuple[Cover, str] | N
         preview_hash=facts.preview_hash,
         params=None,
         decide_only=True,
+        level=inputs.level.level,
+        policy=inputs.approve_policy,
     )
 
 
@@ -552,12 +564,12 @@ async def _caller_answer(
         and not inputs.below_role
         and _coverable(answer)
     ):
-        found = await _cover(facts)
+        found = await _cover(facts, inputs)
         if found is not None:
             covered = _ask(inputs, column, found[0])
             if covered.answer == "run":
                 return covered, found[1]
-        realm_cover = await _cover_in_an_ordinary_realm(facts)
+        realm_cover = await _cover_in_an_ordinary_realm(facts, inputs)
         if realm_cover is not None and _ask(inputs, column, realm_cover[0]).answer == "run":
             # A cover lets the call run in an ordinary realm only: it waits, and says both cases.
             return ModelAnswer("wait", REALM_RULE), None
@@ -620,6 +632,8 @@ async def _wait(
         )
         if hint is not None:
             reason = f"{reason}; {hint}"
+        if inputs.refused_run_approvals:
+            reason = f"{reason}; {inputs.refused_run_approvals[0]}"
     _stamp(answer.rule, "wait", level, text)
     return CallDecision(PermissionVerdict.NEEDS_APPROVAL, reason, answer.rule, level)
 
@@ -638,6 +652,8 @@ def machine_call(operator: Operator, actor_sub: str | None) -> bool:
 
 
 async def _inputs(facts: CallFacts, actor_sub: str | None) -> _Inputs:
+    from meho_backplane.operations.approval_queue import ApprovePolicy
+
     operator, descriptor = facts.operator, facts.descriptor
     machine = machine_call(operator, actor_sub)
     level = facts.level
@@ -646,15 +662,25 @@ async def _inputs(facts: CallFacts, actor_sub: str | None) -> _Inputs:
             operator.tenant_id, descriptor, facts.target, facts.params, machine=machine
         )
     documents = facts.documents or await _policy_documents(operator)
-    cells, limits, _ = cells_of(documents.install, documents.tenant)
+    role = model_role(operator)
+    resolved_connector = facts.connector_id
+    if not resolved_connector and descriptor.impl_id and descriptor.version:
+        resolved_connector = connector_id_of(descriptor)
+    cells, limits = cells_for_call(
+        documents.install,
+        documents.tenant,
+        role=role,
+        connector_id=resolved_connector,
+    )
     below_role = machine and role_floor_denial(descriptor.op_id, operator.tenant_role) is not None
     return _Inputs(
         level=level,
-        role=model_role(operator),
+        role=role,
         # No agent rule counts for an open row, and none below the operation's role.
         cells=PolicyCells.default() if is_open_row(descriptor) or below_role else cells,
         limits=limits,
         op_rule=operation_rule_for(descriptor.op_id, documents.install, documents.tenant),
+        approve_policy=ApprovePolicy(documents.install, documents.tenant),
         below_role=below_role,
     )
 

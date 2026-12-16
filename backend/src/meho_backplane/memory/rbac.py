@@ -103,6 +103,11 @@ class MemoryRbacResolver:
     substitute a fake resolver. Production callers do not need to
     instantiate this directly -- the service builds one internally
     when not injected.
+
+    Every role check here and in :func:`assert_can_promote` reads
+    :attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`:
+    a platform admin counts as ``tenant_admin`` in every tenant, whatever
+    their role group there is.
     """
 
     def can_write(
@@ -129,7 +134,7 @@ class MemoryRbacResolver:
         scope -- the role's name is load-bearing for the rest of the
         backplane and memory writes are no exception.
         """
-        if operator.tenant_role is TenantRole.READ_ONLY:
+        if operator.effective_tenant_role is TenantRole.READ_ONLY:
             return False
         if scope in TARGET_SCOPED and target_name is None:
             # Service layer catches this earlier with a clearer error;
@@ -137,7 +142,7 @@ class MemoryRbacResolver:
             # adapter) cannot bypass.
             return False
         if scope is MemoryScope.TENANT:
-            return operator.tenant_role is TenantRole.TENANT_ADMIN
+            return operator.effective_tenant_role is TenantRole.TENANT_ADMIN
         return True
 
     def can_read(
@@ -339,14 +344,23 @@ def assert_can_promote(
             f"legal widening (must be one of: user -> user-tenant -> tenant, or "
             f"user -> user-target -> target)"
         )
+    _assert_role_for_step(operator, source_scope, target_scope, target_id)
 
+
+def _assert_role_for_step(
+    operator: Operator,
+    source_scope: MemoryScope,
+    target_scope: MemoryScope,
+    target_id: str | None,
+) -> None:
+    """The role check of one legal step of the ladder (:func:`assert_can_promote`)."""
     if target_scope is MemoryScope.TENANT:
         # `* -> tenant` always requires tenant_admin. Promotion to a
         # tenant-shared scope is the most authority-sensitive verb in
         # the whole memory surface; consumer-needs.md §G5 is explicit
         # that tenant-scope memories are "real organisational state --
         # others depend on it".
-        if operator.tenant_role is not TenantRole.TENANT_ADMIN:
+        if operator.effective_tenant_role is not TenantRole.TENANT_ADMIN:
             _log.warning(
                 "insufficient_promotion_authority",
                 operator_sub=operator.sub,
@@ -365,7 +379,7 @@ def assert_can_promote(
         # the gap stays loud -- consumer-needs.md §G5 names target-
         # shared memory as a privileged surface, and a silent 403 here
         # would mask the missing ACL plumbing.
-        if operator.tenant_role is TenantRole.TENANT_ADMIN:
+        if operator.effective_tenant_role is TenantRole.TENANT_ADMIN:
             return
         raise NotImplementedError(
             "per-target promotion ACL needs G0.3 #224; v0.2 falls back to "
@@ -381,7 +395,7 @@ def assert_can_promote(
         # this step. The tenant-boundary check (operator and source row
         # share tenant_id) lives in the T4 route, not here -- this
         # helper trusts the caller has resolved that already.
-        if operator.tenant_role is TenantRole.READ_ONLY:
+        if operator.effective_tenant_role is TenantRole.READ_ONLY:
             _log.warning(
                 "insufficient_promotion_authority",
                 operator_sub=operator.sub,
@@ -401,7 +415,7 @@ def assert_can_promote(
         # production caller without target_id is a bug -- the T4 route
         # passes the operator-supplied target_name from the request
         # body so the field is always present here.
-        if operator.tenant_role is TenantRole.READ_ONLY:
+        if operator.effective_tenant_role is TenantRole.READ_ONLY:
             _log.warning(
                 "insufficient_promotion_authority",
                 operator_sub=operator.sub,
@@ -421,5 +435,5 @@ def assert_can_promote(
     # isn't updated to match, fail loud rather than silently allow.
     raise NotImplementedError(
         f"promotion to {target_scope.value!r} is in the ladder but has no "
-        f"authority branch in assert_can_promote; update both together"
+        f"authority branch in _assert_role_for_step; update both together"
     )

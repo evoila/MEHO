@@ -34,6 +34,7 @@ from meho_backplane.operations.ingest import (
     ConnectorNotFoundError,
     LegacyTenantConnectorCopyError,
 )
+from meho_backplane.operations.op_policy import OpPolicyEditError
 
 __all__ = ["request_policy_edit_from_tool"]
 
@@ -75,6 +76,12 @@ async def request_policy_edit_from_tool(
         raise_invalid_params_for_legacy_tenant_copy(exc)
     except ConnectorNotFoundError as exc:
         raise_invalid_params_for_connector_not_found(exc)
+    except OpPolicyEditError as exc:
+        # A refusal of the edit's rules names its code, as the refusals above do.
+        raise McpInvalidParamsError(
+            f"meho_connector_edit_op: {exc.code}: {exc}",
+            data={"error_code": exc.code},
+        ) from exc
     except ValueError as exc:
         raise_invalid_params_for_edit_value_error(exc)
     status = str(result.get("status"))

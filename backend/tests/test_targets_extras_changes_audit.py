@@ -57,6 +57,7 @@ from meho_backplane.operations.approval_queue import (
     resume_dispatch_after_approval,
 )
 from meho_backplane.targets import keycloak_realm_warnings as realm_warnings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.extras_limits import EXTRAS_MAX_DEPTH
 from tests._people_behind_helpers import give_known_person
 from tests.test_targets_extras_changes import (
@@ -346,7 +347,8 @@ async def test_the_card_realm_warnings_use_the_merged_map() -> None:
         params={"target_id": str(row.id), "extras_changes": {"managed_realm": "master"}},
     )
 
-    warnings = await targets_update_card_warnings(ctx)
+    with bound_target_view(WHOLE_TENANT):
+        warnings = await targets_update_card_warnings(ctx)
 
     assert len(warnings) == 1
     assert "admin realm" in warnings[0]

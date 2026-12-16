@@ -12,8 +12,7 @@ says so (``service_grants.never_covered_reason``), for the classes
   taken from the registry, plus an ingested row that stores the class and
   ingested rows whose op id is declared with a class. With a live
   standing grant, a live run approval and an agent grant row that name it,
-  each call that waits for a person still waits, and the shadow evaluator
-  gives the same answer as the policy gate. A new operation of one of
+  each call that waits for a person still waits. A new operation of one of
   these classes is covered with no new test line.
 * A step of a multi-step operation that makes a credential waits, also
   when a standing grant and a run approval name the step.
@@ -66,7 +65,6 @@ from meho_backplane.operations import (
     reset_dispatcher_caches,
 )
 from meho_backplane.operations._audit import work_ref_var
-from meho_backplane.operations._lookup import lookup_descriptor
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.composite import (
     approved_run_var,
@@ -87,10 +85,9 @@ from meho_backplane.operations.service_grants import (
     credential_grant_reason,
 )
 from meho_backplane.operations.typed_register import run_typed_op_registrars
-from meho_backplane.policy.evaluate import Verdict
-from meho_backplane.policy.shadow import evaluate_call
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._run_after_approval_helpers import as_the_asker
 
 _TENANT = uuid.uuid4()
@@ -101,12 +98,6 @@ _MINT = "vault.token.create"
 _STORED_WRITE = "POST:/v1/example/users/{id}/passphrase"
 _DECLARED_WRITE = "PUT:/v1/example/service-keys/{id}"
 _DECLARED_USE = "GET:/v1/example/guests/{id}/files"
-
-_FROM_TODAY = {
-    PermissionVerdict.AUTO_EXECUTE: Verdict.RUN,
-    PermissionVerdict.NEEDS_APPROVAL: Verdict.WAIT,
-    PermissionVerdict.DENY: Verdict.DENY,
-}
 
 
 @pytest.fixture(autouse=True)
@@ -235,41 +226,10 @@ async def _name_in_every_grant(rows: list[EndpointDescriptor]) -> None:
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
-
-
-async def _today_and_shadow(
-    operator: Operator, row: EndpointDescriptor
-) -> tuple[PermissionVerdict, str, Verdict]:
-    descriptor = await lookup_descriptor(
-        tenant_id=_TENANT,
-        product=row.product,
-        version=row.version,
-        impl_id=row.impl_id,
-        op_id=row.op_id,
-    )
-    assert descriptor is not None, row.op_id
-    connector_id = connector_id_of(descriptor)
-    token = work_ref_var.set(_RUN)
-    try:
-        today, reason = await policy_gate(
-            operator=operator,
-            descriptor=descriptor,
-            target=None,
-            connector_id=connector_id,
-            decide_only=True,
-        )
-        shadow = await evaluate_call(
-            operator=operator,
-            descriptor=descriptor,
-            target=None,
-            connector_id=connector_id,
-            decide_only=True,
-        )
-    finally:
-        work_ref_var.reset(token)
-    return today, reason or "", shadow.verdict
 
 
 @pytest.mark.asyncio
@@ -322,10 +282,6 @@ async def test_an_agent_auto_execute_row_never_runs_a_safe_credential_call(op_id
         operator=_agent(), descriptor=descriptor, target=None, connector_id="vault-1.x"
     )
     assert verdict is PermissionVerdict.NEEDS_APPROVAL, reason
-    shadow = await evaluate_call(
-        operator=_agent(), descriptor=descriptor, target=None, connector_id="vault-1.x"
-    )
-    assert shadow.verdict is Verdict.WAIT
 
 
 @pytest.mark.asyncio
@@ -513,14 +469,6 @@ async def test_a_service_call_of_a_safe_credential_op_waits(
         decide_only=True,
     )
     assert verdict is PermissionVerdict.NEEDS_APPROVAL, reason
-    shadow = await evaluate_call(
-        operator=_service(),
-        descriptor=descriptor,
-        target=None,
-        connector_id="example-rest-1.0",
-        decide_only=True,
-    )
-    assert shadow.verdict is Verdict.WAIT
 
 
 @pytest.mark.asyncio
@@ -544,14 +492,6 @@ async def test_a_service_call_of_a_safe_op_with_no_secret_value_runs(op_id: str)
         decide_only=True,
     )
     assert verdict is PermissionVerdict.AUTO_EXECUTE, reason
-    shadow = await evaluate_call(
-        operator=_service(),
-        descriptor=descriptor,
-        target=None,
-        connector_id="example-rest-1.0",
-        decide_only=True,
-    )
-    assert shadow.verdict is Verdict.RUN
 
 
 @pytest.mark.asyncio
@@ -560,6 +500,8 @@ async def test_a_service_call_of_a_safe_op_with_no_secret_value_runs(op_id: str)
 async def test_an_approved_run_does_not_cover_a_step_that_makes_a_credential(
     operator: Operator, safety_level: str
 ) -> None:
+    if operator.principal_kind is PrincipalKind.AGENT:
+        await give_read_everything(_TENANT, operator.sub)
     token = approved_run_var.set(True)
     try:
         result = await as_the_asker(

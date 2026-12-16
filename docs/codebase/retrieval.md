@@ -197,7 +197,7 @@ a user-scoped memory row the caller does not own.
 The word half uses `plainto_tsquery`, so a passage needs **every** word
 of the question. A long question almost never gets a word score. The
 switch `KB_SEARCH_PLAIN_SENTENCES` (setting `kb_search_plain_sentences`,
-off by default, listed by `GET /version`) adds a fallback:
+on by default, listed by `GET /version`) adds a fallback:
 
 - It applies only when `source="kb"` (this includes the passage rows and
   the shared scope). With the switch off, nothing changes.
@@ -358,7 +358,7 @@ lowest-ranked hits are left out, `delivery` is `partial` and
 `omitted_hits` says how many. A passage is never cut. Snippets,
 passage texts and heading titles are wrapped as untrusted text.
 
-**Key-word hint (`KB_SEARCH_WORD_HINT`, off by default).** The word half
+**Key-word hint (`KB_SEARCH_WORD_HINT`, on by default).** The word half
 of the search needs every word of the question in one passage, so a pasted
 ticket sentence often gets no word score. With the switch on, the `query`
 text of the tool tells the agent to search with a few key words and to
@@ -389,10 +389,10 @@ MEHO says nothing about it except the warning at start.
    (one row: `model`, `dimension`, `updated_at`; migration `0182` writes the
    model the install runs at upgrade). On a difference it logs
    `embedding_model_mismatch` with both names and still starts. Only when
-   the switch `EMBEDDING_MODEL_HEALTH_CHECK` is on (off by default) does it
+   the switch `EMBEDDING_MODEL_HEALTH_CHECK` is on (on by default) does it
    also add the readiness check `embedding_model` with the same text. With
-   the switch off, or when the models match, there is no such check, so the
-   health answer (and the `meho_status` tool) is the same as before.
+   the switch off, or when the models match, there is no such check in the
+   health answer (and the `meho_status` tool).
    `GET /version` lists the switch with the other agent switches.
 3. In the backplane container run
    `python -m meho_backplane.retrieval.reembed`. Options: `--dry-run`
@@ -431,8 +431,8 @@ MEHO says nothing about it except the warning at start.
    warning." Restart MEHO to clear the warning (and, with the switch on,
    the readiness check).
 
-Turn the switch `EMBEDDING_MODEL_HEALTH_CHECK` on when you change the
-model, and run the re-embed command.
+Keep the switch `EMBEDDING_MODEL_HEALTH_CHECK` on (the default) when you
+change the model, and run the re-embed command.
 
 The command runs only inside the backplane container, like the database
 migration. It has no REST route, no CLI verb and no MCP tool, so it writes

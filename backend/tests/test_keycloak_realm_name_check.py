@@ -47,6 +47,7 @@ from meho_backplane.connectors.keycloak.session import (
 )
 from meho_backplane.connectors.targets.ops import targets_register
 from meho_backplane.connectors.targets.update import targets_update
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.keycloak_realm_warnings import keycloak_realm_warnings
 from meho_backplane.targets.required_extras import check_keycloak_managed_realm, realm_name_problem
 
@@ -192,9 +193,14 @@ async def test_targets_register_and_update_ops_refuse_a_realm_that_is_not_plain(
         everything = mock.route().respond(200)
         with pytest.raises(ValueError, match=r"extras\.managed_realm"):
             await targets_register(_admin(), None, _body("kc-op-new", realm))
-        with pytest.raises(ValueError, match=r"extras\.managed_realm"):
+        with (
+            pytest.raises(ValueError, match=r"extras\.managed_realm"),
+            bound_target_view(WHOLE_TENANT),
+        ):
             await targets_update(
-                _admin(), None, {"target_id": str(existing.id), "extras": {"managed_realm": realm}}
+                _admin(),
+                None,
+                {"target_id": str(existing.id), "extras": {"managed_realm": realm}},
             )
     assert not everything.called
 
@@ -424,9 +430,10 @@ def test_create_and_update_answer_with_the_warning(client: TestClient) -> None:
 async def test_targets_ops_answer_with_the_warning_only_when_there_is_one() -> None:
     plain = await targets_register(_admin(), None, _body("kc-op-plain", "example"))
     risky = await targets_register(_admin(), None, _body("kc-op-risky", "master"))
-    updated = await targets_update(
-        _admin(), None, {"target_id": plain["target_id"], "extras": {"managed_realm": "meho"}}
-    )
+    with bound_target_view(WHOLE_TENANT):
+        updated = await targets_update(
+            _admin(), None, {"target_id": plain["target_id"], "extras": {"managed_realm": "meho"}}
+        )
     assert "warnings" not in plain
     assert "admin realm" in risky["warnings"][0]
     assert "realm MEHO itself signs in with" in updated["warnings"][0]

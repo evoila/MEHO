@@ -51,6 +51,7 @@ from meho_backplane.operations.dispatcher import dispatch
 from meho_backplane.operations.gateway_commands import MintRefusalCode, mint_gateway_command
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 _CONNECTOR_ID = "winsrv-ssh-2022.x"
 _TENANT_ID = UUID("00000000-0000-0000-0000-000000003288")
@@ -282,6 +283,7 @@ async def test_full_governed_flow_park_approve_resume() -> None:
 async def test_agent_principal_waits_for_a_person() -> None:
     recorder = _RecordingWinsrvConnector()
     await _bootstrap(recorder)
+    await give_read_everything(_TENANT_ID, "agent-1")
 
     result = await dispatch(
         operator=_make_operator(sub="agent-1", principal_kind=PrincipalKind.AGENT),

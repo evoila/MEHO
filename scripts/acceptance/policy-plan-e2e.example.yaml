@@ -115,12 +115,12 @@ callers:
   # The login that a standing grant covers. MEHO reads standing grants only
   # for a service login, so this must be a login with kind: service. The
   # runner counts a check only after MEHO itself shows principal_kind:
-  # service on a request of this login. For a destructive operation MEHO
-  # reads only a delete grant. The case counts only with an active delete
-  # grant for this login, the destructive operation under levels, its
-  # target, and the connector that MEHO picks for the call (connector_id of
-  # the preview). The runner reads the grants first, and again for each
-  # check: for a real call right before it sends the call.
+  # service on a request of this login. For a destructive operation the case
+  # counts with any active standing grant for this login, the destructive
+  # operation under levels, its target, and the connector that MEHO picks for
+  # the call (connector_id of the preview); the call must still wait. The
+  # runner reads the grants first, and again for each check: for a real call
+  # right before it sends the call.
   service_agent_with_grant: demo-service
 
 # Who approves: the login of each role. Each reads the requests of the run.
@@ -226,4 +226,29 @@ missing_attribute:
   import_no_preview:
     connector: demo-rest-1.0
     op_id: "POST:/items/{id}/tune"
+    target: demo-lab-a
+
+# One operation for each rule of the plan's high-risk raise (high_risk).
+# Each one changes rights, or writes or makes a credential, and is stored
+# below destructive. high_risk_target runs on a target with the mark "high
+# risk"; inside_meho is an operation of MEHO itself. Only a preview is sent.
+high_risk:
+  high_risk_target:
+    connector: demo-rest-1.0
+    op_id: demo.role.grant
+    target: demo-lab-marked
+
+# One imported operation for each cell of the plan's table of the level of
+# an imported operation (imported_level), keyed <stored>:<facts>: stored at
+# <stored>, with confirmed facts that give <facts>. Use a target without the
+# mark "high risk". Name only a cell that the install has an operation for.
+# Only a preview is sent.
+imported_level:
+  "safe:dangerous":
+    connector: demo-rest-1.0
+    op_id: "POST:/items/{id}/restart"
+    target: demo-lab-a
+  "dangerous:safe":
+    connector: demo-rest-1.0
+    op_id: "PUT:/items/{id}/quota"
     target: demo-lab-a

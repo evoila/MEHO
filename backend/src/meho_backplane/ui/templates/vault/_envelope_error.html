@@ -12,7 +12,7 @@
       visible (the index already guards this, but a stale HTMX fragment
       could still hit it).
     * ``status="awaiting_approval"`` -> the read asked to show secret
-      values, so it waits for a second person's approval. Nothing ran yet.
+      values, so it waits for approval. Nothing ran yet.
       After the approval, the "Show value" link opens the console's value
       page (``/ui/secret-values/{request_id}``), which runs the read once
       for the person who asked.
@@ -56,8 +56,8 @@
         <div>
           <h4 class="text-sm font-semibold">Waiting for approval</h4>
           <p class="text-xs [overflow-wrap:anywhere]">
-            Showing the values of a secret needs the approval of a second
-            person. The read has <span class="font-semibold">not</span> run yet.
+            Showing the values of a secret waits for approval. The read has
+            <span class="font-semibold">not</span> run yet.
             After the approval, click "Show value". It works once, within a
             short time after the approval.
           </p>

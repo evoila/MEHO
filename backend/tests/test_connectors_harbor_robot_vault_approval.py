@@ -49,6 +49,7 @@ from meho_backplane.operations.service_grants import (
     ServicePrincipalGrantService,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 from ._vault_fakes import install_fake_client
@@ -147,7 +148,8 @@ def _install_vault(monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> Any:
 
 async def _park(requester: Operator) -> UUID:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     parked = await dispatch(
         operator=requester,
         connector_id=_CONNECTOR_ID,

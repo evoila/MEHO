@@ -58,6 +58,7 @@ from meho_backplane.db.models import (
 )
 from meho_backplane.main import app
 from meho_backplane.operations._lookup import lookup_descriptor, parse_connector_id
+from meho_backplane.operations._preview import AGENT_REQUESTER_RECORD_KEY, REQUESTER_RECORD_KEY
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.approval_queue import (
@@ -75,6 +76,7 @@ from meho_backplane.policy.service import NO_CHANGE, POLICY_CHANGED, build_plan
 from meho_backplane.policy.stamp import take_rule
 from meho_backplane.settings import get_settings
 
+from ._fresh_sign_in_proof import fresh_proof
 from ._oidc_jwt_helpers import (
     DEFAULT_TENANT_ID,
     make_rsa_keypair,
@@ -199,8 +201,11 @@ async def _requests() -> list[ApprovalRequest]:
 
 
 async def _approve(request_id: uuid.UUID, approver: Operator) -> Any:
+    """Approve as *approver*, signed in just now (their own import needs a fresh sign-in)."""
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=approver)
+        request = await approve_request(
+            session, request_id, operator=approver, approval_auth=fresh_proof()
+        )
         await session.commit()
     return await resume_dispatch_after_approval(operator=approver, request=request)
 
@@ -705,15 +710,21 @@ async def test_a_platform_admin_imports_the_install_policy(
     assert result.result["applied"] is True
 
 
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("no_fresh_sign_in")
-@pytest.mark.parametrize(
-    "record",
-    [None, {"sub": "admin-a", "principal_kind": "agent", "platform_admin": False, "act": None}],
-)
-async def test_the_run_checks_the_recorded_requester_again(
-    client: TestClient, embedding: AsyncMock, record: dict[str, Any] | None
-) -> None:
+#: Marks the change "MEHO's own record of who asked, with the kind ``agent``".
+_OWN_RECORD_AS_AGENT = "own record as agent"
+
+_AGENT_RECORD: dict[str, Any] = {
+    "sub": "admin-a",
+    "principal_kind": "agent",
+    "platform_admin": False,
+    "act": None,
+}
+
+
+async def _import_with_a_changed_card(
+    client: TestClient, embedding: AsyncMock, change: dict[str, Any]
+) -> Any:
+    """Admin-a asks for the import, *change* edits its card, admin-b approves it."""
     await _setup(embedding)
     key = make_rsa_keypair("kid-pol-record")
     with respx.mock as r:
@@ -724,13 +735,68 @@ async def test_the_run_checks_the_recorded_requester_again(
         row = await session.get(ApprovalRequest, request_id)
         assert row is not None
         effect = dict(row.proposed_effect)
-        effect["permission_preflight"] = None if record is None else {"requester": record}
+        for name, value in change.items():
+            if value is None:
+                effect.pop(name, None)
+            elif value == _OWN_RECORD_AS_AGENT:
+                effect[name] = {**effect[name], "principal_kind": "agent"}
+            else:
+                effect[name] = value
         row.proposed_effect = effect
         await session.commit()
-    result = await _approve(request_id, _admin("admin-b"))
+    return await _approve(request_id, _admin("admin-b"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_fresh_sign_in")
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        pytest.param(
+            {
+                "permission_preflight": None,
+                REQUESTER_RECORD_KEY: None,
+                AGENT_REQUESTER_RECORD_KEY: None,
+            },
+            "requester_record_missing",
+            id="the own record and the block are gone",
+        ),
+        pytest.param(
+            {REQUESTER_RECORD_KEY: _OWN_RECORD_AS_AGENT},
+            IMPORT_NEEDS_PERSON,
+            id="the own record says an agent",
+        ),
+    ],
+)
+async def test_the_run_checks_the_recorded_requester_again(
+    client: TestClient, embedding: AsyncMock, change: dict[str, Any], reason: str
+) -> None:
+    result = await _import_with_a_changed_card(client, embedding, change)
     assert result.status != "ok"
-    assert IMPORT_NEEDS_PERSON in str(result.error) + str(result.extras)
+    assert reason in str(result.error) + str(result.extras)
     assert await _stored() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_fresh_sign_in")
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"permission_preflight": None}, id="the block of the operation is gone"),
+        pytest.param(
+            {"permission_preflight": {"requester": _AGENT_RECORD}},
+            id="the block of the operation says an agent",
+        ),
+    ],
+)
+async def test_a_card_whose_own_record_says_a_person_imports_the_file(
+    client: TestClient, embedding: AsyncMock, change: dict[str, Any]
+) -> None:
+    """MEHO's own record of who asked decides; the block of the operation does not."""
+    result = await _import_with_a_changed_card(client, embedding, change)
+    assert result.status == "ok", result
+    assert result.result["applied"] is True
+    assert await _stored() is not None
 
 
 @pytest.mark.asyncio

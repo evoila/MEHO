@@ -33,11 +33,24 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from uuid import UUID
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations.ingest.catalog import op_allowlist_for
+from meho_backplane.operations.ingest.rules_version import stored_rules_version_for
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto
 
-__all__ = ["DroppedOp", "OpAllowlistResult", "apply_op_allowlist"]
+__all__ = [
+    "DroppedOp",
+    "OpAllowlistResult",
+    "apply_op_allowlist",
+    "disallowed_ingested_op_ids",
+    "is_ingested_row_allowed",
+    "remove_disallowed_ingested_rows",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,3 +106,94 @@ def apply_op_allowlist(
         else:
             dropped.append(DroppedOp(method=method, path=path))
     return OpAllowlistResult(kept=tuple(kept), dropped=tuple(dropped))
+
+
+async def remove_disallowed_ingested_rows(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    product: str,
+    version: str,
+    impl_id: str,
+    rules_version: str | None,
+) -> tuple[str, ...]:
+    """Delete previously stored ingested rows that the resolved allowlist forbids.
+
+    When an earlier import under a patch label skipped the catalog allowlist
+    and persisted forbidden operations (either enabled or staged), a re-import
+    deletes those stored ingested rows within the same tenant/connector
+    transaction so neither live dispatch nor a later ``enable_connector``
+    cascade can expose them. Typed rows and other tenants' rows are never
+    touched.
+    """
+    allow = op_allowlist_for(product, rules_version or version)
+    if allow is None:
+        return ()
+    tenant_filter = (
+        EndpointDescriptor.tenant_id.is_(None)
+        if tenant_id is None
+        else EndpointDescriptor.tenant_id == tenant_id
+    )
+    stmt = select(EndpointDescriptor).where(
+        tenant_filter,
+        EndpointDescriptor.product == product,
+        EndpointDescriptor.version == version,
+        EndpointDescriptor.impl_id == impl_id,
+        EndpointDescriptor.source_kind == "ingested",
+    )
+    removed: list[str] = []
+    for row in (await session.execute(stmt)).scalars():
+        key = ((row.method or "").upper(), (row.path or "").split("?", 1)[0])
+        if key not in allow:
+            removed.append(row.op_id)
+            await session.delete(row)
+    return tuple(removed)
+
+
+def is_ingested_row_allowed(row: EndpointDescriptor) -> bool:
+    """Return ``False`` when an ingested row violates the resolved catalog allowlist.
+
+    Typed rows and products without a catalog allowlist return ``True``.
+    Propagates :exc:`UnknownRulesVersionError` when a cataloged product's
+    version label or stored ``rules_version`` no longer resolves in the live
+    catalog so bulk enable paths refuse and roll back instead of committing an
+    empty enabled group.
+    """
+    if row.source_kind != "ingested":
+        return True
+    rules = stored_rules_version_for(
+        product=row.product,
+        version=row.version,
+        impl_id=row.impl_id,
+        stored=row.rules_version,
+    )
+    allow = op_allowlist_for(row.product, rules or row.version)
+    if allow is None:
+        return True
+    key = ((row.method or "").upper(), (row.path or "").split("?", 1)[0])
+    return key in allow
+
+
+async def disallowed_ingested_op_ids(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    product: str,
+    version: str,
+    impl_id: str,
+) -> list[str]:
+    """Return ingested ``op_id`` values in scope that must never be enabled."""
+    tenant_filter = (
+        EndpointDescriptor.tenant_id.is_(None)
+        if tenant_id is None
+        else EndpointDescriptor.tenant_id == tenant_id
+    )
+    stmt = select(EndpointDescriptor).where(
+        tenant_filter,
+        EndpointDescriptor.product == product,
+        EndpointDescriptor.version == version,
+        EndpointDescriptor.impl_id == impl_id,
+        EndpointDescriptor.source_kind == "ingested",
+    )
+    rows = (await session.execute(stmt)).scalars()
+    return [row.op_id for row in rows if not is_ingested_row_allowed(row)]

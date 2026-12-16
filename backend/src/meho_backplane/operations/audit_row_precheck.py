@@ -66,7 +66,7 @@ CHECKED_TEXT_COLUMNS: Final[frozenset[str]] = INDEXED_TEXT_COLUMNS | {"path", "s
 #: Text columns that only ever get a fixed value from the code (a constant, an
 #: enum, or a value the table's CHECK rule limits). Nothing to check.
 #: ``policy_rule`` is the source and id of a policy rule, both fixed in the
-#: code (:mod:`meho_backplane.policy.evaluate`). ``secret_read_as`` is a login
+#: code (:mod:`meho_backplane.policy.stamp`). ``secret_read_as`` is a login
 #: id that :func:`~meho_backplane.auth.secret_read_as.record_secret_read_as`
 #: cuts to printable characters and a fixed length before it is kept.
 #: ``caller_kind`` is one of the five kinds of

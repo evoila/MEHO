@@ -45,6 +45,7 @@ from meho_backplane.main import app
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.registry import get_tool
 from meho_backplane.mcp.schemas import INVALID_PARAMS
+from tests._agent_grants import give_read_everything
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
     client_with_operator,  # noqa: F401 — pytest-discovered fixture
@@ -356,6 +357,7 @@ async def test_agent_principal_parks_as_needs_approval(
 ) -> None:
     """An agent-principal registration parks; no target row lands."""
     client, _op = _agent_admin_client
+    await give_read_everything(OPERATOR_TENANT_ID, "agent:onboarder")
     result = _register_call(
         client, 1, {"name": "agent-rke2", "product": "vault", "host": "vault.example"}
     ).json()["result"]

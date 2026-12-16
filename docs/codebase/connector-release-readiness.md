@@ -277,11 +277,11 @@ The fourteen rules (the rule name is in brackets):
 10. A `safe` operation is no write. It passes only when its row has the
     effect `read` and its id has no write word. The write words
     (`create`, `delete`, `set`, `start`, `power`, `save`, ...) are
-    `WRITE_WORDS` in `backend/src/meho_backplane/delete_names.py`, the
-    same module that holds the delete signs the standing-grant check
-    uses. The test
-    `backend/tests/test_delete_names.py` proves that every delete sign is
-    also a write word. The rule matches whole words between `.`, `_` and
+    `WRITE_WORDS` in `backend/tests/_write_words.py`. Only tests read
+    this list: no code of MEHO reads a name to decide what an operation
+    does. The test
+    `backend/tests/test_delete_names.py` proves that every delete sign
+    (`backend/src/meho_backplane/delete_names.py`) is also a write word. The rule matches whole words between `.`, `_` and
     `-`, so "set" inside "settings" does not count. A real read whose id
     holds a write word (for example `mssql.ha.sync-health`) goes into
     `READS_WITH_A_WRITE_WORD` at the top of the test, with a one-line

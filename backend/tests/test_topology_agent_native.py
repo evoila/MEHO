@@ -35,6 +35,7 @@ from meho_backplane.db.models import Sensor, Target, Tenant
 from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
 from meho_backplane.mcp.tools.topology_refresh import _refresh_handler
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.topology.advisory import build_operation_topology_advisory
 from meho_backplane.topology.observe import upsert_observed_topology
 from meho_backplane.topology.query import TopologyNodeListEntry
@@ -313,16 +314,19 @@ async def test_meho_topology_refresh_mcp_tool(monkeypatch: pytest.MonkeyPatch) -
         removed_edges=0,
         duration_ms=123.4,
     )
-    with patch(
-        "meho_backplane.mcp.tools.topology_refresh.refresh_target_topology",
-        new=AsyncMock(return_value=fake_res),
+    with (
+        patch(
+            "meho_backplane.mcp.tools.topology_refresh.refresh_target_topology",
+            new=AsyncMock(return_value=fake_res),
+        ),
+        bound_target_view(WHOLE_TENANT),
     ):
         out = await _refresh_handler(op, {"target": "vc-refresh-01"})
     assert out["target"] == "vc-refresh-01"
     assert out["added_nodes"] == 5
     assert out["added_edges"] == 7
 
-    with pytest.raises(McpInvalidParamsError):
+    with pytest.raises(McpInvalidParamsError), bound_target_view(WHOLE_TENANT):
         await _refresh_handler(op, {"target": "nonexistent-target"})
 
     with (
@@ -331,6 +335,7 @@ async def test_meho_topology_refresh_mcp_tool(monkeypatch: pytest.MonkeyPatch) -
             new=AsyncMock(side_effect=RefreshReadScopeDeniedError("out of scope")),
         ),
         pytest.raises(McpPermissionDeniedError),
+        bound_target_view(WHOLE_TENANT),
     ):
         await _refresh_handler(op, {"target": "vc-refresh-01"})
 
@@ -381,6 +386,7 @@ async def test_meho_topology_refresh_audit_row_carries_the_mcp_session(
             ),
             patch("meho_backplane.topology.refresh.ensure_refresh_in_read_scope", new=AsyncMock()),
             patch("meho_backplane.topology.refresh.forget_target_if_changed", new=AsyncMock()),
+            bound_target_view(WHOLE_TENANT),
         ):
             out = await _refresh_handler(op, {"target": "vc-session-01"})
     finally:

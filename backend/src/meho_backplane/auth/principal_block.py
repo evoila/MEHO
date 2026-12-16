@@ -40,6 +40,9 @@ Where it is checked (all through :func:`is_principal_blocked`):
   when that login is blocked;
 * an approved call, which does not run while the person who asked is
   blocked (:func:`~meho_backplane.operations.approval_queue.refuse_resume_if_asker_blocked`);
+* a call under a run approval, which that run approval does not cover
+  while the person who approved it is blocked
+  (:mod:`~meho_backplane.operations.run_approval_gate`);
 * each step of a multi-step operation;
 * a running call, at fixed points while it runs (:func:`raise_if_send_refused`).
   A call that reaches such a point while its login is blocked ends with
@@ -87,6 +90,7 @@ from meho_backplane.auth.principal_block_run import (
     in_cleanup,
     mark_request_sent,
     mark_step_refused,
+    run_agent_name,
     run_login,
     step_refused_in_run,
 )
@@ -149,10 +153,6 @@ def reason_is_valid(reason: str) -> bool:
     return 1 <= len(reason) <= REASON_MAX_LENGTH and bool(reason.strip())
 
 
-class PrincipalBlockUnavailableError(Exception):
-    """The block list could not be read, so MEHO cannot say if a login is blocked."""
-
-
 class PrincipalBlockWriteError(Exception):
     """A block or an unblock could not be written. The text is the type of the error only."""
 
@@ -167,6 +167,23 @@ class PrincipalBlockedStepError(Exception):
     def __init__(self, *, unavailable: bool) -> None:
         super().__init__("block list unreadable" if unavailable else PRINCIPAL_BLOCKED_MESSAGE)
         self.unavailable = unavailable
+
+
+class PrincipalBlockUnavailableError(PrincipalBlockedStepError):
+    """The block list could not be read, so MEHO cannot say if a login is blocked.
+
+    It is a :class:`PrincipalBlockedStepError` with ``unavailable`` true.
+    So when it leaves a check inside a running operation, the operation
+    stops with the answer of a list that cannot be read
+    (:func:`~meho_backplane.operations._principal_block_gate.refusal_for_blocked_step`):
+    ``principal_block_check_unavailable``, never the answer of a block. The
+    text of the error is what the raise gives, for example the type of a
+    database error.
+    """
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(unavailable=True)
+        self.args = args
 
 
 class CannotBlockSelfError(Exception):
@@ -342,22 +359,25 @@ async def is_operator_blocked(
 
 
 #: The logins each step of the running multi-step operation checks, besides
-#: its own operator: ``(sub, tenant_id)`` pairs. Empty outside a multi-step
-#: operation and outside an approved run.
-_step_logins_var: ContextVar[tuple[tuple[str, uuid.UUID | None], ...]] = ContextVar(
+#: its own operator: ``(sub, tenant_id, agent name)``. Empty outside a
+#: multi-step operation and outside an approved run.
+_step_logins_var: ContextVar[tuple[tuple[str, uuid.UUID | None, str | None], ...]] = ContextVar(
     "principal_block_step_logins", default=()
 )
 
 
 @contextmanager
-def checking_logins_for_steps(sub: str, tenant_id: uuid.UUID | None) -> Iterator[None]:
-    """Make every step and direct request in this block also check *sub*.
+def checking_logins_for_steps(
+    sub: str, tenant_id: uuid.UUID | None, agent_name: str | None = None
+) -> Iterator[None]:
+    """Make every step and direct request in this block also check *sub* and *agent_name*.
 
     Bound for the body of a multi-step operation with its operator, and for
-    an approved run with the person who asked, so a block made while the
-    run goes on stops its next step, also when the approver runs it.
+    an approved run with the one who asked, so a block made while the run
+    goes on stops its next step, also when the approver runs it. A block of
+    the agent name (``agent:<name>``) counts as well as a block of *sub*.
     """
-    token = _step_logins_var.set((*_step_logins_var.get(), (sub, tenant_id)))
+    token = _step_logins_var.set((*_step_logins_var.get(), (sub, tenant_id, agent_name)))
     try:
         yield
     finally:
@@ -365,20 +385,25 @@ def checking_logins_for_steps(sub: str, tenant_id: uuid.UUID | None) -> Iterator
 
 
 async def first_blocked_step_login(
-    sub: str, tenant_id: uuid.UUID | None, *, only_in_steps: bool = False
+    sub: str,
+    tenant_id: uuid.UUID | None,
+    *,
+    agent_name: str | None = None,
+    only_in_steps: bool = False,
 ) -> str | None:
     """The first blocked login of a step: *sub*, then each bound login.
 
-    Returns ``None`` when none is blocked. With *only_in_steps*, returns
-    ``None`` at once when no login is bound (not inside a multi-step
-    operation or an approved run). Raises
+    A login counts as blocked when its ``sub`` or its agent name is on the
+    list. Returns ``None`` when none is blocked. With *only_in_steps*,
+    returns ``None`` at once when no login is bound (not inside a
+    multi-step operation or an approved run). Raises
     :class:`PrincipalBlockUnavailableError` when the list cannot be read.
     """
     bound = _step_logins_var.get()
     if only_in_steps and not bound:
         return None
-    for login, login_tenant in ((sub, tenant_id), *bound):
-        if await is_principal_blocked(login, login_tenant):
+    for login, login_tenant, login_agent in ((sub, tenant_id, agent_name), *bound):
+        if await is_principal_blocked(login, login_tenant, agent_name=login_agent):
             return login
     return None
 
@@ -396,16 +421,23 @@ async def refusal_of_step(
     been refused in that time. The refusal is noted for the running
     operation, so the whole operation stops with it.
     """
-    return await _refusal_for_login(operator.sub, operator.tenant_id, only_in_steps=only_in_steps)
+    return await _refusal_for_login(
+        operator.sub,
+        operator.tenant_id,
+        agent_name=agent_name_of_token(operator),
+        only_in_steps=only_in_steps,
+    )
 
 
 async def _refusal_for_login(
-    sub: str, tenant_id: uuid.UUID | None, *, only_in_steps: bool
+    sub: str, tenant_id: uuid.UUID | None, *, agent_name: str | None, only_in_steps: bool
 ) -> PrincipalBlockedStepError | None:
     refusal = _earlier_refusal()
     if refusal is None:
         try:
-            blocked = await first_blocked_step_login(sub, tenant_id, only_in_steps=only_in_steps)
+            blocked = await first_blocked_step_login(
+                sub, tenant_id, agent_name=agent_name, only_in_steps=only_in_steps
+            )
         except PrincipalBlockUnavailableError:
             refusal = PrincipalBlockedStepError(unavailable=True)
         else:
@@ -443,7 +475,9 @@ async def raise_if_send_refused() -> None:
     login = run_login()
     if login is None or in_cleanup():
         return
-    refusal = await _refusal_for_login(login[0], login[1], only_in_steps=False)
+    refusal = await _refusal_for_login(
+        login[0], login[1], agent_name=run_agent_name(), only_in_steps=False
+    )
     if refusal is not None:
         _log.info("principal_block_send_refused", operator_sub=login[0])
         raise refusal
@@ -479,8 +513,16 @@ async def block_principal(
     reason: str,
     *,
     route: tuple[str, str] = ("POST", _REST_ROUTE),
-) -> BlockedPerson:
-    """Block *sub*: a login id or an agent name. The block row and its audit row commit together.
+) -> tuple[BlockedPerson, int]:
+    """Block *sub*: a login id or an agent name. Return the block and how many run approvals ended.
+
+    The block row, its audit row and the revoke of every live run approval
+    that *sub* approved in the block's scope commit together, each revoke
+    with its own audit row
+    (:func:`~meho_backplane.operations.run_approvals.end_for_blocked_approver`).
+    After the write, every approved request of *sub* that has not run is
+    ended in the block's scope
+    (:func:`~meho_backplane.operations.approval_queue.end_approved_requests_of_blocked_login`).
 
     A text that starts with ``agent:`` must name an agent in the admin's
     reach, else :class:`UnknownLoginError` and nothing is written. Every
@@ -512,7 +554,7 @@ async def block_principal(
         "blocked_by_sub": operator.sub,
         "blocked_at": now,
     }
-    await _database_step(
+    ended = await _database_step(
         lambda: _write_block(operator, values, route),
         event="principal_block_write_failed",
         operation="block",
@@ -521,11 +563,24 @@ async def block_principal(
         keep=(UnknownLoginError,),
     )
     reset_block_cache()
-    return BlockedPerson(sub, scope, reason, operator.sub, now)
+    # The block ends every approved request of the login that has not run.
+    from meho_backplane.operations.approval_queue import end_approved_requests_of_blocked_login
+
+    await end_approved_requests_of_blocked_login(
+        operator, sub, None if scope == BLOCK_SCOPE_ALL else operator.tenant_id
+    )
+    return BlockedPerson(sub, scope, reason, operator.sub, now), ended
 
 
-async def _write_block(operator: Operator, values: dict[str, Any], route: tuple[str, str]) -> None:
-    """Write the block row (insert, or update the row that is there) and its audit row."""
+async def _write_block(operator: Operator, values: dict[str, Any], route: tuple[str, str]) -> int:
+    """Write the block row (insert, or update the row that is there) and its audit row.
+
+    In the same transaction it revokes the live run approvals of the
+    blocked person, and returns how many.
+    """
+    # Imported here: the operations package imports this module.
+    from meho_backplane.operations.run_approvals import end_for_blocked_approver
+
     changed = {k: v for k, v in values.items() if k not in ("sub", "scope")}
     async with get_sessionmaker()() as session:
         await raise_if_unknown_agent(session, operator, values["sub"])
@@ -550,7 +605,11 @@ async def _write_block(operator: Operator, values: dict[str, Any], route: tuple[
                 "reason": values["reason"],
             },
         )
+        ended = await end_for_blocked_approver(
+            session, operator, values["sub"], values["tenant_id"], route
+        )
         await session.commit()
+    return ended
 
 
 def block_set_digest(blocks: Iterable[BlockedPerson]) -> str:

@@ -37,6 +37,7 @@ from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 from meho_backplane.operations._preview import PreviewContext
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 
 from ._vault_fakes import install_fake_client
 
@@ -569,6 +570,8 @@ async def test_person_and_agent_get_the_same_answer_without_the_secret(
 ) -> None:
     fake = _install_vault(monkeypatch)
     operator = _agent() if who == "agent" else _operator()
+    if who == "agent":
+        await give_read_everything(_TENANT, operator.sub)
     with respx.mock(assert_all_called=False) as mock:
         mock.post(_ROBOTS_URL).mock(return_value=respx.MockResponse(201, json=_HARBOR_ANSWER))
         result = await _dispatch(operator, dict(_PARAMS))

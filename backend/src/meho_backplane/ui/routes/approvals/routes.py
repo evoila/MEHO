@@ -142,10 +142,11 @@ from collections.abc import Awaitable, Callable
 from typing import Final
 
 import structlog
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
+from starlette.datastructures import FormData
 
 from meho_backplane.auth.approval_sign_in import (
     WEB_FRESH_SIGN_IN_REMEDIATION,
@@ -177,13 +178,13 @@ from meho_backplane.operations.approval_outcome_check import list_outcome_unknow
 from meho_backplane.operations.approval_presence import touch_applies
 from meho_backplane.operations.approval_queue import (
     MAX_REASON_LENGTH,
+    ApprovalAskerBlockedError,
     ApprovalGroupForbiddenError,
     ApprovalListOrder,
     ApprovalNotFoundError,
     ApprovalRequestAlreadyDecidedError,
     ApprovalRequestExpiredError,
     ApprovalRoleFloorError,
-    ApprovalSignInReusedError,
     ApprovalSignInTooOldError,
     ChainPosition,
     DelegatedDecisionForbiddenError,
@@ -240,6 +241,15 @@ from meho_backplane.ui.routes.approvals.run_watch import (
     start_approved_run,
 )
 from meho_backplane.ui.routes.approvals.sign_in import approve_sign_in_state, web_approval_auth
+from meho_backplane.ui.routes.approvals.step_limit import (
+    CountedClickRoute,
+    StepRefusal,
+    counted_click,
+    mark_refused,
+    refused_step_page,
+    refused_step_window,
+    typed,
+)
 from meho_backplane.ui.routes.approvals.touch_attempts import failed_start_note
 from meho_backplane.ui.routes.approvals.waiting import WaitingFirstPager
 from meho_backplane.ui.routes.work_ref_form import (
@@ -326,14 +336,12 @@ _MAX_REASON_LENGTH: Final[int] = MAX_REASON_LENGTH
 
 #: The known codes a refusal text can start with (``code: text``). Only
 #: these go to the ``error_code`` on the audit row of a refused click.
-REFUSAL_CODES: Final[frozenset[str]] = frozenset(
-    {"fresh_sign_in_required", "fresh_sign_in_already_used"}
-)
+REFUSAL_CODES: Final[frozenset[str]] = frozenset({"fresh_sign_in_required"})
 #: The ``error_code`` on the audit row of a refused click whose text does
 #: not start with a known code and a colon.
 REFUSED_CLICK_CODE: Final[str] = "approval_refused"
 
-#: Where a new sign-in for an approval brings the person back to.
+#: Where a fresh sign-in for an approval brings the person back to.
 _APPROVALS_PATH: Final[str] = "/ui/approvals"
 
 #: Module-level ``Depends`` closure for the operator-session gate. Built
@@ -415,11 +423,11 @@ async def _list_panel_for_session(
 ]:
     """List the pending requests for the bell panel, with chain steps (#3596).
 
-    When any change ticket (``work_ref``) has two or more pending requests,
-    the panel lists oldest first, so a chain reads in the order it was sent
-    and the approver meets step 1 before step 2. Otherwise it keeps the
-    newest-first order. Returns the rows, the step of each grouped row, and
-    the earlier steps of each row's ticket that did not run OK.
+    The panel always lists newest first, so a new request shows at the top.
+    A row of a change ticket (``work_ref``) with two or more pending
+    requests still shows its "Step k of N" badge. Returns the rows, the step
+    of each grouped row, and the earlier steps of each row's ticket that did
+    not run OK.
     """
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as db_session:
@@ -430,7 +438,7 @@ async def _list_panel_for_session(
             tenant_id=session.tenant_id,
             status="pending",
             limit=_PENDING_LIMIT,
-            order="oldest" if positions else "newest",
+            order="newest",
         )
     return rows, positions, blocks
 
@@ -687,7 +695,7 @@ def build_approvals_router() -> APIRouter:
         """Render one page of the script block of a waiting script run."""
         return await _render_script_page(request, session, request_id, page)
 
-    @router.post("/ui/approvals/{request_id}/approve", response_class=HTMLResponse)
+    @counted_click(router, "/ui/approvals/{request_id}/approve", DecisionClickRoute)
     async def approval_approve(
         request: Request,
         request_id: uuid.UUID,
@@ -697,7 +705,7 @@ def build_approvals_router() -> APIRouter:
         """Approve a pending request in-process (delegates below)."""
         return await _decide(request, session, request_id, decision="approved", reason=reason)
 
-    @router.post("/ui/approvals/{request_id}/reject", response_class=HTMLResponse)
+    @counted_click(router, "/ui/approvals/{request_id}/reject", DecisionClickRoute)
     async def approval_reject(
         request: Request,
         request_id: uuid.UUID,
@@ -808,9 +816,11 @@ async def _build_history_context(
     checked with the shared ticket id rule; a value that breaks it is a 422.
 
     ``order`` (#3596) is the operator's oldest/newest toggle. When it is
-    empty, the Pending tab lists oldest first if a change ticket has two or
-    more pending requests, and every other view lists newest first. The
-    resolved order rides the pager links, so "Load more" keeps it.
+    empty, the Pending tab filtered to one change ticket with two or more
+    pending requests lists oldest first, so the steps read in the order they
+    were sent. Every other view, the unfiltered Pending tab included, lists
+    newest first. The resolved order rides the pager links, so "Load more"
+    keeps it.
     """
     tab = _resolve_history_tab(tab)
     order_choice = _resolve_history_order(order)
@@ -838,7 +848,9 @@ async def _build_history_context(
         )
     pending_tab = tab == "pending"
     resolved_order: ApprovalListOrder
-    if order_choice == "oldest" or (order_choice == "" and pending_tab and positions):
+    if order_choice == "oldest" or (
+        order_choice == "" and pending_tab and bool(work_ref_filter) and bool(positions)
+    ):
         resolved_order = "oldest"
     else:
         resolved_order = "newest"
@@ -1119,6 +1131,7 @@ async def _render_detail_modal(
     self_approval_error: bool = False,
     fresh_sign_in_error: bool = False,
     error_hint: str | None = None,
+    reason: str = "",
 ) -> HTMLResponse:
     """Render the request-detail modal with Approve / Deny.
 
@@ -1135,15 +1148,17 @@ async def _render_detail_modal(
     ``fresh_sign_in_error`` to the "sign in again" guidance with the link
     to a new sign-in. ``error_hint`` is a sentence the banner shows after
     the refusal text (#3329: an approve refusal says the web interface is
-    the normal place to approve).
+    the normal place to approve). ``reason`` is the reason the person
+    typed before a click that was refused over the limit; the reason field
+    shows it again.
 
-    An approve needs the sign-in that ``APPROVAL_SIGN_IN_LEVEL`` asks for
-    (:mod:`meho_backplane.ui.routes.approvals.sign_in`, #6282): under
-    ``required`` the console's approval sign-in with the approval level,
-    else a recent sign-in that asked for the credentials. When the session
-    cannot approve, the modal offers the sign-in link in place of the
-    Approve button (``approve_needs_sign_in``); the POST checks again
-    either way.
+    An approve takes the session's own sign-in
+    (:mod:`meho_backplane.ui.routes.approvals.sign_in`). The approve of the
+    person's own change of rights, and of a policy edit that turns approval
+    off or lowers a risk level, needs a fresh sign-in: when the session's
+    sign-in is too old for it, the modal offers the sign-in link
+    in place of the Approve button (``approve_needs_sign_in``); the POST
+    checks again either way.
     """
     operator = await _resolve_operator(session)
     approval, reviewer_context, delegation, chain, blocked = await _get_request_with_context_or_404(
@@ -1157,9 +1172,7 @@ async def _render_detail_modal(
         # The row is not in a database session: nothing is written.
         set_committed_value(approval, "proposed_effect", {})
     self_approval_blocked = not right.may_approve and right.reason == ApproveRightReason.OWN_CHANGE
-    approve_needs_sign_in, sign_in_url = await approve_sign_in_state(
-        operator, session.session_id, _APPROVALS_PATH
-    )
+    approve_needs_sign_in, sign_in_url = approve_sign_in_state(operator, approval, _APPROVALS_PATH)
     csrf_token = mint_csrf_token(str(session.session_id))
     operations = await operations_for(
         get_sessionmaker(), tenant_id=session.tenant_id, rows=[approval]
@@ -1231,10 +1244,80 @@ async def _render_detail_modal(
         "error_status": error_status,
         "error_message": error_message,
         "error_hint": error_hint,
+        "reason": reason,
     }
     response = get_templates().TemplateResponse(request, "approvals/_modal.html", context)
     set_csrf_cookie(response, csrf_token)
     return response
+
+
+async def _refused_step_window(
+    request: Request,
+    session: UISessionContext,
+    request_id: uuid.UUID | None,
+    refusal: StepRefusal,
+    *,
+    reason: str = "",
+) -> HTMLResponse:
+    """The approval window with the one sentence of a step over its limit (#6218).
+
+    The reason field shows *reason* again, the text the person typed. A
+    plain form post gets a full page with the sentence.
+
+    The limit is checked before the request is looked up. So an id that
+    names no request of the tenant (*request_id* is ``None`` for an id
+    that is no id at all) gets the same status and sentence, in a small
+    window of its own, and not a 404.
+    """
+    if not _is_htmx(request):
+        return refused_step_page(request, refusal, reason=reason)
+    if request_id is None:
+        return refused_step_window(request, refusal, reason=reason)
+    try:
+        modal = await _render_detail_modal(
+            request,
+            session,
+            request_id,
+            error_status=refusal.status_code,
+            error_message=refusal.text,
+            reason=reason,
+        )
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_404_NOT_FOUND:
+            raise
+        return refused_step_window(request, refusal, reason=reason)
+    return mark_refused(modal, refusal)
+
+
+def _request_id_of(request: Request) -> uuid.UUID | None:
+    """The request id in the path of *request*; ``None`` when it is no id."""
+    try:
+        return uuid.UUID(str(request.path_params.get("request_id", "")))
+    except ValueError:
+        return None
+
+
+class DecisionClickRoute(CountedClickRoute):
+    """Approve and Deny in the approval window: the click is counted first.
+
+    A person over the limit of decision clicks gets the window back with
+    one sentence and the reason they typed. Nothing is decided.
+    """
+
+    async def operator_of(self, session: UISessionContext) -> Operator:
+        return await _resolve_operator(session)
+
+    async def refused_answer(
+        self,
+        request: Request,
+        session: UISessionContext,
+        operator: Operator,
+        refusal: StepRefusal,
+        form: FormData,
+    ) -> Response:
+        return await _refused_step_window(
+            request, session, _request_id_of(request), refusal, reason=typed(form, "reason")
+        )
 
 
 def _refusal_code(detail: object) -> str:
@@ -1264,8 +1347,9 @@ async def _decide(
 
     A recoverable decision failure (a refused own request 403,
     already-decided 409, role 403, not-found 404, a sign-in too old to
-    approve 401) re-renders the detail modal with a typed banner rather
-    than tearing the operator out of the flow.
+    approve the person's own change of rights 401) re-renders the detail
+    modal with a typed banner rather than tearing the operator out of the
+    flow.
     """
     operator = await _resolve_operator(session)
     try:
@@ -1274,7 +1358,6 @@ async def _decide(
             request_id=request_id,
             decision=decision,
             reason=reason,
-            session_id=session.session_id,
             # A passkey touch that could not start goes on the audit row of
             # the approve. ``None`` with the switch off, and for most clicks.
             amend_auth=failed_start_note(
@@ -1309,12 +1392,10 @@ async def _decide(
         # ask. Keyed on the service error, because the detail is the plain
         # refusal text (#3328).
         self_approval_error = isinstance(exc.__cause__, SelfApprovalForbiddenError)
-        # The session's sign-in is too old to approve, or it already
-        # approved a destructive operation: the banner carries the link to
-        # a new sign-in. Keyed on the machine-readable prefix of the 401.
-        fresh_sign_in_error = detail.startswith(
-            ("fresh_sign_in_required", "fresh_sign_in_already_used")
-        )
+        # The session's sign-in is too old to approve the person's own
+        # change of rights: the banner carries the link to a new sign-in.
+        # Keyed on the machine-readable prefix of the 401.
+        fresh_sign_in_error = detail.startswith("fresh_sign_in_required")
         # A refused approve (403) keeps the refusal text as it is and adds
         # the hint that the web interface is the normal place to approve
         # (#3329), as the command line does. Not on a reject.
@@ -1371,25 +1452,22 @@ async def _commit_decision(
     request_id: uuid.UUID,
     decision: str,
     reason: str,
-    session_id: uuid.UUID,
     amend_auth: AmendApprovalAuth | None = None,
 ) -> ApprovalRequest:
     """Run approve/reject in one transaction + publish; map errors to HTTP.
 
-    *amend_auth* runs inside the transaction of an approve, after the
-    sign-in check passed and before the approve. It gets the proof of the
-    sign-in and gives back the proof to record. The passkey touch uses it
-    to mark its challenge used and to add the result of the touch (#6215).
+    *amend_auth* runs inside the transaction of an approve, before the
+    approve. It gets the proof of the sign-in and gives back the proof to
+    record. The passkey touch uses it to mark its challenge used and to
+    add the result of the touch (#6215).
 
-    An approve first needs the sign-in ``APPROVAL_SIGN_IN_LEVEL`` asks for
-    (:func:`~meho_backplane.ui.routes.approvals.sign_in.web_approval_auth`,
-    #6282): under ``required`` the console approval sign-in of the session
-    *session_id* with the approval level, else a recent sign-in that asked
-    for the credentials. A reject needs no new sign-in; a reject by the
-    robot login of test mode carries its proof, so the row records it. The
-    self-approval guard, role gate, tenant-isolation 404, already-decided
-    409 and the sign-in age and one-use rules of the request's risk level
-    all live in the service
+    An approve takes the session's own sign-in as its proof
+    (:func:`~meho_backplane.ui.routes.approvals.sign_in.web_approval_auth`).
+    A reject by the robot login of test mode carries its proof, so the row
+    records it. The self-approval guard, role gate, tenant-isolation 404,
+    already-decided 409 and the fresh sign-in for the approve of the
+    person's own change of rights, or of a policy edit that turns approval
+    off or lowers a risk level, all live in the service
     (:func:`~meho_backplane.operations.approval_queue.approve_request` /
     :func:`reject_request`); this projects each onto the same HTTP status
     the REST surface uses so the modal can render a consistent banner. The
@@ -1400,7 +1478,7 @@ async def _commit_decision(
     try:
         async with sessionmaker() as db_session:
             if decision == "approved":
-                approval_auth = await web_approval_auth(operator, session_id)
+                approval_auth = web_approval_auth(operator)
                 if amend_auth is not None:
                     approval_auth = await amend_auth(db_session, approval_auth)
                 request = await approve_request(
@@ -1445,14 +1523,12 @@ async def _commit_decision(
         # The console decide path admits the same principals the REST plane
         # does (#3243 / #3270): operator-or-higher, OR a principal carrying
         # the orthogonal ``approver`` capability. Only a ``read_only``
-        # principal *without* ``approver`` lands here, so the banner names
-        # both levers rather than implying operator role is the sole one.
+        # principal *without* ``approver`` lands here. The banner says only
+        # that the role is too low: the one approve rule lets no Reader
+        # decide, also with the ``approver`` flag.
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Your role cannot decide approval requests "
-                "(operator role or the approver capability required)."
-            ),
+            detail="Your role is too low to decide approval requests.",
         ) from exc
     except SelfApprovalForbiddenError as exc:
         # The disabled Approve button is UX only; a forged self-approve
@@ -1463,16 +1539,23 @@ async def _commit_decision(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"This request was already {exc.status}.",
         ) from exc
+    except ApprovalAskerBlockedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "MEHO cannot check the block list at this moment, so this request is not "
+                "approved. It waits: try the approve in a moment."
+                if exc.unavailable
+                else "The login that asked is blocked, so this request is not approved. "
+                "It waits: approve it when the block is lifted, or reject it."
+            ),
+        ) from exc
     except ApprovalSignInTooOldError as exc:
-        # The same 401 challenge as REST; the modal shows the sign-in link.
+        # The approve of the person's own change of rights, or of a policy edit
+        # that loosens: the same 401 challenge as REST; the modal shows the link.
         raise fresh_sign_in_challenge(
             f"fresh_sign_in_required: {WEB_FRESH_SIGN_IN_REMEDIATION}",
             max_age_seconds=exc.max_age_seconds,
-        ) from exc
-    except ApprovalSignInReusedError as exc:
-        raise fresh_sign_in_challenge(
-            f"fresh_sign_in_already_used: {WEB_FRESH_SIGN_IN_REMEDIATION}",
-            max_age_seconds=get_settings().per_action_sign_in_max_age_seconds,
         ) from exc
     except ApprovalRequestExpiredError as exc:
         # F12 / #274: the request's deadline lapsed — refuse the approval at

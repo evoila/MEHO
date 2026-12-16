@@ -24,7 +24,12 @@ MEHO does not read the install variables of the old policy switches:
 `APPROVAL_ALLOW_DELEGATED_DECISION` and
 `SERVICE_GRANT_DELETE_SHAPED_PATTERNS`. The same holds for the variables
 of the old sandbox mode (`MEHO_SANDBOX_MODE`, `MEHO_SANDBOX_MODE_CONFIRM`,
-`MEHO_SANDBOX_DELETE_GRANTS_FROM_API`) and for `MCP_REVEAL_FETCH`.
+`MEHO_SANDBOX_DELETE_GRANTS_FROM_API`), for `MCP_REVEAL_FETCH`, for
+the two variables of the fresh sign-in at approval
+(`FRESH_SIGN_IN_MAX_AGE_SECONDS` and `APPROVAL_SIGN_IN_LEVEL`, the approval
+window and the approval sign-in level; an approval needs only a normal
+session, see [approvals.md](approvals.md)), and for `AGENT_GRANT_REQUIRED`
+(an agent needs a matching grant on every install).
 
 The start step `check_removed_variables` in
 `backend/src/meho_backplane/removed_variables.py` reads the environment:
@@ -60,6 +65,10 @@ answers work the same on every install:
 - `GET /ready` has no `features.policy` part, and no health answer has a
   `sandbox_mode` field. Test mode has its own field `yolo_mode`
   ([test-mode.md](test-mode.md)).
+
+An agent login with no matching grant is refused on every install, on
+every risk level (`agent_no_grant`); there is no setting for it
+([agent-permission-model.md](agent-permission-model.md)).
 
 
 ## The file
@@ -215,27 +224,28 @@ of `docs-site/guides/policy-file.md`.
   refused (a person has no rules); `up_to: destructive` is refused with
   "`agents[N].up_to` is destructive. A destructive operation always waits
   for a person, and no rule lets it run; use caution or dangerous.";
-  `rights_changes: allow` needs `connectors`; a repeated name; and a rule
-  whose `up_to` is above the outer limit of its caller
-  (`agent_limit(install_document, caller)`).
+  `rights_changes` is refused on validate and import (it has no effect in
+  0.50+); a repeated name; and a rule whose `up_to` is above the outer
+  limit of its caller (`agent_limit(install_document, caller)`).
 - A stored tenant file that is now above a lowered limit is refused on its
   next import, also when it did not change: the checks run before "No
   change." is decided. So the tenant admin must lower the rule; the file
   does not import again as it is.
-- How the old plan reads a rule (`rule_for`, `allowed_level`,
-  `rule_lets_run`; only the `personal_agent` rules count): a rule that names the connector wins over one without `connectors`;
-  between rules that match equally, the lower `up_to` wins, then the rule
-  without `rights_changes`. What counts is the lowest of the rule, the
-  outer limit and the role's limit (`ROLE_LIMITS`: Reader `safe`,
-  Operator `caution`, Admin `dangerous`). A `changes_rights` operation
-  runs only under a rule that names its connector with
-  `rights_changes: allow`. The rule id is `tenant_rule:<name>` (`rule_ref`).
+- How rules are matched (`rule_for(rules, role, connector_id, caller=...)`):
+  applies to both `personal_agent` and `service_agent` (Platform Admin
+  counts as `Admin`). A rule that names the connector wins over one without
+  `connectors`; between rules that match equally, the lower `up_to` wins.
+  What counts is the lowest of the matching rule, the caller's outer limit,
+  and the role's limit (`ROLE_LIMITS`: Reader `safe`, Operator `caution`,
+  Admin `dangerous`). The rule id is `tenant_rule:<name>` (`rule_ref`).
 - `agents_plan`: a tenant's plan gets `agents` (rules added, changed,
-  removed, by name) and `runs_at_once` (the gate always reads the stored
-  rules); both only when one side has a rule. An install's plan gets
-  `agents_above_limit` (see below). `agents_diff` keys a stored rule on its name; a stored
-  rule that is not a mapping, or whose `name` is not text, keys on its
-  whole text, so the plan shows it as removed and a valid file replaces it.
+  removed, by name), `runs_at_once` (for `personal_agent`), and
+  `service_agent_runs_at_once` (when `service_agent` rules exist or are
+  affected). An install's plan gets `agents_above_limit` checking both
+  `personal_agent` and `service_agent` limits (see below). `agents_diff`
+  keys a stored rule on its name; a stored rule that is not a mapping, or
+  whose `name` is not text, keys on its whole text, so the plan shows it
+  as removed and a valid file replaces it.
 - `runs_at_once` holds, for each role, the operations that run at once
   under the file's policy, and wait under the stored policy. The card builds it by
   asking the gate (`gate_decision`, the same function a call asks) for
@@ -284,6 +294,28 @@ of `docs-site/guides/policy-file.md`.
   An install plan
   gets `agents_above_limit` (each tenant with a stored rule above the
   file's limit, one warning each) only when there is such a tenant.
+- The card reads the database a fixed number of times, not once per
+  operation. While it runs, `card_reads` (`operations/card_reads.py`)
+  answers the gate's reads from one load: every override of the tenant
+  (`load_overrides`) and the rows the tenant can use (`_stored_row` in
+  `operations/call_level.py`, `why_not_usable`). The standing grants and
+  the read scope of the made-up service login, whether that login has a
+  run approval under the change ticket of the request (`Meho-Work-Ref`,
+  `_matching_rows` in `operations/run_approval_gate.py`), and the answer
+  for a step the tenant may not use, are read once each. The gate code is
+  the same; only where the answers come from changes. A read for another
+  tenant, for an operation with two rows, or for a loaded row or override
+  of another tenant, goes to the database as before. Outside the card,
+  `load_overrides` reads at most 250 connectors per query.
+  `_visible_rows` leaves out a connector whose code is missing with one
+  read (`code_missing_connectors`). The card drops the gate's info lines
+  (`quiet_info_lines` in `logging.py`), logs one `policy_card_planned`
+  line, and gives the event loop a turn every 250 operations, so the
+  health check still answers. `POST /api/v1/policy/validate` and
+  `POST /api/v1/policy/explain` with a `file` show no diff, so they do
+  not work out the run lists
+  (`build_plan(..., runs_at_once=False)`); its mistakes and warnings are
+  the same (`backend/tests/test_policy_agent_rules_plan_perf.py`).
 - The command line (`printAgents` in `cli/internal/cmd/policy/file.go`):
   `meho policy diff` and the import output print `+ agents: <name>`,
   `~ agents: <name>` and `- agents: <name>` (a rule without a readable
@@ -295,11 +327,12 @@ of `docs-site/guides/policy-file.md`.
 - `rules_from_document` reads the stored rules; a part MEHO cannot read
   gives no rule and one warning `policy_agent_rules_not_readable`.
 - The export writes the stored `agents` part.
-- The decision of a call reads the rules as cells (`cells_of`, see "The
-  decision of a call"). There the key `rights_changes` has no effect: a
-  change of rights is `dangerous` on a normal target and `destructive` on a
-  high-risk target and inside MEHO. A stored file with the key stays valid.
-  The bullets above on `rule_for` describe the import plan only.
+- The decision of a call resolves the matching agent rule per role and
+  connector (`cells_for_call`, see "The decision of a call"). Legacy stored
+  files that still carry `rights_changes` remain readable with that key
+  ignored; new files setting `rights_changes` are refused on validate and
+  import. A change of rights is `dangerous` on a normal target and
+  `destructive` on a high-risk target and inside MEHO.
 
 ## Stricter approvals (`approvals`)
 
@@ -529,14 +562,14 @@ The steps, in order; the first that fits decides:
 Role refusals are not part of `decide`: `policy_gate` runs them first. A
 hosted agent run asks twice and takes `stricter(a, b)`: `wait` wins.
 
-`cells_of(install_document, tenant_document)` reads the cells from the
-tenant's `agents` rules, the limits from the install's `limits`
-(`agent_limit`), and the stricter approvals from both files. It reads
-only the parts `agents`, `limits` and `approvals`. The cells have no role
-and no connector, so a cell is `run` only when the rules let every role
-that can reach the level run it, on every connector: a rule without
-`connectors` for each such role, and no rule of that role with a lower
-`up_to`.
+`cells_for_call(install_document, tenant_document, role=..., connector_id=...)`
+is what `decide_call` calls on every request: it resolves the matching
+`agents` rule per caller column (`personal_agent`, `service_agent`), role
+(`Platform Admin` counts as `Admin`), and `connector_id` via `rule_for`,
+and fails closed to `PolicyCells.default()` when `connector_id` is missing
+or blank. `cells_of(install_document, tenant_document)` remains available
+for global (unscoped) cell summaries where a cell is `run` only when the
+rules let every eligible role run it on every connector.
 
 ### Who approves
 
@@ -598,15 +631,39 @@ approvals:
 ### The decision of a call (`decide_call`)
 
 `policy_gate` in `operations/_validate.py` decides every call. It runs
-three refusals first: an agent login that MEHO revoked, a caller who may
-not ask for this call at all (for example a Reader who asks for a change),
-and an MCP profile with a connector list. Each of them keeps its own rule
-for the audit row (`gate:agent_revoked`, `gate:reader_change`,
+four refusals first: an agent login that MEHO revoked, a step whose
+operation the tenant may not use (the tenant turned it off with its own
+setting, it is imported and not switched on, its package is not installed, MEHO left it out when it
+started, its code is not here, the tenant's own copy of the connector does
+not have it, or MEHO cannot use it here for a reason it has no name for; a
+row of another tenant never counts), a caller who may not ask for this call at all (for
+example a Reader who asks for a change), and an MCP profile with a
+connector list. Each of them keeps its own rule for the audit row
+(`gate:agent_revoked`, `gate:step_not_available`, `gate:reader_change`,
 `gate:requester_check`, `gate:mcp_profile`). Then it asks `decide_call` in
 `operations/decide_call.py`. There is no switch: since release 0.50 every
 call goes this way.
 
-**One place gives the answer.** `gate_decision` (the three refusals, then
+Such a step is never sent: the gate refuses it at the step
+(`unavailable_step` in `operations/_validate.py`). Before a multi-step call
+starts, the same check reads its step lists, also the step lists of a
+multi-step operation on them (a list that leads back ends), each step on
+the connector of its list and on the connector of the call. It runs at the
+first call and again before an approved run starts, whoever approved it
+(`approved_run_refusal` in `operations/approved_run_rights.py`). It
+refuses the whole call before the start when it finds such a step on the
+step lists: nothing runs and no approval request is made. A step found
+only later is refused when it is reached.
+
+A step whose operation was imported from a spec and is not switched on
+refuses the whole multi-step call, with the reason "this operation is
+imported and not switched on" (`imported_and_off_clause` in
+`operations/_lookup.py`). The reason is true when nobody switched it on
+after the import and when a person switched it off: MEHO cannot tell the
+two apart. A built-in operation that the tenant turned off with its own
+setting refuses the call with "the tenant turned this operation off".
+
+**One place gives the answer.** `gate_decision` (the four refusals, then
 `decide_call`) returns the verdict, the reason, the rule and the level in
 force (`CallDecision`). A call, a preview, `meho policy explain`, the
 import card of a policy file (`policy/agent_rules_plan.py`) and the
@@ -790,7 +847,12 @@ a call, its approval and the run after it.
 **The two covers.** A live standing grant and a live run approval cover a
 waiting call of a service login by level only: up to `dangerous`, never
 `destructive`. A `dangerous` operation with a credential or an address from
-the caller can be covered. No cover helps a call that always waits
+the caller can be covered. This holds for an operation that declares all
+nine facts. For an operation that leaves out a fact, no cover helps a call
+that `never_covered_reason` names (a credential call, the mark "a person
+approves each call", a caller-address field, always wait, a delete sign),
+and no run approval helps a root shell command ("An operation that leaves
+out a fact" below). No cover helps a call that always waits
 (`model:always_waits`) or that an operation rule holds
 (`model:operation_waits`), and no cover helps a Keycloak write in a
 protected realm (step 5 above). Grant create (`_review_by_level` in
@@ -811,7 +873,23 @@ grant.
 only that. "Approval on" is stored as a raise to `destructive`, the way
 migration 0206 converts the edits of earlier releases. "Approval off"
 passes its checks and stores no flag; it ends the scope's raise to
-`destructive`.
+`destructive`. With your own PostgreSQL, or with a rolling update, 0.49 can
+store an edit with a flag after migration 0206. So every start makes the
+same changes as 0206 (`operations/old_policy_rows.py`): an edit with
+"approval on" becomes `destructive`, an "approval off" flag is cleared, and
+a live sandbox delete grant ends. An edit that a 0.49 pod stores after a
+pod with this change has started is converted at the next start of a
+release with this change. The step takes the edit lock of each operation it
+converts (`_lock_operation`), and an update changes a row only while it
+holds its flag. So a live edit on a serving pod and the step take turns,
+and the step never writes over an edit of 0.50 or later. The updates take
+the row ids in batches of 10,000, in the same transaction, because the
+PostgreSQL driver takes at most 32,767 parameters in one statement. The
+step holds one lock per operation it converts, in the database's shared
+lock table: with very many such operations, the database answers "out of
+shared memory", and `max_locks_per_transaction` must be raised. The step
+waits at most 60 seconds for a lock. A failure, also a wait that runs
+out, stops the start.
 
 **No exception to "destructive always waits".** An Admin's own change of
 rights in the web console gets the answer of every other call of that
@@ -846,6 +924,64 @@ does the check that an approved call did not get a higher level since
 (`operations/approved_run_rights.py`). For an open row the floor of
 earlier releases keeps the call waiting, and the card keeps the level of
 the row.
+
+### A decision reads no name (the guard)
+
+The policy model guesses nothing from a name or an HTTP verb
+(`docs/decisions/2026-11-29-policy-model.md`, decision 1, "The double
+check"). A test checks this in CI:
+`backend/tests/test_decisions_read_no_names.py`. It reads the source of
+the modules that decide "run, wait or refuse" (`DECISION_MODULES` in the
+test, each with why it decides). It fails when one of them:
+
+- matches an op id against a pattern, a name start or a name ending;
+- reads an HTTP verb, from an op id (`GET:`) or from the stored method;
+- imports or reads a list of names (`meho_backplane/delete_names.py`, the
+  lists of name endings of the class guess, and the write words that only
+  tests read, `backend/tests/_write_words.py`);
+- reads `resolve_op_class`, `classify_op` or `resolve_operation_op_class`,
+  which guess a class from the name of an operation;
+- reads `hard_to_undo`.
+
+The failure names the module, the line and the rule. A comment or a
+docstring does not count. The rules are in
+`backend/tests/_decision_name_reads.py`.
+
+The reads that stay are in `ALLOWED` in the test, function by function,
+each with its expressions and its reason. There are three kinds: a pattern
+that an admin sets (the op pattern of an agent grant, the target-name
+pattern of a standing grant), the class guess where planning decided that
+it stays, and the old answer for an operation that leaves out a fact.
+
+An entry is for its expressions only, for example
+`fnmatch(op_id, row.op_pattern)`. Another read of the same rule in the
+same function fails the test. Each expression is allowed at one place: a
+second use of it in the same function fails the test too. An expression
+that is not in the code any more fails the test too, so the list only gets
+shorter.
+
+A whole op id as the key of a lookup (`rows.get("GET:/items")`) is no read
+of its verb. A check of the start of an op id (`"GET:"`) is one.
+
+A name counts where Python binds it. A matcher that one function imports
+under another name (`from fnmatch import fnmatchcase as matches`) counts in
+that function and in the functions inside it. In another function, a
+parameter or a local name `matches` is an ordinary name.
+
+The guard reads a default value, a decorator, a base of a class and the
+first iterable of a comprehension with the names around them, as Python
+does. So `def decide(op_id, matches=matches)` reads the matcher. A default
+value sets its parameter: after `lambda name=op_id: ...`, `name` is an op
+id. A name that is set from a regex function (`find = re.search`) is a
+regex function.
+
+**When your change fails the guard:** do not add an entry. Declare the
+fact on the operation (its attributes, or a mark that its connector
+registers) and read that.
+
+The guard reads only the listed modules, and only a read that stands in
+the module itself. When you add a module that decides, add it to
+`DECISION_MODULES`.
 
 ## The shipped "small team" file
 
@@ -893,8 +1029,8 @@ is one sentence that names the entry:
 - An unknown category, an unknown risk level.
 - **Floor: a secret.** An entry that sets `risk: safe` or
   `always_wait: false` on an operation that shows a secret
-  (`operations/credential_read.py`) is refused: such an operation stays at
-  least `caution` and always waits.
+  (`operations/credential_read.py`) is refused: a file may not set such an
+  operation to `safe` or turn its wait off.
 - **Floor: an address the caller gives.** The same for an operation with a
   parameter that holds an address MEHO connects to
   (`operations/caller_address.py`).
@@ -1068,6 +1204,34 @@ text as the import refusal. The entries are data: no call reads them
 - The install's policy (`scope: install`) can only be imported by a
   platform admin, and runs only when a platform admin approves it.
 
+## The web console page
+
+`/ui/policy` (`ui/routes/policy/page.py`) is for a tenant admin (a Platform
+Admin counts as one); anyone else gets 403. Besides the fixed rules and the
+risk-level edits it shows:
+
+- the agent grid: for personal agents and service agents, whether a
+  `caution` and a `dangerous` call runs or waits (`cells_of`), the outer
+  limit of the install, and the stricter approvals by level;
+- the agent rules of the tenant's file (`rules_from_document`);
+- the imported files of the tenant (`list_history`).
+
+The forms (`ui/routes/policy/edit.py`) post with htmx and need the CSRF
+token, like every console form:
+
+- `POST /ui/policy/file/preview` shows the mistakes and the diff of an
+  uploaded tenant file (`build_plan`). It writes nothing.
+- `POST /ui/policy/file/import` asks for the import of the same file, like
+  the REST import: it needs a person, and the request waits for approval.
+  A file can loosen the policy, so the console asks for
+  a fresh sign-in before it makes the request (`console_run_auth`, at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old). Without one, nothing is asked.
+- `POST /ui/policy/explain` answers why one call runs, waits or is denied,
+  for yourself or for login groups (`explain_call`). It runs nothing.
+
+The console works on the tenant's file only. The install's file stays on
+the command line and REST (`scope=install`).
+
 ## Risk level and approval edits
 
 This is the normal way on every install; there is no switch. An edit of
@@ -1092,9 +1256,10 @@ level. Nothing is written before the click.
   `changed_operations` (0). The MCP tool `meho_connector_edit_op` waits too and still
   refuses a looser edit first. `meho connector edit-op` and
   `remove-override` print the request id and who approves it.
-- Every check of the edit runs before the request waits, as for a person
-  with a fresh sign-in (`ReviewService.check_op_edit`,
-  `check_override_removal`): a refused edit makes no request. A login that
+- Every check of the edit runs before the request waits
+  (`ReviewService.check_op_edit`, `check_override_removal`), except the
+  fresh sign-in: the sign-in that counts is the one of the person who
+  approves. A refused edit makes no request. A login that
   is not a person (an agent, a service login, a hosted agent run) gets
   `403`.
 - An Admin approves with a click in the web console. Only a platform admin
@@ -1103,7 +1268,15 @@ level. Nothing is written before the click.
 - The approval card holds the full effect: the connector, the operation,
   the scope and the tenant of the operation row, the old and new risk
   level and approval (both, also when one stays the same), the other
-  fields, the reason and `ends_approval`.
+  fields, the reason, `ends_approval` and `needs_fresh_sign_in`. The last
+  one is the answer of the edit's own fresh sign-in rule
+  (`op_policy._refuse_without_fresh_sign_in`). The Approve button and the
+  approve read it (`approval_queue.fresh_sign_in_missing`): when it is
+  true, the approve needs a sign-in at most
+  `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old, also from the robot login of
+  test mode, and the request stays waiting until then. A card of a policy
+  edit without `needs_fresh_sign_in` asks for the fresh sign-in too. The
+  run checks the same rule with the login of the person who clicked.
 - The approved run checks the card's record of who asked again, also when
   the person who asked clicks. Then it runs `apply_policy_edit` or
   `remove_override` with the person who clicked as the operator, in the

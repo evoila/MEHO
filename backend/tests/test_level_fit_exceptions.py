@@ -40,7 +40,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationPolicyOverride
 from meho_backplane.operations import reset_dispatcher_caches
 from meho_backplane.operations._request_preview import preview_dispatch
-from meho_backplane.operations.attribute_rules import LEVELS, facts_of, lowest_level
+from meho_backplane.operations.attribute_rules import LEVELS, Decision, facts_of, lowest_level
 from meho_backplane.operations.level_exceptions import (
     AS_ON_MAIN,
     MOVES_WITH_SWITCH,
@@ -49,7 +49,7 @@ from meho_backplane.operations.level_exceptions import (
     member_rows,
     render_members,
 )
-from meho_backplane.operations.level_fit import is_built_in
+from meho_backplane.operations.level_fit import Fit, below_table_allowed, is_built_in
 from meho_backplane.operations.typed_register import (
     clear_typed_op_snapshot,
     register_typed_operation,
@@ -61,7 +61,7 @@ from tests.test_operations_request_preview import _FakeTarget, _make_operator
 
 #: The size of each list when it was made. Lower these numbers when an
 #: operation leaves a list; never raise them.
-_MOST_AS_ON_MAIN = 73
+_MOST_AS_ON_MAIN = 0
 _MOST_NO_PREVIEW = 110
 _MOST_MOVES_WITH_SWITCH = 0
 
@@ -131,6 +131,106 @@ def test_the_member_file_matches_the_lists() -> None:
     assert len(member_rows()) == (
         len(AS_ON_MAIN) + len(NO_BLAST_RADIUS_PREVIEW_YET) + len(MOVES_WITH_SWITCH)
     )
+
+
+#: The operations whose pin was taken out. Each stays on
+#: ``NO_BLAST_RADIUS_PREVIEW_YET`` until it has a blast-radius preview.
+_UNPINNED: list[ExceptionKey] = [
+    ("argocd-api-3.x", "argocd.app.delete"),
+    ("argocd-api-3.x", "argocd.app.rollback"),
+    ("argocd-api-3.x", "argocd.app.set"),
+    ("argocd-api-3.x", "argocd.app.sync"),
+    ("argocd-api-3.x", "argocd.appproject.create"),
+    ("argocd-api-3.x", "argocd.appproject.update"),
+    ("azure-arm-2026.10", "azure.network.dns.recordset.upsert"),
+    ("azure-arm-2026.10", "azure.role.assignment.delete"),
+    ("azure-arm-2026.10", "azure.storage.blob.link.create"),
+    ("bind9-ssh-9.x", "bind9.config.apply_file"),
+    ("bind9-ssh-9.x", "bind9.config.apply_views"),
+    ("freeipa-jsonrpc-4.x", "freeipa.host.delete"),
+    ("freeipa-jsonrpc-4.x", "freeipa.hostgroup.delete"),
+    ("freeipa-jsonrpc-4.x", "freeipa.role.delete"),
+    ("freeipa-jsonrpc-4.x", "freeipa.user.delete"),
+    ("gcloud-rest-1.0", "gcloud.iam.service_accounts.binding.remove"),
+    ("gcloud-rest-1.0", "gcloud.iam.workload_identity_pools.delete"),
+    ("gcloud-rest-1.0", "gcloud.iam.workload_identity_pools.providers.update_keys"),
+    ("hyperv-ssh-2022.x", "hyperv.checkpoints.delete"),
+    ("hyperv-ssh-2022.x", "hyperv.checkpoints.revert"),
+    ("k8s-1.x", "k8s.apply"),
+    ("k8s-1.x", "k8s.delete"),
+    ("k8s-1.x", "k8s.exec"),
+    ("k8s-1.x", "k8s.job.create"),
+    ("k8s-1.x", "k8s.secret.update"),
+    ("keycloak-admin-26.x", "keycloak.client.update"),
+    ("keycloak-admin-26.x", "keycloak.client_scope.protocol_mapper.update"),
+    ("keycloak-admin-26.x", "keycloak.user.credential.delete"),
+    ("keycloak-admin-26.x", "keycloak.user.required_actions.update"),
+    ("keycloak-admin-26.x", "keycloak.user.reset_password"),
+    ("linux-ssh-1.x", "linux.file.write"),
+    ("linux-ssh-1.x", "linux.firewall.load"),
+    ("linux-ssh-1.x", "linux.script.run"),
+    ("linux-ssh-1.x", "linux.sysctl.write"),
+    ("msad-ssh-2022.x", "msad.computer.delete"),
+    ("msad-ssh-2022.x", "msad.group.delete"),
+    ("msad-ssh-2022.x", "msad.user.delete"),
+    ("mssql-tds-2022.x", "mssql.backup.restore"),
+    ("mssql-tds-2022.x", "mssql.databases.drop"),
+    ("pfsense-ssh-2.7", "pfsense.openvpn.user.delete"),
+    ("pfsense-ssh-2.7", "pfsense.user.disable"),
+    ("phpipam-rest-1.x", "phpipam.address.release"),
+    ("policy-registry-1.x", "policy.apply"),
+    ("policy-registry-1.x", "policy.classify"),
+    ("proxmox-api-8.x", "proxmox.api.write"),
+    ("rke2-ssh-1.x", "rke2.node.config.update"),
+    ("rke2-ssh-1.x", "rke2.token.rotate"),
+    ("secret-broker-1.x", "secret.handoff.import"),
+    ("secret-broker-1.x", "secret.move"),
+    ("targets-registry-1.x", "targets.remove"),
+    ("winsrv-ssh-2022.x", "winsrv.feature.remove"),
+    ("winsrv-ssh-2022.x", "winsrv.localuser.delete"),
+    ("winsrv-ssh-2022.x", "winsrv.power.shutdown"),
+    ("wsfc-ssh-2022.x", "wsfc.nodes.evict"),
+    ("vault-1.x", "vault.auth.approle.delete"),
+    ("vault-1.x", "vault.auth.jwt.role.write"),
+    ("vault-1.x", "vault.auth.userpass.delete"),
+    ("vault-1.x", "vault.auth.userpass.disable"),
+    ("vault-1.x", "vault.auth.userpass.update_password"),
+    ("vault-1.x", "vault.auth.userpass.write"),
+    ("vault-1.x", "vault.identity.entity.write"),
+    ("vault-1.x", "vault.identity.entity_alias.write"),
+    ("vault-1.x", "vault.identity.group.delete"),
+    ("vault-1.x", "vault.identity.group.write"),
+    ("vault-1.x", "vault.identity.oidc.key.delete"),
+    ("vault-1.x", "vault.identity.oidc.role.delete"),
+    ("vault-1.x", "vault.kv.delete"),
+    ("vault-1.x", "vault.kv.folder.delete"),
+    ("vault-1.x", "vault.sys.policy.delete"),
+    ("vault-1.x", "vault.sys.policy.write"),
+    ("vault-1.x", "vault.token.create_and_store"),
+    ("vault-1.x", "vault.token.revoke_accessor"),
+    ("vault-1.x", "vault.token.role.write"),
+]
+
+
+def _fit(key: ExceptionKey, level: str, approval: bool, table: str) -> Fit:
+    return Fit(key[0], key[1], level, approval, Decision(table, "made-up rule"), built_in=True)
+
+
+@pytest.mark.parametrize("key", _UNPINNED, ids=[key[1] for key in _UNPINNED])
+def test_an_unpinned_operation_may_only_be_dangerous_with_approval_below_destructive(
+    key: ExceptionKey,
+) -> None:
+    assert key not in AS_ON_MAIN
+    assert key in NO_BLAST_RADIUS_PREVIEW_YET
+    assert below_table_allowed(_fit(key, "dangerous", True, "destructive"))
+    # A lower level, or no approval mark, is left out.
+    for level, approval in [("dangerous", False), ("caution", True), ("safe", False)]:
+        assert not below_table_allowed(_fit(key, level, approval, "destructive")), level
+    # Without the pin, nothing holds the level below a table that is not destructive.
+    assert not below_table_allowed(_fit(key, "caution", True, "dangerous"))
+    # Another connector, or another version, with the same op id gets no exception.
+    other = (f"{key[0]}-other", key[1])
+    assert not below_table_allowed(_fit(other, "dangerous", True, "destructive"))
 
 
 @pytest.mark.asyncio

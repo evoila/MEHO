@@ -53,6 +53,7 @@ from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.meta_tools import search_operations
 from meho_backplane.operations.reducer import PassThroughReducer
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 
 _CONNECTOR_ID = "keycloak-admin-26.x"
@@ -269,7 +270,8 @@ async def _dispatch(op_id: str, params: dict[str, Any]) -> dict[str, Any]:
     """
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        resolved_target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            resolved_target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,
@@ -591,7 +593,8 @@ async def test_realm_create_card_hides_a_number_under_a_secret_name(
     """The realm card shows the mark, and the number is in no column of the row."""
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        resolved_target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            resolved_target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount_token(mock)
         result = await dispatch(
@@ -625,7 +628,8 @@ _COMMUNITY_NUMBER = 86753094711
 async def _park_realm_create(representation: dict[str, Any]) -> ApprovalRequest:
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
-        resolved_target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            resolved_target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount_token(mock)
         result = await dispatch(

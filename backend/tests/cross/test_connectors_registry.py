@@ -328,6 +328,8 @@ def test_lifespan_calls_eager_import_connectors() -> None:
             patch("meho_backplane.main.eager_import_mcp_modules"),
             patch("meho_backplane.main._assert_mcp_resource_uri_configured"),
             patch("meho_backplane.main.get_embedding_service"),
+            # The start step of the old policy rows needs a database; it stops the start on failure.
+            patch("meho_backplane.main.convert_old_policy_rows"),
             # G5.2-T1 (#623) added a memory-expiry sweeper start to the
             # lifespan body; G9.3-T6 (#858) added a topology-history
             # retention sweeper; G11.2-T6 (#819) added a grant-expiry
@@ -554,6 +556,8 @@ def test_lifespan_runs_broadcast_dispose_even_when_engine_dispose_fails() -> Non
             patch("meho_backplane.main.eager_import_mcp_modules"),
             patch("meho_backplane.main._assert_mcp_resource_uri_configured"),
             patch("meho_backplane.main.get_embedding_service"),
+            # The start step of the old policy rows needs a database; it stops the start on failure.
+            patch("meho_backplane.main.convert_old_policy_rows"),
             # G5.2-T1 (#623) + G9.3-T6 (#858) + G11.2-T6 (#819) +
             # G11.3-T4 (#825) — same lifespan-task patches as the
             # sibling test. All background-task flags are pinned off

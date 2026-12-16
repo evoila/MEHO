@@ -91,17 +91,6 @@ _SUPPORTED_BROADCAST_URL_SCHEMES: Final[tuple[str, ...]] = (
 #: backend of :func:`meho_backplane.agent.models.settings_model_resolver`.
 AGENT_MODEL_BACKENDS: Final[tuple[str, ...]] = ("anthropic", "openai", "bedrock", "vcf-paif")
 
-#: The values ``AGENT_GRANT_REQUIRED`` accepts (#6189). ``off`` keeps the
-#: risk-level default for an agent with no matching grant; ``observe``
-#: keeps it and logs what ``on`` would refuse; ``on`` refuses the call.
-AGENT_GRANT_REQUIRED_MODES: Final[tuple[str, ...]] = ("off", "observe", "on")
-
-#: The values ``APPROVAL_SIGN_IN_LEVEL`` accepts (#6281). ``off`` keeps the
-#: checks of an approval sign-in as before; ``observe`` also logs a token
-#: without the approval level; ``required`` refuses it; ``auto`` (the
-#: default) refuses it when the realm gives the level, else observes.
-APPROVAL_SIGN_IN_LEVEL_MODES: Final[tuple[str, ...]] = ("off", "observe", "auto", "required")
-
 #: The values of ``APPROVAL_PRESENCE_TOUCH``.
 APPROVAL_PRESENCE_TOUCH_MODES: Final[tuple[str, ...]] = ("off", "observe")
 
@@ -148,6 +137,21 @@ _DEFAULT_JWT_ROLE_GROUPS: tuple[str, ...] = (
     "MEHO-Admins",
     "MEHO-Approvers",
 )
+
+
+def _whole_number_env(name: str, default: int) -> int:
+    """The whole number in the environment variable *name*; *default* when it is not set.
+
+    A value that is no whole number, also an empty one, stops the start
+    with a message that names the setting.
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a whole number. Got: {raw!r}") from exc
 
 
 def _parse_jwt_role_groups(raw: str) -> tuple[str, ...]:
@@ -198,7 +202,7 @@ class Settings(BaseModel):
         server identifier, not a public client).
     keycloak_cli_approve_client_id:
         The OAuth ``client_id`` of the **public** client that ``meho
-        approvals approve`` uses for the fresh browser sign-in of an
+        approvals approve`` uses for the browser sign-in of an
         approval (#5515). Default ``meho-cli-approve``. Surfaced through
         ``GET /api/v1/auth-config`` as ``cli_approve_client_id``. An
         approve on the command line or REST counts only when the token's
@@ -434,10 +438,10 @@ class Settings(BaseModel):
         :class:`~meho_backplane.auth.operator.TenantRole` and marks a
         genuine platform / cross-tenant operator. The claim is
         **optional** and **fail-closed** — tokens that carry no claim
-        (or a malformed value) resolve to ``False``, so every existing
-        token and every agent / service principal is non-platform-admin
-        unless a realm explicitly grants the claim. Override only when
-        the realm exposes the flag under a different attribute.
+        (or a malformed value) resolve to ``False``. The fact counts for
+        a person only: an agent, service or runner login is never a
+        platform admin, also when its token carries the claim. Override
+        only when the realm exposes the flag under a different attribute.
     jwt_platform_admin_role_name:
         Optional **alternative** source for the cross-tenant
         ``platform_admin`` flag: the name of a Keycloak **realm role**
@@ -719,7 +723,7 @@ class Settings(BaseModel):
         same caller (a login MEHO kept in memory names who read it, or
         ``kept-login:reader-unknown``); empty when the call used no secret.
         MEHO writes the column on every install. Default
-        ``False``: no audit read shows the field. Env var
+        ``True``. When off, no audit read shows the field. Env var
         ``AUDIT_SECRET_READ_AS``.
     audit_client_identity:
         Write a ``client`` block into every audit row: the login client
@@ -997,11 +1001,10 @@ class Settings(BaseModel):
         (#6282). Default ``meho-web-approve``. A confidential client with
         the same secret as :attr:`ui_keycloak_client_id`, bound to the
         approval sign-in flow ``meho approval sign-in level``. The console
-        uses it only for the new sign-in before an approve; the normal
-        console login keeps :attr:`ui_keycloak_client_id`. Only its tokens
-        carry the approval level into a console approve. Empty means the
-        console has no approval sign-in: ``auto`` then only records the
-        level, and an explicit ``required`` refuses every approve. Env var
+        uses it only for its second sign-in, the fresh sign-in before it
+        shows a secret value; the normal console login keeps
+        :attr:`ui_keycloak_client_id`. An approve in the console does not
+        use it. Empty means the console has no second sign-in. Env var
         ``UI_KEYCLOAK_APPROVE_CLIENT_ID``.
     ui_keycloak_client_secret:
         Client secret of the confidential ``meho-web`` Keycloak client.
@@ -1300,23 +1303,15 @@ class Settings(BaseModel):
         Off by default. Turns on spaces (who owns which system inside a
         tenant, :mod:`meho_backplane.spaces`). The tables always exist; with
         this off, nothing in an install changes. Env ``SPACES_ENABLED``.
-    fresh_sign_in_max_age_seconds:
-        The approval window (#5515): how old a person's sign-in may be
-        to approve a waiting change on the command line or REST (#3979).
-        One sign-in may approve several requests inside this window. The
-        check reads the token's ``auth_time`` claim, so renewing the token
-        or approving does not make the window longer; see
-        :mod:`meho_backplane.auth.fresh_sign_in`. Default ``900`` (15
-        minutes). Set via ``FRESH_SIGN_IN_MAX_AGE_SECONDS``. A request
-        whose operation is ``destructive`` does not use this window: it
-        uses :attr:`per_action_sign_in_max_age_seconds`.
     per_action_sign_in_max_age_seconds:
         How old a sign-in may be for an action that needs a fresh sign-in
         each time (#5515): turning approval off or lowering a risk level
-        for an operation (#4711), and approving a request whose operation
-        is ``destructive``. Such an approval also needs a sign-in that has
-        approved nothing else. Default ``300`` (five minutes). Set via
-        ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS``.
+        for an operation (#4711), removing a block on the person's own
+        login, and approving the person's own change of rights. The check
+        reads the token's ``auth_time`` claim, so renewing the token does
+        not make the sign-in newer; see
+        :mod:`meho_backplane.auth.fresh_sign_in`. Default ``300`` (five
+        minutes). Set via ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS``.
     approval_presence_touch_valid_seconds:
         How long a started passkey touch for an approval stays valid
         (#6214). When a person clicks Approve, MEHO makes a one-time touch
@@ -1330,42 +1325,42 @@ class Settings(BaseModel):
         MEHO approves as before and asks for no touch. ``observe``: the
         console shows the request with a match code, sends the person to
         Keycloak for the touch, and writes the result of the touch on the
-        approval's audit row. The sign-in check of today still decides: a
-        failed touch never blocks the approval. Any other value stops the
+        approval's audit row. The touch only records: a failed touch never
+        blocks the approval. Any other value stops the
         start. Set via ``APPROVAL_PRESENCE_TOUCH``.
+    approval_touch_start_limit:
+        How many passkey touches one person may start in one tenant in
+        ``approval_touch_window_seconds`` (#6218). Over the limit the
+        touch does not start and the answer is HTTP 429. Counted wherever
+        a touch starts. Default ``10``; ``0`` turns the limit off. Set
+        via ``APPROVAL_TOUCH_START_LIMIT``.
+    approval_touch_window_seconds:
+        The length of the window of ``approval_touch_start_limit``, in
+        seconds. Default ``60``, from 10 to 3600. Set via
+        ``APPROVAL_TOUCH_WINDOW_SECONDS``.
+    approval_decide_limit:
+        How many approve, reject and decide calls one person may send in
+        one tenant in 60 seconds, over REST and in the web console
+        (#6218). Over the limit the answer is HTTP 429. Counted on every
+        install, whatever ``APPROVAL_PRESENCE_TOUCH`` says. Default
+        ``60``; ``0`` turns the limit off. Set via
+        ``APPROVAL_DECIDE_LIMIT``.
     approval_one_time_code_acr_values:
         The ``acr`` values that mean "the person entered a one-time code
-        from their authenticator app" (#3979). An approve whose token
-        carries one of them, with a recent ``auth_time``, is recorded as a
-        one-time code approval. Empty by default (off): then every approve
-        on the command line or REST counts as a fresh sign-in. An ``acr``
-        alone never replaces a recent ``auth_time``. Comma-separated, via
+        from their authenticator app" (#3979). An approve on the command
+        line or REST whose token carries one of them is recorded as a
+        one-time code approval. Empty by default (off). The value only
+        changes what the approval row records. Comma-separated, via
         ``APPROVAL_ONE_TIME_CODE_ACR_VALUES``.
-    approval_sign_in_level:
-        Whether an approve on the command line or REST needs the approval
-        level in the token's ``acr`` claim (#6281). Only the approval
-        sign-in flow of the realm gives the level ``meho-approve``; the
-        passkey touch level ``meho-touch`` counts too. ``off``: the checks
-        as before. ``observe``: the same, and MEHO logs
-        ``approval_sign_in_level_missing`` for a token without the level.
-        ``required``: such a token gets the same ``401`` as an old
-        sign-in. ``auto`` (the default): ``observe`` only while MEHO's
-        check of the approval sign-in (``approvals.sign_in`` in
-        ``/api/v1/health``) shows for sure that the realm does not give the
-        level, else ``required``, also when the check failed. Any other value
-        stops the start. Set via ``APPROVAL_SIGN_IN_LEVEL``. The console
-        uses the same setting for its own approval sign-in (#6282); ``auto``
-        there reads the binding of :attr:`ui_keycloak_approve_client_id`
-        (``approvals.web_sign_in`` in ``/api/v1/health``), and only records
-        when that setting is empty.
     yolo_mode:
         Test mode for a whole test install (``YOLO_MODE``). Default
         ``False``. When on, the one robot login named by
-        :attr:`yolo_mode_robot_sub` approves waiting requests in the web
-        console without the approval sign-in, and a delegated decision
-        (an ``Instructed-by:`` block in the reason) is allowed. Every other
-        login keeps every sign-in rule. The console shows a red banner,
-        and the CLI and MCP show a warning. Read at boot only; see
+        :attr:`yolo_mode_robot_sub` approves every waiting request in the
+        web console with its session, and no fresh sign-in is asked from
+        it. A delegated decision (an ``Instructed-by:`` block in the
+        reason) is allowed. Every other login keeps every sign-in rule. The
+        console shows a red banner, and the CLI and MCP show a warning. Read
+        at boot only; see
         :mod:`meho_backplane.yolo_mode`.
     yolo_mode_robot_sub:
         The ``sub`` of the robot login of test mode
@@ -1436,16 +1431,6 @@ class Settings(BaseModel):
         switched (G11.5-T6 #1080). Case-insensitive; whitespace
         between values ignored. An empty string (the default) means no
         tenants are disabled. Set via ``AGENT_RUNS_DISABLED_TENANTS``.
-    agent_grant_required:
-        What happens when an agent login calls an operation and none of
-        its grants matches (#6189). ``off`` (the default): the risk-level
-        default, as before (``safe`` runs at once, every other level waits
-        for approval). ``observe``: the same, and MEHO logs
-        ``agent_no_grant_would_deny`` for each call that ``on`` would
-        refuse. ``on``: the call is refused on every risk level with the
-        code ``agent_no_grant``. People, service accounts and runners are
-        not affected. Any other value stops the start. Set via
-        ``AGENT_GRANT_REQUIRED``.
     vcf_paif_base_url:
         Base URL of the VCF Private AI Foundation OpenAI-compatible
         endpoint (G11.5-T4 #1078), **including** the fixed sub-path
@@ -1559,22 +1544,20 @@ class Settings(BaseModel):
         It stays off until model tests show it helps. Env
         ``TEAM_KNOWLEDGE_RECALL``.
     kb_wiki_filtered_search:
-        Off by default. When on, a knowledge search whose only filters are
+        On by default. When on, a knowledge search whose only filters are
         ``product`` and/or ``version`` still searches the tenant's wiki
         (:func:`meho_backplane.kb.wiki_search.wiki_exact_filters`), and
         sends them to its index as exact filters. It does so only when the
         wiki's collection has ``scope_filters`` on; else the wiki is still
         not searched and the answer says ``filtered``. Any other filter, a
         time window or scope ``shared`` skips the wiki as before. When off,
-        every filter skips the wiki. It stays off until a measurement shows
-        it helps. Env ``KB_WIKI_FILTERED_SEARCH``.
+        every filter skips the wiki. Env ``KB_WIKI_FILTERED_SEARCH``.
     kb_wiki_interleave:
-        Off by default. When on, ``search_knowledge`` lists the store hits
+        On by default. When on, ``search_knowledge`` lists the store hits
         and the knowledge repo hits in turns (store 1, knowledge repo 1,
         store 2, ...), so the knowledge repo's hits are not always last
         and cut first when the answer is too large. When off, the store
-        hits come first. It stays off until a before-and-after
-        measurement shows it helps. Env ``KB_WIKI_INTERLEAVE``.
+        hits come first. Env ``KB_WIKI_INTERLEAVE``.
     mcp_short_tool_texts:
         Off by default. When on, the biggest tools on the default MCP tool
         list send a short description and short input texts
@@ -1629,7 +1612,7 @@ class Settings(BaseModel):
         console always show it. It stays off until model tests show it helps.
         Env ``MCP_APPROVAL_EXIT_CODE``.
     approval_same_call_reuse:
-        Off by default. When on, a call that must wait for approval gets the
+        On by default. When on, a call that must wait for approval gets the
         request that already waits when the same login in the same tenant
         already has one for the same call (same operation, connector, target,
         params, ``preview_hash``, ``work_ref`` and ``reveal_secret`` choice,
@@ -1650,7 +1633,7 @@ class Settings(BaseModel):
         linked to a request while the switch was on keeps finding that
         request after it is turned off. Env ``APPROVAL_SAME_CALL_REUSE``.
     approval_retry_own_audit_row:
-        Off by default. When on, a retry that gets the waiting (or approved)
+        On by default. When on, a retry that gets the waiting (or approved)
         request through the same ``idempotency_key`` writes its own
         ``approval.reuse`` audit row, in the same transaction. The row names
         the reused request and the retry's own session. The answer's
@@ -1885,15 +1868,15 @@ class Settings(BaseModel):
     # written as before, and a dry run lists no entries. It stays off until
     # model tests show it helps. Set via ``KB_SIMILAR_CHECK``.
     kb_similar_check: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    # Off by default. When on, `search_knowledge` tells the agent to search
+    # On by default. When on, `search_knowledge` tells the agent to search
     # with a few key words, and its answer has `word_match` (some / none).
     # Set via ``KB_SEARCH_WORD_HINT``.
-    kb_search_word_hint: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    # Off by default. When on and the stored vectors come from another model
+    kb_search_word_hint: bool = Field(default=True, json_schema_extra=AGENT_FACING)
+    # On by default. When on and the stored vectors come from another model
     # than ``RETRIEVAL_EMBEDDING_MODEL``, the start adds the readiness check
     # ``embedding_model`` (seen in ``/ready`` and ``meho_status``). The start
     # warning is logged either way. Set via ``EMBEDDING_MODEL_HEALTH_CHECK``.
-    embedding_model_health_check: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    embedding_model_health_check: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     database_url: str = Field(min_length=1)
     database_pool_size: int = Field(default=10, gt=0)
     database_pool_timeout: float = Field(default=30.0, gt=0)
@@ -2056,11 +2039,8 @@ class Settings(BaseModel):
     operation_search_store_query_text: bool = False
     # Off by default; with it off the audit rows stay as before.
     audit_client_identity: bool = False
-    # Off by default; with it off no audit read shows ``secret_read_as``.
-    # Measured in the issue "Task: Measure the AUDIT_SECRET_READ_AS switch
-    # (audit answers name whose login read the secret) before it is on by
-    # default".
-    audit_secret_read_as: bool = False
+    # On by default; with it off no audit read shows ``secret_read_as``.
+    audit_secret_read_as: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     # Off by default; with it off auth-config lists no per-tool login client.
     mcp_client_per_tool_kind: bool = False
     result_handle_max_spill_rows: int = Field(default=10000, gt=0)
@@ -2111,26 +2091,26 @@ class Settings(BaseModel):
     grant_expiry_tick_interval_seconds: int = Field(default=300, ge=60, le=86400)
     grant_expiry_enabled: bool = True
     # Test mode for a test install: the named robot login approves in the
-    # console without the approval sign-in. Both read at boot only.
+    # console, and no fresh sign-in is asked from it. Both read at boot only.
     yolo_mode: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     yolo_mode_robot_sub: str = ""
-    # #5515 -- the approval window: how old a sign-in may be for an approve
-    # on the command line or REST (#3979). One sign-in, several approvals.
-    fresh_sign_in_max_age_seconds: int = Field(default=900, ge=30, le=3600)
     # #5515 -- how old a sign-in may be for an action that needs a fresh
-    # sign-in each time: turning approval off (#4711) and a destructive
-    # approve.
+    # sign-in each time: turning approval off (#4711), removing your own
+    # block, and approving your own change of rights.
     per_action_sign_in_max_age_seconds: int = Field(default=300, ge=30, le=3600)
     # #6214 -- how long a started passkey touch for an approval stays valid.
     approval_presence_touch_valid_seconds: int = Field(default=120, ge=30, le=600)
     # #6215 -- does a console approve of a dangerous or destructive
     # request also run a passkey touch? off | observe.
     approval_presence_touch: str = "off"
+    # #6218 -- per-person limits on approval steps, on every install:
+    # started touches per window, and decision calls (approve, reject,
+    # decide) per 60 seconds. 0 turns a limit off.
+    approval_touch_start_limit: int = Field(default=10, ge=0)
+    approval_touch_window_seconds: int = Field(default=60, ge=10, le=3600)
+    approval_decide_limit: int = Field(default=60, ge=0)
     # #3979 -- the acr values that mean a one-time code step. Empty = off.
     approval_one_time_code_acr_values: tuple[str, ...] = ()
-    # #6281 -- does an approve on the command line or REST need the
-    # approval level in ``acr``? off | observe | auto | required.
-    approval_sign_in_level: str = "auto"
     # #2322 (G0.31 #2364) -- approval-TTL lifecycle. Every parked approval
     # is stamped ``expires_at = created_at + APPROVAL_DEFAULT_TTL_SECONDS``
     # (default 14 days); an explicit caller override is honoured but capped
@@ -2415,9 +2395,6 @@ class Settings(BaseModel):
     # exactly like the global switch. An empty string (the default) is
     # "no tenants disabled". Set via ``AGENT_RUNS_DISABLED_TENANTS``.
     agent_runs_disabled_tenants: str = ""
-    # #6189 — "no grant, no rights" for agent logins. See the class
-    # docstring; read by ``auth/permissions.py::resolve_verdict``.
-    agent_grant_required: str = "off"
     # G11.5-T4 #1078 — VCF Private AI Foundation backend. PAIF is the
     # air-gapped enterprise target: OpenAI-compatible wire format under
     # a fixed ``/api/v1/compatibility/openai/v1/`` sub-path, OpenID
@@ -2644,8 +2621,8 @@ class Settings(BaseModel):
     )
     topology_estate_graph: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     team_knowledge_recall: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    kb_wiki_filtered_search: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    kb_wiki_interleave: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    kb_wiki_filtered_search: bool = Field(default=True, json_schema_extra=AGENT_FACING)
+    kb_wiki_interleave: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     mcp_short_tool_texts: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     mcp_call_flow_guide: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     mcp_profile_connector_lists: bool = Field(default=False, json_schema_extra=AGENT_FACING)
@@ -2653,8 +2630,8 @@ class Settings(BaseModel):
     mcp_own_request_status: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     mcp_run_approved_request: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     mcp_approval_exit_code: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    approval_same_call_reuse: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    approval_retry_own_audit_row: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    approval_same_call_reuse: bool = Field(default=True, json_schema_extra=AGENT_FACING)
+    approval_retry_own_audit_row: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     redirect_on_change_result: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     audit_session_links: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     #: Absolute URL of the external vendor-document corpus search
@@ -2733,8 +2710,8 @@ class Settings(BaseModel):
     #: evaluation and the model tests show it helps. Set via
     #: ``SEARCH_PLAIN_SENTENCES``.
     search_plain_sentences: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    #: Word half of the knowledge search (#6784). ``False`` (default): a
-    #: passage needs every word of the question, as before. ``True``: only
+    #: Word half of the knowledge search (#6784). ``False``: a passage
+    #: needs every word of the question. ``True`` (default): only
     #: when that finds no passage, a second word search keeps passages that
     #: hold one of the first 32 different words of the question
     #: (``ANY_WORD_MAX_WORDS`` in ``retrieval/retriever.py``). The choice
@@ -2742,7 +2719,7 @@ class Settings(BaseModel):
     #: if a passage of any searched tenant (own and shared) holds every word,
     #: no tenant uses the any-word search. Only ``source="kb"``; memory and
     #: operations search do not change. Set via ``KB_SEARCH_PLAIN_SENTENCES``.
-    kb_search_plain_sentences: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    kb_search_plain_sentences: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     #: Stricter ``matched`` outcome of ``search_operations`` (#6014), behind
     #: a switch that is off by default. When on, a search answers
     #: ``ambiguous`` if another hit is closer in meaning than the top hit.
@@ -2779,7 +2756,7 @@ class Settings(BaseModel):
     #: The node list then also reads the pods of all namespaces. Off: the op
     #: is as before. Set via ``K8S_NODE_LIST_RESOURCES``.
     k8s_node_list_resources: bool = Field(default=False, json_schema_extra=AGENT_FACING)
-    #: The agent texts of ``k8s.apply``, behind a switch that is off by
+    #: The agent texts of ``k8s.apply``, behind a switch that is on by
     #: default. When on, the summary line "Server-side apply one or more
     #: manifests in order, in one call; one approval covers the whole call."
     #: shows in every ``search_operations`` answer. The ``when_to_use`` text
@@ -2787,19 +2764,17 @@ class Settings(BaseModel):
     #: of an exact-op ``search_operations`` call, while
     #: ``OPERATION_CONTRACT_GUIDANCE`` is on too (off by default). They say to
     #: send all manifests of one deploy in one call, and that
-    #: ``preview_operation`` needs no approval. With
+    #: ``preview_operation`` asks nobody for approval. With
     #: ``K8S_APPLY_PREVIEW_DRY_RUN`` off, they say that the preview does not
     #: contact the cluster and shows the manifest text that was sent. With it
     #: on, they say that the preview sends a dry run to the cluster and shows
     #: for each document whether the apply creates it, changes it or is
     #: refused, and that a document with no decision of the cluster is
-    #: ``not_checked``. A measurement turns on three switches:
-    #: ``K8S_APPLY_ONE_APPROVAL_HINT``, ``OPERATION_CONTRACT_GUIDANCE`` and
-    #: ``K8S_APPLY_PREVIEW_DRY_RUN``
+    #: ``not_checked``
     #: (:mod:`meho_backplane.connectors.kubernetes._apply_hint`). Off:
     #: ``k8s.apply`` keeps the texts written in ``ops_write_meta.py``. Set via
     #: ``K8S_APPLY_ONE_APPROVAL_HINT``.
-    k8s_apply_one_approval_hint: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    k8s_apply_one_approval_hint: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     #: The realm in every Keycloak answer, behind a switch that is off by
     #: default. When on, each dict answer of a Keycloak operation starts with
     #: ``managed_realm``: the realm the call acted on
@@ -2814,7 +2789,7 @@ class Settings(BaseModel):
     #: before. Set via ``AGENT_TARGET_HIGH_RISK``.
     agent_target_high_risk: bool = Field(default=False, json_schema_extra=AGENT_FACING)
     #: A dry run on the cluster in ``preview_operation`` for ``k8s.apply``,
-    #: behind a switch that is off by default. When on, the preview sends a
+    #: behind a switch that is on by default. When on, the preview sends a
     #: server-side apply with ``dryRun=All`` for every document of the
     #: manifest, with the target's own cluster account, and shows for each
     #: one whether the apply creates it, changes it or is refused
@@ -2825,7 +2800,7 @@ class Settings(BaseModel):
     #: gets the dry run, and MEHO records it in one audit row of the class
     #: read. Off: the preview never contacts the cluster. Set via
     #: ``K8S_APPLY_PREVIEW_DRY_RUN``.
-    k8s_apply_preview_dry_run: bool = Field(default=False, json_schema_extra=AGENT_FACING)
+    k8s_apply_preview_dry_run: bool = Field(default=True, json_schema_extra=AGENT_FACING)
     #: Wider ``preview_operation`` for typed writes (#5074), behind a switch
     #: that is off by default. When on, a typed write previews also when it
     #: does not carry ``requires_approval``, and a credential write with its
@@ -2996,19 +2971,6 @@ class Settings(BaseModel):
             raise ValueError(f"AGENT_MODEL_BACKEND must be one of: {allowed}. Got: {value!r}")
         return value
 
-    @field_validator("agent_grant_required")
-    @classmethod
-    def _agent_grant_required_must_be_known(cls, value: str) -> str:
-        """Stop the start when ``AGENT_GRANT_REQUIRED`` is not off, observe or on.
-
-        A typo must not leave agents with rights the operator meant to
-        take away, so an unknown value fails at startup.
-        """
-        if value not in AGENT_GRANT_REQUIRED_MODES:
-            allowed = ", ".join(AGENT_GRANT_REQUIRED_MODES)
-            raise ValueError(f"AGENT_GRANT_REQUIRED must be one of: {allowed}. Got: {value!r}")
-        return value
-
     @field_validator("approval_presence_touch")
     @classmethod
     def _approval_presence_touch_must_be_known(cls, value: str) -> str:
@@ -3020,19 +2982,6 @@ class Settings(BaseModel):
         if value not in APPROVAL_PRESENCE_TOUCH_MODES:
             allowed = ", ".join(APPROVAL_PRESENCE_TOUCH_MODES)
             raise ValueError(f"APPROVAL_PRESENCE_TOUCH must be one of: {allowed}. Got: {value!r}")
-        return value
-
-    @field_validator("approval_sign_in_level")
-    @classmethod
-    def _approval_sign_in_level_must_be_known(cls, value: str) -> str:
-        """Stop the start when ``APPROVAL_SIGN_IN_LEVEL`` is not off, observe, auto or required.
-
-        A typo must not turn the approval level check off, so an unknown
-        value fails at startup.
-        """
-        if value not in APPROVAL_SIGN_IN_LEVEL_MODES:
-            allowed = ", ".join(APPROVAL_SIGN_IN_LEVEL_MODES)
-            raise ValueError(f"APPROVAL_SIGN_IN_LEVEL must be one of: {allowed}. Got: {value!r}")
         return value
 
     @field_validator("result_cache_redis_url")
@@ -3472,8 +3421,10 @@ def get_settings() -> Settings:
         kb_shared_tenant_ids=os.environ.get("KB_SHARED_TENANT_IDS", "").strip(),
         kb_similar_min_score=float(os.environ.get("KB_SIMILAR_MIN_SCORE", "0.85")),
         kb_similar_check=parse_bool_env(os.environ.get("KB_SIMILAR_CHECK")),
-        kb_search_word_hint=parse_bool_env(os.environ.get("KB_SEARCH_WORD_HINT")),
-        embedding_model_health_check=parse_bool_env(os.environ.get("EMBEDDING_MODEL_HEALTH_CHECK")),
+        kb_search_word_hint=parse_bool_env(os.environ.get("KB_SEARCH_WORD_HINT", "true")),
+        embedding_model_health_check=parse_bool_env(
+            os.environ.get("EMBEDDING_MODEL_HEALTH_CHECK", "true")
+        ),
         database_url=os.environ["DATABASE_URL"],
         database_pool_size=int(os.environ.get("DATABASE_POOL_SIZE", "10")),
         database_pool_timeout=float(
@@ -3575,7 +3526,7 @@ def get_settings() -> Settings:
             os.environ.get("AUDIT_CLIENT_IDENTITY", "false"),
         ),
         audit_secret_read_as=parse_bool_env(
-            os.environ.get("AUDIT_SECRET_READ_AS", "false"),
+            os.environ.get("AUDIT_SECRET_READ_AS", "true"),
         ),
         mcp_client_per_tool_kind=parse_bool_env(
             os.environ.get("MCP_CLIENT_PER_TOOL_KIND", "false"),
@@ -3667,11 +3618,7 @@ def get_settings() -> Settings:
         # ``meho_backplane.yolo_mode`` refuses an empty robot login.
         yolo_mode=parse_bool_env(os.environ.get("YOLO_MODE", "false")),
         yolo_mode_robot_sub=os.environ.get("YOLO_MODE_ROBOT_SUB", "").strip(),
-        # #5515 -- the approval window, and the limit for an action that
-        # needs a fresh sign-in each time.
-        fresh_sign_in_max_age_seconds=int(
-            os.environ.get("FRESH_SIGN_IN_MAX_AGE_SECONDS", "900"),
-        ),
+        # #5515 -- the limit for an action that needs a fresh sign-in each time.
         per_action_sign_in_max_age_seconds=int(
             os.environ.get("PER_ACTION_SIGN_IN_MAX_AGE_SECONDS", "300"),
         ),
@@ -3682,15 +3629,16 @@ def get_settings() -> Settings:
         # #6215 -- the passkey touch of a console approve: off | observe.
         approval_presence_touch=os.environ.get("APPROVAL_PRESENCE_TOUCH", "").strip().lower()
         or "off",
+        # #6218 -- per-person limits on approval steps.
+        approval_touch_start_limit=_whole_number_env("APPROVAL_TOUCH_START_LIMIT", 10),
+        approval_touch_window_seconds=_whole_number_env("APPROVAL_TOUCH_WINDOW_SECONDS", 60),
+        approval_decide_limit=_whole_number_env("APPROVAL_DECIDE_LIMIT", 60),
         # #3979 -- which acr values mean a one-time code step.
         approval_one_time_code_acr_values=tuple(
             chunk.strip()
             for chunk in os.environ.get("APPROVAL_ONE_TIME_CODE_ACR_VALUES", "").split(",")
             if chunk.strip()
         ),
-        # #6281 -- does an approve need the approval level in acr?
-        approval_sign_in_level=os.environ.get("APPROVAL_SIGN_IN_LEVEL", "").strip().lower()
-        or "auto",
         # #2322 — approval-TTL default + sweeper knobs.
         approval_default_ttl_seconds=int(
             os.environ.get("APPROVAL_DEFAULT_TTL_SECONDS", str(14 * 24 * 3600)),
@@ -3851,7 +3799,6 @@ def get_settings() -> Settings:
             "AGENT_RUNS_DISABLED_TENANTS",
             "",
         ),
-        agent_grant_required=os.environ.get("AGENT_GRANT_REQUIRED", "").strip().lower() or "off",
         vcf_paif_base_url=os.environ.get("VCF_PAIF_BASE_URL", "").strip(),
         vcf_paif_model=os.environ.get(
             "VCF_PAIF_MODEL",
@@ -3942,10 +3889,10 @@ def get_settings() -> Settings:
             os.environ.get("TEAM_KNOWLEDGE_RECALL"),
         ),
         kb_wiki_filtered_search=parse_bool_env(
-            os.environ.get("KB_WIKI_FILTERED_SEARCH"),
+            os.environ.get("KB_WIKI_FILTERED_SEARCH", "true"),
         ),
         kb_wiki_interleave=parse_bool_env(
-            os.environ.get("KB_WIKI_INTERLEAVE"),
+            os.environ.get("KB_WIKI_INTERLEAVE", "true"),
         ),
         mcp_short_tool_texts=parse_bool_env(
             os.environ.get("MCP_SHORT_TOOL_TEXTS"),
@@ -3969,10 +3916,10 @@ def get_settings() -> Settings:
             os.environ.get("MCP_APPROVAL_EXIT_CODE"),
         ),
         approval_same_call_reuse=parse_bool_env(
-            os.environ.get("APPROVAL_SAME_CALL_REUSE"),
+            os.environ.get("APPROVAL_SAME_CALL_REUSE", "true"),
         ),
         approval_retry_own_audit_row=parse_bool_env(
-            os.environ.get("APPROVAL_RETRY_OWN_AUDIT_ROW"),
+            os.environ.get("APPROVAL_RETRY_OWN_AUDIT_ROW", "true"),
         ),
         redirect_on_change_result=parse_bool_env(
             os.environ.get("REDIRECT_ON_CHANGE_RESULT"),
@@ -4003,7 +3950,7 @@ def get_settings() -> Settings:
             os.environ.get("SEARCH_PLAIN_SENTENCES"),
         ),
         kb_search_plain_sentences=parse_bool_env(
-            os.environ.get("KB_SEARCH_PLAIN_SENTENCES"),
+            os.environ.get("KB_SEARCH_PLAIN_SENTENCES", "true"),
         ),
         search_clear_lead=parse_bool_env(
             os.environ.get("SEARCH_CLEAR_LEAD"),
@@ -4021,7 +3968,7 @@ def get_settings() -> Settings:
             os.environ.get("K8S_NODE_LIST_RESOURCES"),
         ),
         k8s_apply_one_approval_hint=parse_bool_env(
-            os.environ.get("K8S_APPLY_ONE_APPROVAL_HINT"),
+            os.environ.get("K8S_APPLY_ONE_APPROVAL_HINT", "true"),
         ),
         keycloak_answer_realm=parse_bool_env(
             os.environ.get("KEYCLOAK_ANSWER_REALM"),
@@ -4030,7 +3977,7 @@ def get_settings() -> Settings:
             os.environ.get("AGENT_TARGET_HIGH_RISK"),
         ),
         k8s_apply_preview_dry_run=parse_bool_env(
-            os.environ.get("K8S_APPLY_PREVIEW_DRY_RUN"),
+            os.environ.get("K8S_APPLY_PREVIEW_DRY_RUN", "true"),
         ),
         preview_typed_writes=parse_bool_env(
             os.environ.get("PREVIEW_TYPED_WRITES"),

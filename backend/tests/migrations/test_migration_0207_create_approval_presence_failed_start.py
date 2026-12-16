@@ -26,13 +26,15 @@ from sqlalchemy.exc import IntegrityError
 
 from meho_backplane.db.engine import reset_engine_for_testing
 from meho_backplane.db.migrations import alembic_config
-from meho_backplane.db.models import APPROVAL_PRESENCE_NOT_STARTED_REASONS
 from meho_backplane.settings import get_settings
 
 _REVISION = "0207"
 _DOWN_REVISION = "0206"
 _TABLE = "approval_presence_failed_start"
 _INDEX = "approval_presence_failed_start_request_idx"
+#: The reasons this migration allows. Migration ``0210`` adds more; its
+#: test checks that the CHECK and the list of the code name the same ones.
+_REASONS = ("not_started_keycloak_unavailable", "not_started_not_configured")
 _INSERT = text(
     f"INSERT INTO {_TABLE} (id, tenant_id, request_id, session_mark, challenge_id, "
     "reason, created_at) VALUES (:id, :tenant, :request, :mark, :challenge, :reason, :at)"
@@ -121,8 +123,8 @@ def test_up_creates_the_table_and_down_drops_it_with_its_rows(
         "created_at",
     }
     assert _INDEX in indexes
-    _insert(sync_url, reason=APPROVAL_PRESENCE_NOT_STARTED_REASONS[0], challenge=uuid.uuid4())
-    _insert(sync_url, reason=APPROVAL_PRESENCE_NOT_STARTED_REASONS[1], challenge=None)
+    _insert(sync_url, reason=_REASONS[0], challenge=uuid.uuid4())
+    _insert(sync_url, reason=_REASONS[1], challenge=None)
     assert _count(sync_url) == 2
 
     command.downgrade(cfg, _DOWN_REVISION)
@@ -133,16 +135,15 @@ def test_up_creates_the_table_and_down_drops_it_with_its_rows(
     assert _count(sync_url) == 0
 
 
-def test_the_table_takes_only_the_reasons_of_the_code(
+def test_the_table_takes_only_the_two_reasons_of_this_migration(
     alembic_cfg: tuple[Config, str], copy_migrated_db: Callable[[Config, str], None]
 ) -> None:
-    """The CHECK of the migration and the list of the model name the same reasons."""
     cfg, sync_url = alembic_cfg
     copy_migrated_db(cfg, _DOWN_REVISION)
     command.upgrade(cfg, _REVISION)
 
-    for reason in APPROVAL_PRESENCE_NOT_STARTED_REASONS:
+    for reason in _REASONS:
         _insert(sync_url, reason=reason, challenge=None)
     with pytest.raises(IntegrityError):
         _insert(sync_url, reason="any other text", challenge=None)
-    assert _count(sync_url) == len(APPROVAL_PRESENCE_NOT_STARTED_REASONS)
+    assert _count(sync_url) == len(_REASONS)

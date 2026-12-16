@@ -20,8 +20,7 @@
 
 The function reads no database and no settings. It decides nothing today.
 Other code that tells callers apart its own way
-(:func:`~meho_backplane.policy.shadow.asker_of`,
-:func:`~meho_backplane.auth.operator.is_human_principal`) stays as it is.
+(:func:`~meho_backplane.auth.operator.is_human_principal`) stays as it is.
 """
 
 from __future__ import annotations

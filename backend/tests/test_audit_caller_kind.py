@@ -45,6 +45,7 @@ from meho_backplane.db.models import ApprovalRequest, AuditEventClass, AuditLog
 from meho_backplane.main import app as main_app
 from meho_backplane.memory.audit import write_internal_audit_row
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._oidc_jwt_helpers import make_rsa_keypair, mint_token, public_jwks
 from tests._oidc_jwt_helpers import mock_discovery_and_jwks as mock_jwks
 from tests.test_ui_operations import (
@@ -377,6 +378,7 @@ def test_the_approvals_list_names_the_kind(
     _settings(monkeypatch)
     _seed()
     agent = "agent:example"
+    asyncio.run(give_read_everything(_TENANT_A, agent))
     tokens.call(_CAUTION_OP, tokens.token(agent, kind="agent", azp=agent))
     assert _requests(), "the agent's call did not wait"
 
@@ -397,6 +399,7 @@ def test_the_card_names_a_service_agent_by_its_client_id(
     _seed()
     # A client-credentials token: the account id as ``sub``, the client as ``azp``.
     account = str(uuid.uuid4())
+    asyncio.run(give_read_everything(_TENANT_A, "agent:reporter"))
     token = tokens.token(account, kind="agent", azp="agent:reporter", client_id="agent:reporter")
     result = tokens.call(_CAUTION_OP, token)
     assert result["status"] == "awaiting_approval"

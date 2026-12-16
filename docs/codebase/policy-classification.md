@@ -669,8 +669,9 @@ connector: the connector id (`<impl_id>-<version>`) and the operation id.
 Another connector, or another version of the same connector, that registers
 the same operation id gets no exception from an entry.
 
-- `AS_ON_MAIN`: 81 built-in operations, each with exactly one level and one
-  approval mark. A pinned operation registers only at that level and mark.
+- `AS_ON_MAIN`: 0 built-in operations; the list is empty. A pin gives an
+  operation exactly one level and one approval mark. A pinned operation
+  registers only at that level and mark.
   Any other level or mark, below, at or above the table, leaves it out, and
   no other list allows it another one. A change that moves a pinned
   operation takes its pin out in the same change.

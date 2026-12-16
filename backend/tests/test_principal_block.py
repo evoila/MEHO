@@ -12,11 +12,13 @@ What these tests check:
 * A block list that cannot be read refuses the call; it never lets it through.
 * A tenant admin blocks in their own tenant only. A platform admin blocks
   in every tenant. Nobody blocks their own login.
-* Only a person with ``tenant_admin`` blocks or unblocks. A platform admin
-  also removes their own block, with a fresh sign-in and a reason. There is
-  no MCP tool.
+* Only a person with ``tenant_admin`` blocks or unblocks; a platform admin
+  counts as one in every tenant. A platform admin also removes their own
+  block, with a fresh sign-in and a reason. There is no MCP tool.
 * Each block and each unblock writes one audit row with the admin, the
   login and the reason.
+* The block answer says how many run approvals of the person it revoked.
+  Each revoke row carries the session id the CLI sent with the block.
 """
 
 from __future__ import annotations
@@ -58,6 +60,7 @@ from meho_backplane.db.models import (
     ApprovalRequestStatus,
     AuditLog,
     PrincipalBlock,
+    RunApproval,
     Tenant,
 )
 from meho_backplane.main import app
@@ -73,6 +76,7 @@ from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME, UISessionMiddleware
 from meho_backplane.ui.auth.session_store import create_session, reset_fernet_cache_for_testing
 
+from ._block_order import _block_written_after_the_end_step
 from ._oidc_jwt_helpers import (
     AUDIENCE,
     ISSUER,
@@ -500,6 +504,50 @@ async def test_block_again_updates_the_reason_and_unblock_of_nobody_is_404(
 
 
 @pytest.mark.asyncio
+async def test_the_block_answer_says_how_many_run_approvals_ended(
+    _client: tuple[httpx.AsyncClient, Any],
+) -> None:
+    ac, key = _client
+    await _seed_tenants()
+    now = datetime.now(UTC)
+    async with get_sessionmaker()() as session:
+        session.add(
+            RunApproval(
+                tenant_id=_TENANT_A,
+                principal_sub="svc-of-the-run",
+                work_ref="run-1",
+                entries=[{"connector_id": "vmware-rest-9.0", "op_id": "POST:/vcenter/vm"}],
+                reason="build",
+                requested_at=now,
+                expires_at=now + timedelta(hours=1),
+                approved_at=now,
+                approved_by_sub=_BLOCKED,
+            )
+        )
+        await session.commit()
+
+    session_id = uuid.uuid4()
+
+    first = await ac.post(
+        _ROUTE,
+        json={"sub": _BLOCKED, "reason": "left the team"},
+        headers={**_auth(_admin(key)), "Meho-Session-Id": str(session_id)},
+    )
+    again = await _block(ac, _admin(key), reason="still away")
+
+    assert first.status_code == 201, first.text
+    assert first.json()["run_approvals_ended"] == 1
+    # It was revoked by the first block, so the second one ends nothing.
+    assert again.json()["run_approvals_ended"] == 0
+    async with get_sessionmaker()() as session:
+        rows = (await session.scalars(select(AuditLog))).all()
+    (revoke,) = [row for row in rows if row.payload.get("op_id") == "run_approval.revoke"]
+    # A replay of the admin's CLI session shows the revoke.
+    assert revoke.agent_session_id == session_id
+    assert revoke.payload["session_from_client"] is True
+
+
+@pytest.mark.asyncio
 async def test_unblock_removes_nothing_when_a_block_is_set_again_while_it_runs(
     _client: tuple[httpx.AsyncClient, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -675,7 +723,7 @@ async def test_approved_call_does_not_run_while_the_asker_is_blocked(
         return OperationResult(status="ok", op_id=kwargs["op_id"], data={}, duration_ms=1.0)
 
     monkeypatch.setattr("meho_backplane.operations.dispatcher.dispatch", _fake_dispatch)
-    await block_principal(_operator("admin-person"), "asker-person", "left the team")
+    await _block_written_after_the_end_step(_operator("admin-person"), "asker-person")
 
     async with get_sessionmaker()() as session:
         row = await session.get(ApprovalRequest, request_id)
@@ -1054,19 +1102,20 @@ async def _seed_one_tenant() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
-async def test_platform_admin_below_tenant_admin_cannot_remove_another_persons_block(
+async def test_platform_admin_below_tenant_admin_removes_another_persons_block(
     _client: tuple[httpx.AsyncClient, Any], role: TenantRole
 ) -> None:
+    """A platform admin counts as an Admin of the tenant, whatever their role group is."""
     ac, key = _client
     await _seed_one_tenant()
     assert (await _block(ac, _admin(key))).status_code == 201
     platform_reader = _token(key, "platform-reader", role=role, platform_admin=True)
 
-    refused = await _unblock(ac, platform_reader, _BLOCKED, reason=None)
+    removed = await _unblock(ac, platform_reader, _BLOCKED, reason=None)
 
-    assert refused.status_code == 403, refused.text
-    assert refused.json()["detail"] == "insufficient_role"
-    assert len(await _rows(_BLOCKED)) == 1
+    assert removed.status_code == 200, removed.text
+    assert removed.json() == {"sub": _BLOCKED, "removed": 1}
+    assert await _rows(_BLOCKED) == []
 
 
 @pytest.mark.asyncio
@@ -1086,7 +1135,7 @@ async def test_own_unblock_with_a_login_token_asks_for_a_fresh_sign_in(
     assert "approvals approve" not in detail
     challenge = refused.headers["WWW-Authenticate"]
     assert 'error="insufficient_user_authentication"' in challenge
-    assert "max_age=900" in challenge
+    assert "max_age=300" in challenge
     assert len(await _rows(_PA)) == 1
     (row,) = await _unblock_rows()
     assert row.status_code == 401
@@ -1178,18 +1227,54 @@ async def test_a_reason_with_blanks_around_a_word_is_stored_as_sent(
 
 
 @pytest.mark.asyncio
-async def test_own_unblock_with_an_approval_sign_in_older_than_the_window_is_refused(
+@pytest.mark.parametrize("removed_variable", [None, "3600"], ids=["unset", "set-to-an-hour"])
+async def test_own_unblock_needs_a_sign_in_inside_the_per_action_limit(
+    removed_variable: str | None,
+    monkeypatch: pytest.MonkeyPatch,
     _client: tuple[httpx.AsyncClient, Any],
 ) -> None:
+    """The limit is ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS``: 300 seconds by default.
+
+    An install that still sets the removed approval variable to an hour
+    gets the same answer: MEHO does not read it.
+    """
+    if removed_variable is not None:
+        monkeypatch.setenv("FRESH_SIGN_IN_MAX_AGE_SECONDS", removed_variable)
+        get_settings.cache_clear()
     ac, key = _client
     await _seed_one_tenant()
     assert (await _block(ac, _admin(key), sub=_PA)).status_code == 201
-    old = _pa_token(key, extra_claims={"auth_time": int(time.time()) - 900 - 60})
+    old = _pa_token(key, extra_claims={"auth_time": int(time.time()) - 300 - 60})
 
     refused = await _unblock(ac, old, _PA)
 
     assert refused.status_code == 401, refused.text
     assert refused.json()["detail"].startswith("fresh_sign_in_required: ")
+    assert "max_age=300" in refused.headers["WWW-Authenticate"]
+    assert len(await _rows(_PA)) == 1
+
+    newer = _pa_token(key, extra_claims={"auth_time": int(time.time()) - 200})
+    removed = await _unblock(ac, newer, _PA)
+    assert removed.status_code == 200, removed.text
+    assert await _rows(_PA) == []
+
+
+@pytest.mark.asyncio
+async def test_own_unblock_limit_follows_the_per_action_setting(
+    monkeypatch: pytest.MonkeyPatch,
+    _client: tuple[httpx.AsyncClient, Any],
+) -> None:
+    monkeypatch.setenv("PER_ACTION_SIGN_IN_MAX_AGE_SECONDS", "60")
+    get_settings.cache_clear()
+    ac, key = _client
+    await _seed_one_tenant()
+    assert (await _block(ac, _admin(key), sub=_PA)).status_code == 201
+    old = _pa_token(key, extra_claims={"auth_time": int(time.time()) - 120})
+
+    refused = await _unblock(ac, old, _PA)
+
+    assert refused.status_code == 401, refused.text
+    assert "max_age=60" in refused.headers["WWW-Authenticate"]
     assert len(await _rows(_PA)) == 1
 
 

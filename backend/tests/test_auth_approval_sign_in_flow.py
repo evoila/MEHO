@@ -5,6 +5,8 @@
 
 Runs :func:`read_approval_sign_in` against a small fake Keycloak (respx):
 each state, and every way the read can fail. A failed read is never ``ok``.
+The state is shown only: whatever it is, an approve needs a person's token
+of the approval client and nothing more.
 """
 
 from __future__ import annotations
@@ -18,22 +20,11 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from fastapi import HTTPException
 
 from meho_backplane.api.v1.health import VaultStatus, build_health_response
 from meho_backplane.auth import approval_sign_in_flow
-from meho_backplane.auth.approval_sign_in import (
-    LEVEL_MISSING_REMEDIATION,
-    LEVEL_UNCHECKED_REMEDIATION,
-    ApprovalAuth,
-    check_fresh_approval_sign_in,
-)
-from meho_backplane.auth.approval_sign_in_flow import (
-    ApprovalSignInStatus,
-    read_approval_sign_in,
-    sign_in_level_in_force,
-    sign_in_level_warning,
-)
+from meho_backplane.auth.approval_sign_in import approval_sign_in_auth
+from meho_backplane.auth.approval_sign_in_flow import ApprovalSignInStatus, read_approval_sign_in
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.settings import get_settings
 
@@ -467,113 +458,6 @@ async def test_an_error_nobody_named_is_a_failed_read(monkeypatch: pytest.Monkey
     assert (status.state, status.detail) == ("not_checked", "keycloak_check_error")
 
 
-# --- auto: a failed read means "refuse" -------------------------------------------
-
-
-def _approval_sign_in(acr: str) -> Operator:
-    return Operator(
-        sub="op-6281",
-        raw_jwt="<jwt>",
-        tenant_id=uuid.UUID("00000000-0000-0000-0000-000000006281"),
-        tenant_role=TenantRole.OPERATOR,
-        principal_kind=PrincipalKind.USER,
-        azp="meho-cli-approve",
-        acr=acr,
-        auth_time=int(time.time()) - 5,
-        sid="s-6281",
-    )
-
-
-async def _approve(acr: str) -> ApprovalAuth:
-    settings = get_settings()
-    level = await sign_in_level_in_force(settings)
-    return check_fresh_approval_sign_in(
-        _approval_sign_in(acr),
-        settings,
-        level_in_force=level.in_force,
-        level_check_failed=level.check_failed,
-    )
-
-
-async def _refused_detail(acr: str) -> str:
-    with pytest.raises(HTTPException) as refused:
-        await _approve(acr)
-    assert refused.value.status_code == 401
-    return str(refused.value.detail)
-
-
-async def test_auto_refuses_after_a_failed_read_and_follows_the_next_good_read(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Timeout, unreachable, then ``flow_missing``, then ``ok``, each read in turn."""
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "auto")
-    monkeypatch.setattr(approval_sign_in_flow, "_READ_TIMEOUT_S", 0.05)
-    get_settings.cache_clear()
-
-    async def slow(request: httpx.Request) -> httpx.Response:
-        await asyncio.sleep(5)
-        return httpx.Response(200, json=[])
-
-    def next_read() -> None:
-        # The time a kept answer is kept is over (a frozen clock would also stop the event loop).
-        approval_sign_in_flow._kept.clear()
-
-    with respx.mock(assert_all_called=False) as mock:
-        _mount(mock)
-        mock.get(f"{_ADMIN}/authentication/flows").mock(side_effect=slow)
-        assert (await _refused_detail("1")).endswith(LEVEL_UNCHECKED_REMEDIATION)
-
-        next_read()
-        mock.get(f"{_ADMIN}/authentication/flows").mock(side_effect=httpx.ConnectError("refused"))
-        assert (await _refused_detail("1")).endswith(LEVEL_UNCHECKED_REMEDIATION)
-        assert (await _approve("meho-approve")).level_in_force == "required"
-
-        next_read()
-        _mount(mock, flows=[{"id": "flow-browser", "alias": "browser"}])
-        recorded = await _approve("1")
-        assert (recorded.level_missing, recorded.level_in_force) == (True, "observe")
-
-        next_read()
-        _mount(mock)
-        assert (await _refused_detail("1")).endswith(LEVEL_MISSING_REMEDIATION)
-        accepted = await _approve("meho-approve")
-    assert (accepted.level_missing, accepted.level_in_force) == (False, "required")
-
-
-def test_an_unresolved_auto_is_recorded_as_required(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A caller that passes no *level_in_force* under ``auto``: the audit row says ``required``."""
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "auto")
-    get_settings.cache_clear()
-    settings = get_settings()
-
-    accepted = check_fresh_approval_sign_in(_approval_sign_in("meho-approve"), settings)
-
-    assert accepted.level_in_force == "required"
-    assert accepted.audit_payload("s")["level_in_force"] == "required"
-    with pytest.raises(HTTPException):
-        check_fresh_approval_sign_in(_approval_sign_in("1"), settings)
-
-
-@pytest.mark.parametrize(
-    ("detail", "fix"),
-    [
-        ("keycloak_admin_not_configured", "Give MEHO its Keycloak admin client"),
-        ("no_right_to_read_login_flows", "the realm-management role view-realm"),
-        ("no_right_to_read_realm", "the realm-management role view-realm"),
-        ("no_right_to_read_clients", "the realm-management role view-clients"),
-    ],
-)
-def test_the_warning_names_the_fix_when_meho_may_not_read(detail: str, fix: str) -> None:
-    """No admin client, or no right to read: the health warning names that fix."""
-    status = ApprovalSignInStatus(state="not_checked", client="meho-cli-approve", detail=detail)
-
-    warning = sign_in_level_warning("auto", status)
-
-    assert warning is not None
-    assert fix in warning
-    assert "Fix the approval sign-in in Keycloak" not in warning
-
-
 # --- /api/v1/health carries the state --------------------------------------------
 
 
@@ -603,41 +487,40 @@ async def test_health_shows_the_state_in_the_approvals_block(
     )
 
 
-@pytest.mark.parametrize(
-    ("mode", "realm", "in_force", "warned"),
-    [
-        ("auto", {}, "required", False),
-        ("auto", {"clients": [_client(None)]}, "observe", True),
-        ("auto", {"levels": None}, "observe", True),
-        ("auto", {"flows": httpx.Response(500)}, "required", True),
-        ("auto", {"flows": httpx.Response(403)}, "observe", True),
-        ("required", {"clients": [_client(None)]}, "required", False),
-        ("observe", {}, "observe", True),
-        ("off", {}, "off", True),
-    ],
-    ids=[
-        "auto, realm gives the level",
-        "auto, client not bound",
-        "auto, no level name",
-        "auto, read failed",
-        "auto, no right to read",
-        "required",
-        "observe",
-        "off",
-    ],
+#: The names ``/api/v1/health`` had for the approval sign-in level.
+_LEVEL_FIELDS = (
+    "sign_in_level",
+    "sign_in_level_in_force",
+    "web_sign_in_level_in_force",
+    "sign_in_level_warning",
 )
-async def test_health_warns_whenever_the_level_is_not_required_in_practice(
-    mode: str,
+
+
+@pytest.mark.parametrize(
+    ("realm", "state"),
+    [
+        ({}, "ok"),
+        ({"clients": [_client(None)]}, "not_bound"),
+        ({"flows": [{"id": "flow-browser", "alias": "browser"}]}, "flow_missing"),
+        ({"levels": None}, "flow_differs"),
+        ({"flows": httpx.Response(500)}, "not_checked"),
+        ({"flows": httpx.Response(403)}, "not_checked"),
+    ],
+    ids=["ok", "client not bound", "no flow", "no level name", "read failed", "no right to read"],
+)
+async def test_the_state_is_shown_only_and_decides_no_approve(
     realm: dict[str, Any],
-    in_force: str,
-    warned: bool,
+    state: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Health shows the state and no level. A token without the level approves in every state."""
+
     async def vault(*_args: object, **_kwargs: object) -> VaultStatus:
         return VaultStatus(reachable=True, read_ok=True, detail=None)
 
     monkeypatch.setattr("meho_backplane.api.v1.health._probe_federation", vault)
-    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", mode)
+    # An install that still sets the removed variable gets the same answer.
+    monkeypatch.setenv("APPROVAL_SIGN_IN_LEVEL", "required")
     get_settings.cache_clear()
     operator = Operator(
         sub="op-6281",
@@ -645,19 +528,19 @@ async def test_health_warns_whenever_the_level_is_not_required_in_practice(
         tenant_id=uuid.UUID("00000000-0000-0000-0000-000000006281"),
         tenant_role=TenantRole.OPERATOR,
         principal_kind=PrincipalKind.USER,
+        azp="meho-cli-approve",
+        acr="1",
+        auth_time=int(time.time()) - 2 * 3600,
+        sid="s-6281",
     )
     with respx.mock(assert_all_called=False) as mock:
         _mount(mock, **realm)
         response = await build_health_response(operator)
+        proof = approval_sign_in_auth(operator, get_settings())
 
     assert response.approvals is not None
-    assert response.approvals.sign_in_level == mode
-    assert response.approvals.sign_in_level_in_force == in_force
-    warning = response.approvals.sign_in_level_warning
-    assert (warning is not None) is warned
-    if warning is not None and in_force == "required":
-        assert warning.startswith("MEHO could not check the approval sign-in of the realm")
-        assert response.approvals.sign_in is not None
-        assert response.approvals.sign_in.state == "not_checked"
-    elif warning is not None:
-        assert warning.startswith("MEHO does not require the approval level")
+    assert response.approvals.sign_in is not None
+    assert response.approvals.sign_in.state == state
+    shown = response.approvals.model_dump()
+    assert not [name for name in _LEVEL_FIELDS if name in shown]
+    assert (proof.channel, proof.method) == ("rest", "approval_sign_in")

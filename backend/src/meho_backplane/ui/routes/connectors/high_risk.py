@@ -67,7 +67,7 @@ async def _admin_or_platform_admin(request: Request) -> Operator:
     answer says in one sentence who may ask.
     """
     operator = await lift_operator_from_session(await require_ui_session(request))
-    if operator.tenant_role != TenantRole.TENANT_ADMIN and not operator.platform_admin:
+    if operator.effective_tenant_role != TenantRole.TENANT_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="this needs a tenant admin or a Platform Admin",

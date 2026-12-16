@@ -51,7 +51,6 @@ from meho_backplane.operations.service_grants import (
 from meho_backplane.operations.typed_register import (
     run_typed_op_registrars,
 )
-from meho_backplane.policy.evaluate import Verdict
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
 from tests._confirmed_facts import confirmed_facts
@@ -62,12 +61,6 @@ _RUN = "run-credential-reads"
 _K8S_READ = "k8s.secret.read_to_ref"
 _ONLY_GRANT = "svc-only-a-standing-grant"
 _ONLY_RUN_APPROVAL = "svc-only-a-run-approval"
-
-_FROM_TODAY = {
-    PermissionVerdict.AUTO_EXECUTE: Verdict.RUN,
-    PermissionVerdict.NEEDS_APPROVAL: Verdict.WAIT,
-    PermissionVerdict.DENY: Verdict.DENY,
-}
 
 
 @pytest.fixture(autouse=True)
@@ -130,6 +123,8 @@ async def _approved_before_upgrade(
                 expires_at=now + timedelta(hours=1),
                 approved_at=now,
                 approved_by_sub="person-approver",
+                approver_role="Platform Admin",
+                approver_relation="any_agent",
             )
         )
     return approval_id

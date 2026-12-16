@@ -43,6 +43,7 @@ from meho_backplane.flight_recorder.config import reset_flight_recorder_config_c
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests._http_redirect_harness import (  # noqa: F401 -- the autouse fixture applies by import
     _AGENT_STORE,
@@ -189,7 +190,8 @@ async def test_about_with_a_redirected_ticket_login_names_only_host_names(
     try:
         await _seed(server.sockets[0].getsockname()[1])
         async with get_sessionmaker()() as session:
-            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+            with bound_target_view(WHOLE_TENANT):
+                target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
         result = await dispatch(
             operator=_OPERATOR,
             connector_id="proxmox-api-8.x",
@@ -318,7 +320,8 @@ async def test_about_after_a_followed_redirect_names_only_the_host(
     try:
         await _seed(server.sockets[0].getsockname()[1], trace=trace)
         async with get_sessionmaker()() as session:
-            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+            with bound_target_view(WHOLE_TENANT):
+                target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
         with capture_logs() as events:
             result = await dispatch(
                 operator=_OPERATOR,

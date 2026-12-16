@@ -49,6 +49,7 @@ from meho_backplane.operations.approval_queue import (
     rights_change_note,
 )
 from tests import _install_limits_helpers as h
+from tests._fresh_sign_in_proof import fresh_proof
 from tests.test_people_behind_approve import (
     _AGENT_CLIENT,
     _AGENT_SUB,
@@ -278,7 +279,14 @@ async def _outcome(kind: _Kind, request_id: uuid.UUID, approver: Operator) -> st
         async with get_sessionmaker()() as session:
             stored = await session.get(ApprovalRequest, request_id)
             assert stored is not None
-            await approve_request(session, request_id, operator=approver, params=stored.params)
+            await approve_request(
+                session,
+                request_id,
+                operator=approver,
+                params=stored.params,
+                # The cases are about who may approve, not about the age of a sign-in.
+                approval_auth=fresh_proof(),
+            )
             await session.commit()
     except ApprovalError as exc:
         return f"{type(exc).__name__}: {getattr(exc, 'reason_text', None) or exc}"

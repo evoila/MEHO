@@ -82,7 +82,7 @@ _OP_ID_CONVENTIONS_DRIFT: Final[str] = "settings.conventions_drift"
 
 def _require_settings_admin(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
     """``tenant_admin`` or ``platform_admin``; anyone else gets 403 ``insufficient_role``."""
-    if operator.platform_admin or operator.tenant_role == TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role == TenantRole.TENANT_ADMIN:
         return operator
     structlog.get_logger(__name__).warning(
         "settings_insufficient_role",

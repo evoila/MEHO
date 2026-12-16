@@ -383,9 +383,15 @@ func TestApproveRefusesWhenMEHOAcceptsNoCommandLineApproval(t *testing.T) {
 	}
 }
 
-// severalIDsBackplane serves two pending requests. A request reads as
-// approved after its decide. Decide accepts only "fresh-token".
+// severalIDsBackplane serves two pending caution requests. A request reads
+// as approved after its decide. Decide accepts only "fresh-token".
 func severalIDsBackplane(t *testing.T, ids []string, bearers *[]string) *httptest.Server {
+	return severalIDsBackplaneAt(t, ids, "caution", bearers)
+}
+
+// severalIDsBackplaneAt is severalIDsBackplane with requests of the risk
+// level *level*.
+func severalIDsBackplaneAt(t *testing.T, ids []string, level string, bearers *[]string) *httptest.Server {
 	decided := map[string]bool{}
 	routes := map[string]mockHandler{"GET /api/v1/auth-config": authConfigRoute(t)}
 	for _, id := range ids {
@@ -396,7 +402,7 @@ func severalIDsBackplane(t *testing.T, ids []string, bearers *[]string) *httptes
 			v.OpId = "vm.resize"
 			v.ConnectorId = "vmware-rest-9.0"
 			v.ProposedEffect = map[string]interface{}{
-				"safety_level": "caution",
+				"safety_level": level,
 				"params_echo":  map[string]interface{}{"vm": "web-01", "cpu": 4},
 			}
 			if decided[id] {
@@ -491,6 +497,34 @@ func TestApproveSeveralIDsWithOneSignIn(t *testing.T) {
 	})
 }
 
+// One run that approves two destructive requests opens one browser
+// sign-in and sends its token for both.
+func TestApproveTwoDestructiveRequestsWithOneSignIn(t *testing.T) {
+	idp := newFakeSignInIdP(t)
+	ids := []string{stubID, "22222222-2222-2222-2222-222222222222"}
+	var bearers []string
+	srv := severalIDsBackplaneAt(t, ids, "destructive", &bearers)
+	opened := 0
+	useBrowser(t, fakeSignInBrowser(t, &opened))
+
+	stdout, stderr, _, err := runSeveralIDs(t, srv, idp, ids, "yes\nyes\n")
+	if err != nil {
+		t.Fatalf("runApproveMany: %v\nstderr:\n%s", err, stderr)
+	}
+	if opened != 1 {
+		t.Errorf("browser sign-ins = %d, want 1 for both destructive requests", opened)
+	}
+	if strings.Join(bearers, ",") != "fresh-token,fresh-token" {
+		t.Errorf("decide bearers = %v", bearers)
+	}
+	if n := strings.Count(stderr, "Risk level:   destructive"); n != 2 {
+		t.Errorf("destructive requests shown = %d, want 2; stderr:\n%s", n, stderr)
+	}
+	if !strings.Contains(stdout, "Approved 2 of 2 request(s).") {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+}
+
 func TestApproveSeveralIDsSkipsARequestWithoutYes(t *testing.T) {
 	idp := newFakeSignInIdP(t)
 	ids := []string{stubID, "22222222-2222-2222-2222-222222222222"}
@@ -530,7 +564,7 @@ func TestApprovalSignInThatRanOutAsksForANewSignIn(t *testing.T) {
 
 	var notice bytes.Buffer
 	s := newApprovalSignIn(nil, &notice)
-	token, err := s.bearer(context.Background(), false)
+	token, err := s.bearer(context.Background())
 	if err != nil {
 		t.Fatalf("bearer: %v", err)
 	}
@@ -539,5 +573,24 @@ func TestApprovalSignInThatRanOutAsksForANewSignIn(t *testing.T) {
 	}
 	if !strings.Contains(notice.String(), "The approval sign-in has run out. Sign in again in the browser.") {
 		t.Errorf("notice = %q, want the sign-in-again line", notice.String())
+	}
+}
+
+// A 401 that says the token is not an approval sign-in shows MEHO's own
+// text, which says what to do. It does not tell the person to run
+// `meho login`, because a new stored login would not approve either.
+func TestApprovalSignInRequiredShowsTheServerText(t *testing.T) {
+	for _, code := range []string{"approval_sign_in_required", "fresh_sign_in_required"} {
+		cmd := &cobra.Command{Use: "approve"}
+		var stderr bytes.Buffer
+		cmd.SetErr(&stderr)
+		body := []byte(`{"detail":"` + code + `: approve with meho approvals approve"}`)
+		_ = renderHTTPStatus(cmd, "https://meho.example", 401, body, false)
+		if !strings.Contains(stderr.String(), code) {
+			t.Errorf("%s: stderr lacks the server text:\n%s", code, stderr.String())
+		}
+		if strings.Contains(stderr.String(), "meho login") {
+			t.Errorf("%s: stderr tells the person to run meho login:\n%s", code, stderr.String())
+		}
 	}
 }

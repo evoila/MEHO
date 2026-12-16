@@ -82,7 +82,7 @@ from meho_backplane.operations.secondary_target_policy import (
 )
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import parse_bool_env
-from meho_backplane.targets.resolver import TargetNotFoundError
+from meho_backplane.targets.resolver import AmbiguousTargetError, TargetNotFoundError
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,6 +96,7 @@ __all__ = [
     "TARGETS_PROBE_PARAMETER_SCHEMA",
     "TARGETS_PROBE_RESPONSE_SCHEMA",
     "TARGETS_PROBE_RESPONSE_SCHEMA_WITH_REASON",
+    "gone_target_answer",
     "probe_policy_refusal",
     "probe_reason_on",
     "register_targets_probe_operation",
@@ -283,12 +284,39 @@ async def _seen_target(session: AsyncSession, operator: Operator, name: str) -> 
     )
     if row is not None:
         return row
+    raise _not_seen(name)
+
+
+async def gone_target_answer(
+    operator: Operator, name: str
+) -> TargetNotFoundError | AmbiguousTargetError:
+    """The answer for *name* when its target left the view, or was removed, during a probe.
+
+    The resolver's own answer of a fresh lookup, with the near-miss names
+    the caller may see: the answer of a name that no target has, or of a
+    name that fits more than one target.
+    :func:`~meho_backplane.api.v1.targets.finish_probe` raises it.
+    """
+    structlog.contextvars.unbind_contextvars("target_id", "target_name")
+    async with get_sessionmaker()() as session:
+        try:
+            await _seen_target(session, operator, name)
+        except (TargetNotFoundError, AmbiguousTargetError) as gone:
+            return gone
+    return _not_seen(name)
+
+
+def _not_seen(name: str) -> TargetNotFoundError:
+    """The ``no_target`` error for *name*: the one of a name, alias or id with no target.
+
+    The audit row names no target then.
+    """
     structlog.contextvars.unbind_contextvars("target_id", "target_name")
     try:
         uuid.UUID(name)
     except ValueError:
-        raise TargetNotFoundError(name, []) from None
-    raise TargetNotFoundError(name, [], message=_NO_TARGET_BY_ID_MESSAGE)
+        return TargetNotFoundError(name, [])
+    return TargetNotFoundError(name, [], message=_NO_TARGET_BY_ID_MESSAGE)
 
 
 @logs_without_store_text  # the whole probe: no log line holds store text
@@ -310,10 +338,10 @@ async def targets_probe(operator: Operator, target: Any, params: dict[str, Any])
     the dispatcher answers ``target_secret_not_found`` or
     ``connector_vault_forbidden`` with its ``error_code``, as for a call.
     """
-    if operator.tenant_role is TenantRole.READ_ONLY:
+    role = operator.effective_tenant_role
+    if role is TenantRole.READ_ONLY:
         raise ValueError(
-            "targets.probe needs the operator or tenant_admin role; "
-            f"your role is {operator.tenant_role}"
+            f"targets.probe needs the operator or tenant_admin role; your role is {role}"
         )
     sessionmaker = get_sessionmaker()
     try:
@@ -325,7 +353,11 @@ async def targets_probe(operator: Operator, target: Any, params: dict[str, Any])
             # With the switch off, an error of the target that v0.49.0
             # answered as an error is that error, and nothing is stored.
             fp = await probe_and_store_fingerprint(
-                session, row, operator=operator, store_target_errors=probe_reason_on()
+                session,
+                row,
+                operator=operator,
+                asked_as=str(params["name"]),
+                store_target_errors=probe_reason_on(),
             )
             target_id, name = str(row.id), row.name
     except HTTPException as exc:

@@ -310,11 +310,15 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from meho_backplane.auth.caller_record import apply_caller_block, caller_columns
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.permissions import agent_no_grant_log_scope
-from meho_backplane.auth.principal_block import PrincipalBlockedStepError, raise_if_send_refused
+from meho_backplane.auth.principal_block import (
+    PrincipalBlockedStepError,
+    PrincipalBlockUnavailableError,
+    raise_if_send_refused,
+)
 from meho_backplane.auth.principal_block_agents import agent_name_of_token
 from meho_backplane.auth.principal_block_run import (
     mark_request_sent,
+    mark_step_refused,
     raise_if_step_was_refused,
     tracking_run,
 )
@@ -428,10 +432,9 @@ from meho_backplane.operations._handler_resolve import (
     reset_handler_cache,
 )
 from meho_backplane.operations._ingested_owner import (
-    INGESTED_OPS_NOT_ACCEPTED,
-    accepts_ingested_operations,
-    ingested_ops_refusal_message,
-    result_ingested_ops_not_accepted,
+    INGESTED_REFUSALS,
+    ingested_class_refusal,
+    result_ingested_refusal,
 )
 from meho_backplane.operations._license_refusal import (
     LICENSE_READ_OFF,
@@ -596,6 +599,7 @@ from meho_backplane.redaction import (
     manifest_to_audit_payload,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import binds_caller_view
 from meho_backplane.targets.keycloak_realm_warnings import target_managed_realm, target_warnings
 
 _log = structlog.get_logger(__name__)
@@ -826,9 +830,11 @@ async def _resolve_connector_instance(
         # cls is guaranteed non-None here (label is None ⇔ cls is set).
         assert cls is not None
         # An ingested op runs none of the checks of a hand-written class,
-        # so it runs only on a class that accepts ingested operations.
-        if not accepts_ingested_operations(cls):
-            return None, INGESTED_OPS_NOT_ACCEPTED, ingested_ops_refusal_message(cls)
+        # so it runs only on a class that accepts ingested operations, and
+        # only under one of that class's own names.
+        refusal = _ingested_refusal_of(cls, descriptor, target)
+        if refusal is not None:
+            return None, *refusal
         return get_or_create_connector_instance(cls), None, None
     if descriptor.source_kind in ("typed", "composite") and target is not None:
         cls, label, exc_message = resolve_connector_or_label(target)
@@ -851,25 +857,43 @@ async def _resolve_connector_instance(
     return None, None, None
 
 
+def _ingested_refusal_of(
+    cls: type[Connector], descriptor: EndpointDescriptor, target: Any
+) -> tuple[str, str] | None:
+    """The refusal code and reason of an ingested *descriptor* on *cls*, or ``None``.
+
+    The class's own names are read in the view of the target's tenant, the
+    view the resolver picks the class from.
+    """
+    tenant_id = getattr(target, "tenant_id", None)
+    return ingested_class_refusal(
+        cls,
+        product=descriptor.product,
+        impl_id=descriptor.impl_id,
+        tenant_id=tenant_id if isinstance(tenant_id, uuid.UUID) else None,
+    )
+
+
 async def _ingested_ops_refusal(
     descriptor: EndpointDescriptor,
     target: Any,
     op_id: str,
     duration_ms: float,
 ) -> OperationResult | None:
-    """The ``ingested_ops_not_accepted`` result, or ``None``.
+    """The result of a refusal in ``INGESTED_REFUSALS``, or ``None``.
 
     Refuses an ingested op whose target resolves to a class that does not
-    accept ingested operations (:mod:`~meho_backplane.operations._ingested_owner`).
+    accept ingested operations, or that does not run an operation imported
+    under this name (:mod:`~meho_backplane.operations._ingested_owner`).
     Runs before a call waits for approval, so no approval is spent on a call
     that cannot run. Any other resolution outcome is left to Step 5.
     """
     if descriptor.source_kind != "ingested" or target is None:
         return None
     _instance, label, message = await _resolve_connector_instance(descriptor, target)
-    if label != INGESTED_OPS_NOT_ACCEPTED:
+    if label not in INGESTED_REFUSALS:
         return None
-    return result_ingested_ops_not_accepted(op_id, message or "", duration_ms)
+    return result_ingested_refusal(label, op_id, message or "", duration_ms)
 
 
 def _maybe_bind_method(
@@ -1128,6 +1152,7 @@ async def _execute_and_audit(
                 is_step=composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL,
                 login=(operator.sub, operator.tenant_id),
                 op_id=op_id,
+                agent_name=agent_name_of_token(operator),
             ),
         ):
             result = await _execute_and_audit_inner(
@@ -1408,18 +1433,11 @@ async def _agent_step_refusal(
     steps (#6298). Run before the call waits for approval. An approved
     call is checked again by :func:`approved_step_refusal` (#6314).
 
-    Only for an agent with ``AGENT_GRANT_REQUIRED`` not ``off`` and only at
-    the top level: the steps of the call are checked here, with the same
-    list the preview checks, so the call never stops half-way at a step the
-    agent's grants refuse. With ``observe`` the check only writes the
-    ``agent_no_grant_would_deny`` line of each uncovered step and returns
-    ``None``, so the verdict stays as it was.
+    Only for an agent and only at the top level: the steps of the call are
+    checked here, with the same list the preview checks, so the call never
+    stops half-way at a step the agent's grants refuse.
     """
-    if (
-        get_settings().agent_grant_required == "off"
-        or not _agent_acts(operator)
-        or composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL
-    ):
+    if not _agent_acts(operator) or composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL:
         return None
     return await agent_step_refusal(
         operator=operator, descriptor=descriptor, connector_id=connector_id, target=target
@@ -2448,8 +2466,13 @@ async def _audit_blocked_step_and_return(
 
     The row has the status the caller gets: ``denied`` (403) with the code
     ``principal_blocked`` for a blocked login, ``error`` when the list cannot
-    be read.
+    be read. The refusal is noted for the running operation, so a multi-step
+    operation above this one stops with it too. A refusal of the send check
+    is noted where it was refused; a check that raised
+    :class:`~meho_backplane.auth.principal_block.PrincipalBlockUnavailableError`
+    is noted here.
     """
+    mark_step_refused(blocked_exc)
     refusal = refusal_for_blocked_step(op_id, blocked_exc)
     audited: OperationResult = await _audit_returned_result(
         refusal.model_copy(update={"duration_ms": _elapsed_ms(started)}),
@@ -4085,11 +4108,14 @@ async def _audit_denied_and_return(
     params_hash: str,
     duration_ms: float,
     result_status: str = "denied",
+    require_audit: bool = False,
 ) -> OperationResult:
     """Write the ``denied`` audit row for a refused park, then return the result.
 
     *result_status* is the status of the row. A refusal because MEHO cannot
-    read the block list passes ``error``, like a call that runs.
+    read the block list passes ``error``, like a call that runs. With
+    *require_audit* the row must commit: when it does not, the answer is
+    ``audit_commit_failed``.
 
     The one audit path for every refusal that stops a park before an approval
     row exists: the destructive-tier binding checks (#3197, #4647), a
@@ -4114,17 +4140,21 @@ async def _audit_denied_and_return(
     like an error result does. The parent operation's own row replaces it on
     the caller's answer for a sub-op (:func:`_audit_returned_result`).
     """
-    receipt = await audit_safe(
-        audit_id=uuid.uuid4(),
-        event_class=AuditEventClass.POLICY_DECISION,
-        operator=operator,
-        descriptor=descriptor,
-        target=target,
-        params_hash=params_hash,
-        result_status=result_status,
-        duration_ms=duration_ms,
-        error_extras=_error_extras_for_audit(result),
-    )
+    try:
+        receipt = await audit_safe(
+            audit_id=uuid.uuid4(),
+            event_class=AuditEventClass.POLICY_DECISION,
+            operator=operator,
+            descriptor=descriptor,
+            target=target,
+            params_hash=params_hash,
+            result_status=result_status,
+            duration_ms=duration_ms,
+            error_extras=_error_extras_for_audit(result),
+            require_audit=require_audit,
+        )
+    except AuditCommitError:
+        return result_audit_commit_failed(descriptor.op_id, duration_ms)
     return with_audit_receipt(result, receipt)
 
 
@@ -4244,6 +4274,7 @@ async def _handle_needs_approval(
         is_step=composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL,
         login=(operator.sub, operator.tenant_id),
         op_id=op_id,
+        agent_name=agent_name_of_token(operator),
     ):
         # An op can turn on a check that runs before its call waits for
         # approval (``_park_check.register_park_check``). It refuses a param
@@ -4661,6 +4692,7 @@ async def _audited_stop(
         policy_decision_var.reset(decision_token)
 
 
+@binds_caller_view
 # code-quality-allow: 8-phase orchestrator -- phases stay linear so the
 # 8-numbered-steps contract in the module docstring stays grep-visible;
 # splitting would scatter structured-error returns + obscure never-raises.
@@ -4749,43 +4781,41 @@ async def dispatch(
                         operator_sub=operator.sub,
                     )
                     return blocked_step
-                with agent_no_grant_log_scope():
-                    return await _dispatch_now(
-                        operator=operator,
-                        connector_id=connector_id,
-                        op_id=op_id,
-                        target=target,
-                        params=params,
-                        _approved=_approved,
-                        preview_hash=preview_hash,
-                        idempotency_key=idempotency_key,
-                    )
+                return await _dispatch_now(
+                    operator=operator,
+                    connector_id=connector_id,
+                    op_id=op_id,
+                    target=target,
+                    params=params,
+                    _approved=_approved,
+                    preview_hash=preview_hash,
+                    idempotency_key=idempotency_key,
+                )
             not_started = await new_call_refusal(op_id, operator, approved=_approved)
             if not_started is not None:
                 return not_started
             caller_payload: dict[str, Any] = {}
             apply_caller_block(caller_payload, operator)
-            with agent_no_grant_log_scope(new=True):
-                async with track_operation(
-                    op_id=op_id,
+            async with track_operation(
+                op_id=op_id,
+                connector_id=connector_id,
+                operator_sub=operator.sub,
+                tenant_id=operator.tenant_id,
+                approved_run=_approved,
+                caller=caller_columns(operator),
+                caller_payload=caller_payload,
+            ):
+                return await _dispatch_now(
+                    operator=operator,
                     connector_id=connector_id,
-                    operator_sub=operator.sub,
-                    tenant_id=operator.tenant_id,
-                    approved_run=_approved,
-                    caller=caller_columns(operator),
-                    caller_payload=caller_payload,
-                ):
-                    return await _dispatch_now(
-                        operator=operator,
-                        connector_id=connector_id,
-                        op_id=op_id,
-                        target=target,
-                        params=params,
-                        _approved=_approved,
-                        preview_hash=preview_hash,
-                        idempotency_key=idempotency_key,
-                        console_value_page=console_value_page,
-                    )
+                    op_id=op_id,
+                    target=target,
+                    params=params,
+                    _approved=_approved,
+                    preview_hash=preview_hash,
+                    idempotency_key=idempotency_key,
+                    console_value_page=console_value_page,
+                )
     finally:
         policy_rule_var.reset(rule_token)
 
@@ -5264,9 +5294,14 @@ async def _dispatch_now(
             if rights_refusal is not None:
                 policy_decision_var.set(PermissionVerdict.DENY.value)
                 duration_ms = _elapsed_ms(started)
+                # A refusal of the saved step names the step; the parent's row must commit.
+                step_op_id = rights_refusal.step_op_id
                 return await _audit_denied_and_return(
                     result_denied(
-                        op_id, rights_refusal.text, duration_ms, reason_code=rights_refusal.code
+                        step_op_id or op_id,
+                        rights_refusal.text,
+                        duration_ms,
+                        reason_code=rights_refusal.code,
                     ),
                     operator=operator,
                     descriptor=descriptor,
@@ -5274,6 +5309,7 @@ async def _dispatch_now(
                     params=params,
                     params_hash=params_hash,
                     duration_ms=duration_ms,
+                    require_audit=step_op_id is not None,
                 )
             # #6298, #6314: an agent's grants may have changed while the
             # call waited. Check its steps again before the first one runs,
@@ -5309,14 +5345,11 @@ async def _dispatch_now(
                 resolution_error,
                 exception_message,
             ) = await _resolve_connector_instance(descriptor, target)
-        elif descriptor.source_kind == "ingested" and not accepts_ingested_operations(
-            pre_resolved_connector_class
+        elif descriptor.source_kind == "ingested" and (
+            refusal := _ingested_refusal_of(pre_resolved_connector_class, descriptor, target)
         ):
-            connector_instance, resolution_error, exception_message = (
-                None,
-                INGESTED_OPS_NOT_ACCEPTED,
-                ingested_ops_refusal_message(pre_resolved_connector_class),
-            )
+            connector_instance = None
+            resolution_error, exception_message = refusal
         else:
             connector_instance, resolution_error, exception_message = (
                 get_or_create_connector_instance(pre_resolved_connector_class),
@@ -5330,11 +5363,13 @@ async def _dispatch_now(
             # self-guard RuntimeError (preserved for genuine instance-cache
             # faults, which only arise when a target *was* supplied).
             return result_target_required(op_id, _elapsed_ms(started))
-        if resolution_error == INGESTED_OPS_NOT_ACCEPTED:
+        if resolution_error in INGESTED_REFUSALS:
             # Also an approved call: nothing reaches the vendor.
             duration_ms = _elapsed_ms(started)
             return await _audit_denied_and_return(
-                result_ingested_ops_not_accepted(op_id, exception_message or "", duration_ms),
+                result_ingested_refusal(
+                    resolution_error, op_id, exception_message or "", duration_ms
+                ),
                 operator=operator,
                 descriptor=descriptor,
                 target=target,
@@ -5417,6 +5452,31 @@ async def _dispatch_now(
                 console_value_page=console_value_page,
                 op_class=op_class,
             ),
+        )
+    except PrincipalBlockUnavailableError as unreadable:
+        # The block list cannot be read in a check of this call: the policy gate
+        # (the cover of a run approval reads the list with no copy), the
+        # step checks, or the checks of an approved run. The call does not
+        # run. A step notes the refusal, so its multi-step operation stops
+        # with it. A check inside the run answers in the run
+        # (:func:`_audit_blocked_step_and_return`).
+        if composite_depth_var.get() != COMPOSITE_DEPTH_TOP_LEVEL:
+            mark_step_refused(unreadable)
+        refused = refusal_for_blocked_step(
+            op_id,
+            unreadable,
+            # After an approval: what the run that waited had sent.
+            earlier_sent=earlier_run_sent_a_request(op_id),
+        )
+        return await _audit_error_and_return(
+            refused,
+            audit_id=uuid.uuid4(),
+            operator=operator,
+            descriptor=descriptor,
+            target=target,
+            params=params,
+            params_hash=params_hash,
+            duration_ms=refused.duration_ms,
         )
     finally:
         policy_decision_var.reset(_verdict_token)

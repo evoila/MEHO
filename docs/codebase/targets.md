@@ -48,10 +48,13 @@ agent's own `preview_operation` gets this card only with
 typed write that needs no approval
 (`operations/preview_needs_switch.py`). A
 settings file that adds or changes a target is applied only in the web
-console ([settings.md](settings.md)). The guard
-`tests/test_targets_register_always_waits.py` fails when an operation of
-the target registry that makes or changes a target can be covered by a
-standing grant, a run approval or an agent grant.
+console ([settings.md](settings.md)). The tests in
+`tests/test_targets_register_and_update_approval.py` pin the cover:
+for a service login, a standing grant or a run approval runs
+`targets.register` (`dangerous`), and `targets.update` (`destructive`)
+waits under both. An agent grant does not let an agent run
+`targets.register`. Every operation of the target registry that makes or
+changes a target needs approval.
 
 **A call the target model refuses is refused at once.** `targets.register`
 and `targets.update` each register a params check
@@ -176,6 +179,58 @@ as a delete by name: `target_id` set, op id `targets.delete`.
 Only these four routes take an id. The `target` argument of
 `call_operation` and every other caller of `resolve_target` still take
 a name or an alias only. Tests: `tests/test_api_v1_targets_by_id.py`.
+
+## The view of the targets that every lookup uses
+
+A caller may see only some targets of its tenant. An MCP session with a
+profile that has a connector list sees only the targets of those
+connectors. A hosted agent with a connector list sees only the targets of
+its connectors. `targets/caller_view.py` holds this view, and the
+resolver (`targets/resolver.py`) uses it in every step:
+
+- a hit of the name or alias step outside the view is no hit, so the
+  next step runs as for a name that no target has;
+- the near-miss names of a `no_target` answer and the targets of an
+  `ambiguous_target` answer are only targets inside the view. When the view
+  can leave out targets, MEHO reads the candidates in pages of 50, by name,
+  and stops at 5 names inside the view, at the end of the rows, or after
+  10 pages;
+- `resolve_target_by_id` gives `None` for a target outside the view, also
+  after a row lock: the view is checked on the values the lock loaded.
+
+So a target outside the view gets the same answer, field by field, as a
+name or id that no target has. The view is applied first, and every
+answer or error text is built from the rows inside it.
+
+Each entrance binds one view on purpose:
+
+| Entrance | View |
+|---|---|
+| `dispatch`, `call_operation`, `preview_operation` (`binds_caller_view`) | The caller's: the MCP profile of the session, and a hosted agent's connector list. In the run of an approved request, the profile of the session that asked. |
+| The MCP tool call (`handle_tools_call`) and a hosted agent's tool | The caller's. |
+| The checks that open an approved run, the target the run loads, and the run (`asker_view`) | The view the request saved: the recorded profile and the connector list the request stored. |
+| A signed-in REST call (after the sign-in step, `_bind_operator`) | The whole tenant. REST has no MCP profile. |
+| A signed-in console page in a chosen tenant (`UISessionMiddleware`) | The whole tenant. |
+| MEHO's own background loops (`_start_background_tasks_or_none`) | MEHO's own work: the whole tenant. |
+
+A read of a target row with no bound view raises `NoTargetViewError`:
+MEHO cannot tell whose view counts, so it reads nothing. A request with
+no sign-in binds no view.
+
+Code that reads the target table itself, outside the resolver, is in a
+folder whose readers see the whole tenant (REST routes, console pages,
+MEHO's own jobs, the audit query, the topology graph) or on a reviewed
+list with its reason. `tests/cross/test_target_lookups_use_the_caller_view.py`
+reads every module of the package and fails on a read on no list. A few
+such reads keep only the rows inside the view themselves
+(`rows_in_view`): the Azure subscription set and the Azure inventory read,
+and the certificate pin of an HTTP probe.
+
+In tests, a test file that reads targets with no entrance is on one list,
+`tests/_target_view_test_default.py`, and gets the view of the whole
+tenant. Every other test gets no view, so a missing binding at an entrance
+fails its test. `tests/cross/test_target_view_test_default.py` keeps that list
+short. Tests: `tests/test_target_view_answers.py`.
 
 ## Key types
 
@@ -587,14 +642,17 @@ server name). No product path calls them yet.
   `PS*` need an RSA key, `ES256` an EC key of the curve P-256 (and so on),
   `EdDSA` an OKP key of the curve Ed25519 or Ed448. Any other entry makes the list incomplete, whatever its `use`
   says. No entry makes the check fail with an error of its own.
-- Then only keys that can sign a login are compared, on both sides. A key
+- On MEHO's own side, only keys that can sign a login are kept. A key
   counts as a signing key only when it can sign: its key type is RSA or
   EC, or OKP with the curve Ed25519 or Ed448; and `use` is `sig` or
   absent, `key_ops` (when present) names `sign` or `verify`, and `alg`
-  (when present) is a signature algorithm. So a key marked
+  (when present) is a signature algorithm. So on MEHO's side a key marked
   `"use": "enc"`, a key with `key_ops: ["encrypt"]` and
   `alg: "RSA-OAEP"`, and an X25519 or X448 key (they only agree on a
   shared secret) are left out.
+- On the target, every read entry counts, whatever its `use`, `key_ops`
+  or `alg` says. An entry of the target with the key id and the public
+  parts of one of MEHO's signing keys is a match.
 - Keys are compared by key id and by their public parts only. MEHO's own
   code reads them from the entry: the modulus and the exponent of an RSA
   key, the curve and the public value of an EC or OKP key. The numbers
@@ -766,9 +824,9 @@ from Vault there.
   a 422 alert. The `targets.probe` operation gives the same result as a
   call, with its `error_code`.
 - **A machine login gets only the own path, unless a person approves.**
-  Every call of `targets.register` waits for a person, so a machine
-  login's call runs only after approval. The handler still checks a
-  machine login's call that runs with no person's approval: it may store
+  A call of `targets.register` by a machine login waits for a person,
+  unless a standing grant or a run approval covers it. The handler checks
+  a machine login's call that runs with no person's approval: it may store
   only the new target's own path
   `tenants/<tenant_id>/<name>`, or no path (`secret_ref: null`). MEHO
   also refuses the own path when another target of the tenant, live or
@@ -974,6 +1032,10 @@ params={"target_id": "<target-uuid>"})`. It is the opposite of
   remove a target, the same rule as the REST route. Any other role gets
   an error and the target stays. The call runs, once approved, under the
   login of the person who approved it, so that person's role counts.
+  The role is the one of the role helper,
+  `Operator.effective_tenant_role`: a Platform Admin counts as
+  `tenant_admin` in every tenant, whatever their role group there is.
+  `targets.probe` reads the same role for its own check (not a Reader).
   The sandbox exception of #5480 (a service login under a live delete
   grant) no longer happens: since release 0.50 MEHO makes no delete
   grant.
@@ -1022,7 +1084,15 @@ and each register path says so and names the probe:
   caller's tenant) and then call `probe_and_store_fingerprint`, both in
   `api/v1/targets.py`. It picks the connector, asks the system, and stores
   the answer in `targets.fingerprint`. When something fails, nothing is
-  stored and the last answer stays.
+  stored and the last answer stays. When the connection settings of the
+  target, the fields that choose its connector (`preferred_impl_id`,
+  `version`), the stored detected product and version, or the time of its
+  last connection change (`connection_changed_at`, also a new credential
+  under the same `secret_ref`) changed while the probe ran, the probe
+  stores nothing and answers 409: probe the target again. A probe that
+  fails, or whose target is gone or outside the view, checks the view
+  first: a target the caller cannot see gets the answer of a new lookup
+  of the name, alias or id the caller typed.
 - **Policy on the named target.** The op is targetless: the dispatcher's
   policy gate runs with no target, so a grant that names one target does
   not match there. The handler checks MEHO's policy for `targets.probe` on
@@ -1047,7 +1117,11 @@ and each register path says so and names the probe:
   the targets of the profile's connectors. In the run of an approved
   request the profile is the one of the session that asked, whoever runs
   the request. A target outside that view gets the `no_target` answer of a
-  name with no target: no probe is sent and nothing is stored.
+  name with no target: no probe is sent and nothing is stored. To store
+  the result, MEHO reads the target a second time under a row lock and
+  checks the view on the locked values. A target that left the
+  view, or was removed, while MEHO waited for the system gets the same
+  `no_target` answer, and nothing is stored.
 - **Result.** `{target_id, name, vendor, product, version, build, edition,
   reachable, probed_at, probe_method}`. The connector's `extras` are not in
   the result. An unreachable system that the connector reports as

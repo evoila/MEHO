@@ -41,6 +41,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from meho_backplane.api.v1.connectors_ingest import _policy_edit_http_error
 from meho_backplane.api.v1.connectors_ingest import router as connectors_ingest_router
 from meho_backplane.api.v1.operation_overrides import router as overrides_router
 from meho_backplane.auth.fresh_sign_in import fresh_sign_in_challenge, has_fresh_sign_in
@@ -137,6 +138,11 @@ def _operator(
     )
 
 
+def _now() -> int:
+    """A sign-in time of just now: an edit that loosens needs one."""
+    return int(time.time())
+
+
 async def _typed_handler(target: Any, params: dict[str, Any]) -> dict[str, Any]:
     return {}
 
@@ -211,7 +217,7 @@ async def test_an_edit_back_to_the_code_level_keeps_a_category(embedding: AsyncM
         )
         await session.commit()
 
-    await ReviewService(_operator(tenant)).edit_op(
+    await ReviewService(_operator(tenant, auth_time=_now())).edit_op(
         _TYPED_CONNECTOR, "typedpets.pet.update", tenant_id=tenant, safety_level="caution"
     )
 
@@ -390,7 +396,7 @@ async def test_removing_an_override_brings_back_the_code_value(embedding: AsyncM
     """Setting the classification again removes the override; the audit row shows it."""
     tenant_id = uuid.uuid4()
     await _register_typed(embedding)
-    service = ReviewService(_operator(tenant_id))
+    service = ReviewService(_operator(tenant_id, auth_time=_now()))
     await service.edit_op(
         _TYPED_CONNECTOR, "typedpets.pet.update", tenant_id=tenant_id, safety_level="dangerous"
     )
@@ -414,7 +420,7 @@ async def test_tenant_risk_choice_stays_when_install_override_goes_away(
     tenant_id = uuid.uuid4()
     await _register_typed(embedding)
     tenant = ReviewService(_operator(tenant_id))
-    admin = ReviewService(_operator(uuid.uuid4(), platform_admin=True))
+    admin = ReviewService(_operator(uuid.uuid4(), platform_admin=True, auth_time=_now()))
     await tenant.edit_op(
         _TYPED_CONNECTOR, "typedpets.pet.update", tenant_id=tenant_id, safety_level="dangerous"
     )
@@ -433,7 +439,6 @@ async def test_tenant_risk_choice_stays_when_install_override_goes_away(
         tenant_id=None,
         safety_level="caution",
         reason="too strict",
-        person_present=True,
     )
     assert await _effective(uuid.uuid4()) == ("caution", False)
     assert await _effective(tenant_id) == ("destructive", True)
@@ -447,7 +452,7 @@ async def test_tenant_approval_choice_stays_when_install_override_goes_away(
     tenant_id = uuid.uuid4()
     await _register_typed(embedding)
     tenant = ReviewService(_operator(tenant_id))
-    admin = ReviewService(_operator(uuid.uuid4(), platform_admin=True))
+    admin = ReviewService(_operator(uuid.uuid4(), platform_admin=True, auth_time=_now()))
     await admin.edit_op(
         _TYPED_CONNECTOR, "typedpets.pet.update", tenant_id=None, requires_approval=True
     )
@@ -460,7 +465,6 @@ async def test_tenant_approval_choice_stays_when_install_override_goes_away(
         tenant_id=None,
         requires_approval=False,
         reason="no longer needed",
-        person_present=True,
     )
     assert await _effective(uuid.uuid4()) == ("caution", False)
     assert await _effective(tenant_id) == ("destructive", True)
@@ -483,20 +487,22 @@ async def _turn_off(operator: Operator, **kwargs: Any) -> None:
 
 @pytest.mark.asyncio
 async def test_turning_approval_off_rules(embedding: AsyncMock) -> None:
-    """Approval off needs platform_admin, a reason and a person; then it is audited.
+    """Approval off needs platform_admin, a reason and a fresh sign-in; then it is audited.
 
     The edit stores no "approval off": the policy gate reads only the risk
     level of an edit, so the operation keeps the approval of its code.
     """
     tenant_id = uuid.uuid4()
     await _register_typed(embedding, requires_approval=True)
-    admin = _operator(tenant_id, platform_admin=True)
+    admin = _operator(tenant_id, platform_admin=True, auth_time=_now())
+    two_hours_ago = _operator(tenant_id, platform_admin=True, auth_time=_now() - 7200)
 
     cases: list[tuple[Operator, dict[str, Any], str]] = [
-        (_operator(tenant_id), {"reason": "x", "person_present": True}, "platform_admin"),
-        (admin, {"person_present": True}, "reason"),
-        (admin, {"reason": "  ", "person_present": True}, "reason"),
-        (admin, {"reason": "read-only in practice"}, "fresh_sign_in"),
+        (_operator(tenant_id, auth_time=_now()), {"reason": "x"}, "platform_admin"),
+        (admin, {}, "reason"),
+        (admin, {"reason": "  "}, "reason"),
+        (_operator(tenant_id, platform_admin=True), {"reason": "read-only"}, "fresh_sign_in"),
+        (two_hours_ago, {"reason": "read-only in practice"}, "fresh_sign_in"),
     ]
     for operator, kwargs, code_part in cases:
         with pytest.raises(OpPolicyEditError) as caught:
@@ -504,7 +510,7 @@ async def test_turning_approval_off_rules(embedding: AsyncMock) -> None:
         assert code_part in caught.value.code
     assert await _effective(tenant_id) == ("caution", True)
 
-    await _turn_off(admin, reason="read-only in practice", person_present=True)
+    await _turn_off(admin, reason="read-only in practice")
     assert await _effective(tenant_id) == ("caution", True)
     assert await _effective(uuid.uuid4()) == ("caution", True)
     async with get_sessionmaker()() as session:
@@ -529,7 +535,7 @@ async def test_destructive_approval_is_never_turned_off(embedding: AsyncMock) ->
     await _register_typed(embedding, safety_level="destructive", requires_approval=True)
     with pytest.raises(OpPolicyEditError) as caught:
         await _turn_off(
-            _operator(uuid.uuid4(), platform_admin=True), reason="why", person_present=True
+            _operator(uuid.uuid4(), platform_admin=True, auth_time=_now()), reason="why"
         )
     assert caught.value.code == "approval_off_destructive"
 
@@ -554,7 +560,6 @@ async def test_tighten_only_refuses_every_loosening(embedding: AsyncMock) -> Non
                 "typedpets.pet.update",
                 tenant_id=None,
                 tighten_only=True,
-                person_present=True,
                 **kwargs,
             )
         assert caught.value.code == "edit_tool_cannot_loosen"
@@ -597,26 +602,26 @@ async def test_removing_an_approval_override_needs_the_approval_off_rules(
             tenant_id=tenant_id,
             requires_approval=False,
             reason="x",
-            person_present=True,
         )
     assert caught.value.code == "approval_off_needs_platform_admin"
     assert await _effective(tenant_id) == ("destructive", True)
 
-    admin = _operator(uuid.uuid4(), platform_admin=True)
+    admin = _operator(uuid.uuid4(), platform_admin=True, auth_time=_now())
+    no_sign_in_time = _operator(admin.tenant_id, platform_admin=True)
     await ReviewService(admin).edit_op(
         _TYPED_CONNECTOR, "typedpets.pet.update", tenant_id=None, requires_approval=True
     )
-    for kwargs, code in (
-        ({"reason": "x"}, "approval_off_needs_fresh_sign_in"),
-        ({"person_present": True}, "approval_off_needs_reason"),
-        ({"reason": "x", "person_present": True, "tighten_only": True}, "edit_tool_cannot_loosen"),
+    for operator, kwargs, code in (
+        (no_sign_in_time, {"reason": "x"}, "needs_fresh_sign_in"),
+        (admin, {}, "approval_off_needs_reason"),
+        (admin, {"reason": "x", "tighten_only": True}, "edit_tool_cannot_loosen"),
     ):
         with pytest.raises(OpPolicyEditError) as caught:
-            await _turn_off(admin, **kwargs)
+            await _turn_off(operator, **kwargs)
         assert caught.value.code == code
     assert await _effective(uuid.uuid4()) == ("destructive", True)
 
-    await _turn_off(admin, reason="no longer needed", person_present=True)
+    await _turn_off(admin, reason="no longer needed")
     assert await _effective(uuid.uuid4()) == ("caution", False)
     async with get_sessionmaker()() as session:
         left = (
@@ -639,7 +644,6 @@ async def _remove(operator: Operator, override_tenant_id: uuid.UUID | None, **kw
         "typedpets.pet.update",
         override_tenant_id=override_tenant_id,
         reason=kwargs.get("reason"),
-        person_present=kwargs.get("person_present", False),
     )
 
 
@@ -651,31 +655,31 @@ async def test_platform_admin_removes_a_tenant_approval_override(embedding: Asyn
     await ReviewService(_operator(tenant_id)).edit_op(
         _TYPED_CONNECTOR, "typedpets.pet.update", tenant_id=tenant_id, requires_approval=True
     )
-    admin = _operator(uuid.uuid4(), platform_admin=True)
+    admin = _operator(uuid.uuid4(), platform_admin=True, auth_time=_now())
 
     # Who may not: the tenant admin (it ends approval), another tenant, a
     # tenant admin on the install-wide scope.
     with pytest.raises(OpPolicyEditError) as caught:
-        await _remove(_operator(tenant_id), tenant_id, reason="x", person_present=True)
+        await _remove(_operator(tenant_id, auth_time=_now()), tenant_id, reason="x")
     assert caught.value.code == "approval_off_needs_platform_admin"
     with pytest.raises(ConnectorNotFoundError):
-        await _remove(_operator(uuid.uuid4()), tenant_id, reason="x", person_present=True)
+        await _remove(_operator(uuid.uuid4(), auth_time=_now()), tenant_id, reason="x")
     with pytest.raises(BuiltinConnectorWriteForbiddenError):
-        await _remove(_operator(tenant_id), None, reason="x", person_present=True)
+        await _remove(_operator(tenant_id, auth_time=_now()), None, reason="x")
     with pytest.raises(OverrideNotFoundError):
-        await _remove(admin, uuid.uuid4(), reason="x", person_present=True)
+        await _remove(admin, uuid.uuid4(), reason="x")
 
-    # The platform admin needs a reason and a person present, like turning approval off.
-    for kwargs, code in (
-        ({"reason": "x"}, "approval_off_needs_fresh_sign_in"),
-        ({"person_present": True}, "approval_off_needs_reason"),
+    # The platform admin needs a reason and a fresh sign-in, like turning approval off.
+    for operator, kwargs, code in (
+        (_operator(admin.tenant_id, platform_admin=True), {"reason": "x"}, "needs_fresh_sign_in"),
+        (admin, {}, "approval_off_needs_reason"),
     ):
         with pytest.raises(OpPolicyEditError) as caught:
-            await _remove(admin, tenant_id, **kwargs)
+            await _remove(operator, tenant_id, **kwargs)
         assert caught.value.code == code
     assert await _effective(tenant_id) == ("destructive", True)
 
-    await _remove(admin, tenant_id, reason="not needed", person_present=True)
+    await _remove(admin, tenant_id, reason="not needed")
     assert await _effective(tenant_id) == ("caution", False)
     async with get_sessionmaker()() as session:
         assert (await session.execute(select(OperationPolicyOverride))).scalars().all() == []
@@ -698,7 +702,12 @@ async def test_tenant_admin_removes_own_risk_override(embedding: AsyncMock) -> N
     await ReviewService(_operator(tenant_id)).edit_op(
         _TYPED_CONNECTOR, "typedpets.pet.update", tenant_id=tenant_id, safety_level="dangerous"
     )
-    await _remove(_operator(tenant_id), tenant_id)
+    with pytest.raises(OpPolicyEditError) as caught:
+        await _remove(_operator(tenant_id), tenant_id)
+    assert caught.value.code == "needs_fresh_sign_in"
+    assert await _effective(tenant_id) == ("dangerous", False)
+
+    await _remove(_operator(tenant_id, auth_time=_now()), tenant_id)
     assert await _effective(tenant_id) == ("caution", False)
     payload = await _last_edit_audit()
     assert payload["changes"] == {"safety_level": {"old": "dangerous", "new": "caution"}}
@@ -758,23 +767,56 @@ async def test_removing_an_install_override_checks_every_tenant_it_reaches(
     tenant_id = uuid.uuid4()
     admin = await _install_destructive_over_a_tenant_copy(embedding, tenant_id)
 
-    for kwargs, code in (
-        ({}, "approval_off_needs_reason"),
-        ({"reason": "x"}, "approval_off_needs_fresh_sign_in"),
-        ({"person_present": True}, "approval_off_needs_reason"),
+    signed_in = admin.model_copy(update={"auth_time": _now()})
+    for operator, kwargs, code in (
+        (admin, {}, "approval_off_needs_reason"),
+        (admin, {"reason": "x"}, "needs_fresh_sign_in"),
+        (signed_in, {}, "approval_off_needs_reason"),
     ):
         with pytest.raises(OpPolicyEditError) as caught:
-            await _remove(admin, None, **kwargs)
+            await _remove(operator, None, **kwargs)
         assert caught.value.code == code
     assert await _effective(tenant_id) == ("destructive", True)
 
-    await _remove(admin, None, reason="too strict", person_present=True)
+    await _remove(signed_in, None, reason="too strict")
     assert await _effective(tenant_id) == ("caution", False)
     assert await _effective(uuid.uuid4()) == ("caution", True)
     payload = await _last_edit_audit()
     assert payload["changes"] == {"safety_level": {"old": "destructive", "new": "caution"}}
     assert payload["approval_ended_for_tenants"] == [str(tenant_id)]
     assert payload["override_removed"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_clean_registry")
+async def test_removing_an_install_override_that_lowers_only_a_tenant_copy_needs_a_sign_in(
+    embedding: AsyncMock,
+) -> None:
+    """The install keeps its level, a tenant's own copy goes down: a fresh sign-in is needed."""
+    tenant_id = uuid.uuid4()
+    await _register_typed(embedding, safety_level="dangerous")
+    await _ingest_tenant_copy(embedding, tenant_id, requires_approval=False)
+    async with get_sessionmaker()() as session:
+        session.add(
+            OperationPolicyOverride(
+                tenant_id=None,
+                **_TYPED,
+                op_id="typedpets.pet.update",
+                safety_level="dangerous",
+                set_by_sub="fixture-admin",
+            )
+        )
+        await session.commit()
+    assert await _effective(tenant_id) == ("dangerous", False)
+    admin = _operator(uuid.uuid4(), platform_admin=True)
+
+    with pytest.raises(OpPolicyEditError) as caught:
+        await _remove(admin, None)
+    assert caught.value.code == "needs_fresh_sign_in"
+    assert await _effective(tenant_id) == ("dangerous", False)
+
+    await _remove(admin.model_copy(update={"auth_time": _now()}), None)
+    assert await _effective(tenant_id) == ("caution", False)
 
 
 @pytest.mark.asyncio
@@ -786,9 +828,10 @@ async def test_lowering_an_install_override_checks_every_tenant_it_reaches(
     tenant_id = uuid.uuid4()
     admin = await _install_destructive_over_a_tenant_copy(embedding, tenant_id)
     service = ReviewService(admin)
+    signed_in = ReviewService(admin.model_copy(update={"auth_time": _now()}))
 
-    async def lower(**kwargs: Any) -> None:
-        await service.edit_op(
+    async def lower(by: ReviewService = service, **kwargs: Any) -> None:
+        await by.edit_op(
             _TYPED_CONNECTOR,
             "typedpets.pet.update",
             tenant_id=None,
@@ -796,17 +839,17 @@ async def test_lowering_an_install_override_checks_every_tenant_it_reaches(
             **kwargs,
         )
 
-    for kwargs, code in (
-        ({}, "approval_off_needs_reason"),
-        ({"reason": "x"}, "approval_off_needs_fresh_sign_in"),
-        ({"reason": "x", "person_present": True, "tighten_only": True}, "edit_tool_cannot_loosen"),
+    for by, kwargs, code in (
+        (service, {}, "approval_off_needs_reason"),
+        (service, {"reason": "x"}, "needs_fresh_sign_in"),
+        (signed_in, {"reason": "x", "tighten_only": True}, "edit_tool_cannot_loosen"),
     ):
         with pytest.raises(OpPolicyEditError) as caught:
-            await lower(**kwargs)
+            await lower(by, **kwargs)
         assert caught.value.code == code
     assert await _effective(tenant_id) == ("destructive", True)
 
-    await lower(reason="not needed", person_present=True)
+    await lower(signed_in, reason="not needed")
     assert await _effective(tenant_id) == ("caution", False)
     assert await _effective(uuid.uuid4()) == ("caution", True)
     payload = await _last_edit_audit()
@@ -884,6 +927,42 @@ async def _install_override() -> OperationPolicyOverride:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.asyncio
+async def test_turning_approval_off_still_needs_a_sign_in_inside_the_per_action_limit(
+    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dangerous setting keeps its fresh sign-in: at most 300 seconds old.
+
+    An install that still sets the removed approval variable to an hour
+    gets the same answer: MEHO does not read it.
+    """
+    monkeypatch.setenv("FRESH_SIGN_IN_MAX_AGE_SECONDS", "3600")
+    get_settings.cache_clear()
+    tenant_id = uuid.uuid4()
+    await _register_typed(embedding, requires_approval=True)
+    now = int(time.time())
+    old = _operator(tenant_id, platform_admin=True, auth_time=now - 400)
+    newer = _operator(tenant_id, platform_admin=True, auth_time=now - 200)
+
+    with pytest.raises(OpPolicyEditError) as caught:
+        await _turn_off(old, reason="read-only in practice")
+
+    assert caught.value.code == "needs_fresh_sign_in"
+    refused = _policy_edit_http_error(caught.value)
+    assert refused.status_code == 401
+    assert refused.headers == {
+        "WWW-Authenticate": 'Bearer error="insufficient_user_authentication", max_age=300'
+    }
+    assert await _effective(tenant_id) == ("caution", True)
+    async with get_sessionmaker()() as session:
+        edits = (await session.execute(select(AuditLog).where(AuditLog.path == _EDIT_OP))).all()
+    assert edits == []
+
+    await _turn_off(newer, reason="read-only in practice")
+    payload = await _last_edit_audit()
+    assert payload["reason"] == "read-only in practice"
+
+
 def test_has_fresh_sign_in() -> None:
     now = time.time()
     tenant_id = uuid.uuid4()
@@ -900,7 +979,8 @@ def test_fresh_sign_in_max_age_comes_from_the_environment(
     """``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` sets the check and the 401 challenge.
 
     Turning approval off needs a fresh sign-in each time (#5515), so it
-    reads the per-action limit, not the approval window.
+    reads the per-action limit. The removed approval variable, still set
+    on an older install, changes nothing.
     """
     monkeypatch.setenv("PER_ACTION_SIGN_IN_MAX_AGE_SECONDS", "60")
     monkeypatch.setenv("FRESH_SIGN_IN_MAX_AGE_SECONDS", "900")
@@ -1168,6 +1248,46 @@ async def test_mcp_edit_tool_refuses_to_loosen_and_a_raise_waits(embedding: Asyn
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_clean_registry")
+async def test_mcp_edit_tool_refuses_an_edit_that_lowers_a_tenant_copy(
+    embedding: AsyncMock,
+) -> None:
+    """The install keeps its level, a tenant's own copy would go down: refused, nothing waits."""
+    import meho_backplane.mcp.tools.connector_admin as ca_mod
+
+    tenant_id = uuid.uuid4()
+    await _register_for_rest(embedding, safety_level="dangerous")
+    await _ingest_tenant_copy(embedding, tenant_id, requires_approval=False)
+    async with get_sessionmaker()() as session:
+        session.add(
+            OperationPolicyOverride(
+                tenant_id=None,
+                **_TYPED,
+                op_id="typedpets.pet.update",
+                safety_level="dangerous",
+                set_by_sub="fixture-admin",
+            )
+        )
+        await session.commit()
+    admin = _operator(uuid.uuid4(), platform_admin=True, auth_time=_now())
+    arguments = {
+        "connector_id": _TYPED_CONNECTOR,
+        "op_id": "typedpets.pet.update",
+        "tenant_id": None,
+        "safety_level": "dangerous",
+    }
+
+    with pytest.raises(McpInvalidParamsError) as caught:
+        await ca_mod._edit_op_handler(admin, arguments)
+
+    assert "pull request" in str(caught.value)
+    assert caught.value.data == {"error_code": "edit_tool_cannot_loosen"}
+    assert await _waiting() == []
+    assert await _effective(tenant_id) == ("dangerous", False)
+    assert len(await _everything_stored_overrides()) == 1
+
+
+@pytest.mark.asyncio
 async def test_mcp_edit_tool_reports_an_unknown_risk_level_and_nothing_waits(
     embedding: AsyncMock,
 ) -> None:
@@ -1235,16 +1355,16 @@ async def test_the_service_refuses_an_edit_whose_reason_looks_like_a_secret(
     key = made_up_key()
     tenant_id = uuid.uuid4()
     await _register_typed(embedding, requires_approval=True)
-    admin = _operator(tenant_id, platform_admin=True)
+    admin = _operator(tenant_id, platform_admin=True, auth_time=_now())
     with meho_logs.caplog.at_level("DEBUG"), pytest.raises(OpPolicyEditError) as caught:
-        await _turn_off(admin, reason=f"ticket {key}", person_present=True)
+        await _turn_off(admin, reason=f"ticket {key}")
     assert caught.value.code == "reason_looks_like_secret"
     assert str(caught.value) == REASON_HOLDS_SECRET
     assert await _effective(tenant_id) == ("caution", True)
     assert_no_trace(key, str(caught.value), await _everything_stored(), meho_logs.text())
 
     # A plain reason is stored in the audit row.
-    await _turn_off(admin, reason="ticket CHG-1234", person_present=True)
+    await _turn_off(admin, reason="ticket CHG-1234")
     assert await _effective(tenant_id) == ("caution", True)
     assert (await _last_edit_audit())["reason"] == "ticket CHG-1234"
 

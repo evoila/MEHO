@@ -42,6 +42,8 @@ from meho_backplane.ui.csrf import CSRF_COOKIE_NAME
 from meho_backplane.ui.routes.approvals import touch_attempts
 from meho_backplane.ui.routes.approvals.touch_attempts import (
     NOT_STARTED_NOT_CONFIGURED,
+    NOT_STARTED_NOT_COUNTED,
+    NOT_STARTED_RATE_LIMITED,
     NOT_STARTED_UNAVAILABLE,
     failed_start_note,
     forget_failed_start,
@@ -304,10 +306,12 @@ def test_the_database_refuses_a_reason_that_is_not_on_the_list() -> None:
     assert _rows() == []
 
 
-def test_the_list_of_the_database_has_the_two_reasons_of_the_code() -> None:
+def test_the_list_of_the_database_has_the_reasons_of_the_code() -> None:
     assert set(APPROVAL_PRESENCE_NOT_STARTED_REASONS) == {
         NOT_STARTED_UNAVAILABLE,
         NOT_STARTED_NOT_CONFIGURED,
+        NOT_STARTED_NOT_COUNTED,
+        NOT_STARTED_RATE_LIMITED,
     }
 
 

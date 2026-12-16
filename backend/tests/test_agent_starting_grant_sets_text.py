@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The text of the three starting grant sets is true in every switch state.
+"""The text of the three starting grant sets says what each set does.
 
 The same text is in the ``set`` field of the REST schema and in the
 ``starting_grants`` input of the admin MCP tools.
@@ -16,13 +16,16 @@ from meho_backplane.agents.grant_sets import (
 )
 
 _TEXT = (
-    "'none': MEHO writes no grant. With AGENT_GRANT_REQUIRED='on' the agent then "
-    "runs nothing until an admin adds a grant; with 'off' or 'observe' it can "
-    "still run safe operations at once. "
-    "'read-everything': safe operations run at once on every target; "
-    "everything else waits for a person's approval. "
-    "'read-targets': one grant for each target in 'targets'; safe operations "
-    "run at once there. Only with 'on' does this keep the agent off other targets."
+    "'none': MEHO writes no grant. An agent with no grant runs nothing until "
+    "an admin adds one. "
+    "'read-everything': one grant for every operation on every target. Safe "
+    "calls run at once by default. The policy decides if caution and "
+    "dangerous calls wait; with the default policy they wait for a person. "
+    "Destructive calls always wait. "
+    "'read-targets': one such grant for each target in 'targets'; it covers "
+    "only that target. "
+    "A pick adds grants and never takes one away: to narrow an agent that "
+    "already has a wider grant, revoke that grant (meho agent grant revoke)."
 )
 
 

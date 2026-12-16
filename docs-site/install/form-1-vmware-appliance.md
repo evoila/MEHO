@@ -160,10 +160,14 @@ own disk.
 
       Console:  https://meho.example.com/ui/
       Address:  10.0.0.10
+      Connectors: none
       One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/first-login-passwords
       One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/unseal-key
       One-time file (root only; copy it to your key store, then delete it): /var/lib/meho/bootloader-password
     ```
+
+    `Connectors:` lists evoila's connector packages in this appliance. The
+    open-source appliance shows `none`.
 
     When a step failed, the screen shows `First start stopped:` and one
     `[FAIL]` line with the fix for that step. Follow that fix. Change the
@@ -418,6 +422,12 @@ It does not write the one-time files again.
 only one minor version at a time. When you skipped MEHO releases, the
 script may stop and name the RKE2 version that must come first. The
 release notes name the RKE2 version of each MEHO release. See
+[Update in the form-2 chapter](form-2-linux-server.md#update).
+
+**Connector packages.** When the `Connectors:` line of the console screen
+lists evoila's connector packages, update with the download that has
+these packages. With a download that does not have one of them, the
+script stops before it changes anything and names the packages. See
 [Update in the form-2 chapter](form-2-linux-server.md#update).
 
 **When an update cannot be repaired:** go back to the snapshot. Without a

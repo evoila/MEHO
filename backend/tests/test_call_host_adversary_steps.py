@@ -100,7 +100,7 @@ def _ran_on(parent: Any, step: Any) -> None:
         assert host == (parent if kind == "parent" else step), hosts
 
 
-# --- The controls: with no attack, each path runs the parent and the step on their card hosts ---
+# --- Controls: with nothing changed, each path runs the parent and the step on their card hosts ---
 
 
 @_PATHS

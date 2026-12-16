@@ -41,6 +41,7 @@ from meho_backplane.db.engine import (
 )
 from meho_backplane.db.migrations import alembic_config
 from meho_backplane.db.models import AuditLog
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import (
     TargetNotFoundError,
     resolve_target,
@@ -120,7 +121,8 @@ async def test_resolve_target_exact_match_binds_target_id(
     structlog.contextvars.clear_contextvars()
     sm = get_sessionmaker()
     async with sm() as session:
-        returned = await resolve_target(session, _DEFAULT_TENANT_UUID, "alpha")
+        with bound_target_view(WHOLE_TENANT):
+            returned = await resolve_target(session, _DEFAULT_TENANT_UUID, "alpha")
 
     assert returned.id == t.id
     ctx = structlog.contextvars.get_contextvars()
@@ -137,7 +139,8 @@ async def test_resolve_target_alias_match_binds_target_id(
     structlog.contextvars.clear_contextvars()
     sm = get_sessionmaker()
     async with sm() as session:
-        returned = await resolve_target(session, _DEFAULT_TENANT_UUID, "beta-alias")
+        with bound_target_view(WHOLE_TENANT):
+            returned = await resolve_target(session, _DEFAULT_TENANT_UUID, "beta-alias")
 
     assert returned.id == t.id
     ctx = structlog.contextvars.get_contextvars()
@@ -154,7 +157,7 @@ async def test_resolve_target_not_found_does_not_bind_target_id(
 
     sm = get_sessionmaker()
     async with sm() as session:
-        with pytest.raises(TargetNotFoundError):
+        with pytest.raises(TargetNotFoundError), bound_target_view(WHOLE_TENANT):
             await resolve_target(session, _DEFAULT_TENANT_UUID, "no-such-target")
 
     ctx = structlog.contextvars.get_contextvars()

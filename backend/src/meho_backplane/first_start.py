@@ -750,7 +750,7 @@ def may_see_first_start(operator: Operator) -> bool:
     Only a person (not an agent, service or runner login) with the admin
     role of the tenant, or a platform admin.
     """
-    is_admin = operator.tenant_role is TenantRole.TENANT_ADMIN or operator.platform_admin
+    is_admin = operator.effective_tenant_role is TenantRole.TENANT_ADMIN
     return is_admin and is_human_principal(operator)
 
 

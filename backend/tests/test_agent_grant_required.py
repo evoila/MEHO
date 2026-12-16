@@ -1,17 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The switch ``AGENT_GRANT_REQUIRED``: no grant, no rights for agent logins (#6189).
+"""No grant, no rights for agent logins, on every install (#6189).
 
-* ``off`` (default): an agent with no matching grant gets the risk-level
-  default, as before.
-* ``observe``: the same verdict, plus one ``agent_no_grant_would_deny``
-  log line for each call that ``on`` would refuse.
-* ``on``: ``deny`` on every risk level, with the code ``agent_no_grant``,
-  on every path that reads agent grants: the dispatcher, the preview, a
-  direct hosted-agent run and the docs tools' target check.
-* A matching row works as before. People and service accounts are not
-  touched.
+* An agent login with no matching grant gets ``deny`` on every risk level,
+  with the code ``agent_no_grant``, on every path that reads agent grants:
+  the dispatcher, the preview, a direct hosted-agent run and the docs
+  tools' target check. No setting changes this.
+* A matching grant gives the answer of the policy gate: a ``safe`` call
+  runs at once, every other level waits for a person.
+* People and service accounts are not touched.
 """
 
 from __future__ import annotations
@@ -21,15 +19,13 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
-from structlog.testing import capture_logs
 
-from meho_backplane.auth import permissions
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
-from meho_backplane.auth.permissions import agent_no_grant_log_scope, resolve_verdict
+from meho_backplane.auth.permissions import resolve_verdict
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
@@ -43,8 +39,6 @@ from meho_backplane.db.models import (
 from meho_backplane.docs_search.target_scope import TargetDeniedError, _check_target_access
 from meho_backplane.operations import dispatch, register_typed_operation, reset_dispatcher_caches
 from meho_backplane.operations._errors import result_denied
-from meho_backplane.operations._park_check import _PARK_CHECKS
-from meho_backplane.operations._preview import _PREVIEW_BUILDERS, PreviewContext
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.approval_queue import (
     approve_request,
@@ -57,23 +51,12 @@ from meho_backplane.operations.deny_reasons import (
     deny_reason_code,
 )
 from meho_backplane.operations.governed_subops import register_governed_subops
-from meho_backplane.operations.meta_tools import call_operation, preview_operation
 from meho_backplane.settings import get_settings
 from tests._composite_wait_audit_helpers import store_step_rows
 from tests._step_lists import own_step_lists
 from tests.test_agent_invocation import _make_operator as _make_person_for_run
 from tests.test_agent_invocation import _seed_definition, _seed_echo_op
 from tests.test_agent_refusal_audit_reason import _refusal, _run_call
-from tests.test_destructive_preview_binding import _CONNECTOR_ID as _DELETE_CONNECTOR
-from tests.test_destructive_preview_binding import _OP_ID as _DELETE_OP
-from tests.test_destructive_preview_binding import _PARAMS as _DELETE_PARAMS
-from tests.test_destructive_preview_binding import (
-    _blast_radius_builder,
-    _insert_destructive_descriptor,
-    _register_recording_connector,
-    _seed_target,
-)
-from tests.test_destructive_preview_binding import _operator as _delete_operator
 from tests.test_operations_dispatcher import (
     _FakeTarget,
     _module_handler_returning_dict,
@@ -97,7 +80,6 @@ def _required_settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
-    monkeypatch.delenv("AGENT_GRANT_REQUIRED", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -120,11 +102,6 @@ def stub_embedding_service() -> AsyncMock:
     service.encode.return_value = [[0.1] * 384]
     service.dimension = 384
     return service
-
-
-def _switch(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", mode)
-    get_settings.cache_clear()
 
 
 def _operator(
@@ -183,57 +160,11 @@ async def _resolve(
         )
 
 
-# --- Settings -----------------------------------------------------------------
-
-
-@pytest.mark.parametrize(("raw", "mode"), [(None, "off"), ("", "off"), (" ON ", "on")])
-def test_switch_values(monkeypatch: pytest.MonkeyPatch, raw: str | None, mode: str) -> None:
-    if raw is not None:
-        _switch(monkeypatch, raw)
-    assert get_settings().agent_grant_required == mode
-
-
-def test_unknown_switch_value_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch(monkeypatch, "strict")
-    with pytest.raises(ValueError, match="AGENT_GRANT_REQUIRED must be one of"):
-        get_settings()
-
-
-# --- Resolver: three states x four risk levels, no matching row ------------------
-
-
-@pytest.mark.parametrize("level", _LEVELS)
-@pytest.mark.parametrize("mode", ["off", "observe"])
-async def test_no_grant_keeps_the_default_when_off_or_observe(
-    monkeypatch: pytest.MonkeyPatch, mode: str, level: str
-) -> None:
-    _switch(monkeypatch, mode)
-    with capture_logs() as logs:
-        verdict, reason = await _resolve(level)
-    assert verdict is _DEFAULT[level]
-    assert "safety_level default" in reason
-    would_deny = [e for e in logs if e["event"] == "agent_no_grant_would_deny"]
-    if mode == "off":
-        assert would_deny == []
-    else:
-        assert would_deny == [
-            {
-                "event": "agent_no_grant_would_deny",
-                "log_level": "info",
-                "agent": _AGENT,
-                "tenant_id": str(_TENANT),
-                "op_id": "vault.kv.read",
-                "target_id": None,
-                "safety_level": level,
-            }
-        ]
+# --- Resolver: four risk levels, no matching row ------------------------------------
 
 
 @pytest.mark.parametrize("level", [*_LEVELS, "unknown-level"])
-async def test_no_grant_is_denied_on_every_level_when_on(
-    monkeypatch: pytest.MonkeyPatch, level: str
-) -> None:
-    _switch(monkeypatch, "on")
+async def test_no_grant_is_denied_on_every_level(level: str) -> None:
     verdict, reason = await _resolve(level)
     assert verdict is PermissionVerdict.DENY
     assert reason.startswith("agent_no_grant: ")
@@ -243,42 +174,42 @@ async def test_no_grant_is_denied_on_every_level_when_on(
     assert "console under Agents" in reason
 
 
-@pytest.mark.parametrize("level", _LEVELS)
-async def test_matching_row_works_as_before_when_on(
-    monkeypatch: pytest.MonkeyPatch, level: str
+@pytest.mark.parametrize("value", ["off", "observe", "on", ""])
+async def test_the_old_install_variable_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    _switch(monkeypatch, "on")
+    """MEHO does not read ``AGENT_GRANT_REQUIRED``: an install that still sets it refuses too."""
+    monkeypatch.setenv("AGENT_GRANT_REQUIRED", value)
+    get_settings.cache_clear()
+    verdict, reason = await _resolve("safe")
+    assert verdict is PermissionVerdict.DENY
+    assert deny_reason_code(reason) == AGENT_NO_GRANT
+
+
+@pytest.mark.parametrize("level", _LEVELS)
+async def test_matching_row_works_as_before(level: str) -> None:
     await _grant("*", "auto-execute")
-    with capture_logs() as logs:
-        verdict, reason = await _resolve(level)
+    verdict, reason = await _resolve(level)
     # The risk-level ceiling still applies: only ``safe`` runs at once.
     assert verdict is _DEFAULT[level]
     assert "permission row" in reason
-    assert not [e for e in logs if e["event"] == "agent_no_grant_would_deny"]
 
 
-async def test_deny_row_stays_a_grant_refusal_when_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch(monkeypatch, "on")
+async def test_deny_row_stays_a_grant_refusal() -> None:
     await _grant("vault.kv.*", "deny")
     verdict, reason = await _resolve("safe")
     assert verdict is PermissionVerdict.DENY
     assert deny_reason_code(reason) == AGENT_GRANT_DENIED
 
 
-async def test_role_ceiling_still_applies_to_a_matching_row(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+async def test_role_ceiling_still_applies_to_a_matching_row() -> None:
     await _grant("*", "auto-execute")
     verdict, reason = await _resolve("safe", operator=_operator(role=TenantRole.READ_ONLY))
     assert verdict is PermissionVerdict.NEEDS_APPROVAL
     assert "role ceiling" in reason
 
 
-async def test_row_for_another_op_or_target_does_not_count(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+async def test_row_for_another_op_or_target_does_not_count() -> None:
     await _grant("nsx.*", "auto-execute")
     await _grant("vault.kv.*", "auto-execute", target_scope=str(uuid.uuid4()))
     verdict, reason = await _resolve("safe", target_id=uuid.uuid4())
@@ -287,10 +218,7 @@ async def test_row_for_another_op_or_target_does_not_count(
 
 
 @pytest.mark.parametrize("kind", [PrincipalKind.USER, PrincipalKind.SERVICE])
-async def test_other_logins_are_not_touched(
-    monkeypatch: pytest.MonkeyPatch, kind: PrincipalKind
-) -> None:
-    _switch(monkeypatch, "on")
+async def test_other_logins_are_not_touched(kind: PrincipalKind) -> None:
     verdict, _ = await _resolve("safe", operator=_operator(kind))
     assert verdict is PermissionVerdict.AUTO_EXECUTE
 
@@ -322,7 +250,11 @@ def test_other_refusals_keep_their_codes() -> None:
 
 
 async def _register_op(
-    stub: AsyncMock, op_id: str = "vault.kv.get", *, requires_approval: bool = False
+    stub: AsyncMock,
+    op_id: str = "vault.kv.get",
+    *,
+    requires_approval: bool = False,
+    level: str = "safe",
 ) -> None:
     register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
     await register_typed_operation(
@@ -334,7 +266,7 @@ async def _register_op(
         summary="Read op.",
         description="A safe read.",
         parameter_schema={"type": "object"},
-        safety_level="safe",
+        safety_level=level,
         requires_approval=requires_approval,
         when_to_use=None,
         embedding_service=stub,
@@ -359,10 +291,7 @@ async def _audit_rows(op_id: str) -> list[AuditLog]:
         return list(result.scalars())
 
 
-async def test_dispatch_refuses_an_agent_with_no_grant(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
-    _switch(monkeypatch, "on")
+async def test_dispatch_refuses_an_agent_with_no_grant(stub_embedding_service: AsyncMock) -> None:
     await _register_op(stub_embedding_service)
 
     result = await _dispatch(_operator())
@@ -373,13 +302,37 @@ async def test_dispatch_refuses_an_agent_with_no_grant(
     (row,) = await _audit_rows("vault.kv.get")
     assert row.policy_decision == "deny"
     assert row.payload["error"]["reason_code"] == AGENT_NO_GRANT
+    assert row.policy_rule == "model:agent_grant_refused"
+
+
+@pytest.mark.parametrize(
+    ("level", "status"),
+    [("safe", "ok"), ("caution", "awaiting_approval"), ("dangerous", "awaiting_approval")],
+)
+async def test_dispatch_with_a_matching_grant_gets_the_answer_of_the_policy_gate(
+    stub_embedding_service: AsyncMock, level: str, status: str
+) -> None:
+    """A grant lets the agent ask. The level then decides: ``safe`` runs, the rest waits."""
+    await _register_op(stub_embedding_service, level=level)
+    await _grant("vault.kv.*", "auto-execute")
+    target = await _seed_vault_target()
+
+    result = await dispatch(
+        operator=_operator(),
+        connector_id="vault-1.x",
+        op_id="vault.kv.get",
+        target=target,
+        params={},
+    )
+
+    assert result.status == status, result.error
+    assert result.extras.get("error_code") != AGENT_NO_GRANT
 
 
 @pytest.mark.parametrize("kind", [PrincipalKind.USER, PrincipalKind.SERVICE])
 async def test_dispatch_lets_people_and_services_run_as_before(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, kind: PrincipalKind
+    stub_embedding_service: AsyncMock, kind: PrincipalKind
 ) -> None:
-    _switch(monkeypatch, "on")
     await _register_op(stub_embedding_service)
 
     result = await _dispatch(_operator(kind))
@@ -388,9 +341,8 @@ async def test_dispatch_lets_people_and_services_run_as_before(
 
 
 async def test_requires_approval_does_not_turn_the_refusal_into_a_wait(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
-    _switch(monkeypatch, "on")
     await _register_op(stub_embedding_service, "vault.kv.flagged", requires_approval=True)
 
     result = await _dispatch(_operator(), "vault.kv.flagged")
@@ -399,10 +351,7 @@ async def test_requires_approval_does_not_turn_the_refusal_into_a_wait(
     assert result.extras["error_code"] == AGENT_NO_GRANT
 
 
-async def test_preview_says_deny_with_the_same_code(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
-    _switch(monkeypatch, "on")
+async def test_preview_says_deny_with_the_same_code(stub_embedding_service: AsyncMock) -> None:
     await _register_op(stub_embedding_service)
 
     envelope = await preview_dispatch(
@@ -504,10 +453,9 @@ async def _approval_requests() -> list[ApprovalRequest]:
 
 @pytest.mark.parametrize("op_verdict", ["auto-execute", "needs-approval"])
 async def test_multi_step_op_with_an_uncovered_write_step_is_refused_up_front(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, op_verdict: str
+    stub_embedding_service: AsyncMock, op_verdict: str
 ) -> None:
     """The op has a grant, its write step has none: refused before it waits or runs."""
-    _switch(monkeypatch, "on")
     await _register_multi_step_op(stub_embedding_service)
     await _grant(_MULTI_OP, op_verdict)
 
@@ -532,13 +480,12 @@ async def test_multi_step_op_with_an_uncovered_write_step_is_refused_up_front(
 
 
 async def test_multi_step_op_is_not_refused_when_every_write_step_has_a_grant(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
     """The step check lets the call through; the call then waits for a person.
 
     The operation has a write step, so its level in force is ``dangerous``.
     """
-    _switch(monkeypatch, "on")
     await _register_multi_step_op(stub_embedding_service)
     await _grant(_MULTI_OP, "auto-execute")
     await _grant(_WRITE_STEP, "auto-execute")
@@ -549,24 +496,7 @@ async def test_multi_step_op_is_not_refused_when_every_write_step_has_a_grant(
     assert _MULTI_RUNS == []
 
 
-async def test_multi_step_op_with_the_switch_off_is_not_checked_up_front(
-    stub_embedding_service: AsyncMock,
-) -> None:
-    await _register_multi_step_op(stub_embedding_service)
-    await _grant(_MULTI_OP, "auto-execute")
-
-    result = await _dispatch(_operator(), _MULTI_OP)
-
-    # Not refused for the step with no grant. The call waits for a person,
-    # because the operation is ``dangerous`` by its write step.
-    assert result.status == "awaiting_approval", result.error
-    assert _MULTI_RUNS == []
-
-
-async def test_expired_grant_does_not_count_when_on(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
-    _switch(monkeypatch, "on")
+async def test_expired_grant_does_not_count(stub_embedding_service: AsyncMock) -> None:
     await _register_op(stub_embedding_service)
     await _grant("vault.kv.get", "auto-execute", expires_at=datetime.now(UTC) - timedelta(hours=1))
 
@@ -576,10 +506,7 @@ async def test_expired_grant_does_not_count_when_on(
     assert result.extras["error_code"] == AGENT_NO_GRANT
 
 
-async def test_expired_step_grant_does_not_count_when_on(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
-    _switch(monkeypatch, "on")
+async def test_expired_step_grant_does_not_count(stub_embedding_service: AsyncMock) -> None:
     await _register_multi_step_op(stub_embedding_service)
     await _grant(_MULTI_OP, "auto-execute")
     await _grant(_WRITE_STEP, "auto-execute", expires_at=datetime.now(UTC) - timedelta(hours=1))
@@ -591,11 +518,8 @@ async def test_expired_step_grant_does_not_count_when_on(
     assert _MULTI_RUNS == []
 
 
-async def test_waiting_call_runs_after_a_person_approves_when_on(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
+async def test_waiting_call_runs_after_a_person_approves(stub_embedding_service: AsyncMock) -> None:
     """A needs-approval grant makes the call wait; after the approval it runs."""
-    _switch(monkeypatch, "on")
     await _register_multi_step_op(stub_embedding_service)
     await _grant(_MULTI_OP, "needs-approval")
     await _grant(_WRITE_STEP, "auto-execute")
@@ -625,13 +549,10 @@ async def test_waiting_call_runs_after_a_person_approves_when_on(
 
 
 async def test_direct_run_is_refused_when_the_agent_has_no_grant(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
     """The person may run the op; the run's agent has no grant, so the call is refused."""
-    # Saved before the switch is on: with it on, a new definition needs a
-    # starting grant pick (#6191).
-    await _seed_definition()
-    _switch(monkeypatch, "on")
+    await _seed_definition(starting_grants="none")
     await _seed_echo_op(stub_embedding_service)
 
     row = _refusal(await _run_call())
@@ -643,11 +564,8 @@ async def test_direct_run_is_refused_when_the_agent_has_no_grant(
     assert "agent_no_grant: agent agent:reader" in row.payload["error"]["reason"]
 
 
-async def test_direct_run_person_alone_runs_the_op(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
+async def test_direct_run_person_alone_runs_the_op(stub_embedding_service: AsyncMock) -> None:
     """Control: the same person calling the op outside a run is not refused."""
-    _switch(monkeypatch, "on")
     await _seed_echo_op(stub_embedding_service)
 
     result = await dispatch(
@@ -664,10 +582,7 @@ async def test_direct_run_person_alone_runs_the_op(
 # --- Docs tools' target check ---------------------------------------------------
 
 
-async def test_docs_target_check_refuses_an_agent_with_no_grant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _switch(monkeypatch, "on")
+async def test_docs_target_check_refuses_an_agent_with_no_grant() -> None:
     row: Any = SimpleNamespace(id=uuid.uuid4(), name="docs-target")
 
     async with get_sessionmaker()() as session:
@@ -687,121 +602,3 @@ async def test_docs_target_check_refuses_an_agent_with_no_grant(
     detail: Any = caught.value.detail
     assert detail["reason"].startswith("agent_no_grant: ")
     assert deny_reason_code(detail["reason"]) == AGENT_NO_GRANT
-
-
-async def test_docs_target_check_allows_with_the_switch_off() -> None:
-    row: Any = SimpleNamespace(id=uuid.uuid4(), name="docs-target")
-    async with get_sessionmaker()() as session:
-        await _check_target_access(
-            session, _operator(), row, op_id="meho.docs.search", query="docs-target"
-        )
-
-
-# --- observe: one log line per call ---------------------------------------------
-
-
-def _would_deny_spy(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    spy = MagicMock()
-    monkeypatch.setattr(permissions, "_log", spy)
-    return spy
-
-
-def _would_deny_ops(spy: MagicMock) -> list[str]:
-    return [
-        c.kwargs["op_id"]
-        for c in spy.info.call_args_list
-        if c.args == ("agent_no_grant_would_deny",)
-    ]
-
-
-async def test_observe_logs_once_per_call_inside_a_scope(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switch(monkeypatch, "observe")
-    spy = _would_deny_spy(monkeypatch)
-
-    with agent_no_grant_log_scope():
-        await _resolve("caution")
-        await _resolve("caution")
-        await _resolve("caution", op_id="vault.kv.list")
-        with agent_no_grant_log_scope():  # a preview built inside the call
-            await _resolve("caution")
-    assert _would_deny_ops(spy) == ["vault.kv.read", "vault.kv.list"]
-
-    with agent_no_grant_log_scope(), agent_no_grant_log_scope(new=True):  # a new top-level call
-        await _resolve("caution")
-    await _resolve("caution")  # outside a call each check logs
-    assert _would_deny_ops(spy) == [
-        "vault.kv.read",
-        "vault.kv.list",
-        "vault.kv.read",
-        "vault.kv.read",
-    ]
-
-
-async def _passes(ctx: PreviewContext) -> str | None:
-    return None
-
-
-async def test_observe_preview_with_a_park_check_logs_once(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
-    """The park check and the governance fields both run the gate; one line."""
-    _switch(monkeypatch, "observe")
-    await _register_op(stub_embedding_service, "vault.kv.flagged", requires_approval=True)
-    monkeypatch.setitem(_PARK_CHECKS, "vault.kv.flagged", AsyncMock(side_effect=_passes))
-    spy = _would_deny_spy(monkeypatch)
-
-    envelope = await preview_dispatch(
-        operator=_operator(),
-        connector_id="vault-1.x",
-        op_id="vault.kv.flagged",
-        target=_FakeTarget(product="vault"),
-        params={},
-    )
-
-    assert envelope["policy_verdict"] == "needs-approval", envelope
-    _PARK_CHECKS["vault.kv.flagged"].assert_awaited_once()
-    assert _would_deny_ops(spy) == ["vault.kv.flagged"]
-
-
-async def test_observe_checks_the_steps_of_a_waiting_call(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
-    """The op waits as before; its uncovered write step is logged once."""
-    _switch(monkeypatch, "observe")
-    await _register_multi_step_op(stub_embedding_service)
-    await _grant(_MULTI_OP, "needs-approval")
-    target = await _seed_vault_target()
-    spy = _would_deny_spy(monkeypatch)
-
-    parked = await dispatch(
-        operator=_operator(), connector_id="vault-1.x", op_id=_MULTI_OP, target=target, params={}
-    )
-
-    assert parked.status == "awaiting_approval", parked
-    assert _MULTI_RUNS == []
-    assert _would_deny_ops(spy) == [_WRITE_STEP]
-
-
-async def test_observe_destructive_call_logs_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The call builds its preview again to check the hash; still one line."""
-    _switch(monkeypatch, "observe")
-    _register_recording_connector()
-    monkeypatch.setitem(_PREVIEW_BUILDERS, _DELETE_OP, _blast_radius_builder)
-    await _seed_target(name="gh-prod")
-    await _insert_destructive_descriptor(embedding=[0.1] * 384)
-    agent = _delete_operator(sub="agent:deleter", principal_kind=PrincipalKind.AGENT)
-    args = {
-        "connector_id": _DELETE_CONNECTOR,
-        "op_id": _DELETE_OP,
-        "target": "gh-prod",
-        "params": _DELETE_PARAMS,
-    }
-    spy = _would_deny_spy(monkeypatch)
-
-    preview = await preview_operation(agent, args)
-    assert preview["status"] == "ok", preview
-    assert _would_deny_ops(spy) == [_DELETE_OP]
-
-    call = await call_operation(agent, {**args, "preview_hash": preview["preview_hash"]})
-    assert call["status"] == "awaiting_approval", call
-    assert _would_deny_ops(spy) == [_DELETE_OP, _DELETE_OP]

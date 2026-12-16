@@ -41,6 +41,7 @@ from meho_backplane.connectors.spaces.overview import check_is_fresh
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import GraphNode, Sensor, Target
 from meho_backplane.spaces.models import ResourceAssignment, Space
+from meho_backplane.targets.caller_view import rows_in_view, view_hides_rows
 from meho_backplane.topology.identity_mode import NOT_LEGACY_SCOPE
 
 __all__ = ["DRIFT_KINDS", "find_drift", "spaces_drift"]
@@ -291,10 +292,24 @@ def _check_target(
             drift["unreachable_targets"].append(entry)
 
 
+def _no_target(row: ResourceAssignment) -> bool:
+    """True for an assignment that names no target: a service or a fact."""
+    return row.target_id is None and row.kind not in ("target", "object")
+
+
 async def find_drift(
     session: AsyncSession, tenant_id: uuid.UUID, now: datetime
 ) -> dict[str, list[dict[str, Any]]]:
-    """Compare the current assignments of one tenant with its live targets and topology."""
+    """Compare the current assignments of one tenant with its live targets and topology.
+
+    Only targets inside the bound view of the caller count
+    (:func:`~meho_backplane.targets.caller_view.rows_in_view`): an assignment
+    of a target outside the view is left out of the report, and so is such a
+    target when no space owns it. When the view can leave out rows, only an
+    assignment of a target in the view counts, so a removed target is left
+    out; with the view of the whole tenant, every removed target is in the
+    report.
+    """
     spaces = {
         s.id: s for s in await session.scalars(select(Space).where(Space.tenant_id == tenant_id))
     }
@@ -305,14 +320,19 @@ async def find_drift(
             .order_by(ResourceAssignment.valid_from, ResourceAssignment.id)
         )
     )
-    targets = {
-        t.id: t
-        for t in await session.scalars(
+    live = list(
+        await session.scalars(
             select(Target)
             .where(Target.tenant_id == tenant_id, Target.deleted_at.is_(None))
             .order_by(Target.name, Target.id)
         )
-    }
+    )
+    targets = {t.id: t for t in await rows_in_view(live)}
+    if view_hides_rows():
+        assignments = [a for a in assignments if a.target_id in targets or _no_target(a)]
+    else:
+        hidden = {t.id for t in live} - set(targets)
+        assignments = [a for a in assignments if a.target_id not in hidden]
     machines = [a for a in assignments if a.kind == "object" and a.object_id]
     seen_objects = await _live_object_ids(session, tenant_id, machines) if machines else set()
     sensors = await _sensors_by_target_name(session, tenant_id)

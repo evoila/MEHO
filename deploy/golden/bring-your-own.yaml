@@ -422,7 +422,7 @@ spec:
         # means any change to what the pod consumes — config.*, memory.*,
         # topology.*, or the derived MCP/backplane values — forces a rollout,
         # while an unchanged render leaves the checksum stable (no churn).
-        checksum/config: 313450ef3d73c3383536f0c32d942e1db718f8766bd06738167fa8aae8d00b22
+        checksum/config: 890874e29bd5633af0f8a8daacfd8a57eb217757eada16dfdac2054a7dc8ea85
         # Roll the pod when the chart-made metrics token changes, so the
         # token the pod checks is the one the Secret holds. On a cluster
         # `lookup` keeps the value and the checksum stays stable.
@@ -815,12 +815,10 @@ data:
   # backend and falls back to 1800 s with a warning. See
   # `deploy/charts/meho/values.yaml` (`config.ingestJobTimeoutSeconds`)
   # and `docs/codebase/spec-ingestion.md`.
-  # The approval window (#5515): how old a sign-in may be to approve on
-  # the command line or REST. Then the limit for an action that needs a
-  # fresh sign-in each time: turning approval off (#4711) and approving a
-  # destructive operation. Then which `acr` values count as a one-time
-  # code step for an approve. The web interface is not affected.
-  FRESH_SIGN_IN_MAX_AGE_SECONDS: "900"
+  # The limit for an action that needs a fresh sign-in each time (#5515):
+  # turning approval off (#4711), removing a block on your own login, and
+  # approving your own change of rights. Further down: which `acr` values
+  # an approval row records as a one-time code step.
   PER_ACTION_SIGN_IN_MAX_AGE_SECONDS: "300"
   # Per-person request limits on the operation path, and the per-tenant
   # cap on new MCP sessions. On by default; "0" turns a limit off. See
@@ -829,16 +827,21 @@ data:
   DISPATCH_MAX_CONCURRENT_OPS: "16"
   MCP_SESSION_START_LIMIT_PER_MINUTE: "60"
   APPROVAL_ONE_TIME_CODE_ACR_VALUES: ""
-  APPROVAL_SIGN_IN_LEVEL: "auto"
+  # Limits on approval steps for each person, counted on every install.
+  # "0" turns a limit off.
+  APPROVAL_TOUCH_START_LIMIT: "10"
+  APPROVAL_DECIDE_LIMIT: "60"
   # Switches for what the agent sees, off by default until model tests
   # show they help: team knowledge before an operation and in the start
   # text, the similar-entry check on a new knowledge entry, and short
-  # texts for the biggest tools on the MCP tool list.
+  # texts for the biggest tools on the MCP tool list. The three knowledge
+  # search switches (KB_SEARCH_WORD_HINT, KB_WIKI_FILTERED_SEARCH,
+  # KB_WIKI_INTERLEAVE) are on by default.
   TEAM_KNOWLEDGE_RECALL: "false"
   KB_SIMILAR_CHECK: "false"
-  KB_SEARCH_WORD_HINT: "false"
-  KB_WIKI_FILTERED_SEARCH: "false"
-  KB_WIKI_INTERLEAVE: "false"
+  KB_SEARCH_WORD_HINT: "true"
+  KB_WIKI_FILTERED_SEARCH: "true"
+  KB_WIKI_INTERLEAVE: "true"
   FILE_REF_PARAMS: "false"
   MCP_SHORT_TOOL_TEXTS: "false"
   # Tool profiles with a connector list. Off by default.

@@ -4,13 +4,14 @@
 """Unit tests for the shared delete and write word lists (#4632).
 
 :mod:`meho_backplane.delete_names` is the one place that knows which vendor
-action names mean "delete", which op-id patterns are delete-shaped, and
-which words in a typed op id mean "write". The parser, the grant checks,
-the flight recorder, the stored-delete review and the contract check in CI
-all read it, so these tests pin the rules themselves: prefix at a word
-boundary, the last path part of an ingested op id, nothing for dotted typed
-op ids, whole words only for the write words, and every delete sign is a
-write word.
+action names mean "delete" and which op-id patterns are delete-shaped. The
+parser, the grant checks, the flight recorder and the stored-delete review
+read it. The words in a typed op id that mean "write" are a list of the
+tests (``tests/_write_words.py``): only the contract check in CI and the
+tests of a connector read it. These tests pin the rules themselves: prefix
+at a word boundary, the last path part of an ingested op id, nothing for
+dotted typed op ids, whole words only for the write words, and every delete
+sign is a write word.
 """
 
 from __future__ import annotations
@@ -23,11 +24,10 @@ from meho_backplane.delete_names import (
     DESTRUCTIVE_ACTION_PREFIXES,
     STANDING_GRANT_DELETE_PATTERNS,
     VENDOR_ACTION_PREFIXES,
-    WRITE_WORDS,
     destructive_action_name_in_op_id,
     is_destructive_action_name,
-    write_word_in_op_id,
 )
+from tests._write_words import WRITE_WORDS, write_word_in_op_id
 
 
 def test_word_list_is_the_parser_vocabulary() -> None:

@@ -271,8 +271,8 @@ VAULT_KV_READ_PARAMETER_SCHEMA: dict[str, Any] = {
 #: where the call is refused, and how the person gets the values.
 _KV_READ_REVEAL_TEXT: str = (
     REVEAL_OUTSIDE_CONSOLE_TEXT
-    + " A signed-in person can ask for the values in the web console: after a "
-    'second person approves, the person who asked presses "Show value" on the '
+    + " A signed-in person can ask for the values in the web console: after the "
+    'request is approved, the person who asked presses "Show value" on the '
     "value page of the request in the web console and sees the values once."
 )
 
@@ -286,10 +286,11 @@ _VAULT_KV_READ_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "data": {
-            "type": "object",
+            "type": ["object", "null"],
             "description": (
                 "KV v2 secret data dict. By default it holds the key names, "
-                "and every value is [REDACTED:secret_value]."
+                "and every value is [REDACTED:secret_value]. null when the "
+                "version was deleted: it has no data."
             ),
         },
         "version": {
@@ -330,6 +331,7 @@ _VAULT_KV_READ_LLM_INSTRUCTIONS: dict[str, Any] = {
     "output_shape": (
         "On success: {'data': {<key name>: '[REDACTED:secret_value]', ...}, "
         "'version': <int|null>}. The values are hidden by default. "
+        "A deleted version gives 'data': null with its version number. "
         "On failure: the dispatcher wraps the raised exception into a "
         "connector_error OperationResult with extras.exception_class set "
         "to the Vault-side error type ('VaultUnreachableError', "

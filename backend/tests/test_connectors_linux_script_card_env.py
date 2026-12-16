@@ -36,6 +36,7 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.linux import LinuxSshConnector
 from meho_backplane.connectors.linux.ops_write import ENV_NOTE, build_script_run_wrapper
 from meho_backplane.operations._preview import proposed_effect_for_agent
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests.test_connectors_linux_write import (
     _CONNECTOR_ID,
     _OPERATOR,
@@ -67,7 +68,8 @@ async def _park(params: dict[str, Any]) -> uuid.UUID:
     from meho_backplane.targets.resolver import resolve_target
 
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _OPERATOR.tenant_id, _TARGET_NAME)
     result = await dispatch(
         operator=_OPERATOR,
         connector_id=_CONNECTOR_ID,

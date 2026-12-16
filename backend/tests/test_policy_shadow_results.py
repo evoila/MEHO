@@ -3,12 +3,8 @@
 
 """Stored results of the old policy evaluator's compare runs.
 
-No call and no approval runs the compare any more. The stored rows stay
-readable, and ``shadow_approval`` still writes its row only after the
-session is closed.
-
-The tests here request ``real_compare_write``: the shared test setup drops
-the write that starts in the background, and these tests check that write.
+The old evaluator is gone, and MEHO writes no new result. The rows that an
+earlier release stored stay readable. The tests store such rows directly.
 ``GET /api/v1/audit/policy-shadow`` answers the counts and the differences
 of a time range; a machine login reads only its own, as in the audit log.
 The clean-up tick removes rows older than 30 days.
@@ -34,10 +30,8 @@ from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.middleware import RequestContextMiddleware
-from meho_backplane.policy import shadow, shadow_results
-from meho_backplane.policy.evaluate import RuleRef
+from meho_backplane.policy import shadow_results
 from meho_backplane.policy.shadow_models import PolicyShadowCount, PolicyShadowDifference
-from meho_backplane.policy.shadow_results import Difference, record
 from meho_backplane.settings import get_settings
 
 from ._oidc_jwt_helpers import (
@@ -48,9 +42,9 @@ from ._oidc_jwt_helpers import (
     mock_discovery_and_jwks,
     public_jwks,
 )
-from .test_policy_shadow import _TENANT, _operator, _request
+from .test_policy_shadow import _TENANT
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("real_compare_write")]
+pytestmark = pytest.mark.asyncio
 
 _KEY = make_rsa_keypair("kid-policy-shadow")
 _MADE_UP_VALUE = "made-up-value-7567-do-not-store"
@@ -99,27 +93,63 @@ def _login(sub: str, kind: PrincipalKind, tenant_id: uuid.UUID = _TENANT) -> Ope
     )
 
 
-def _difference(op_id: str) -> Difference:
-    return Difference(
-        op_id=op_id,
-        connector_id="vmware-rest-9.0",
-        today_answer="wait",
-        shadow_answer="run",
-        shadow_rule="default:person.caution",
-    )
+async def _store(*results: tuple[Operator, str, str, str | None]) -> None:
+    """Store results as an earlier release did: (login, kind, outcome, op id of a difference).
+
+    One count row per login and kind for this hour, and one difference row
+    for each result with an op id.
+    """
+    now = datetime.now(UTC)
+    counts: dict[tuple[uuid.UUID, str, str], PolicyShadowCount] = {}
+    async with get_sessionmaker()() as session:
+        for login, kind, outcome, op_id in results:
+            count = counts.setdefault(
+                (login.tenant_id, login.sub, kind),
+                PolicyShadowCount(
+                    tenant_id=login.tenant_id,
+                    hour=shadow_results.hour_of(now),
+                    kind=kind,
+                    caller_sub=login.sub,
+                    compared=0,
+                    differed=0,
+                    failed=0,
+                ),
+            )
+            count.compared += int(outcome != "failed")
+            count.differed += int(outcome == "differed")
+            count.failed += int(outcome == "failed")
+            if op_id is not None:
+                session.add(
+                    PolicyShadowDifference(
+                        tenant_id=login.tenant_id,
+                        occurred_at=now,
+                        kind=kind,
+                        caller_sub=login.sub,
+                        caller_kind=login.principal_kind.value,
+                        connector_id="vmware-rest-9.0",
+                        op_id=op_id,
+                        today_answer="wait",
+                        shadow_answer="run",
+                        shadow_rule="default:person.caution",
+                    )
+                )
+        session.add_all(counts.values())
+        await session.commit()
 
 
 @pytest.fixture
 async def stored() -> None:
     person = _login(_PERSON_SUB, PrincipalKind.USER)
     service = _login(_SERVICE_SUB, PrincipalKind.SERVICE)
-    await record(person, kind="call", outcome="same")
-    await record(person, kind="call", outcome="differed", difference=_difference("person.op"))
-    await record(person, kind="approval", outcome="failed")
-    await record(service, kind="call", outcome="same")
-    await record(service, kind="call", outcome="differed", difference=_difference("service.op"))
     other = _login(_PERSON_SUB, PrincipalKind.USER, _OTHER_TENANT)
-    await record(other, kind="call", outcome="differed", difference=_difference("other.op"))
+    await _store(
+        (person, "call", "same", None),
+        (person, "call", "differed", "person.op"),
+        (person, "approval", "failed", None),
+        (service, "call", "same", None),
+        (service, "call", "differed", "service.op"),
+        (other, "call", "differed", "other.op"),
+    )
 
 
 @pytest.fixture
@@ -191,29 +221,6 @@ async def test_the_limit_caps_the_list_but_not_the_counts(client: TestClient, st
     assert body["calls"]["differed"] == 2
 
 
-async def test_an_approval_write_waits_until_the_session_is_closed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        shadow,
-        "may_approve",
-        lambda *_a, **_k: (False, RuleRef(source="default", rule_id="forced", text="x")),
-    )
-    request = _request(requester="other", level="caution")
-    async with get_sessionmaker()() as session:
-        await session.execute(select(PolicyShadowCount))
-        shadow.shadow_approval(_operator("person"), request, today=True, after=session)
-        await session.commit()
-        assert set() == shadow_results._PENDING
-        await session.execute(select(PolicyShadowCount))
-        await session.rollback()
-        assert set() == shadow_results._PENDING
-        assert await _differences() == []
-
-    (row,) = await _differences()
-    assert row.kind == "approval"
-
-
 _RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
 
 
@@ -231,8 +238,9 @@ async def test_every_time_in_the_answer_carries_its_utc_offset(
 
 async def test_the_next_page_holds_the_rest_of_the_differences(client: TestClient) -> None:
     person = _login(_PERSON_SUB, PrincipalKind.USER)
-    for name in ("first.op", "second.op", "third.op"):
-        await record(person, kind="call", outcome="differed", difference=_difference(name))
+    await _store(
+        *((person, "call", "differed", name) for name in ("first.op", "second.op", "third.op"))
+    )
 
     first = _get(client, sub=_PERSON_SUB, query="?limit=2").json()
     assert len(first["differences"]) == 2

@@ -48,6 +48,7 @@ from meho_backplane.connectors.vault.tenant_scope import (
     enforce_tenant_scope,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 from ._vault_fakes import install_fake_client
 
@@ -451,7 +452,8 @@ async def test_ssh_param_ref_outside_tenant_gives_param_read_error(
 
     fake = install_fake_client(monkeypatch, secret={"cred": "x", "password": "x"})
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_A, target_name)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_A, target_name)
     result = await dispatch(
         operator=_operator(role=TenantRole.TENANT_ADMIN),
         connector_id=connector_id,

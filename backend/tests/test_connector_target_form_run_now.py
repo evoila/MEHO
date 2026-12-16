@@ -16,7 +16,6 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import respx
@@ -27,7 +26,6 @@ from sqlalchemy import select
 from meho_backplane.api.v1.connectors_target_form import router as form_router
 from meho_backplane.api.v1.operations import router as operations_router
 from meho_backplane.audit import AuditMiddleware
-from meho_backplane.auth import permissions
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.principal_block import BLOCK_SCOPE_ALL
 from meho_backplane.connectors import Connector
@@ -361,9 +359,8 @@ async def test_an_override_of_the_callers_tenant_waits_and_shows_no_stored_value
 
 @pytest.mark.asyncio
 async def test_an_agent_with_no_grant_is_not_allowed_while_grants_are_required(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "on")
     get_settings.cache_clear()
     await _add(_row())
     form, call = _ask(client, _token(sub=_AGENT_SUB, principal_kind="agent"))
@@ -462,9 +459,8 @@ async def _target_id(name: str) -> str:
 
 @pytest.mark.asyncio
 async def test_an_agent_grant_on_one_target_can_run_on_that_target_only(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
 ) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "on")
     get_settings.cache_clear()
     await _add(_row())
     await _target("covered")
@@ -564,24 +560,6 @@ async def test_a_method_test_read_on_a_target_of_another_connector_is_refused_li
     assert (run["can_run"], run["code"]) == (False, "target_connector_mismatch")
     assert run["reason"] == "This target belongs to another connector, so MEHO refuses the call."
     assert call.json()["extras"]["error_code"] == "target_connector_mismatch", call.text
-
-
-@pytest.mark.asyncio
-async def test_one_form_request_by_an_agent_with_no_grant_logs_the_would_deny_line_once(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "observe")
-    get_settings.cache_clear()
-    await _add(_row())
-    spy = MagicMock()
-    monkeypatch.setattr(permissions, "_log", spy)
-    headers = {"Authorization": f"Bearer {_token(sub=_AGENT_SUB, principal_kind='agent')}"}
-    with respx.mock as mock_router:
-        mock_discovery_and_jwks(mock_router, public_jwks(_KEY))
-        form = client.get(_FORM, params={"product": _PRODUCT}, headers=headers)
-    assert _run_answer(form)["can_run"] is True
-    lines = [c for c in spy.info.call_args_list if c.args == ("agent_no_grant_would_deny",)]
-    assert len(lines) == 1, lines
 
 
 @pytest.mark.asyncio

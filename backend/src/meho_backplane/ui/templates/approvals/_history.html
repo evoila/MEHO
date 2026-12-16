@@ -25,9 +25,9 @@
       duplicate ids inside the ``<ul>``.
     * The "Oldest first" / "Newest first" toggle (#3596) re-fetches the
       active tab with an explicit ``order``. Without one, the Pending tab
-      lists oldest first when a change ticket has two or more pending
-      requests (so a chain reads in the order it was sent) and every other
-      view lists newest first. The region refresh and the work_ref box keep
+      filtered to one change ticket with two or more pending requests lists
+      oldest first (so the steps read in the order they were sent) and every
+      other view, the unfiltered Pending tab included, lists newest first. The region refresh and the work_ref box keep
       the operator's choice; a tab switch goes back to the default.
     * The whole region re-fetches the ACTIVE tab on the body-wide
       ``meho:approval-bump`` / ``meho:approval-decided`` events the

@@ -20,8 +20,9 @@ real ``dispatch``: ``POST /api/v1/operations/call`` and MCP
 * Controls: an Operator and a Reader who are no Platform Admin are refused
   and nothing is stored. An agent login and a service login wait for a
   person who has the role, also with the platform admin claim.
-* The MCP door checks the role group itself. It answers a login in the
-  Readers group before the call reaches the role floor.
+* The MCP door reads the same role. It refuses a Reader who is no Platform
+  Admin, and a machine login in the Readers group, before the call reaches
+  the role floor.
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ from tests._hard_to_undo_helpers import TENANT, add_connector
 from tests._oidc_jwt_helpers import mint_token
 from tests._policy_doors_helpers import (
     CALLER_KIND,
+    DOOR_ROLE_REFUSAL,
     Answer,
     Doors,
     audit_rows,
@@ -196,6 +198,7 @@ def test_an_operation_with_no_floor_refuses_nobody() -> None:
         ("Operators", "rest_call"),
         ("Operators", "mcp_call"),
         ("Readers", "rest_call"),
+        ("Readers", "mcp_call"),
     ],
 )
 def test_a_platform_admin_below_the_admin_group_gets_the_answer_of_an_admin(
@@ -280,15 +283,34 @@ def test_a_machine_login_below_the_role_waits_for_a_person_as_before(
     assert _stored(Target) == []
 
 
-@pytest.mark.parametrize("platform_admin", [False, True], ids=["plain", "platform_admin_claim"])
-def test_the_mcp_door_answers_a_login_in_the_readers_group_first(
-    registry: dict[str, Any], platform_admin: bool
+@pytest.mark.parametrize(
+    ("column", "platform_admin"),
+    [
+        pytest.param("personal_agent", False, id="person"),
+        pytest.param("agent_login", False, id="agent_login"),
+        pytest.param("agent_login", True, id="agent_login_platform_admin_claim"),
+        pytest.param("service_login", False, id="service_login"),
+        pytest.param("service_login", True, id="service_login_platform_admin_claim"),
+    ],
+)
+def test_the_mcp_door_refuses_a_reader_who_is_no_platform_admin_and_nothing_is_stored(
+    registry: dict[str, Any], column: str, platform_admin: bool
 ) -> None:
-    """The MCP door checks the role group itself, before the call reaches the role floor."""
-    got = _Login("personal_agent", "Readers", platform_admin=platform_admin).ask(
-        "mcp_call", registry
-    )
+    """The platform admin claim counts only for a person; a machine login keeps its own role."""
+    got = _Login(column, "Readers", platform_admin=platform_admin).ask("mcp_call", registry)
 
     assert (got.answer, got.reason) == ("refuse", _READER_REFUSAL), got
     assert audit_rows(_OP) == []
     assert _stored(ApprovalRequest) == []
+
+
+def test_a_platform_admin_in_the_readers_group_previews_over_mcp_like_an_admin(
+    registry: dict[str, Any],
+) -> None:
+    admins = _Login("personal_agent", "Admins").ask("mcp_preview", registry)
+    got = _Login("personal_agent", "Readers", platform_admin=True).ask("mcp_preview", registry)
+    reader = _Login("personal_agent", "Readers").ask("mcp_preview", registry)
+
+    assert (admins.answer, admins.reason) == ("wait", ""), admins
+    assert (got.answer, got.reason) == (admins.answer, admins.reason), got
+    assert (reader.answer, reader.reason) == ("refuse", DOOR_ROLE_REFUSAL["mcp_preview"]), reader

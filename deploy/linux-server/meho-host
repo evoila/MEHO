@@ -728,6 +728,16 @@ check_cis_profile() {
     fi
 }
 
+# check_connector_packages: evoila's connector packages in the MEHO image,
+# as the install record lists them (from the download's VERSION file), or
+# none for the public image. Information only: never red.
+check_connector_packages() {
+    local packages
+    # No install record (a broken install) also reads as none.
+    packages=$(install_option connector_packages) || packages=""
+    result connector-packages ok "${packages:-none}"
+}
+
 # install_option <key>: one value of the install record, or nothing.
 # install.sh writes one key per line (render_install_record in lib/core.sh).
 install_option() {
@@ -928,6 +938,7 @@ run_checks() {
     check_firewall
     check_cis_profile
     check_console_certificate
+    check_connector_packages
     check_log_server
 }
 

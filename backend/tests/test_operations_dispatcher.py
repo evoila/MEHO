@@ -79,6 +79,7 @@ from meho_backplane.operations.ingest import (
 )
 from meho_backplane.operations.result_document import json_text_bytes
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._confirmed_facts import confirmed_facts
 from tests._result_store_helpers import MemoryResultStore
 
@@ -151,6 +152,27 @@ def _make_operator(
         principal_kind=principal_kind,
         client_id=client_id,
     )
+
+
+#: The record of who asked that the card of the default test agent holds.
+_TEST_AGENT_RECORD = {
+    "sub": "op-test",
+    "principal_kind": "agent",
+    "client_id": None,
+    "tenant_role": "operator",
+    "platform_admin": False,
+    "act": None,
+    "mcp_profile": None,
+}
+
+
+async def _agent_has_a_grant() -> None:
+    """Give the default test agent the "read everything" grant.
+
+    An agent with no grant is refused. With this grant a ``safe`` call
+    runs, and every other level waits for a person.
+    """
+    await give_read_everything(UUID("00000000-0000-0000-0000-00000000a0a0"), "op-test")
 
 
 async def _seed_agent_deny_row(op_pattern: str, *, sub: str = "op-test") -> None:
@@ -3464,13 +3486,14 @@ async def test_dispatch_agent_deny_grant_on_client_id_denies_safe_op(
 
 
 @pytest.mark.asyncio
-async def test_dispatch_pending_caution_op_no_permission_row(
+async def test_dispatch_pending_caution_op_with_read_everything_grant(
     stub_embedding_service: AsyncMock,
 ) -> None:
-    """``safety_level='caution'`` + no permission row → ``awaiting_approval`` (agent).
+    """``safety_level='caution'`` + the "read everything" grant → ``awaiting_approval`` (agent).
 
-    G11.2-T3: for an **agent** principal the ``caution`` default is
-    ``needs-approval``. G11.2-T4: that verdict now routes through the
+    G11.2-T3: for an **agent** principal with the "read everything" grant
+    a ``caution`` call waits for a person (an agent with no grant is
+    refused). G11.2-T4: that verdict now routes through the
     durable approval queue — the dispatcher writes an
     :class:`~meho_backplane.db.models.ApprovalRequest` pending row plus a
     synchronous ``approval.request`` audit row and returns an
@@ -3502,6 +3525,7 @@ async def test_dispatch_pending_caution_op_no_permission_row(
         changes_rights=False,
     )
 
+    await _agent_has_a_grant()
     operator = _make_operator(principal_kind=PrincipalKind.AGENT)
     target = _FakeTarget(product="vault")
     result = await dispatch(
@@ -3595,6 +3619,7 @@ async def test_audit_row_stamps_policy_decision_per_verdict(
     )
     assert auto.status == "ok", auto.error
 
+    await _agent_has_a_grant()
     parked = await dispatch(
         operator=_make_operator(principal_kind=PrincipalKind.AGENT),
         connector_id="vault-1.x",
@@ -3839,9 +3864,10 @@ async def test_dispatch_agent_requires_approval_floors_safe_op_to_pending(
 ) -> None:
     """``requires_approval=True`` floors an agent's ``safe`` op to approval.
 
-    For an agent the resolver would auto-execute a ``safe`` op by default,
-    but ``requires_approval`` folds the verdict up to ``needs-approval``
-    so a connector-flagged op is never auto-executed by an agent
+    For an agent with the "read everything" grant the resolver would
+    auto-execute a ``safe`` op, but ``requires_approval`` folds the verdict
+    up to ``needs-approval`` so a connector-flagged op is never
+    auto-executed by an agent
     regardless of its ``safety_level`` (Major 5: ``requires_approval``
     stays a live enforcement signal for agents). G11.2-T4 routes that
     verdict to the durable approval queue → ``awaiting_approval``.
@@ -3864,6 +3890,7 @@ async def test_dispatch_agent_requires_approval_floors_safe_op_to_pending(
         changes_rights=False,
     )
 
+    await _agent_has_a_grant()
     result = await dispatch(
         operator=_make_operator(principal_kind=PrincipalKind.AGENT),
         connector_id="vault-1.x",
@@ -3917,6 +3944,7 @@ async def test_park_populates_proposed_effect_from_builder(
     )
     register_preview_builder("vault.kv.preview_op", _preview)
     try:
+        await _agent_has_a_grant()
         result = await dispatch(
             operator=_make_operator(principal_kind=PrincipalKind.AGENT),
             connector_id="vault-1.x",
@@ -3977,6 +4005,7 @@ async def test_park_without_builder_uses_identifier_default(
         changes_rights=False,
     )
 
+    await _agent_has_a_grant()
     result = await dispatch(
         operator=_make_operator(principal_kind=PrincipalKind.AGENT),
         connector_id="vault-1.x",
@@ -4010,6 +4039,8 @@ async def test_park_without_builder_uses_identifier_default(
             "preview_reason": "connector_did_not_populate",
             "caller_kind": "service_agent",
             "call_target": {"fqdn": None},
+            # The card shows who asked: the record of the agent.
+            "permission_preflight": {"requester": _TEST_AGENT_RECORD},
         }
         assert "preview" not in row.proposed_effect
 
@@ -4045,6 +4076,7 @@ async def test_park_keeps_the_catalog_risk_level_when_the_preview_build_fails(
         new_callable=AsyncMock,
         side_effect=RecursionError("too deep"),
     ):
+        await _agent_has_a_grant()
         result = await dispatch(
             operator=_make_operator(principal_kind=PrincipalKind.AGENT),
             connector_id="vault-1.x",
@@ -4069,6 +4101,8 @@ async def test_park_keeps_the_catalog_risk_level_when_the_preview_build_fails(
             "preview_failed": True,
             "caller_kind": "service_agent",
             "call_target": {"fqdn": None},
+            # The card shows who asked: the record of the agent.
+            "permission_preflight": {"requester": _TEST_AGENT_RECORD},
         }
 
 
@@ -4124,6 +4158,7 @@ async def test_park_merges_permission_preflight_onto_identifier_default(
     )
     register_permission_preflight("vault.kv.preflight_op", _preflight)
     try:
+        await _agent_has_a_grant()
         result = await dispatch(
             operator=_make_operator(principal_kind=PrincipalKind.AGENT),
             connector_id="vault-1.x",
@@ -4276,6 +4311,7 @@ async def test_park_refused_when_preflight_says_write_will_be_denied(
     )
     register_permission_preflight("vault.kv.warn_op", _preflight)
     try:
+        await _agent_has_a_grant()
         result = await dispatch(
             operator=_make_operator(principal_kind=PrincipalKind.AGENT),
             connector_id="vault-1.x",

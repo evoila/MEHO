@@ -16,8 +16,11 @@ hand the fields to an ESXi host, and the boot menu, with each appliance's
 own password, is the way back in after a lost password. See "Ways in
 without the wizard" below.
 
-`banner.sh` writes the console banner at every boot: the console address,
-the appliance's address, the one-time files, and a warning before the
+`banner.sh` writes the console banner at every boot. An update installs
+the `banner.sh` of its download (it keeps the commit of the docs link) and
+writes the banner again after the install record: the console address,
+the appliance's address, evoila's connector packages in it (or "none"),
+the one-time files, and a warning before the
 `admin` password expires. While first start is not done, the banner shows
 the step that stopped and its fix. It never tells the admin to log in when
 the `admin` account takes no login.
@@ -220,7 +223,10 @@ Writes `/etc/issue` (0644) in one step:
   log in (#5749);
 - before `firststart.done`: that first start has not finished;
 - after it: `https://<hostname>/ui/`, `\4` (agetty prints the IPv4 address,
-  so a DHCP address shows), each one-time file that still exists, and a
+  so a DHCP address shows), `Connectors:` with the key `connector_packages`
+  of `/etc/meho/install.json` (written at every install and update, so it
+  names the packages of the MEHO that runs now) or `none`, each one-time
+  file that still exists, and a
   `[WARN]` line when the `admin` password expires in less than 30 days or
   has expired. The days come from `getent shadow admin` (last change plus
   maximum age); a password that must be changed at the next login gives no

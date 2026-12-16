@@ -52,6 +52,7 @@ from meho_backplane.operations.ingest.group_attributes import (
     stored_answers,
     unconfirm_group,
 )
+from meho_backplane.operations.ingest.rules_version import stored_rules_version_for
 from meho_backplane.operations.ingest.safety_floors import has_safety_floor
 from meho_backplane.operations.ingest.schemas import EndpointDescriptorProto, SafetyLevel
 from meho_backplane.operations.ingest.spec_address import existing_stored_form
@@ -114,6 +115,10 @@ class UpsertContext:
     now: datetime
     overlay: Mapping[tuple[str, str], AttributesOverlayEntry] = field(default_factory=dict)
     replaces: frozenset[str] = frozenset()
+    #: The catalog version whose rules hold for *version*
+    #: (:mod:`~meho_backplane.operations.ingest.rules_version`); ``None``
+    #: when the product has no catalog row, and the rules run under *version*.
+    rules_version: str | None = None
 
 
 def with_source_marker(tags: Sequence[str], spec_source: str) -> list[str]:
@@ -141,6 +146,7 @@ def build_upsert_context(
     proto: EndpointDescriptorProto,
     now: datetime,
     replaces: frozenset[str] = frozenset(),
+    rules_version: str | None = None,
 ) -> UpsertContext:
     """Compose the per-op upsert context from caller args + parser proto.
 
@@ -170,8 +176,9 @@ def build_upsert_context(
         incoming_text=incoming_text,
         incoming_hash=compute_embedding_text_hash(incoming_text),
         now=now,
-        overlay=attributes_overlay_for(product, version),
+        overlay=attributes_overlay_for(product, rules_version or version),
         replaces=replaces,
+        rules_version=rules_version,
     )
 
 
@@ -406,6 +413,7 @@ def _build_new_descriptor(
         requires_approval=ctx.proto.requires_approval,
         op_class=ctx.proto.op_class,
         deletes_at_import=ctx.proto.deletes_at_import,
+        rules_version=ctx.rules_version,
         hard_to_undo=None,
         changes_rights=None,
         effect=None,
@@ -464,7 +472,7 @@ def _keeps_stored_policy(existing: EndpointDescriptor, ctx: UpsertContext) -> bo
         return True
     return has_safety_floor(
         product=ctx.product,
-        version=ctx.version,
+        version=ctx.rules_version or ctx.version,
         impl_id=ctx.impl_id,
         proto=ctx.proto,
     )
@@ -482,11 +490,21 @@ def _apply_safety_metadata(existing: EndpointDescriptor, ctx: UpsertContext) -> 
     ``credential_mint``) is never replaced by another class.
 
     An imported operation has no ``hard_to_undo``: each re-import clears it.
-    Each re-import writes the import's own delete decision.
+    Each re-import writes the import's own delete decision and rules version.
     Its nine attributes are kept or cleared by :func:`_apply_attributes`.
     """
+    if existing.rules_version is not None:
+        # Never overwrite or weaken a row whose stored catalog rules version
+        # disappeared from the live catalog (fail closed before modifying it).
+        stored_rules_version_for(
+            product=existing.product,
+            version=existing.version,
+            impl_id=existing.impl_id,
+            stored=existing.rules_version,
+        )
     existing.hard_to_undo = None
     existing.deletes_at_import = ctx.proto.deletes_at_import
+    existing.rules_version = ctx.rules_version
     if ctx.proto.op_class is not None and existing.op_class not in SECRET_CLASSES:
         existing.op_class = ctx.proto.op_class
     if not _keeps_stored_policy(existing, ctx):

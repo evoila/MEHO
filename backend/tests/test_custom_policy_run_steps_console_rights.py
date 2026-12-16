@@ -50,6 +50,7 @@ from meho_backplane.operations.composite import (
 )
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests import _composite_wait_audit_helpers as h
 from tests import _custom_policy_run_steps_helpers as c
@@ -88,7 +89,8 @@ _ON = _Outcome(waits=True, write_sent=False)
 
 async def _target() -> Any:
     async with get_sessionmaker()() as session:
-        return await resolve_target(session, h.TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            return await resolve_target(session, h.TENANT_ID, _TARGET_NAME)
 
 
 async def _first_step(operator: Operator, composite_op_id: str) -> Any:

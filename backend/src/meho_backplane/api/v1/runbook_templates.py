@@ -418,7 +418,8 @@ async def show_template(
     """Return the full body of one template by slug (latest, or ``version``).
 
     Role floor: ``operator``. A ``tenant_admin`` is a pass-through (the
-    authoring / review surface). An ``operator`` is granted the read only
+    authoring / review surface); a platform admin counts as one, whatever
+    their role group is. An ``operator`` is granted the read only
     when
     :meth:`~meho_backplane.runbooks.run_service.RunbookRunService.can_show_template_post_completion`
     returns ``True`` for the resolved ``(slug, version)`` -- i.e. the
@@ -454,7 +455,7 @@ async def show_template(
         audit_slug=slug,
     )
     template_service = RunbookTemplateService()
-    if operator.tenant_role == TenantRole.TENANT_ADMIN:
+    if operator.effective_tenant_role == TenantRole.TENANT_ADMIN:
         return await _show_template_admin(template_service, operator, slug, version)
     return await _show_template_operator(
         template_service, RunbookRunService(), operator, slug, version

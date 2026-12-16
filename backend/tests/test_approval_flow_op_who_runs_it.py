@@ -36,6 +36,7 @@ from meho_backplane.operations.approval_queue import (
     approve_request,
 )
 from meho_backplane.operations.approval_rights import approve_right
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests.test_keycloak_login_realm_every_write import _FakeKeycloak
 from tests.test_rights_change_console_run import (
@@ -114,7 +115,8 @@ def runs(
 
 async def _call(operator: Operator) -> dict[str, Any]:
     async with get_sessionmaker()() as session:
-        target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(session, _TENANT_ID, _TARGET_NAME)
     result = await dispatch(
         operator=operator, connector_id=_CONNECTOR_ID, op_id=_OP, target=target, params=_PARAMS
     )

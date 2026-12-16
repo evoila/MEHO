@@ -61,6 +61,7 @@ from meho_backplane.operations.typed_register import (
 )
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from tests._agent_grants import give_read_everything
 from tests._grant_rows import seed_grant_row
 from tests._hard_to_undo_helpers import (
     TENANT,
@@ -108,6 +109,12 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     add_connector(_PRODUCT["product"], _PRODUCT["version"], _PRODUCT["impl_id"])
     yield
     finish()
+
+
+@pytest.fixture(autouse=True)
+async def _agents_have_a_grant(_env: None) -> None:
+    """The agents of these tests have a grant: an agent with no grant is refused."""
+    await give_read_everything(TENANT, _AGENT, "agent:hosted")
 
 
 @pytest.fixture(autouse=True)
@@ -672,13 +679,18 @@ async def test_the_preview_of_an_operation_with_a_write_step_waits_at_the_level_
 @pytest.mark.asyncio
 async def test_the_audit_row_of_a_preview_names_the_rule_of_the_step_that_refuses(
     stored_policy: uuid.UUID,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With "an agent needs a grant" on: a grant for the operation, none for its step."""
-    monkeypatch.setenv("AGENT_GRANT_REQUIRED", "on")
+    """The agent has a grant for the operation, and none for its step."""
     get_settings.cache_clear()
     await _register_pack(_GRANTED_PACK, "safe", _op_id("dangerous"))
     async with get_sessionmaker()() as session, session.begin():
+        # The "read everything" grant would cover the step too. This test
+        # needs an agent with a grant for the operation only.
+        await session.execute(
+            delete(AgentPermission).where(
+                AgentPermission.tenant_id == TENANT, AgentPermission.principal_sub == _AGENT
+            )
+        )
         session.add(
             AgentPermission(
                 id=uuid.uuid4(),

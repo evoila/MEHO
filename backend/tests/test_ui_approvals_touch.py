@@ -43,6 +43,7 @@ from structlog.testing import capture_logs
 
 from meho_backplane.audit import AuditMiddleware
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import (
     ApprovalPresenceChallenge,
@@ -52,7 +53,9 @@ from meho_backplane.db.models import (
     WebSession,
 )
 from meho_backplane.features import build_features_block
+from meho_backplane.operations import approval_queue
 from meho_backplane.operations._secret_values import _CALLER_ONLY_FIELDS
+from meho_backplane.operations.requester_run_text import approved_step
 from meho_backplane.settings import Settings, get_settings
 from meho_backplane.ui.auth import flow as oauth_flow
 from meho_backplane.ui.auth.routes import SESSION_COOKIE_NAME
@@ -120,6 +123,24 @@ def _admin(*, sign_in_age: int = 0) -> Operator:
         role=TenantRole.TENANT_ADMIN,
         sign_in_age=sign_in_age,
     )
+
+
+def _console_admin(*, sign_in_age: int = 0) -> Operator:
+    """The reviewer as an Admin in a console session."""
+    return _admin(sign_in_age=sign_in_age).model_copy(update={"web_session": True})
+
+
+def _make_it_the_reviewers_own_change_of_rights(rid: uuid.UUID) -> None:
+    """The one request whose approve needs a fresh sign-in: the reviewer's own change of rights."""
+
+    async def _do() -> None:
+        async with get_sessionmaker()() as session, session.begin():
+            row = await session.get(ApprovalRequest, rid)
+            assert row is not None
+            row.principal_sub = _REVIEWER_SUB
+            row.rights_change = True
+
+    asyncio.run(_do())
 
 
 def _client(session_id: uuid.UUID) -> TestClient:
@@ -465,8 +486,20 @@ def test_the_card_of_a_person_who_may_not_approve_is_the_normal_window() -> None
     assert _challenges() == []
 
 
-def test_the_card_of_an_old_sign_in_is_the_normal_window_with_the_sign_in_link() -> None:
+def test_the_card_of_an_old_sign_in_is_the_touch_card() -> None:
+    """An approve needs only the session, so an old sign-in gets the touch card too."""
     touch = _Touch(sign_in_age=3600)
+    card = touch.card()
+    assert 'data-testid="approval-touch-card"' in card.text
+    assert "Sign in to approve" not in card.text
+    assert len(_challenges()) == 1
+
+
+def test_the_card_of_your_own_change_of_rights_with_an_old_sign_in_is_the_sign_in_link() -> None:
+    """The one approve that needs a fresh sign-in gets the normal window with the link."""
+    touch = _Touch()
+    _make_it_the_reviewers_own_change_of_rights(touch.rid)
+    touch.operator = _console_admin(sign_in_age=3600)
     card = touch.card()
     assert 'data-testid="approval-touch-card"' not in card.text
     assert "Sign in to approve" in card.text
@@ -522,7 +555,11 @@ def test_the_card_of_a_secret_reveal_says_that_the_run_waits_for_the_requester()
 def test_the_card_of_a_handoff_export_says_that_the_requester_sends_the_call_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A secret handoff with reveal off runs when the requester sends the call again."""
+    """A secret handoff with reveal off: the card names both ways it can run.
+
+    In the wait of a hosted agent run that asked and still waits, or when the
+    requester sends the call again. The words are those of the approve answer.
+    """
     monkeypatch.setitem(_CALLER_ONLY_FIELDS, "secret.handoff.export", frozenset({"handoff_token"}))
     touch = _Touch()
     touch.rid = _seed_request(
@@ -539,8 +576,21 @@ def test_the_card_of_a_handoff_export_says_that_the_requester_sends_the_call_aga
     )
     card = touch.card()
     assert 'data-testid="approval-touch-waits-for-requester"' in card.text
-    assert "Approving lets the requester send the call again with the approval id." in card.text
-    assert "The operation runs when the requester sends it again, not now." in card.text
+    words = " ".join(
+        card.text.split('data-testid="approval-touch-waits-for-requester">')[1]
+        .split("</span>")[0]
+        .split()
+    )
+    assert words == (
+        "The approve itself runs nothing. When a hosted agent run asked and still waits, "
+        "the operation runs in that wait. Else it runs once, when the requester sends "
+        "the call again with the approval id."
+    )
+    # The same words as the approve answer.
+    shared = "When a hosted agent run asked and still waits"
+    assert shared in approved_step(touch.rid)
+    assert shared in words
+    assert "The operation runs when the requester sends it again, not now." not in card.text
     assert "fetch" not in card.text
     assert "at once" not in card.text
 
@@ -836,7 +886,7 @@ def test_a_touch_that_could_not_start_is_on_the_audit_row_of_the_approve() -> No
     # The sign-in check of today made the proof, as for every console approve.
     auth = _decision_approval_auth(touch.rid)
     assert isinstance(auth, dict)
-    assert auth["method"] == "fresh_sign_in"
+    assert auth["method"] == "session"
 
 
 def test_a_start_with_a_discovery_answer_that_cannot_be_read_is_on_the_audit_row() -> None:
@@ -945,7 +995,7 @@ def test_a_good_touch_approves_and_is_recorded_ok(
     auth = _decision_approval_auth(touch.rid)
     assert isinstance(auth, dict)
     assert auth["channel"] == "web"
-    assert auth["method"] == "fresh_sign_in"
+    assert auth["method"] == "session"
     assert "presence" not in auth
     assert "binding" not in auth
     # The callback made no session, replaced none, and stored no token.
@@ -1268,7 +1318,7 @@ def test_a_token_answer_that_cannot_be_read_is_recorded_and_does_not_block(
     # The sign-in check of today made the proof.
     auth = _decision_approval_auth(touch.rid)
     assert isinstance(auth, dict)
-    assert auth["method"] == "fresh_sign_in"
+    assert auth["method"] == "session"
     (row,) = _challenges()
     assert row.used_at is None
 
@@ -1516,11 +1566,15 @@ def test_the_approval_sign_in_callback_refuses_the_state_of_a_touch(
     assert _request_status(touch.rid) == _PENDING
 
 
-def test_the_sign_in_check_of_today_still_decides(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A good touch does not approve when the console sign-in is too old."""
+def test_the_fresh_sign_in_of_your_own_change_of_rights_still_decides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A good touch does not approve your own change of rights when the sign-in is too old."""
     touch = _Touch()
+    _make_it_the_reviewers_own_change_of_rights(touch.rid)
+    touch.operator = _console_admin()
     challenge = touch.begin()
-    touch.operator = _admin(sign_in_age=3600)
+    touch.operator = _console_admin(sign_in_age=3600)
     response = touch.callback(monkeypatch, touch.answer(touch.id_token(challenge)))
     # The page says at once why nothing was approved; the address carries no result.
     # It has the HTTP status of the refusal.
@@ -1560,6 +1614,46 @@ def test_a_request_decided_in_the_meantime_is_not_approved_again(
     touch.resume.assert_not_awaited()
 
 
+#: The sentences of the approve dialog when the check of the login that asked refuses.
+_LIST_UNREADABLE_TEXT = (
+    "MEHO cannot check the block list at this moment, so this request is not "
+    "approved. It waits: try the approve in a moment."
+)
+_ASKER_BLOCKED_TEXT = (
+    "The login that asked is blocked, so this request is not approved. "
+    "It waits: approve it when the block is lifted, or reject it."
+)
+
+
+@pytest.mark.parametrize(
+    ("unreadable", "text"),
+    [
+        pytest.param(True, _LIST_UNREADABLE_TEXT, id="list-unreadable"),
+        pytest.param(False, _ASKER_BLOCKED_TEXT, id="asker-blocked"),
+    ],
+)
+def test_a_touch_whose_asker_check_refuses_says_why_the_request_waits(
+    monkeypatch: pytest.MonkeyPatch, unreadable: bool, text: str
+) -> None:
+    touch = _Touch()
+    challenge = touch.begin()
+
+    async def _asker_check(*_args: Any, **_kwargs: Any) -> bool:
+        if unreadable:
+            raise PrincipalBlockUnavailableError("OperationalError")
+        return True
+
+    monkeypatch.setattr(approval_queue, "is_principal_blocked", _asker_check)
+    response = touch.callback(monkeypatch, touch.answer(touch.id_token(challenge)))
+    assert response.status_code == 409, response.text
+    assert 'data-testid="approval-touch-status">pending<' in response.text
+    assert text in response.text
+    assert "it was already decided, or its time has passed" not in response.text
+    assert "MEHO approved the request" not in response.text
+    assert _request_status(touch.rid) == _PENDING
+    touch.resume.assert_not_awaited()
+
+
 def _audited_app() -> FastAPI:
     """A console app with the audit middleware, innermost as in production."""
     app = build_console_app()
@@ -1586,7 +1680,10 @@ def _finish_rows(request_id: uuid.UUID) -> list[AuditLog]:
 def test_a_refused_approve_of_a_touch_is_a_refusal_row_in_the_audit(
     monkeypatch: pytest.MonkeyPatch, retired: bool, event_class: str
 ) -> None:
-    """The sign-in is too old: the audit keeps the refusal, also with the wrapper rows retired."""
+    """Your own change of rights with a sign-in that is too old: the audit keeps the refusal.
+
+    Also with the wrapper rows retired.
+    """
     monkeypatch.setenv("REQUEST_USAGE_RETENTION_DAYS", "30")
     monkeypatch.setenv("AUDIT_WRAPPER_ROWS_RETIRED", "true" if retired else "false")
     get_settings.cache_clear()
@@ -1594,8 +1691,10 @@ def test_a_refused_approve_of_a_touch_is_a_refusal_row_in_the_audit(
     touch.client = TestClient(_audited_app(), base_url="https://testserver", follow_redirects=False)
     touch.client.cookies.set(SESSION_COOKIE_NAME, str(touch.session_id))
     touch.client.cookies.set(CSRF_COOKIE_NAME, touch.csrf)
+    _make_it_the_reviewers_own_change_of_rights(touch.rid)
+    touch.operator = _console_admin()
     challenge = touch.begin()
-    touch.operator = _admin(sign_in_age=3600)
+    touch.operator = _console_admin(sign_in_age=3600)
     response = touch.callback(monkeypatch, touch.answer(touch.id_token(challenge)))
     assert response.status_code == 401, response.text
     assert _request_status(touch.rid) == _PENDING
@@ -1753,6 +1852,8 @@ def test_every_result_has_a_sentence() -> None:
         "keys_unavailable",
         "not_started_keycloak_unavailable",
         "not_started_not_configured",
+        "not_started_counter_unavailable",
+        "not_started_rate_limited",
         "not_found",
         "used",
         "expired",

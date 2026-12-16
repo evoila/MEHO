@@ -64,6 +64,7 @@ from meho_backplane.operations._validate import compute_value_fingerprint
 from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests.conftest import MehoLogs
 
 from ._vault_fakes import install_fake_client
@@ -338,7 +339,10 @@ async def test_keycloak_sink_on_another_realm_is_refused_when_the_move_runs(
     )
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
         _mount_admin_token(mock)
-        with pytest.raises(KeycloakSecretRefError, match=f"works on the realm '{_REALM}' only"):
+        with (
+            pytest.raises(KeycloakSecretRefError, match=f"works on the realm '{_REALM}' only"),
+            bound_target_view(WHOLE_TENANT),
+        ):
             await endpoint.write_secret(_OPERATOR, SecretMaterial(b"unused"))
     assert not mock.calls, "a ref on another realm must send nothing to Keycloak"
 
@@ -352,7 +356,8 @@ async def test_keycloak_sink_on_another_realm_is_refused_before_approval(
         "from": f"vault:tenants/{_OPERATOR_TENANT_ID}/db/prod#password",
         "to": f"keycloak:{_TARGET_NAME}/{_OTHER_REALM}/{_USERNAME}#password",
     }
-    problem = await check_secret_move_realms(_park_ctx(params))
+    with bound_target_view(WHOLE_TENANT):
+        problem = await check_secret_move_realms(_park_ctx(params))
     assert problem is not None
     assert f"works on the realm '{_REALM}' only" in problem
     assert _OTHER_REALM not in problem
@@ -367,7 +372,8 @@ async def test_keycloak_sink_on_the_managed_realm_passes_the_check_before_approv
         "from": f"vault:tenants/{_OPERATOR_TENANT_ID}/db/prod#password",
         "to": f"keycloak:{_TARGET_NAME}/{_REALM}/{_USERNAME}#password",
     }
-    assert await check_secret_move_realms(_park_ctx(params)) is None
+    with bound_target_view(WHOLE_TENANT):
+        assert await check_secret_move_realms(_park_ctx(params)) is None
 
 
 def test_secret_move_registers_the_realm_check_before_approval() -> None:
@@ -441,9 +447,13 @@ async def test_check_target_refuses_another_realm_and_accepts_the_managed_one(
     keycloak_sink_env: KeycloakConnector,
 ) -> None:
     ref = f"{_TARGET_NAME}/{_REALM}/{_USERNAME}#password"
-    await KeycloakCredentialSecretEndpoint(ref).check_target(_OPERATOR)
+    with bound_target_view(WHOLE_TENANT):
+        await KeycloakCredentialSecretEndpoint(ref).check_target(_OPERATOR)
     await _manage_realm(_OTHER_REALM)
-    with pytest.raises(KeycloakSecretRefError, match=f"works on the realm '{_OTHER_REALM}' only"):
+    with (
+        pytest.raises(KeycloakSecretRefError, match=f"works on the realm '{_OTHER_REALM}' only"),
+        bound_target_view(WHOLE_TENANT),
+    ):
         await KeycloakCredentialSecretEndpoint(ref).check_target(_OPERATOR)
 
 

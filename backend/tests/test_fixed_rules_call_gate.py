@@ -33,6 +33,7 @@ from meho_backplane.op_classes import _ROOT_SHELL, declare_root_shell
 from meho_backplane.operations import dispatch
 from meho_backplane.operations import op_policy as op_policy_module
 from meho_backplane.policy.fixed_rules import root_shell_rule
+from tests._agent_grants import give_read_everything
 from tests._fixed_rules_helpers import (
     CONNECTOR,
     PRODUCT,
@@ -129,6 +130,8 @@ async def test_a_lowered_destructive_call_waits_and_no_grant_covers_it(
     approval_id = await seed_run_approval(
         target_id, work_ref="run-1", connector_id=CONNECTOR, op_ids=(_LOWERED,)
     )
+
+    await give_read_everything(TENANT, "agent:rule-bot")
 
     with_grant = await _service(client, _LOWERED)
     with_run_approval = await _service(client, _LOWERED, work_ref="run-1")

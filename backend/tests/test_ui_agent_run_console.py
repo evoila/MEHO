@@ -489,6 +489,46 @@ def test_run_post_read_only_operator_is_403() -> None:
     assert response.status_code == 403
 
 
+@pytest.mark.parametrize(
+    ("role", "kind", "status"),
+    [
+        (TenantRole.READ_ONLY, None, 200),
+        (TenantRole.OPERATOR, None, 200),
+        (TenantRole.READ_ONLY, "service", 403),
+        (TenantRole.READ_ONLY, "agent", 403),
+    ],
+    ids=["reader", "operator", "service-login-reader", "agent-login-reader"],
+)
+def test_run_post_with_the_platform_admin_claim_starts_the_run_only_for_a_person(
+    role: TenantRole, kind: str | None, status: int
+) -> None:
+    """A platform admin counts as an Admin; a machine login keeps its own role."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_agent(tenant_id=_TENANT_A, name="a1")
+    reset_agent_invoker_for_testing(_FakeInvoker())
+    keypair, jwks = _make_keypair_and_jwks()
+    token = _mint_token(
+        keypair,
+        sub=_OP_A,
+        tenant_id=str(_TENANT_A),
+        tenant_role=role.value,
+        platform_admin=True,
+        principal_kind=kind,
+    )
+    session_id = _seed_session_sync(tenant_id=_TENANT_A, access_token=token, operator_sub=_OP_A)
+    client, mock, csrf = _authenticated_client(session_id=session_id, jwks=jwks, with_csrf=True)
+    try:
+        response = client.post(
+            "/ui/agents/a1/run",
+            data={"input": "summarise the topology"},
+            headers=_csrf_headers(csrf),
+        )
+    finally:
+        mock.stop()
+    assert response.status_code == status, response.text
+    assert ("/ui/agents/a1/run/stream?token=" in response.text) is (status == 200)
+
+
 def test_run_post_returns_transcript_with_stream_token() -> None:
     """A valid run authorise returns the transcript fragment wired to the bridge."""
     _seed_tenant(_TENANT_A, "tenant-a")

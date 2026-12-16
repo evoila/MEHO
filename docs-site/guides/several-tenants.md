@@ -20,19 +20,19 @@ one login. At the end:
 
     Putting a person in a group, or taking them out, runs at the
     **dangerous** risk level when you do it through MEHO, so each change
-    waits for approval. The self-approval switch does not cover the
-    dangerous risk level (decision record:
+    waits for approval (decision record:
     [tenant groups stay at the dangerous risk level](https://github.com/evoila/meho/blob/main/docs/decisions/2026-10-28-tenant-groups-stay-dangerous.md)).
 
     - **Putting a person in a group** is a change of rights. The role
-      groups are in MEHO's own login realm, so only a platform admin does
-      it in the web console, where it runs at once after a fresh sign-in,
-      or approves a waiting request there. A tenant admin who is not a
+      groups are in MEHO's own login realm, so the change waits for
+      approval, and only a platform admin approves it, with a click in
+      the web console. A tenant admin who is not a
       platform admin and an Operator cannot approve it. See
       [Changes of rights](approvals-and-break-glass.md#changes-of-rights).
-    - **Taking a person out of a group** only takes rights away. A
-      MEHO-Admin may approve their own; anyone else
-      needs a second person (an admin).
+    - **Taking a person out of a group** only takes rights away. When
+      it waits, the approve rule decides who may approve it, as for any
+      other change of its risk level. See
+      [Who may approve](approvals-and-break-glass.md#who-may-approve).
 
 ## How it works
 
@@ -276,7 +276,7 @@ this tenant must be in the tenant's folder:
       --params '{"name": "meho-tenant-<first-tenant-uuid>-read_only", "policies": ["meho-tenant-read-only"], "member_entity_ids": ["<entity-id of each other member>"]}'
     ```
 
-    Each write waits for the second person. The `tenant_id` metadata
+    Each write waits for approval. The `tenant_id` metadata
     on the identity may stay: without the groups, no policy uses it.
 
 5. **Check that each role stops at its own tenant.** Get the person's
@@ -397,8 +397,13 @@ A platform admin **may**:
   web interface, the tenant picker lists every tenant. On the command
   line, use `MEHO_TENANT=<tenant-uuid>`: `meho tenants use` accepts only
   the tenants of the person's own groups.
-- act there as `tenant_admin`. When the person has a role group in that
-  tenant, the role of that group applies instead.
+- act there as `tenant_admin`, whatever their role group there is, in
+  the REST routes and on the command line, in the MCP tools, on the pages
+  of the web console, in the approve and the reject of a request, and in
+  the call of an operation and its run after an approval. For example, a
+  platform admin in the Readers group of a tenant makes a standing grant
+  for an operation that needs the Admin role there, and confirms the
+  groups of a tenant import.
 - approve their own changes in a tenant where they act as `tenant_admin`.
   They count as an admin there, so they may approve their own changes
   like members of `MEHO-Admins`. A change of rights they approve only
@@ -410,7 +415,8 @@ A platform admin **may**:
 - use the cross-tenant options, for example `--tenant` on the commands
   that have it. For a tenant where the person has a role group, MEHO
   answers `403 tenant_select_with_header`: pick that tenant with
-  `MEHO_TENANT` or `meho tenants use`, so the role of that group applies.
+  `MEHO_TENANT` or `meho tenants use`, so MEHO reads the role group of
+  that tenant for the checks that go by it.
 
 A platform admin **may not**:
 
@@ -423,7 +429,15 @@ A platform admin **may not**:
   carries the platform admin claim.
 
 Every audit row of a request where the role came from the platform admin
-group carries `tenant_role_source: platform_admin`.
+group carries `tenant_role_source: platform_admin`. Over REST and MCP this
+also holds for a platform admin whose role group in the tenant is Readers or
+Operators: the
+role that MEHO's role checks use then comes from the platform admin group.
+The field says where that role comes from. The checks inside the web
+console pages use the same role: there a platform admin gets the answer of
+an Admin in every tenant, whatever their role group is.
+The tool calls of a hosted agent run are not such requests:
+the agent acts with its own login, so their audit rows carry no note.
 
 ## When a change takes effect
 

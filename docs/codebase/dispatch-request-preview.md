@@ -268,7 +268,7 @@ blast-radius builder declines rather than dialling out. A declined plan is
 not silent (#4028): the envelope carries `plan_shown=false` and a plain
 `plan_note` that says the plan is built at send time and shown on the
 approval request. Only `k8s.apply` reads its target in a preview, with
-`K8S_APPLY_PREVIEW_DRY_RUN` on (`register_preview_target_read` in
+`K8S_APPLY_PREVIEW_DRY_RUN` on (the default; `register_preview_target_read` in
 `_preview.py`; see [connectors-kubernetes.md](connectors-kubernetes.md)).
 Its builder sends a dry run: every request that can change something
 carries `dryRun=All`, and the only other requests are `GET` reads of the
@@ -347,8 +347,10 @@ governance fields: it never runs (see `spec-ingestion.md`, "Ingested licence rea
 
 An ingested operation whose target resolves to a connector class that
 does not accept ingested operations answers `error` with
-`extras.error_code=ingested_ops_not_accepted`, like the call (see
-`spec-ingestion.md`, "Which connector class ingested operations run on").
+`extras.error_code=ingested_ops_not_accepted`, like the call. One whose
+import name is not a name that class registers answers
+`imported_under_another_name`, like the call (see `spec-ingestion.md`,
+"Which connector class ingested operations run on").
 
 **A preview with `reveal_secret`.** A call with `reveal_secret: true`
 returns secret values only from a value page of the web console, and every

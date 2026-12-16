@@ -1,0 +1,5 @@
+## Note
+A read of a deleted Vault KV version (`vault.kv.read`) answers with `data: null` and the version number. Before, both fields were shown as `[REDACTED:secret_value]`, as if they held a secret value. MEHO keeps this answer only in its exact shape: the two fields `data` and `version` and no other, `data` is null, and `version` is a whole number or null. Every other answer of `vault.kv.read` is the same as before, with one change: a `version` that is not a whole number or null is hidden like a value under `data`. Vault itself always gives a whole number. On the value page, `version` never counts as a field with a value for `vault.kv.read`. The value page of the web console (`/ui/secret-values/<id>`) shows no field for such an approved read and says that the request has no hidden value; its `secret_value.web_console` audit row says `failed` / `no_value`, the same as for a secret with no field.
+
+## Action
+No action for the install. An agent or a script that reads `data` in the answer of `vault.kv.read` must accept `null`: it means that the version was deleted.

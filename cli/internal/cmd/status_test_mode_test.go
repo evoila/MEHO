@@ -114,7 +114,7 @@ func TestStatus_JSONCarriesTestModeOnlyWhenOn(t *testing.T) {
 
 // versionServer serves GET /version with the given agent switches and
 // counts every request by method and path.
-func versionServer(t *testing.T, switches map[string]bool) (string, *[]string) {
+func versionServer(t *testing.T, switches map[string]any) (string, *[]string) {
 	t.Helper()
 	var calls []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -140,12 +140,19 @@ func versionServer(t *testing.T, switches map[string]bool) (string, *[]string) {
 func TestLogin_ChecksReadTheVersionOnceAndWarnWhenOn(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		switches map[string]bool
+		switches map[string]any
 		want     bool
 	}{
-		{"on", map[string]bool{"YOLO_MODE": true}, true},
-		{"off", map[string]bool{"YOLO_MODE": false}, false},
+		{"on", map[string]any{"YOLO_MODE": true}, true},
+		{"off", map[string]any{"YOLO_MODE": false}, false},
 		{"old backplane", nil, false},
+		// A backplane sends number settings next to on/off switches.
+		{"on with a number setting", map[string]any{"RETRIEVAL_IVFFLAT_PROBES": 0, "YOLO_MODE": true}, true},
+		{"off with a number setting", map[string]any{"RETRIEVAL_IVFFLAT_PROBES": 0, "YOLO_MODE": false}, false},
+		// Only a JSON true is on.
+		{"switch sent as a string", map[string]any{"YOLO_MODE": "true"}, false},
+		{"switch sent as a number", map[string]any{"YOLO_MODE": 1}, false},
+		{"switch sent as null", map[string]any{"YOLO_MODE": nil}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			url, calls := versionServer(t, tc.switches)
@@ -158,5 +165,28 @@ func TestLogin_ChecksReadTheVersionOnceAndWarnWhenOn(t *testing.T) {
 				t.Errorf("warning printed = %v, want %v:\n%s", got, tc.want, out.String())
 			}
 		})
+	}
+}
+
+// TestVersion_NumberAgentSettingPrintsNoWarning: a backplane that sends a
+// number setting (RETRIEVAL_IVFFLAT_PROBES) in agent_switches next to
+// on/off switches is read without a warning.
+func TestVersion_NumberAgentSettingPrintsNoWarning(t *testing.T) {
+	withTempXDG(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"git_sha":"0123456789abcdef","build_date":"2026-12-01T00:00:00Z",` +
+			`"chart_version":"0.50.1","connector_packages":[],` +
+			`"agent_switches":{"YOLO_MODE":false,"RETRIEVAL_IVFFLAT_PROBES":0}}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	stdout, stderr := runVersion(t, "--backplane", srv.URL)
+
+	if want := "backplane 0.50.1 (commit 0123456789abcdef"; !strings.Contains(stdout.String(), want) {
+		t.Fatalf("stdout missing %q:\n%s", want, stdout.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
 	}
 }

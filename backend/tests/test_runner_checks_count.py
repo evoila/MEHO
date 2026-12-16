@@ -48,6 +48,7 @@ from meho_backplane.gateway.deadman import _run_one_tick
 from meho_backplane.gateway.runner_checks import error_class_only
 from meho_backplane.runner import wire
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 from ._oidc_jwt_helpers import make_rsa_keypair, mock_discovery_and_jwks, public_jwks
 from ._targets_helpers import (
@@ -706,14 +707,15 @@ async def test_runner_list_has_one_item_per_active_sensor_of_the_runner(switch_o
         sub="runner-sub", tenant_id=_TENANT, tenant_role="read_only", principal_kind="runner"
     )
     async with get_sessionmaker()() as session:
-        assignment = await materialize_assignment(
-            session,
-            tenant_id=_TENANT,
-            runner_name="runner-a",
-            principal=principal,
-            runner_package_set=wire_empty_digest(),
-            runner_features=frozenset({wire.FEATURE_SCHEDULED_CHECKS}),
-        )
+        with bound_target_view(WHOLE_TENANT):
+            assignment = await materialize_assignment(
+                session,
+                tenant_id=_TENANT,
+                runner_name="runner-a",
+                principal=principal,
+                runner_package_set=wire_empty_digest(),
+                runner_features=frozenset({wire.FEATURE_SCHEDULED_CHECKS}),
+            )
     assert [item.check_ref for item in assignment.items] == [str(mine)]
     item = assignment.items[0]
     assert item.op_id == _OP_SAFE

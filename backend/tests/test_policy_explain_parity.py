@@ -59,6 +59,7 @@ from meho_backplane.policy.explain_checks import (
     PERMISSION_PREFLIGHT,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from tests._step_lists import own_step_lists
 
 _TENANT = UUID("00000000-0000-0000-0000-000000006540")
@@ -411,15 +412,16 @@ async def _mismatches(embedding: AsyncMock, *, announce_rule: bool) -> tuple[lis
         for caller in _CALLERS:
             for op in _OPS:
                 with _as(caller):
-                    answer = await explain_call(
-                        CallQuestion(
-                            asker=caller.operator,
-                            me=True,
-                            connector_id=op.connector_id,
-                            op_id=op.op_id,
-                            target=op.target,
+                    with bound_target_view(WHOLE_TENANT):
+                        answer = await explain_call(
+                            CallQuestion(
+                                asker=caller.operator,
+                                me=True,
+                                connector_id=op.connector_id,
+                                op_id=op.op_id,
+                                target=op.target,
+                            )
                         )
-                    )
                     call, code = await _real_call(caller, op, send)
                 answers.add(call)
                 named = _COVERED_BY.get(code or "")

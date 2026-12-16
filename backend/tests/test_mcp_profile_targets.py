@@ -8,10 +8,14 @@ not on the ``connector_id`` argument. These tests check, with the real
 dispatcher and real target rows:
 
 * ``call_operation`` and ``preview_operation`` with a ``connector_id`` of
-  the profile and a target of another connector are refused, for an
-  operation from an API file, a typed operation whose handler is a class
-  method, and one whose handler is a module-level function. Nothing is
-  sent and no approval request is made;
+  the profile and a target of another connector get the answer of a name
+  that no target has, field by field, for an operation from an API file, a
+  typed operation whose handler is a class method, and one whose handler
+  is a module-level function. Nothing is sent and no approval request is
+  made;
+* a call that names a connector outside the profile and a target of the
+  profile is refused by the profile; with a target outside the profile it
+  gets the answer of a name that no target has;
 * ``list_targets`` shows only the targets of the profile's connectors;
 * a background run is read only under the profile that started it;
 * every tool of a built-in tool list that may change something is in the
@@ -226,6 +230,18 @@ def _args(op_id: str, target: str) -> dict[str, Any]:
 _OPS = pytest.mark.parametrize("op_id", [_INGESTED_OP, _METHOD_OP, _MODULE_OP])
 
 
+def _same_answer(answer: Any, name: str, other: Any, other_name: str) -> bool:
+    """True when *answer* for *name* is *other* for *other_name*, field by field."""
+
+    def cut(found: Any, value: str) -> Any:
+        shown = {
+            key: field for key, field in found.items() if key not in ("audit_id", "duration_ms")
+        }
+        return json.loads(json.dumps(shown, sort_keys=True).replace(value, "<target>"))
+
+    return bool(cut(answer, name) == cut(other, other_name))
+
+
 # ---------------------------------------------------------------------------
 # The target of a call
 # ---------------------------------------------------------------------------
@@ -236,12 +252,84 @@ _OPS = pytest.mark.parametrize("op_id", [_INGESTED_OP, _METHOD_OP, _MODULE_OP])
 async def test_call_on_a_target_of_another_connector_is_refused(
     embedding: AsyncMock, op_id: str
 ) -> None:
+    """The target is outside the profile: the answer of a name that no target has."""
     tenant_id = await _seed(embedding)
 
     result = await call_operation(_operator(tenant_id), _args(op_id, "other-target"))
+    no_target = await call_operation(_operator(tenant_id), _args(op_id, "no-such-target"))
+
+    assert result["extras"]["error_code"] == "no_target", result
+    assert _same_answer(result, "other-target", no_target, "no-such-target")
+    assert "fence-only" not in json.dumps(result)
+    assert _SENT == []
+    assert await _approval_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_names_a_connector_outside_the_profile_is_refused_by_the_profile(
+    embedding: AsyncMock,
+) -> None:
+    """The caller names the connector itself, so the profile refusal tells nothing new."""
+    tenant_id = await _seed(embedding)
+    await register_typed_operation(
+        product="other",
+        version="1.0",
+        impl_id="other",
+        op_id=_METHOD_OP,
+        handler=_BaseConnector.list_items,
+        summary="List items.",
+        description="Lists the items.",
+        parameter_schema={"type": "object"},
+        safety_level="caution",
+        requires_approval=True,
+        when_to_use=None,
+        embedding_service=embedding,
+    )
+    arguments = {**_args(_METHOD_OP, "fence-target"), "connector_id": "other-1.0"}
+
+    result = await call_operation(_operator(tenant_id), arguments)
 
     assert result["status"] == "denied", result
-    assert "not in your 'fence-only' profile" in result["error"]
+    assert "the connector is not in your 'fence-only' profile" in result["error"]
+    assert _SENT == []
+    assert await _approval_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_names_a_connector_outside_the_profile_and_its_target_says_no_target(
+    embedding: AsyncMock,
+) -> None:
+    """At function level, a target outside the profile is a name that no target has.
+
+    Also when the call names that target's own connector, which is outside
+    the profile too: ``call_operation`` looks up the target first. Through
+    MCP the tool call refuses the connector by the profile first, whatever
+    the target (``test_target_view_answers.py``).
+    """
+    tenant_id = await _seed(embedding)
+    await register_typed_operation(
+        product="other",
+        version="1.0",
+        impl_id="other",
+        op_id=_METHOD_OP,
+        handler=_BaseConnector.list_items,
+        summary="List items.",
+        description="Lists the items.",
+        parameter_schema={"type": "object"},
+        safety_level="caution",
+        requires_approval=True,
+        when_to_use=None,
+        embedding_service=embedding,
+    )
+    named = {**_args(_METHOD_OP, "other-target"), "connector_id": "other-1.0"}
+    missing = {**_args(_METHOD_OP, "no-such-target"), "connector_id": "other-1.0"}
+
+    result = await call_operation(_operator(tenant_id), named)
+    no_target = await call_operation(_operator(tenant_id), missing)
+
+    assert result["extras"]["error_code"] == "no_target", result
+    assert _same_answer(result, "other-target", no_target, "no-such-target")
+    assert "fence-only" not in json.dumps(result)
     assert _SENT == []
     assert await _approval_count() == 0
 
@@ -275,14 +363,17 @@ async def test_without_a_profile_the_target_is_not_checked(
 async def test_preview_on_a_target_of_another_connector_is_refused(
     embedding: AsyncMock, op_id: str
 ) -> None:
+    """The target is outside the profile: the preview of a name that no target has."""
     tenant_id = await _seed(embedding)
 
     result = await preview_operation(_operator(tenant_id), _args(op_id, "other-target"))
+    no_target = await preview_operation(_operator(tenant_id), _args(op_id, "no-such-target"))
 
     assert result["status"] == "error", result
-    assert result["extras"]["error_code"] == "denied"
-    assert "not in your 'fence-only' profile" in result["error"]
+    assert result["extras"]["error_code"] == "no_target"
+    assert _same_answer(result, "other-target", no_target, "no-such-target")
     assert "other-target.example.test" not in json.dumps(result)
+    assert "fence-only" not in json.dumps(result)
     assert _SENT == []
     assert await _approval_count() == 0
 
@@ -305,18 +396,21 @@ async def test_preview_on_a_target_of_the_profile_is_not_refused(
 async def test_a_reveal_on_a_target_of_another_connector_gets_one_answer(
     embedding: AsyncMock, op_id: str
 ) -> None:
-    """The call refuses ``reveal_secret`` before it checks the profile. So does the preview."""
+    """The target is outside the profile: the call and the preview answer as for no target."""
     tenant_id = await _seed(embedding)
     arguments = {**_args(op_id, "other-target"), "params": {"reveal_secret": True}}
+    missing = {**_args(op_id, "no-such-target"), "params": {"reveal_secret": True}}
 
     preview = await preview_operation(_operator(tenant_id), arguments)
     call = await call_operation(_operator(tenant_id), arguments)
+    no_target_preview = await preview_operation(_operator(tenant_id), missing)
+    no_target_call = await call_operation(_operator(tenant_id), missing)
 
-    assert call["status"] == "denied", call
-    assert call["extras"]["reason_code"] == "reveal_console_only"
-    assert (preview["status"], preview["policy_verdict"]) == ("error", "deny"), preview
-    assert (preview["error"], preview["extras"]) == (call["error"], call["extras"])
+    assert call["extras"]["error_code"] == "no_target", call
+    assert _same_answer(call, "other-target", no_target_call, "no-such-target")
+    assert _same_answer(preview, "other-target", no_target_preview, "no-such-target")
     assert "fence-only" not in json.dumps(preview)
+    assert "fence-only" not in json.dumps(call)
     assert _SENT == []
     assert await _approval_count() == 0
 

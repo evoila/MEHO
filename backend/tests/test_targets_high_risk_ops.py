@@ -21,7 +21,9 @@
   when it runs.
 * **Policy for the target** -- an agent grant that refuses the operation on
   one target refuses the call before it waits, and the approved run when
-  the grant was made while the call waited.
+  the grant was made while the call waited. When the check ahead of the
+  wait finds the block list unreadable, the preview and the call answer
+  ``principal_block_check_unavailable``, and no request is stored.
 * **Two targets** -- a call that carries a target of its own and names
   another one by id is refused before it waits and when it runs.
 * **Approval** -- a target that changed while the call waited is not changed,
@@ -47,9 +49,11 @@ from sqlalchemy import select
 
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.registry import deregister_connector_v2, register_connector_v2
 from meho_backplane.connectors.schemas import FingerprintResult, OperationResult, ProbeResult
+from meho_backplane.connectors.targets import high_risk_ops
 from meho_backplane.connectors.targets.high_risk_ops import (
     MARK_CAN_BE_TAKEN_OFF,
     MARK_CHANGE,
@@ -83,7 +87,9 @@ from meho_backplane.db.models import (
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._preview import has_blast_radius_preview
-from meho_backplane.operations._target_connector_limit import connector_limit
+from meho_backplane.operations._principal_block_gate import UNAVAILABLE_ERROR_CODE
+from meho_backplane.operations._target_connector_limit import connector_id_of, connector_limit
+from meho_backplane.operations.approval_parent_check import parent_check_value
 from meho_backplane.operations.approval_queue import (
     ApprovalGroupForbiddenError,
     ApprovalRoleFloorError,
@@ -104,6 +110,7 @@ from meho_backplane.operations.service_grants import cover_refusal_by_level
 from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.high_risk import is_high_risk
+from tests._fresh_sign_in_proof import fresh_proof
 from tests._grant_rows import seed_grant_row
 from tests._people_behind_helpers import give_known_person
 from tests._secret_reason import assert_no_trace, made_up_key
@@ -208,8 +215,11 @@ async def _park(caller: Operator, op_id: str, target_id: uuid.UUID, **params: An
 
 
 async def _approve(request_id: uuid.UUID, approver: Operator) -> Any:
+    """Approve as *approver*, signed in just now (their own change of rights needs that)."""
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=approver)
+        request = await approve_request(
+            session, request_id, operator=approver, approval_auth=fresh_proof()
+        )
         await session.commit()
     return await resume_dispatch_after_approval(operator=approver, request=request)
 
@@ -481,6 +491,8 @@ async def test_a_take_off_on_mehos_own_secret_store_is_refused_for_everyone(
     fields = {"high_risk": True, "high_risk_source": "meho"} if stored else {}
     row = await _seed(f"own-vault-{stored}-{caller}", product="vault", **fields)
     asker = _platform_admin() if caller == "platform_admin" else _agent(TenantRole.TENANT_ADMIN)
+    # The agent has a grant, so the operation's own check is what refuses.
+    await give_known_person(asker)
 
     preview = await preview_operation(asker, _args(_UNMARK, row.id, reason=_REASON))
     call = await call_operation(asker, _args(_UNMARK, row.id, reason=_REASON))
@@ -774,6 +786,54 @@ async def test_a_target_that_changed_while_the_call_waited_is_not_changed(
     assert refused.payload["result_status"] == result.extras["error_code"]
     assert refused.payload["op_id"] == op_id
     assert result.audit_id == refused.id
+
+
+async def _make_a_sent_step(request_id: uuid.UUID) -> None:
+    """Store a parent that had sent a request, as for a step of a multi-step operation."""
+    parent = {"op_id": _MARK, "params": {}, "target": None, "request_sent": True}
+    async with get_sessionmaker()() as session, session.begin():
+        stored = await session.get(ApprovalRequest, request_id)
+        assert stored is not None
+        stored.resume_parent = parent
+        stored.resume_parent_params_hash = parent_check_value(parent)
+
+
+@pytest.mark.parametrize(("sent", "outcome"), [(False, "not_started"), (True, "uncertain")])
+async def test_a_run_whose_preview_check_cannot_read_the_block_list_has_its_audit_row(
+    sent: bool, outcome: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = await _seed(f"list-unreadable-run-{sent}")
+    request_id = await _park(_agent(TenantRole.TENANT_ADMIN), _MARK, row.id)
+    if sent:
+        await _make_a_sent_step(request_id)
+    before = await _mark_of(row.id)
+    async with get_sessionmaker()() as session:
+        request = await approve_request(
+            session, request_id, operator=_platform_admin(), approval_auth=fresh_proof()
+        )
+        await session.commit()
+    _list_unreadable_in_the_check(monkeypatch)
+
+    result = await resume_dispatch_after_approval(operator=_platform_admin(), request=request)
+
+    extras = result.extras or {}
+    assert (result.status, extras.get("error_code"), extras.get("execution_outcome")) == (
+        "error",
+        UNAVAILABLE_ERROR_CODE,
+        outcome,
+    ), result
+    assert await _mark_of(row.id) == before
+    # The audit history of the target: the request, the decision and the stopped run.
+    history = [r for r in await _audit_rows() if r.target_id == row.id]
+    assert sorted(r.path for r in history) == [
+        "approval.decision",
+        "approval.request",
+        "approval.resume",
+    ]
+    (stopped,) = [r for r in history if r.path == "approval.resume"]
+    assert stopped.payload["result_status"] == UNAVAILABLE_ERROR_CODE
+    assert stopped.payload["op_id"] == _MARK
+    assert result.audit_id == stopped.id
 
 
 async def test_the_check_on_the_target_asks_the_approve_rule_of_the_policy_at_the_run() -> None:
@@ -1135,6 +1195,61 @@ async def test_an_agent_grant_made_while_the_call_waited_refuses_the_approved_ru
     assert run.target_id == row.id
 
 
+def _list_unreadable_in_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The policy gate of the check ahead of the wait finds the block list unreadable."""
+
+    async def _gate(**kwargs: Any) -> Any:
+        raise PrincipalBlockUnavailableError("OperationalError")
+
+    monkeypatch.setattr(high_risk_ops, "policy_gate", _gate)
+
+
+async def _target_for(op_id: str, name: str) -> TargetORM:
+    return await (_marked(name) if op_id == _UNMARK else _seed(name))
+
+
+def _unavailable(answer: dict[str, Any]) -> tuple[str, str | None, str | None]:
+    extras = answer.get("extras") or {}
+    return answer["status"], extras.get("error_code"), extras.get("execution_outcome")
+
+
+@pytest.mark.parametrize("op_id", [_MARK, _UNMARK])
+async def test_a_preview_whose_check_cannot_read_the_block_list_answers_unavailable(
+    op_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = await _target_for(op_id, f"list-unreadable-preview-{op_id}")
+    params = {"reason": _REASON} if op_id == _UNMARK else {}
+    agent = _agent(TenantRole.TENANT_ADMIN)
+    await give_known_person(agent)
+    _list_unreadable_in_the_check(monkeypatch)
+
+    preview = await preview_operation(agent, _args(op_id, row.id, **params))
+
+    assert _unavailable(preview) == ("error", UNAVAILABLE_ERROR_CODE, "not_started"), preview
+    assert await _approval_rows() == []
+
+
+@pytest.mark.parametrize("op_id", [_MARK, _UNMARK])
+async def test_a_call_whose_check_cannot_read_the_block_list_answers_unavailable(
+    op_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = await _target_for(op_id, f"list-unreadable-call-{op_id}")
+    params = {"reason": _REASON} if op_id == _UNMARK else {}
+    agent = _agent(TenantRole.TENANT_ADMIN)
+    await give_known_person(agent)
+    args = _args(op_id, row.id, **params)
+    preview = await preview_operation(agent, args)
+    assert preview["status"] == "ok", preview
+    before = await _mark_of(row.id)
+    _list_unreadable_in_the_check(monkeypatch)
+
+    call = await call_operation(agent, {**args, "preview_hash": preview["preview_hash"]})
+
+    assert _unavailable(call) == ("error", UNAVAILABLE_ERROR_CODE, "not_started"), call
+    assert await _approval_rows() == []
+    assert await _mark_of(row.id) == before
+
+
 # ---------------------------------------------------------------------------
 # A target outside the profile of an MCP session
 # ---------------------------------------------------------------------------
@@ -1291,6 +1406,61 @@ async def test_a_target_outside_the_profile_and_a_deleted_target_give_the_same_a
         "profile-hidden", "outside the profile"
     )
     gone, gone_row, gone_request = await _approved_set_on("profile-gone", "deleted")
+
+    assert hidden.status != "ok", hidden
+    assert _without_ids(hidden, hidden_request, hidden_row.id) == _without_ids(
+        gone, gone_request, gone_row.id
+    )
+    assert hidden_row.name not in json.dumps(hidden.model_dump(mode="json"))
+    assert (await _row(hidden_row.id)).high_risk is False
+
+
+#: A hosted agent with this list may use the target registry and the first fence connector.
+_REGISTRY_AND_FENCE_REST = frozenset({TARGETS_REGISTRY_CONNECTOR_ID, connector_id_of(_FenceRest)})
+
+
+async def _agent_set_on(name: str, change: str) -> tuple[Any, TargetORM, uuid.UUID]:
+    """A set of the mark that a hosted agent with a connector list asked for.
+
+    *change* happens while the request waits. A person in the web console
+    approves it. Gives the answer of the run, the target and the id of the
+    request.
+    """
+    row = await _seed(name, product="fence", notes=_OLD_NOTE)
+    await _set(row.id, "preferred_impl_id", "fence-rest")
+    with connector_limit(_REGISTRY_AND_FENCE_REST):
+        request_id = await _park(_agent(TenantRole.OPERATOR), _MARK, row.id)
+    if change == "outside the list":
+        await _set(row.id, "preferred_impl_id", "fence-soap")
+    elif change == "deleted":
+        await _set(row.id, "deleted_at", datetime.now(UTC))
+    return await _approve(request_id, _admin("p-approver")), row, request_id
+
+
+async def test_an_approved_set_on_a_target_inside_the_agents_connector_list_runs(
+    _two_fence_connectors: None,
+) -> None:
+    """The control: the target stays inside the list, and the approved set marks it."""
+    ran, row, _ = await _agent_set_on("agent-list-control", "none")
+
+    assert ran.status == "ok", ran
+    assert (await _row(row.id)).high_risk is True
+
+
+async def test_a_target_outside_the_agents_connector_list_and_a_deleted_target_answer_alike(
+    _two_fence_connectors: None,
+) -> None:
+    """The checks that open the run read targets with the connector list the request stored.
+
+    The preferred connector of one target moves outside the hosted agent's
+    connector list while the request waits; another target is deleted. A
+    person in the web console approves both. The two answers are the same,
+    and neither target gets the mark.
+    """
+    hidden, hidden_row, hidden_request = await _agent_set_on(
+        "agent-list-hidden", "outside the list"
+    )
+    gone, gone_row, gone_request = await _agent_set_on("agent-list-gone", "deleted")
 
     assert hidden.status != "ok", hidden
     assert _without_ids(hidden, hidden_request, hidden_row.id) == _without_ids(

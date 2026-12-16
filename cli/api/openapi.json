@@ -5068,7 +5068,7 @@
           "operations"
         ],
         "summary": "Post Call",
-        "description": "Invoke :func:`~meho_backplane.operations.dispatch` for an op id.\n\nDelegates to :func:`call_operation`. The dispatcher contract is\n\"always return a structured result\"; errors land in the result\nenvelope (``status='error'`` + ``extras.error_code``) rather than\nHTTP 4xx. The route returns 200 on a structured-error envelope so\ncallers see the dispatcher's error_code in ``extras``.\n\nAsync governed dispatch (#3079): when the body carries ``async: true``\nthe route does **not** dispatch inline. It creates a durable\n``operation_run`` row, launches the governed dispatch on a background\ntask, and returns HTTP 202 + the run handle immediately \u2014\n``{\"run_id\", \"status\": \"pending\", \"async\": true}``. The caller polls /\ncancels via ``/api/v1/operations/runs/{handle}``; the completed\n``OperationResult`` envelope is persisted on the run, so a dropped\nresponse never loses the outcome (the motivating incident: an 83s\nvendor call whose 200 was lost in transit). Default (``async`` absent /\nfalse) is byte-identical to the pre-#3079 synchronous path below.\n\nTarget-failure contract (#136, completed by #2110 Option A): **every**\ntarget-failure mode returns HTTP 200 + the dispatcher envelope \u2014 a\nmissing / empty / ``name``-less target is\n``extras.error_code=\"target_required\"``, a ``target`` of a wrong JSON\ntype (e.g. ``target: 12345``) is\n``extras.error_code=\"target_invalid_type\"`` (carrying\n``extras.received_type``), a supplied name that resolves to no live\ntarget is ``extras.error_code=\"no_target\"``, and a name matching more\nthan one target (alias collision) is\n``extras.error_code=\"ambiguous_target\"`` \u2014 the resolution codes carry\nthe candidate ``matches``. No target-failure mode returns a 4xx: a\nconsumer's error handling is a single switch on ``extras.error_code``.\n\nCaller gone (#3696): on the synchronous path a client that disconnects\ndoes not stop the operation. It runs to the end, and its audit row\ncarries ``payload.caller_gone_at``. Use ``async: true`` for long work.\n\n``reveal_secret``: A call with `reveal_secret: true` is refused and does not run. MEHO shows secret values only in the web console, to a signed-in person. Such a call returns no secret value. For an operation that takes the flag, the answer is ``status: \"denied\"`` with the reason code ``reveal_console_only`` (``agent_reveal_refused`` for an agent). With ``async: true`` such a call is refused as bad input (``error_code=\"reveal_secret_with_async\"``). An answer that is marked as one that holds a secret value says ``Cache-Control: no-store`` and ``Pragma: no-cache`` (:mod:`meho_backplane.no_store`).",
+        "description": "Invoke :func:`~meho_backplane.operations.dispatch` for an op id.\n\nDelegates to :func:`call_operation`. The dispatcher contract is\n\"always return a structured result\"; errors land in the result\nenvelope (``status='error'`` + ``extras.error_code``) rather than\nHTTP 4xx. The route returns 200 on a structured-error envelope so\ncallers see the dispatcher's error_code in ``extras``.\n\nAsync governed dispatch (#3079): when the body carries ``async: true``\nthe route does **not** dispatch inline. It creates a durable\n``operation_run`` row, launches the governed dispatch on a background\ntask, and returns HTTP 202 + the run handle immediately \u2014\n``{\"run_id\", \"status\": \"pending\", \"async\": true}``. The caller polls /\ncancels via ``/api/v1/operations/runs/{handle}``; the completed\n``OperationResult`` envelope is persisted on the run, so a dropped\nresponse never loses the outcome (the motivating incident: an 83s\nvendor call whose 200 was lost in transit). Default (``async`` absent /\nfalse) is byte-identical to the pre-#3079 synchronous path below.\n\nTarget-failure contract (#136, completed by #2110 Option A): **every**\ntarget-failure mode returns HTTP 200 + the dispatcher envelope \u2014 a\nmissing / empty / ``name``-less target is\n``extras.error_code=\"target_required\"``, a ``target`` of a wrong JSON\ntype (e.g. ``target: 12345``) is\n``extras.error_code=\"target_invalid_type\"`` (carrying\n``extras.received_type``), a supplied name that resolves to no live\ntarget is ``extras.error_code=\"no_target\"``, and a name matching more\nthan one target (alias collision) is\n``extras.error_code=\"ambiguous_target\"`` \u2014 the resolution codes carry\nthe candidate ``matches``. No target-failure mode returns a 4xx: a\nconsumer's error handling is a single switch on ``extras.error_code``.\n\nCaller gone (#3696): on the synchronous path a client that disconnects\ndoes not stop the operation. It runs to the end, and its audit row\ncarries ``payload.caller_gone_at``. Use ``async: true`` for long work.\n\n``reveal_secret``: A call with `reveal_secret: true` is refused and does not run. MEHO shows secret values only in the web console, to a signed-in person. Such a call returns no secret value. For an operation that takes the flag, the answer is ``status: \"denied\"`` with the reason code ``reveal_console_only`` (``agent_reveal_refused`` for an agent). When MEHO cannot save the audit record of that refusal, the answer is ``status: \"error\"`` with the error code ``audit_commit_failed`` and ``retry: true``: the operation did not run. With ``async: true`` such a call is refused as bad input (``error_code=\"reveal_secret_with_async\"``). An answer that is marked as one that holds a secret value says ``Cache-Control: no-store`` and ``Pragma: no-cache`` (:mod:`meho_backplane.no_store`).",
         "operationId": "post_call_api_v1_operations_call_post",
         "parameters": [
           {
@@ -6235,7 +6235,7 @@
           "connectors"
         ],
         "summary": "Confirm Group Attributes Endpoint",
-        "description": "Confirm the nine attributes of every imported operation of one group.\n\n``400`` names the op id when an operation of the group has no answer, an\nanswer lacks an attribute, an answer names an operation that is not in\nthe group, or an answer's credential class or caller-address mark\ndiffers from what the connector sets. ``400`` also refuses\n``\"as_suggested\": true`` when MEHO does not know whether an operation of\nthe group deletes (it was imported before MEHO stored the import's delete\ndecision): the text says how many operations, names the first ten, and\ngives the two ways out, a new import of the API file or explicit answers.\nNothing is written on a ``400``. ``403``\nfor a machine login, for a person without ``platform_admin`` on an\ninstall import, and for a person who is not an Admin of the tenant on a\ntenant import. ``404`` for\nan unknown connector or group. ``409`` when the tenant holds the\nconnector only under a former product name.",
+        "description": "Confirm the nine attributes of every imported operation of one group.\n\n``400`` names the op id when an operation of the group has no answer, an\nanswer lacks an attribute, an answer names an operation that is not in\nthe group, or an answer's credential class or caller-address mark\ndiffers from what the connector sets. ``400`` also refuses\n``\"as_suggested\": true`` when MEHO does not know whether an operation of\nthe group deletes (it was imported before MEHO stored the import's delete\ndecision): the text says how many operations, names the first ten, and\ngives the two ways out, a new import of the API file or explicit answers.\nNothing is written on a ``400``. ``403 insufficient_role`` for a person\nbelow Operator in the tenant (a platform admin counts as an Admin), before\nany copy is named. ``403``\nfor a machine login, for a person without ``platform_admin`` on an\ninstall import, and for a person who is not an Admin of the tenant on a\ntenant import. ``404`` for\nan unknown connector or group. ``409`` when the tenant holds the\nconnector only under a former product name. ``409\nconnector_scope_ambiguous`` names both copies when the id matches two\ncopies and *prefer* names none, as in the console.\n\nThe confirm takes the import lock of the connector, as the console does,\nso it waits while an import of that connector runs.",
         "operationId": "confirm_group_attributes_endpoint_api_v1_connectors__connector_id__groups__group_key__confirm_attributes_post",
         "parameters": [
           {
@@ -6255,6 +6255,23 @@
               "type": "string",
               "title": "Group Key"
             }
+          },
+          {
+            "name": "prefer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "tenant",
+                "builtin",
+                "legacy"
+              ],
+              "type": "string",
+              "nullable": true,
+              "description": "The copy to confirm when the connector id matches two copies: 'tenant' (your tenant's copy), 'builtin' (the install-wide copy) or 'legacy' (your tenant's old copy under a former product name, which is refused). Without it, two matching copies give 409 connector_scope_ambiguous, which names both.",
+              "title": "Prefer"
+            },
+            "description": "The copy to confirm when the connector id matches two copies: 'tenant' (your tenant's copy), 'builtin' (the install-wide copy) or 'legacy' (your tenant's old copy under a former product name, which is refused). Without it, two matching copies give 409 connector_scope_ambiguous, which names both."
           },
           {
             "name": "authorization",
@@ -7387,7 +7404,7 @@
           "runbooks"
         ],
         "summary": "Show Template",
-        "description": "Return the full body of one template by slug (latest, or ``version``).\n\nRole floor: ``operator``. A ``tenant_admin`` is a pass-through (the\nauthoring / review surface). An ``operator`` is granted the read only\nwhen\n:meth:`~meho_backplane.runbooks.run_service.RunbookRunService.can_show_template_post_completion`\nreturns ``True`` for the resolved ``(slug, version)`` -- i.e. the\noperator already has a ``completed`` or ``abandoned`` run against that\npinned version (post-mortem / learning carve-out, G12.3-T4 #1309).\nAnything else (no run, in-flight run, wrong version, cross-tenant\nprobe) collapses to ``HTTP 403`` with ``detail=\"opacity_floor\"``.\n\nDifferential-timing posture for the operator path: when ``version`` is\nomitted, the latest version is resolved **first** (so the authorization\ncheck uses the same version the response would return). Resolution\nfailure on a slug the operator has no run against still surfaces as\n``opacity_floor`` 403 rather than 404 -- a slug-existence channel an\noperator can't read into would otherwise leak template-presence.\nAnti-enumeration matches the cross-tenant 404 contract for admins:\nsame status regardless of which leg of the predicate failed.\n\nCross-tenant probes for ``tenant_admin`` callers surface as 404 (the\nservice's tenant-scoped query makes the other tenant's row invisible,\nso :class:`TemplateNotFoundError` fires exactly as it would for a\ngenuinely absent slug -- same posture\n:mod:`meho_backplane.api.v1.kb` uses).\n\nBinds ``audit_op_id=\"runbook.show_template\"`` + ``audit_op_class=\n\"read\"`` + ``audit_slug`` before the service call; ``runbook.\nshow_template`` matches no read suffix, so the explicit override is\nload-bearing to keep the broadcast classifier from defaulting to\n``op_class=\"other\"``.",
+        "description": "Return the full body of one template by slug (latest, or ``version``).\n\nRole floor: ``operator``. A ``tenant_admin`` is a pass-through (the\nauthoring / review surface); a platform admin counts as one, whatever\ntheir role group is. An ``operator`` is granted the read only\nwhen\n:meth:`~meho_backplane.runbooks.run_service.RunbookRunService.can_show_template_post_completion`\nreturns ``True`` for the resolved ``(slug, version)`` -- i.e. the\noperator already has a ``completed`` or ``abandoned`` run against that\npinned version (post-mortem / learning carve-out, G12.3-T4 #1309).\nAnything else (no run, in-flight run, wrong version, cross-tenant\nprobe) collapses to ``HTTP 403`` with ``detail=\"opacity_floor\"``.\n\nDifferential-timing posture for the operator path: when ``version`` is\nomitted, the latest version is resolved **first** (so the authorization\ncheck uses the same version the response would return). Resolution\nfailure on a slug the operator has no run against still surfaces as\n``opacity_floor`` 403 rather than 404 -- a slug-existence channel an\noperator can't read into would otherwise leak template-presence.\nAnti-enumeration matches the cross-tenant 404 contract for admins:\nsame status regardless of which leg of the predicate failed.\n\nCross-tenant probes for ``tenant_admin`` callers surface as 404 (the\nservice's tenant-scoped query makes the other tenant's row invisible,\nso :class:`TemplateNotFoundError` fires exactly as it would for a\ngenuinely absent slug -- same posture\n:mod:`meho_backplane.api.v1.kb` uses).\n\nBinds ``audit_op_id=\"runbook.show_template\"`` + ``audit_op_class=\n\"read\"`` + ``audit_slug`` before the service call; ``runbook.\nshow_template`` matches no read suffix, so the explicit override is\nload-bearing to keep the broadcast classifier from defaulting to\n``op_class=\"other\"``.",
         "operationId": "show_template_api_v1_runbooks_templates__slug__get",
         "parameters": [
           {
@@ -7834,7 +7851,7 @@
           "runbooks"
         ],
         "summary": "List Runs",
-        "description": "List runs for the operator's tenant, scoped by role.\n\nRole floor: ``operator``. The handler computes\n``caller_is_admin`` from ``operator.tenant_role`` and passes it\nto the service:\n\n* ``caller_is_admin=False`` (operator path) -- the service forces\n  ``assignee=operator.sub`` regardless of what the query string\n  says, so an ``OPERATOR`` only ever sees their own runs even if\n  they try to filter to another assignee. The filter is a\n  *narrow* surface for their own view, never an *escape* into\n  another operator's.\n* ``caller_is_admin=True`` (admin path) -- the filter is honoured\n  as-is, so a ``TENANT_ADMIN`` can pass ``?assignee=<other-sub>``\n  to inspect a junior's runs.\n\nTenant-scoped to ``operator.tenant_id`` -- no surface accepts a\ntenant id from the query string. ``status`` is typed as the\nclosed ``in_progress`` / ``completed`` / ``abandoned`` vocabulary,\nso an out-of-vocabulary value trips a clean 422 at FastAPI's\nquery-parameter validation boundary (before the handler body\nruns) rather than a 500 from constructing the\n:class:`~meho_backplane.runbooks.runs_schemas.ListRunsFilter`\ninternally.\n\nReturns the unified ``{\"items\": [...], \"next_cursor\": null}`` list\nenvelope per ``docs/codebase/api-shape-conventions.md`` \u00a72 (#2338\nbreaking pass -- the response shape converged from the v0.8.0\n``{\"runs\": [...]}`` keyed shape onto the reference envelope,\nrenaming ``runs`` -> ``items``; the ``?envelope=v2`` opt-in that\nbridged the migration was retired). The listing is not\ncursor-paginated (``limit`` truncates), so ``next_cursor`` is always\n``null``, matching the sibling unpaged adopters.\n\nBinds ``audit_op_id=\"runbook.list_runs\"`` + ``audit_op_class=\n\"read\"`` before the service call. ``runbook.list_runs`` matches\nno ``.list`` / ``.get`` suffix the broadcast classifier\nrecognises, so the explicit override is load-bearing to keep\nclassification from defaulting to ``op_class=\"other\"`` (same\ngotcha :mod:`meho_backplane.api.v1.runbook_templates`'s\n``list_templates`` documents).",
+        "description": "List runs for the operator's tenant, scoped by role.\n\nRole floor: ``operator``. The handler computes\n``caller_is_admin`` from ``operator.effective_tenant_role`` (a\nplatform admin counts as ``TENANT_ADMIN``) and passes it to the\nservice:\n\n* ``caller_is_admin=False`` (operator path) -- the service forces\n  ``assignee=operator.sub`` regardless of what the query string\n  says, so an ``OPERATOR`` only ever sees their own runs even if\n  they try to filter to another assignee. The filter is a\n  *narrow* surface for their own view, never an *escape* into\n  another operator's.\n* ``caller_is_admin=True`` (admin path) -- the filter is honoured\n  as-is, so a ``TENANT_ADMIN`` can pass ``?assignee=<other-sub>``\n  to inspect a junior's runs.\n\nTenant-scoped to ``operator.tenant_id`` -- no surface accepts a\ntenant id from the query string. ``status`` is typed as the\nclosed ``in_progress`` / ``completed`` / ``abandoned`` vocabulary,\nso an out-of-vocabulary value trips a clean 422 at FastAPI's\nquery-parameter validation boundary (before the handler body\nruns) rather than a 500 from constructing the\n:class:`~meho_backplane.runbooks.runs_schemas.ListRunsFilter`\ninternally.\n\nReturns the unified ``{\"items\": [...], \"next_cursor\": null}`` list\nenvelope per ``docs/codebase/api-shape-conventions.md`` \u00a72 (#2338\nbreaking pass -- the response shape converged from the v0.8.0\n``{\"runs\": [...]}`` keyed shape onto the reference envelope,\nrenaming ``runs`` -> ``items``; the ``?envelope=v2`` opt-in that\nbridged the migration was retired). The listing is not\ncursor-paginated (``limit`` truncates), so ``next_cursor`` is always\n``null``, matching the sibling unpaged adopters.\n\nBinds ``audit_op_id=\"runbook.list_runs\"`` + ``audit_op_class=\n\"read\"`` before the service call. ``runbook.list_runs`` matches\nno ``.list`` / ``.get`` suffix the broadcast classifier\nrecognises, so the explicit override is load-bearing to keep\nclassification from defaulting to ``op_class=\"other\"`` (same\ngotcha :mod:`meho_backplane.api.v1.runbook_templates`'s\n``list_templates`` documents).",
         "operationId": "list_runs_api_v1_runbooks_runs_get",
         "parameters": [
           {
@@ -8016,7 +8033,7 @@
           "runbooks"
         ],
         "summary": "Abort Run",
-        "description": "Mark the run ``abandoned`` and write an audit row with the reason.\n\nRole floor: ``operator`` at the gate. The service then permits\ncaller \u2208 ``{run.assigned_to, any TENANT_ADMIN}``; the handler\npasses ``caller_is_admin=True`` when the operator's\n``tenant_role`` is ``TENANT_ADMIN`` so the service widens its\nallowance. Non-assignee non-admin callers get\n:class:`NotRunAssigneeError` from the service -> 403.\n\nTyped-error mapping:\n\n* :class:`RunNotFoundError` -> 404.\n* :class:`NotRunAssigneeError` -> 403 (caller is neither the\n  assignee nor a tenant admin).\n* :class:`RunAlreadyTerminalError` -> 400 (re-aborting a\n  terminal run would invalidate the audit story).\n\nBinds ``audit_op_id=\"runbook.abort_run\"`` + ``audit_op_class=\n\"write\"`` before the service call. The service also writes a\n*direct* audit row (not through the dispatcher) with\n``method=\"DISPATCH\"`` + ``path=\"runbook.abort\"`` carrying the\nabort ``reason`` in ``raw_payload`` -- the route's envelope row\nand the service's direct row are both present; queries can use\neither to find the abort.",
+        "description": "Mark the run ``abandoned`` and write an audit row with the reason.\n\nRole floor: ``operator`` at the gate. The service then permits\ncaller \u2208 ``{run.assigned_to, any TENANT_ADMIN}``; the handler\npasses ``caller_is_admin=True`` when the operator's\n``effective_tenant_role`` is ``TENANT_ADMIN`` (so also for a\nplatform admin, whatever their role group is) so the service widens\nits allowance. Non-assignee non-admin callers get\n:class:`NotRunAssigneeError` from the service -> 403.\n\nTyped-error mapping:\n\n* :class:`RunNotFoundError` -> 404.\n* :class:`NotRunAssigneeError` -> 403 (caller is neither the\n  assignee nor a tenant admin).\n* :class:`RunAlreadyTerminalError` -> 400 (re-aborting a\n  terminal run would invalidate the audit story).\n\nBinds ``audit_op_id=\"runbook.abort_run\"`` + ``audit_op_class=\n\"write\"`` before the service call. The service also writes a\n*direct* audit row (not through the dispatcher) with\n``method=\"DISPATCH\"`` + ``path=\"runbook.abort\"`` carrying the\nabort ``reason`` in ``raw_payload`` -- the route's envelope row\nand the service's direct row are both present; queries can use\neither to find the abort.",
         "operationId": "abort_run_api_v1_runbooks_runs__run_id__abort_post",
         "parameters": [
           {
@@ -10380,7 +10397,7 @@
           "agents"
         ],
         "summary": "Create Agent",
-        "description": "Create one agent definition under the operator's tenant.\n\n``tenant_admin`` only. A duplicate ``(tenant, name)`` returns 409\n``agent_already_exists`` (the per-tenant name natural-key contract\nthe ``agent_definition_tenant_name_idx`` unique index enforces).\nThe system prompt / toolset content is never bound to the audit row;\nonly the agent name and the starting grant pick are. A missing pick\n(while the switch is not ``off`` and the agent has no grant) or an\nunknown target name returns 422 and writes nothing. A pick that adds\ngrants is for a person only, the same rule as the grant routes: an\nagent, service or runner login gets 403 ``human_principal_required``.\nThe answer lists the live grants of the agent in ``live_grants``.",
+        "description": "Create one agent definition under the operator's tenant.\n\n``tenant_admin`` only. A duplicate ``(tenant, name)`` returns 409\n``agent_already_exists`` (the per-tenant name natural-key contract\nthe ``agent_definition_tenant_name_idx`` unique index enforces).\nThe system prompt / toolset content is never bound to the audit row;\nonly the agent name and the starting grant pick are. A missing pick\n(while the agent has no grant) or an unknown target name returns 422\nand writes nothing. A pick only adds grants and never takes one away;\nto narrow an agent that already has a wider grant, revoke that grant\n(``meho agent grant revoke``). A pick that adds grants is for a\nperson only, the same rule as the grant routes: an agent, service or\nrunner login gets 403 ``human_principal_required``.\nThe answer lists the live grants of the agent in ``live_grants``.",
         "operationId": "create_agent_api_v1_agents_post",
         "parameters": [
           {
@@ -10486,7 +10503,7 @@
           "agents"
         ],
         "summary": "Edit Agent",
-        "description": "Apply a partial update to one agent definition by name.\n\n``tenant_admin`` only. Only the fields the caller set are applied\n(``exclude_unset``), so a PATCH can change a single field. ``name``\nis not updatable -- renaming is a delete + recreate. A cross-tenant\n/ absent name returns 404 ``agent_not_found``. A new ``identity_ref``\nthat names an agent with no grant needs ``starting_grants`` while the\nswitch is not ``off``, the same rules and errors as a create (#6389).\nThe answer lists the live grants of the agent in ``live_grants``.",
+        "description": "Apply a partial update to one agent definition by name.\n\n``tenant_admin`` only. Only the fields the caller set are applied\n(``exclude_unset``), so a PATCH can change a single field. ``name``\nis not updatable -- renaming is a delete + recreate. A cross-tenant\n/ absent name returns 404 ``agent_not_found``. A new ``identity_ref``\nthat names an agent with no grant needs ``starting_grants``, the same\nrules and errors as a create (#6389). A pick only adds grants and\nnever takes one away; to narrow an agent that already has a wider\ngrant, revoke that grant (``meho agent grant revoke``).\nThe answer lists the live grants of the agent in ``live_grants``.",
         "operationId": "edit_agent_api_v1_agents__name__patch",
         "parameters": [
           {
@@ -13738,7 +13755,7 @@
           "approvals"
         ],
         "summary": "Approve Approval Request",
-        "description": "Approve a pending request and re-dispatch the original operation.\n\nThe ``params`` body must be the original params unchanged; the service\nre-hashes them and rejects with 422 on a mismatch. On a successful\napproval the original dispatch is re-executed and the result returned.\n\nAsync governed dispatch (#3079): with ``async: true`` the decision is\nstill recorded + audited synchronously, but the resumed op is dispatched\non a background task and the route returns HTTP 202 + a durable run\nhandle (``{\"run_id\", \"status\": \"pending\", \"async\": true}``) instead of\nblocking for the resumed op's full duration. The resume runs through the\nsame exactly-one-resumer claim + approved-run checks + audit path the inline\nresume uses. Default (``async`` absent / false) is byte-identical to the\npre-#3079 inline resume below.\n\nHTTP status codes:\n\n* 200 \u2014 approved + re-dispatched successfully (sync).\n* 202 \u2014 approved; resume launched in the background (``async: true``).\n* 401 \u2014 the token is not a fresh approval sign-in (#3979, #5515): it\n  does not come from the approval client (``azp``), or its\n  ``auth_time`` is missing or older than\n  ``FRESH_SIGN_IN_MAX_AGE_SECONDS``. For a ``destructive`` request the\n  limit is ``PER_ACTION_SIGN_IN_MAX_AGE_SECONDS`` instead, and the\n  sign-in must not have approved anything else. The answer carries\n  ``WWW-Authenticate: Bearer error=\"insufficient_user_authentication\"``\n  with ``max_age`` (RFC 9470). Approve in the web interface, or sign in\n  again. The request stays pending.\n* 403 \u2014 caller lacks approvals-plane access (neither ``operator`` role\n  nor the ``approver`` capability, #3243), **or** the one approve rule\n  does not let the approver's role approve the request at its level.\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 request is already decided.\n* 422 \u2014 params hash mismatch, a reason over 2000 characters, or a\n  delegated reason (``Instructed-by:``) missing ``Instruction:`` /\n  ``Refs:`` (#3692).",
+        "description": "Approve a pending request and re-dispatch the original operation.\n\nThe ``params`` body must be the original params unchanged; the service\nre-hashes them and rejects with 422 on a mismatch. On a successful\napproval the original dispatch is re-executed and the result returned.\n\nAsync governed dispatch (#3079): with ``async: true`` the decision is\nstill recorded + audited synchronously, but the resumed op is dispatched\non a background task and the route returns HTTP 202 + a durable run\nhandle (``{\"run_id\", \"status\": \"pending\", \"async\": true}``) instead of\nblocking for the resumed op's full duration. The resume runs through the\nsame exactly-one-resumer claim + approved-run checks + audit path the inline\nresume uses. Default (``async`` absent / false) is byte-identical to the\npre-#3079 inline resume below.\n\nHTTP status codes:\n\n* 200 \u2014 approved + re-dispatched successfully (sync).\n* 202 \u2014 approved; resume launched in the background (``async: true``).\n* 401 \u2014 ``approval_sign_in_required``: the token is not a person's\n  token of the approval client (``azp``). ``meho approvals approve``\n  opens the browser sign-in that gives such a token; a stored\n  ``meho login`` token, an MCP token, an API token or an agent token\n  never approves. Nothing else about the sign-in is asked: one sign-in\n  approves any number of requests, also ``destructive`` ones. The\n  answer carries\n  ``WWW-Authenticate: Bearer error=\"insufficient_user_authentication\"``\n  with ``max_age`` (RFC 9470). The request stays pending.\n* 403 \u2014 caller lacks approvals-plane access (neither ``operator`` role\n  nor the ``approver`` capability, #3243), **or** the one approve rule\n  does not let the approver's role approve the request at its level.\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 request is already decided.\n* 422 \u2014 params hash mismatch, a reason over 2000 characters, or a\n  delegated reason (``Instructed-by:``) missing ``Instruction:`` /\n  ``Refs:`` (#3692).\n* 429 \u2014 the person sent too many decision calls in a short time\n  (``APPROVAL_DECIDE_LIMIT``). ``Retry-After`` says how many seconds\n  to wait. The body is not read, and the request stays pending.",
         "operationId": "approve_approval_request_api_v1_approvals__request_id__approve_post",
         "parameters": [
           {
@@ -13802,7 +13819,7 @@
           "approvals"
         ],
         "summary": "Reject Approval Request",
-        "description": "Reject a pending request; the original operation is not executed.\n\nHTTP status codes:\n\n* 200 \u2014 rejected successfully.\n* 403 \u2014 caller lacks approvals-plane access (neither ``operator`` role\n  nor the ``approver`` capability, #3243).\n* 403 \u2014 the caller may not approve the request, so they may not reject\n  it: the reject asks every check of the approve. The detail starts\n  with the code of the check that refused and gives its reason:\n  ``approval_group_required`` or ``self_approval_forbidden`` (the one\n  approve rule, with the roles that may decide), ``role_floor_required``\n  (the role the operation needs) or ``rights_change_required`` (a\n  change of rights). The request stays pending.\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 request is already decided.\n* 422 \u2014 a reason over 2000 characters, or a delegated reason\n  (``Instructed-by:``) missing ``Instruction:`` / ``Refs:`` (#3692).",
+        "description": "Reject a pending request; the original operation is not executed.\n\nHTTP status codes:\n\n* 200 \u2014 rejected successfully.\n* 403 \u2014 caller lacks approvals-plane access (neither ``operator`` role\n  nor the ``approver`` capability, #3243).\n* 403 \u2014 the caller may not approve the request, so they may not reject\n  it: the reject asks every check of the approve. The detail starts\n  with the code of the check that refused and gives its reason:\n  ``approval_group_required`` or ``self_approval_forbidden`` (the one\n  approve rule, with the roles that may decide), ``role_floor_required``\n  (the role the operation needs) or ``rights_change_required`` (a\n  change of rights). The request stays pending.\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 request is already decided.\n* 422 \u2014 a reason over 2000 characters, or a delegated reason\n  (``Instructed-by:``) missing ``Instruction:`` / ``Refs:`` (#3692).\n* 429 \u2014 the person sent too many decision calls in a short time\n  (``APPROVAL_DECIDE_LIMIT``). ``Retry-After`` says how many seconds\n  to wait. The body is not read, and the request stays pending.",
         "operationId": "reject_approval_request_api_v1_approvals__request_id__reject_post",
         "parameters": [
           {
@@ -13994,7 +14011,7 @@
           "approvals"
         ],
         "summary": "Rerun Approval Request",
-        "description": "Run an approved request again after its run failed (#5417).\n\nNot a decision, so this route is not on the approvals-plane gate and not\nhuman-only: the requester (a person, an agent or a service principal)\nmay re-run **its own** request. No new approval is needed when nothing\nchanged: same params, same target, same preview, same work reference\n(the ``Meho-Work-Ref`` header), the ``expires_at`` deadline has not\npassed, and MEHO was not updated since the request was made. Otherwise\nthe re-run is refused and the requester asks again. The re-run checks\nwhat the first run checks (the grants of an agent that asked, a revoked\nagent login, a blocked login and the risk level), and also the caller's\nrole and grants from the caller's token now, as for a new call: it\nneeds the ``operator`` role. A refused request stays approved and can\nrun again later. Each re-run, and each refused re-run, writes an\n``approval.rerun`` audit row.\n\nHTTP status codes:\n\n* 200 \u2014 the request ran again. ``dispatch_status`` is the run's status.\n* 403 \u2014 the caller did not make the request, the caller's role is too\n  low (``insufficient_role``; a Reader also gets the plain sentence in\n  ``message``), or a new call of the caller made now\n  would be refused (``approval_rerun_refused``).\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 the last run did not fail, another re-run is running, or\n  something changed and a new approval is needed.\n* 422 \u2014 MEHO does not keep this request's params; send them again.",
+        "description": "Run an approved request again after its run failed (#5417).\n\nNot a decision, so this route is not on the approvals-plane gate and not\nhuman-only: the requester (a person, an agent or a service principal)\nmay re-run **its own** request. No new approval is needed when nothing\nchanged: same params, same target, same preview, same work reference\n(the ``Meho-Work-Ref`` header), the ``expires_at`` deadline has not\npassed, and MEHO was not updated since the request was made. Otherwise\nthe re-run is refused and the requester asks again. The re-run checks\nwhat the first run checks (the grants of an agent that asked, a revoked\nagent login, a blocked login and the risk level), and also the caller's\nrole and grants from the caller's token now, as for a new call: it\nneeds the ``operator`` role. A refused request stays approved and can\nrun again later. Each re-run, and each refused re-run, writes an\n``approval.rerun`` audit row.\n\nHTTP status codes:\n\n* 200 \u2014 the request ran again. ``dispatch_status`` is the run's status.\n* 403 \u2014 the caller did not make the request, the caller's role is too\n  low (``insufficient_role``; a Reader also gets the plain sentence in\n  ``message``), or a new call of the caller made now\n  would be refused (``approval_rerun_refused``).\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 the last run did not fail, another re-run is running, or\n  something changed and a new approval is needed.\n* 422 \u2014 MEHO does not keep this request's params; send them again.\n* 503 \u2014 a check of the re-run finds the block list unreadable\n  (``principal_block_check_unavailable``). The re-run does not start,\n  and the request stays failed, so it can run again later.",
         "operationId": "rerun_approval_request_api_v1_approvals__request_id__rerun_post",
         "parameters": [
           {
@@ -14058,7 +14075,7 @@
           "approvals"
         ],
         "summary": "Decide Approval Request",
-        "description": "Capture an operator decision, re-dispatching a direct op (G11.2-T5, #1503).\n\nFlips the request to ``approved`` or ``rejected``, writes the\ndecision audit row, and records the ``approval.{approved,rejected}``\nadd-on step event. Backs the CLI/MCP operator-decision flow where the\noperator approves by id alone.\n\nOn **every approval** the decision then drives a re-dispatch using the\nparams stored on the row at park time (#1503) \u2014 the direct operator op\n(``run_id IS NULL``) and, since #2293, the **agent-run** request\n(``run_id`` set) alike. The exactly-one-resumer claim\n(:func:`~meho_backplane.operations.approval_queue.claim_resume`, won\ninside ``resume_dispatch_after_approval``) makes this safe for\nrun-bound requests: when the in-process agent waiter is alive it wins\nthe claim and ``/decide``'s re-dispatch no-ops with\n``dispatch_status=\"already_resumed\"``; when the waiter is gone\n(wait-timeout, pod restart, run cancelled) ``/decide`` wins the claim\nand executes the approved op, closing the silent-non-execution seam\nwhere the approval committed but nothing ran. Two independent guards\ncoexist: the already-decided 409 prevents a second *decision*, and the\nclaim prevents a second *dispatch* of one decision.\n\nAn approval needs a fresh approval sign-in (#3979, #5515), the same\ncheck as ``/approve``: otherwise the route answers 401 with\n``WWW-Authenticate: Bearer error=\"insufficient_user_authentication\"``\nand ``max_age`` (RFC 9470), and the request stays pending. A rejection\nneeds no fresh sign-in.\n\nWith ``async: true`` an approval answers at once (#5110): the decision\nis saved and audited as above, the operation starts in the background\nthrough the same resume path (same run claim, same audit), and the\nanswer is HTTP 202 with the run id (:class:`DecideAcceptedBody`).",
+        "description": "Capture an operator decision, re-dispatching a direct op (G11.2-T5, #1503).\n\nFlips the request to ``approved`` or ``rejected``, writes the\ndecision audit row, and records the ``approval.{approved,rejected}``\nadd-on step event. Backs the CLI/MCP operator-decision flow where the\noperator approves by id alone.\n\nOn **every approval** the decision then drives a re-dispatch using the\nparams stored on the row at park time (#1503) \u2014 the direct operator op\n(``run_id IS NULL``) and, since #2293, the **agent-run** request\n(``run_id`` set) alike. The exactly-one-resumer claim\n(:func:`~meho_backplane.operations.approval_queue.claim_resume`, won\ninside ``resume_dispatch_after_approval``) makes this safe for\nrun-bound requests: when the in-process agent waiter is alive it wins\nthe claim and ``/decide``'s re-dispatch no-ops with\n``dispatch_status=\"already_resumed\"``; when the waiter is gone\n(wait-timeout, pod restart, run cancelled) ``/decide`` wins the claim\nand executes the approved op, closing the silent-non-execution seam\nwhere the approval committed but nothing ran. Two independent guards\ncoexist: the already-decided 409 prevents a second *decision*, and the\nclaim prevents a second *dispatch* of one decision.\n\nAn approval needs a person's token of the approval client, the same\ncheck as ``/approve``: otherwise the route answers 401\n``approval_sign_in_required`` with\n``WWW-Authenticate: Bearer error=\"insufficient_user_authentication\"``\nand ``max_age`` (RFC 9470), and the request stays pending. A rejection\nneeds no approval sign-in.\n\nWith ``async: true`` an approval answers at once (#5110): the decision\nis saved and audited as above, the operation starts in the background\nthrough the same resume path (same run claim, same audit), and the\nanswer is HTTP 202 with the run id (:class:`DecideAcceptedBody`).\n\nA person who sends too many decision calls in a short time gets 429\nwith ``Retry-After`` (``APPROVAL_DECIDE_LIMIT``). The body is not read,\nand the request stays pending.",
         "operationId": "decide_approval_request_api_v1_approvals__request_id__decide_post",
         "parameters": [
           {
@@ -18780,7 +18797,7 @@
           "ui-policy"
         ],
         "summary": "Ui Policy Classify Request",
-        "description": "Ask for the change. It is a change of rights, so it waits for an admin's approval.",
+        "description": "Ask for the change. It is a change of rights, so it waits for approval.",
         "operationId": "ui_policy_classify_request_ui_policy_classify_request_post",
         "requestBody": {
           "content": {
@@ -21394,7 +21411,7 @@
             }
           },
           "503": {
-            "description": "MEHO cannot read the block list now. The page answers with JSON; the session check before the page answers with plain text.",
+            "description": "MEHO cannot read the block list now. A page that the browser opens shows the console's error page, with the status 500; any other request gets this JSON answer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21404,11 +21421,6 @@
                     }
                   },
                   "type": "object"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
                 }
               }
             }
@@ -21435,7 +21447,7 @@
             "description": "Done. The answer sends the browser back to the page."
           },
           "503": {
-            "description": "MEHO cannot read the block list now. The page answers with JSON; the session check before the page answers with plain text.",
+            "description": "MEHO cannot read the block list now. A page that the browser opens shows the console's error page, with the status 500; any other request gets this JSON answer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21445,11 +21457,6 @@
                     }
                   },
                   "type": "object"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
                 }
               }
             }
@@ -21549,7 +21556,7 @@
             }
           },
           "503": {
-            "description": "MEHO cannot read the block list now. The page answers with JSON; the session check before the page answers with plain text.",
+            "description": "MEHO cannot read the block list now. A page that the browser opens shows the console's error page, with the status 500; any other request gets this JSON answer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21559,11 +21566,6 @@
                     }
                   },
                   "type": "object"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
                 }
               }
             }
@@ -28193,6 +28195,9 @@
               }
             }
           },
+          "303": {
+            "description": "The address was opened as a whole page. Nothing ran. The answer sends the browser to the Vault page."
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -28212,7 +28217,7 @@
           "ui-vault-writes"
         ],
         "summary": "Vault Put Confirm",
-        "description": "Render the ``vault.kv.put`` confirm modal (requires approval).\n\nMints + re-sets the ``meho_csrf`` cookie so the confirm button's OWN\n``hx-headers`` echo lines up after the HTMX swap rotated it. An\nOPERATOR may ask for a put -- no tenant_admin step; on dispatch the\npolicy gate sets the ``requires_approval`` op to ``awaiting_approval``.\nThe put is ``dangerous``, so only a tenant admin approves another\nperson's put.",
+        "description": "Render the ``vault.kv.put`` confirm modal (requires approval).\n\nMints + re-sets the ``meho_csrf`` cookie so the confirm button's OWN\n``hx-headers`` echo lines up after the HTMX swap rotated it. An\nOPERATOR may ask for a put -- no tenant_admin step; on dispatch the\npolicy gate sets the ``requires_approval`` op to ``awaiting_approval``.\nThe put is ``dangerous``, so it waits for approval.",
         "operationId": "vault_put_confirm_ui_vault_put_confirm_get",
         "parameters": [
           {
@@ -30238,29 +30243,9 @@
             "$ref": "#/components/schemas/ApprovalSignInStatus",
             "nullable": true
           },
-          "sign_in_level": {
-            "type": "string",
-            "nullable": true,
-            "title": "Sign In Level"
-          },
-          "sign_in_level_in_force": {
-            "type": "string",
-            "nullable": true,
-            "title": "Sign In Level In Force"
-          },
           "web_sign_in": {
             "$ref": "#/components/schemas/ApprovalSignInStatus",
             "nullable": true
-          },
-          "web_sign_in_level_in_force": {
-            "type": "string",
-            "nullable": true,
-            "title": "Web Sign In Level In Force"
-          },
-          "sign_in_level_warning": {
-            "type": "string",
-            "nullable": true,
-            "title": "Sign In Level Warning"
           },
           "rights_change_admins": {
             "type": "integer",
@@ -30274,7 +30259,7 @@
           "delegated_decision_posture"
         ],
         "title": "ApprovalsStatus",
-        "description": "The approval settings in force.\n\n``custody`` is the state of the approval key: ``configured``,\n``missing`` or ``malformed``.\n``delegated_decision_posture`` says whether a decision made on\nsomeone else's instruction is allowed: ``lab_class_delegation_allowed``\nonly while test mode (``YOLO_MODE``) is on, else\n``production_own_hand_only``. ``custody`` comes from\n:func:`meho_backplane.features.build_features_block`; both are\nstate words only, never a key value. ``sign_in`` is the state of the\napproval client's own login flow in Keycloak\n(:mod:`meho_backplane.auth.approval_sign_in_flow`). ``sign_in_level``\nis the value of ``APPROVAL_SIGN_IN_LEVEL``: ``off``,\n``observe``, ``auto`` or ``required``. ``sign_in_level_in_force`` is\nwhat MEHO does now with an approval sign-in that lacks the approval\nlevel: ``off``, ``observe`` or ``required`` (``auto`` is ``observe``\nonly while ``sign_in`` shows for sure that the realm does not give the\nlevel, and ``required`` when it is ``ok`` or its read failed).\n``web_sign_in`` and ``web_sign_in_level_in_force`` are the same for the\nconsole's approval client: ``auto`` reads each client's\nbinding, so the two can differ. ``sign_in_level_warning`` is a short\nsentence whenever the level is not required in practice for either\nclient or a read failed, else ``None``.\n``rights_change_admins`` is the number of tenant admins and platform\nadmins of the caller's tenant together\n(:mod:`meho_backplane.auth.tenant_admins`), or ``None`` when MEHO cannot\ncount them."
+        "description": "The approval settings in force.\n\n``custody`` is the state of the approval key: ``configured``,\n``missing`` or ``malformed``.\n``delegated_decision_posture`` says whether a decision made on\nsomeone else's instruction is allowed: ``lab_class_delegation_allowed``\nonly while test mode (``YOLO_MODE``) is on, else\n``production_own_hand_only``. ``custody`` comes from\n:func:`meho_backplane.features.build_features_block`; both are\nstate words only, never a key value. ``sign_in`` is the state of the\napproval client's own login flow in Keycloak\n(:mod:`meho_backplane.auth.approval_sign_in_flow`), and ``web_sign_in``\nthe same for the console's approval client. Both are shown only: they\ndecide no approve.\n``rights_change_admins`` is the number of tenant admins and platform\nadmins of the caller's tenant together\n(:mod:`meho_backplane.auth.tenant_admins`), or ``None`` when MEHO cannot\ncount them."
       },
       "ApproveRequestBody": {
         "properties": {
@@ -31573,6 +31558,11 @@
             "type": "string",
             "title": "Message",
             "description": "One sentence that says the block is stored."
+          },
+          "run_approvals_ended": {
+            "type": "integer",
+            "title": "Run Approvals Ended",
+            "description": "How many run approvals that this person approved the block revoked."
           }
         },
         "type": "object",
@@ -31582,7 +31572,8 @@
           "reason",
           "blocked_by_sub",
           "blocked_at",
-          "message"
+          "message",
+          "run_approvals_ended"
         ],
         "title": "BlockCreated",
         "description": "Response of ``POST /api/v1/principals/blocked``."
@@ -34437,7 +34428,7 @@
             "type": "string",
             "format": "uuid",
             "title": "Run Approved Request",
-            "description": "Runs your own approved request once. Use it only when the answer of your call had `extras.requester_runs_once: true`: after a second person approved, send the same `connector_id` and `op_id` with this set to its `extras.approval_request_id`. MEHO runs the request as it was stored, once, and only you get the answer. A second send is refused."
+            "description": "Runs your own approved request once. Use it only when the answer of your call had `extras.requester_runs_once: true`: after the approval, send the same `connector_id` and `op_id` with this set to its `extras.approval_request_id`. MEHO runs the request as it was stored, once, and only you get the answer. A second send is refused."
           },
           "async": {
             "type": "boolean",
@@ -42329,7 +42320,7 @@
           "tenant_role"
         ],
         "title": "OperatorIdentity",
-        "description": "Operator identity surface exposed to the CLI and MCP ``meho_status``.\n\nExcludes ``raw_jwt`` deliberately \u2014 the bearer token must never\nappear in a response body, and the :class:`Operator` model carries\nit for downstream Vault forward-auth only.\n\n``tenant_id`` + ``tenant_role`` (#2746) let a connected MCP session\nconfirm *which tenant and role it runs as* from inside the session \u2014\nthe check the clean-room program's \"logged in as operator, not\ntenant_admin\" discipline needs, and the identity the ``meho_status``\ntool's own doc (``docs/cross-repo/mcp-client-setup.md`` Step 4)\nalready promises. Both are always present on the validated\n:class:`Operator` (JWT claims), so the surface can never omit them;\nthey serialise as a UUID string / role value under\n``model_dump(mode=\"json\")`` \u2014 the same wire shape the\n``meho://tenant/<id>/info`` resource returns.\n\n``tenants`` (#5239) lists every tenant of the person, with the role\nin each, when the token carries a tenant list (empty otherwise). A\nlogin with several tenants that chose none gets ``tenant_id`` and\n``tenant_role`` as ``None``: the status answer then only lists the\ntenants.\n\nInside an agent run that a person started (an agent is bound as the\nactor), no role in ``tenants`` is higher than ``tenant_role``, the\nrole of the run that every check uses (#5773). The person's own\nlogin groups may give a higher role, but the agent never gets it."
+        "description": "Operator identity surface exposed to the CLI and MCP ``meho_status``.\n\nExcludes ``raw_jwt`` deliberately \u2014 the bearer token must never\nappear in a response body, and the :class:`Operator` model carries\nit for downstream Vault forward-auth only.\n\n``tenant_id`` + ``tenant_role`` (#2746) let a connected MCP session\nconfirm *which tenant and role it runs as* from inside the session \u2014\nthe check the clean-room program's \"logged in as operator, not\ntenant_admin\" discipline needs, and the identity the ``meho_status``\ntool's own doc (``docs/cross-repo/mcp-client-setup.md`` Step 4)\nalready promises. Both are always present on the validated\n:class:`Operator` (JWT claims), so the surface can never omit them;\nthey serialise as a UUID string / role value under\n``model_dump(mode=\"json\")`` \u2014 the same wire shape the\n``meho://tenant/<id>/info`` resource returns.\n\n``tenant_role`` is the role MEHO decides with\n(:attr:`~meho_backplane.auth.operator.Operator.effective_tenant_role`):\n``tenant_admin`` for a platform admin, whatever their role group in\nthe tenant is. It is the same value as ``operator_role`` of the tenant\ninfo resource.\n\n``tenants`` (#5239) lists every tenant of the person, with the role\nof the person's group in each, when the token carries a tenant list\n(empty otherwise). A\nlogin with several tenants that chose none gets ``tenant_id`` and\n``tenant_role`` as ``None``: the status answer then only lists the\ntenants.\n\nInside an agent run that a person started (an agent is bound as the\nactor), no role in ``tenants`` is higher than ``tenant_role``, the\nrole of the run that every check uses (#5773). The person's own\nlogin groups may give a higher role, but the agent never gets it."
       },
       "OrderBy": {
         "properties": {
@@ -48038,7 +48029,7 @@
         "properties": {
           "set": {
             "$ref": "#/components/schemas/StartingGrantSet",
-            "description": "'none': MEHO writes no grant. With AGENT_GRANT_REQUIRED='on' the agent then runs nothing until an admin adds a grant; with 'off' or 'observe' it can still run safe operations at once. 'read-everything': safe operations run at once on every target; everything else waits for a person's approval. 'read-targets': one grant for each target in 'targets'; safe operations run at once there. Only with 'on' does this keep the agent off other targets."
+            "description": "'none': MEHO writes no grant. An agent with no grant runs nothing until an admin adds one. 'read-everything': one grant for every operation on every target. Safe calls run at once by default. The policy decides if caution and dangerous calls wait; with the default policy they wait for a person. Destructive calls always wait. 'read-targets': one such grant for each target in 'targets'; it covers only that target. A pick adds grants and never takes one away: to narrow an agent that already has a wider grant, revoke that grant (meho agent grant revoke)."
           },
           "targets": {
             "items": {

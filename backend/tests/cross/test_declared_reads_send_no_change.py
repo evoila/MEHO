@@ -81,6 +81,7 @@ from meho_backplane.operations._handler_resolve import import_handler, is_unboun
 from meho_backplane.operations.governed_subops import GovernedSubopSurface, governed_subops_for
 from meho_backplane.operations.typed_register import run_typed_op_registrars
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 
 READ_METHODS: Final[frozenset[str]] = frozenset({"GET", "HEAD"})
 
@@ -535,7 +536,8 @@ async def run_handler(
         )
     )
     try:
-        await asyncio.wait_for(run, HANDLER_TIME_LIMIT_S)
+        with bound_target_view(WHOLE_TENANT):
+            await asyncio.wait_for(run, HANDLER_TIME_LIMIT_S)
     except Exception as exc:  # the request record is the result, not the answer
         return list(sent), type(exc).__name__
     return list(sent), None

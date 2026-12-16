@@ -64,13 +64,13 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 import structlog
 
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.permissions import agent_no_grant_log_scope
 from meho_backplane.connectors import resolve_connector_or_label
 from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
 from meho_backplane.op_classes import SECRET_REQUEST_OP_CLASSES
@@ -91,11 +91,7 @@ from meho_backplane.operations._handler_resolve import (
     forget_target_if_changed,
     get_or_create_connector_instance,
 )
-from meho_backplane.operations._ingested_owner import (
-    INGESTED_OPS_NOT_ACCEPTED,
-    accepts_ingested_operations,
-    ingested_ops_refusal_message,
-)
+from meho_backplane.operations._ingested_owner import ingested_class_refusal
 from meho_backplane.operations._lookup import (
     lookup_descriptor,
     parse_connector_id,
@@ -688,14 +684,13 @@ async def _stop_of_the_call(
         # the stop is repaired.
         raise_descriptor_for_reveal(descriptor, reveal_secret=reveal_secret)
         raise_descriptor_for_params(descriptor, params)
-        with agent_no_grant_log_scope():
-            governance = await _governance_fields(
-                operator=operator,
-                descriptor=descriptor,
-                target=target,
-                connector_id=connector_id,
-                params=params,
-            )
+        governance = await _governance_fields(
+            operator=operator,
+            descriptor=descriptor,
+            target=target,
+            connector_id=connector_id,
+            params=params,
+        )
         return {**envelope, **governance}
     return {
         **envelope,
@@ -802,8 +797,8 @@ async def governance_and_gate(
     person's call that runs at once). A call that would run at once is
     also checked step by step (:func:`preview_step_verdict`, #5492): a
     multi-step operation reads as covered only when its write steps are
-    too. With ``AGENT_GRANT_REQUIRED=on`` a call that would run or wait
-    reads as ``deny`` when a write step has no grant or a ``deny`` grant,
+    too. A call that would run or wait reads as ``deny`` when a write step
+    of an agent's call has no grant or a ``deny`` grant,
     or when an agent calls a multi-step operation that changes something
     and declares no steps (:func:`agent_step_refusal`), as the dispatcher
     refuses it.
@@ -835,7 +830,7 @@ async def governance_and_gate(
     stamp = take_rule()
     step_stamp = None
     step_refusal = None
-    if verdict is not PermissionVerdict.DENY and get_settings().agent_grant_required == "on":
+    if verdict is not PermissionVerdict.DENY:
         # The same up-front check the dispatcher runs (#6189).
         step_refusal = await agent_step_refusal(
             operator=operator, descriptor=descriptor, connector_id=connector_id, target=target
@@ -961,7 +956,14 @@ async def _build_ingested_preview(
     unsubstituted path var or a descriptor missing its method/path -- the
     two faults :func:`resolve_ingested_request` raises).
     Never sends the request; never raises for those faults.
+
+    The saved login setups of the target's product are loaded first, as
+    the call loads them, so the preview picks the class the call runs.
     """
+    # Imported lazily: the dispatcher imports this module at load time.
+    from meho_backplane.operations.dispatcher import _restore_saved_ingest_profiles
+
+    await _restore_saved_ingest_profiles(target)
     cls, label, exc_message = resolve_connector_or_label(target)
     if label is not None:
         return {
@@ -974,14 +976,22 @@ async def _build_ingested_preview(
         }
     # ``label is None`` ⇔ ``cls`` is set (resolver contract).
     assert cls is not None
-    if not accepts_ingested_operations(cls):
+    target_tenant = getattr(target, "tenant_id", None)
+    refusal = ingested_class_refusal(
+        cls,
+        product=descriptor.product,
+        impl_id=descriptor.impl_id,
+        tenant_id=target_tenant if isinstance(target_tenant, uuid.UUID) else None,
+    )
+    if refusal is not None:
+        code, reason = refusal
         return {
             "status": "error",
             "op_id": op_id,
             "connector_id": connector_id,
             "source_kind": descriptor.source_kind,
-            "error": f"{INGESTED_OPS_NOT_ACCEPTED}: {ingested_ops_refusal_message(cls)}",
-            "extras": {"error_code": INGESTED_OPS_NOT_ACCEPTED},
+            "error": f"{code}: {reason}",
+            "extras": {"error_code": code},
         }
     connector_instance = get_or_create_connector_instance(cls)
     if target is not None:
@@ -1214,31 +1224,29 @@ async def _preview_with_governance(
     # the agent sees one follows the op and PREVIEW_TYPED_WRITES alone.
     previewable = _is_previewable(descriptor)
     raise_descriptor_for_params(descriptor, params)
-    # The park check and the governance fields each run the policy gate.
-    with agent_no_grant_log_scope():
-        envelope = await _park_check_envelope(
-            operator=operator,
-            descriptor=descriptor,
-            connector_id=connector_id,
-            op_id=op_id,
-            target=target,
-            params=params,
-        ) or await _preview_resolved_op(
-            operator=operator,
-            connector_id=connector_id,
-            op_id=op_id,
-            descriptor=descriptor,
-            target=target,
-            params=params,
-            previewable=previewable,
-        )
-        governance = await _governance_fields(
-            operator=operator,
-            descriptor=descriptor,
-            target=target,
-            connector_id=connector_id,
-            params=params,
-        )
+    envelope = await _park_check_envelope(
+        operator=operator,
+        descriptor=descriptor,
+        connector_id=connector_id,
+        op_id=op_id,
+        target=target,
+        params=params,
+    ) or await _preview_resolved_op(
+        operator=operator,
+        connector_id=connector_id,
+        op_id=op_id,
+        descriptor=descriptor,
+        target=target,
+        params=params,
+        previewable=previewable,
+    )
+    governance = await _governance_fields(
+        operator=operator,
+        descriptor=descriptor,
+        target=target,
+        connector_id=connector_id,
+        params=params,
+    )
     # A call that would wait gets the op's check of its card, as the call does.
     if (
         envelope.get("status") == "ok"

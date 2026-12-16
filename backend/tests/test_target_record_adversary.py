@@ -50,6 +50,7 @@ from meho_backplane.operations.approved_run_rights import (
     may_go_ahead,
 )
 from meho_backplane.operations.meta_tools import call_operation
+from meho_backplane.targets.caller_view import caller_view
 from tests._people_behind_helpers import give_known_person
 from tests._targets_helpers import _empty_connector_registry, _isolated_jwks_cache, _settings_env
 from tests.test_agent_grant_required import _reset_state, stub_embedding_service
@@ -222,11 +223,12 @@ async def _run(path: str, request_id: uuid.UUID, call: Any, target_id: uuid.UUID
             return error
     if path == "final-check":
         return await _final_check(request_id, target_id)
-    token = allowed_connectors_var.set(frozenset({_CONNECTOR}))
+    allowed_reset = allowed_connectors_var.set(frozenset({_CONNECTOR}))
     try:
-        return await stored_request_outside_limit(_agent(), await _row(request_id))
+        with caller_view(_agent()):
+            return await stored_request_outside_limit(_agent(), await _row(request_id))
     finally:
-        allowed_connectors_var.reset(token)
+        allowed_connectors_var.reset(allowed_reset)
 
 
 async def _prepared(path: str, call: Any) -> uuid.UUID:

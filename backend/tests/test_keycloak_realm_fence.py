@@ -54,6 +54,7 @@ from meho_backplane.operations.jsonflux_reducer import JsonFluxReducer
 from meho_backplane.operations.meta_tools import describe_descriptor, list_operation_groups
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests._result_store_helpers import MemoryResultStore
 
@@ -183,7 +184,8 @@ async def operator() -> AsyncIterator[Operator]:
 
 async def _target(operator: Operator) -> Any:
     async with get_sessionmaker()() as session:
-        return await resolve_target(session, operator.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            return await resolve_target(session, operator.tenant_id, _TARGET_NAME)
 
 
 async def _dispatch(
@@ -409,7 +411,8 @@ async def test_create_without_a_name_needs_a_plain_ascii_managed_realm(
     operator: Operator, approved: bool
 ) -> None:
     async with get_sessionmaker()() as session:
-        row = await resolve_target(session, operator.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            row = await resolve_target(session, operator.tenant_id, _TARGET_NAME)
         row.extras = {"managed_realm": "exämple"}
         await session.commit()
     with respx.mock(base_url=_KC_BASE_URL, assert_all_called=False) as mock:
@@ -446,7 +449,8 @@ async def test_create_works_through_a_target_whose_probe_failed(
     exist.
     """
     async with get_sessionmaker()() as session:
-        row = await resolve_target(session, operator.tenant_id, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            row = await resolve_target(session, operator.tenant_id, _TARGET_NAME)
         row.fingerprint = {
             "vendor": "keycloak",
             "product": "keycloak",

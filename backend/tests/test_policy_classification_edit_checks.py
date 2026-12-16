@@ -54,6 +54,10 @@ from meho_backplane.db.models import ApprovalRequest, TenantPolicy
 from meho_backplane.mcp.registry import get_tool
 from meho_backplane.mcp.server import McpInvalidParamsError
 from meho_backplane.middleware import RequestContextMiddleware
+from meho_backplane.operations._preview import (
+    AGENT_REQUESTER_RECORD_KEY,
+    REQUESTER_RECORD_KEY,
+)
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.approval_queue import (
     RightsChangeApprovalError,
@@ -68,6 +72,7 @@ from meho_backplane.policy.store import ClassificationEdit
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.templating import get_templates
 
+from ._fresh_sign_in_proof import fresh_proof
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
 from ._oidc_jwt_helpers import make_rsa_keypair as _make_rsa_keypair
@@ -397,8 +402,11 @@ async def _dispatch(operator: Operator) -> Any:
 
 
 async def _approve(request_id: uuid.UUID, approver: Operator) -> Any:
+    """Approve as *approver*, signed in just now (their own change needs a fresh sign-in)."""
     async with get_sessionmaker()() as session:
-        request = await approve_request(session, request_id, operator=approver)
+        request = await approve_request(
+            session, request_id, operator=approver, approval_auth=fresh_proof()
+        )
         await session.commit()
     return await resume_dispatch_after_approval(operator=approver, request=request)
 
@@ -506,23 +514,93 @@ async def test_the_requester_with_a_token_cannot_rerun_a_failed_approved_change(
     assert await _stored() is None
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "record",
-    [None, {"sub": "admin-a", "principal_kind": "agent", "platform_admin": False, "act": None}],
-)
-@pytest.mark.usefixtures("ops")
-async def test_the_run_checks_the_recorded_requester_again(record: dict[str, Any] | None) -> None:
-    await _dispatch(_admin("admin-a"))
-    (request,) = await _requests()
+#: Marks the change "MEHO's own record of who asked, with the kind ``agent``".
+_OWN_RECORD_AS_AGENT = "own record as agent"
+
+_AGENT_RECORD: dict[str, Any] = {
+    "sub": "admin-a",
+    "principal_kind": "agent",
+    "platform_admin": False,
+    "act": None,
+}
+
+
+async def _edit_card(request_id: uuid.UUID, change: dict[str, Any]) -> None:
+    """Write *change* into the stored card; a ``None`` value removes the key."""
     async with get_sessionmaker()() as session:
-        row = await session.get(ApprovalRequest, request.id)
+        row = await session.get(ApprovalRequest, request_id)
         assert row is not None
         effect = dict(row.proposed_effect or {})
-        effect["permission_preflight"] = None if record is None else {"requester": record}
+        for key, value in change.items():
+            if value is None:
+                effect.pop(key, None)
+            elif value == _OWN_RECORD_AS_AGENT:
+                effect[key] = {**effect[key], "principal_kind": "agent"}
+            else:
+                effect[key] = value
         row.proposed_effect = effect
         await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        pytest.param(
+            {
+                "permission_preflight": None,
+                REQUESTER_RECORD_KEY: None,
+                AGENT_REQUESTER_RECORD_KEY: None,
+            },
+            "requester_record_missing",
+            id="the own record and the block are gone",
+        ),
+        pytest.param(
+            {REQUESTER_RECORD_KEY: None, AGENT_REQUESTER_RECORD_KEY: None},
+            "requester_record_missing",
+            id="the own record is gone",
+        ),
+        pytest.param(
+            {REQUESTER_RECORD_KEY: _OWN_RECORD_AS_AGENT},
+            CLASSIFY_NEEDS_PERSON,
+            id="the own record says an agent",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("ops")
+async def test_the_run_checks_the_recorded_requester_again(
+    change: dict[str, Any], reason: str
+) -> None:
+    await _dispatch(_admin("admin-a"))
+    (request,) = await _requests()
+    await _edit_card(request.id, change)
     result = await _approve(request.id, _admin("admin-b", web=True))
     assert result.status != "ok"
-    assert CLASSIFY_NEEDS_PERSON in str(result.error) + str(result.extras)
+    assert reason in str(result.error) + str(result.extras)
     assert await _stored() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"permission_preflight": None}, id="the block of the operation is gone"),
+        pytest.param(
+            {"permission_preflight": {"requester": _AGENT_RECORD}},
+            id="the block of the operation says an agent",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("ops")
+async def test_a_card_whose_own_record_says_a_person_runs_as_that_person(
+    change: dict[str, Any],
+) -> None:
+    """MEHO's own record of who asked decides; the block of the operation does not."""
+    await _dispatch(_admin("admin-a"))
+    (request,) = await _requests()
+    await _edit_card(request.id, change)
+    result = await _approve(request.id, _admin("admin-b", web=True))
+    assert result.status == "ok", result
+    assert (await _stored() or {})["classifications"] == [
+        {"match": {"op": "clschk.vm.*"}, "category": "compute"}
+    ]

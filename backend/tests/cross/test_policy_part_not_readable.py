@@ -64,6 +64,7 @@ from meho_backplane.policy.approvals_part import (
     stricter_approvals,
 )
 from meho_backplane.web_push import send as web_push_send
+from tests._agent_grants import give_read_everything
 from tests._approve_rule_helpers import (
     CONNECTOR,
     OP_ID,
@@ -76,6 +77,7 @@ from tests._approve_rule_helpers import (
     status_of,
     store_tenant_policy,
 )
+from tests._fresh_sign_in_proof import fresh_proof
 
 _READ_OP = "approvebox.read"
 _NOT_READABLE_WAITS = "model:policy_not_readable_waits"
@@ -207,7 +209,9 @@ def _run_as_platform_admin(request_id: uuid.UUID) -> Any:
 
     async def _do() -> Any:
         async with get_sessionmaker()() as session:
-            request = await approve_request(session, request_id, operator=approver)
+            request = await approve_request(
+                session, request_id, operator=approver, approval_auth=fresh_proof()
+            )
             await session.commit()
         return await resume_dispatch_after_approval(operator=approver, request=request)
 
@@ -700,6 +704,7 @@ def _agent_call(caller: Operator) -> dict[str, Any]:
 @pytest.mark.usefixtures("env")
 def test_a_hosted_run_that_a_person_started_waits_for_a_person() -> None:
     _damage(_DAMAGED["unknown_role"])
+    asyncio.run(give_read_everything(TENANT, "agent-hosted-policy-test"))
 
     with actor_delegation("agent-hosted-policy-test"):
         result = _agent_call(_operator())

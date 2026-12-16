@@ -3,7 +3,7 @@
 
 """An agent's approved multi-step call is checked again on every resume path (#6314).
 
-With ``AGENT_GRANT_REQUIRED=on``, when a person runs the approved call from
+When a person runs the approved call from
 an approvals surface (console, CLI, REST ``/approve`` and ``/decide``), the
 steps are checked for the agent that asked, not only for the person. So a
 ``deny`` grant added while the call waited refuses the call before the
@@ -13,28 +13,24 @@ first step, on every path:
 * a hosted agent run, whether its own resume or the approvals surface
   claims the call first.
 
-For people and service logins, and with ``off`` and ``observe``, this
-step check refuses nothing.
-``observe`` logs its "would deny" line once per call, whoever resumes it.
+For people and service logins this step check refuses nothing.
 """
 
 from __future__ import annotations
 
-import sys
 import uuid
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 import structlog
 from sqlalchemy import update
 
-from meho_backplane.auth import permissions
 from meho_backplane.auth.delegation import ACTOR_SUB_KEY
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AgentPermission, ApprovalRequest, EndpointDescriptor
+from meho_backplane.db.models import AgentPermission, ApprovalRequest
 from meho_backplane.operations import declared_effects, dispatch, register_typed_operation
 from meho_backplane.operations._preview import AGENT_REQUESTER_RECORD_KEY
 from meho_backplane.operations.approval_queue import (
@@ -60,7 +56,6 @@ from tests.test_agent_grant_required import (
     _required_settings_env,
     _reset_state,
     _seed_vault_target,
-    _switch,
     stub_embedding_service,
 )
 from tests.test_operations_dispatcher import _NoOpVaultConnector
@@ -85,24 +80,6 @@ def _reviewer() -> Operator:
         tenant_role=TenantRole.OPERATOR,
         principal_kind=PrincipalKind.USER,
     )
-
-
-async def _write_step_checking_handler(
-    operator: Operator, target: Any, params: dict[str, Any]
-) -> dict[str, Any]:
-    """A multi-step op's handler that checks its write step at the step gate first."""
-    gated = await enforce_subop_policy(
-        operator=operator,
-        connector_id="vault-1.x",
-        op_id=_WRITE_STEP,
-        safety_level="dangerous",
-        requires_approval=False,
-        target=target,
-        params=params,
-    )
-    assert gated is None, gated
-    _MULTI_RUNS.append(params)
-    return {"ran": True}
 
 
 async def _register(stub: AsyncMock, handler: Any = _multi_step_handler) -> None:
@@ -234,9 +211,8 @@ async def _assert_refused_before_the_first_step(result: Any, request_id: uuid.UU
 
 
 async def test_agent_login_call_run_by_a_reviewer_is_refused_when_a_step_grant_changed(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
-    _switch(monkeypatch, "on")
     await _register(stub_embedding_service)
     await _grant(_OP, "needs-approval")
     await _grant(_WRITE_STEP, "auto-execute")
@@ -249,9 +225,8 @@ async def test_agent_login_call_run_by_a_reviewer_is_refused_when_a_step_grant_c
 
 
 async def test_agent_login_call_run_by_a_reviewer_runs_when_the_grants_did_not_change(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
-    _switch(monkeypatch, "on")
     await _register(stub_embedding_service)
     await _grant(_OP, "needs-approval")
     await _grant(_WRITE_STEP, "auto-execute")
@@ -264,7 +239,7 @@ async def test_agent_login_call_run_by_a_reviewer_runs_when_the_grants_did_not_c
 
 
 async def test_agent_call_with_no_record_on_the_card_is_refused_when_on(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
     """A card without the agent's record is refused; the agent must ask again."""
     await _register(stub_embedding_service)
@@ -272,7 +247,6 @@ async def test_agent_call_with_no_record_on_the_card_is_refused_when_on(
     await _grant(_WRITE_STEP, "auto-execute")
     request_id = await _park(_operator())
     await _drop_the_record(request_id)
-    _switch(monkeypatch, "on")
 
     result = await _resume(request_id, _reviewer())
 
@@ -282,9 +256,8 @@ async def test_agent_call_with_no_record_on_the_card_is_refused_when_on(
     assert _MULTI_RUNS == []
 
 
-@pytest.mark.parametrize("mode", ["off", "on"])
 async def test_single_step_call_with_no_record_on_the_card_is_refused(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, mode: str
+    stub_embedding_service: AsyncMock,
 ) -> None:
     """A single call too: with no record, the agent's grants cannot be read."""
     await _register(stub_embedding_service)
@@ -292,7 +265,6 @@ async def test_single_step_call_with_no_record_on_the_card_is_refused(
     await _grant(_SINGLE_OP, "needs-approval")
     request_id = await _park(_operator(), op_id=_SINGLE_OP)
     await _drop_the_record(request_id)
-    _switch(monkeypatch, mode)
 
     result = await _resume(request_id, _reviewer())
 
@@ -309,10 +281,9 @@ async def test_single_step_call_with_no_record_on_the_card_is_refused(
 
 @pytest.mark.parametrize("first", ["agent run", "approvals surface"])
 async def test_hosted_run_call_is_refused_whoever_runs_it_first(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, first: str
+    stub_embedding_service: AsyncMock, first: str
 ) -> None:
     """The run's own resume and the approvals surface race; the result is the same."""
-    _switch(monkeypatch, "on")
     await _register(stub_embedding_service)
     await _grant(_OP, "needs-approval")
     await _grant(_WRITE_STEP, "auto-execute")
@@ -338,9 +309,8 @@ async def test_hosted_run_call_is_refused_whoever_runs_it_first(
 
 @pytest.mark.parametrize("kind", [PrincipalKind.USER, PrincipalKind.SERVICE])
 async def test_people_and_services_are_not_checked_again(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, kind: PrincipalKind
+    stub_embedding_service: AsyncMock, kind: PrincipalKind
 ) -> None:
-    _switch(monkeypatch, "on")
     await _register(stub_embedding_service)
     await _grant(_WRITE_STEP, "deny")
     request_id = await _park(_operator(kind))
@@ -350,69 +320,6 @@ async def test_people_and_services_are_not_checked_again(
     assert result.status == "ok", result.error
     assert len(_MULTI_RUNS) == 1
     assert "permission_preflight" not in ((await _request(request_id)).proposed_effect or {})
-
-
-# --- off and observe ----------------------------------------------------------------
-
-
-async def test_off_changes_nothing(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
-) -> None:
-    await _register(stub_embedding_service)
-    await _grant(_OP, "needs-approval")
-    await _grant(_WRITE_STEP, "auto-execute")
-    request_id = await _park(_operator())
-    await _deny_the_write_step()
-
-    result = await _resume(request_id, _reviewer())
-
-    assert result.status == "ok", result.error
-    assert len(_MULTI_RUNS) == 1
-    # The card keeps the agent's record under the internal key only, so the
-    # card a caller reads has the shape it had with the switch off.
-    effect = (await _request(request_id)).proposed_effect
-    assert effect[AGENT_REQUESTER_RECORD_KEY]["principal_kind"] == "agent"
-    assert "requester" not in (effect.get("permission_preflight") or {})
-
-
-@pytest.mark.parametrize("resumer", ["agent", "reviewer"])
-async def test_observe_logs_the_would_deny_line_once_per_call(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, resumer: str
-) -> None:
-    """The line comes when the call is made, not again when it resumes.
-
-    The handler checks its write step at the step gate, as a real
-    multi-step operation does, so a resume that logs again is caught.
-    """
-    _switch(monkeypatch, "observe")
-    await _register(stub_embedding_service, handler=_write_step_checking_handler)
-    # The handler checks the write step at ``dangerous``; its stored row says so too,
-    # so the step is on the card at the card's level. An Admin approves, so the
-    # approval covers a ``dangerous`` step and it goes ahead.
-    admin = _reviewer().model_copy(update={"tenant_role": TenantRole.TENANT_ADMIN})
-    monkeypatch.setattr(sys.modules[__name__], "_reviewer", lambda: admin)
-    async with get_sessionmaker()() as session:
-        await session.execute(
-            update(EndpointDescriptor)
-            .where(EndpointDescriptor.op_id == _WRITE_STEP)
-            .values(safety_level="dangerous")
-        )
-        await session.commit()
-    await _grant(_OP, "needs-approval")
-    spy = MagicMock()
-    monkeypatch.setattr(permissions, "_log", spy)
-    request_id = await _park(_operator())
-
-    result = await _resume(request_id, _operator() if resumer == "agent" else _reviewer())
-
-    assert result.status == "ok", result.error
-    assert len(_MULTI_RUNS) == 1
-    lines = [
-        c.kwargs
-        for c in spy.info.call_args_list
-        if c.args == ("agent_no_grant_would_deny",) and c.kwargs["op_id"] == _WRITE_STEP
-    ]
-    assert len(lines) == 1, lines
 
 
 # --- The approved step of a multi-step operation, and the re-run --------------------
@@ -442,12 +349,10 @@ async def _step_waits_handler(
     return {"done": True}
 
 
-@pytest.mark.parametrize("mode", ["off", "on"])
 async def test_approved_step_is_checked_for_the_agent_before_it_clears(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock, mode: str
+    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
 ) -> None:
     """A ``deny`` grant on the step while it waits: the step does not run."""
-    _switch(monkeypatch, mode)
     _STEP_RUNS.clear()
     del stub_embedding_service
     register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
@@ -487,7 +392,7 @@ async def test_approved_step_is_checked_for_the_agent_before_it_clears(
 
 
 async def test_rerun_checks_the_steps_before_it_takes_the_run(
-    monkeypatch: pytest.MonkeyPatch, stub_embedding_service: AsyncMock
+    stub_embedding_service: AsyncMock,
 ) -> None:
     """``on``: a step denied after a failed first run refuses the re-run, count unchanged."""
     from meho_backplane.operations.approval_queue import approval_result_state
@@ -496,7 +401,6 @@ async def test_rerun_checks_the_steps_before_it_takes_the_run(
         rerun_failed_request,
     )
 
-    _switch(monkeypatch, "on")
     await _register(stub_embedding_service)
     await _grant(_OP, "needs-approval")
     await _grant(_WRITE_STEP, "auto-execute")

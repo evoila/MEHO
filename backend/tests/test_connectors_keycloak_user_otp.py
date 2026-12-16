@@ -64,8 +64,10 @@ from meho_backplane.operations.dispatcher import set_default_reducer
 from meho_backplane.operations.meta_tools import call_operation
 from meho_backplane.operations.reducer import PassThroughReducer
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from tests._keycloak_access_guard_helpers import platform_admins_not_counted
+from tests._switches_off import same_call_reuse_off  # noqa: F401 — pytest-discovered fixture
 
 #: Writes in MEHO's login realm count the platform admins; these tests are about other checks.
 pytestmark = pytest.mark.usefixtures(platform_admins_not_counted.__name__)
@@ -209,7 +211,8 @@ def _mount(
 
 async def _target() -> Any:
     async with get_sessionmaker()() as session:
-        return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
+        with bound_target_view(WHOLE_TENANT):
+            return await resolve_target(session, _TENANT_ID, _TARGET_NAME)
 
 
 async def _run(op_id: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -603,6 +606,7 @@ async def test_id_and_username_of_the_same_user_waits_for_approval(
     assert put.call_count == 1
 
 
+@pytest.mark.usefixtures("same_call_reuse_off")
 async def test_card_says_a_passkey_can_be_added_in_the_sign_in_realm(
     kc: KeycloakConnector, monkeypatch: pytest.MonkeyPatch
 ) -> None:

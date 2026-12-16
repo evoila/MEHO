@@ -25,9 +25,11 @@ ungated for a service principal (e.g. `POST:/vcenter/vm/{vm}/hardware/disk`).
 **Since release 0.50.** The policy model decides every call
 (`decide_call`, see [policy.md](policy.md), "The decision of a call").
 For an operation that declares all nine facts, a live standing grant or
-run approval covers a waiting call of a service login by level only: up
+run approval covers a waiting call of a service login by its level: up
 to `dangerous`, never `destructive`, also for a credential call or an
-address from the caller. No cover helps a Keycloak write in MEHO's
+address from the caller. A run approval covers it only while the person
+who approved it may approve the call at that level
+([run-approvals.md](run-approvals.md)). No cover helps a Keycloak write in MEHO's
 own login realm (`grant_cover_check.py`), a call that always waits by a
 rule for the call itself ("wait when set", a credential call by its input
 or its connector's mark), or an operation marked "a person approves each
@@ -40,9 +42,10 @@ with that target, so a target marked high risk counts
 refused. A target name pattern (`target_name_pattern`) is stored as
 before. A request for a run approval passes the same check. A standing
 grant covers a call up to `dangerous`, never `destructive`. MEHO makes,
-reads, renews and uses no delete grant. At the first start of 0.50,
-migration `0206` ended every live standing grant, delete grant and run
-approval. The rules below (`never_covered_reason`, the delete sign, the
+reads, renews and uses no delete grant. Migration `0206` ends every live
+standing grant, delete grant and run approval when the upgrade runs its
+database step. Every start ends a live delete grant too
+(`operations/old_policy_rows.py`). The rules below (`never_covered_reason`, the delete sign, the
 credential refusals) still hold for an open row:
 a typed or multi-step operation that leaves out one of the nine facts
 (every connector package operation today). The gate section below
@@ -116,18 +119,28 @@ When a `SERVICE` op would park, the gate consults a live standing grant
 matched — the dispatcher and the composite sub-op gate both pass it; the
 gateway path is safe-only and never needs it). A match auto-approves the
 op and records the use; absent a match, the op parks for a human decision.
-Four kinds of op are refused **before** any grant lookup, so even a stale grant
-row cannot auto-approve them: the `destructive` tier (the tier always
-parks for a human), an op that reads, writes or makes a credential (see
-"Credential calls" below), an op with a parameter marked
-`x-meho-caller-address: true` (it connects to an address the caller
-gives; a grant never covers the address, so a person approves each call,
-and grant create refuses such a grant — `caller_address_grant_reason`), and an
-op a connector marks with `declare_per_call_approval` (`op_classes.py`; today
-`msad.group.add-member`, `msad.group.remove-member`, `secret.move` and every
-operation registered as a change of rights, such as the Keycloak writes that
-change a token or a role): a person approves each
-call, and grant create refuses such a grant — `per_call_approval_grant_reason`.
+Which waiting call a grant can cover depends on whether the operation
+declares all nine facts:
+
+- **An operation that declares all nine facts** is covered by its level:
+  up to `dangerous`, never `destructive` (that level always waits for a
+  person). A `dangerous` call with a credential or an address from the
+  caller can be covered. The one mark that refuses the grant lookup is
+  `declare_per_call_approval` (`op_classes.py`; for example
+  `msad.group.add-member`, `msad.group.remove-member`, `secret.move` and
+  every operation registered as a change of rights, such as the Keycloak
+  writes that change a token or a role): a person approves each call, and
+  grant create refuses such a grant — `per_call_approval_grant_reason`. A
+  call that always waits (`model:always_waits`) gets no cover either
+  ([policy.md](policy.md), "The two covers").
+- **An operation that leaves out a fact** is refused **before** any grant
+  lookup, so even a stale grant row cannot auto-approve it, when it reads,
+  writes or makes a credential, has a parameter marked
+  `x-meho-caller-address: true` (it connects to an address the caller
+  gives — `caller_address_grant_reason`), has the per-call mark or the
+  "always wait" mark, or has a delete sign (`never_covered_reason`). A
+  person approves each such call.
+
 A platform admin can turn approval off for some of these operations, for
 example `msad.group.add-member`, for the whole install or for one tenant's own
 copy. Both the console and the REST API or CLI need a written reason; the REST
@@ -140,26 +153,29 @@ above (`approval_off_rights_change`), for an operation with a caller-address
 parameter (`approval_off_caller_address`), and for a destructive operation
 (`approval_off_destructive`). The table "Edit rules" in `spec-ingestion.md`
 has the full list.
-At call time, for a service login, the gate first
-asks `policy/fixed_rules.py::fixed_rule_for`. When it names a rule (a
-credential call, a change of rights or of the policy, a destructive
-operation, a delete, a caller-address field), the gate looks up no
-standing grant and no run approval, and logs
-`policy_gate_fixed_rule_no_grant` with the rule id. The wait reason the
-caller reads stays the same. In the other cases (per-call approval,
-always wait, a root shell command), one function gives
-these refusals: `never_covered_reason` in `service_grants.py`. It returns
-the kind and the reason of the first that holds: a credential call,
-per-call approval, a caller-address field, always wait, a delete sign.
-The run approval gate uses the same function in `_never_covered`, and
-also refuses a root shell command there
-([run-approvals.md](run-approvals.md)).
+At call time, for a service login, the cover step of `decide_call`
+(`_cover`) first checks an operation that leaves out a fact: when
+`policy/fixed_rules.py::fixed_rule_for` names a rule for it (a credential
+call, a change of rights or of the policy, a destructive operation, a
+delete, a caller-address field), the gate looks up no standing grant and
+no run approval. The wait reason the caller reads stays the same. For
+such an operation, one function gives the other refusals:
+`never_covered_reason` in `service_grants.py`. It returns the kind and the
+reason of the first that holds: a credential call, per-call approval, a
+caller-address field, always wait, a delete sign. The run approval gate
+uses the same function in `_never_covered`, and also refuses a root shell
+command there ([run-approvals.md](run-approvals.md)). For an operation
+that declares all nine facts, neither check is asked: the level in force
+decides, and both gates refuse only the per-call mark.
 
 ### Credential calls
 
-One rule, in `service_grants.py`: a call that reads, writes, makes or
-uses a credential always waits for a person. No standing grant, no agent
-grant and no run approval covers it.
+For an operation that leaves out a fact, one rule, in `service_grants.py`:
+a call that reads, writes, makes or uses a credential always waits for a
+person. No standing grant, no agent grant and no run approval covers it.
+An operation that declares all nine facts is covered by its level (see
+above). There, only a call that handles a credential by its input or by
+its connector's mark always waits (`model:always_waits`).
 
 - The classes are `credential_read`, `credential_write`,
   `credential_mint` and `credential_use` (`CREDENTIAL_CLASSES`, the same
@@ -175,10 +191,14 @@ grant and no run approval covers it.
   credential, so a person approves each call." For a `credential_use`
   operation that no connector marked credential capable it says "it uses
   a credential" (`only_uses_credential`). `never_covered_reason`
-  returns it with the kind `credential`.
-- Grant create refuses such an op by op id before the lookup, and by the
+  returns it with the kind `credential`, for an operation that leaves out
+  a fact.
+- For an operation that leaves out a fact, or with no stored row of it,
+  grant create refuses such an op by op id before the lookup, and by the
   stored class after it. The answer is the reason plus "Leave it out."
-  (`credential_refusal`).
+  (`credential_refusal`). For an operation that declares all nine facts,
+  grant create checks the level (`_review_by_level`), so a `dangerous`
+  credential read can get a grant.
 - `credential_call_waits` says whether such a call waits: every
   `credential_write`, `credential_mint` and `credential_use` call, and a
   `credential_read` call when its floor applies (a read marked in code as one that returns
@@ -188,10 +208,14 @@ grant and no run approval covers it.
   off for an op that writes or makes a credential, when its code turns
   approval on (`op_policy._with_floors`). So a person's own call of such
   an op waits too. A `credential_read` op has its own floor for this.
-- A service call of such an op waits also at level `safe`
-  (`_service_safety_gate_reason` uses `credential_call_waits`), so the
-  read exceptions above still run at once.
-- When a service call of such an op waits, its reason ends with "the
+- A service call of such an op counts at least as `dangerous`. For an
+  operation that declares all nine facts the credential fact gives that
+  level (the rule table). For an operation that leaves out a fact the
+  floor of an open row raises it (`call_level._open_row_floor` uses
+  `descriptor_credential_waits`). The read exceptions above run at
+  once.
+- When a call waits because it handles a credential by its input or by
+  its connector's mark (`credential_call`), its reason ends with "the
   operation reads, writes or makes a credential, so no standing grant, no
   agent grant and no run approval covers it; a person approves each
   call" (`_validate.CREDENTIAL_WAIT_NOTE`).
@@ -274,8 +298,10 @@ grant and no run approval covers it.
   (`service_grants.CREDENTIAL_CARD_LINE`; for a `credential_use` call
   `CREDENTIAL_USE_CARD_LINE`, which says "it uses a credential"). The
   approval card shows it.
-- A grant row that names such an op stays stored, but it never runs the
-  call. `meho service-principals grants list` shows it as before.
+- A grant row that names such an op stays stored. It never runs a call
+  that always waits (a credential call by its input or by its connector's
+  mark), nor a call of an operation that leaves out a fact. `meho
+  service-principals grants list` shows it.
 - The child operation check (`governed_subops.classify_subop_grantability`)
   marks such a step as not grantable, with the same reason.
 - A guard test (`tests/test_credential_class_guard.py`) goes over every
@@ -345,14 +371,18 @@ passes `_review`: `create`. It takes
 `creator_role`, the role of the person. Its default is `operator`, the
 lowest role that makes grants, so a caller that does not pass it is held to
 the floor. REST answers 403 `role_floor_required: <op> needs the
-tenant_admin role; your role is operator`. The console passes the
-session's role; its grant writes need `tenant_admin` anyway.
+tenant_admin role; your role is operator`. REST and the console both pass
+the role from the helper (`Operator.effective_tenant_role`), so a platform
+admin is not refused below the floor, whatever their role group in the
+tenant is. The grant writes of the console need `tenant_admin` anyway.
 
-**No grant makes or changes a target.** `targets.register` and
-`targets.update` mark `host` and `fqdn` as addresses MEHO connects to, so
-grant create refuses a grant on them and a grant row never clears a call
-(`caller_address_grant_reason`). Every new target and every change of a
-target waits for a person ([targets.md](targets.md)).
+**A grant over the target writes.** `targets.register` and
+`targets.update` mark `host` and `fqdn` as addresses MEHO connects to.
+Both declare all nine facts, so the level decides. `targets.register` is
+`dangerous`: grant create takes a grant for it, and a standing grant or a
+run approval runs its call for a service login. `targets.update` is
+`destructive` (it cannot be undone): grant create refuses a grant, and
+every call waits for a person ([targets.md](targets.md)).
 
 The **target scope** is one of three shapes:
 

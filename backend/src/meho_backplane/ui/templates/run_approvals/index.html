@@ -1,0 +1,77 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  The "Run approvals" page (``GET /ui/run-approvals``): the run approvals of
+  the tenant, newest first.
+
+  Context contract:
+    * ``rows``        -- list[RunApprovalRead]: the run approvals on this page.
+    * ``status``      -- str | None: the status filter in force.
+    * ``offset``      -- int: zero-based start index of this page.
+    * ``has_more``    -- bool: True when more rows follow this page.
+    * ``prev_offset`` -- int | None: offset for the previous page, or None.
+    * ``next_offset`` -- int | None: offset for the next page, or None.
+-#}
+{% extends "base.html" %}
+
+{% block page_title %}Run approvals &middot; MEHO Operator Console{% endblock %}
+
+{% block content %}
+<section class="space-y-4" data-run-approvals-page>
+  <header class="space-y-1">
+    <h1 class="flex items-center gap-2 text-2xl font-semibold">Run approvals{% include "_maturity_badge.html" %}</h1>
+    <p class="text-sm text-muted">
+      An automation run asks once for a list of operations. When a person
+      approves the list, the run calls these operations without a wait for
+      each call. Open a row to approve it or to take it back.
+    </p>
+  </header>
+
+  <nav class="flex flex-wrap gap-2 text-sm" aria-label="Filter by status">
+    {% for value in ["", "pending", "approved", "revoked", "ended", "expired"] %}
+      <a class="btn btn-xs {{ 'btn-primary' if (status or '') == value else 'btn-ghost' }}"
+         href="/ui/run-approvals{{ '?status=' ~ value if value else '' }}">{{ value or "all" }}</a>
+    {% endfor %}
+  </nav>
+
+  {% if rows %}
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead>
+          <tr><th>Status</th><th>Asked by</th><th>Run</th><th>Operations</th><th>Asked at</th><th>Ends at</th></tr>
+        </thead>
+        <tbody>
+          {% for ra in rows %}
+            <tr data-run-approval-row="{{ ra.id }}" data-status="{{ ra.status }}">
+              <td><span class="badge badge-sm">{{ ra.status }}</span></td>
+              <td class="font-mono text-xs">{{ ra.principal_sub }}</td>
+              <td class="font-mono text-xs"><a class="link" href="/ui/run-approvals/{{ ra.id }}">{{ ra.work_ref }}</a></td>
+              <td>{{ ra.entries | length }}</td>
+              <td class="text-xs">{{ ra.requested_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
+              <td class="text-xs">{{ ra.expires_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if prev_offset is not none or next_offset is not none %}
+      <nav class="flex items-center justify-between text-sm" aria-label="Pagination" data-run-approvals-pagination>
+        <span class="text-muted">Showing {{ offset + 1 }}–{{ offset + (rows | length) }}{% if has_more %} (more available){% endif %}</span>
+        <div class="flex gap-2">
+          {% if prev_offset is not none %}
+            <a class="btn btn-xs" data-run-approvals-prev
+               href="/ui/run-approvals?{{ ('status=' ~ status ~ '&') if status else '' }}offset={{ prev_offset }}">Previous</a>
+          {% endif %}
+          {% if next_offset is not none %}
+            <a class="btn btn-xs" data-run-approvals-next
+               href="/ui/run-approvals?{{ ('status=' ~ status ~ '&') if status else '' }}offset={{ next_offset }}">Next</a>
+          {% endif %}
+        </div>
+      </nav>
+    {% endif %}
+  {% else %}
+    <p class="text-sm text-muted" data-run-approvals-empty>No run approvals.</p>
+  {% endif %}
+</section>
+{% endblock %}

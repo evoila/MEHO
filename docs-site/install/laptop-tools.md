@@ -303,7 +303,7 @@ and calls it. MEHO checks the rules, hides secrets, and writes an audit
 record for every call.
 
 A change that needs approval does not run at once. MEHO waits until a
-second person approves it. AI tools and agents never approve. A person does that in the web
+person approves it. AI tools and agents never approve. A person does that in the web
 interface or on the command line.
 
 Read next:

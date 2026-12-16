@@ -29,7 +29,9 @@ The rules, checked in this order:
 4. One run at a time. The claim is one conditional ``UPDATE`` that clears
    ``resume_result`` and adds one to ``rerun_count``, only while the stored
    result is a failure that is not ``uncertain`` and ``rerun_count`` is
-   still the value the caller read. Two re-runs sent at the same time: one
+   still the value the caller read. A stored refusal of a blocked asker
+   (``principal_blocked``) is final: no claim matches it, and the check
+   refuses it with ``asker_blocked``. Two re-runs sent at the same time: one
    wins, the other is refused, also when the first one already ran and
    failed again before the second claims. ``resumed_at`` stays the one-way
    latch of the first run. The
@@ -70,10 +72,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.auth.delegation import ACTOR_SUB_KEY, resolve_actor_sub
 from meho_backplane.auth.operator import Operator, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.connectors.schemas import OperationResult
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus, AuditEventClass
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._errors import result_audit_commit_failed, result_denied
+from meho_backplane.operations._principal_block_gate import (
+    BLOCKED_ERROR_CODE,
+    UNAVAILABLE_ERROR_CODE,
+)
 from meho_backplane.operations._secret_values import asks_reveal
 from meho_backplane.operations._validate import params_hash_matches
 from meho_backplane.operations.approval_card_inputs import stored_preview_differs
@@ -114,7 +121,6 @@ from meho_backplane.operations.uncertain_outcome import (
     connection_lost_after_send,
     with_uncertain_outcome,
 )
-from meho_backplane.settings import get_settings
 
 __all__ = [
     "RERUN_AUDIT_PATH",
@@ -137,6 +143,7 @@ _ACCEPTED_STATUS_CODE: Final = 202
 _FORBIDDEN_STATUS_CODE: Final = 403
 _CONFLICT_STATUS_CODE: Final = 409
 _PARAMS_REQUIRED_STATUS_CODE: Final = 422
+_UNAVAILABLE_STATUS_CODE: Final = 503
 
 
 def _log() -> Any:
@@ -163,6 +170,7 @@ class RerunRefusal(StrEnum):
     NOT_THE_APPROVED_CALL = "not_the_approved_call"
     APPROVED_CALL_USED = "approved_call_used"
     REQUESTER_RECORD_MISSING = "requester_record_missing"
+    ASKER_BLOCKED = "asker_blocked"
     OPERATION_NOT_FOUND = "operation_not_found"
     APPROVED_PREVIEW_USED = "approved_preview_used"
     TARGET_NOT_RECORDED = "target_not_recorded"
@@ -204,6 +212,10 @@ _REFUSAL_MESSAGES: Final[dict[RerunRefusal, str]] = {
     RerunRefusal.APPROVED_CALL_USED: "the approval of this call was used in this run",
     RerunRefusal.REQUESTER_RECORD_MISSING: (
         "the approval request has no readable record of who asked"
+    ),
+    RerunRefusal.ASKER_BLOCKED: (
+        "the run of this approval was refused because the login that asked was blocked, "
+        "so the approval covers no later run"
     ),
     RerunRefusal.OPERATION_NOT_FOUND: "MEHO does not find the operation of the request",
     RerunRefusal.APPROVED_PREVIEW_USED: (
@@ -320,6 +332,17 @@ def _not_failed_state(request: ApprovalRequest) -> str | None:
     return state.value if state is not None else request.status
 
 
+def _refused_for_block(request: ApprovalRequest) -> bool:
+    """True when the stored result of *request* is the refusal of a blocked asker.
+
+    Such a refusal is final: the approval covers no later run, also after
+    the block is lifted.
+    """
+    stored = request.resume_result if isinstance(request.resume_result, dict) else {}
+    extras = stored.get("extras")
+    return isinstance(extras, dict) and extras.get("error_code") == BLOCKED_ERROR_CODE
+
+
 def _static_refusal(request: ApprovalRequest, params: dict[str, Any]) -> RerunRefusal | None:
     """The first rule the re-run breaks that needs no I/O, or ``None``."""
     if _deadline_has_passed(request, _now(), _resolve_default_ttl()):
@@ -394,6 +417,19 @@ async def _refuse(
     reason: str | None = None,
 ) -> ApprovalError:
     """Write the audit row of a refused re-run and return *error* to raise."""
+    await _audit_refusal(operator, request, code=code, status=status, reason=reason)
+    return error
+
+
+async def _audit_refusal(
+    operator: Operator,
+    request: ApprovalRequest,
+    *,
+    code: str,
+    status: int,
+    reason: str | None = None,
+) -> None:
+    """Write the audit row of a refused re-run."""
     from meho_backplane.db.engine import get_sessionmaker
 
     extra: dict[str, Any] = {"result_status": "refused", "refusal": code}
@@ -415,7 +451,6 @@ async def _refuse(
         refusal=code,
         operator_sub=operator.sub,
     )
-    return error
 
 
 async def _refuse_reveal(operator: Operator, request: ApprovalRequest) -> RerunRevealRefusedError:
@@ -506,6 +541,7 @@ async def _claim_rerun(operator: Operator, request: ApprovalRequest) -> int | No
 
     result_status = ApprovalRequest.resume_result["status"].as_string()
     execution_outcome = ApprovalRequest.resume_result[("extras", "execution_outcome")].as_string()
+    error_code = ApprovalRequest.resume_result[("extras", "error_code")].as_string()
     async with get_sessionmaker()() as session:
         claimed = await session.execute(
             update(ApprovalRequest)
@@ -516,6 +552,8 @@ async def _claim_rerun(operator: Operator, request: ApprovalRequest) -> int | No
                 ApprovalRequest.resume_result.is_not(None),
                 func.coalesce(result_status, "") != "ok",
                 func.coalesce(execution_outcome, "") != UNCERTAIN_OUTCOME,
+                # The refusal of a blocked asker is final.
+                func.coalesce(error_code, "") != BLOCKED_ERROR_CODE,
             )
             .values(
                 resume_result=null(),
@@ -561,10 +599,9 @@ async def _rights_refusal(
 ) -> ApprovalError | None:
     """Refuse the re-run when a new call of *operator* made now would not run.
 
-    The steps of a multi-step operation are checked too, while
-    ``AGENT_GRANT_REQUIRED`` is ``on``, so a refused step refuses the re-run
-    before MEHO takes it. An operation MEHO does not find refuses the re-run
-    (``operation_not_found``).
+    The steps of a multi-step operation are checked too, so a refused step
+    refuses the re-run before MEHO takes it. An operation MEHO does not find
+    refuses the re-run (``operation_not_found``).
     """
     from meho_backplane.operations._lookup import lookup_descriptor, parse_connector_id
     from meho_backplane.operations.wait_when_set import raise_descriptor_for_call
@@ -599,7 +636,7 @@ async def _rights_refusal(
             preview_hash=request.preview_hash,
         )
         step_reason = None
-        if refusal is None and get_settings().agent_grant_required == "on":
+        if refusal is None:
             step_reason = await approved_step_refusal(
                 operator=operator,
                 descriptor=descriptor,
@@ -645,6 +682,16 @@ async def _check_rerun(
     person who asked (:mod:`meho_backplane.operations.approved_reveal`).
     After a failed run, that person sends a new request.
     """
+    if _refused_for_block(request):
+        # Also for a secret reveal or a call whose answer only the caller
+        # gets: the stored refusal names the block.
+        raise await _refuse(
+            operator,
+            request,
+            RerunNeedsNewApprovalError(request.id, RerunRefusal.ASKER_BLOCKED),
+            code=RerunRefusal.ASKER_BLOCKED.value,
+            status=_CONFLICT_STATUS_CODE,
+        )
     state = "secret_reveal" if waits_for_requester(request) else _not_failed_state(request)
     if state is not None:
         raise await _refuse(
@@ -756,6 +803,8 @@ async def rerun_failed_request(
         RerunRightsRefusedError: A new call of the caller would be refused now.
         RerunRoleTooLowError: The caller's role is below ``operator``.
         RerunRevealRefusedError: The params send ``reveal_secret: true``.
+        PrincipalBlockUnavailableError: A check finds the block list unreadable.
+            The refused re-run has its audit row.
     """
     from meho_backplane.db.engine import get_sessionmaker
     from meho_backplane.mcp.registry import role_at_least
@@ -772,7 +821,16 @@ async def rerun_failed_request(
         raise
     await _check_caller(operator, request, role_too_low=role_too_low)
 
-    effective_params, target, reveal_secret = await _check_rerun(operator, request, params)
+    try:
+        effective_params, target, reveal_secret = await _check_rerun(operator, request, params)
+    except PrincipalBlockUnavailableError:
+        # A check finds the block list unreadable: the re-run does not start, and
+        # the request stays failed. The route answers 503
+        # ``principal_block_check_unavailable``.
+        await _audit_refusal(
+            operator, request, code=UNAVAILABLE_ERROR_CODE, status=_UNAVAILABLE_STATUS_CODE
+        )
+        raise
     if asks_reveal(params) and not may_return_secret_values(operator):
         raise await _refuse_reveal(operator, request)
 

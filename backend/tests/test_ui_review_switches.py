@@ -703,6 +703,35 @@ def test_an_install_import_in_no_group_needs_a_platform_admin(
     assert len(_audit(OP_EDIT_OP)) == 1
 
 
+@pytest.mark.parametrize("role", [TenantRole.READ_ONLY, TenantRole.OPERATOR])
+def test_a_platform_admin_below_admin_gets_both_switches_of_a_row_in_no_group(
+    monkeypatch: pytest.MonkeyPatch, role: TenantRole
+) -> None:
+    """A platform admin counts as an Admin of the tenant, whatever their role group is."""
+    _install_import()
+    person = _person(monkeypatch, role, platform_admin=True)
+    try:
+        listed = person.get(f"{_REVIEW}/ungrouped").text
+        setting = _send(
+            person,
+            "PUT",
+            _hx(listed, "put", _SETTING),
+            {**_LOOSE, "enabled": "on", **_IN_NO_GROUP, **_AS_IMPORTED},
+        )
+        switched = _send(
+            person, "PATCH", _hx(listed, "patch", _SWITCH), {**_LOOSE, "is_enabled": "true"}
+        )
+    finally:
+        person.stop()
+
+    assert 'data-control="ungrouped_is_enabled"' in listed
+    assert listed.count('data-control="tenant_setting"') == 3
+    assert setting.status_code == 200, setting.text
+    assert _settings(_TENANT_A) == {_NO_GROUP_OP: True}
+    assert switched.status_code == 200, switched.text
+    assert _enabled(None)
+
+
 def test_a_switch_answers_with_the_table_and_a_line_that_is_not_ticked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1441,6 +1470,8 @@ async def _copy_import(connector: tuple[str, str, str], *, tenant_id: uuid.UUID 
         values.update(
             id=uuid.uuid4(), product=product, version=version, impl_id=impl_id, tenant_id=tenant_id
         )
+        if model is EndpointDescriptor and product != _PRODUCT:
+            values["rules_version"] = None
         return model(**{**values, **changed})
 
     async with get_sessionmaker()() as session:

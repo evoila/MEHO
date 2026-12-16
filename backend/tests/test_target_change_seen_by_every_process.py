@@ -52,6 +52,7 @@ from meho_backplane.operations._handler_resolve import (
 )
 from meho_backplane.runner.executor import execute_work_item
 from meho_backplane.runner.wire import ResolvedTargetDescriptor, RunnerPrincipal, RunnerWorkItem
+from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
 from meho_backplane.targets.resolver import resolve_target
 from meho_backplane.targets.schemas import Target
 
@@ -251,7 +252,8 @@ def _patch(client: TestClient, name: str, body: dict[str, Any]) -> Any:
 
 async def _read_target(name: str) -> Target:
     async with get_sessionmaker()() as session:
-        return await resolve_target(session, _TENANT, name)
+        with bound_target_view(WHOLE_TENANT):
+            return await resolve_target(session, _TENANT, name)
 
 
 def _github_connector(loads: list[str]) -> GitHubRestConnector:
