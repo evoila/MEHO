@@ -12,7 +12,8 @@ operation that reads them
 must still see the call as it was sent. :func:`stored_call_cannot_run`
 reads the store for it and leaves the stored copy in place, so the
 approved run still finds it. When the stored copy cannot be read, the
-call cannot run (:data:`STORED_CALL_UNREADABLE`).
+call cannot run (:data:`STORED_CALL_UNREADABLE`), with or without such a
+check.
 """
 
 from __future__ import annotations
@@ -65,16 +66,15 @@ async def stored_call_cannot_run(request: ApprovalRequest) -> str | None:
 
     The check gets the params and the preview of the call as the caller
     sent them and as MEHO built it: from the row, or from the encrypted
-    one-time store when the request has a stored copy. The store is only
-    read for an operation that has such a check. The call cannot run
+    one-time store when the request has a stored copy. The call cannot run
     (:data:`STORED_CALL_UNREADABLE`) when its stored copy cannot be read,
     or when the card shows another preview than the one MEHO built and the
     built one is not in the store: the check never decides on what the row
-    holds in their place. A card that is not an object counts as an empty
-    one (:func:`~meho_backplane.operations.approval_resume_checks.card_of`).
+    holds in their place, and the approved run could not act on them. This
+    holds for an operation with no check too. A card that is not an object
+    counts as an empty one
+    (:func:`~meho_backplane.operations.approval_resume_checks.card_of`).
     """
-    if not has_cannot_run_check(request.op_id):
-        return None
     params: Any = request.params
     card: Any = card_of(request)
     built_preview = False
@@ -88,4 +88,6 @@ async def stored_call_cannot_run(request: ApprovalRequest) -> str | None:
             built_preview = True
     if stored_preview_differs(card) and not built_preview:
         return STORED_CALL_UNREADABLE
+    if not has_cannot_run_check(request.op_id):
+        return None
     return await nobody_approves_reason(request.op_id, card, params, request.tenant_id, stored=True)

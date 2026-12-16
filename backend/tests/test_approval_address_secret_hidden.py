@@ -485,18 +485,16 @@ async def test_a_run_that_finds_no_built_preview_in_the_store_does_not_start(
     register_preview_builder(a.DOWNLOAD_OP_ID, _card)
     params = {"spec": _spec(a.with_query("sig", separator=";"))}
     row = await _wait(a.DOWNLOAD_OP_ID, params)
-    async with get_sessionmaker()() as s:
-        await discard_handoff(s, row.id, row.tenant_id)
-        await s.flush()
-        store_handoff(s, row.id, row.tenant_id, {"params": params, "resume_parent": None})
-        entry = (await s.scalars(select(ApprovalExecutionPayload))).one()
-        stored = await s.get(ApprovalRequest, row.id)
-        assert stored is not None
-        stored.execution_handle = entry.handle
-        await s.commit()
+    # Approved while the built preview was still stored; it is lost before the run.
+    approved = await h.approve(row.id)
+    await _replace_store_entry(approved, {"params": params, "resume_parent": None})
 
     with pytest.raises(ApprovalHandoffMissingError):
-        await _run(row.id)
+        await resume_dispatch_after_approval(
+            operator=h.operator(sub="op-approver"),
+            request=await h.request(row.id),
+            params=None,
+        )
 
     assert a.received == []
 
@@ -685,6 +683,49 @@ async def test_a_stored_call_whose_stored_copy_cannot_be_read_cannot_run(
     assert await stored_call_cannot_run(row) == STORED_CALL_UNREADABLE
 
     assert checks_seen == []
+
+
+@pytest.mark.parametrize("how", ["gone", "unreadable"])
+async def test_a_stored_call_of_an_operation_with_no_check_whose_stored_copy_is_lost_cannot_run(
+    ops: AsyncSession, how: str
+) -> None:
+    assert not grant_approval.has_cannot_run_check(a.DOWNLOAD_OP_ID)
+    row = await _wait(a.DOWNLOAD_OP_ID, {"source_address": a.with_login()})
+    assert row.execution_handle is not None
+    assert await stored_call_cannot_run(row) is None
+    if how == "gone":
+        async with get_sessionmaker()() as s:
+            await discard_handoff(s, row.id, row.tenant_id)
+            await s.commit()
+    else:
+        await _replace_store_entry(row, None)
+
+    assert await stored_call_cannot_run(row) == STORED_CALL_UNREADABLE
+
+
+async def test_a_stored_call_of_an_operation_with_no_check_and_a_lost_built_preview_cannot_run(
+    ops: AsyncSession,
+) -> None:
+    async def _card(ctx: PreviewContext) -> dict[str, Any]:
+        return {"after_spec": ctx.params["spec"]}
+
+    assert not grant_approval.has_cannot_run_check(a.DOWNLOAD_OP_ID)
+    register_preview_builder(a.DOWNLOAD_OP_ID, _card)
+    params = {"spec": _spec(a.with_query("sig", separator=";"))}
+    row = await _wait(a.DOWNLOAD_OP_ID, params)
+    assert row.proposed_effect[STORED_PREVIEW_DIFFERS] is True
+    await _replace_store_entry(row, {"params": params, "resume_parent": None})
+
+    assert await stored_call_cannot_run(await h.request(row.id)) == STORED_CALL_UNREADABLE
+
+
+async def test_a_call_of_an_operation_with_no_check_and_no_stored_copy_can_run(
+    ops: AsyncSession,
+) -> None:
+    row = await _wait(a.DOWNLOAD_OP_ID, {"name": "web"})
+    assert row.execution_handle is None
+
+    assert await stored_call_cannot_run(row) is None
 
 
 async def test_a_stored_call_whose_built_preview_is_not_in_the_store_cannot_run(

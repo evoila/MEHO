@@ -594,7 +594,10 @@ Two kinds of rows carry a keyed hash of a call's params:
     secret part of an address as `[REDACTED:url_secret]` and a declared
     param as `[REDACTED:param_name]`, and a card text that repeats an
     input text with such a part, or only the address inside it, shows it
-    with the secret part replaced. This holds for every form in the list
+    with the secret part replaced. Every other card text is read for a
+    secret part of an address too, so an address that the preview parsed
+    out of quotes or escapes (YAML in single quotes, JSON with `\/`) shows
+    it replaced. This holds for every form in the list
     above. Two map keys that read the same after the replacement stay
     two entries: the later one gets ` (2)` at its end. What MEHO itself
     writes on the card keeps its value: who asked and through which
@@ -616,7 +619,8 @@ Two kinds of rows carry a keyed hash of a call's params:
     `operations/approval_stored_call.py`). When it cannot read them, or
     when the card shows another preview and the built one is not in the
     handoff, it answers that the call cannot run, on its own, before the
-    check runs: no one may approve it, and a new request is needed. The REST and MCP approval tools leave the two
+    check runs: no one may approve it, and a new request is needed. It
+    reads the handoff for an operation with no such check too. The REST and MCP approval tools leave the two
     card keys `stored_preview_differs` and `call_facts` out.
     The approved run reads the params from the
     handoff once and checks them against `params_hash`. A re-run of a

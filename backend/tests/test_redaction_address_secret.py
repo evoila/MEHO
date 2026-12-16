@@ -295,6 +295,7 @@ def test_a_card_map_with_keys_that_are_no_text_keeps_them() -> None:
 
 
 def test_the_card_echo_hides_the_address_and_the_other_fields_stay() -> None:
+    # A card text shaped like a login is hidden even when no input holds it.
     params = {"source_address": a.with_login(scheme=None, slashes=False), "name": "web"}
     card = {
         "op_class": "write",
@@ -310,7 +311,7 @@ def test_the_card_echo_hides_the_address_and_the_other_fields_stay() -> None:
     assert shown == {
         "op_class": "write",
         "params_echo": hidden,
-        "preview": {"params_echo": hidden, "user": {"id": "f:directory-7:p@" + a.HOST}},
+        "preview": {"params_echo": hidden, "user": {"id": _M + "@" + a.HOST}},
     }
     assert card["params_echo"] == params
 
@@ -598,3 +599,31 @@ def test_card_for_store_stays_fast_with_many_repeated_addresses() -> None:
     assert "pw0" not in repr(stored)
     assert "pw1499" not in repr(stored)
     assert elapsed < 2.0, f"card_for_store took {elapsed:.2f}s for 1500 addresses"
+
+
+def _signed_link() -> str:
+    """An address whose last query parameter is the secret ``sig``."""
+    return "https://" + a.HOST + "/a?sig=" + a.VALUE
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param("source: '" + _signed_link() + "'\n", id="single-quoted-yaml"),
+        pytest.param('{"source": "' + _signed_link().replace("/", "\\/") + '"}', id="escaped-json"),
+    ],
+)
+def test_a_preview_parsed_from_an_input_that_quotes_or_escapes_the_address_shows_no_secret(
+    written: str,
+) -> None:
+    params = {"manifest": written}
+    built = {"source": _signed_link(), "count": 2}
+    card = {"preview": built, "params_echo": params}
+
+    stored, kept = card_for_store(card, op_id="example.none", params=params, resume_parent=None)
+
+    assert a.VALUE not in repr(stored)
+    assert stored["preview"] == {"source": _signed_link().replace(a.VALUE, _M), "count": 2}
+    assert stored[STORED_PREVIEW_DIFFERS] is True
+    assert kept == built
+    assert approved_card(stored, {"params": params, "preview": kept})["preview"] == built

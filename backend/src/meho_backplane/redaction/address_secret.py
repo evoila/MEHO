@@ -46,7 +46,6 @@ __all__ = [
     "distinct_keys",
     "hide_address_secrets",
     "holds_address_secret",
-    "secret_parts",
 ]
 
 #: What replaces a secret part of an address. The same text as the
@@ -293,22 +292,4 @@ def address_texts(node: Any, found: dict[str, str] | None = None) -> dict[str, s
     elif isinstance(node, (list, tuple)):
         for item in node:
             address_texts(item, found)
-    return found
-
-
-def secret_parts(node: Any, found: set[str] | None = None) -> set[str]:
-    """Each secret part of an address in the texts of *node*, as it is written there.
-
-    Reads the values and the keys of a map, at any depth.
-    """
-    found = set() if found is None else found
-    if isinstance(node, str):
-        found.update(node[start:end] for start, end in _spans(node))
-    elif isinstance(node, Mapping):
-        for key, value in node.items():
-            secret_parts(key, found)
-            secret_parts(value, found)
-    elif isinstance(node, (list, tuple)):
-        for item in node:
-            secret_parts(item, found)
     return found

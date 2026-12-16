@@ -14,8 +14,9 @@ stored, :func:`card_without_secret_inputs` replaces three things:
 * in every other text of the card: an input text, or an address inside
   an input text, that the card repeats and that holds a secret part of an
   address (:func:`~meho_backplane.redaction.address_secret.address_texts`).
-  The card shows it with the secret part replaced. A card text that holds
-  such a secret part in another writing is read by the address rule itself.
+  The card shows it with the secret part replaced. Then the address rule
+  reads every such text, so an address written in another way (in quotes,
+  or escaped) shows no secret part either.
 
 What MEHO itself writes on the card keeps its value: who asked, through
 which tool and on which per-call host (:data:`_OWN_KEYS`), and the ``grant`` block of a
@@ -47,7 +48,6 @@ from meho_backplane.redaction.address_secret import (
     address_texts,
     distinct_keys,
     hide_address_secrets,
-    secret_parts,
 )
 
 __all__ = [
@@ -116,43 +116,31 @@ class _SecretInputs:
     repeats: Mapping[str, str]
     #: Single-pass matcher for all entries of :attr:`repeats`, or ``None``.
     repeats_re: re.Pattern[str] | None
-    #: Single-pass matcher for any secret part itself, or ``None``.
-    parts_re: re.Pattern[str] | None
 
     @classmethod
     def of(cls, *inputs: Any, hidden_value: Any = None) -> _SecretInputs:
         repeats: dict[str, str] = {}
-        parts: set[str] = set()
         for node in inputs:
             address_texts(node, repeats)
-            secret_parts(node, parts)
         if hidden_value is not None:
             _hidden_texts(hidden_value, repeats)
         ordered = dict(sorted(repeats.items(), key=lambda item: -len(item[0])))
         repeats_re = re.compile("|".join(re.escape(key) for key in ordered)) if ordered else None
-        ordered_parts = sorted(parts, key=len, reverse=True)
-        parts_re = (
-            re.compile("|".join(re.escape(part) for part in ordered_parts))
-            if ordered_parts
-            else None
-        )
-        return cls(ordered, repeats_re, parts_re)
+        return cls(ordered, repeats_re)
 
     def shown(self, text: str) -> str:
         """*text* as the card shows it.
 
-        A repeated input text shows its shown form in one pass. A text that
-        still holds a secret part of an input (the card wrote the address in
-        another way) is read by the address rule itself.
+        A repeated input text shows its shown form in one pass. Then the
+        address rule reads every text: the card may write an input address
+        in another way (a quote, an escape) that no input text matches.
         """
         exact = self.repeats.get(text)
         if exact is not None:
             text = exact
         elif self.repeats_re is not None:
             text = self.repeats_re.sub(lambda m: self.repeats[m.group(0)], text)
-        if self.parts_re is not None and self.parts_re.search(text) is not None:
-            text = hide_address_secrets(text)[0]
-        return text
+        return cast(str, hide_address_secrets(text)[0])
 
 
 def _without_repeats(node: Any, inputs: _SecretInputs) -> tuple[Any, bool]:
