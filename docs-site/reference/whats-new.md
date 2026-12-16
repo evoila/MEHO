@@ -12,16 +12,17 @@ notes.
 ## [v0.50.2](https://github.com/evoila/meho/releases/tag/v0.50.2) — 2026-12-16
 
 - **Policy and run-approvals pages in the web console.** View, diff, import,
-  and explain policy files on `/ui/policy`, and list, inspect, or revoke run
-  approvals on `/ui/run-approvals`.
-- **Fast policy imports on large catalogs.** Policy validate, diff, and
-  import now batch database reads up front instead of querying per
-  operation, eliminating multi-minute imports and log floods on installs
-  with thousands of operations.
-- **Pending approvals stay newest-first.** Both the Pending approvals list
-  and the slide-out bell panel now keep newest requests at the top by
-  default; oldest-first ordering applies only when filtering a specific
-  change ticket (`work_ref`) or picking `oldest` explicitly.
+  and explain the tenant policy file on `/ui/policy`, and list, inspect,
+  approve, or revoke run approvals on `/ui/run-approvals`.
+- **Fast policy imports on large catalogs.** Policy validate skips the
+  run-list sweep, and policy diff and import batch database reads up front
+  instead of querying per operation, cutting multi-minute imports and log
+  floods on installs with thousands of operations.
+- **Pending approvals stay newest-first.** The Pending approvals list now
+  starts newest-first by default and the slide-out bell panel is always
+  newest-first; oldest-first ordering applies on the Pending list only when
+  filtering a specific change ticket (`work_ref`) with two or more pending
+  requests or picking `oldest` explicitly.
 - **Patch version imports keep safety rules.** Importing an API file under a
   patch label (such as `9.0.2`) now applies the matching catalog version's
   safety rules (`9.0`) without changing the connector name or grants, and

@@ -109,27 +109,29 @@ upgrade table in `docs/deploying.md`. The upgrade runs 1 database migration
 
 ### Added
 - **Web console `/ui/policy` editor and `/ui/run-approvals` page:** Manage
-  tenant and install policy files directly from the web console (view the
-  active grid, preview diffs, import YAML, inspect history, and run inline
-  `explain` checks) and list, inspect, approve, or revoke run approvals on
-  the new `/ui/run-approvals` page (#8173).
+  the tenant policy file directly from the web console (view the active
+  grid, preview diffs, import YAML, inspect history, and run inline
+  `explain` checks; install policy remains on the CLI and REST) and list,
+  inspect, approve, or revoke run approvals on the new `/ui/run-approvals`
+  page (#8173).
 - **Policy console and policy-plan test coverage:** Added browser flow tests
   for `/ui/policy` and `/ui/run-approvals` (#8176) and extended the live
   policy-plan runner to cover high-risk target escalation, imported
-  operation levels, and destructive standing-grant refusal (#8178).
+  operation levels, and destructive calls still waiting for approval despite
+  a standing grant (#8178).
 
 ### Fixed
 - **Batched policy import and preview reads:** Batched descriptor, override,
-  grant, and run-approval reads up front during policy diff and import
-  (falling back only for rare multi-row or inaccessible cases), eliminating
-  multi-minute imports and per-operation log spam on large catalogs, and
-  skipped the full-catalog sweep on `/api/v1/policy/validate` and
-  `/api/v1/policy/explain` with inline files (#8180).
+  and grant reads up front during policy diff and import (falling back only
+  for rare multi-row or inaccessible cases), cutting multi-minute imports
+  and per-operation log spam on large catalogs, and skipped the run-list
+  sweep on `/api/v1/policy/validate` (#8180).
 - **Pending approvals stay newest-first by default:** Kept the `/ui/approvals`
-  Pending tab and slide-out panel sorted newest-first even when a multi-step
-  change ticket has pending requests; oldest-first auto-sorting now applies
-  only when filtering by a specific `work_ref` ticket (or explicitly choosing
-  `?order=oldest`) (#8190).
+  Pending tab newest-first by default and kept the slide-out bell panel
+  always newest-first even when a multi-step change ticket has pending
+  requests; oldest-first auto-sorting now applies only on the Pending tab
+  when filtering by a specific `work_ref` ticket with two or more pending
+  requests (or explicitly choosing `?order=oldest`) (#8190).
 - **Patch version labels keep catalog safety rules on import:** Importing an
   API file under a patch label (such as `9.0.2`) now resolves the matching
   catalog version (`9.0`) for allow lists, floors, and overlays, stores
