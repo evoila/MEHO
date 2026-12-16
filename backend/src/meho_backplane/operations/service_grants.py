@@ -67,7 +67,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from fnmatch import fnmatchcase
 from glob import escape as glob_escape
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import structlog
 from sqlalchemy import func, or_, select, update
@@ -102,12 +102,17 @@ from meho_backplane.operations.card_reads import card_reads_open, remembered
 from meho_backplane.operations.credential_read import has_credential_read_floor
 from meho_backplane.operations.role_floors import role_floor_denial
 from meho_backplane.operations.service_grant_schemas import ServiceGrantCreate, ServiceGrantRead
+from meho_backplane.policy.approve_rule import may_approve, roles_in_words, roles_that_may_approve
 from meho_backplane.policy.explain_asker import WHAT_IF_SUB, WHAT_IF_SUB_REFUSAL
+
+if TYPE_CHECKING:
+    from meho_backplane.policy.approvals_part import Role
 
 __all__ = [
     "CREDENTIAL_CARD_LINE",
     "CREDENTIAL_CLASSES",
     "CREDENTIAL_USE_CARD_LINE",
+    "GrantApproveRuleError",
     "GrantValidationError",
     "ServicePrincipalGrantService",
     "always_wait_grant_reason",
@@ -169,6 +174,20 @@ class GrantRoleFloorError(GrantValidationError):
     maps this to HTTP 403 ``role_floor_required``. It subclasses
     :class:`GrantValidationError`, so a caller that catches that one still
     refuses the grant.
+    """
+
+
+class GrantApproveRuleError(GrantValidationError):
+    """The person who makes the grant may not approve the calls it covers.
+
+    A standing grant approves the service principal's calls ahead of time,
+    so its maker must be a person the one approve rule
+    (:func:`~meho_backplane.policy.approve_rule.may_approve`) lets approve
+    such a call: the same role table and the same stricter entries of the
+    stored policy files (``approvals.levels``, ``approvals.operations``).
+    The REST route maps this to HTTP 403 ``approval_group_required``. It
+    subclasses :class:`GrantValidationError`, so a caller that catches that
+    one still refuses the grant.
     """
 
 
@@ -610,13 +629,8 @@ def _marked_refusal(op_id: str, descriptor: EndpointDescriptor) -> str | None:
     return None
 
 
-async def _level_refusal(
-    tenant_id: uuid.UUID, op_id: str, descriptor: EndpointDescriptor, target: Any, cover: str
-) -> str | None:
-    """Why the level in force keeps a *cover* from *op_id* on *target*, or ``None``."""
-    from meho_backplane.operations.call_level import call_level
-
-    level = await call_level(tenant_id, descriptor, target)
+def _level_refusal(op_id: str, level: Any, target: Any, cover: str) -> str | None:
+    """Why the level in force *level* keeps a *cover* from *op_id* on *target*, or ``None``."""
     if level.level == "destructive":
         where = " on this target" if target is not None else ""
         return (
@@ -651,10 +665,41 @@ async def cover_refusal_by_level(
     caller gives, may get a cover. *target* is the one target the cover
     names, so its high-risk mark counts.
     """
+    from meho_backplane.operations.call_level import call_level
+
     marked = _marked_refusal(op_id, descriptor)
     if marked is not None:
         return marked
-    return await _level_refusal(tenant_id, op_id, descriptor, target, cover)
+    level = await call_level(tenant_id, descriptor, target)
+    return _level_refusal(op_id, level, target, cover)
+
+
+async def _check_approve_rule(
+    tenant_id: uuid.UUID, payload: ServiceGrantCreate, level: str, creator: Role
+) -> None:
+    """Refuse a grant whose maker may not approve the calls it covers.
+
+    The one approve rule decides, as for a person who approves a waiting
+    call: the maker's role (*creator*), the level in force *level* of a call
+    of the operation on the grant's one target (or on no target), and the
+    stricter entries of the stored policy files of the install and the
+    tenant. The relation is ``own_agent``: the maker becomes one of the
+    people behind the service login's calls the grant covers.
+    """
+    from meho_backplane.operations.approval_queue import load_approve_policy
+
+    stricter = (await load_approve_policy(tenant_id)).stricter(payload.op_id)
+    answer = may_approve(creator, level, relation="own_agent", stricter=stricter)
+    if answer.yes:
+        return
+    why = ""
+    if stricter.not_readable_in:
+        why = f" The stored policy of {stricter.not_readable_in} cannot be read."
+    who = roles_in_words(roles_that_may_approve(level, relation="own_agent", stricter=stricter))
+    raise GrantApproveRuleError(
+        f"a standing grant for {payload.op_id!r} approves its {level} calls ahead of time, "
+        f"so only a person who may approve them may make it: {who} (rule {answer.rule}).{why}"
+    )
 
 
 async def _review_by_level(
@@ -662,24 +707,30 @@ async def _review_by_level(
     payload: ServiceGrantCreate,
     descriptor: EndpointDescriptor,
     creator_role: TenantRole,
+    creator: Role,
 ) -> None:
     """The create check for an operation that declares all nine facts.
 
-    Refused when the maker lacks the operation's role, and when no grant
-    can cover a call of the operation (:func:`cover_refusal_by_level`). A
-    grant that names one target is checked with that target, so its
+    Refused when the maker lacks the operation's role, when no grant can
+    cover a call of the operation (:func:`cover_refusal_by_level`), and
+    when the maker may not approve such a call (:func:`_check_approve_rule`).
+    A grant that names one target is checked with that target, so its
     high-risk mark counts; a target the maker's tenant does not have is
     refused.
     """
+    from meho_backplane.operations.call_level import call_level
+
     marked = _marked_refusal(payload.op_id, descriptor)
     if marked is not None:
         raise GrantValidationError(marked)
     _check_creator_role(payload, creator_role)
     _validate_expires_at(payload.expires_at)
     target = await _named_target(tenant_id, payload.target_id)
-    refusal = await _level_refusal(tenant_id, payload.op_id, descriptor, target, "standing grant")
+    level = await call_level(tenant_id, descriptor, target)
+    refusal = _level_refusal(payload.op_id, level, target, "standing grant")
     if refusal is not None:
         raise GrantValidationError(refusal)
+    await _check_approve_rule(tenant_id, payload, level.level, creator)
 
 
 async def _resolve_descriptor_for_classification(
@@ -828,6 +879,7 @@ class ServicePrincipalGrantService:
         *,
         from_console: bool = False,
         creator_role: TenantRole = TenantRole.OPERATOR,
+        creator_platform_admin: bool = False,
     ) -> ServiceGrantRead:
         """Create one standing grant row after the full create-time review.
 
@@ -841,8 +893,17 @@ class ServicePrincipalGrantService:
         op with a role floor needs at least that role
         (:exc:`GrantRoleFloorError`). The default is the lowest role that
         makes grants, so a caller that does not pass it is held to the floor.
+        ``creator_platform_admin`` says the maker is a platform admin. The
+        maker must also be a person the one approve rule lets approve the
+        calls the grant covers (:exc:`GrantApproveRuleError`).
         """
-        await self._review(tenant_id, payload, from_console=from_console, creator_role=creator_role)
+        await self._review(
+            tenant_id,
+            payload,
+            from_console=from_console,
+            creator_role=creator_role,
+            creator_platform_admin=creator_platform_admin,
+        )
         sessionmaker = get_sessionmaker()
         async with sessionmaker() as session:
             entry = await self._insert(session, tenant_id, created_by_sub, payload)
@@ -871,6 +932,7 @@ class ServicePrincipalGrantService:
         *,
         from_console: bool,
         creator_role: TenantRole,
+        creator_platform_admin: bool = False,
     ) -> type[ServicePrincipalGrant]:
         """Run the full create-time review; return the table the grant goes in.
 
@@ -879,9 +941,17 @@ class ServicePrincipalGrantService:
 
         Opens no session of its own except the descriptor lookup, so a
         caller may run it before it writes. The role floor of the op is
-        checked against *creator_role* here, so every path that makes a
-        grant checks it.
+        checked against *creator_role* here, and the one approve rule
+        against the maker's role, so every path that makes a grant checks
+        both.
         """
+        from meho_backplane.operations.approval_queue import approver_role_of
+        from meho_backplane.operations.call_level import call_level
+
+        creator = approver_role_of(
+            creator_role,
+            platform_admin=creator_platform_admin and creator_role == TenantRole.TENANT_ADMIN,
+        )
         if payload.principal_sub == WHAT_IF_SUB:
             raise GrantValidationError(WHAT_IF_SUB_REFUSAL)
         _reject_wildcards(payload)
@@ -889,7 +959,7 @@ class ServicePrincipalGrantService:
             tenant_id, payload.connector_id, payload.op_id
         )
         if descriptor is not None and not leaves_out_a_fact(descriptor):
-            await _review_by_level(tenant_id, payload, descriptor, creator_role)
+            await _review_by_level(tenant_id, payload, descriptor, creator_role, creator)
             return ServicePrincipalGrant
         credential_reason = credential_refusal(payload.op_id)
         if credential_reason is not None:
@@ -913,6 +983,14 @@ class ServicePrincipalGrantService:
         )
         if delete_reason is not None:
             raise GrantValidationError(delete_reason)
+        # An operation MEHO cannot find yet counts as ``dangerous``: the
+        # highest level a grant ever covers, since a ``destructive`` call
+        # always waits for a person.
+        level = "dangerous"
+        if descriptor is not None:
+            target = await _named_target(tenant_id, payload.target_id)
+            level = (await call_level(tenant_id, descriptor, target)).level
+        await _check_approve_rule(tenant_id, payload, level, creator)
         return ServicePrincipalGrant
 
     async def _insert(

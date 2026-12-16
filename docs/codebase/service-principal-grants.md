@@ -376,6 +376,20 @@ the role from the helper (`Operator.effective_tenant_role`), so a platform
 admin is not refused below the floor, whatever their role group in the
 tenant is. The grant writes of the console need `tenant_admin` anyway.
 
+**The approve rule.** A grant approves the service principal's calls ahead
+of time, so its maker must be a person who may approve such a call. After
+the other checks, `_review` asks the one approve rule
+(`policy/approve_rule.py`, `may_approve`) with the maker's role (a platform
+admin counts as Platform Admin, from `creator_platform_admin`), the level in
+force of a call of the op on the grant's one target (or on no target), and
+the stricter entries of the stored policy files of the install and the
+tenant (`approvals.levels`, `approvals.operations`). So with
+`approvals.levels.dangerous: Admin` an Operator cannot make a grant for a
+`dangerous` op; an Admin can. An op MEHO cannot find yet counts as
+`dangerous`, the highest level a grant ever covers. A refusal raises
+`GrantApproveRuleError` (a `GrantValidationError`); REST answers 403
+`approval_group_required: ...` with the roles that may make it.
+
 **A grant over the target writes.** `targets.register` and
 `targets.update` mark `host` and `fqdn` as addresses MEHO connects to.
 Both declare all nine facts, so the level decides. `targets.register` is
@@ -772,7 +786,9 @@ or a runner gets 403 `human_principal_required` (the same check
 routes and the agent-grant create / elevate routes use, #4616). List and
 show keep the role check alone. Create also checks the op's role floor
 (see "Role floor" above): an `operator` gets 403 `role_floor_required` for
-`targets.register` and the `topology.*` writes.
+`targets.register` and the `topology.*` writes. Create also asks the one
+approve rule (see "The approve rule" above): a person whose role may not
+approve the calls the grant covers gets 403 `approval_group_required`.
 
 | Verb | Path | Purpose |
 |---|---|---|
