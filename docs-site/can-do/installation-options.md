@@ -13,7 +13,7 @@ After the install, the steps to use MEHO are the same.
 |---|---|---|
 | **Helm chart** on your Kubernetes or OpenShift | Teams that run their own Kubernetes | **Available.** You can use it today. |
 | **Linux install with a built-in Kubernetes** | Hyper-V, cloud VMs, physical servers, sites with no internet | **Available, in testing.** Each release has one download and one install script. Use it for tests and pilots. Ask evoila before you use it in production. |
-| **Appliance** (one OVA file for VMware) | VMware and VCF teams | **In progress, not released.** The build script exists, but there is no download. Ask evoila. |
+| **Appliance** (one OVA file for VMware) | VMware and VCF teams | **Available, in testing.** Each appliance release is one OVA to download. Use it for tests and pilots. Ask evoila before you use it in production. |
 
 ## Product versions
 
@@ -21,13 +21,13 @@ After the install, the steps to use MEHO are the same.
   [install trail](../install/index.md) lists what you need.
 - **Linux install:** x86-64 with systemd. Ubuntu 24.04 is tested.
   Another Linux with systemd gets a "not tested" warning.
-- **Appliance:** VMware vSphere. Details come with the release.
+- **Appliance:** vSphere 8 or VCF 9.
 
 ## State
 
 - Helm chart: available.
 - Linux install: available, in testing.
-- Appliance: in progress, not released.
+- Appliance: available, in testing.
 
 ## Operator guide
 

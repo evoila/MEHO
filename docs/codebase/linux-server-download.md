@@ -203,7 +203,7 @@ style archive of the same image gave `sha256:f2d5f776…`.
 
 | Trigger | What is built | Result |
 | --- | --- | --- |
-| `workflow_call` from `cli-release.yml`, on a `v*` tag | the tag: chart `<version>`, image `v<version>`, the CLI archive that the `release` job uploads as the artifact `meho-cli-linux-amd64` (checked against GoReleaser's `SHA256SUMS`) | the job `publish` signs `SHA256SUMS-linux` (`cosign sign-blob`, keyless) and attaches the tar, `SHA256SUMS-linux` and `SHA256SUMS-linux.cosign.bundle` to the release |
+| `workflow_call` from `cli-release.yml`, on a `v*` tag | the tag: chart `<version>`, image `v<version>`, the CLI archive that the `release` job uploads as the artifact `meho-cli-linux-amd64` (checked against GoReleaser's `SHA256SUMS`) | the job `publish` signs `SHA256SUMS-linux` (`cosign sign-blob`, keyless) and attaches the tar, `SHA256SUMS-linux` and `SHA256SUMS-linux.cosign.bundle` to the release; then `deploy/appliance/release-notes-download.sh` adds their links to the release notes |
 | `workflow_dispatch` on `main` | the main commit: the chart `0.1.<date>-<short sha>` that `chart.yml` published for it, the image `sha-<commit>`, and a CLI built from the commit | the workflow artifact `meho-linux-download` (tar and `SHA256SUMS-linux`), kept 3 days; no release changes |
 
 Every action is pinned by SHA. The workflow default is `contents: read`.

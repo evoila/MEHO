@@ -33,7 +33,7 @@ Start at the first question and stop at the first "yes".
 
 | Form | You bring | State |
 |---|---|---|
-| [1. VMware appliance](form-1-vmware-appliance.md) | A vCenter, a name, an address, DNS and a time server | In progress, not released. |
+| [1. VMware appliance](form-1-vmware-appliance.md) | A vCenter, a name, an address, DNS and a time server | Available, in testing. |
 | [2. Linux server](form-2-linux-server.md) | One Linux server with a DNS name | Available, in testing. |
 | [3. Your Kubernetes](form-3-your-kubernetes.md) | A Kubernetes cluster, an ingress controller, a storage class and a DNS name | Available. |
 
@@ -41,7 +41,7 @@ Start at the first question and stop at the first "yes".
 
 | Form | Tested | Should work, not tested |
 |---|---|---|
-| 1. VMware appliance | In progress, not released. | VMware vSphere, as the release notes say when it ships. |
+| 1. VMware appliance | vSphere 8 and VCF 9. | Ask evoila about other versions. |
 | 2. Linux server | Ubuntu 24.04 on x86-64. | Another Linux with systemd. The install shows a "not tested" warning and goes on. |
 | 3. Your Kubernetes | Kubernetes 1.28 or newer on kind, and on RKE2 (the Kubernetes inside form 2). VKS (vSphere Kubernetes Service) on VMware Cloud Foundation 9.1 with Kubernetes 1.35, and on vSphere 8 (VMware Cloud Foundation 5.2) with Kubernetes 1.32. | Other Kubernetes that follow the standard, and OpenShift. |
 

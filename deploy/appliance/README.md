@@ -14,6 +14,7 @@ first start `docs/codebase/appliance-firststart.md`.
 | `os-packages-keyring.sh` | Checks `os-packages-key.asc` and makes the package `meho-os-packages-keyring` from it, which the OVA and every OS-package file get. So an update brings a new key. |
 | `os-packages-key.asc` | evoila's public key for the OS-package file (during a key change also the next key), which step 3 puts into the OVA as the package `meho-os-packages-keyring`. Only the public key; the release owner keeps the secret key (`docs/RELEASING.md`). |
 | `upload-release.sh` | Uploads the release files to Google Cloud Storage, one folder per release. |
+| `release-notes-download.sh` | Adds the download links of form 1 (after the upload) or form 2 (after `linux-download.yml` attached it) to the notes of a GitHub release, once. |
 | `rewrite-ovf.sh` | Puts our product section and the OVF transports into the exported `.ovf`. |
 | `product-section.xml` | The wizard fields of the import in vCenter. |
 | `firststart/` | Runs once at the appliance's first boot: reads the wizard fields (or, without them, asks on the VM console), sets up the machine, installs the core from the disk. Also the console banner. |

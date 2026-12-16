@@ -232,6 +232,12 @@ jobs:
       # Mint the GitHub OIDC token for cosign keyless signing.
       id-token: write
     steps:
+      - name: Checkout
+        # Only for deploy/appliance/release-notes-download.sh (last step).
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Get the download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
@@ -275,3 +281,11 @@ jobs:
             ${{ runner.temp }}/download/SHA256SUMS-linux
             ${{ runner.temp }}/download/SHA256SUMS-linux.cosign.bundle
           fail_on_unmatched_files: true
+
+      - name: Add the download links to the release notes
+        # After the attach, so the links work when they appear. A second run
+        # finds its section and changes nothing.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: deploy/appliance/release-notes-download.sh "${TAG}" form-2

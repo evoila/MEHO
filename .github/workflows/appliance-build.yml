@@ -421,7 +421,8 @@ jobs:
     timeout-minutes: 60
     environment: release-upload
     permissions:
-      # write: only for the marker file on the GitHub release (last step).
+      # write: only for the marker file and the download links on the
+      # GitHub release.
       contents: write
       # The GitHub sign-in token for the Google Cloud sign-in and cosign.
       id-token: write
@@ -510,3 +511,11 @@ jobs:
         run: |
           set -euo pipefail
           deploy/appliance/upload-release.sh "${TAG#v}" "${RUNNER_TEMP}/ova"
+
+      - name: Add the download links to the release notes
+        # After the upload, so the links work when they appear. A second run
+        # finds its section and changes nothing.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEHO_RELEASE_BUCKET: ${{ vars.MEHO_RELEASE_BUCKET }}
+        run: deploy/appliance/release-notes-download.sh "${TAG}" form-1 "${MEHO_RELEASE_BUCKET}"

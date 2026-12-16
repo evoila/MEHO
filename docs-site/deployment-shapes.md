@@ -10,7 +10,7 @@ This is the normal way. You can connect your own PostgreSQL or secret
 store instead; the
 [install trail](install/index.md#part-b-bring-your-own-parts-expert-path) says how. The
 Helm chart is available. The Linux server install is available, in
-testing. The VMware appliance is in progress, not released. Every shape
+testing. The VMware appliance is available, in testing. Every shape
 below applies to all three.
 
 The five shapes below are not five products and not five installs — they are the five ways real estates

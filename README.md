@@ -16,6 +16,9 @@ versioned docs site (install, client setup, task guides) and the primary
 entry point for operators. It builds from `docs-site/`; the `docs/` tree
 in this repo is separate, contributor-facing material.
 
+**Download:** the VMware appliance and the Linux server install are in
+[Download](#download) below.
+
 ## The problem
 
 AI agents are getting good enough to *do* infrastructure work — roll a
@@ -225,6 +228,10 @@ MEHO ships as five operator-facing artefacts:
 - **Linux server download** — `meho-linux-X.Y.Z-amd64.tar`, attached to
   every release. It installs MEHO on a plain Linux server. This install
   is available, in testing.
+- **VMware appliance** — `meho-appliance-X.Y.Z.ova`, a ready-made VM for
+  vCenter. The OVA is too big for a GitHub release, so it is in a public
+  Google Cloud Storage bucket. Available, in testing. See
+  [Download](#download).
 
 The agent runtime (Claude Code, Cursor, …) lives outside the deploy
 contract — operators bring their own MCP client.
@@ -253,6 +260,27 @@ contract — operators bring their own MCP client.
   it in your own network; the chart brings PostgreSQL, Keycloak and
   OpenBao, or connects to yours).
 
+## Download
+
+Two install forms come as a download. Both need no internet on the
+machine you install. Check every file with its signed checksum file
+before you install: the guides show how.
+
+| Install form | For | Download |
+|---|---|---|
+| **Form 1: VMware appliance (OVA)** | VMware vSphere and VMware Cloud Foundation | Newest appliance, v0.50.1: [OVA](https://storage.googleapis.com/meho-appliance-releases/0.50.1/meho-appliance-0.50.1.ova) (about 3 GB) · [OS updates](https://storage.googleapis.com/meho-appliance-releases/0.50.1/meho-appliance-0.50.1-os-packages.tar) · [SHA256SUMS](https://storage.googleapis.com/meho-appliance-releases/0.50.1/SHA256SUMS) · [signature](https://storage.googleapis.com/meho-appliance-releases/0.50.1/SHA256SUMS.cosign.bundle) |
+| **Form 2: Linux server** | Hyper-V, cloud VMs, physical servers, sites with no internet | `meho-linux-X.Y.Z-amd64.tar` with `SHA256SUMS-linux` and its signature, on [the newest release](https://github.com/evoila/meho/releases/latest) |
+
+Both forms are available and in testing. Use them for tests and pilots,
+and talk to evoila before you run them in production.
+
+- Guides: [Form 1: the VMware appliance](https://evoila.github.io/meho/latest/install/form-1-vmware-appliance/)
+  and [Form 2: the Linux server](https://evoila.github.io/meho/latest/install/form-2-linux-server/).
+- The notes of each [release](https://github.com/evoila/meho/releases)
+  list its download links. The appliance is built and tested after the
+  release, so the form-1 links come some hours later, and a release can
+  have no appliance yet.
+
 ## Deploy
 
 ### Try it on your laptop (kind, about 30 minutes)
@@ -280,8 +308,8 @@ with an ingress controller. Since v0.45.0 the chart brings its own
 PostgreSQL, Keycloak and OpenBao and connects MEHO to them. To use your
 own, set `corePostgres.enabled`, `coreKeycloak.enabled` or
 `coreVault.enabled` to `false` and fill the matching values. A Linux
-server install is available, in testing. The VMware appliance is in
-progress, not released.
+server install and the VMware appliance are available, in testing: see
+[Download](#download).
 
 ```bash
 helm upgrade --install meho oci://ghcr.io/evoila/meho-chart \

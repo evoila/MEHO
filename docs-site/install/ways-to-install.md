@@ -16,7 +16,7 @@ ends with a working login.
 |---|---|---|
 | **Helm chart on your Kubernetes** | Teams that run their own Kubernetes or OpenShift | **Available.** Follow the [standard install](index.md#part-a-standard-install). |
 | **A plain Linux server** | Hyper-V, cloud VMs, physical servers, sites with no internet | **Available, in testing.** One download with everything inside and one install script. It sets up a small built-in Kubernetes (RKE2) that you never manage yourself. See [The Linux server install](#the-linux-server-install) below. |
-| **A VMware appliance (OVA)** | VMware and VCF teams | **In progress, not released.** You import one OVA into vCenter, fill in name, address, DNS and time server, and start it. Everything is inside. No internet needed. |
+| **A VMware appliance (OVA)** | VMware and VCF teams | **Available, in testing.** You import one OVA into vCenter, fill in name, address, DNS and time server, and start it. Everything is inside. No internet needed. |
 
 **Which one is right for you?** If you run Kubernetes, use the Helm
 chart. If you do not, try the Linux server install, and talk to evoila
