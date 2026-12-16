@@ -52,6 +52,7 @@ from meho_backplane.operations.dead_handler_sweep import handler_ref_resolves
 
 __all__ = [
     "CODE_NOT_INSTALLED_ERROR",
+    "code_may_be_missing",
     "code_missing_connectors",
     "connector_code_missing",
     "handler_imports",
@@ -168,6 +169,13 @@ async def connector_code_missing(
     return _code_missing(product, version, rows)
 
 
+def code_may_be_missing(row: EndpointDescriptor) -> bool:
+    """False when *row* is never hit, with no read: see :func:`row_code_missing`."""
+    if row.owner_package is not None or row.source_kind not in _CODE_SHIPPED:
+        return False
+    return row.handler_ref is not None and not handler_imports(row.handler_ref)
+
+
 async def row_code_missing(
     session: AsyncSession, *, tenant_id: UUID | None, row: EndpointDescriptor
 ) -> bool:
@@ -176,9 +184,7 @@ async def row_code_missing(
     Free for the usual row: a row with a package name, an ingested row,
     or a row whose handler imports is never hit and needs no read.
     """
-    if row.owner_package is not None or row.source_kind not in _CODE_SHIPPED:
-        return False
-    if row.handler_ref is None or handler_imports(row.handler_ref):
+    if not code_may_be_missing(row):
         return False
     return await connector_code_missing(
         session,

@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+"""The reads of the import card, made once for all operations, not once per operation.
+
+The import card of a tenant's policy file
+(:mod:`meho_backplane.policy.agent_rules_plan`) asks the policy gate about
+every operation the tenant can see, for three roles and two files. The gate
+reads the database for each call: the operator overrides, the stored row of
+each step of a multi-step operation, the standing grants and the read scope
+of a service login. With 10,000 operations that was more than 100,000 reads,
+and the backplane stopped answering its health check.
+
+While :func:`card_reads` is open, those reads answer from what it loaded once:
+
+* every override the tenant can see (the install's and its own);
+* the operations the tenant can use: the rows the card asks about;
+* each other answer, kept the first time it is read (:func:`remembered`).
+
+The gate itself does not change: it asks the same questions and gets the
+same answers. Only the place the answers come from changes. Where the
+loaded data cannot answer exactly (another tenant, a key with two rows),
+the read goes to the database as before. Nothing is written while it is
+open, so nothing loaded goes stale.
+
+Only the card opens it. Every other call reads the database as before.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable, Hashable, Iterable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from meho_backplane.db.models import EndpointDescriptor, OperationPolicyOverride
+
+__all__ = [
+    "NOT_LOADED",
+    "card_overrides",
+    "card_reads",
+    "card_reads_open",
+    "card_usable_row",
+    "remembered",
+]
+
+#: The answer of :func:`card_usable_row` when the loaded data cannot answer.
+NOT_LOADED: Final[Any] = object()
+
+_Key = tuple[str, str, str, str]
+
+
+@dataclass
+class _Reads:
+    tenant_id: uuid.UUID
+    overrides: list[OperationPolicyOverride]
+    usable: dict[_Key, EndpointDescriptor]
+    #: Keys with more than one row: the database answers them, as before.
+    ask_database: set[_Key]
+    kept: dict[Hashable, Any] = field(default_factory=dict)
+
+
+_CURRENT: ContextVar[_Reads | None] = ContextVar("card_reads", default=None)
+
+
+def _key(row: EndpointDescriptor) -> _Key:
+    return (row.product, row.version, row.impl_id, row.op_id)
+
+
+@asynccontextmanager
+async def card_reads(
+    session: AsyncSession, tenant_id: uuid.UUID, usable: Iterable[EndpointDescriptor]
+) -> AsyncIterator[None]:
+    """Answer the gate's reads for *tenant_id* from one load while the block runs.
+
+    *usable* is every row the tenant can use, found the way a call finds
+    its row (:func:`~meho_backplane.operations._lookup.usable_row`). One
+    read loads the overrides.
+    """
+    rows = list(usable)
+    counts = Counter(_key(row) for row in rows)
+    overrides = (
+        await session.execute(
+            select(OperationPolicyOverride).where(
+                or_(
+                    OperationPolicyOverride.tenant_id.is_(None),
+                    OperationPolicyOverride.tenant_id == tenant_id,
+                )
+            )
+        )
+    ).scalars()
+    reads = _Reads(
+        tenant_id=tenant_id,
+        overrides=list(overrides),
+        usable={_key(row): row for row in rows if counts[_key(row)] == 1},
+        ask_database={key for key, count in counts.items() if count > 1},
+    )
+    token = _CURRENT.set(reads)
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
+
+
+def card_reads_open() -> bool:
+    """True while :func:`card_reads` is open."""
+    return _CURRENT.get() is not None
+
+
+def _for(tenant_id: Any) -> _Reads | None:
+    reads = _CURRENT.get()
+    if reads is None or tenant_id != reads.tenant_id:
+        return None
+    return reads
+
+
+def card_overrides(tenant_id: Any) -> list[OperationPolicyOverride] | None:
+    """Every override *tenant_id* can see, or ``None`` when they were not loaded for it."""
+    reads = _for(tenant_id)
+    return None if reads is None else reads.overrides
+
+
+def card_usable_row(tenant_id: Any, product: str, version: str, impl_id: str, op_id: str) -> Any:
+    """The row of the operation that *tenant_id* can use, ``None``, or :data:`NOT_LOADED`.
+
+    The rows are shared with the card: a caller reads them and never
+    changes them.
+    """
+    reads = _for(tenant_id)
+    key = (product, version, impl_id, op_id)
+    if reads is None or key in reads.ask_database:
+        return NOT_LOADED
+    return reads.usable.get(key)
+
+
+async def remembered(key: Hashable, load: Callable[[], Awaitable[Any]]) -> Any:
+    """The answer of *load*, read once while :func:`card_reads` is open.
+
+    *key* names the read with all its inputs, the tenant too. With no card
+    open, *load* runs every time.
+    """
+    reads = _CURRENT.get()
+    if reads is None:
+        return await load()
+    if key not in reads.kept:
+        reads.kept[key] = await load()
+    return reads.kept[key]

@@ -294,6 +294,23 @@ of `docs-site/guides/policy-file.md`.
   An install plan
   gets `agents_above_limit` (each tenant with a stored rule above the
   file's limit, one warning each) only when there is such a tenant.
+- The card reads the database a fixed number of times, not once per
+  operation. While it runs, `card_reads` (`operations/card_reads.py`)
+  answers the gate's reads from one load: every override of the tenant
+  (`load_overrides`) and the rows the tenant can use (`_stored_row` in
+  `operations/call_level.py`, `why_not_usable`). The standing grants and
+  the read scope of the made-up service login, and the answer for a step
+  the tenant may not use, are read once each. The gate code is the same;
+  only where the answers come from changes. A read for another tenant, or
+  for an operation with two rows, goes to the database as before.
+  `_visible_rows` leaves out a connector whose code is missing with one
+  read (`code_missing_connectors`). The card drops the gate's info lines
+  (`quiet_info_lines` in `logging.py`), logs one `policy_card_planned`
+  line, and gives the event loop a turn every 250 operations, so the
+  health check still answers. `POST /api/v1/policy/validate` shows no
+  diff, so it does not work out the run lists
+  (`build_plan(..., runs_at_once=False)`); its mistakes and warnings are
+  the same (`backend/tests/test_policy_agent_rules_plan_perf.py`).
 - The command line (`printAgents` in `cli/internal/cmd/policy/file.go`):
   `meho policy diff` and the import output print `+ agents: <name>`,
   `~ agents: <name>` and `- agents: <name>` (a rule without a readable

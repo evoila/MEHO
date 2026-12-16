@@ -103,6 +103,7 @@ from meho_backplane.operations.caller_address import (
     has_caller_address,
     raise_for_caller_address,
 )
+from meho_backplane.operations.card_reads import card_overrides
 from meho_backplane.operations.change_reason import reason_refusal
 from meho_backplane.operations.credential_read import raise_for_credential_read
 from meho_backplane.operations.grant_approval import is_rights_change_op
@@ -327,22 +328,26 @@ async def load_overrides(
     wanted = set(keys)
     if not wanted:
         return {}
-    triples = {(k.product, k.version, k.impl_id) for k in wanted}
-    stmt = select(OperationPolicyOverride).where(
-        _visible_scope(tenant_id),
-        or_(
-            *(
-                and_(
-                    OperationPolicyOverride.product == product,
-                    OperationPolicyOverride.version == version,
-                    OperationPolicyOverride.impl_id == impl_id,
+    # The import card loaded every override of the tenant once.
+    loaded = card_overrides(tenant_id)
+    if loaded is None:
+        triples = {(k.product, k.version, k.impl_id) for k in wanted}
+        stmt = select(OperationPolicyOverride).where(
+            _visible_scope(tenant_id),
+            or_(
+                *(
+                    and_(
+                        OperationPolicyOverride.product == product,
+                        OperationPolicyOverride.version == version,
+                        OperationPolicyOverride.impl_id == impl_id,
+                    )
+                    for product, version, impl_id in triples
                 )
-                for product, version, impl_id in triples
-            )
-        ),
-    )
+            ),
+        )
+        loaded = list((await session.execute(stmt)).scalars().all())
     found: dict[OpKey, list[OperationPolicyOverride]] = {}
-    for row in (await session.execute(stmt)).scalars().all():
+    for row in loaded:
         key = OpKey(row.product, row.version, row.impl_id, row.op_id)
         if key in wanted:
             found.setdefault(key, []).append(row)

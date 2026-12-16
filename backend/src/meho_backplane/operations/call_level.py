@@ -66,6 +66,7 @@ from meho_backplane.operations._lookup import connector_key, usable_row, why_not
 from meho_backplane.operations._preview import has_blast_radius_preview
 from meho_backplane.operations.attribute_rules import LEVELS, leaves_out_a_fact
 from meho_backplane.operations.caller_address import has_caller_address
+from meho_backplane.operations.card_reads import NOT_LOADED, card_usable_row, remembered
 from meho_backplane.operations.governed_subops import governed_subops_for
 from meho_backplane.operations.write_steps import WRITE_STEP_LEVEL, step_gate_row
 from meho_backplane.policy.level import LevelInForce, Step, level_in_force, of_a_package
@@ -162,6 +163,9 @@ async def _stored_row(
     of the connector, the tenant's on/off setting, an installed package and
     the code of the connector.
     """
+    found = card_usable_row(tenant_id, row.product, row.version, row.impl_id, row.op_id)
+    if found is not NOT_LOADED:
+        return cast("EndpointDescriptor | None", found)
     return await usable_row(
         session,
         tenant_id=tenant_id,
@@ -442,18 +446,25 @@ async def _kind_on(
     """
     if connector_key(row.product, row.version, row.impl_id) == connector_id:
         return None
-    stored = await session.scalar(
-        select(EndpointDescriptor)
-        .where(
-            EndpointDescriptor.tenant_id.is_(None),
-            EndpointDescriptor.product == row.product,
-            EndpointDescriptor.version == row.version,
-            EndpointDescriptor.impl_id == row.impl_id,
-            EndpointDescriptor.op_id == op_id,
+
+    async def load() -> bool | None:
+        stored = await session.scalar(
+            select(EndpointDescriptor)
+            .where(
+                EndpointDescriptor.tenant_id.is_(None),
+                EndpointDescriptor.product == row.product,
+                EndpointDescriptor.version == row.version,
+                EndpointDescriptor.impl_id == row.impl_id,
+                EndpointDescriptor.op_id == op_id,
+            )
+            .limit(1)
         )
-        .limit(1)
+        return None if stored is None else of_a_package(stored)
+
+    return cast(
+        "bool | None",
+        await remembered(("kind_on", row.product, row.version, row.impl_id, op_id), load),
     )
-    return None if stored is None else of_a_package(stored)
 
 
 async def call_level(

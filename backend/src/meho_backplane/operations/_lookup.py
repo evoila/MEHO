@@ -52,7 +52,7 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Callable
-from typing import Any, Final
+from typing import Any, Final, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -66,6 +66,7 @@ from meho_backplane.connectors.registry import all_connectors_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationGroup, TenantOperationSetting
 from meho_backplane.operations._left_out import left_out_row_clause
+from meho_backplane.operations.card_reads import NOT_LOADED, card_usable_row, remembered
 from meho_backplane.operations.op_policy import apply_effective_policy
 
 __all__ = [
@@ -532,7 +533,47 @@ async def why_not_usable(
     :data:`CODE_MISSING`, :data:`NOT_IN_TENANT_COPY` and, for a row no
     named reason covers, :data:`NOT_USABLE_HERE`: a check that cannot tell
     why refuses.
+
+    While the import card is open (:mod:`~meho_backplane.operations.card_reads`),
+    a row the tenant can use needs no read, and each other answer is read once.
     """
+    found = card_usable_row(tenant_id, product, version, impl_id, op_id)
+    if found is NOT_LOADED:
+        return await _why_not_usable(
+            session,
+            tenant_id=tenant_id,
+            product=product,
+            version=version,
+            impl_id=impl_id,
+            op_id=op_id,
+        )
+    if found is not None:
+        return None
+    return cast(
+        "str | None",
+        await remembered(
+            ("why_not_usable", tenant_id, product, version, impl_id, op_id),
+            lambda: _why_not_usable(
+                session,
+                tenant_id=tenant_id,
+                product=product,
+                version=version,
+                impl_id=impl_id,
+                op_id=op_id,
+            ),
+        ),
+    )
+
+
+async def _why_not_usable(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID | None,
+    product: str,
+    version: str,
+    impl_id: str,
+    op_id: str,
+) -> str | None:
     key = (
         EndpointDescriptor.product == product,
         EndpointDescriptor.version == version,

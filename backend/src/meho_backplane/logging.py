@@ -53,7 +53,9 @@ from __future__ import annotations
 
 import logging
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from http import HTTPStatus
 from typing import Any, TextIO
 
@@ -314,6 +316,35 @@ class _LazyStdoutHandler(logging.StreamHandler[TextIO]):
         pass
 
 
+#: True while :func:`quiet_info_lines` is open in this task.
+_QUIET_INFO: ContextVar[bool] = ContextVar("quiet_info_lines", default=False)
+
+
+@contextmanager
+def quiet_info_lines() -> Iterator[None]:
+    """Drop the debug and info lines of this task while the block runs.
+
+    For a run that asks the same question thousands of times, like the
+    import card of a policy file: one line per question would flood the
+    log. Warnings and errors still pass.
+    """
+    token = _QUIET_INFO.set(True)
+    try:
+        yield
+    finally:
+        _QUIET_INFO.reset(token)
+
+
+def drop_quiet_info_lines(
+    logger: Any, method_name: str, event_dict: structlog.typing.EventDict
+) -> structlog.typing.EventDict:
+    """Drop a debug or info line while :func:`quiet_info_lines` is open."""
+    del logger
+    if _QUIET_INFO.get() and method_name in ("debug", "info"):
+        raise structlog.DropEvent
+    return event_dict
+
+
 def _shared_processors() -> list[structlog.typing.Processor]:
     """Processors run on both structlog-native and bridged stdlib records.
 
@@ -403,6 +434,8 @@ def configure_logging(level: int = logging.INFO) -> None:
 
     Processor chain (order matters):
 
+    0. :func:`drop_quiet_info_lines` — drops a debug or info line while
+       :func:`quiet_info_lines` is open, before any work is done on it.
     1. ``merge_contextvars`` — surfaces values bound via
        :func:`structlog.contextvars.bind_contextvars` (the middleware
        binds ``request_id`` here).
@@ -483,6 +516,7 @@ def configure_logging(level: int = logging.INFO) -> None:
     shared = _shared_processors()
     structlog.configure(
         processors=[
+            drop_quiet_info_lines,
             *shared,
             # ``dict_tracebacks`` with frame-local rendering disabled.
             # ``show_locals=True`` (the structlog default) writes every

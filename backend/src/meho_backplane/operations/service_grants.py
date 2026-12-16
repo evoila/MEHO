@@ -98,6 +98,7 @@ from meho_backplane.op_classes import (
 from meho_backplane.operations._target_connector_limit import target_picks_other_connector
 from meho_backplane.operations.attribute_rules import leaves_out_a_fact
 from meho_backplane.operations.caller_address import has_caller_address
+from meho_backplane.operations.card_reads import card_reads_open, remembered
 from meho_backplane.operations.credential_read import has_credential_read_floor
 from meho_backplane.operations.role_floors import role_floor_denial
 from meho_backplane.operations.service_grant_schemas import ServiceGrantCreate, ServiceGrantRead
@@ -1205,6 +1206,17 @@ def _live_grant_scope_predicates(
     )
 
 
+async def _has_grant_rows(session: AsyncSession, tenant_id: uuid.UUID, principal_sub: str) -> bool:
+    """True when the login has any grant row in the tenant, live or not."""
+    model = ServicePrincipalGrant
+    found = await session.execute(
+        select(model.id)
+        .where(model.tenant_id == tenant_id, model.principal_sub == principal_sub)
+        .limit(1)
+    )
+    return found.first() is not None
+
+
 def _selector_matches(
     grant: ServicePrincipalGrant,
     *,
@@ -1257,6 +1269,12 @@ async def find_live_grant(
       broad selector.
     """
     model = ServicePrincipalGrant
+    if card_reads_open() and not await remembered(
+        ("grant_rows", tenant_id, principal_sub),
+        lambda: _has_grant_rows(session, tenant_id, principal_sub),
+    ):
+        # The import card asks for each operation: a login with no grant row has no grant.
+        return None
     cutoff = now or datetime.now(UTC)
     scope = _live_grant_scope_predicates(
         tenant_id=tenant_id,
