@@ -674,9 +674,9 @@ server name). Only the take-off `targets.unmark_high_risk` calls them
   `alg: "RSA-OAEP"`, and an X25519 or X448 key (they only agree on a
   shared secret) are left out.
 - On the target, every read entry counts, whatever its `use`, `key_ops`
-  or `alg` says. An entry of the target with the key id and the public
-  parts of one of MEHO's signing keys is a match.
-- Keys are compared by key id and by their public parts only. MEHO's own
+  or `alg` says. An entry of the target with the public parts of one of
+  MEHO's signing keys is a match, whatever its key id.
+- Keys are compared by their public parts only, not by key id. MEHO's own
   code reads them from the entry: the modulus and the exponent of an RSA
   key, the curve and the public value of an EC or OKP key. The numbers
   of an RSA or EC key are compared as numbers, so the same key in
@@ -687,7 +687,8 @@ server name). Only the take-off `targets.unmark_high_risk` calls them
   RSA modulus is odd and has at least 1024 bits (a modulus that is even or
   shorter is not a usable RSA key, and the answer is `not_checked`), and
   the public value of an Ed25519 or Ed448 key decodes to a point of its
-  curve. The same key under another key id is another key.
+  curve. The same key under another key id is the same key: a key id is
+  only a name, so a target cannot hide MEHO's key under a new one.
 - A match at one path is enough, also when MEHO could not read every
   entry of its own list.
 - `other_login_keys` needs three things: every entry of MEHO's own list

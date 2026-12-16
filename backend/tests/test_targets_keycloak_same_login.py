@@ -229,7 +229,7 @@ _ROWS: dict[str, tuple[Answer, Answer, dict[str, Any], dict[str, Any], Any]] = {
         _NO_REALM,
         _OWN,
         {},
-        "other_login_keys",
+        "same_login_keys",
     ),
     "only-a-shared-encryption-key": (
         _keys(_OTHER_JWK, _SHARED_ENC_JWK),

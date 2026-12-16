@@ -773,6 +773,54 @@ async def test_the_preview_and_the_audit_row_name_the_key_answer(
     assert (await _take_off_audit(row.id)).payload["login_keys"] == answer
 
 
+@pytest.mark.parametrize(
+    ("fields", "result_if_run"),
+    [
+        ({}, "mark taken off"),
+        ({"high_risk": False, "high_risk_source": "admin"}, "no mark to take off"),
+    ],
+    ids=["high_risk_by_default", "lowered_before"],
+)
+async def test_the_preview_of_a_keycloak_take_off_names_the_mark_in_force(
+    fields: dict[str, Any], result_if_run: str
+) -> None:
+    row = await _keycloak(f"kc-preview-{len(fields)}", **fields)
+
+    with _login_keys(_SERVES_OTHER_KEYS):
+        preview = await preview_operation(_platform_admin(), _args(_UNMARK, row.id, reason=_REASON))
+
+    body = _shown(preview)
+    assert body["high_risk_now"] is (not fields)
+    assert body["result_if_run"] == result_if_run
+    assert body["login_keys"] == "other_login_keys"
+
+
+async def test_the_preview_of_a_read_only_agent_sends_no_key_read() -> None:
+    row = await _keycloak("kc-read-only-agent")
+    agent = _agent(TenantRole.READ_ONLY)
+    await give_known_person(agent)
+
+    with _login_keys(_SERVES_OTHER_KEYS) as sent:
+        preview = await preview_operation(agent, _args(_UNMARK, row.id, reason=_REASON))
+
+    assert sent == []
+    assert "login_keys" not in str(preview)
+
+
+async def test_the_preview_of_an_agent_the_policy_refuses_sends_no_key_read() -> None:
+    row = await _keycloak("kc-refused-agent")
+    agent = _agent(TenantRole.TENANT_ADMIN)
+    await give_known_person(agent)
+    await _refuse_agent_on(agent, _UNMARK, row.id)
+
+    with _login_keys(_SERVES_OTHER_KEYS) as sent:
+        preview = await preview_operation(agent, _args(_UNMARK, row.id, reason=_REASON))
+
+    assert sent == []
+    assert "login_keys" not in str(preview)
+    assert await _mark_of(row.id) == (False, None)
+
+
 async def test_the_key_read_of_one_take_off_is_not_named_in_the_next_audit_row() -> None:
     keycloak = await _keycloak("kc-first")
     plain = await _marked("plain-next")

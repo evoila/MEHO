@@ -699,6 +699,14 @@ async def _before_wait_check(ctx: PreviewContext) -> str | None:
         return None
     if _names_other_target(ctx.target, row):
         return _TWO_TARGETS
+    refusal = await _policy_refusal(ctx, row)
+    if refusal is None and ctx.descriptor.op_id == TARGETS_UNMARK_HIGH_RISK_OP_ID:
+        return take_off_refusal(row)
+    return refusal
+
+
+async def _policy_refusal(ctx: PreviewContext, row: Any) -> str | None:
+    """Why MEHO's policy refuses the call on the target *row*, or ``None``. Writes nothing."""
     verdict, reason = await policy_gate(
         operator=ctx.operator,
         descriptor=ctx.descriptor,
@@ -709,8 +717,6 @@ async def _before_wait_check(ctx: PreviewContext) -> str | None:
     )
     if verdict is PermissionVerdict.DENY:
         return f"MEHO's policy refuses this call on this target ({reason}). Nothing was changed"
-    if ctx.descriptor.op_id == TARGETS_UNMARK_HIGH_RISK_OP_ID:
-        return take_off_refusal(row)
     return None
 
 
@@ -793,7 +799,8 @@ async def build_unmark_high_risk_preview(ctx: PreviewContext) -> dict[str, Any] 
     """Name the target ``targets.unmark_high_risk`` would change, and what changes. Reads only.
 
     On a Keycloak target it reads the target's login keys now and names the
-    answer in ``login_keys``, unless the caller may not ask for a take-off.
+    answer in ``login_keys``, unless the caller may not ask for a take-off
+    or MEHO's policy refuses the call on this target: then nothing is sent.
     The run reads them again; this answer decides nothing.
     """
     row = await _load(ctx)
@@ -803,7 +810,7 @@ async def build_unmark_high_risk_preview(ctx: PreviewContext) -> dict[str, Any] 
         TARGETS_UNMARK_HIGH_RISK_OP_ID,
         row,
         change=UNMARK_CHANGE,
-        result_if_run="mark taken off" if row.high_risk else "no mark to take off",
+        result_if_run="mark taken off" if high_risk_view(row)[0] else "no mark to take off",
         undo=UNMARK_CAN_BE_SET_AGAIN,
         permanent=False,
     )
@@ -811,9 +818,11 @@ async def build_unmark_high_risk_preview(ctx: PreviewContext) -> dict[str, Any] 
     preview["approver"] = ONLY_PLATFORM_ADMIN_APPROVES
     refusal = take_off_refusal(row) or unmark_requester_refusal(ctx.operator, ctx.params)
     if refusal is None and is_keycloak_target(row):
-        answer = await _login_keys_now(row)
-        preview["login_keys"] = answer
-        refusal = _KEYS_REFUSALS.get(answer)
+        refusal = await _policy_refusal(ctx, row)
+        if refusal is None:
+            answer = await _login_keys_now(row)
+            preview["login_keys"] = answer
+            refusal = _KEYS_REFUSALS.get(answer)
     if refusal is not None:
         preview["result_if_run"] = "refused"
         preview["note"] = refusal
