@@ -2016,6 +2016,9 @@ _SCRIPT_RUN_OP = LinuxOp(
                 ),
             },
             "secret_env": {
+                # The caller names the secret MEHO reads, so a call that sets
+                # it waits for a person (meho_backplane.operations.secret_ref).
+                "x-meho-secret-ref": True,
                 "type": "object",
                 # Checked by the dispatcher before the call waits for approval,
                 # so a bad name or too many entries fail at once (#3554).

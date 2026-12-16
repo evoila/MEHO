@@ -24,6 +24,7 @@ from meho_backplane.connectors.kubernetes.manifest_yaml import (
     load_manifest_documents,
 )
 from meho_backplane.op_classes import (
+    declare_card_reads_no_secret_ref,
     declare_credential_capable,
     declare_hidden_stored_param,
     declare_no_secret_value,
@@ -491,3 +492,8 @@ HANDOFF_KEY_REFUSAL: Final[str] = (
 declare_hidden_stored_param(
     "k8s.apply", "manifest", manifest_holds_credential, refusal=HANDOFF_KEY_REFUSAL
 )
+
+# A call that sets the ref input waits for a person (x-meho-secret-ref). The
+# card hooks of these ops show the ref or read the target, never the named
+# secret, so the card keeps them (meho_backplane.operations.secret_ref).
+declare_card_reads_no_secret_ref(("k8s.secret.create", "k8s.secret.update"))

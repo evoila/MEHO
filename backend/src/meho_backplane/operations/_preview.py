@@ -94,8 +94,9 @@ from meho_backplane.broadcast.events import (
     number_name_is_secret,
     resolve_op_class,
 )
-from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES, sets_secret_ref
+from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES, card_reads_no_secret_ref
 from meho_backplane.operations.op_class_of import descriptor_op_class
+from meho_backplane.operations.secret_ref import call_sets_secret_ref, marked_inputs
 from meho_backplane.redaction import apply_connector_boundary_redaction, get_default_policy, redact
 from meho_backplane.redaction.secret_text import hide_secret_text, hide_secret_text_leaves
 from meho_backplane.settings import parse_bool_env
@@ -934,15 +935,44 @@ def _preview_builder(op_id: str, *, for_agent: bool) -> PreviewBuilder | None:
 
 
 def _names_own_secret(ctx: PreviewContext, hook: str) -> bool:
-    """True when the call sets an input that names a secret (:mod:`.secret_ref`).
+    """True when the card runs no *hook*: the call sets an input that names a secret.
 
-    Then the card runs no hook of the connector: MEHO reads the named
-    secret only in the call a person approved.
+    Then the card runs no hook of the connector (:mod:`.secret_ref`): MEHO
+    reads the named secret only in the call a person approved. A connector
+    that declared its hooks read no such secret
+    (:func:`~meho_backplane.op_classes.declare_card_reads_no_secret_ref`)
+    keeps them.
     """
-    if not sets_secret_ref(ctx.descriptor.op_id, ctx.params):
+    if card_reads_no_secret_ref(ctx.descriptor.op_id):
+        return False
+    if not call_sets_secret_ref(ctx.descriptor, ctx.params):
         return False
     _log.info("card_hook_skipped_secret_ref", op_id=ctx.descriptor.op_id, hook=hook)
     return True
+
+
+def _ref_leaves(value: Any) -> Any:
+    """The text leaves of a secret reference; any other leaf is left out."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        return {str(key): _ref_leaves(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_ref_leaves(item) for item in value]
+    return None
+
+
+def _secret_ref_summary(ctx: PreviewContext, *, op_class: str) -> dict[str, Any]:
+    """The card of a call that names its own secret: the marked inputs only.
+
+    Reads nothing: it copies the text leaves of the marked inputs (a Vault
+    mount, path or key) from the params. No other param is shown, so an
+    inline value of another param never reaches the card.
+    """
+    names = marked_inputs(ctx.descriptor) or frozenset()
+    params = ctx.params if isinstance(ctx.params, Mapping) else {}
+    refs = {name: _ref_leaves(params[name]) for name in sorted(names) if name in params}
+    return {"op_class": op_class, "params_echo": hide_secret_text_leaves(refs)}
 
 
 def has_preview_builder(op_id: str) -> bool:
@@ -1037,6 +1067,14 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
     builder = _preview_builder(op_id, for_agent=ctx.agent_preview)
     if builder is not None and _names_own_secret(ctx, "preview"):
         builder = None
+    if (
+        op_class in _SENSITIVE_CLASSES
+        and builder is None
+        and call_sets_secret_ref(ctx.descriptor, ctx.params)
+    ):
+        # The card still shows which secrets the call names, read from the
+        # params alone: no hook runs, and no other param is shown.
+        return _secret_ref_summary(ctx, op_class=op_class)
     if op_class in _SENSITIVE_CLASSES and builder is None:
         # A credential-class op with NO bespoke builder must not surface
         # request/response detail in a durable row -- the *generic*

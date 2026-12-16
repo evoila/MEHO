@@ -12,7 +12,10 @@ reads the secret only in the call a person approved. A call that leaves the
 input out keeps the rules of the operation.
 
 ``k8s.secret.compare_to_ref`` carries the mark on its ``ref`` input, so every
-call of it waits.
+call of it waits. So do the other built-in inputs that name a Vault secret
+(:data:`_BUILT_IN_MARKS`). Each call also reads the mark from the schema of
+the looked-up operation, so a row read from the database waits without its
+registration.
 """
 
 from __future__ import annotations
@@ -27,10 +30,14 @@ import pytest
 
 from meho_backplane import op_classes
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
-from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
+from meho_backplane.checks import runner as sensor_runner
+from meho_backplane.checks.service import SensorRequiresNoPersonError, _require_read
+from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict, TenantPolicy
 from meho_backplane.op_classes import (
     call_always_waits,
     has_param_rule,
+    sets_one_of,
     sets_secret_ref,
     waits_when_set,
 )
@@ -44,14 +51,23 @@ from meho_backplane.operations._preview import (
     build_proposed_effect,
 )
 from meho_backplane.operations._validate import policy_gate
-from meho_backplane.operations.secret_ref import SECRET_REF_MARKER, secret_ref_inputs
+from meho_backplane.operations.call_level import call_level
+from meho_backplane.operations.op_class_of import descriptor_op_class
+from meho_backplane.operations.secret_ref import (
+    SECRET_REF_MARKER,
+    call_sets_secret_ref,
+    secret_ref_inputs,
+)
 from meho_backplane.operations.service_grants import never_covered_reason
 from meho_backplane.operations.typed_register import _check_registration
 from meho_backplane.operations.wait_when_set import raise_descriptor_for_params
+from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
 from tests._agent_grants import give_read_everything
 from tests.test_credential_calls_always_wait import (
+    _AGENT,
+    _SERVICE,
     _TENANT,
     _agent,
     _name_in_every_grant,
@@ -141,9 +157,8 @@ def test_a_marked_input_is_found_on_the_input_or_inside_it() -> None:
         "not a schema",
         {"type": "object", "properties": {"ref": {"type": "string"}}},
         {"type": "object", "properties": {"ref": {"type": "string", SECRET_REF_MARKER: False}}},
-        {"type": "object", "properties": {"ref": {"type": "string", SECRET_REF_MARKER: "true"}}},
     ],
-    ids=["empty", "none", "text", "no-mark", "mark-false", "mark-text"],
+    ids=["empty", "none", "text", "no-mark", "mark-false"],
 )
 def test_a_schema_with_no_true_mark_has_no_marked_input(schema: Any) -> None:
     assert secret_ref_inputs("x.op", schema) == frozenset()
@@ -166,6 +181,27 @@ def test_a_mark_outside_a_top_level_input_stops_the_registration(schema: Any) ->
     with pytest.raises(ValueError, match=SECRET_REF_MARKER):
         _check_registration(
             "x.bad", parameter_schema=schema, safety_level="safe", requires_approval=False
+        )
+
+
+@pytest.mark.parametrize("mark", ["true", 1, None, {}], ids=["text", "number", "null", "map"])
+@pytest.mark.parametrize("where", ["on-the-input", "below-a-true-mark", "on-the-schema"])
+def test_a_mark_that_is_not_a_bool_stops_the_registration(mark: Any, where: str) -> None:
+    schemas = {
+        "on-the-input": {"type": "object", "properties": {"ref": {SECRET_REF_MARKER: mark}}},
+        "below-a-true-mark": {
+            "type": "object",
+            "properties": {
+                "ref": {SECRET_REF_MARKER: True, "properties": {"key": {SECRET_REF_MARKER: mark}}}
+            },
+        },
+        "on-the-schema": {"type": "object", SECRET_REF_MARKER: mark, "properties": {}},
+    }
+    with pytest.raises(ValueError, match="must be true or false"):
+        secret_ref_inputs("x.op", schemas[where])
+    with pytest.raises(ValueError, match="must be true or false"):
+        _check_registration(
+            "x.bad", parameter_schema=schemas[where], safety_level="safe", requires_approval=False
         )
 
 
@@ -204,6 +240,13 @@ def test_a_call_that_leaves_the_input_out_keeps_its_rules(
 ) -> None:
     assert sets_secret_ref(guest_read, params) is False
     assert call_always_waits(guest_read, params) is False
+
+
+@pytest.mark.parametrize("params", [None, "guest_credentials_ref", ["guest_credentials_ref"], 7])
+def test_params_that_are_not_a_map_set_no_input(guest_read: str, params: Any) -> None:
+    assert sets_one_of(params, ["guest_credentials_ref"]) is False
+    assert sets_secret_ref(guest_read, params) is False
+    assert waits_when_set(guest_read, params) is False
 
 
 def test_the_mark_of_one_operation_does_not_count_for_another(guest_read: str) -> None:
@@ -396,3 +439,278 @@ async def test_the_card_of_a_call_without_the_input_keeps_its_hooks(
     assert reads.runs == ["preview", "preflight", "warnings"]
     assert effect is not None
     assert "preview" in effect
+
+
+# ---------------------------------------------------------------------------
+# The built-in inputs that name a Vault secret
+# ---------------------------------------------------------------------------
+
+_BUILT_IN_MARKS: dict[str, frozenset[str]] = {
+    _COMPARE: frozenset({"ref"}),
+    "vault.kv.compare": frozenset({"paths"}),
+    "k8s.secret.create": frozenset({"string_data_secret_ref", "data_secret_ref"}),
+    "k8s.secret.update": frozenset({"string_data_secret_ref", "data_secret_ref"}),
+    "keycloak.user.check_login": frozenset({"password_secret_ref"}),
+    "keycloak.user.create": frozenset({"password_secret_ref"}),
+    "keycloak.user.reset_password": frozenset({"password_secret_ref"}),
+    "keycloak.realm.update": frozenset({"smtp_password_secret_ref"}),
+    "vault.auth.userpass.write": frozenset({"password_secret_ref"}),
+    "linux.script.run": frozenset({"secret_env"}),
+    "msad.user.set-password": frozenset({"password_ref"}),
+}
+
+
+@pytest.mark.asyncio
+async def test_every_built_in_input_that_names_a_vault_secret_carries_the_mark() -> None:
+    rows = await _register_all()
+    marked = {
+        row.op_id: secret_ref_inputs(row.op_id, row.parameter_schema)
+        for row in rows
+        if secret_ref_inputs(row.op_id, row.parameter_schema)
+    }
+    assert marked == _BUILT_IN_MARKS
+    for op_id, names in _BUILT_IN_MARKS.items():
+        assert sets_secret_ref(op_id, dict.fromkeys(names, "apps/db#password")) is True, op_id
+        assert sets_secret_ref(op_id, {}) is False, op_id
+
+
+# ---------------------------------------------------------------------------
+# A row read without its registration
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def not_registered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MEHO runs no registration: the process knows no marked input."""
+    monkeypatch.setattr(op_classes, "_SECRET_REF_PARAMS", {})
+    monkeypatch.setattr(op_classes, "_WAIT_WHEN_SET", {})
+
+
+def _guest_row(schema: Any) -> EndpointDescriptor:
+    return EndpointDescriptor(
+        product="example",
+        version="1.0",
+        impl_id="example-typed",
+        op_id=_GUEST_READ,
+        source_kind="typed",
+        safety_level="safe",
+        requires_approval=False,
+        parameter_schema=schema,
+        tenant_id=None,
+    )
+
+
+_SETS_REF: dict[str, Any] = {"vm": "vm-a", "path": "/etc/hosts", "guest_credentials_ref": "a/b"}
+_NO_REF: dict[str, Any] = {"vm": "vm-a", "path": "/etc/hosts"}
+
+
+@pytest.mark.usefixtures("not_registered")
+def test_a_row_read_without_its_registration_still_waits() -> None:
+    row = _guest_row(_GUEST_SCHEMA)
+    assert sets_secret_ref(_GUEST_READ, _SETS_REF) is False
+    assert call_sets_secret_ref(row, _SETS_REF) is True
+    assert call_sets_secret_ref(row, _NO_REF) is False
+
+    raise_descriptor_for_params(row, _NO_REF)
+    assert not row.policy_always_wait
+    raise_descriptor_for_params(row, _SETS_REF)
+    assert row.requires_approval is True
+    assert row.policy_always_wait is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("not_registered")
+async def test_the_level_of_a_row_read_without_its_registration_says_it_waits() -> None:
+    answer = await call_level(_TENANT, _guest_row(_GUEST_SCHEMA), None, dict(_SETS_REF))
+    assert "wait_when_set" in answer.reasons
+    plain = await call_level(_TENANT, _guest_row(_GUEST_SCHEMA), None, dict(_NO_REF))
+    assert "wait_when_set" not in plain.reasons
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": {"ref": {SECRET_REF_MARKER: "true"}}},
+        {"type": "object", SECRET_REF_MARKER: True, "properties": {"ref": {}}},
+        {"type": "object", "properties": {"ref": {}}, "bad": {1, 2}},
+    ],
+    ids=["mark-not-a-bool", "mark-outside-an-input", "schema-not-json"],
+)
+@pytest.mark.usefixtures("not_registered")
+def test_a_row_with_a_broken_mark_waits_on_every_call(schema: dict[str, Any]) -> None:
+    row = _guest_row(schema)
+    assert call_sets_secret_ref(row, {}) is True
+    raise_descriptor_for_params(row, {})
+    assert row.policy_always_wait is True
+
+
+@pytest.mark.usefixtures("not_registered")
+def test_a_sensor_of_a_call_that_names_its_secret_is_refused() -> None:
+    row = _guest_row(_GUEST_SCHEMA)
+    payload = SimpleNamespace(connector_id="example-1.0", op_id=_GUEST_READ, params=_SETS_REF)
+    with pytest.raises(SensorRequiresNoPersonError):
+        _require_read(payload, row)  # type: ignore[arg-type]
+    payload.params = _NO_REF
+    _require_read(payload, row)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("not_registered")
+async def test_a_sensor_tick_of_a_call_that_names_its_secret_runs_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _lookup(**_kwargs: Any) -> EndpointDescriptor:
+        return _guest_row(_GUEST_SCHEMA)
+
+    monkeypatch.setattr(sensor_runner, "lookup_descriptor", _lookup)
+    tick = SimpleNamespace(
+        connector_id="example-1.0", op_id=_GUEST_READ, params=_SETS_REF, tenant_id=_TENANT
+    )
+    outcome = await sensor_runner._safe_tier_floor(tick)  # type: ignore[arg-type]
+    assert outcome is not None
+    assert "op_waits_for_person" in json.dumps(outcome, default=str)
+    tick.params = _NO_REF
+    assert await sensor_runner._safe_tier_floor(tick) is None  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Agent rules and a second tenant
+# ---------------------------------------------------------------------------
+
+
+def _policy_doc(text: str) -> dict[str, Any]:
+    parsed = parse_policy_file(text.encode())
+    assert parsed.model is not None, parsed.mistakes
+    return document_of(parsed.model)
+
+
+@pytest.mark.asyncio
+async def test_an_agent_rule_up_to_dangerous_does_not_run_it() -> None:
+    row = _compare_row(await _register_all())
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            TenantPolicy(
+                tenant_id=None,
+                document=_policy_doc(
+                    "policy: v1\nlimits: {personal_agent: dangerous, service_agent: dangerous}\n"
+                ),
+                set_by_sub="admin",
+            )
+        )
+        session.add(
+            TenantPolicy(
+                tenant_id=_TENANT,
+                document=_policy_doc(
+                    "policy: v1\nagents:\n"
+                    "  - {name: tools, caller: personal_agent, roles: [Admin, Operator],"
+                    " up_to: dangerous}\n"
+                    "  - {name: bots, caller: service_agent, roles: [Admin, Operator],"
+                    " up_to: dangerous}\n"
+                ),
+                set_by_sub="admin",
+            )
+        )
+    for operator in (_agent(), _service()):
+        verdict, reason = await _verdict(operator, row, _COMPARE_PARAMS)
+        assert verdict is PermissionVerdict.NEEDS_APPROVAL, (operator.principal_kind, reason)
+
+
+def _other_tenant_machines() -> list[Operator]:
+    return [
+        Operator(
+            sub=str(uuid.uuid5(uuid.NAMESPACE_URL, _AGENT)),
+            raw_jwt="<test-raw-jwt>",
+            tenant_id=_OTHER_TENANT,
+            tenant_role=TenantRole.OPERATOR,
+            principal_kind=PrincipalKind.AGENT,
+            client_id=_AGENT,
+        ),
+        Operator(
+            sub=_SERVICE,
+            raw_jwt="<test-raw-jwt>",
+            tenant_id=_OTHER_TENANT,
+            tenant_role=TenantRole.OPERATOR,
+            principal_kind=PrincipalKind.SERVICE,
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_grants_of_one_tenant_do_not_let_an_agent_of_a_second_tenant_run_it() -> None:
+    row = _compare_row(await _register_all())
+    await _name_in_every_grant([row])
+    for operator in _other_tenant_machines():
+        verdict, reason = await _verdict(operator, row, _COMPARE_PARAMS)
+        assert verdict is PermissionVerdict.NEEDS_APPROVAL, (operator.principal_kind, reason)
+        assert "auto-granted" not in reason, reason
+
+
+# ---------------------------------------------------------------------------
+# The card of a credential read that names its secret
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("agent", [False, True], ids=["approval-card", "agent-preview"])
+async def test_the_card_of_compare_to_ref_names_the_vault_copy_and_reads_nothing(
+    monkeypatch: pytest.MonkeyPatch, agent: bool
+) -> None:
+    row = _compare_row(await _register_all())
+    assert descriptor_op_class(row) == "credential_read"
+    hooks = _Reads()
+    monkeypatch.setitem(_preview._PREVIEW_BUILDERS, _COMPARE, hooks.preview)
+    monkeypatch.setitem(_preview._PERMISSION_PREFLIGHTS, _COMPARE, hooks.preflight)
+    monkeypatch.setitem(_preview._CARD_WARNINGS, _COMPARE, hooks.warnings)
+    # An inline value in another param, and a leaf of the ref that is not text.
+    params = {
+        **_COMPARE_PARAMS,
+        "value": _SECRET,
+        "ref": {"mount": "kv", "path": "keycloak/admin", "key": "password", "pin": 3},
+    }
+    ctx = PreviewContext(
+        descriptor=row,
+        connector_instance=None,
+        operator=_person(),
+        target=SimpleNamespace(id=uuid.uuid4(), name="k8s-a"),
+        params=params,
+        connector_id=connector_id_of(row),
+        agent_preview=agent,
+    )
+    effect = await build_proposed_effect(ctx)
+    assert await build_permission_preflight(ctx) is None
+    assert await build_card_warnings(ctx) == []
+
+    assert hooks.runs == []
+    assert effect == {
+        "op_class": "credential_read",
+        "params_echo": {
+            "ref": {"mount": "kv", "path": "keycloak/admin", "key": "password", "pin": None}
+        },
+    }
+    assert _SECRET not in json.dumps(effect)
+
+
+# ---------------------------------------------------------------------------
+# A connector whose card hooks read no named secret keeps them
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_hooks_declared_read_free_still_run_and_the_call_still_waits(
+    monkeypatch: pytest.MonkeyPatch, reads: _Reads, guest_read: str
+) -> None:
+    monkeypatch.setattr(op_classes, "_CARD_READS_NO_SECRET_REF", {guest_read})
+    params = {"vm": "vm-a", "path": "/etc/hosts", "guest_credentials_ref": "guests/vm-a"}
+    ctx = _ctx(guest_read, params)
+    effect = await build_proposed_effect(ctx)
+    await build_permission_preflight(ctx)
+    await build_card_warnings(ctx)
+
+    assert reads.runs == ["preview", "preflight", "warnings"]
+    assert effect is not None and "preview" in effect
+    assert call_always_waits(guest_read, params) is True
+
+
+def test_only_writes_keep_their_card_hooks_and_no_compare_read_does() -> None:
+    declared = {op_id for op_id in _BUILT_IN_MARKS if op_classes.card_reads_no_secret_ref(op_id)}
+    assert declared == set(_BUILT_IN_MARKS) - {_COMPARE, "vault.kv.compare"}
