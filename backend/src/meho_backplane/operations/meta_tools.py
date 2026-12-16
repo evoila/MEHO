@@ -159,6 +159,12 @@ from meho_backplane.operations.op_policy import (
     OpKey,
     effective_policy_map,
 )
+from meho_backplane.operations.stored_facts_read import (
+    FactsConfirmation,
+    StoredFacts,
+    facts_confirmation,
+    stored_facts,
+)
 from meho_backplane.operations.switch_params import (
     visible_llm_instructions,
     visible_parameter_schema,
@@ -502,6 +508,10 @@ class OperationDescriptor(BaseModel):
     is_enabled: bool
     custom_description: str | None
     custom_notes: str | None
+    #: The nine facts the policy model reads (:mod:`~meho_backplane.operations.stored_facts_read`).
+    facts: StoredFacts
+    #: Who confirmed the facts of an imported operation's group; ``None`` for any other operation.
+    facts_confirmation: FactsConfirmation | None
 
 
 #: The *documented* ``target`` shape — what a well-formed request sends and
@@ -2296,14 +2306,14 @@ async def describe_descriptor(
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
         result = await session.execute(
-            select(EndpointDescriptor, OperationGroup.group_key)
+            select(EndpointDescriptor, OperationGroup)
             .outerjoin(OperationGroup, EndpointDescriptor.group_id == OperationGroup.id)
             .where(EndpointDescriptor.id == descriptor_id)
         )
         row = result.first()
         if row is None:
             return None
-        descriptor, group_key = row
+        descriptor, group = row
         # Tenant gate: built-in (None) is visible to everyone;
         # tenant-scoped rows visible only to their own tenant. A row in
         # another tenant collapses to "not found".
@@ -2329,7 +2339,7 @@ async def describe_descriptor(
             summary=descriptor.summary,
             description=descriptor.description,
             group_id=descriptor.group_id,
-            group_key=group_key,
+            group_key=None if group is None else group.group_key,
             tags=list(descriptor.tags or []),
             parameter_schema=dict(visible_parameter_schema(descriptor.parameter_schema) or {}),
             response_schema=(
@@ -2349,4 +2359,6 @@ async def describe_descriptor(
             is_enabled=descriptor.is_enabled,
             custom_description=descriptor.custom_description,
             custom_notes=descriptor.custom_notes,
+            facts=stored_facts(descriptor),
+            facts_confirmation=facts_confirmation(descriptor, group),
         )
