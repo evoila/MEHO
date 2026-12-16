@@ -76,10 +76,19 @@ DECISION_MODULES: Final[dict[str, str]] = {
     "operations/service_grants.py": "tells whether a standing grant covers a waiting call",
     "operations/step_level.py": "gives the level one step is checked at",
     "operations/write_steps.py": "tells which declared steps are write steps",
+    "policy/agent_rules.py": "run or wait for a call of a personal or a service agent",
+    "policy/agent_rules_plan.py": "lists the calls that start to run at once under a policy file",
     "policy/approve_rule.py": "the one rule for who may approve a request",
     "policy/fixed_rules.py": "the rules in the code that no policy can lower",
     "policy/level.py": "gives the level in force of one operation",
     "policy/model.py": "run or wait: the answer of the policy model",
+}
+
+#: Modules that decide, but still read a name under a rule that planning has
+#: not closed yet. The guard checks only ``hard_to_undo`` in them, so a new
+#: read of the old mark fails here too.
+HARD_TO_UNDO_ONLY_MODULES: Final[dict[str, str]] = {
+    "operations/op_policy.py": "checks an edit of a risk level or an approval flag",
 }
 
 
@@ -348,14 +357,25 @@ def test_no_decision_reads_a_name() -> None:
     assert not found, failure_text(found)
 
 
-@pytest.mark.parametrize("module", sorted(DECISION_MODULES))
+def test_no_module_on_the_short_list_reads_hard_to_undo() -> None:
+    found = reads_not_allowed(
+        SOURCE_ROOT, tuple(HARD_TO_UNDO_ONLY_MODULES), frozenset({HARD_TO_UNDO})
+    )
+    assert not found, failure_text(found)
+
+
+def test_a_module_is_on_one_list_only() -> None:
+    assert not set(HARD_TO_UNDO_ONLY_MODULES) & set(DECISION_MODULES)
+
+
+@pytest.mark.parametrize("module", sorted(DECISION_MODULES | HARD_TO_UNDO_ONLY_MODULES))
 def test_every_decision_module_is_there_and_has_its_why(module: str) -> None:
     """A module that moved or went away leaves the list; it is never skipped."""
     assert (SOURCE_ROOT / module).is_file(), (
         f"{module} is in DECISION_MODULES but not in the source. "
         "Name the module that decides now, or take the line out."
     )
-    assert DECISION_MODULES[module].strip()
+    assert (DECISION_MODULES | HARD_TO_UNDO_ONLY_MODULES)[module].strip()
 
 
 def expressions_not_needed(root: Path, entry: Allowed) -> list[str]:
@@ -405,6 +425,27 @@ def _copy_with(tmp_path: Path, module: str, added: str) -> tuple[Path, int]:
     copy.parent.mkdir(parents=True, exist_ok=True)
     copy.write_text(source + added, encoding="utf-8")
     return tmp_path, source.count("\n") + 1
+
+
+@pytest.mark.parametrize(
+    ("added", "offset"),
+    [
+        ("def _added(row: object) -> object:\n    return row.hard_to_undo\n", 1),
+        ("kind = getattr(row, 'hard_to_undo', None)\n", 0),
+    ],
+    ids=["field", "getattr"],
+)
+def test_a_read_of_hard_to_undo_added_to_the_short_list_fails(
+    tmp_path: Path, added: str, offset: int
+) -> None:
+    (module,) = HARD_TO_UNDO_ONLY_MODULES
+    root, first_new_line = _copy_with(tmp_path, module, added)
+
+    found = reads_not_allowed(root, (module,), frozenset({HARD_TO_UNDO}))
+
+    assert [(read.line, read.rule) for read in found] == [
+        (first_new_line + offset, HARD_TO_UNDO)
+    ]
 
 
 #: One read added to a test copy of a decision module, one case for each rule.
