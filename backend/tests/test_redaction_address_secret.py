@@ -587,8 +587,6 @@ def test_a_nested_query_secret_inside_another_query_is_hidden(parts: tuple[str, 
 
 
 def test_card_for_store_stays_fast_with_many_repeated_addresses() -> None:
-    import time
-
     items = [
         "".join([f"user{i}", ":", f"pw{i}", "@", f"h{i}.example.invalid/item"]) for i in range(1500)
     ]
@@ -604,7 +602,7 @@ def test_card_for_store_stays_fast_with_many_repeated_addresses() -> None:
     assert stored[STORED_PREVIEW_DIFFERS] is True
     assert "pw0" not in repr(stored)
     assert "pw1499" not in repr(stored)
-    assert elapsed < 2.0, f"card_for_store took {elapsed:.2f}s for 1500 addresses"
+    assert elapsed < wallclock_limit(2.0), f"card_for_store took {elapsed:.2f}s for 1500 addresses"
 
 
 def _signed_link() -> str:
