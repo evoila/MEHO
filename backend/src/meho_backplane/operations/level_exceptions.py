@@ -53,40 +53,6 @@ __all__ = [
 type ExceptionKey = tuple[str, str]
 
 _PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {
-    "msad-ssh-2022.x": {
-        "msad.computer.delete": ("dangerous", True),
-        "msad.group.delete": ("dangerous", True),
-        "msad.user.delete": ("dangerous", True),
-    },
-    "mssql-tds-2022.x": {
-        "mssql.backup.restore": ("dangerous", True),
-        "mssql.databases.drop": ("dangerous", True),
-    },
-    "pfsense-ssh-2.7": {
-        "pfsense.openvpn.user.delete": ("dangerous", True),
-        "pfsense.user.disable": ("dangerous", True),
-    },
-    "phpipam-rest-1.x": {
-        "phpipam.address.release": ("dangerous", True),
-    },
-    "policy-registry-1.x": {
-        "policy.apply": ("dangerous", True),
-        "policy.classify": ("dangerous", True),
-    },
-    "proxmox-api-8.x": {
-        "proxmox.api.write": ("dangerous", True),
-    },
-    "rke2-ssh-1.x": {
-        "rke2.node.config.update": ("dangerous", True),
-        "rke2.token.rotate": ("dangerous", True),
-    },
-    "secret-broker-1.x": {
-        "secret.handoff.import": ("dangerous", True),
-        "secret.move": ("dangerous", True),
-    },
-    "targets-registry-1.x": {
-        "targets.remove": ("dangerous", True),
-    },
     "vault-1.x": {
         "vault.auth.approle.delete": ("dangerous", True),
         "vault.auth.jwt.role.write": ("dangerous", True),
@@ -107,14 +73,6 @@ _PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {
         "vault.token.create_and_store": ("dangerous", True),
         "vault.token.revoke_accessor": ("dangerous", True),
         "vault.token.role.write": ("dangerous", True),
-    },
-    "winsrv-ssh-2022.x": {
-        "winsrv.feature.remove": ("dangerous", True),
-        "winsrv.localuser.delete": ("dangerous", True),
-        "winsrv.power.shutdown": ("dangerous", True),
-    },
-    "wsfc-ssh-2022.x": {
-        "wsfc.nodes.evict": ("dangerous", True),
     },
 }
 
