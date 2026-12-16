@@ -172,6 +172,8 @@ dispatch path's `JsonFluxReducer` wraps set-shaped results.
 | `linux.identity.show` | `system` | — | `{user, uid, gid, groups, is_root, sudo_installed, sudo_passwordless, sudo_exit_code}` |
 | `linux.http.head` | `network` | `url` | `{url, reachable, status_code, status_line, headers, curl_exit_code, error}` — `dangerous` + approval (see below) |
 | `linux.user.password_status` | `system` | `user` | `{user, last_change, expires, inactive, account_expires, min_days, max_days, warn_days, must_change, days_until_expiry, expired}` |
+| `linux.packages.installed` | `packages` | — | `{rows, total, manager}`; row = `{name, version, arch, manager}` (see "OS patching") |
+| `linux.packages.updates` | `packages` | — | `{rows, total, manager, security_known, reboot_required}`; row = `{name, arch, current_version, candidate_version, security, advisory}` |
 
 `linux.about` is the identity canary (its handler wraps `fingerprint`).
 `linux.firewall.show` reads the rules as root. When the login is not root,
@@ -579,11 +581,12 @@ broadcast, and it declares `cannot_be_undone`: stopping the SSH service cuts
 MEHO's own way into the host, and MEHO cannot start it again. The other four
 are `dangerous` + `requires_approval=True` too: they write config, run arbitrary
 code, change a kernel parameter, or replace a firewall ruleset — a botched
-one wedges the host, so a human approves first. **No op is `destructive`**:
-none of these deletes an irreplaceable object, so the destructive-tier
+one wedges the host, so a human approves first. **None of these six is
+`destructive`**: none of them deletes an irreplaceable object, so the destructive-tier
 blast-radius builder gate (which refuses to park a `destructive` op without
 a bound blast-radius preview) does not apply here — `file.write` is
-`dangerous`, not `destructive`.
+`dangerous`, not `destructive`. The package upgrade is `destructive`; see
+"OS patching".
 
 `sysctl.write` of a key or a value that can make the kernel run a program
 or write a file is a credential call: it counts at least as `dangerous`. Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call").
@@ -1119,6 +1122,88 @@ lives in `_RESERVED_ENV_NAMES` and `_RESERVED_ENV_PREFIXES` in
 `connectors/linux/ops_write.py`. A script that needs one of these names sets
 it in its own body, where the approver reads it.
 
+## OS patching (`ops_packages.py`, `ops_packages_write.py`, `ops_power.py`)
+
+Four ops patch a host with its own package manager. One implementation
+serves `apt` (Debian, Ubuntu), `dnf` (Fedora, the EL family) and `zypper`
+(SUSE). A fixed script finds the manager by the commands on the host, in
+that order. A host with none of the three is an error (`unsupported`), never
+an empty list. The scripts and parsers are in `packages_parse.py`.
+
+| op_id | group | Level | Params | Returns |
+|---|---|---|---|---|
+| `linux.packages.installed` | `packages` | `safe` | — | `{rows, total, manager}` |
+| `linux.packages.updates` | `packages` | `safe` | — | `{rows, total, manager, security_known, reboot_required}` |
+| `linux.packages.upgrade` | `packages` | `destructive` + approval | `security_only?`, `packages?` | `{target, manager, security_only, upgraded, not_pending, ok, reboot_required, reboot_note, output_tail}` |
+| `linux.power.reboot` | `power` | `dangerous` + approval | `delay_minutes?` (1–60, default 1), `reason?` | `{target, scheduled, delay_minutes, reason}` |
+
+**The reads** run as the login user, with no sudo, and use the host's
+package cache; they do not refresh it (`apt list --upgradable`,
+`zypper list-updates`). `dnf repoquery --upgrades` may fetch repository data
+into the login's own cache when it is out of date. Installed packages come
+from `dpkg-query` or `rpm -qa`. Every line must have the shape the manager
+writes, and a name, version and architecture must match a strict character
+set; any other line, a missing section, or a non-zero exit is an error
+(`malformed` or `read_failed`). An empty list of installed packages is an
+error too. Large lists spill through JSONFlux.
+
+- `security`: `apt` names the suite of each update; a `-security` suite
+  means `true`. `dnf` reads `dnf updateinfo list --updates` (the `dnf` 4 and
+  `dnf` 5 layouts): `true` for a security advisory, `false` for another
+  advisory, `null` when no advisory names the package. `zypper`'s update
+  list does not say, so it is `null` there. `security_known` is `false`
+  when the host gives no security data at all.
+- `reboot_required`: `apt` hosts: `true` when `/var/run/reboot-required`
+  is there, `false` only when `update-notifier` (which writes that file) is
+  installed. `dnf` hosts: `needs-restarting -r` (exit 1 or 0), only when the
+  command is there. `zypper` hosts: `zypper needs-rebooting` (exit 102 or 0).
+  Anything else is `null`: MEHO never guesses `false`.
+
+**The upgrade** declares all nine facts. An upgrade replaces package files
+and keeps no copy, and `dnf` or `zypper` may remove a package that a new one
+replaces: `deletes` and `cannot_be_undone` are true, and `interrupts_service`
+is true (packages restart services). So the rule table gives `destructive`,
+and MEHO's rules for that level apply: the caller passes the `preview_hash`
+of `preview_operation`, and every call waits for a person.
+
+Its preview builder (`blast_radius=True`) reads the pending updates the
+same way as `linux.packages.updates`, applies `security_only` and
+`packages`, and lists each package with its current and new version in the
+"what else is affected" block. The object of the block holds the sorted
+exact-version words (`name:arch=version`). Right before the approved run
+MEHO builds the card again and refuses the run when that list changed
+(`object_changed_since_request`). The run then installs exactly the versions
+on the card (`approved_preview`), with no read of its own:
+
+- `apt`: `apt-get install -y --only-upgrade name:arch=version` (no
+  architecture for `all`), with `DEBIAN_FRONTEND=noninteractive`, the old
+  config files kept, and a two-minute wait for the package lock;
+- `dnf`: `dnf -y upgrade name-version.arch`;
+- `zypper`: `zypper --non-interactive install --no-recommends name.arch=version`.
+
+`security_only` on a host that does not mark security updates (`zypper`,
+or `dnf` with no advisory data) is refused instead of guessed. A package
+name must match `PACKAGE_NAME_PATTERN` (a letter or digit first, then
+letters, digits and `+ . _ -`), so no name can carry a shell sign or be
+read as an option; every word is also `shlex.quote`d. The command runs under
+sudo through `_sudo.py`, with stdin closed, and its exit code is read from a
+marker line. A non-zero exit, a missing marker or an SSH timeout (30
+minutes) is an error, never `ok=false`; on a timeout the host may still be
+installing. The answer gives the reboot check run after the install. **The
+upgrade never reboots the host**; its preview and answer say so
+(`reboot_note`).
+
+**The reboot** runs `shutdown -r +<minutes> [reason]` under sudo. The
+command returns at once and the host goes down later, so the answer arrives
+before the SSH connection drops (the `winsrv.power.reboot` way). A
+`shutdown` that exits non-zero is an error: no reboot is scheduled. The
+reason is plain text (a letter or digit first, then letters, digits, spaces
+and `. , : ; _ ( ) / + -`). It is `dangerous`: the host comes back, so it
+is not `cannot_be_undone`; it interrupts running work.
+
+Both writes are declared root shells (`declare_root_shell`): a run
+approval never covers them.
+
 ## Key types
 
 - `LinuxSshConnector` (`connectors/linux/connector.py`) — the connector
@@ -1144,6 +1229,10 @@ it in its own body, where the approver reads it.
 - `ops_write.py` — the five write verbs (`WRITE_OPS`), `LINUX_WRITE_ROOTS`
   / `confine_write_path`, the `secret_env` checks and the two park-time
   preview builders (`register_linux_write_previews`).
+- `ops_packages.py` / `packages_parse.py` — the two package reads, the fixed
+  scripts and the parsers (`read_pending_updates`, shared with the upgrade).
+- `ops_packages_write.py` — `linux.packages.upgrade` and its preview
+  builder; `ops_power.py` — `linux.power.reboot`.
 - `_sudo.py` — `run_remote_bash_with_sudo`, the root-elevation primitive.
 - `op_classes.py` — declares `linux.file.write` and `linux.script.run` as
   `credential_write` for the broadcast classifier.
@@ -1192,6 +1281,13 @@ it in its own body, where the approver reads it.
   `key` or `keyring` in it) under an allowed root is still readable. An
   allow list with approval for everything else would be the stronger
   design; it is not built.
+
+- **OS patching was checked against the documented output shapes, not a live
+  host.** The parsers follow the output of `apt` (Ubuntu 22.04), `dnf` 4
+  (EL 9), `dnf` 5 (Fedora) and `zypper` (SUSE); a run on a sandbox host of
+  each family is still to do.
+- **`zypper` hosts give no security marks**, so `security_only` is refused
+  there. Reading `zypper list-patches --category security` would add them.
 
 ## References
 

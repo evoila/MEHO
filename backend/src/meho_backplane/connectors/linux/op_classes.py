@@ -51,6 +51,8 @@ declare_root_shell(
         "linux.sysctl.write",
         "linux.firewall.load",
         "linux.firewall.confirm",
+        "linux.packages.upgrade",
+        "linux.power.reboot",
     )
 )
 
