@@ -263,7 +263,10 @@ use it as the target of the call:
   covers the target's connector.
 - The preview, the approval request (its `target_id`), the approved run
   and the audit row all use the target. The approved run checks who asked
-  again on it (`approved_run_refusal`).
+  again on it (`approved_run_refusal`), with the MCP profile of the session
+  that asked: a person, a service login or an agent alike. A profile made
+  read-only while the request waited refuses the run, and nothing is
+  probed or stored.
 - The checks of a connector-bound op (the connector list, the connector
   match, the version range, the catalog choice) do not apply: such an
   operation runs in MEHO's own registry, and the dispatcher builds no

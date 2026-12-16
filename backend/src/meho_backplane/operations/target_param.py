@@ -180,6 +180,7 @@ async def declared_target(
         structlog.contextvars.unbind_contextvars("target_id", "target_name")
         return None, result_ambiguous_target(op_id, value, _matches(ambiguous), 0.0)
     except TargetNotFoundError as not_found:
+        structlog.contextvars.unbind_contextvars("target_id", "target_name")
         return None, result_no_target(op_id, value, _matches(not_found), 0.0)
     row = await seen_by_caller(operator, found)
     if row is None:
@@ -192,6 +193,7 @@ async def declared_target(
             f"no target of its own, or the target that `{declared.param}` names",
             f"Name the target only in `{declared.param}`. Nothing was changed.",
         )
+        structlog.contextvars.unbind_contextvars("target_id", "target_name")
         return None, result_invalid_params(op_id, [problem], 0.0)
     structlog.contextvars.bind_contextvars(target_id=str(row.id), target_name=row.name)
     # The run of an approved request carries the target it recorded: keep it.

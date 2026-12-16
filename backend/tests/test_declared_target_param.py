@@ -18,7 +18,11 @@ and MCP doors share) and through the real wait, approve and run:
 * an agent grant that refuses that one target refuses the call before it
   waits, and the approved run when it was made while the call waited;
 * the approved run looks at the target with the MCP profile of the one
-  who asked, not with the profile of the one who approved.
+  who asked, not with the profile of the one who approved;
+* the approved run checks who asked again, of every kind (a person, a
+  service login, an agent): a profile made read-only while the request
+  waited, or a request with no record of who asked, refuses it, and
+  nothing is probed or stored.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+import structlog
 from sqlalchemy import select
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
@@ -47,18 +52,20 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AgentPermission, ApprovalRequest, AuditLog
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.operations import reset_dispatcher_caches
+from meho_backplane.operations._preview import REQUESTER_RECORD_KEY
 from meho_backplane.operations.approval_queue import (
     approve_request,
     resume_dispatch_after_approval,
 )
 from meho_backplane.operations.meta_tools import call_operation, preview_operation
-from meho_backplane.operations.target_param import declared_target_param
+from meho_backplane.operations.target_param import declared_target, declared_target_param
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import caller_view
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
 from ._oidc_jwt_helpers import DEFAULT_TENANT_ID
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
-from ._people_behind_helpers import GRANT_GIVER
+from ._people_behind_helpers import GRANT_GIVER, give_service_a_known_person
 from ._targets_helpers import _insert_target
 
 _TENANT_ID = uuid.UUID(DEFAULT_TENANT_ID)
@@ -344,6 +351,27 @@ async def test_a_call_that_carries_another_target_is_refused() -> None:
     assert [r.target_id for r in await _dispatch_rows()] == [named.id]
 
 
+@pytest.mark.parametrize("refused", ["missing name", "another target"])
+async def test_a_refused_target_leaves_no_target_in_the_log_context(refused: str) -> None:
+    named = await _seed("box-log-named")
+    carried = await _seed("box-log-carried")
+    name, target = ("box-nowhere", None) if refused == "missing name" else (named.name, carried)
+    structlog.contextvars.bind_contextvars(target_id="earlier-id", target_name="earlier-name")
+    try:
+        with caller_view(_person()):
+            found, refusal = await declared_target(
+                _person(), TARGETS_PROBE_OP_ID, target, {"name": name}
+            )
+
+        assert found is None
+        assert refusal is not None
+        context = structlog.contextvars.get_contextvars()
+        assert "target_id" not in context
+        assert "target_name" not in context
+    finally:
+        structlog.contextvars.unbind_contextvars("target_id", "target_name")
+
+
 # ---------------------------------------------------------------------------
 # A rule for that one target
 # ---------------------------------------------------------------------------
@@ -440,3 +468,84 @@ async def test_the_approved_run_uses_the_profile_of_the_one_who_asked_not_the_ap
 
     assert result.status == "ok", result
     assert _ASKED == ["box-two-profiles"]
+
+
+# ---------------------------------------------------------------------------
+# Who asked is checked again, of every kind
+# ---------------------------------------------------------------------------
+
+
+async def _asker(kind: PrincipalKind) -> Operator:
+    """A person or a service login in an MCP session; a probe of either waits for a person."""
+    sub = f"{kind.value}-asks"
+    if kind is PrincipalKind.SERVICE:
+        await give_service_a_known_person(_TENANT_ID, sub)
+    return _login(sub, kind=kind, profile=_ASKER_PROFILE)
+
+
+def _make_asker_profile_read_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    profiles = {**_PROFILES, _ASKER_PROFILE: {**_PROFILES[_ASKER_PROFILE], "read_only": True}}
+    monkeypatch.setenv("MCP_CONNECTOR_PROFILES", json.dumps(profiles))
+    get_settings.cache_clear()
+    reset_dispatcher_caches()
+
+
+@pytest.mark.parametrize("kind", [PrincipalKind.USER, PrincipalKind.SERVICE])
+async def test_a_profile_made_read_only_while_the_call_waited_refuses_the_approved_run(
+    kind: PrincipalKind, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = await _seed(f"box-read-only-{kind.value}")
+    asker = await _asker(kind)
+    call = await call_operation(asker, _args(row.name))
+    assert call["status"] == "awaiting_approval", call
+    _make_asker_profile_read_only(monkeypatch)
+
+    # Another person approves and runs it, in the web console with no profile.
+    result = await _approve_and_run(call["extras"]["approval_request_id"], _approver())
+
+    assert result.status == "denied", result
+    assert "did not run" in str(result.error)
+    assert _ASKED == []
+    assert await _fingerprint_of(row.id) is None
+
+
+@pytest.mark.parametrize("kind", [PrincipalKind.USER, PrincipalKind.SERVICE])
+async def test_the_approved_run_of_a_person_or_a_service_probes_when_nothing_changed(
+    kind: PrincipalKind,
+) -> None:
+    row = await _seed(f"box-unchanged-{kind.value}")
+    asker = await _asker(kind)
+    call = await call_operation(asker, _args(row.name))
+    assert call["status"] == "awaiting_approval", call
+
+    result = await _approve_and_run(call["extras"]["approval_request_id"], _approver())
+
+    assert result.status == "ok", result
+    assert row.name in _ASKED
+    assert len(_ASKED) == 1
+    assert await _fingerprint_of(row.id) is not None
+
+
+@pytest.mark.parametrize("record", [None, {"sub": "someone-else"}, "not a record"])
+async def test_a_persons_request_with_no_readable_record_of_who_asked_is_refused(
+    record: Any,
+) -> None:
+    row = await _seed("box-no-record")
+    asker = await _asker(PrincipalKind.USER)
+    call = await call_operation(asker, _args(row.name))
+    assert call["status"] == "awaiting_approval", call
+
+    async with get_sessionmaker()() as session:
+        request = await session.get_one(
+            ApprovalRequest, uuid.UUID(call["extras"]["approval_request_id"])
+        )
+        assert REQUESTER_RECORD_KEY in request.proposed_effect
+        request.proposed_effect = {**request.proposed_effect, REQUESTER_RECORD_KEY: record}
+        await session.commit()
+
+    result = await _approve_and_run(call["extras"]["approval_request_id"], _approver())
+
+    assert result.status == "denied", result
+    assert "no readable record of who asked" in str(result.error)
+    assert _ASKED == []
+    assert await _fingerprint_of(row.id) is None

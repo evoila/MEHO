@@ -92,7 +92,11 @@ from meho_backplane.operations.composite import (
     composite_dispatch_var,
 )
 from meho_backplane.operations.deny_reasons import LEVEL_ROSE_SINCE_APPROVAL, POLICY_DENIED
-from meho_backplane.operations.secondary_target_policy import act_binding, approved_agent_requester
+from meho_backplane.operations.secondary_target_policy import (
+    act_binding,
+    approved_agent_requester,
+    approved_requester,
+)
 
 if TYPE_CHECKING:
     from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
@@ -609,10 +613,15 @@ async def _call_level_now(
     return cast(str, card["safety_level"])
 
 
-def _no_record_refusal(op_id: str) -> str:
+def _no_record_refusal(op_id: str, *, agent: bool) -> str:
+    if agent:
+        return (
+            f"the grants of the agent that asked for {op_id!r} cannot be checked, because the "
+            "approval request has no record of the agent"
+        )
     return (
-        f"the grants of the agent that asked for {op_id!r} cannot be checked, because the "
-        "approval request has no record of the agent"
+        f"the rights of the login that asked for {op_id!r} cannot be checked, because the "
+        "approval request has no record of that login"
     )
 
 
@@ -621,17 +630,20 @@ def _who_to_check(
 ) -> tuple[Operator, Any] | str | None:
     """The login whose rights count and the context to bind.
 
-    ``None`` when there is no agent to check; a refusal text when an agent
-    asked but its card has no readable record.
+    When another login runs the approved request, the one who asked counts,
+    of every kind (a person, a service login, an agent), rebuilt from the
+    request's record with the MCP profile of the session that asked.
+    ``None`` when no approved request is bound; a refusal text when the
+    request has no readable record of who asked.
     """
     if requester_runs:
         return operator, nullcontext()
-    requester = approved_agent_requester()
+    requester = approved_requester()
     if requester is None:
         return None
     principal, act = requester
     if principal is None:
-        return _no_record_refusal(op_id)
+        return _no_record_refusal(op_id, agent=approved_agent_requester() is not None)
     return principal, structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: act})
 
 
@@ -641,7 +653,7 @@ def _refusal_text(
     """The answer to a refused approved run: the reason, and what to do next."""
     head = "the approved call" if run is None else f"approval request {run.request_id}"
     if no_record:
-        return f"{head} did not run: {why}. The agent must ask again with a new request."
+        return f"{head} did not run: {why}. Who asked must ask again with a new request."
     if new_approval:
         return (
             f"{head} did not run: {why}, so this approval does not cover it. "
@@ -776,8 +788,9 @@ async def _asker_rights_refusal(
 ) -> RightsRefusal | None:
     """Why a new call of the one who asked, made now on *target*, would be refused; or ``None``.
 
-    The policy gate of who asked, decide-only (:func:`_who_to_check`). An
-    agent's request with no readable record of the agent is refused.
+    The policy gate of who asked, decide-only (:func:`_who_to_check`), for
+    every kind of login. A request with no readable record of who asked is
+    refused.
     """
     from meho_backplane.db.models import PermissionVerdict
     from meho_backplane.operations._validate import policy_gate
