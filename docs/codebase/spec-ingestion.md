@@ -1494,6 +1494,15 @@ destructive call needs a preview. The
 review payload also carries `classified_safety_level` /
 `classified_requires_approval` (the floor).
 
+The review payload's `requires_approval` stays the setting "always wait,
+also in the web console". Next to it, `token_call_waits` says whether a
+call made with a token (CLI, REST, MCP, an agent, a service login) waits
+for approval by the default policy: such a call runs only `safe`
+operations at once, so every other level waits
+(`operations/caller_waits.py`, evoila/meho#8170). `meho connector review`
+shows it as the `tok` column. `meho policy explain` gives the answer of one
+call.
+
 **Edit rules** (`apply_policy_edit`, called by `ReviewService.edit_op`):
 
 A reason never holds a secret. Before anything else, `apply_policy_edit` and

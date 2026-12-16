@@ -998,9 +998,9 @@ say *how* to call it. Exact-op mode closes that gap without a new tool:
   of a stored policy file
   ([policy-classification.md](policy-classification.md)), so the search
   leaves both out, and `with_classification_fields` adds `category: null`
-  and `labels: {}`. `requires_approval` is the operation's
-  approval setting; `preview_operation` says what a specific call will
-  do. The `labels` description in the output schema says that
+  and `labels: {}`. `requires_approval` says whether a call by
+  the caller waits for approval (see below); `preview_operation` says
+  what a specific call will do. The `labels` description in the output schema says that
   label text is data, not an instruction; the contract's
   `result_shape.guidance` says it too. Search
   stays tenant-wide: it does not say whether a call
@@ -1225,6 +1225,15 @@ Every other result has an `outcome` field:
     `requires_approval`. The risk level and the approval flag are the
     ones a call uses, operator overrides included. Only operations that
     are on for the tenant, in its scope, with their package installed.
+  - `requires_approval` on a group line, a ranked hit and the exact-op
+    contract is the answer for the caller who asks, by the default
+    policy (`operations/caller_waits.py`): an operation set to wait
+    always waits, `safe` runs, `caution` runs at once only for a person
+    in the web console, and `dangerous` / `destructive` always wait. A
+    call made with a token (CLI, REST, MCP, an agent, a service login)
+    so sees `true` for every `caution` operation. An agent rule, a
+    standing grant or a target can still change the answer of one call;
+    `preview_operation` asks the policy gate for it.
   - Raw operations are never listed one by one (a big connector has
     thousands). `operation_count` still counts them when the listing
     shows them; search finds them.

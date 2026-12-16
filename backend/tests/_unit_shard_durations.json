@@ -1358,6 +1358,7 @@
   "tests/test_ui_approvals_routing.py": 20.85,
   "tests/test_ui_approvals_script.py": 33.98,
   "tests/test_ui_approvals_sign_in_level.py": 31.7,
+  "tests/test_ui_approvals_stale_import.py": 62.0,
   "tests/test_ui_approvals_step_limit.py": 17.0,
   "tests/test_ui_audit.py": 91.77,
   "tests/test_ui_audit_drawer.py": 53.6,

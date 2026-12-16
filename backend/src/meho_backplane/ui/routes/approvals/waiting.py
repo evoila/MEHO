@@ -6,8 +6,9 @@
 On the Pending tab the console lists the requests the signed-in person may
 approve ("waiting for you") before the rest, so on a phone the requests
 that need this person sit at the top. The check is
-:func:`~meho_backplane.operations.approval_rights.approve_right`, the same
-one the detail modal and the approve itself use. The order inside each
+:func:`~meho_backplane.operations.approval_rights.approve_right_on_list`:
+the check the detail modal and the approve itself use, and no approve for a
+request that cannot run any more (a policy import that is out of date). The order inside each
 group stays as the database returned it, so a change ticket's steps keep
 their oldest-first order. The route reads every pending request in
 batches and feeds each batch to a :class:`WaitingFirstPager` before it cuts
@@ -23,7 +24,7 @@ from collections.abc import Sequence
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.operations.approval_queue import ApprovePolicy
-from meho_backplane.operations.approval_rights import approve_right
+from meho_backplane.operations.approval_rights import approve_right_on_list
 
 __all__ = ["WaitingFirstPager"]
 
@@ -58,7 +59,7 @@ class WaitingFirstPager:
     def add(self, rows: Sequence[ApprovalRequest]) -> None:
         """Split one batch of *rows* into the two groups."""
         for row in rows:
-            waiting = approve_right(self._operator, row, policy=self._policy).may_approve
+            waiting = approve_right_on_list(self._operator, row, policy=self._policy).may_approve
             group = self._waiting if waiting else self._others
             if len(group) < self._keep:
                 group.append(row)
