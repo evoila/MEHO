@@ -3021,6 +3021,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0502-2026-12-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.50.2 — 2026-12-16
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0501-2026-12-15" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3813,6 +3824,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v0502-2026-12-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.50.2 — 2026-12-16
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v0501-2026-12-15" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4428,6 +4450,34 @@ which carries the full detail — every change, and the migration recipe
 for each breaking one.</p>
 <p>MEHO is under active development. Each release below links to its full
 notes.</p>
+<h2 id="v0502-2026-12-16"><a href="https://github.com/evoila/meho/releases/tag/v0.50.2">v0.50.2</a> — 2026-12-16<a class="headerlink" href="#v0502-2026-12-16" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Policy and run-approvals pages in the web console.</strong> View, diff, import,
+  and explain the tenant policy file on <code>/ui/policy</code>, and list, inspect,
+  approve, or revoke run approvals on <code>/ui/run-approvals</code>.</li>
+<li><strong>Fast policy imports on large catalogs.</strong> Policy validate skips the
+  run-list sweep, and policy diff and import batch database reads up front
+  instead of querying per operation, cutting multi-minute imports and log
+  floods on installs with thousands of operations.</li>
+<li><strong>Pending approvals stay newest-first.</strong> The Pending approvals list now
+  starts newest-first by default and the slide-out bell panel is always
+  newest-first; oldest-first ordering applies on the Pending list only when
+  filtering a specific change ticket (<code>work_ref</code>) with two or more pending
+  requests or picking <code>oldest</code> explicitly.</li>
+<li><strong>Patch version imports keep safety rules.</strong> Importing an API file under a
+  patch label (such as <code>9.0.2</code>) now applies the matching catalog version's
+  safety rules (<code>9.0</code>) without changing the connector name or grants, and
+  refuses labels that match no catalog version.</li>
+<li><strong>Cleaner CLI and zero legacy built-in pins.</strong> <code>meho version</code> and
+  <code>meho login</code> now decode numeric settings in <code>/version</code> so false read
+  warnings stop and skew/test-mode warnings show again, all 73 remaining
+  built-in <code>AS_ON_MAIN</code> exception pins are removed (<code>0</code> left), and dead
+  pre-0.50 policy evaluator modules are deleted.</li>
+<li><strong>Before the upgrade.</strong> Back up the database first: the upgrade runs 1
+  database migration (schema head becomes <code>0211</code>). If you previously
+  imported an API file under a patch version label, re-import it once under
+  the same label so stored operations pick up the catalog's safety rules.</li>
+</ul>
 <h2 id="v0501-2026-12-15"><a href="https://github.com/evoila/meho/releases/tag/v0.50.1">v0.50.1</a> — 2026-12-15<a class="headerlink" href="#v0501-2026-12-15" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Scoped agent rules enforced at call time.</strong> Connector- and role-scoped
