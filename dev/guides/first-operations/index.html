@@ -3610,8 +3610,11 @@ operations. Scope it to a group when you know one:</p>
 <ul>
 <li><strong><a href="../../reference/words/#op_id"><code>op_id</code></a></strong> — the handle you pass to call, e.g. <code>k8s.pod.list</code>.</li>
 <li><strong><code>safety_level</code></strong> — <code>safe</code>, <code>caution</code>, <code>dangerous</code>, or <code>destructive</code>.</li>
-<li><strong><code>requires_approval</code></strong> — whether a call parks for a second pair of
-  eyes instead of executing.</li>
+<li><strong><code>requires_approval</code></strong> — whether your call parks for a second pair of
+  eyes instead of executing. A call made with a token (CLI, REST, MCP, an
+  agent) runs only <code>safe</code> operations at once, so it sees <code>true</code> for
+  every operation above <code>safe</code>. <code>preview_operation</code> gives the answer of
+  one call.</li>
 </ul>
 <p>Read those two flags on every hit <strong>before</strong> calling — see
 <a href="#safety-flags-at-first-contact">Safety flags at first contact</a>.</p>
