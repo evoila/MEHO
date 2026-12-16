@@ -6174,6 +6174,12 @@ no new gate, service call, route, or migration.
 | `POST` | `/ui/approvals/in-order` | Runs the steps in order (form: `work_ref`, `reason`, `confirm_id`, one `step_id` per step shown); renders what happened to each step (#3597). Approves nothing when a pending request of the ticket is not among the posted `step_id`s. |
 | `POST` | `/ui/approvals/{id}/outcome-check` | "Mark as checked" in the modal of a request on the "Outcome unknown" tab (#5026): form `verdict` and `note`. Runs nothing; the modal shows the recorded check. |
 
+**Pending order.** The bell panel and the unfiltered Pending tab always
+list newest first, so a new request shows at the top. The panel row above
+keeps its step numbers but no longer flips to oldest first. Only the
+Pending tab filtered to one change ticket with two or more pending
+requests lists oldest first when no `order` is given.
+
 **Approve answers at once; the page follows the run (#5110).** Approving
 used to run the whole operation inside the web request, so the dialog
 stayed open, without progress, until the operation ended (a content
@@ -6287,13 +6293,14 @@ shows that order on the surfaces an approver uses. Nothing here changes what
   `newest`) and `GET /api/v1/approvals?order=` (default `newest`, so a
   client that does not send it gets the same answer as before). `oldest`
   sorts on `created_at ASC, id ASC`, the same order the step numbers use.
-- **Bell panel.** When any change ticket has two or more pending requests,
-  the panel lists oldest first and shows "Step k of N in change ticket
-  `<work_ref>`" on each grouped row. Otherwise it stays newest first. The
-  approver does not need to type a filter.
-- **Full-page console.** The Pending tab uses the same rule when no
-  `order` is given (the rule looks only at the `work_ref` filter when one
-  is set). Every other tab is newest first by default. The "Oldest first" /
+- **Bell panel.** The panel always lists newest first, so a new request
+  shows at the top. When a change ticket has two or more pending requests,
+  each of its rows shows "Step k of N in change ticket `<work_ref>`".
+- **Full-page console.** With no `order` given, the Pending tab lists
+  oldest first only when it is filtered to one change ticket that has two
+  or more pending requests. The unfiltered Pending tab stays newest first,
+  so one waiting chain does not turn the whole queue upside down. Every
+  other tab is newest first by default. The "Oldest first" /
   "Newest first" toggle sets `order` explicitly; the live refresh and the
   `work_ref` box keep that choice, a tab switch drops it, and "Load more"
   carries the order the first page used. Pending rows in a group show the
