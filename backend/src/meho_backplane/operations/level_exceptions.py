@@ -14,6 +14,8 @@ same operation id gets no exception from an entry.
 * :data:`AS_ON_MAIN` gives an operation exactly one level and one approval
   mark. A pinned operation passes the check only at that level and mark,
   below, at or above the table; the other lists never allow it another one.
+  It is empty since the last pins were taken out; those operations are on
+  :data:`NO_BLAST_RADIUS_PREVIEW_YET`.
 * :data:`NO_BLAST_RADIUS_PREVIEW_YET` lets an operation that is not pinned
   register at ``dangerous`` with ``requires_approval=True`` where the table
   gives ``destructive``.
@@ -52,29 +54,7 @@ __all__ = [
 #: One operation of one connector: ``(connector id, operation id)``.
 type ExceptionKey = tuple[str, str]
 
-_PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {
-    "vault-1.x": {
-        "vault.auth.approle.delete": ("dangerous", True),
-        "vault.auth.jwt.role.write": ("dangerous", True),
-        "vault.auth.userpass.delete": ("dangerous", True),
-        "vault.auth.userpass.disable": ("dangerous", True),
-        "vault.auth.userpass.update_password": ("dangerous", True),
-        "vault.auth.userpass.write": ("dangerous", True),
-        "vault.identity.entity.write": ("dangerous", True),
-        "vault.identity.entity_alias.write": ("dangerous", True),
-        "vault.identity.group.delete": ("dangerous", True),
-        "vault.identity.group.write": ("dangerous", True),
-        "vault.identity.oidc.key.delete": ("dangerous", True),
-        "vault.identity.oidc.role.delete": ("dangerous", True),
-        "vault.kv.delete": ("dangerous", True),
-        "vault.kv.folder.delete": ("dangerous", True),
-        "vault.sys.policy.delete": ("dangerous", True),
-        "vault.sys.policy.write": ("dangerous", True),
-        "vault.token.create_and_store": ("dangerous", True),
-        "vault.token.revoke_accessor": ("dangerous", True),
-        "vault.token.role.write": ("dangerous", True),
-    },
-}
+_PINS: Final[dict[str, dict[str, tuple[str, bool]]]] = {}
 
 _NO_PREVIEW: Final[dict[str, frozenset[str]]] = {
     "argocd-api-3.x": frozenset(

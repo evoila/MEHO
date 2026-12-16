@@ -61,7 +61,7 @@ from tests.test_operations_request_preview import _FakeTarget, _make_operator
 
 #: The size of each list when it was made. Lower these numbers when an
 #: operation leaves a list; never raise them.
-_MOST_AS_ON_MAIN = 19
+_MOST_AS_ON_MAIN = 0
 _MOST_NO_PREVIEW = 110
 _MOST_MOVES_WITH_SWITCH = 0
 
@@ -190,6 +190,25 @@ _UNPINNED: list[ExceptionKey] = [
     ("winsrv-ssh-2022.x", "winsrv.localuser.delete"),
     ("winsrv-ssh-2022.x", "winsrv.power.shutdown"),
     ("wsfc-ssh-2022.x", "wsfc.nodes.evict"),
+    ("vault-1.x", "vault.auth.approle.delete"),
+    ("vault-1.x", "vault.auth.jwt.role.write"),
+    ("vault-1.x", "vault.auth.userpass.delete"),
+    ("vault-1.x", "vault.auth.userpass.disable"),
+    ("vault-1.x", "vault.auth.userpass.update_password"),
+    ("vault-1.x", "vault.auth.userpass.write"),
+    ("vault-1.x", "vault.identity.entity.write"),
+    ("vault-1.x", "vault.identity.entity_alias.write"),
+    ("vault-1.x", "vault.identity.group.delete"),
+    ("vault-1.x", "vault.identity.group.write"),
+    ("vault-1.x", "vault.identity.oidc.key.delete"),
+    ("vault-1.x", "vault.identity.oidc.role.delete"),
+    ("vault-1.x", "vault.kv.delete"),
+    ("vault-1.x", "vault.kv.folder.delete"),
+    ("vault-1.x", "vault.sys.policy.delete"),
+    ("vault-1.x", "vault.sys.policy.write"),
+    ("vault-1.x", "vault.token.create_and_store"),
+    ("vault-1.x", "vault.token.revoke_accessor"),
+    ("vault-1.x", "vault.token.role.write"),
 ]
 
 
