@@ -1842,6 +1842,20 @@ the operation.
   refused. So confirm the groups of an imported connector. The step
   rules do not read `changes_rights`: a change of rights in a target
   system adds no wait by itself.
+- **Read the stored facts of one operation.** `GET
+  /api/v1/operations/{descriptor_id}` (role Admin, as before) has a `facts`
+  block with the nine facts the policy model reads. They come from
+  `facts_of`, the function the decisions use
+  (`operations/stored_facts_read.py`), so the read shows what a decision
+  sees, also after a confirm with own answers that differ from the
+  suggestion. A fact that is not stored is `null`. For an imported
+  operation, `facts_confirmation` says who confirmed its group and when
+  (`confirmed`, `confirmed_by`, `confirmed_at`); `confirmed` is false for a
+  group nobody confirmed and for an operation in no group. It is also false
+  when the confirmation is not whole: a blank name, no time, or a stored
+  answer missing on the operation. Only a group of the operation's own
+  tenant counts, and `confirmed_at` is in UTC. For any other operation
+  `facts_confirmation` is `null`.
 - **See which groups still wait.** `GET /api/v1/connectors/imported-groups`
   (`api/v1/connectors_imported_groups.py`), or the CLI verb
   `meho connector groups [connector_id] [--unconfirmed] [--json]`. One row
