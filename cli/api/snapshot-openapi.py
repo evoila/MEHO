@@ -111,6 +111,7 @@ def _downgrade_exclusive_bounds(node: Any) -> Any:
 # ``allOf`` wrapper as a breaking change.
 _NULLABLE_OBJECT_REFS = {
     ("ClassificationValues", "in_force"),
+    ("OperationDescriptor", "facts_confirmation"),
     ("TargetFormClass", "test_operation_run"),
 }
 

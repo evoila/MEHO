@@ -384,6 +384,7 @@
   "tests/test_connector_caches_read_per_caller.py": 3.43,
   "tests/test_connector_code_presence.py": 1.08,
   "tests/test_connector_kit.py": 30.16,
+  "tests/test_connector_kit_op_classes.py": 1.0,
   "tests/test_connector_list_product_aliases.py": 4.09,
   "tests/test_connector_overlay_build.py": 3.57,
   "tests/test_connector_overlay_review.py": 1.95,
