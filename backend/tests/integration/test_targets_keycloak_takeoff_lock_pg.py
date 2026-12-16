@@ -32,7 +32,7 @@ import httpx
 import pytest
 import pytest_asyncio
 import respx
-from meho_backplane.auth.jwt_validator import clear_jwks_cache
+from meho_backplane.auth.jwt import clear_jwks_cache
 from sqlalchemy import select
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
@@ -71,8 +71,8 @@ _KC_HOST = "kc-pg-lock.example.test"
 _REASON = "verified separate realm in test"
 _WATCH_SECONDS = 0.4
 
-_MEHO_KEYS = public_jwks(make_rsa_keypair()[1], kid="meho-pg-key")
-_OTHER_KEYS = public_jwks(make_rsa_keypair()[1], kid="other-pg-key")
+_MEHO_KEYS = public_jwks(make_rsa_keypair("meho-pg-key"))
+_OTHER_KEYS = public_jwks(make_rsa_keypair("other-pg-key"))
 
 KeyAnswer = Callable[[httpx.Request], Any]
 
@@ -183,19 +183,27 @@ async def test_pg_concurrent_address_change_during_key_read_refuses_takeoff(_rea
     with _login_keys(_serves_other):
         approved = await _park_and_approve(caller, target.id)
 
-    async def edit_in_second_session(request: httpx.Request) -> httpx.Response:
-        async with get_sessionmaker()() as second, second.begin():
-            row = (
-                await second.execute(
-                    select(TargetORM).where(TargetORM.id == target.id).with_for_update()
-                )
-            ).scalar_one()
-            row.host = "kc-moved.example.test"
+    # Call 1 is the pre-run preview rebuild (must match the approved preview);
+    # Call 2 is the handler's own JWKS read immediately before SELECT FOR UPDATE.
+    root_calls = 0
+
+    async def edit_on_handler_read(request: httpx.Request) -> httpx.Response:
+        nonlocal root_calls
+        root_calls += 1
+        if root_calls == 2:
+            async with get_sessionmaker()() as second, second.begin():
+                row = (
+                    await second.execute(
+                        select(TargetORM).where(TargetORM.id == target.id).with_for_update()
+                    )
+                ).scalar_one()
+                row.host = "kc-moved.example.test"
         return _serves_other(request)
 
-    with _login_keys(edit_in_second_session):
+    with _login_keys(edit_on_handler_read):
         ran = await resume_dispatch_after_approval(operator=caller, request=approved)
 
+    assert root_calls >= 2, "handler key read must have executed after preview rebuild"
     assert ran.status == "error", ran
     assert "run it again" in _error_text(ran)
     async with get_sessionmaker()() as check:
@@ -214,10 +222,14 @@ async def test_pg_concurrent_meho_mark_under_for_update_blocks_takeoff(_ready: N
     with _login_keys(_serves_other):
         approved = await _park_and_approve(caller, target.id)
 
-    read_done = asyncio.Event()
+    handler_read_done = asyncio.Event()
+    root_calls = 0
 
     def answer_and_signal(request: httpx.Request) -> httpx.Response:
-        read_done.set()
+        nonlocal root_calls
+        root_calls += 1
+        if root_calls >= 2:
+            handler_read_done.set()
         return _serves_other(request)
 
     with _login_keys(answer_and_signal):
@@ -231,7 +243,7 @@ async def test_pg_concurrent_meho_mark_under_for_update_blocks_takeoff(_ready: N
             takeoff_task = asyncio.create_task(
                 resume_dispatch_after_approval(operator=caller, request=approved)
             )
-            await asyncio.wait_for(read_done.wait(), timeout=5.0)
+            await asyncio.wait_for(handler_read_done.wait(), timeout=5.0)
             # While locker holds FOR UPDATE, the approved take-off must wait.
             await asyncio.sleep(_WATCH_SECONDS)
             assert not takeoff_task.done(), "take-off must wait on PostgreSQL FOR UPDATE row lock"
