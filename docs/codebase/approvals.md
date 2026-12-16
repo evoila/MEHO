@@ -2147,6 +2147,19 @@ after the plan of a tenant import. A changed stored policy depends on the
 moment, so it can still turn up at the run. An admin's run at once in the web console has no card; there the
 import plans the file itself and its own checks refuse it.
 
+The named checks read only the stored policy files, so they also have a
+form that reads nothing (`import_refusal_with`, registered with
+`register_nobody_approves_on_policy`). The approvals list asks it for each
+pending row with the policy files it read once for the page
+(`approval_rights.cannot_run_on_list`), so a stale import shows no
+"Waiting for you", is not put first, and its row says why nobody can
+approve it (`data-approval-cannot-run`). The "approve in order" window
+counts such a step as one the person may not approve
+(`approve_right_on_list`, reason `cannot_run`). The list does not make the
+plan again: an import the compare below would refuse can still look
+approvable there, and the click refuses it. The request window keeps
+`approve_right`, so an admin can still deny a stale import there (#8034).
+
 At the click the compare is the last check inside `import_refusal`, after
 the named checks (`import_named_refusal`); it runs only on a stored card
 (the hook's `stored` flag): at the approve click, and when same-call reuse
@@ -6560,8 +6573,9 @@ the `sm:` width (640 px) as the switch point.
 - **Waiting for you first.** On the Pending tab, the requests the
   signed-in person may approve come first, each with a "Waiting for you"
   badge (`data-waiting-for-me` on the row). The check is
-  `approval_rights.approve_right`, the same one the modal and the approve
-  use. `ui/routes/approvals/waiting.py` (`WaitingFirstPager`) does the
+  `approval_rights.approve_right_on_list`: the one the modal and the
+  approve use, and no approve for a request that cannot run any more (a
+  stale policy import, see "`policy.apply`" above). `ui/routes/approvals/waiting.py` (`WaitingFirstPager`) does the
   split; each group keeps the order the database returned (a change
   ticket's steps stay oldest first). The split runs over all pending
   requests before the page is cut (`routes._list_pending_waiting_first`),

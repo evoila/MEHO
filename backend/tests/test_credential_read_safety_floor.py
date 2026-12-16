@@ -451,7 +451,11 @@ async def test_marked_credential_read_stays_safe_on_every_surface(
 
     seen = await _every_surface(key, descriptor_id, _admin(uuid.uuid4()))
 
+    previewed = seen.pop("preview")
     assert seen == dict.fromkeys(seen, ("safe", False))
+    # The preview says whether this call waits (#8170): an imported
+    # operation with no preview waits on every call, a typed one runs.
+    assert previewed == ("safe", source_kind == "ingested")
 
 
 @pytest.mark.asyncio

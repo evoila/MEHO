@@ -34,6 +34,7 @@ from meho_backplane.connectors.policy.apply import (
     POLICY_APPLY_OP_ID,
     build_policy_apply_preview,
     import_refusal,
+    import_refusal_with,
     install_import_approver_refusal,
     policy_apply_requester_refusal,
     record_policy_apply_requester,
@@ -70,6 +71,7 @@ from meho_backplane.operations._preview import (
 )
 from meho_backplane.operations.grant_approval import (
     register_nobody_approves,
+    register_nobody_approves_on_policy,
     register_platform_admin_approves,
     register_rights_change_op,
 )
@@ -97,6 +99,7 @@ declare_per_call_approval([POLICY_APPLY_OP_ID])
 register_requester_check(POLICY_APPLY_OP_ID, policy_apply_requester_refusal)
 register_platform_admin_approves(POLICY_APPLY_OP_ID, install_import_approver_refusal)
 register_nobody_approves(POLICY_APPLY_OP_ID, import_refusal)
+register_nobody_approves_on_policy(POLICY_APPLY_OP_ID, import_refusal_with)
 register_preview_builder(POLICY_APPLY_OP_ID, build_policy_apply_preview)
 register_card_view(POLICY_APPLY_OP_ID, policy_card_as_read)
 register_permission_preflight(POLICY_APPLY_OP_ID, record_policy_apply_requester)
