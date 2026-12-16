@@ -284,8 +284,9 @@ async def _level(facts: CallFacts, machine: bool) -> LevelInForce:
     A stored row asked with no target and no params gets one answer per
     tenant and kind of caller in a request that decides many operations
     (:func:`~meho_backplane.operations.card_reads.one_request`). A call with
-    a target or params, and a step row built in memory (no ``id``), is
-    worked out every time.
+    a target or params, a wrapper or step row built in memory, or a row
+    carrying an in-memory credential or always-wait mark is worked out every
+    time.
     """
     operator, descriptor = facts.operator, facts.descriptor
 
@@ -294,9 +295,25 @@ async def _level(facts: CallFacts, machine: bool) -> LevelInForce:
             operator.tenant_id, descriptor, facts.target, facts.params, machine=machine
         )
 
-    if facts.target is not None or facts.params is not None or descriptor.id is None:
+    if (
+        facts.target is not None
+        or facts.params is not None
+        or descriptor.id is None
+        or not isinstance(descriptor, EndpointDescriptor)
+        or getattr(descriptor, "credential_call", False)
+        or getattr(descriptor, "policy_always_wait", False)
+    ):
         return await load()
-    key = ("call_level", operator.tenant_id, descriptor.id, machine)
+    key = (
+        "call_level",
+        operator.tenant_id,
+        descriptor.id,
+        machine,
+        descriptor.code_safety_level,
+        descriptor.safety_level,
+        bool(descriptor.requires_approval),
+        bool(descriptor.code_requires_approval),
+    )
     return cast("LevelInForce", await remembered(key, load))
 
 
@@ -686,8 +703,10 @@ async def _inputs(facts: CallFacts, actor_sub: str | None) -> _Inputs:
 
     operator, descriptor = facts.operator, facts.descriptor
     machine = machine_call(operator, actor_sub)
-    level = facts.level or await _level(facts, machine)
-    documents = facts.documents or await _policy_documents(operator)
+    level = facts.level if facts.level is not None else await _level(facts, machine)
+    documents = (
+        facts.documents if facts.documents is not None else await _policy_documents(operator)
+    )
     role = model_role(operator)
     resolved_connector = facts.connector_id
     if not resolved_connector and descriptor.impl_id and descriptor.version:

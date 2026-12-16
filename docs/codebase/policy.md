@@ -307,14 +307,6 @@ of `docs-site/guides/policy-file.md`.
   tenant, for an operation with two rows, or for a loaded row or override
   of another tenant, goes to the database as before. Outside the card,
   `load_overrides` reads at most 250 connectors per query.
-- A request that decides many operations without the card's loads opens
-  `one_request()` (`operations/card_reads.py`; the card opens it too). In
-  it the gate reads the stored policy files once per tenant
-  (`_policy_documents` in `operations/decide_call.py`) and works out the
-  level once per operation and kind of caller, for a call with no target
-  and no params (`_level`). Nothing is kept after the block, so the next
-  request sees a changed policy or level. The approval table and the
-  small-team parity test ask in one request each.
   `_visible_rows` leaves out a connector whose code is missing with one
   read (`code_missing_connectors`). The card drops the gate's info lines
   (`quiet_info_lines` in `logging.py`), logs one `policy_card_planned`
@@ -324,6 +316,14 @@ of `docs-site/guides/policy-file.md`.
   not work out the run lists
   (`build_plan(..., runs_at_once=False)`); its mistakes and warnings are
   the same (`backend/tests/test_policy_agent_rules_plan_perf.py`).
+- A request that decides many operations without the card's loads opens
+  `one_request()` (`operations/card_reads.py`; the card opens it too). In
+  it the gate reads the stored policy files once per tenant
+  (`_policy_documents` in `operations/decide_call.py`) and works out the
+  level once per operation and kind of caller, for a call with no target,
+  no params, and no in-memory raise (`_level`). Nothing is kept after the
+  block, so the next request sees a changed policy or level. The approval
+  table and the small-team parity test ask in one request each.
 - The command line (`printAgents` in `cli/internal/cmd/policy/file.go`):
   `meho policy diff` and the import output print `+ agents: <name>`,
   `~ agents: <name>` and `- agents: <name>` (a rule without a readable

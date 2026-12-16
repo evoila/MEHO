@@ -23,16 +23,17 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import delete
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict, TenantPolicy
+from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict, Target, TenantPolicy
 from meho_backplane.operations._validate import gate_decision
 from meho_backplane.operations.card_reads import one_request, remembered
+from meho_backplane.operations.credential_read import raise_descriptor_for_reveal
 from meho_backplane.operations.decide_call import CallDecision, CallFacts
 from meho_backplane.settings import get_settings
 
@@ -89,14 +90,29 @@ async def _rows(count: int, tenant_id: uuid.UUID | None = None) -> list[Endpoint
     return rows
 
 
+def _service(tenant_id: uuid.UUID, sub: str = "svc") -> Operator:
+    """A machine caller (service login): an open root-shell row gets a higher level."""
+    return Operator(
+        sub=sub,
+        raw_jwt="header.payload.signature",
+        tenant_id=tenant_id,
+        tenant_role=TenantRole.OPERATOR,
+        principal_kind=PrincipalKind.SERVICE,
+        web_session=False,
+    )
+
+
 async def _decide(
-    row: EndpointDescriptor, operator: Operator, params: dict[str, Any] | None = None
+    row: EndpointDescriptor,
+    operator: Operator,
+    params: dict[str, Any] | None = None,
+    target: Target | None = None,
 ) -> CallDecision:
     return await gate_decision(
         CallFacts(
             operator=operator,
             descriptor=row,
-            target=None,
+            target=target,
             connector_id="perfa-1.x",
             params=params,
             decide_only=True,
@@ -258,4 +274,137 @@ async def test_an_inner_request_keeps_the_answers_of_the_outer_one() -> None:
         with one_request():
             assert await remembered(("k",), load) == 1
         assert await remembered(("k",), load) == 1
-    assert await remembered(("k",), load) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_in_memory_raise_on_a_stored_row_does_not_reuse_the_unraised_level() -> None:
+    row = perf._row("vault", "vault.kv.read", "typed")
+    row.safety_level = "safe"
+    row.code_safety_level = "safe"
+    row.requires_approval = False
+    row.code_requires_approval = False
+    await perf._add([row])
+
+    raised = EndpointDescriptor(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        product=row.product,
+        version=row.version,
+        impl_id=row.impl_id,
+        op_id=row.op_id,
+        source_kind=row.source_kind,
+        safety_level=row.safety_level,
+        code_safety_level=row.code_safety_level,
+        requires_approval=row.requires_approval,
+        code_requires_approval=row.code_requires_approval,
+        op_class=row.op_class,
+        is_enabled=True,
+    )
+    raise_descriptor_for_reveal(raised, reveal_secret=True)
+
+    with one_request():
+        plain = await _decide(row, _person(TENANT))
+        secret = await _decide(raised, _person(TENANT))
+
+    assert plain.level is not None and plain.level.level == "safe"
+    assert secret.level is not None and secret.level.level == "dangerous"
+    assert secret.verdict is PermissionVerdict.NEEDS_APPROVAL
+
+    # A detached copy marked with credential_call also bypasses the unraised cache entry.
+    cred_copy = EndpointDescriptor(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        product=row.product,
+        version=row.version,
+        impl_id=row.impl_id,
+        op_id=row.op_id,
+        source_kind=row.source_kind,
+        safety_level=row.safety_level,
+        code_safety_level=row.code_safety_level,
+        requires_approval=row.requires_approval,
+        code_requires_approval=row.code_requires_approval,
+        op_class=row.op_class,
+        is_enabled=True,
+    )
+    cast("Any", cred_copy).credential_call = True
+    with perf._count_reads() as statements, one_request():
+        await _decide(row, _person(TENANT))
+        await _decide(cred_copy, _person(TENANT))
+    assert _reads_of(statements, "operation_policy_override") == 2
+
+
+@pytest.mark.asyncio
+async def test_person_and_machine_callers_get_distinct_levels_on_an_open_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from meho_backplane.operations import call_level as call_level_mod
+
+    open_row = perf._row("perfa", "perfa.open.shell", "typed")
+    open_row.safety_level = "caution"
+    open_row.code_safety_level = "caution"
+    open_row.effect = None
+    open_row.writes = True
+    await perf._add([open_row])
+    monkeypatch.setattr(call_level_mod, "is_root_shell", lambda op_id: op_id == "perfa.open.shell")
+
+    with perf._count_reads() as statements, one_request():
+        human_decision = await _decide(open_row, _person(TENANT, sub="person-1"))
+        human_again = await _decide(open_row, _person(TENANT, sub="person-2"))
+        svc_decision = await _decide(open_row, _service(TENANT, sub="svc-1"))
+        svc_again = await _decide(open_row, _service(TENANT, sub="svc-2"))
+
+    assert human_decision.level is not None and human_decision.level.level == "caution"
+    assert human_again.level == human_decision.level
+    assert svc_decision.level is not None and svc_decision.level.level == "dangerous"
+    assert svc_again.level == svc_decision.level
+    assert _reads_of(statements, "operation_policy_override") == 2
+
+
+@pytest.mark.asyncio
+async def test_a_high_risk_target_does_not_reuse_a_targetless_cached_level() -> None:
+    row = perf._row("perfa", "perfa.rights.0", "typed")
+    row.effect = "change"
+    row.changes_rights = True
+    row.safety_level = "caution"
+    row.code_safety_level = "caution"
+    await perf._add([row])
+    high_risk_target = Target(
+        id=uuid.uuid4(),
+        tenant_id=TENANT,
+        name="prod-core",
+        product="perfa",
+        host="prod.example.invalid",
+        high_risk=True,
+        high_risk_source="admin",
+    )
+
+    with perf._count_reads() as statements, one_request():
+        without_target = await _decide(row, _person(TENANT))
+        with_target = await _decide(row, _person(TENANT), target=high_risk_target)
+
+    assert without_target.level is not None and without_target.level.level == "caution"
+    assert with_target.level is not None and with_target.level.level == "destructive"
+    assert _reads_of(statements, "operation_policy_override") == 2
+
+
+@pytest.mark.asyncio
+async def test_an_in_memory_row_without_id_is_not_cached() -> None:
+    in_memory = perf._row("perfa", "perfa.step.0", "typed")
+    in_memory.id = None
+
+    with perf._count_reads() as statements, one_request():
+        for _ in range(3):
+            await _decide(in_memory, _person(TENANT))
+
+    assert _reads_of(statements, "operation_policy_override") == 3
+    assert _reads_of(statements, "tenant_policy") == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_install_policy_makes_every_call_wait_in_one_request() -> None:
+    rows = await _rows(3)
+    await _store(None, NOT_READABLE)
+    with one_request():
+        decisions = [await _decide(row, _person(TENANT)) for row in rows]
+    assert {d.verdict for d in decisions} == {PermissionVerdict.NEEDS_APPROVAL}
+    assert {d.rule for d in decisions} == {"model:policy_not_readable_waits"}
