@@ -46,6 +46,7 @@ _WITH_SECRET: dict[str, str] = {
     "login_no_scheme_no_path": a.with_login(scheme=None, slashes=False, path=""),
     "login_with_port": a.with_login(scheme=None, slashes=False, path=":8443/a"),
     "user_only_with_scheme": "".join(["https", "://", a.VALUE, "@", a.HOST, "/a"]),
+    "user_only_two_slashes": "".join(["//", a.VALUE, "@", a.HOST, "/a"]),
     "password_with_apostrophe": a.with_login(scheme=None).replace(a.VALUE, "it's" + a.VALUE),
     "query": a.with_query("token"),
     "query_semicolon": a.with_query("token", separator=";"),
@@ -72,6 +73,8 @@ _NO_SECRET: dict[str, Any] = {
     "git": "git" + "@" + a.HOST + ":team/repo.git",
     "image_digest": "web:1.25" + "@" + "sha256:" + "ab12" * 16,
     "image_digest_with_registry": a.HOST + ":5000/web" + "@" + "sha256:" + "ab12" * 16,
+    "image_digest_list": ",".join(["web:1.25" + "@" + "sha256:" + "ab12" * 16] * 2),
+    "mail_list": ",".join(["person" + "@" + a.HOST, "team" + "@" + a.HOST]),
     "json_text_with_mail": '{"a":"b","mail":"person' + "@" + a.HOST + '"}',
     "time": "12:30",
     "empty": "",
@@ -194,6 +197,32 @@ def test_an_address_after_a_list_entry_with_no_login_is_found() -> None:
     assert hide_address_secrets(text)[0] == a.HOST + "/a," + _M + "@" + a.HOST + "/a/index"
 
 
+@pytest.mark.parametrize("separator", [",", ";", "|"])
+@pytest.mark.parametrize("lead", ["https://", "//"], ids=["scheme", "two_slashes"])
+def test_a_user_part_alone_in_a_later_address_of_a_list_is_replaced(
+    lead: str, separator: str
+) -> None:
+    text = "https://" + a.HOST + "/a" + separator + lead + a.VALUE + "@" + a.HOST + "/b"
+
+    shown, found = hide_address_secrets(text)
+
+    assert found
+    assert holds_address_secret(text)
+    assert shown == "https://" + a.HOST + "/a" + separator + lead + _M + "@" + a.HOST + "/b"
+
+
+@pytest.mark.parametrize("separator", [",", ";", "|"])
+def test_a_login_before_an_image_digest_in_a_list_is_replaced(separator: str) -> None:
+    image = "web:1.25" + "@" + "sha256:" + "ab12" * 16
+    text = a.with_login(scheme=None, slashes=False, path="") + separator + image
+
+    shown, found = hide_address_secrets(text)
+
+    assert found
+    assert holds_address_secret(text)
+    assert shown == _M + "@" + a.HOST + separator + image
+
+
 @pytest.mark.parametrize("mark", [",", ";", "|"])
 def test_a_password_that_holds_a_list_mark_is_replaced_whole(mark: str) -> None:
     password = a.VALUE + mark + a.OTHER_VALUE
@@ -243,6 +272,8 @@ def test_a_long_text_is_read_in_step_with_its_length() -> None:
         "x?" + "a=1;" * 20_000,
         "a/" + ",b:c@" * 200_000,
         "a:b@" + ",;|" * 200_000,
+        "//a" + "@" * 400_000,
+        "a:b@" + ("sha256:" + "a" * 32 + "@") * 20_000,
     ]
 
     start = time.monotonic()

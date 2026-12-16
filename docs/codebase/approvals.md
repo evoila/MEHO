@@ -575,9 +575,9 @@ Two kinds of rows carry a keyed hash of a call's params:
       saved steps), hold a secret part of an address, in a value or in a
       key at any depth (`holds_address_secret` in
       `redaction/address_secret.py`). The secret parts are: the user
-      part before the host of an address with a scheme; a user name and
-      a password before the host, also in an address that starts with
-      two slashes or has no scheme; and the value of a query parameter
+      part before the host of an address with a scheme or that starts
+      with two slashes; a user name and a password before the host, also
+      in an address that has no scheme; and the value of a query parameter
       with a secret name (`token`, `sig`, `signature`, `password`,
       `api_key`, ...), with `&` or `;` between the parameters. A text
       with a list of addresses (`,`, `;` or `|` between them) is read

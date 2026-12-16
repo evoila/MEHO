@@ -11,7 +11,8 @@ of a map, and finds these parts:
   value of a query parameter with a secret name (the rule of
   :data:`~meho_backplane.redaction.url_secret.URL_SECRET`);
 * a user name and a password before the host, also in an address that
-  starts with two slashes and in an address with no scheme;
+  starts with two slashes and in an address with no scheme; after two
+  slashes a user part alone counts too;
 * the value of a query parameter with a secret name
   (:func:`~meho_backplane.redaction.url_secret.is_secret_query_name`),
   with ``&`` or ``;`` between the parameters, also in an address with
@@ -25,7 +26,7 @@ A text that only looks like an address with a password counts too (a
 ``mailto:`` link). The call then keeps its inputs in the encrypted
 one-time store. An image name with a tag and a digest
 (``name:tag@sha256:...``) is not an address with a user part, so it
-keeps its text.
+keeps its text, also after an address with a login in a list.
 
 Every scan is linear in the length of the text.
 """
@@ -76,47 +77,55 @@ def _is_secret_value(value: str) -> bool:
     return bool(value) and _PLACEHOLDER.fullmatch(value) is None
 
 
-def _login_span(word: str, start: int, at: int, end: int) -> tuple[int, int] | None:
-    """The login ``word[start:at]`` before the host that ends at *end*, when it counts."""
-    if _is_secret_value(word[start:at]) and _DIGEST.fullmatch(word, at + 1, end) is None:
-        return start, at
-    return None
+def _is_digest(word: str, at: int, end: int) -> bool:
+    """True when the host after the ``@`` at *at* is an image digest.
+
+    The host ends at *end* or at the next list mark (``,``, ``;`` or ``|``).
+    """
+    match = _DIGEST.match(word, at + 1, end)
+    return match is not None and (match.end() == end or word[match.end()] in ",;|")
 
 
 def _login_spans(word: str, offset: int) -> list[tuple[int, int]]:
-    """A user name with a password before a host in *word*.
+    """A user part before a host in *word*.
 
     A host part starts at the start of the word and after each ``//``. In a
     list of addresses it also starts after ``,``, ``;`` or ``|``, once the
     host part before it has ended. Inside a host part these three marks
-    belong to the password, so the whole login is found. Only a user name
-    with a password counts: a user name alone before a host, with no
-    scheme, is a mail address.
+    belong to the password, so the whole login is found. After ``//`` a
+    user part alone counts. With no ``//`` only a user name with a password
+    counts: a user name alone before a host is a mail address.
+
+    The login ends at the last ``@`` of the host part whose host is not an
+    image digest, so a digest later in a list does not hide the login
+    before it.
     """
     spans: list[tuple[int, int]] = []
     start: int | None = 0
     colon = False
-    last_at = -1
+    slashes = False
+    ats: list[int] = []
 
     def close(end: int) -> None:
-        if start is not None and last_at > start:
-            span = _login_span(word, start, last_at, end)
-            if span is not None:
-                spans.append((offset + span[0], offset + span[1]))
+        if start is None:
+            return
+        at = next((at for at in reversed(ats) if not _is_digest(word, at, end)), -1)
+        if at > start and _is_secret_value(word[start:at]):
+            spans.append((offset + start, offset + at))
 
     for mark in _LOGIN_MARK.finditer(word):
         pos, char = mark.start(), mark.group()
         if char in "/?#":
             close(pos)
-            after_two_slashes = char == "/" and pos > 0 and word[pos - 1] == "/"
-            start, colon, last_at = (pos + 1 if after_two_slashes else None), False, -1
+            slashes = char == "/" and pos > 0 and word[pos - 1] == "/"
+            start, colon, ats = (pos + 1 if slashes else None), False, []
         elif start is None:
             if char in ",;|":
-                start, colon, last_at = pos + 1, False, -1
+                start, colon, slashes, ats = pos + 1, False, False, []
         elif char == ":":
             colon = True
-        elif char == "@" and colon:
-            last_at = pos
+        elif char == "@" and (colon or slashes):
+            ats.append(pos)
     close(len(word))
     return spans
 
