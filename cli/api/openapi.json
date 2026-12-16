@@ -35501,6 +35501,11 @@
             "nullable": true,
             "title": "Classified Requires Approval"
           },
+          "token_call_waits": {
+            "type": "boolean",
+            "nullable": true,
+            "title": "Token Call Waits"
+          },
           "tenant_enabled": {
             "type": "boolean",
             "nullable": true,
