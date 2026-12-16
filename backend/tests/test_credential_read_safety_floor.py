@@ -416,7 +416,8 @@ async def _every_surface(
         params={"id": "1"},
     )
     assert "safety_level" in previewed, (previewed.get("error"), previewed.get("extras"))
-    seen["preview"] = (previewed["safety_level"], previewed["requires_approval"])
+    # The row's own level; `safety_level` holds the level in force (#8077).
+    seen["preview"] = (previewed["registered_level"], previewed["requires_approval"])
     return seen
 
 
