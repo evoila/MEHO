@@ -14,7 +14,9 @@ operation runs the read-only guard its handler runs
 * the refusal is the same error the approved run gives for the same call;
 * ``preview_operation`` gives the same refusal as the call;
 * a call that can succeed still waits for approval;
-* a check that the database cannot answer refuses the call.
+* a check that the database cannot answer refuses the call;
+* the bulk check gives the import's own row errors, reads no edge and
+  looks up a node named in many rows once.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.exc import OperationalError
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
@@ -37,7 +39,7 @@ from meho_backplane.connectors.topology.ops import (
     TOPOLOGY_GRAPH_CONNECTOR_ID,
     register_topology_graph_operations,
 )
-from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.engine import get_engine, get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, GraphEdge, GraphNode, Tenant
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations._request_preview import preview_dispatch
@@ -46,6 +48,12 @@ from meho_backplane.operations.approval_queue import (
     resume_dispatch_after_approval,
 )
 from meho_backplane.settings import get_settings
+from meho_backplane.topology.bulk_import import (
+    BulkImportValidationError,
+    build_bulk_import_rows,
+    bulk_import_edges,
+    validate_bulk_import_rows,
+)
 
 _TENANT = uuid.uuid4()
 _OTHER_TENANT = uuid.uuid4()
@@ -99,7 +107,9 @@ def _node(tenant_id: uuid.UUID, kind: str, name: str, *, source: str = "curated"
     )
 
 
-def _edge(tenant_id: uuid.UUID, from_id: uuid.UUID, to_id: uuid.UUID) -> GraphEdge:
+def _edge(
+    tenant_id: uuid.UUID, from_id: uuid.UUID, to_id: uuid.UUID, *, source: str = "curated"
+) -> GraphEdge:
     return GraphEdge(
         id=uuid.uuid4(),
         tenant_id=tenant_id,
@@ -110,7 +120,7 @@ def _edge(tenant_id: uuid.UUID, from_id: uuid.UUID, to_id: uuid.UUID) -> GraphEd
         discovered_by="test",
         first_seen=datetime.now(UTC),
         last_seen=datetime.now(UTC),
-        source="curated",
+        source=source,
     )
 
 
@@ -118,7 +128,9 @@ def _edge(tenant_id: uuid.UUID, from_id: uuid.UUID, to_id: uuid.UUID) -> GraphEd
 async def ids() -> dict[str, uuid.UUID]:
     """Our tenant: app -> db (curated edge), ``lonely`` and a probe-owned ``vm``.
 
-    The other tenant has its own ``cache`` node, an edge, and a ``lonely`` node.
+    Our tenant also has an auto edge vm -> db, and two nodes named ``twin``
+    of different kinds. The other tenant has its own ``cache`` node, an
+    edge, and a ``lonely`` node.
     """
     async with get_sessionmaker()() as session, session.begin():
         session.add(Tenant(id=_TENANT, slug="t-ours", name="Ours"))
@@ -128,13 +140,15 @@ async def ids() -> dict[str, uuid.UUID]:
         lonely, vm = _node(_TENANT, "host", "lonely"), _node(_TENANT, "vm", "vm", source="auto")
         cache, other_db = _node(_OTHER_TENANT, "service", "cache"), _node(_OTHER_TENANT, "db", "x")
         other_lonely = _node(_OTHER_TENANT, "host", "other-lonely")
-        session.add_all([app, db, lonely, vm, cache, other_db, other_lonely])
+        twins = [_node(_TENANT, "service", "twin"), _node(_TENANT, "host", "twin")]
+        session.add_all([app, db, lonely, vm, cache, other_db, other_lonely, *twins])
         await session.flush()
-        edge, other_edge = (
+        edge, other_edge, auto_edge = (
             _edge(_TENANT, app.id, db.id),
             _edge(_OTHER_TENANT, cache.id, other_db.id),
+            _edge(_TENANT, vm.id, db.id, source="auto"),
         )
-        session.add_all([edge, other_edge])
+        session.add_all([edge, other_edge, auto_edge])
     return {
         "edge": edge.id,
         "lonely": lonely.id,
@@ -142,6 +156,7 @@ async def ids() -> dict[str, uuid.UUID]:
         "vm": vm.id,
         "other_edge": other_edge.id,
         "other_lonely": other_lonely.id,
+        "auto_edge": auto_edge.id,
     }
 
 
@@ -222,6 +237,18 @@ def _cannot_succeed(ids: dict[str, uuid.UUID]) -> dict[str, tuple[str, dict[str,
             "ValueError",
             "not found",
         ),
+        "unannotate_auto_edge": (
+            _UNANNOTATE,
+            {"edge_id": str(ids["auto_edge"])},
+            "AutoEdgeDeletionError",
+            "auto-discovered",
+        ),
+        "unannotate_missing_triple": (
+            _UNANNOTATE,
+            {"from_name": "app", "kind": "depends-on", "to_name": "lonely"},
+            "ValueError",
+            "no graph_edge",
+        ),
         "annotate_missing_node": (
             _ANNOTATE,
             {**_ROW, "to_name": "no-such-node"},
@@ -234,11 +261,23 @@ def _cannot_succeed(ids: dict[str, uuid.UUID]) -> dict[str, tuple[str, dict[str,
             "NodeNotFoundError",
             "cache",
         ),
+        "annotate_ambiguous_node": (
+            _ANNOTATE,
+            {**_ROW, "to_name": "twin"},
+            "AmbiguousNodeError",
+            "ambiguous",
+        ),
         "bulk_bad_row": (
             _BULK,
             {"rows": [_ROW, {**_ROW, "to_name": "no-such-node"}]},
             "BulkImportValidationError",
             "",
+        ),
+        "bulk_other_tenant_node": (
+            _BULK,
+            {"rows": [_ROW, {**_ROW, "to_name": "cache"}]},
+            "BulkImportValidationError",
+            "1 row(s) failed",
         ),
     }
 
@@ -252,9 +291,13 @@ _CASES = [
     "unannotate_malformed_id",
     "unannotate_missing_edge",
     "unannotate_other_tenant",
+    "unannotate_auto_edge",
+    "unannotate_missing_triple",
     "annotate_missing_node",
     "annotate_other_tenant_node",
+    "annotate_ambiguous_node",
     "bulk_bad_row",
+    "bulk_other_tenant_node",
 ]
 
 
@@ -297,10 +340,11 @@ async def test_the_preview_gives_the_same_refusal_as_the_call(
     [
         (_DELETE, {"node_id": "lonely"}),
         (_UNANNOTATE, {"edge_id": "edge"}),
+        (_UNANNOTATE, {"from_name": "app", "kind": "depends-on", "to_name": "db"}),
         (_ANNOTATE, _ROW),
         (_BULK, {"rows": [_ROW]}),
     ],
-    ids=["delete_node", "unannotate", "annotate", "bulk_import"],
+    ids=["delete_node", "unannotate", "unannotate_triple", "annotate", "bulk_import"],
 )
 async def test_a_write_that_can_succeed_still_waits(
     ids: dict[str, uuid.UUID], op_id: str, params: dict[str, Any]
@@ -368,3 +412,99 @@ async def test_a_check_the_database_cannot_answer_refuses_the_call(
     assert "OperationalError" in (result.error or "")
     assert "database is down" not in repr(result)
     assert await _count(ApprovalRequest) == 0
+
+
+_BAD_ROWS = [
+    _ROW,
+    {**_ROW, "kind": "Not A Kind"},
+    {**_ROW, "to_name": "no-such-node"},
+    {**_ROW, "from_name": "cache"},
+    {**_ROW, "to_name": "twin"},
+    {**_ROW, "to_name": "twin", "to_node_kind": "host"},
+]
+
+
+async def test_the_bulk_check_gives_the_row_errors_of_the_import(
+    ids: dict[str, uuid.UUID],
+) -> None:
+    rows = build_bulk_import_rows(_BAD_ROWS)
+    async with get_sessionmaker()() as session:
+        with pytest.raises(BulkImportValidationError) as checked:
+            await validate_bulk_import_rows(session, _TENANT, rows)
+    async with get_sessionmaker()() as session:
+        with pytest.raises(BulkImportValidationError) as imported:
+            await bulk_import_edges(session, _person(), rows, dry_run=True)
+
+    assert checked.value.errors == imported.value.errors
+    assert str(checked.value) == str(imported.value)
+    # Rows 0 and 5 are fine; "cache" is a node of the other tenant.
+    assert [(e.index, e.error) for e in checked.value.errors] == [
+        (1, "invalid_kind"),
+        (2, "node_not_found"),
+        (3, "node_not_found"),
+        (4, "ambiguous_node"),
+    ]
+
+
+async def test_the_bulk_check_of_the_other_tenant_does_not_see_our_nodes(
+    ids: dict[str, uuid.UUID],
+) -> None:
+    rows = build_bulk_import_rows([_ROW])
+    async with get_sessionmaker()() as session:
+        with pytest.raises(BulkImportValidationError) as refused:
+            await validate_bulk_import_rows(session, _OTHER_TENANT, rows)
+        await validate_bulk_import_rows(session, _TENANT, rows)
+
+    assert [(e.index, e.error, e.name) for e in refused.value.errors] == [
+        (0, "node_not_found", "app")
+    ]
+
+
+async def test_an_empty_bulk_passes_the_check_without_a_query(
+    ids: dict[str, uuid.UUID],
+) -> None:
+    with _CountedQueries() as queries:
+        async with get_sessionmaker()() as session:
+            await validate_bulk_import_rows(session, _TENANT, [])
+
+    assert queries == []
+
+
+class _CountedQueries:
+    """Records every SQL statement the engine runs inside the block."""
+
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    def _record(self, conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        self.statements.append(statement)
+
+    def __enter__(self) -> list[str]:
+        event.listen(get_engine().sync_engine, "before_cursor_execute", self._record)
+        return self.statements
+
+    def __exit__(self, *exc: object) -> None:
+        event.remove(get_engine().sync_engine, "before_cursor_execute", self._record)
+
+
+async def _bulk_check_queries(rows: list[dict[str, Any]]) -> list[str]:
+    with _CountedQueries() as queries:
+        async with get_sessionmaker()() as session:
+            try:
+                await validate_bulk_import_rows(session, _TENANT, build_bulk_import_rows(rows))
+            except BulkImportValidationError as exc:
+                assert len(exc.errors) == len(rows)
+    return queries
+
+
+async def test_a_node_named_in_many_bulk_rows_is_looked_up_once(
+    ids: dict[str, uuid.UUID],
+) -> None:
+    one_row = await _bulk_check_queries([_ROW])
+    many_rows = await _bulk_check_queries([_ROW] * 200)
+    many_bad_rows = await _bulk_check_queries([{**_ROW, "to_name": "no-such-node"}] * 200)
+
+    assert one_row
+    assert len(many_rows) == len(one_row)
+    assert len(many_bad_rows) == len(one_row)
+    assert not any("graph_edge" in q for q in many_rows), many_rows

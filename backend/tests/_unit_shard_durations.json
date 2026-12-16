@@ -953,6 +953,7 @@
   "tests/test_mcp_tools_topology_bulk_import.py": 8.46,
   "tests/test_mcp_tools_topology_create_node.py": 13.98,
   "tests/test_mcp_tools_topology_delete_node.py": 10.24,
+  "tests/test_topology_writes_checked_before_wait.py": 12.0,
   "tests/test_mcp_topology_off_default_list.py": 0.53,
   "tests/test_mcp_work_ref_header.py": 1.42,
   "tests/test_memory_expiry.py": 1.04,

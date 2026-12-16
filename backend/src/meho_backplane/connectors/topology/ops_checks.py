@@ -33,7 +33,7 @@ from meho_backplane.topology.annotate import (
     find_curated_edge,
     resolve_annotate_endpoints,
 )
-from meho_backplane.topology.bulk_import import build_bulk_import_rows, bulk_import_edges
+from meho_backplane.topology.bulk_import import build_bulk_import_rows, validate_bulk_import_rows
 from meho_backplane.topology.node_delete import find_deletable_node
 
 __all__ = [
@@ -41,6 +41,7 @@ __all__ = [
     "check_bulk_import",
     "check_delete_node",
     "check_unannotate",
+    "node_ref",
     "uuid_param",
 ]
 
@@ -75,13 +76,13 @@ async def check_unannotate(ctx: PreviewContext) -> ValueError | None:
     params = ctx.params
     try:
         edge_id = params.get("edge_id")
+        if edge_id is not None:
+            edge_id = uuid_param(ctx.descriptor.op_id, "edge_id", edge_id)
         async with get_sessionmaker()() as session:
             await find_curated_edge(
                 session,
                 ctx.operator,
-                edge_id=None
-                if edge_id is None
-                else uuid_param(ctx.descriptor.op_id, "edge_id", edge_id),
+                edge_id=edge_id,
                 from_ref=node_ref(params, "from"),
                 kind=params.get("kind"),
                 to_ref=node_ref(params, "to"),
@@ -111,13 +112,13 @@ async def check_annotate(ctx: PreviewContext) -> ValueError | None:
 async def check_bulk_import(ctx: PreviewContext) -> ValueError | None:
     """The error ``topology.bulk_import`` would raise, or ``None``.
 
-    Runs the validation pass of the import as a dry run: it writes no
-    edge and no audit row.
+    Checks the kind and both endpoints of every row, as the validation
+    pass of the import does. It reads no edge and writes nothing.
     """
     try:
         rows = build_bulk_import_rows(ctx.params["rows"])
         async with get_sessionmaker()() as session:
-            await bulk_import_edges(session, ctx.operator, rows, dry_run=True)
+            await validate_bulk_import_rows(session, ctx.operator.tenant_id, rows)
     except ValueError as exc:
         return exc
     return None
