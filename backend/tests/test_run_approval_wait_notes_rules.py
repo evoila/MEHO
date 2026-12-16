@@ -163,6 +163,18 @@ async def test_the_policy_of_another_tenant_adds_no_note() -> None:
     assert "approvals.operations" in note.reason
 
 
+@pytest.mark.asyncio
+async def test_an_unreadable_policy_of_another_tenant_adds_no_note() -> None:
+    """Only the second tenant's own list says its part cannot be read."""
+    rows = await _register_all()
+    write = _a_covered_write(rows)
+    await _store_policy(_OTHER_TENANT, {"approvals": {"levels": {"dangerous": 42}}})
+
+    assert await wait_notes(_TENANT, [_entry(write)]) == []
+    (note,) = await wait_notes(_OTHER_TENANT, [_entry(write)])
+    assert note.reason.startswith(f"op {write.op_id!r}: the stored policy of this tenant cannot")
+
+
 # A read that hides its values unless the call asks for them gets a note about
 # those calls only. A policy rule makes every call wait, so its note wins.
 _SECRET_READ = "vault.kv.read"
