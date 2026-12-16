@@ -42,6 +42,10 @@ The steps:
   decision, for the console session that started the touch
   (:mod:`.touch_return` has both steps and says why there are two).
 
+With ``APPROVAL_PRESENCE_TOUCH=required`` (#6216) the touch decides: the
+card offers no approve without a passkey, and the approve service refuses
+every approve of such a request that carries no good touch for it.
+
 The reason of the approve is a text a person typed. Every step takes it
 from the form body or from the flow kept on the server, never from the
 address of a request.
@@ -120,13 +124,21 @@ _SESSION_KIND: Final[str] = "console"
 
 #: What the card says when the touch could not start, by the reason kept for the audit row.
 _NOT_STARTED_NOTICE: Final[dict[str, str]] = {
-    NOT_STARTED_UNAVAILABLE: (
-        "MEHO could not reach Keycloak for the passkey touch. You can approve without it below."
-    ),
-    NOT_STARTED_NOT_CONFIGURED: (
-        "MEHO is not set up for the passkey touch. You can approve without it below."
-    ),
+    NOT_STARTED_UNAVAILABLE: "MEHO could not reach Keycloak for the passkey touch.",
+    NOT_STARTED_NOT_CONFIGURED: "MEHO is not set up for the passkey touch.",
 }
+
+
+def _touch_required() -> bool:
+    """Whether only a good touch approves (``APPROVAL_PRESENCE_TOUCH=required``, #6216)."""
+    return get_settings().approval_presence_touch == "required"
+
+
+def _not_started_notice(not_started: str) -> str:
+    """The sentence of a touch that could not start, and what the person can do now."""
+    if _touch_required():
+        return f"{_NOT_STARTED_NOTICE[not_started]} Try again in a moment."
+    return f"{_NOT_STARTED_NOTICE[not_started]} You can approve without it below."
 
 
 def _state_ref(state: str) -> str:
@@ -239,6 +251,8 @@ def _card(
         # the one who asked sends the call again with the approval id.
         "calls_again": runs_when_called_again(approval),
         "account_url": _account_url(),
+        # With ``required`` the card offers no approve without the passkey.
+        "touch_required": _touch_required(),
         "csrf_token": csrf_token,
     }
     response = get_templates().TemplateResponse(request, "approvals/_touch.html", context)
@@ -336,7 +350,7 @@ async def _start(
             reason=not_started,
         )
         return await _render_card(
-            request, session, request_id, reason=reason, notice=_NOT_STARTED_NOTICE[not_started]
+            request, session, request_id, reason=reason, notice=_not_started_notice(not_started)
         )
     # The prompt is ready to go out: count this start for the person. Over
     # the limit, or when MEHO cannot count, the browser is not sent to

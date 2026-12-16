@@ -198,6 +198,11 @@ _SIGN_IN_AGAIN: Final[str] = (
     "Sign in again, then start this run again. The steps that ran OK are skipped."
 )
 
+_TOUCH_NEEDED: Final[str] = (
+    "This step needs your passkey touch. Open the request, approve it there "
+    "with your passkey, then start this run again. The steps that ran OK are skipped."
+)
+
 #: The machine-readable prefix of a refusal that a new sign-in fixes.
 _SIGN_IN_PREFIX: Final[str] = "fresh_sign_in_required"
 
@@ -664,6 +669,10 @@ async def _approve_step(
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
         if detail.startswith(_SIGN_IN_PREFIX):
             step.outcome, step.detail, step.sign_in_needed = "stopped", _SIGN_IN_AGAIN, True
+        elif _routes._refusal_code(detail) == _routes.TOUCH_REQUIRED_CODE:
+            # APPROVAL_PRESENCE_TOUCH=required (#6216): the list approves no
+            # dangerous or destructive step without the passkey touch.
+            step.outcome, step.detail = "stopped", _TOUCH_NEEDED
         else:
             step.outcome = "stopped"
             step.detail = f"The approval was refused: {detail} {WEB_APPROVAL_HINT}"

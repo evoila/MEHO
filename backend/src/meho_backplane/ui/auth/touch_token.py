@@ -59,6 +59,7 @@ from meho_backplane.ui.auth.flow import (
 from meho_backplane.ui.auth.verifier_store import PendingFlow
 
 __all__ = [
+    "TOUCH_CLOCK_LEEWAY_SECONDS",
     "TOUCH_OK",
     "TouchTokenError",
     "check_touch_claims",
@@ -68,6 +69,10 @@ __all__ = [
 
 #: The result of a touch that passed every check.
 TOUCH_OK: Final[str] = "ok"
+
+#: How many seconds the clock of Keycloak may run behind the clock of MEHO
+#: before a touch counts as older than its challenge (#6216).
+TOUCH_CLOCK_LEEWAY_SECONDS: Final[int] = 1
 
 
 class TouchTokenError(Exception):
@@ -220,9 +225,9 @@ def check_touch_claims(
        was not made for this approval.
     3. ``auth_time_before_challenge``: ``auth_time`` is missing, or the
        sign-in is from before the challenge was made. The token carries
-       the time in whole seconds, so whole seconds are compared: a
-       sign-in in an earlier second than the challenge is not a touch.
-       There is no leeway.
+       the time in whole seconds, so whole seconds are compared. The
+       clock of Keycloak may run :data:`TOUCH_CLOCK_LEEWAY_SECONDS` behind
+       the clock of MEHO; a sign-in earlier than that is not a touch.
     4. ``acr_not_touch_level``: ``acr`` is not the passkey touch level.
     5. ``amr_without_passkey``: ``amr`` does not name the passkey step.
 
@@ -239,7 +244,7 @@ def check_touch_claims(
     if (
         not isinstance(auth_time, int)
         or isinstance(auth_time, bool)
-        or auth_time < int(challenge_created_at.timestamp())
+        or auth_time < int(challenge_created_at.timestamp()) - TOUCH_CLOCK_LEEWAY_SECONDS
     ):
         return "auth_time_before_challenge"
     if claims.get("acr") != TOUCH_LEVEL_ACR:
