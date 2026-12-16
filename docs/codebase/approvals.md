@@ -1722,21 +1722,35 @@ one. Three surfaces show its answer, so they never say different things:
 - the refusal of a person who is not an admin for a change of rights
   ("Only a Platform Admin may approve it").
 
-The list is not worked out next to the approve. It is put together from
-the parts that `check_may_decide` asks, in the same order, for a second
-person with a click in the web console:
+The list is not worked out next to the approve. The approve, the reject
+and the list ask one function that takes values, not a login:
+`may_decide` in `operations/approval_queue.py`. The values are a
+`DecidingPerson` (`operations/deciding_person.py`): the role, the Platform
+Admin mark, the relation to the request, whether the click is in the web
+console, and whether the request sets the password of the person's own
+login. The approve and the reject turn the login into these values at the
+door (`check_may_decide`, with `deciding_person`). The list asks
+`may_decide` once per role, for a second person with a click in the web
+console (`second_person`), and names the roles that pass. So every check
+of the click decides the list too, in the same order:
 
-1. The login or the group of a change of rights is not known
-   (`unknown_login_or_group`): no role.
-2. A change of rights (`rights_change_needs`): an Admin, or a Platform
-   Admin when the approval card needs one.
-3. A change in MEHO's own login realm (`login_realm_role`): a Platform
-   Admin.
-4. The one approve rule (`roles_that_may_approve` in
-   `policy/approve_rule.py`), with the level in force of the request, the
-   relation of a second person to it (`second_person_relation`) and the
-   stricter entries of the stored policy files.
-5. The role the operation needs (`role_floor_denial`).
+1. A machine login never decides; a Reader without the `approver` flag
+   cannot decide (`_check_person_may_decide`).
+2. A change of rights (`check_rights_change_approval`): an Admin, or a
+   Platform Admin when the approval card needs one, in the web console.
+3. A change of a login's or a group's rights (`check_grant_approval`):
+   in MEHO's own login realm a Platform Admin; never the login whose
+   password the change sets.
+4. The one approve rule (`may_approve` in `policy/approve_rule.py`), with
+   the level in force of the request, the relation and the stricter
+   entries of the stored policy files.
+5. The role the operation needs (`_check_approver_role_floor`).
+
+The list names no role, and gives the reason, for a change of rights
+whose login or group is not known (`unknown_login_or_group`), for a
+request whose status is `expired` (the expiry reason), and for a stored
+card that is not an object ("MEHO cannot tell ..."; `{}` stays the
+supported empty card).
 
 `who_may_decide` asks two checks before these, the two that every click
 on Approve asks first, in the same order:
@@ -1784,8 +1798,12 @@ Tests: `tests/test_who_may_approve_list.py` (every level and relation,
 with the default policy and one stricter entry: the list of explain, the
 roles the Approve button works for and the window row are the set of the
 plan data), `tests/test_approval_window_names_who_decides.py` (the
-window before any click) and `tests/test_approval_deciders.py` (the edge
-cases of one request).
+window before any click), `tests/test_approval_deciders.py` (the edge
+cases of one request) and `tests/test_one_decide_function.py` (the table
+test: the list equals the roles whose click goes through, for every
+level, relation and special request; the door and `may_decide` give the
+same answer; no role for an expired request or a card that is not an
+object; a second tenant's policy never changes the list).
 
 **How a person approves.** The web interface is the normal place. An
 approval needs only a normal session.

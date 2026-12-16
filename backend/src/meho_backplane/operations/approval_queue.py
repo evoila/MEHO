@@ -225,11 +225,13 @@ from meho_backplane.operations.approved_reveal import (
     without_secret_values,
 )
 from meho_backplane.operations.audit_changed_target import card_target_id
+from meho_backplane.operations.deciding_person import DecidingPerson
 from meho_backplane.operations.grant_approval import (
     ASKED_IN_WEB_CONSOLE,
     RIGHTS_CHANGE_REFUSAL,
     RIGHTS_CHANGE_RULE,
     asker_never_approves,
+    change_is_for_login,
     check_grant_approval,
     check_rights_change_approval,
     grant_audit_fields,
@@ -5636,26 +5638,31 @@ def _check_reviewer_role(operator: Operator) -> None:
     caller reaching the service directly (agent runtime, tests) sees the
     same decoupled-from-dispatch access model, and keeps ``read_only``
     (no flag) failing closed exactly as before.
+
+    The doors ask it before they read the request. It asks the same check
+    as :func:`may_decide` (:func:`_check_person_may_decide`).
     """
-    from meho_backplane.auth.operator import TenantRole, is_human_principal
+    _check_person_may_decide(
+        _person_of(operator, relation="other_person", change_is_for_them=False)
+    )
 
-    # Human-only governance (v0.1-spec §7): a machine
-    # principal (agent / service / runner) can never decide an approval,
-    # regardless of tenant role or the ``approver`` capability. Checked
-    # first so a machine token minted ``tenant_admin`` is refused here too.
-    # This mirrors the REST require_human_principal dependency as the
-    # transport-independent backstop for direct service callers.
-    if not is_human_principal(operator):
-        raise NonHumanApprovalError(
-            operator_sub=operator.sub,
-            principal_kind=operator.principal_kind.value,
-        )
 
-    if operator.effective_tenant_role == TenantRole.READ_ONLY and not operator.approver:
+def _check_person_may_decide(who: DecidingPerson) -> None:
+    """Raise unless *who* is a person whose role may decide at all.
+
+    Human-only governance (v0.1-spec §7): a machine principal (agent /
+    service / runner) can never decide an approval, regardless of tenant
+    role or the ``approver`` capability. Checked first so a machine token
+    minted ``tenant_admin`` is refused here too. Then a Reader without the
+    ``approver`` flag is refused.
+    """
+    if not who.human:
+        raise NonHumanApprovalError(operator_sub=who.sub, principal_kind=who.principal_kind)
+    if who.role == "Reader" and not who.approver:
         raise UnauthorizedApprovalError(
-            operator_sub=operator.sub,
-            role=operator.tenant_role.value,
-            rule=reader_refusal_rule(operator),
+            operator_sub=who.sub,
+            role=who.tenant_role,
+            rule=may_approve("Reader", "destructive", relation="other_person").rule,
         )
 
 
@@ -5913,6 +5920,58 @@ def _behind_audit_fields(sub: str, request: ApprovalRequest) -> dict[str, Any]:
     return {"approver_behind_requester": True, "approver_behind_why": whys}
 
 
+def _person_of(
+    operator: Operator, *, relation: Relation, change_is_for_them: bool
+) -> DecidingPerson:
+    """*operator* as the values the checks of who may decide read."""
+    return DecidingPerson(
+        role=approver_role(operator),
+        relation=relation,
+        platform_admin=operator.platform_admin,
+        web_console=operator.web_session,
+        change_is_for_them=change_is_for_them,
+        principal_kind=operator.principal_kind.value,
+        approver=operator.approver,
+        tenant_chosen=operator.tenant_chosen,
+        sub=operator.sub,
+        tenant_role=operator.tenant_role.value,
+    )
+
+
+def deciding_person(operator: Operator, request: ApprovalRequest) -> DecidingPerson:
+    """The person who clicks approve or reject on *request*, as values.
+
+    The relation comes from :func:`approval_relation`, and whether the
+    request sets the password of the person's own login from
+    :func:`~meho_backplane.operations.grant_approval.change_is_for_login`.
+    """
+    return _person_of(
+        operator,
+        relation=approval_relation(operator.sub, request),
+        change_is_for_them=change_is_for_login(operator.sub, request),
+    )
+
+
+def second_person(role: Role, request: ApprovalRequest) -> DecidingPerson:
+    """A second person with *role* who clicks approve on *request* in the web console.
+
+    The list of who may approve asks :func:`may_decide` with it, once per
+    role. A ``Platform Admin`` has the Platform Admin mark.
+    """
+    return DecidingPerson(
+        role=role,
+        relation=second_person_relation(request),
+        platform_admin=role == "Platform Admin",
+        web_console=True,
+        change_is_for_them=False,
+        principal_kind=PrincipalKind.USER.value,
+        approver=False,
+        tenant_chosen=True,
+        sub="",
+        tenant_role=tenant_role_of(role).value,
+    )
+
+
 def check_may_decide(
     operator: Operator,
     request: ApprovalRequest,
@@ -5922,14 +5981,31 @@ def check_may_decide(
 ) -> ApproveDecision:
     """May *operator* decide *request*? Return why they may, or raise the refusal.
 
-    The one function for an approve and a reject of a waiting request, and
-    for the "may I approve?" answer the surfaces show
-    (:func:`~meho_backplane.operations.approval_rights.approve_right`). A
-    person who may not approve a request may not reject it. The checks, in
-    this order:
+    The door of an approve and a reject of a waiting request, and of the
+    "may I approve?" answer the surfaces show
+    (:func:`~meho_backplane.operations.approval_rights.approve_right`): it
+    turns the login into values (:func:`deciding_person`) and asks
+    :func:`may_decide`. A person who may not approve a request may not
+    reject it.
+    """
+    return may_decide(deciding_person(operator, request), request, policy, decision=decision)
 
-    1. A machine login never decides, and a ``read_only`` person without
-       the ``approver`` flag cannot decide (:func:`_check_reviewer_role`).
+
+def may_decide(
+    who: DecidingPerson,
+    request: ApprovalRequest,
+    policy: ApprovePolicy,
+    *,
+    decision: str = "approve",
+) -> ApproveDecision:
+    """May the person *who* decide *request*? Return why they may, or raise the refusal.
+
+    The one function for an approve, a reject and the list of who may
+    approve (:func:`~meho_backplane.operations.approval_deciders.deciders_of`).
+    It takes values, not a login. The checks, in this order:
+
+    1. A machine login never decides, and a Reader without the
+       ``approver`` flag cannot decide (:func:`_check_person_may_decide`).
     2. The role rules that stay next to the approve rule: a change of
        rights inside MEHO only for an Admin or a Platform Admin, in the
        web console
@@ -5939,61 +6015,59 @@ def check_may_decide(
     3. The one approve rule
        (:func:`~meho_backplane.policy.approve_rule.may_approve`): the
        person's role, the level in force (:func:`approval_risk_level`), the
-       relation (:func:`approval_relation`) and the stricter entries of
-       *policy*. A Reader decides nothing, also with the ``approver`` flag.
+       relation and the stricter entries of *policy*. A Reader decides
+       nothing, also with the ``approver`` flag.
     4. The role floor of the operation (:func:`_check_approver_role_floor`).
 
     *decision* is ``approve`` or ``reject``. It changes only the words of
     a refusal, never the answer. It reads nothing and writes nothing: the
     caller loads *policy* once (:func:`load_approve_policy`).
     """
-    _check_reviewer_role(operator)
-    check_rights_change_approval(operator, request, policy, decision=decision)
-    check_grant_approval(operator, request, decision=decision)
-    answer = _check_approve_rule(operator, request, policy, decision=decision)
-    _check_approver_role_floor(operator, request, decision=decision)
+    _check_person_may_decide(who)
+    check_rights_change_approval(who, request, policy, decision=decision)
+    check_grant_approval(who, request, decision=decision)
+    answer = _check_approve_rule(who, request, policy, decision=decision)
+    _check_approver_role_floor(who, request, decision=decision)
     return answer
 
 
 def _check_approve_rule(
-    operator: Operator,
+    who: DecidingPerson,
     request: ApprovalRequest,
     policy: ApprovePolicy,
     *,
     decision: str = "approve",
 ) -> ApproveDecision:
-    """Ask the one approve rule whether *operator* may decide *request*, or raise.
+    """Ask the one approve rule whether *who* may decide *request*, or raise.
 
     :func:`~meho_backplane.policy.approve_rule.may_approve` with the
     approver's role, the level in force, the relation and the stricter
-    entries of *policy*. The part of :func:`check_may_decide` after the
+    entries of *policy*. The part of :func:`may_decide` after the
     role rules. *decision* is ``approve`` or ``reject``: it sets the words
     of the refusal.
     """
-    role = approver_role(operator)
     level = approval_risk_level(request)
-    relation = approval_relation(operator.sub, request)
     stricter = policy.stricter(request.op_id)
-    answer = may_approve(role, level, relation=relation, stricter=stricter)
+    answer = may_approve(who.role, level, relation=who.relation, stricter=stricter)
     if not answer.yes:
-        text = approve_rule_refusal(level, relation, stricter, answer.rule, decision=decision)
-        if relation in _OWN_RELATIONS:
+        text = approve_rule_refusal(level, who.relation, stricter, answer.rule, decision=decision)
+        if who.relation in _OWN_RELATIONS:
             raise SelfApprovalForbiddenError(
                 request.id,
-                principal_sub=operator.sub,
+                principal_sub=who.sub,
                 reason_text=text,
-                behind=relation == "own_agent",
+                behind=who.relation == "own_agent",
                 rule=answer.rule,
             )
         raise ApprovalGroupForbiddenError(
             request.id,
-            operator_sub=operator.sub,
-            role=operator.tenant_role.value,
+            operator_sub=who.sub,
+            role=who.tenant_role,
             safety_level=level,
             reason=text,
             rule=answer.rule,
         )
-    return ApproveDecision(answer.rule, role, relation)
+    return ApproveDecision(answer.rule, who.role, who.relation)
 
 
 def _approver_is_admin(operator: Operator) -> bool:
@@ -6007,7 +6081,7 @@ def _approver_is_admin(operator: Operator) -> bool:
 
 
 def _check_approver_role_floor(
-    operator: Operator, request: ApprovalRequest, *, decision: str = "approve"
+    who: DecidingPerson, request: ApprovalRequest, *, decision: str = "approve"
 ) -> None:
     """Raise :class:`ApprovalRoleFloorError` when the approver is below the op's floor.
 
@@ -6020,12 +6094,12 @@ def _check_approver_role_floor(
     without a floor is not affected. A reject asks it too (*decision* is
     ``reject``), with the same answer.
     """
-    denial = role_floor_denial(request.op_id, operator.effective_tenant_role)
+    denial = role_floor_denial(request.op_id, tenant_role_of(who.role))
     if denial is not None:
         raise ApprovalRoleFloorError(
             request.id,
-            operator_sub=operator.sub,
-            role=operator.tenant_role.value,
+            operator_sub=who.sub,
+            role=who.tenant_role,
             denial=denial,
             rule=ROLE_FLOOR_RULE,
             decision=decision,

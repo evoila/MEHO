@@ -122,6 +122,7 @@ from meho_backplane.operations.role_floors import has_requester_check
 if TYPE_CHECKING:
     from meho_backplane.db.models import ApprovalRequest
     from meho_backplane.operations.approval_queue import ApprovePolicy
+    from meho_backplane.operations.deciding_person import DecidingPerson
     from meho_backplane.policy.approvals_part import Role
 
 __all__ = [
@@ -590,11 +591,13 @@ def _not_an_admin_refusal(request: ApprovalRequest, policy: ApprovePolicy, *, re
     The lowest role of the list of who may decide
     (:func:`~meho_backplane.operations.approval_deciders.deciders_of`), or
     the reason why no role may. It never names a role that the approve
-    refuses.
+    refuses. Only an Admin or a Platform Admin may decide a change of
+    rights, so the list asks only about these two roles: their check never
+    comes back here.
     """
     from meho_backplane.operations.approval_deciders import CANNOT_TELL, deciders_of
 
-    deciders = deciders_of(request, policy)
+    deciders = deciders_of(request, policy, roles=("Admin", "Platform Admin"))
     if deciders.lowest is None:
         return f"This is a change of rights. {deciders.refusal or CANNOT_TELL}"
     if deciders.lowest == "Platform Admin":
@@ -607,16 +610,15 @@ def _not_an_admin_refusal(request: ApprovalRequest, policy: ApprovePolicy, *, re
 
 
 def check_rights_change_approval(
-    operator: Operator,
+    who: DecidingPerson,
     request: ApprovalRequest,
     policy: ApprovePolicy,
     *,
     decision: str = "approve",
 ) -> None:
-    """Refuse *operator* when *request* is a change of rights they may not approve.
+    """Refuse the person *who* when *request* is a change of rights they may not approve.
 
-    Only an admin approves it, and only with a click in the web console
-    (:attr:`~meho_backplane.auth.operator.Operator.web_session`). The admin
+    Only an admin approves it, and only with a click in the web console. The admin
     may be the person who asked, or a person behind the agent, service or
     runner login that asked. Only a platform admin approves a request whose
     card needs one (:func:`rights_change_needs`). In MEHO's own
@@ -635,10 +637,10 @@ def check_rights_change_approval(
     from meho_backplane.operations.approval_queue import RightsChangeApprovalError
 
     reject = decision == "reject"
-    needs_platform_admin = None if operator.platform_admin else needs.platform_admin_reason
-    if not operator.may_approve_rights_change():
+    needs_platform_admin = None if who.platform_admin else needs.platform_admin_reason
+    if not _may_approve_rights_change(who):
         reason = _not_an_admin_refusal(request, policy, reject=reject)
-    elif not operator.web_session:
+    elif not who.web_console:
         reason = RIGHTS_CHANGE_REJECT_CONSOLE_ONLY if reject else RIGHTS_CHANGE_CONSOLE_ONLY
     elif needs_platform_admin is not None:
         reason = needs_platform_admin
@@ -646,11 +648,21 @@ def check_rights_change_approval(
         return
     raise RightsChangeApprovalError(
         request.id,
-        operator_sub=operator.sub,
-        role=operator.tenant_role.value,
+        operator_sub=who.sub,
+        role=who.tenant_role,
         reason=reason,
         decision=decision,
     )
+
+
+def _may_approve_rights_change(who: DecidingPerson) -> bool:
+    """True when *who* is an admin who may make a change of rights.
+
+    The values of
+    :meth:`~meho_backplane.auth.operator.Operator.may_approve_rights_change`:
+    a person in a chosen tenant who is an Admin or a Platform Admin there.
+    """
+    return who.human and who.tenant_chosen and who.role in ("Admin", "Platform Admin")
 
 
 def _same_login(first: str | None, second: str) -> bool:
@@ -663,9 +675,9 @@ def _same_login(first: str | None, second: str) -> bool:
 
 
 def check_grant_approval(
-    operator: Operator, request: ApprovalRequest, *, decision: str = "approve"
+    who: DecidingPerson, request: ApprovalRequest, *, decision: str = "approve"
 ) -> None:
-    """Raise :class:`ApprovalRoleFloorError` when *operator* may not approve *request*.
+    """Raise :class:`ApprovalRoleFloorError` when the person *who* may not approve *request*.
 
     A reject asks the same check (*decision* is ``reject``): the answer is
     the same, and the refusal starts with "You cannot reject this change".
@@ -673,9 +685,19 @@ def check_grant_approval(
     facts = grant_facts(request)
     if facts is None:
         return
-    _check_who_the_change_is_for(operator, request, facts, decision)
+    _check_who_the_change_is_for(who, request, decision)
     if login_realm_role(request) is not None:
-        _check_login_realm_approver(operator, request, facts, decision)
+        _check_login_realm_approver(who, request, decision)
+
+
+def change_is_for_login(sub: str, request: ApprovalRequest) -> bool:
+    """True when *request* changes the rights of the login *sub*.
+
+    :func:`check_grant_approval` reads it for a request that sets the
+    password of a login (:data:`FOR_LOGIN`): that login never approves it.
+    """
+    facts = grant_facts(request)
+    return facts is not None and _same_login(facts.user_id, sub)
 
 
 def unknown_login_or_group(request: ApprovalRequest) -> str | None:
@@ -712,7 +734,7 @@ def login_realm_role(request: ApprovalRequest) -> Role | None:
 
 
 def _check_who_the_change_is_for(
-    operator: Operator, request: ApprovalRequest, facts: GrantFacts, decision: str
+    who: DecidingPerson, request: ApprovalRequest, decision: str
 ) -> None:
     """The login and the group the change is for are known.
 
@@ -721,11 +743,11 @@ def _check_who_the_change_is_for(
     """
     unknown = unknown_login_or_group(request)
     if unknown is not None:
-        raise _refusal(request, operator, unknown, decision)
-    if _stamp(request).get(FOR_LOGIN) is True and _same_login(facts.user_id, operator.sub):
+        raise _refusal(request, who, unknown, decision)
+    if _stamp(request).get(FOR_LOGIN) is True and who.change_is_for_them:
         raise _refusal(
             request,
-            operator,
+            who,
             "this change sets the password of your own login. A second person must "
             "approve it, and a second login of the same person does not count",
             decision,
@@ -758,7 +780,7 @@ def asked_in_web_console(request: ApprovalRequest) -> bool:
 
 
 def _check_login_realm_approver(
-    operator: Operator, request: ApprovalRequest, facts: GrantFacts, decision: str
+    who: DecidingPerson, request: ApprovalRequest, decision: str
 ) -> None:
     """In the login realm: a platform admin approves every change of rights.
 
@@ -769,7 +791,7 @@ def _check_login_realm_approver(
     A person behind the agent, service or runner login that asked may
     approve it, but not a change that can change the approval sign-in.
     """
-    if not operator.platform_admin:
+    if not who.platform_admin:
         denial = (
             "it changes who has rights in MEHO's own login realm. "
             "A second person who is a platform admin must approve it"
@@ -777,24 +799,22 @@ def _check_login_realm_approver(
         why = platform_admin_reason(request)
         if why is not None:
             denial = f"{denial}. Why: {why.rstrip('.')}"
-        raise _refusal(request, operator, denial, decision)
-    own = _same_login(request.principal_sub, operator.sub)
-    if own and not (operator.web_session and asked_in_web_console(request)):
+        raise _refusal(request, who, denial, decision)
+    own = who.relation == "own"
+    if own and not (who.web_console and asked_in_web_console(request)):
         raise _refusal(
             request,
-            operator,
+            who,
             "it changes who has rights in MEHO's own login realm, and you asked for it "
             "with a token, the command line, MCP or an agent. A second person who is a "
             "platform admin must approve it",
             decision,
         )
-    from meho_backplane.operations.people_behind import is_person_behind
-
-    behind = is_person_behind(operator.sub, request.people_behind)
+    behind = who.relation == "own_agent"
     if (own or behind) and approval_sign_in_check(request):
         raise _refusal(
             request,
-            operator,
+            who,
             "it can change the sign-in that MEHO asks for before an approval. A second "
             "person who is a platform admin must approve it",
             decision,
@@ -832,14 +852,14 @@ def asker_never_approves(request: ApprovalRequest) -> bool:
 
 
 def _refusal(
-    request: ApprovalRequest, operator: Operator, denial: str, decision: str = "approve"
+    request: ApprovalRequest, who: DecidingPerson, denial: str, decision: str = "approve"
 ) -> Exception:
     from meho_backplane.operations.approval_queue import ApprovalRoleFloorError
 
     return ApprovalRoleFloorError(
         request.id,
-        operator_sub=operator.sub,
-        role=operator.tenant_role.value,
+        operator_sub=who.sub,
+        role=who.tenant_role,
         denial=denial,
         rule=RIGHTS_OF_A_LOGIN_RULE,
         decision=decision,
