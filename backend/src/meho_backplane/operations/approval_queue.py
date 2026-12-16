@@ -4709,6 +4709,7 @@ async def persist_resume_result(
     dumped = _dump_result_envelope(result)
     if dumped is None:
         return
+    _log_failed_run(request_id, parked_op_id, dumped)
     if (parked_op_class or request_op_class(parked_op_id, None)) == "credential_mint":
         dumped = _without_new_credential(dumped)
     dumped = with_approval_guidance(
@@ -4727,6 +4728,28 @@ async def persist_resume_result(
             approval_request_id=str(request_id),
             exc_info=True,
         )
+
+
+def _log_failed_run(request_id: uuid.UUID, parked_op_id: str, dumped: dict[str, Any]) -> None:
+    """Log one error event when the approved run ended with ``status="error"`` (#7623).
+
+    The event holds codes and ids only, never the error text or the answer:
+    those can hold vendor text. The full answer is on the request
+    (``resume_result``) and on the audit row named by ``audit_id``.
+    """
+    if dumped.get("status") != "error":
+        return
+    extras = dumped.get("extras")
+    extras = extras if isinstance(extras, dict) else {}
+    _log().error(
+        "approval_run_failed",
+        approval_request_id=str(request_id),
+        op_id=parked_op_id,
+        error_code=extras.get("error_code"),
+        execution_outcome=extras.get("execution_outcome"),
+        has_remediation=bool(extras.get("remediation")),
+        audit_id=dumped.get("audit_id"),
+    )
 
 
 async def _write_resume_result(request_id: uuid.UUID, dumped: dict[str, Any]) -> None:

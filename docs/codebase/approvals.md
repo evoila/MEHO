@@ -3490,6 +3490,50 @@ It uses `read_approval_result` too, so the owner check and the
 unknown id both answer `approval_request_not_found`
 ([mcp.md](mcp.md#reading-the-state-of-your-own-approval-request-mcp_own_request_status-off-by-default)).
 
+### How the one who asked reads the outcome of an approved run (#7623)
+
+The one who asked, a person or an agent, reads the outcome of the run after
+the approval. This holds also when the operation itself ended with a refusal,
+for example a step that could not read a file because the login lacks a
+right. The answer is the same one a direct call gets: the status, the error
+code, the operation's own answer and `extras.remediation`, with secrets
+hidden as in a direct call.
+
+| Front | How to read it |
+|---|---|
+| REST | `GET /api/v1/approvals/{id}/result` (`result` is the stored answer) |
+| Command line | `meho approvals result <id>` |
+| MCP | `call_operation(connector_id, op_id, approval_request_id)`, with `MCP_OWN_REQUEST_STATUS` on |
+| Web console | the request's page shows the summary (`resume_outcome`) |
+
+An agent on MCP that sends the request id as `run_id` gets a `-32602` error
+with `data.reason="run_id_is_approval_request"` and a text that names the
+way to read it: `approval_request_id` with `MCP_OWN_REQUEST_STATUS` on, the
+command line and REST with it off. Only the caller's own request in its
+tenant gets this text. A request of another person or another tenant gets the
+usual `unknown_run` (`_unknown_run_for` in `mcp/tools/_call_operation_async.py`).
+
+**The next step of a multi-step operation's own refusal.** A multi-step
+operation that ends with its own refusal returns an answer with an `error`
+issue and a `guidance` text (#3809). The dispatcher copies that `guidance`
+into `extras.remediation` (`_composite_error_guidance` in
+`operations/dispatcher.py`), the key a raised error with its own next step
+sets. So the caller reads it also when the answer is behind a result handle,
+and the audit row of the run keeps it in `payload.error`. An operation that
+sends or handles a secret gets no copy: an older connector could put vendor
+text in `guidance`, and the dispatcher never hides a `remediation` (#4854).
+
+**An error event.** When MEHO stores a run result with `status="error"`
+(`persist_resume_result`), it logs one `approval_run_failed` event at the
+`error` level. The event holds the request id, the op id, the error code,
+`execution_outcome`, whether there is a `remediation`, and the audit id of the
+run. It holds no error text and no answer.
+
+Tests: `tests/test_approval_result_surface.py` (a waiting call is approved and
+ends with a structured refusal, read on REST and MCP, with a made-up secret and
+a 2nd tenant), `tests/test_operations_dispatcher.py` and
+`tests/test_mcp_call_operation_async.py`.
+
 ## The audit row of an approved run (#3864)
 
 When a person approves a request, MEHO runs the operation. The run writes its
@@ -3501,7 +3545,8 @@ What the run row holds:
 - `method='DISPATCH'`, `path` and `payload.op_id` set to the real op (for
   example `keycloak.user.create`).
 - `payload.result_status` is `ok` or `error`. A failed run also has
-  `payload.error` with the `error_code` and the safe details (#2680).
+  `payload.error` with the `error_code` and the safe details (#2680),
+  with `remediation` when the operation named a next step (#7623).
 - `payload.approval_request_id` names the request it ran for.
 - `parent_audit_id` points at the request's `approval.request` row, next to
   the decision row (#2086). The agent-run resume sets `parent_audit_id` the

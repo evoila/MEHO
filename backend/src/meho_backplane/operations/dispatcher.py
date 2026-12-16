@@ -353,6 +353,7 @@ from meho_backplane.db.models import (
 from meho_backplane.flight_recorder import attach_agent_trace_handle
 from meho_backplane.flight_recorder import capture as flight_recorder_capture
 from meho_backplane.no_store import mark_answer_holds_secret
+from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
 from meho_backplane.operations._after_gate import AfterGateCheck, checks_after_gate
 from meho_backplane.operations._audit import (
     AuditCommitError,
@@ -1638,6 +1639,28 @@ def _composite_error_summary(error_code: str, envelope: dict[str, Any]) -> str:
     return error_code
 
 
+def _composite_error_guidance(
+    descriptor: EndpointDescriptor, envelope: dict[str, Any]
+) -> str | None:
+    """The ``guidance`` of a composite terminal-error envelope, for ``extras.remediation``.
+
+    The envelope's ``guidance`` says what to do next (for example the right
+    the login likely lacks). It becomes ``extras.remediation``, so the audit
+    row of the run keeps it like the next step of a raised error (#7623).
+    ``None`` for an operation that sends or handles a secret: an older
+    connector could copy vendor text into ``guidance``, and the dispatcher
+    never hides a ``remediation`` (the rule of #4854). The envelope has
+    passed the error cleanup already.
+    """
+    op_class = descriptor_op_class(descriptor)
+    if op_class in CREDENTIAL_OP_CLASSES or sends_secret(
+        descriptor.op_id, descriptor.tags, op_class
+    ):
+        return None
+    guidance = envelope.get("guidance")
+    return guidance if isinstance(guidance, str) and guidance else None
+
+
 async def _reduce_composite_error_envelope(
     full_envelope: dict[str, Any],
     *,
@@ -1752,11 +1775,13 @@ async def _reduce_and_audit_composite_error(
             reason="error_redaction_failed",
         )
         error_summary = error_code
+        remediation = None
         envelope, delivery = None, "unavailable"
         redaction = redaction.model_copy(update={"raw": fingerprint_value(redaction.raw)})
     else:
         full_envelope: dict[str, Any] = redaction.redacted
         error_summary = _composite_error_summary(error_code, full_envelope)
+        remediation = _composite_error_guidance(descriptor, full_envelope)
         envelope, handle, delivery = await _reduce_composite_error_envelope(
             full_envelope,
             op_id=op_id,
@@ -1775,6 +1800,7 @@ async def _reduce_and_audit_composite_error(
             duration_ms=duration_ms,
             handle=handle,
             delivery=delivery,
+            remediation=remediation,
         ),
         audit_id=audit_id,
         operator=operator,
