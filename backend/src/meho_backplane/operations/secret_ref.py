@@ -40,6 +40,7 @@ __all__ = [
     "SECRET_REF_MARKER",
     "call_sets_secret_ref",
     "declare_secret_ref_inputs",
+    "has_mark",
     "marked_inputs",
     "secret_ref_inputs",
 ]
@@ -63,6 +64,18 @@ def _has_mark(schema: object) -> bool:
     if isinstance(schema, list):
         return any([_has_mark(item) for item in schema])  # noqa: C419 - visit every item
     return False
+
+
+def has_mark(schema: object) -> bool:
+    """True when *schema* carries the mark ``true``, on itself or anywhere inside it.
+
+    A mark that is not ``true`` or ``false`` counts as no mark here; the
+    caller reads such a schema through :func:`marked_inputs` first.
+    """
+    try:
+        return _has_mark(schema)
+    except ValueError:
+        return False
 
 
 def secret_ref_inputs(op_id: str, parameter_schema: object) -> frozenset[str]:

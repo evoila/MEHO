@@ -96,7 +96,12 @@ from meho_backplane.broadcast.events import (
 )
 from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES, card_reads_no_secret_ref
 from meho_backplane.operations.op_class_of import descriptor_op_class
-from meho_backplane.operations.secret_ref import call_sets_secret_ref, marked_inputs
+from meho_backplane.operations.secret_ref import (
+    SECRET_REF_MARKER,
+    call_sets_secret_ref,
+    has_mark,
+    marked_inputs,
+)
 from meho_backplane.redaction import apply_connector_boundary_redaction, get_default_policy, redact
 from meho_backplane.redaction.secret_text import hide_secret_text, hide_secret_text_leaves
 from meho_backplane.settings import parse_bool_env
@@ -962,17 +967,60 @@ def _ref_leaves(value: Any) -> Any:
     return None
 
 
-def _secret_ref_summary(ctx: PreviewContext, *, op_class: str) -> dict[str, Any]:
-    """The card of a call that names its own secret: the marked inputs only.
+def _marked_part(schema: Mapping[str, Any], value: Any) -> Any:
+    """The part of *value* that the marks of *schema* cover; the rest is left out.
 
-    Reads nothing: it copies the text leaves of the marked inputs (a Vault
-    mount, path or key) from the params. No other param is shown, so an
-    inline value of another param never reaches the card.
+    A value under a ``true`` mark keeps its text leaves. Inside an object
+    only the fields whose schema holds a mark stay, so a field next to the
+    reference (a password, say) never reaches the card.
+    """
+    if schema.get(SECRET_REF_MARKER) is True:
+        return _ref_leaves(value)
+    if isinstance(value, Mapping):
+        fields = schema.get("properties")
+        fields = fields if isinstance(fields, Mapping) else {}
+        return {
+            str(key): _marked_part(fields[key], item)
+            for key, item in value.items()
+            if isinstance(fields.get(key), Mapping) and has_mark(fields[key])
+        }
+    items = schema.get("items")
+    if isinstance(value, list) and isinstance(items, Mapping) and has_mark(items):
+        return [_marked_part(items, item) for item in value]
+    return None
+
+
+def _secret_ref_summary(ctx: PreviewContext, *, op_class: str) -> dict[str, Any]:
+    """The card of a call that names its own secret: the marked parts only.
+
+    Reads nothing: it copies the text leaves of the marked parts (a Vault
+    mount, path or key) from the params. No other param or field is shown,
+    so an inline value next to the reference never reaches the card. A
+    token typed into the reference by mistake is hidden by the
+    connector-boundary scrub and then the text step. Runs in a worker
+    thread.
     """
     names = marked_inputs(ctx.descriptor) or frozenset()
     params = ctx.params if isinstance(ctx.params, Mapping) else {}
-    refs = {name: _ref_leaves(params[name]) for name in sorted(names) if name in params}
-    return {"op_class": op_class, "params_echo": hide_secret_text_leaves(refs)}
+    schema = getattr(ctx.descriptor, "parameter_schema", None)
+    fields = schema.get("properties") if isinstance(schema, Mapping) else None
+    fields = fields if isinstance(fields, Mapping) else {}
+    refs: dict[str, Any] = {}
+    for name in sorted(names):
+        if name not in params:
+            continue
+        field = fields.get(name)
+        if isinstance(field, Mapping) and has_mark(field):
+            refs[name] = _marked_part(field, params[name])
+        else:
+            # Marked by the registration only: the stored schema says no more.
+            refs[name] = _ref_leaves(params[name])
+    tenant = str(ctx.operator.tenant_id) if ctx.operator.tenant_id is not None else None
+    shown = apply_connector_boundary_redaction(
+        refs, connector_id=ctx.connector_id, tenant=tenant, op=ctx.descriptor.op_id
+    ).redacted
+    shown = shown if isinstance(shown, dict) else {}
+    return {"op_class": op_class, "params_echo": hide_secret_text_leaves(shown)}
 
 
 def has_preview_builder(op_id: str) -> bool:
@@ -1074,7 +1122,7 @@ async def build_proposed_effect(ctx: PreviewContext) -> dict[str, Any] | None:
     ):
         # The card still shows which secrets the call names, read from the
         # params alone: no hook runs, and no other param is shown.
-        return _secret_ref_summary(ctx, op_class=op_class)
+        return await asyncio.to_thread(_secret_ref_summary, ctx, op_class=op_class)
     if op_class in _SENSITIVE_CLASSES and builder is None:
         # A credential-class op with NO bespoke builder must not surface
         # request/response detail in a durable row -- the *generic*

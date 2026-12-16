@@ -34,6 +34,7 @@ from meho_backplane.checks import runner as sensor_runner
 from meho_backplane.checks.service import SensorRequiresNoPersonError, _require_read
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict, TenantPolicy
+from meho_backplane.gateway.assignment_service import runner_op_refusal
 from meho_backplane.op_classes import (
     call_always_waits,
     has_param_rule,
@@ -334,7 +335,6 @@ def _compare_row(rows: list[EndpointDescriptor]) -> EndpointDescriptor:
 
 
 _LOGINS = [_person(), _person(web=True), _agent(), _service()]
-_LOGIN_IDS = ["person-token", "person-web-console", "agent", "service"]
 
 
 @pytest.mark.asyncio
@@ -573,6 +573,51 @@ async def test_a_sensor_tick_of_a_call_that_names_its_secret_runs_nothing(
     assert await sensor_runner._safe_tier_floor(tick) is None  # type: ignore[arg-type]
 
 
+_BROKEN_MARKS = [
+    {"type": "object", "properties": {"ref": {SECRET_REF_MARKER: "true"}}},
+    {"type": "object", SECRET_REF_MARKER: True, "properties": {"ref": {}}},
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("params", [{}, None], ids=["empty-params", "no-params"])
+@pytest.mark.parametrize("schema", _BROKEN_MARKS, ids=["mark-not-a-bool", "mark-outside-an-input"])
+@pytest.mark.usefixtures("not_registered")
+async def test_the_level_of_a_row_with_a_broken_mark_waits_also_with_no_params(
+    schema: dict[str, Any], params: dict[str, Any] | None
+) -> None:
+    answer = await call_level(_TENANT, _guest_row(schema), None, params)
+    assert answer.always_waits is True
+    assert "wait_when_set" in answer.reasons
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("not_registered")
+async def test_the_level_of_a_good_mark_with_no_params_does_not_wait() -> None:
+    answer = await call_level(_TENANT, _guest_row(_GUEST_SCHEMA), None, {})
+    assert "wait_when_set" not in answer.reasons
+
+
+def _runner_row(schema: Any) -> EndpointDescriptor:
+    row = _guest_row(schema)
+    row.handler_ref = "example.handlers:guest_file_read"
+    return row
+
+
+@pytest.mark.usefixtures("not_registered")
+def test_a_runner_does_not_run_a_call_that_names_its_secret() -> None:
+    row = _runner_row(_GUEST_SCHEMA)
+    assert runner_op_refusal(row, _GUEST_READ, dict(_SETS_REF)) == "op_waits_for_person"
+    assert runner_op_refusal(row, _GUEST_READ, dict(_NO_REF)) is None
+
+
+@pytest.mark.parametrize("schema", _BROKEN_MARKS, ids=["mark-not-a-bool", "mark-outside-an-input"])
+@pytest.mark.usefixtures("not_registered")
+def test_a_runner_does_not_run_a_row_with_a_broken_mark(schema: dict[str, Any]) -> None:
+    row = _runner_row(schema)
+    assert runner_op_refusal(row, _GUEST_READ, {}) == "op_waits_for_person"
+
+
 # ---------------------------------------------------------------------------
 # Agent rules and a second tenant
 # ---------------------------------------------------------------------------
@@ -714,3 +759,89 @@ async def test_hooks_declared_read_free_still_run_and_the_call_still_waits(
 def test_only_writes_keep_their_card_hooks_and_no_compare_read_does() -> None:
     declared = {op_id for op_id in _BUILT_IN_MARKS if op_classes.card_reads_no_secret_ref(op_id)}
     assert declared == set(_BUILT_IN_MARKS) - {_COMPARE, "vault.kv.compare"}
+
+
+# ---------------------------------------------------------------------------
+# The card shows the marked part only, with tokens hidden
+# ---------------------------------------------------------------------------
+
+_NESTED_OP = "example.account.compare"
+_NESTED_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "account": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "object", SECRET_REF_MARKER: True},
+                "password": {"type": "string"},
+            },
+        },
+        "copies": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "ref": {"type": "string", SECRET_REF_MARKER: True},
+                    "note": {"type": "string"},
+                },
+            },
+        },
+        "label": {"type": "string"},
+    },
+}
+
+
+def _card_ctx(descriptor: Any, params: dict[str, Any]) -> PreviewContext:
+    return PreviewContext(
+        descriptor=descriptor,
+        connector_instance=None,
+        operator=_person(),
+        target=SimpleNamespace(id=uuid.uuid4(), name="example-a"),
+        params=params,
+        connector_id="example-1.0",
+        agent_preview=False,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("not_registered")
+async def test_the_card_leaves_out_a_field_next_to_a_nested_reference() -> None:
+    row = SimpleNamespace(
+        op_id=_NESTED_OP, op_class="credential_read", parameter_schema=_NESTED_SCHEMA
+    )
+    assert descriptor_op_class(row) == "credential_read"  # type: ignore[arg-type]
+    params = {
+        "account": {"ref": {"mount": "kv", "path": "app/db"}, "password": _SECRET, "x": _SECRET},
+        "copies": [{"ref": "kv/app/copy", "note": _SECRET}, "not-a-map"],
+        "label": _SECRET,
+    }
+    effect = await build_proposed_effect(_card_ctx(row, params))
+    assert effect == {
+        "op_class": "credential_read",
+        "params_echo": {
+            "account": {"ref": {"mount": "kv", "path": "app/db"}},
+            "copies": [{"ref": "kv/app/copy"}, None],
+        },
+    }
+    assert _SECRET not in json.dumps(effect)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("not_registered")
+async def test_the_card_hides_a_token_typed_into_a_reference() -> None:
+    # Made-up tokens, built at run time so no scanner reads them as real.
+    github_token = "ghp_" + "Zx9" * 12
+    jwt = ".".join(["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJtYWRlLXVwIn0", "c2lnbmF0dXJlLW1hZGUtdXA"])
+    row = SimpleNamespace(
+        op_id=_NESTED_OP, op_class="credential_read", parameter_schema=_NESTED_SCHEMA
+    )
+    params = {
+        "account": {"ref": {"mount": "kv", "path": github_token, "key": f"Bearer {jwt}"}},
+        "copies": [{"ref": jwt}],
+    }
+    effect = await build_proposed_effect(_card_ctx(row, params))
+    assert effect is not None
+    text = json.dumps(effect)
+    assert github_token not in text
+    assert jwt not in text
+    assert effect["params_echo"]["account"]["ref"]["mount"] == "kv"

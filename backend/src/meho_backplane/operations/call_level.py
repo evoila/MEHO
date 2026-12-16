@@ -517,8 +517,9 @@ async def call_level(
     if _credential_call(descriptor, params):
         level = answer.level if answer.level == "destructive" else "dangerous"
         answer = LevelInForce(level, (*answer.reasons, "credential_call"), True)
-    if params and (
-        waits_when_set(descriptor.op_id, params) or call_sets_secret_ref(descriptor, params)
+    # A broken mark makes every call wait, also one with no params.
+    if (params and waits_when_set(descriptor.op_id, params)) or call_sets_secret_ref(
+        descriptor, params
     ):
         answer = LevelInForce(answer.level, (*answer.reasons, "wait_when_set"), True)
     if needs_per_call_approval(descriptor.op_id, descriptor.product, descriptor.impl_id):
