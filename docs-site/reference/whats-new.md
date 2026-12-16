@@ -15,8 +15,9 @@ notes.
   and explain policy files on `/ui/policy`, and list, inspect, or revoke run
   approvals on `/ui/run-approvals`.
 - **Fast policy imports on large catalogs.** Policy validate, diff, and
-  import now run in a fixed number of database queries instead of scanning
-  per operation, fixing timeouts on installs with thousands of operations.
+  import now batch database reads up front instead of querying per
+  operation, eliminating multi-minute imports and log floods on installs
+  with thousands of operations.
 - **Pending approvals stay newest-first.** Both the Pending approvals list
   and the slide-out bell panel now keep newest requests at the top by
   default; oldest-first ordering applies only when filtering a specific
@@ -25,10 +26,11 @@ notes.
   patch label (such as `9.0.2`) now applies the matching catalog version's
   safety rules (`9.0`) without changing the connector name or grants, and
   refuses labels that match no catalog version.
-- **Cleaner CLI and zero legacy built-in pins.** `meho status` decodes
-  numeric settings in `/version` without warnings, all 73 remaining built-in
-  `AS_ON_MAIN` exception pins are removed (`0` left), and dead pre-0.50
-  policy evaluator modules are deleted.
+- **Cleaner CLI and zero legacy built-in pins.** `meho version` and
+  `meho login` now decode numeric settings in `/version` so false read
+  warnings stop and skew/test-mode warnings show again, all 73 remaining
+  built-in `AS_ON_MAIN` exception pins are removed (`0` left), and dead
+  pre-0.50 policy evaluator modules are deleted.
 - **Before the upgrade.** Back up the database first: the upgrade runs 1
   database migration (schema head becomes `0211`). If you previously
   imported an API file under a patch version label, re-import it once under

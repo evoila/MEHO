@@ -115,14 +115,15 @@ upgrade table in `docs/deploying.md`. The upgrade runs 1 database migration
   the new `/ui/run-approvals` page (#8173).
 - **Policy console and policy-plan test coverage:** Added browser flow tests
   for `/ui/policy` and `/ui/run-approvals` (#8176) and extended the live
-  policy-plan runner to cover the console door, high-risk target escalation,
-  imported operation levels, and destructive standing-grant refusal (#8178).
+  policy-plan runner to cover high-risk target escalation, imported
+  operation levels, and destructive standing-grant refusal (#8178).
 
 ### Fixed
-- **Fixed-query policy import and preview:** Batched descriptor, override,
-  grant, and run-approval reads during policy diff and import so large
-  catalogs run in a constant number of SQL queries without per-operation log
-  spam, and skipped the full-catalog sweep on `/api/v1/policy/validate` and
+- **Batched policy import and preview reads:** Batched descriptor, override,
+  grant, and run-approval reads up front during policy diff and import
+  (falling back only for rare multi-row or inaccessible cases), eliminating
+  multi-minute imports and per-operation log spam on large catalogs, and
+  skipped the full-catalog sweep on `/api/v1/policy/validate` and
   `/api/v1/policy/explain` with inline files (#8180).
 - **Pending approvals stay newest-first by default:** Kept the `/ui/approvals`
   Pending tab and slide-out panel sorted newest-first even when a multi-step
@@ -134,9 +135,10 @@ upgrade table in `docs/deploying.md`. The upgrade runs 1 database migration
   catalog version (`9.0`) for allow lists, floors, and overlays, stores
   `endpoint_descriptor.rules_version` (migration `0211`), and refuses
   unmatched labels with HTTP 422 before downloading (#8172).
-- **Go CLI `/version` numeric switch decoding:** Updated `meho status` to
-  decode numeric entries alongside booleans in `/version` `agent_switches`
-  without skew warnings (#8175).
+- **Go CLI `/version` numeric switch decoding:** `meho version` and
+  `meho login` now decode numeric settings alongside booleans in `/version`
+  `agent_switches`, so `meho version` no longer prints a false read warning
+  and `meho login` shows its version and test-mode warnings again (#8175).
 
 ### Changed
 - **Zero built-in `AS_ON_MAIN` policy pins:** Removed all 73 remaining
