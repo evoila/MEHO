@@ -148,12 +148,18 @@ class Answer:
     def preview_hash(self) -> str:
         """The preview hash a preview door gave, or an empty text.
 
-        An error has none, also when its body holds a hash.
+        An error has none, also when its body holds a hash. Only a preview
+        whose status is ``ok`` gives one: a preview with the status
+        ``unavailable`` (``preview_unavailable``) is an answer, but no hash.
         """
         if self.answer.startswith("error:"):
             return ""
         if isinstance(self.body, dict):
+            if self.body.get("status") != "ok":
+                return ""
             return str(self.body.get("preview_hash") or "")
+        if 'data-preview-status="ok"' not in str(self.body):
+            return ""
         found = re.search(r'name="preview_hash" value="([0-9a-f]{64})"', str(self.body))
         return found.group(1) if found is not None else ""
 
@@ -535,6 +541,17 @@ def _stored_request(request_id: str) -> ApprovalRequest | None:
     async def _read() -> ApprovalRequest | None:
         async with get_sessionmaker()() as session:
             return await session.get(ApprovalRequest, uuid.UUID(request_id))
+
+    return asyncio.run(_read())
+
+
+def stored_requests(op_id: str) -> list[ApprovalRequest]:
+    """The approval requests stored for *op_id*, of every tenant."""
+
+    async def _read() -> list[ApprovalRequest]:
+        async with get_sessionmaker()() as session:
+            query = select(ApprovalRequest).where(ApprovalRequest.op_id == op_id)
+            return list((await session.scalars(query)).all())
 
     return asyncio.run(_read())
 

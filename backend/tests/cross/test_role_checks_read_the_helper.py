@@ -205,7 +205,7 @@ ALLOWED: Final[tuple[Stays, ...]] = (
         "It decides nothing.",
     ),
     Stays("auth/rbac.py", "require_role._checker", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
-    Stays("auth/rbac.py", "require_operator_for_call", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
+    Stays("auth/rbac.py", "require_call_role", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
     Stays("auth/rbac.py", "require_approvals_access", (_ACTUAL_ROLE_FIELD,), _LOG_LINE),
     Stays(
         "api/v1/instance_settings.py",

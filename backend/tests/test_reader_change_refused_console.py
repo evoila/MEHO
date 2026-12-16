@@ -37,7 +37,7 @@ from meho_backplane.op_classes import declare_op_classes
 from meho_backplane.operations.grant_approval import register_rights_change_op
 from meho_backplane.operations.role_floors import READER_CHANGE_CODE, READER_CHANGE_SENTENCE
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME
-from meho_backplane.ui.auth.middleware import require_ui_operator, require_ui_operator_for_call
+from meho_backplane.ui.auth.middleware import require_ui_call_role, require_ui_operator
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
 from tests import _composite_wait_audit_helpers as h
 from tests._route_tree_helpers import iter_routes
@@ -293,7 +293,7 @@ def _walk(client: TestClient, csrf: str) -> list[str]:
         doors = set(_calls(route.dependant))
         # The walk sends an empty form: the call form names no operation.
         expected = _BODY if require_ui_operator in doors else None
-        if require_ui_operator_for_call in doors:
+        if require_ui_call_role in doors:
             expected = _PLAIN
         if expected and (response.status_code, response.json()) != (403, expected):
             problems.append(f"{method} {route.path}: {response.status_code} {response.text[:120]}")
@@ -317,9 +317,7 @@ def test_the_console_walk_reads_the_operator_door_of_each_route() -> None:
         r for _m, _p, r in _change_routes() if require_ui_operator in set(_calls(r.dependant))
     ]
     call_door = [
-        r.path
-        for _m, _p, r in _change_routes()
-        if require_ui_operator_for_call in set(_calls(r.dependant))
+        r.path for _m, _p, r in _change_routes() if require_ui_call_role in set(_calls(r.dependant))
     ]
     assert len(behind) > 10
     assert call_door == ["/ui/operations/call"]

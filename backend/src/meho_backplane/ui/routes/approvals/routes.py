@@ -30,9 +30,13 @@ binding and avoids a self-HTTP hop that the cookie could not auth anyway.
 Access model -- operator-or-approver, parity with REST (#3243 / #3282)
 ----------------------------------------------------------------------
 
-The read surfaces (badge / panel / history / detail) gate on the BFF
-session alone (``require_ui_session`` + CSRF): any authenticated console
-session may glance the queue, exactly as before. The **decision** POSTs
+Every ``/ui/approvals*`` route asks the check of the REST approvals plane
+(:mod:`.access` + CSRF, which runs
+:func:`~meho_backplane.auth.rbac.require_approvals_access`): a Reader with
+no ``approver`` capability gets ``403 insufficient_role`` on the pages and
+on the decision POSTs alike, as on REST. The bell badge is the one
+exception: every console page loads it, so it shows no count to such a
+login instead of refusing. The **decision** POSTs also
 carry the same access model the Bearer REST plane adopted in #3243/#3270:
 ``approve_request`` / ``reject_request`` run the shared service gate
 ``_check_reviewer_role``, which admits a principal that is
@@ -155,7 +159,7 @@ from meho_backplane.auth.approval_sign_in import (
 )
 from meho_backplane.auth.fresh_sign_in import fresh_sign_in_challenge
 from meho_backplane.auth.operator import Operator
-from meho_backplane.auth.rbac import require_approvals_access
+from meho_backplane.auth.rbac import may_read_approvals
 from meho_backplane.connectors.linux.script_preview import ScriptPageOutOfRangeError
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
@@ -226,6 +230,7 @@ from meho_backplane.ui.auth.refresh import (
     verify_access_token_with_refresh,
 )
 from meho_backplane.ui.csrf import mint_csrf_token
+from meho_backplane.ui.routes.approvals.access import require_ui_approvals_access
 from meho_backplane.ui.routes.approvals.render import (
     RESULT_STATE_PILL,
     STATUS_PILL_CLASS,
@@ -347,7 +352,9 @@ _APPROVALS_PATH: Final[str] = "/ui/approvals"
 #: Module-level ``Depends`` closure for the operator-session gate. Built
 #: once (rather than inline) to satisfy ruff B008, matching the convention
 #: the corpus / kb / topology / dashboard routes established.
-_require_session = Depends(require_ui_session)
+_require_session = Depends(require_ui_approvals_access)
+#: The bell badge only: every console page loads it, so it never refuses.
+_require_any_session = Depends(require_ui_session)
 
 
 async def _resolve_operator(session: UISessionContext) -> Operator:
@@ -632,7 +639,7 @@ def build_approvals_router() -> APIRouter:
     @router.get("/ui/approvals/badge", response_class=HTMLResponse)
     async def approvals_badge(
         request: Request,
-        session: UISessionContext = _require_session,
+        session: UISessionContext = _require_any_session,
     ) -> HTMLResponse:
         """Render the live pending-count badge fragment (delegates below)."""
         return await _render_badge(request, session)
@@ -726,9 +733,13 @@ async def _render_badge(request: Request, session: UISessionContext) -> HTMLResp
     Loaded on ``hx-trigger="load"`` by the app-shell bell so the count is
     authoritative on first paint (the SSE stream only carries *deltas* +
     a recent backlog, not the full pending set). Tenant-scoped via the
-    session.
+    session. A login that may not read the approval requests (the check of
+    :func:`~meho_backplane.ui.routes.approvals.access.require_ui_approvals_access`)
+    gets no count, and so does a session that cannot be checked.
     """
-    context: dict[str, object] = {"pending_count": await _badge_count(session)}
+    operator = await _operator_or_none(session)
+    readable = operator is not None and may_read_approvals(operator)
+    context: dict[str, object] = {"pending_count": await _badge_count(session) if readable else 0}
     return get_templates().TemplateResponse(request, "approvals/_badge.html", context)
 
 
@@ -1033,7 +1044,6 @@ async def _render_script_page(
     modal opened, or the stored script cannot be read back, the block says so
     in plain words and has no page links.
     """
-    require_approvals_access(await _resolve_operator(session))
     fields: dict[str, object] = {}
     async with get_sessionmaker()() as db_session:
         try:

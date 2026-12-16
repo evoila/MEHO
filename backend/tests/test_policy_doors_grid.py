@@ -67,7 +67,6 @@ from tests._hard_to_undo_helpers import TENANT, add_connector, seed_target
 from tests._policy_doors_helpers import (
     ALL_DOORS,
     CALLER_KIND,
-    DOOR_ROLE_REFUSAL,
     DOOR_ROLE_REFUSAL_HTTP,
     DOORS,
     Answer,
@@ -115,21 +114,6 @@ _HELPER = "agent:cell-helper"
 Cell = tuple[str, str, str, str, str]
 
 
-#: Expected until #7977: each of these Reader cells expects today's door refusal.
-#: The call doors ask for the Operator role before the policy gate, so a
-#: Reader is refused there: a ``safe`` read, which the plan says runs (L35),
-#: and ``vault.kv.read``, which the plan says waits (L63, L82, L26). Each cell
-#: is run and must give exactly this refusal; #7977 moves these cells to the
-#: plan's answer and removes this list.
-READER_DOOR_REFUSAL_UNTIL_7977: frozenset[tuple[str, str, str, str]] = frozenset(
-    [("safe", column, "Reader", door) for column, doors in DOORS.items() for door in doors]
-    + [
-        ("vault.kv.read", "person", "Reader", "console_call"),
-        ("vault.kv.read", "personal_agent", "Reader", "rest_call"),
-        ("vault.kv.read", "personal_agent", "Reader", "mcp_call"),
-    ]
-)
-
 _TOKEN_IS_A_PERSONAL_AGENT = (
     "the person login is the console session; a person's token at this door "
     "is the login personal_agent"
@@ -149,7 +133,8 @@ _NO_SUCH_DOOR: Final[dict[tuple[str, str], str]] = {
     ("service_login", "console_preview"): _NO_CONSOLE_SESSION,
 }
 _A_READER_GETS_NO_PREVIEW = (
-    "a Reader is refused at the preview door, so there is no valid preview hash to send"
+    "the policy gate refuses a Reader's preview of a change, and the call door refuses "
+    "the change before any hash is read"
 )
 
 
@@ -231,13 +216,15 @@ def expected(level: str, column: str, role: str, door: str, preview: str) -> Exp
     """The planned answer of one cell of the grid at *door*."""
     answer, lines = plan_answer(level, column, role)
     by_role = DOOR_ROLE_REFUSAL_HTTP[door]
-    if (level, column, role, door) in READER_DOOR_REFUSAL_UNTIL_7977:
-        lines = f"{lines}-door_refuses_until_7977"
-        return Expected("refuse", DOOR_ROLE_REFUSAL[door], lines=lines, http=by_role)
+    if answer == "refuse" and door.endswith("_call"):
+        # A call door refuses a Reader's change before the gate: nothing is stored.
+        return Expected("refuse", READER_CHANGE, lines=lines, http=by_role)
+    if answer == "refuse" and door == "console_preview":
+        # The console preview page shows the request; its audit row names the gate's rule.
+        return Expected("shown", rule="gate:reader_change", lines=lines)
     if answer == "refuse":
-        # A call door names the change; a preview door and explain refuse the role.
-        reason = READER_CHANGE if door.endswith("_call") else DOOR_ROLE_REFUSAL[door]
-        return Expected("refuse", reason, lines=lines, http=by_role)
+        # A preview and explain ask the gate, which refuses a Reader's change.
+        return Expected("refuse", READER_CHANGE, lines=lines)
     planned = _at_the_gate(level, column, answer, lines, preview)
     if door == "console_preview":
         # The console preview page shows the request, not the answer.
@@ -460,6 +447,23 @@ def test_a_preview_that_failed_gives_no_hash(body: dict[str, Any]) -> None:
     assert got.preview_hash == ""
     made = read_preview({**body, "status": "ok"})
     assert (made.answer, made.preview_hash) == ("wait", "ab" * 32), made
+
+
+def test_a_preview_that_is_unavailable_gives_no_hash() -> None:
+    """A control: a preview with the status ``unavailable`` is an answer, but gives no hash.
+
+    The same reader serves the REST, the MCP and the hosted run check.
+    """
+    body = {
+        "status": "unavailable",
+        "policy_verdict": "needs-approval",
+        "preview_hash": "ab" * 32,
+        "extras": {"error_code": "preview_unavailable"},
+    }
+    got = read_preview(body)
+    assert (got.answer, got.preview_hash) == ("wait", ""), got
+    mcp = _read_mcp_preview(_mcp_result(False, body))
+    assert (mcp.answer, mcp.preview_hash) == ("wait", ""), mcp
 
 
 @pytest.mark.parametrize(("level", "column", "role", "door", "preview", "expect"), _grid())

@@ -126,15 +126,9 @@ _READ_ONLY_PAGES: dict[str, tuple[str, str] | None] = {
     "/ui/account": None,
     "/ui/account/push/subscriptions": None,
     "/ui/tenant": None,
-    "/ui/approvals": ("GET", "/api/v1/approvals"),
-    "/ui/approvals/badge": ("GET", "/api/v1/approvals"),
-    "/ui/approvals/list": ("GET", "/api/v1/approvals"),
-    "/ui/approvals/in-order": ("GET", "/api/v1/approvals"),
-    "/ui/approvals/{request_id}": ("GET", "/api/v1/approvals/{request_id}"),
-    # The script page checks the approvals access itself, like its REST twin.
-    "/ui/approvals/{request_id}/script": ("GET", "/api/v1/approvals/{request_id}/script"),
-    "/ui/approvals/{request_id}/run": ("GET", "/api/v1/approvals/{request_id}"),
-    "/ui/approvals/{request_id}/row": ("GET", "/api/v1/approvals/{request_id}"),
+    # Every console page loads the bell; it shows a Reader no count. The other
+    # approval pages refuse a Reader, as REST ``/api/v1/approvals`` does.
+    "/ui/approvals/badge": None,
     # The "the run has ended" notice: only runs the caller started (#5110).
     "/ui/runs/notices": None,
     "/ui/automation": ("GET", "/api/v1/automation"),

@@ -6145,10 +6145,16 @@ approval requests). A `read_only` principal
 with `approver=true` passes this first check only: the approve rule then
 refuses it, for an approve and for a reject, because a Reader decides
 nothing. MEHO keeps the flag in the code; no role gives
-it today, and roles that customers define come later. The read
-surfaces (badge / panel / history / detail) stay gated on the BFF session
-alone — any authenticated console session may glance the tenant-scoped
-queue, unchanged. Two invariants are preserved and pinned in
+it today, and roles that customers define come later. Every
+`/ui/approvals*` page and decision POST asks
+`require_ui_approvals_access` (`ui/routes/approvals/access.py`), which
+runs the REST check `require_approvals_access` on the session's login: a
+Reader without the flag gets `403 insufficient_role` on the console pages
+and on a decide click, the same answer as `/api/v1/approvals`. The bell
+badge is the one route that does not refuse: every console page loads
+it, so it shows a count only when `may_read_approvals` holds, and no
+count when the session cannot be checked. Pinned in
+`test_reader_approval_pages_parity.py`. Two invariants are preserved and pinned in
 `test_ui_approvals.py`: the `sub`-keyed self-approval refusal (#1401) is
 orthogonal to the capability (an approver still cannot decide a request it
 parked), and the capability grants **no other console surface** —

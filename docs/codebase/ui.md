@@ -2097,20 +2097,19 @@ body (`_require_ui_role`):
   `read_only` session gets 403 `{"detail": "insufficient_role", "message":
   "<the sentence>"}`, the same answer as REST
   ([agent-permission-model.md](agent-permission-model.md#a-reader-cannot-ask-for-a-change-operationsrole_floorspy)).
-  A `POST` form that only reads (the operation preview, the knowledge
+  A `POST` form that only reads (the knowledge
   search and the editor preview, the corpus search, a docs text read, the
   retrieval pages) uses `require_ui_operator_read` and keeps
-  `operator_required`. The call form `POST /ui/operations/call` uses
-  `require_ui_operator_for_call`: it looks the operation up first, so a
-  `read_only` session gets the code and the sentence only for an
-  operation that asks for a change, and `operator_required` for a `safe`
-  read, an unknown operation or a form that names no operation. It is the
+  `operator_required`. The operation preview uses `require_ui_any_role`:
+  every role passes, and the policy gate decides. The call form
+  `POST /ui/operations/call` uses `require_ui_call_role`: every role
+  passes, except that a `read_only` session gets the code and the
+  sentence for an operation that asks for a change. A Reader's read goes
+  on, and the policy gate decides. It is the
   console twin of
-  the REST `require_role(TenantRole.OPERATOR)` floor and the MCP
-  `required_role=OPERATOR` on `call_operation`. Every console route that
-  runs or queues an operation, or starts, advances or aborts a runbook
-  run, declares it: `POST /ui/operations/call` and `/preview`,
-  `POST /ui/vault/put`, `/delete` and `/move`, `POST /ui/runbooks/runs`,
+  the REST `require_role(TenantRole.OPERATOR)` floor. Every console route that
+  queues an operation, or starts, advances or aborts a runbook
+  run, declares it: `POST /ui/vault/put`, `/delete` and `/move`, `POST /ui/runbooks/runs`,
   `POST /ui/runbooks/runs/{run_id}/next` and `/abort`. So does every
   console page that reads through an operation or the audit log, because
   the REST route it mirrors has the same floor: the whole Vault console

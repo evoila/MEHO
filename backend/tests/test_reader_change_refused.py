@@ -39,7 +39,7 @@ from sqlalchemy import func, select
 
 from meho_backplane.auth.delegation import ACTOR_SUB_KEY
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
-from meho_backplane.auth.rbac import require_operator_for_call
+from meho_backplane.auth.rbac import require_call_role
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
@@ -786,7 +786,7 @@ def test_the_rest_walk_reads_the_role_door_of_each_route() -> None:
     for path in _READ_ROUTES:
         assert doors[path] == [(TenantRole.OPERATOR, True)], path
     call_doors = [d.call for d in routes["/api/v1/operations/call"].dependant.dependencies]
-    assert require_operator_for_call in call_doors
+    assert require_call_role in call_doors
     assert doors["/api/v1/operations/call"] == []
 
 

@@ -56,9 +56,10 @@ __all__ = [
     "HUMAN_ONLY_REST_REMEDIATION",
     "authorize_tenant_scope",
     "ensure_human_principal",
+    "may_read_approvals",
     "require_approvals_access",
+    "require_call_role",
     "require_human_principal",
-    "require_operator_for_call",
     "require_role",
 ]
 
@@ -191,24 +192,20 @@ def require_role(
 #: HTTP methods that only read.
 _READ_METHODS: Final[frozenset[str]] = frozenset({"GET", "HEAD", "OPTIONS"})
 
-#: The plain ``operator`` check of the general call route, used after the
-#: Reader lookup of :func:`require_operator_for_call`.
-_OPERATOR_PLAIN_CHECK: Final = require_role(TenantRole.OPERATOR, reads_only=True)
 
-
-async def require_operator_for_call(
+async def require_call_role(
     request: Request,
     operator: Operator = Depends(verify_jwt_and_bind),
 ) -> Operator:
-    """The ``operator`` role check of ``POST /api/v1/operations/call``.
+    """The role check of ``POST /api/v1/operations/call``.
 
-    A Reader's answer depends on the operation, so this check looks it up
-    from the body first
-    (:func:`~meho_backplane.operations.reader_call.reader_call_refusal`).
-    An operation that asks for a change gets ``403 insufficient_role`` with
-    the sentence in ``message``. A plain read, an operation that cannot be
-    found and a body that names no operation get the plain ``403
-    {"detail": "insufficient_role"}``. MEHO stores nothing and runs nothing.
+    Every role may call; the policy gate then decides. A Reader's call that
+    asks for a change is refused here already, so MEHO stores nothing and
+    runs nothing: the check looks the operation up from the body
+    (:func:`~meho_backplane.operations.reader_call.reader_call_refusal`) and
+    answers ``403 insufficient_role`` with the sentence in ``message``. A
+    Reader's read, an operation that cannot be found and a body that names
+    no operation go on to the call, and the policy gate decides.
     """
     if operator.effective_tenant_role is TenantRole.READ_ONLY:
         from meho_backplane.auth.role_refusal import RoleRefusedError
@@ -224,19 +221,19 @@ async def require_operator_for_call(
                 required_role=TenantRole.OPERATOR.value,
             )
             raise RoleRefusedError(READER_CHANGE_CODE, sentence)
-    return _OPERATOR_PLAIN_CHECK(operator)
+    return operator
 
 
 async def _json_body_or_none(request: Request) -> object:
     """The JSON body of *request*, or ``None`` when the body names no operation.
 
     An empty body, a form body and a ``text/plain`` body that is not JSON
-    name no operation: a Reader gets the plain ``403 {"detail":
-    "insufficient_role"}``. A body with the content type
+    name no operation: a Reader's call goes on, and the route answers it as
+    it answers every caller. A body with the content type
     ``application/json`` that is not valid JSON gets ``422`` before the role
     check runs. A body that this check cannot read (its JSON is nested too
-    deep for the parser) also names no operation, so a Reader gets the plain
-    ``403`` of the door, never a server error. FastAPI read the body before
+    deep for the parser) also names no operation, never a server error.
+    FastAPI read the body before
     the dependencies run and the request keeps it, so this read does not
     wait on the client.
     """
@@ -285,6 +282,16 @@ def _raise_reader_change_refusal(
 _OPERATOR_RANK: Final[int] = _ROLE_ORDER.index(TenantRole.OPERATOR)
 
 
+def may_read_approvals(operator: Operator) -> bool:
+    """Whether *operator* passes :func:`require_approvals_access`, with no log line and no refusal.
+
+    The console bell asks it, so that it shows a count only to a login that
+    may read the approval requests.
+    """
+    actual_rank = _ROLE_ORDER.index(operator.effective_tenant_role)
+    return actual_rank >= _OPERATOR_RANK or operator.approver
+
+
 def require_approvals_access(
     operator: Operator = Depends(verify_jwt_and_bind),
 ) -> Operator:
@@ -322,8 +329,7 @@ def require_approvals_access(
     parameter to bind), so it is used directly as
     ``Depends(require_approvals_access)`` rather than via a factory call.
     """
-    actual_rank = _ROLE_ORDER.index(operator.effective_tenant_role)
-    if actual_rank >= _OPERATOR_RANK or operator.approver:
+    if may_read_approvals(operator):
         return operator
     structlog.get_logger(__name__).warning(
         "insufficient_approvals_access",
