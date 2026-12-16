@@ -32,9 +32,9 @@ import httpx
 import pytest
 import pytest_asyncio
 import respx
-from meho_backplane.auth.jwt import clear_jwks_cache
 from sqlalchemy import select
 
+from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.targets.high_risk_ops import (
     TARGETS_UNMARK_HIGH_RISK_OP_ID,
