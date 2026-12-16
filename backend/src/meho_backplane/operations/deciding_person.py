@@ -21,16 +21,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from meho_backplane.auth.operator import MACHINE_PRINCIPAL_KINDS
+from meho_backplane.auth.operator import PrincipalKind
 
 if TYPE_CHECKING:
     from meho_backplane.policy.approvals_part import Role
     from meho_backplane.policy.approve_rule import Relation
 
 __all__ = ["DecidingPerson"]
-
-#: The login kinds of a machine: an agent, a service and a runner.
-_MACHINE_KINDS = frozenset(kind.value for kind in MACHINE_PRINCIPAL_KINDS)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -45,7 +42,8 @@ class DecidingPerson:
     * ``change_is_for_them``: the request sets the password of this
       person's own login.
     * ``principal_kind``: ``user`` for a person; ``agent``, ``service`` or
-      ``runner`` for a machine login, which never decides.
+      ``runner`` for a machine login, which never decides. Any other value
+      counts as a machine login too.
     * ``approver``: a Reader with the ``approver`` flag.
     * ``tenant_chosen``: the person works in a chosen tenant.
     * ``sub`` and ``role_label`` (the role group of the login): only for
@@ -65,5 +63,5 @@ class DecidingPerson:
 
     @property
     def human(self) -> bool:
-        """True for a person; a machine login never decides."""
-        return self.principal_kind not in _MACHINE_KINDS
+        """True only for a person (``user``); a machine login or an unknown kind never decides."""
+        return self.principal_kind == PrincipalKind.USER.value

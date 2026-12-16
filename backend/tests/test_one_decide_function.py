@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any, Final
 
 import pytest
@@ -42,17 +43,21 @@ from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_deciders import CANNOT_TELL, deciders_of
 from meho_backplane.operations.approval_queue import (
     EXPIRED_REASON_MESSAGES,
+    ApprovalCardUnreadableError,
     ApprovalExpiredReason,
     ApprovalNotFoundError,
     ApprovalRoleFloorError,
     ApprovePolicy,
+    NonHumanApprovalError,
     SelfApprovalForbiddenError,
     UnauthorizedApprovalError,
     check_may_decide,
     deciding_person,
     may_decide,
+    second_person,
     tenant_role_of,
 )
+from meho_backplane.operations.approval_rights import ApproveRightReason, approve_right
 from meho_backplane.operations.deciding_person import DecidingPerson
 from meho_backplane.policy.approvals_part import ROLES, Role
 from meho_backplane.policy.document import document_of, parse_policy_file
@@ -64,6 +69,7 @@ from tests._approve_rule_helpers import (
     Approver,
     approve_env,
     park,
+    status_of,
     store_tenant_policy,
     window_row,
 )
@@ -129,7 +135,14 @@ def _policy(stricter: bool) -> ApprovePolicy:
     return ApprovePolicy(None, document_of(parsed.model))
 
 
-def _login(role: Role, *, web: bool = True, sub: str = _PERSON) -> Operator:
+def _login(
+    role: Role,
+    *,
+    web: bool = True,
+    sub: str = _PERSON,
+    approver: bool = False,
+    tenant_chosen: bool = True,
+) -> Operator:
     return Operator(
         sub=sub,
         raw_jwt="<jwt>",
@@ -137,6 +150,8 @@ def _login(role: Role, *, web: bool = True, sub: str = _PERSON) -> Operator:
         tenant_role=tenant_role_of(role),
         platform_admin=role == "Platform Admin",
         web_session=web,
+        approver=approver,
+        tenant_chosen=tenant_chosen,
     )
 
 
@@ -328,6 +343,73 @@ def test_a_card_that_is_not_an_object_names_no_role(card: Any) -> None:
     assert (found.roles, found.refusal) == ((), CANNOT_TELL)
 
 
+_NOT_A_CARD: Final = pytest.mark.parametrize("card", [[], "not a card", 7])
+
+
+@_NOT_A_CARD
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_a_card_that_is_not_an_object_refuses_every_click(card: Any, decision: str) -> None:
+    """The click says what the list says: MEHO cannot tell, so nobody may decide."""
+    rows = [
+        _request("safe"),
+        _request("safe", relation="own"),
+        _request("dangerous", op_id="keycloak.group.member.add", params={"user_id": _LOGIN}),
+    ]
+    for row in rows:
+        row.proposed_effect = card
+        for role in ROLES:
+            with pytest.raises(ApprovalCardUnreadableError, match=CANNOT_TELL):
+                check_may_decide(_login(role), row, ApprovePolicy(), decision=decision)
+            with pytest.raises(ApprovalCardUnreadableError, match=CANNOT_TELL):
+                may_decide(second_person(role, row), row, ApprovePolicy(), decision=decision)
+        assert deciders_of(row, ApprovePolicy()).refusal == CANNOT_TELL
+
+
+@_NOT_A_CARD
+def test_the_may_i_approve_answer_says_cannot_tell_for_a_card_that_is_not_an_object(
+    card: Any,
+) -> None:
+    row = _request("safe")
+    row.proposed_effect = card
+
+    for role in ("Operator", "Admin", "Platform Admin"):
+        right = approve_right(_login(role), row, policy=ApprovePolicy())
+        assert (right.may_approve, right.reason) == (False, ApproveRightReason.CANNOT_TELL)
+        assert right.message == CANNOT_TELL
+
+
+@_NOT_A_CARD
+@pytest.mark.parametrize("door", ["rest", "console"])
+def test_the_approve_and_the_reject_refuse_a_card_that_is_not_an_object(
+    card: Any, door: str
+) -> None:
+    """No 500 and no approve: the request stays pending."""
+    request_id = park("safe", principal_sub="another-person")
+    _set_row(request_id, proposed_effect=card)
+    admin = Approver("Platform Admin")
+
+    approved = admin.approve(door, request_id)
+    rejected = admin.reject(door, request_id)
+
+    for response in (approved, rejected):
+        if door == "rest":
+            assert response.status_code == 403, response.text
+        else:
+            # The web console shows the refusal in its dialog.
+            assert response.status_code == 200, response.text
+            assert CANNOT_TELL in response.text
+    assert status_of(request_id) == "pending"
+
+
+def test_a_card_that_is_not_an_object_in_the_second_tenant_is_not_found_here() -> None:
+    theirs = _park_in(_OTHER_TENANT, "safe")
+    _set_row(theirs, proposed_effect="not a card")
+
+    response = Approver("Platform Admin").approve("rest", theirs)
+
+    assert response.status_code == 404, response.text
+
+
 def test_the_empty_card_stays_supported_and_counts_as_destructive() -> None:
     row = _request("safe")
     row.proposed_effect = {}
@@ -446,3 +528,85 @@ def test_our_stricter_entry_does_not_change_the_second_tenant_list() -> None:
     assert _explain(theirs, _OTHER_TENANT).roles == ["Operator", "Admin", "Platform Admin"]
     with pytest.raises(ApprovalNotFoundError):
         _explain(ours, _OTHER_TENANT)
+
+
+# --- Only a person decides --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["agent", "AGENT", "", "User", "robot", "service", "runner"])
+def test_only_the_user_kind_counts_as_a_person(kind: str) -> None:
+    """An unknown, empty or upper-case kind is no person: it never decides."""
+    row = _request("safe")
+    who = replace(second_person("Platform Admin", row), principal_kind=kind)
+
+    assert who.human is False
+    with pytest.raises(NonHumanApprovalError):
+        may_decide(who, row, ApprovePolicy())
+    assert second_person("Platform Admin", row).human is True
+
+
+def test_a_reader_with_the_approver_flag_still_decides_nothing() -> None:
+    reader = _login("Reader", approver=True)
+    for level in _LEVELS:
+        row = _request(level)
+        assert (_click(reader, row, ApprovePolicy()) or "").startswith("refused:")
+        assert _asked(deciding_person(reader, row), row, ApprovePolicy()) == _click(
+            reader, row, ApprovePolicy()
+        )
+        assert "Reader" not in deciders_of(row, ApprovePolicy()).roles
+
+
+def test_an_unreadable_policy_leaves_only_the_platform_admin() -> None:
+    policy = ApprovePolicy(None, {"approvals": "not a part"})
+    row = _request("safe")
+
+    assert list(deciders_of(row, policy).roles) == ["Platform Admin"]
+    assert _click_roles(row, policy) == ["Platform Admin"]
+    with pytest.raises(UnauthorizedApprovalError, match="cannot be read"):
+        check_may_decide(_login("Admin"), row, policy, decision="reject")
+
+
+# --- MEHO's own login realm -------------------------------------------------------------------
+
+_ASKER: Final = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+def _login_realm_asked_by(sub: str) -> ApprovalRequest:
+    row = _request(
+        "dangerous",
+        op_id="keycloak.group.member.add",
+        params={"user_id": _LOGIN, "group_id": _GROUP},
+        preview={"grant": {"user_id": _LOGIN, "group_id": _GROUP, "login_realm": True}},
+    )
+    row.principal_sub = sub
+    return row
+
+
+@pytest.mark.parametrize(
+    ("asked_as", "clicks_as"), [(_ASKER, _ASKER.upper()), (_ASKER.upper(), _ASKER)]
+)
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_another_spelling_of_the_same_login_id_is_still_the_asker(
+    asked_as: str, clicks_as: str, decision: str
+) -> None:
+    """Upper or lower case, it is one login: a second platform admin must decide.
+
+    The asker asked with a token, so clicking in the web console does not let them decide.
+    """
+    row = _login_realm_asked_by(asked_as)
+    asker = _login("Platform Admin", sub=clicks_as)
+
+    assert deciding_person(asker, row).relation == "own"
+    with pytest.raises(ApprovalRoleFloorError, match="you asked for it with a token"):
+        check_may_decide(asker, row, ApprovePolicy(), decision=decision)
+    check_may_decide(_login("Platform Admin"), row, ApprovePolicy(), decision=decision)
+
+
+def test_a_platform_admin_with_no_chosen_tenant_has_no_platform_admin_mark() -> None:
+    row = _login_realm_asked_by(_ASKER)
+    no_tenant = _login("Platform Admin", tenant_chosen=False)
+
+    assert deciding_person(no_tenant, row).platform_admin is False
+    with pytest.raises(ApprovalRoleFloorError):
+        check_may_decide(no_tenant, row, ApprovePolicy())
+    assert deciding_person(_login("Platform Admin"), row).platform_admin is True

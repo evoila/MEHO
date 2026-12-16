@@ -239,6 +239,7 @@ from meho_backplane.operations.grant_approval import (
     grant_facts,
     is_rights_change,
     nobody_approves_reason,
+    same_login,
 )
 from meho_backplane.operations.op_class_of import request_op_class
 from meho_backplane.operations.people_behind import (
@@ -274,12 +275,14 @@ from meho_backplane.work_ref import work_ref_filter_values
 from meho_backplane.yolo_mode import TEST_MODE_ROBOT_RULE, is_test_mode_robot
 
 __all__ = [
+    "CANNOT_TELL",
     "EXPIRED_REASON_MESSAGES",
     "EXPIRY_OPERATOR_SUB",
     "MAX_REASON_LENGTH",
     "POLICY_NOT_READABLE_RULE",
     "ROLE_FLOOR_RULE",
     "ApprovalAskerBlockedError",
+    "ApprovalCardUnreadableError",
     "ApprovalError",
     "ApprovalExpiredReason",
     "ApprovalGroupForbiddenError",
@@ -694,6 +697,30 @@ class UnauthorizedApprovalError(ApprovalError):
                 "approve/reject an approval request (requires at least 'operator')"
             )
         )
+
+
+#: The refusal when MEHO cannot tell who may approve a request.
+CANNOT_TELL: Final[str] = (
+    "MEHO cannot tell who may approve this request. It cannot be approved. Send a new request."
+)
+
+
+class ApprovalCardUnreadableError(UnauthorizedApprovalError):
+    """The stored approval card of a request is not an object.
+
+    MEHO cannot tell who may decide the request, so nobody may approve or
+    reject it (:func:`may_decide`). The list of who may approve names no
+    role for it either
+    (:func:`~meho_backplane.operations.approval_deciders.deciders_of`).
+    Subclasses :class:`UnauthorizedApprovalError`, so the route layer
+    answers 403. *reason_text* is :data:`CANNOT_TELL`.
+    """
+
+    def __init__(self, request_id: uuid.UUID, *, operator_sub: str, role: str) -> None:
+        self.request_id = request_id
+        #: The plain refusal text, for the web interface.
+        self.reason_text = CANNOT_TELL
+        super().__init__(operator_sub=operator_sub, role=role, message=CANNOT_TELL)
 
 
 class ApprovalGroupForbiddenError(UnauthorizedApprovalError):
@@ -5705,7 +5732,8 @@ _RISK_LEVELS = frozenset({"safe", "caution", "dangerous", "destructive"})
 
 def _request_safety_level(request: ApprovalRequest) -> str | None:
     """Return the risk level the dispatcher stamped on *request*, or ``None``."""
-    level = (request.proposed_effect or {}).get("safety_level")
+    effect = request.proposed_effect
+    level = effect.get("safety_level") if isinstance(effect, dict) else None
     return level if isinstance(level, str) else None
 
 
@@ -5716,13 +5744,14 @@ def approval_risk_level(request: ApprovalRequest) -> str:
     the level of the operation's own row in ``registered_level``. A card
     with no level, with a value that is not one of the four level names, or
     with no ``registered_level`` key (a card made before release 0.50)
-    counts as ``destructive``, the strictest level.
+    counts as ``destructive``, the strictest level. So does a card that is
+    not an object.
     """
-    effect = request.proposed_effect or {}
-    level = _request_safety_level(request)
-    if level not in _RISK_LEVELS or "registered_level" not in effect:
+    effect = request.proposed_effect
+    if not isinstance(effect, dict) or "registered_level" not in effect:
         return "destructive"
-    return level
+    level = _request_safety_level(request)
+    return level if level in _RISK_LEVELS else "destructive"
 
 
 @dataclass(frozen=True)
@@ -5850,7 +5879,7 @@ def approval_relation(sub: str, request: ApprovalRequest) -> Relation:
     For a person who did not ask and is not behind the request, the answer
     is :func:`second_person_relation`.
     """
-    if sub == request.principal_sub:
+    if same_login(request.principal_sub, sub):
         return "own"
     if people_behind_unknown(request.principal_kind, request.people_behind):
         return "unknown_requester"
@@ -5909,7 +5938,7 @@ def is_self_approval(sub: str, request: ApprovalRequest) -> bool:
     *sub* is the requester, or one of the people behind the agent, service
     or runner login that asked (``request.people_behind``).
     """
-    return sub == request.principal_sub or is_person_behind(sub, request.people_behind)
+    return same_login(request.principal_sub, sub) or is_person_behind(sub, request.people_behind)
 
 
 def _behind_audit_fields(sub: str, request: ApprovalRequest) -> dict[str, Any]:
@@ -5923,11 +5952,18 @@ def _behind_audit_fields(sub: str, request: ApprovalRequest) -> dict[str, Any]:
 def _person_of(
     operator: Operator, *, relation: Relation, change_is_for_them: bool
 ) -> DecidingPerson:
-    """*operator* as the values the checks of who may decide read."""
+    """*operator* as the values the checks of who may decide read.
+
+    The Platform Admin mark counts only for a person in a chosen tenant
+    whose role there is ``Platform Admin``, as for the rights checks.
+    """
+    role = approver_role(operator)
     return DecidingPerson(
-        role=approver_role(operator),
+        role=role,
         relation=relation,
-        platform_admin=operator.platform_admin,
+        platform_admin=role == "Platform Admin"
+        and operator.tenant_chosen
+        and is_human_principal(operator),
         web_console=operator.web_session,
         change_is_for_them=change_is_for_them,
         principal_kind=operator.principal_kind.value,
@@ -6019,10 +6055,16 @@ def may_decide(
        nothing, also with the ``approver`` flag.
     4. The role floor of the operation (:func:`_check_approver_role_floor`).
 
+    A stored card that is not an object refuses every person first
+    (:class:`ApprovalCardUnreadableError`, :data:`CANNOT_TELL`): MEHO
+    cannot tell who may decide it.
+
     *decision* is ``approve`` or ``reject``. It changes only the words of
     a refusal, never the answer. It reads nothing and writes nothing: the
     caller loads *policy* once (:func:`load_approve_policy`).
     """
+    if not isinstance(request.proposed_effect, dict):
+        raise ApprovalCardUnreadableError(request.id, operator_sub=who.sub, role=who.role_label)
     _check_person_may_decide(who)
     check_rights_change_approval(who, request, policy, decision=decision)
     check_grant_approval(who, request, decision=decision)

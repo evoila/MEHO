@@ -39,12 +39,12 @@ sign-in and the place of the click.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 import structlog
 
-from meho_backplane.db.models import ApprovalRequestStatus
 from meho_backplane.operations.approval_queue import (
+    CANNOT_TELL,
     EXPIRED_REASON_MESSAGES,
     ApprovalExpiredReason,
     ApproveDecision,
@@ -54,6 +54,7 @@ from meho_backplane.operations.approval_queue import (
     _deadline_has_passed,
     _now,
     _resolve_default_ttl,
+    approval_expired_reason,
     approval_risk_level,
     may_decide,
     second_person,
@@ -77,11 +78,6 @@ __all__ = [
 ]
 
 _log = structlog.get_logger(__name__)
-
-#: The refusal when MEHO cannot work out who may decide a request.
-CANNOT_TELL: Final[str] = (
-    "MEHO cannot tell who may approve this request. It cannot be approved. Send a new request."
-)
 
 
 @dataclass(frozen=True)
@@ -139,8 +135,9 @@ def _deciders_of(
 ) -> Deciders:
     if not isinstance(request.proposed_effect, dict):
         return Deciders((), None, CANNOT_TELL)
-    if request.status == ApprovalRequestStatus.EXPIRED.value:
-        return Deciders((), None, EXPIRED_REASON_MESSAGES[ApprovalExpiredReason.DEADLINE_PASSED])
+    expired = approval_expired_reason(request)
+    if expired is not None:
+        return Deciders((), None, EXPIRED_REASON_MESSAGES[expired])
     unknown = unknown_login_or_group(request)
     if unknown is not None:
         return Deciders((), RIGHTS_OF_A_LOGIN_RULE, f"{unknown}.")

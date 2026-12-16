@@ -168,6 +168,7 @@ __all__ = [
     "register_rights_change_check",
     "register_rights_change_op",
     "rights_change_needs",
+    "same_login",
     "unknown_login_or_group",
 ]
 
@@ -394,7 +395,7 @@ async def nobody_approves_reason(
     check = _NOBODY_APPROVES.get(op_id)
     if check is None:
         return None
-    card = (proposed_effect or {}).get("preview")
+    card = proposed_effect.get("preview") if isinstance(proposed_effect, dict) else None
     return await check(card if isinstance(card, dict) else {}, params or {}, tenant_id, stored)
 
 
@@ -469,7 +470,8 @@ def _first_text(params: dict[str, Any], keys: tuple[str, ...]) -> str | None:
 
 
 def _stamp(request: ApprovalRequest) -> dict[str, Any]:
-    preview = (request.proposed_effect or {}).get("preview")
+    effect = request.proposed_effect
+    preview = effect.get("preview") if isinstance(effect, dict) else None
     stamp = preview.get("grant") if isinstance(preview, dict) else None
     return stamp if isinstance(stamp, dict) else {}
 
@@ -665,7 +667,8 @@ def _may_approve_rights_change(who: DecidingPerson) -> bool:
     return who.human and who.tenant_chosen and who.role in ("Admin", "Platform Admin")
 
 
-def _same_login(first: str | None, second: str) -> bool:
+def same_login(first: str | None, second: str) -> bool:
+    """True when *first* and *second* name one login: the same id in any spelling of a UUID."""
     if first is None:
         return False
     try:
@@ -697,7 +700,7 @@ def change_is_for_login(sub: str, request: ApprovalRequest) -> bool:
     password of a login (:data:`FOR_LOGIN`): that login never approves it.
     """
     facts = grant_facts(request)
-    return facts is not None and _same_login(facts.user_id, sub)
+    return facts is not None and same_login(facts.user_id, sub)
 
 
 def unknown_login_or_group(request: ApprovalRequest) -> str | None:
@@ -847,7 +850,7 @@ def asker_never_approves(request: ApprovalRequest) -> bool:
     return (
         facts is not None
         and _stamp(request).get(FOR_LOGIN) is True
-        and _same_login(facts.user_id, request.principal_sub)
+        and same_login(facts.user_id, request.principal_sub)
     )
 
 
@@ -874,7 +877,7 @@ def grant_audit_fields(request: ApprovalRequest, operator: Operator) -> dict[str
     params = request.params if isinstance(request.params, dict) else {}
     fields: dict[str, Any] = {
         "grant_user_id": facts.user_id,
-        "grant_for_approver": _same_login(facts.user_id, operator.sub),
+        "grant_for_approver": same_login(facts.user_id, operator.sub),
         "grant_in_login_realm": facts.login_realm,
     }
     if facts.for_group:
@@ -949,7 +952,7 @@ def _id_moved(facts: GrantFacts, live: dict[str, Any]) -> str | None:
     for approved, now in checks:
         if now is None:
             return GRANT_REASON_UNREADABLE
-        if approved is None or not _same_login(approved, now):
+        if approved is None or not same_login(approved, now):
             return GRANT_REASON_CHANGED
     return None
 

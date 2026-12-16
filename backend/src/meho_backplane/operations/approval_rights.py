@@ -51,6 +51,7 @@ from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
 from meho_backplane.operations.approval_deciders import CANNOT_TELL
 from meho_backplane.operations.approval_queue import (
     POLICY_NOT_READABLE_RULE,
+    ApprovalCardUnreadableError,
     ApprovalGroupForbiddenError,
     ApprovalRoleFloorError,
     ApproveDecision,
@@ -344,6 +345,8 @@ def _right(
         )
     try:
         decision = check_may_decide(operator, request, policy)
+    except ApprovalCardUnreadableError as exc:
+        return _refused(ApproveRightReason.CANNOT_TELL, exc.reason_text)
     except SelfApprovalForbiddenError as exc:
         return _refused(_reason_of(exc.rule, ApproveRightReason.OWN_CHANGE), exc.reason_text)
     except ApprovalGroupForbiddenError as exc:
