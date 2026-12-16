@@ -105,7 +105,6 @@ __all__ = [
     "CallUnderApproval",
     "RightsRefusal",
     "Stop",
-    "approved_call_refusal_on",
     "approved_run_refusal",
     "approved_step_refusal_now",
     "bind_approved_run",
@@ -808,60 +807,6 @@ async def _asker_rights_refusal(
         operator_sub=operator.sub,
     )
     return _refusal(run, reason or POLICY_DENIED, new_approval=False, code=POLICY_DENIED)
-
-
-async def approved_call_refusal_on(
-    *,
-    operator: Operator,
-    requester_runs: bool,
-    descriptor: EndpointDescriptor,
-    connector_id: str,
-    target: Any,
-    params: dict[str, Any],
-) -> RightsRefusal | None:
-    """Why the approved call, running now, may not act on *target*; or ``None``.
-
-    For an operation that finds the object it changes from its approved
-    params: the one check of the approved call
-    (:func:`approved_run_refusal`) ran in the dispatcher on the call as it
-    was approved, which names no target. This checks again with *target*:
-    the rights of the one who asked on it, the card's levels, the rise of
-    the level of the call on *target* (its "high risk" mark counts) and
-    whether the person who approved may approve the card's level and that
-    level by the policy now. It does not ask again whether this is the
-    approved call, and takes no use of the approval: the one check did both.
-    """
-    run = _approved_run_var.get()
-    rights = await _asker_rights_refusal(
-        run,
-        operator=operator,
-        requester_runs=requester_runs,
-        descriptor=descriptor,
-        connector_id=connector_id,
-        target=target,
-        params=params,
-        preview_hash=None,
-    )
-    if rights is not None or run is None:
-        return rights
-    if not _card_has_levels(run):
-        why = "the approval card has no level, so it covers no call"
-        return _refusal(run, why, new_approval=True, code=CARD_HAS_NO_LEVEL)
-    registered = descriptor.safety_level
-    call = CallUnderApproval(
-        connector_id=connector_id,
-        op_id=descriptor.op_id,
-        target=target,
-        params=params,
-        row_level=registered,
-        level=await _call_level_now(run, descriptor, target, params, registered),
-        approved_call=True,
-    )
-    stop = await _rise_stop(run, call, exact=True) or await _approver_stop(run, call, exact=True)
-    if stop is None:
-        return None
-    _log.info("approved_call_refused_on_its_object", op_id=descriptor.op_id, code=stop.code)
-    return _refusal(run, stop.text, new_approval=True, code=stop.code)
 
 
 def _step_refusal_text(reason: str, parent_op: str | None = None) -> str:

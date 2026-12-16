@@ -342,8 +342,8 @@ rebuilt login with its profile (`run_step_caller`), and an operation that
 finds its target from its params looks it up with that profile
 (`seen_by_caller`, which asks `target_viewer`). Five operations of the
 target registry do that: `targets.update` and `targets.remove` (the
-handler, the preview and the card warnings), `targets.probe` (the handler
-and the check when the call starts to wait, `_seen_target` in
+handler, the preview and the card warnings), `targets.probe` (the dispatcher, which finds the target its `name`
+param names, and the handler, `_row_of` in
 `connectors/targets/probe.py`), and `targets.mark_high_risk` and
 `targets.unmark_high_risk` (`_find` in
 `connectors/targets/high_risk_ops.py`). A target outside the profile gets
