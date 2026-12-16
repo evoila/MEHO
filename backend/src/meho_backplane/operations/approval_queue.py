@@ -217,7 +217,6 @@ from meho_backplane.operations.approval_resume_checks import (
     target_changed_since_record,
     target_hash_of,
 )
-from meho_backplane.operations.approval_sign_in_writes import approval_sign_in_check
 from meho_backplane.operations.approval_state_pin import state_changed_since_request
 from meho_backplane.operations.approved_reveal import (
     result_waiting_for_requester,
@@ -2667,22 +2666,21 @@ async def create_pending_request(
 
 
 async def rights_change_note(request: ApprovalRequest) -> str | None:
-    """The note for a waiting change of rights that no other admin could approve.
+    """The note for a waiting change of rights that no admin could approve.
 
     * A sure count of zero admins gives the "no admin" note for every
       waiting change of rights (:func:`is_rights_change`), also
       ``policy.apply``, ``policy.classify`` and a change in any other realm.
-    * The note that MEHO found no other platform admin shows only where
-      a platform admin must approve: the card's ``login_realm`` fact is true
+    * The note that MEHO found no platform admin shows only where a
+      platform admin must approve: the card's ``login_realm`` fact is true
       (:func:`~meho_backplane.operations.grant_approval.grant_facts`; a
-      missing realm fact counts as true). There the person who asked
-      approves it only as a platform admin who asked in the web console.
+      missing realm fact counts as true). A platform admin who asked may
+      approve it themselves, so one platform admin is enough. Only for a
+      change that sets the password of the asker's own login
+      (:func:`~meho_backplane.operations.grant_approval.asker_never_approves`)
+      the note says that MEHO found no other platform admin.
 
-    For a change that can change the approval sign-in, the people behind
-    the agent, service or runner login that asked count like the person who
-    asked: the approve refuses them too.
-
-    ``None`` for every other request, when another platform admin is found,
+    ``None`` for every other request, when a platform admin who may approve is found,
     and when MEHO cannot count the admins
     (:func:`~meho_backplane.auth.tenant_admins.only_admin_note`). The request
     is stored all the same, so an admin added later can still approve it.
@@ -2699,9 +2697,6 @@ async def rights_change_note(request: ApprovalRequest) -> str | None:
             request.principal_sub,
             login_realm=facts is not None and facts.login_realm,
             asker_never_approves=asker_never_approves(request),
-            also_refused=(
-                behind_subs(request.people_behind) if approval_sign_in_check(request) else ()
-            ),
         )
     except Exception:
         _log().warning("rights_change_note_failed", request_id=str(request.id), exc_info=True)
@@ -3002,6 +2997,9 @@ async def approve_request(
         # meaning until the steps and the run after approval ask the approve
         # rule (#7981): the approver is an admin.
         "approver_may_approve_high_risk": _approver_is_admin(operator),
+        # A platform admin may approve their own change of rights in MEHO's
+        # own login realm (#7651); with ``self_approved`` this finds them.
+        "approver_platform_admin": operator.platform_admin,
         **grant_audit_fields(request, operator),
         **_behind_audit_fields(operator.sub, request),
     }

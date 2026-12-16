@@ -12,9 +12,8 @@ the approval card MEHO builds for it:
   with an old sign-in;
 * a tenant admin who is not a platform admin waits, and cannot approve it;
 * a call with a token waits;
-* a platform admin who asked in the web console approves their own
-  request there; a request asked with a token is never approved by the
-  login that asked, and another platform admin approves it.
+* a platform admin approves their own request in the web console, also
+  one they asked with a token: one platform admin is enough (#7651).
 
 A realm update reads, writes or makes a credential, so it always waits
 first. Fixture values are made up.
@@ -264,22 +263,15 @@ async def test_a_tenant_admin_never_approves_it(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("write", _ALL, ids=_ids(_ALL))
-async def test_a_request_asked_with_a_token_is_never_approved_by_the_login_that_asked(
+async def test_a_request_asked_with_a_token_is_approved_by_the_platform_admin_who_asked(
     keycloak: KeycloakConnector,  # noqa: F811
     write: _Write,
 ) -> None:
     request_id = await _park(write, _login(web=False))
     assert ((await _row(request_id)).proposed_effect or {})[ASKED_IN_WEB_CONSOLE] is False
 
-    with pytest.raises(ApprovalRoleFloorError) as exc:
-        await _approve(request_id, _login())
-    assert "with a token" in exc.value.reason_text
-    assert (
-        approve_right(_login(), await _row(request_id), policy=ApprovePolicy()).may_approve is False
-    )
-    assert (await _row(request_id)).status == ApprovalRequestStatus.PENDING.value
-
-    await _approve(request_id, _login("platform-admin-b"))
+    assert approve_right(_login(), await _row(request_id), policy=ApprovePolicy()).may_approve
+    await _approve(request_id, _login())
     assert (await _row(request_id)).status == ApprovalRequestStatus.APPROVED.value
 
 

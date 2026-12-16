@@ -265,7 +265,7 @@ def test_an_admin_refused_the_approve_of_a_grant_request_is_refused_the_reject(d
         )
     else:
         assert "You cannot reject this change" in rejected.text
-        assert "A second person who is a platform admin must approve it" in rejected.text
+        assert "A person who is a platform admin must approve it" in rejected.text
 
 
 @pytest.mark.usefixtures("env")
