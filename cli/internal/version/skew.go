@@ -27,13 +27,23 @@ const ReleaseURLBase = "https://github.com/evoila/meho/releases/tag/"
 // (#5036); it is empty for the plain public image and nil for a
 // backplane older than the field. AgentSwitches holds each setting
 // that changes what an AI agent sees, keyed by its env name (for
-// example YOLO_MODE); nil for a backplane older than the field.
+// example YOLO_MODE); nil for a backplane older than the field. A value
+// is a bool for an on/off switch or a number for a setting such as
+// RETRIEVAL_IVFFLAT_PROBES, so each is kept as raw JSON. Read on/off
+// switches with SwitchOn.
 type Backplane struct {
-	GitSHA            string                 `json:"git_sha"`
-	BuildDate         string                 `json:"build_date"`
-	ChartVersion      *string                `json:"chart_version"`
-	ConnectorPackages []api.ConnectorPackage `json:"connector_packages"`
-	AgentSwitches     map[string]bool        `json:"agent_switches"`
+	GitSHA            string                     `json:"git_sha"`
+	BuildDate         string                     `json:"build_date"`
+	ChartVersion      *string                    `json:"chart_version"`
+	ConnectorPackages []api.ConnectorPackage     `json:"connector_packages"`
+	AgentSwitches     map[string]json.RawMessage `json:"agent_switches"`
+}
+
+// SwitchOn reports whether the agent switch name is the JSON value true.
+// A missing switch, a number, a string such as "true", or null is not on.
+func (bp Backplane) SwitchOn(name string) bool {
+	var on bool
+	return json.Unmarshal(bp.AgentSwitches[name], &on) == nil && on
 }
 
 // FetchBackplane reads GET <backplaneURL>/version. The route needs no
