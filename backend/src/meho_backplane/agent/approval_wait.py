@@ -72,6 +72,7 @@ from meho_backplane.operations.requester_run_text import (
 
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
+    from meho_backplane.connectors.schemas import OperationResult
     from meho_backplane.db.models import ApprovalRequest
 
 __all__ = [
@@ -555,7 +556,6 @@ async def _resume_approved_or_already_resumed(
     once at first-call time.
     """
     from meho_backplane.db.engine import get_sessionmaker
-    from meho_backplane.operations.approval_handoff import consume as consume_handoff
     from meho_backplane.operations.approval_handoff import discard as discard_handoff
     from meho_backplane.operations.approval_queue import (
         ApprovalNotFoundError,
@@ -709,19 +709,19 @@ async def _resume_approved_or_already_resumed(
         if request.resume_parent is None
         else dict(request.params or {})
     )
-    async with get_sessionmaker()() as session:
-        resume_parent = request.resume_parent
-        parent_from_store = False
-        if resume_parent is not None and request.execution_handle is not None:
-            parent_from_store = True
-            handoff = await consume_handoff(
-                session, request.execution_handle, request.id, request.tenant_id
-            )
-            resume_parent = cast("dict[str, Any] | None", handoff.get("resume_parent"))
-            own_params = dict(cast("dict[str, Any]", handoff.get("params") or {}))
-        else:
+    resume_parent = request.resume_parent
+    parent_from_store = resume_parent is not None and request.execution_handle is not None
+    if parent_from_store:
+        handoff = await _consume_step_input(operator, request)
+        if not isinstance(handoff, dict):
+            # MEHO cannot read the stored input: the request is a failed run.
+            return handoff.model_dump(mode="json")
+        resume_parent = cast("dict[str, Any] | None", handoff.get("resume_parent"))
+        own_params = dict(cast("dict[str, Any]", handoff.get("params") or {}))
+    else:
+        async with get_sessionmaker()() as session:
             await discard_handoff(session, approval_request_id, operator.tenant_id)
-        await session.commit()
+            await session.commit()
 
     # The parent of a step must be the one stored with the request.
     parent_refusal = await refuse_resume_if_parent_changed(
@@ -756,6 +756,30 @@ async def _resume_approved_or_already_resumed(
         parked_op_class=request_op_class(request.op_id, request.proposed_effect),
     )
     return envelope
+
+
+async def _consume_step_input(
+    operator: Operator, request: ApprovalRequest
+) -> dict[str, Any] | OperationResult:
+    """Read and delete the stored input of a step's run: its params and its parent.
+
+    When MEHO cannot read it, the answer is the stored failed run
+    (:func:`~meho_backplane.operations.approval_queue.failed_start_without_input`).
+    """
+    from meho_backplane.db.engine import get_sessionmaker
+    from meho_backplane.operations.approval_handoff import ApprovalHandoffError
+    from meho_backplane.operations.approval_handoff import consume as consume_handoff
+    from meho_backplane.operations.approval_queue import failed_start_without_input
+
+    try:
+        async with get_sessionmaker()() as session:
+            handoff = await consume_handoff(
+                session, cast(uuid.UUID, request.execution_handle), request.id, request.tenant_id
+            )
+            await session.commit()
+    except ApprovalHandoffError as error:
+        return await failed_start_without_input(operator, request, error)
+    return handoff
 
 
 async def _redispatch_approved(

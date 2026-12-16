@@ -115,7 +115,7 @@ from meho_backplane.operations._validate import (
     register_params_check,
 )
 from meho_backplane.operations.approval_state_pin import register_state_pin
-from meho_backplane.operations.approved_run_rights import approved_call_refusal_on
+from meho_backplane.operations.approved_run_rights import RightsRefusal, approved_call_refusal_on
 from meho_backplane.operations.audit_changed_target import (
     name_changed_target,
     register_card_target,
@@ -134,6 +134,7 @@ from meho_backplane.operations.typed_register import (
     register_typed_op_registrar,
     register_typed_operation,
 )
+from meho_backplane.own_message import ConnectorOwnMessage
 from meho_backplane.targets.high_risk import (
     SOURCE_ADMIN,
     SOURCE_MEHO,
@@ -162,6 +163,7 @@ __all__ = [
     "TARGETS_MARK_HIGH_RISK_OP_ID",
     "TARGETS_UNMARK_HIGH_RISK_OP_ID",
     "UNMARK_CHANGE",
+    "ApprovedCallRefusedError",
     "build_mark_high_risk_preview",
     "build_unmark_high_risk_preview",
     "register_targets_high_risk_operations",
@@ -226,6 +228,20 @@ _TWO_TARGETS: Final[str] = (
     "Name the target only in `target_id`. Nothing was changed"
 )
 _REASON_MAX_LENGTH: Final[int] = 500
+
+
+class ApprovedCallRefusedError(ConnectorOwnMessage, ValueError):
+    """The approved call may not act on its target now; nothing was changed.
+
+    The message is MEHO's refusal text (policy rule, grant pattern, login
+    names; no vendor text, no secret). ``reason_code`` names the rule that
+    refused, as on the refusal of any other approved call.
+    """
+
+    def __init__(self, refusal: RightsRefusal) -> None:
+        super().__init__(refusal.text)
+        self.answer_facts: dict[str, Any] = {"reason_code": refusal.code}
+
 
 _TARGET_ID_SCHEMA: Final[dict[str, Any]] = {
     "type": "string",
@@ -461,7 +477,7 @@ async def _refuse_if_asker_may_not_now(
         params=params,
     )
     if refusal is not None:
-        raise ValueError(refusal.text)
+        raise ApprovedCallRefusedError(refusal)
 
 
 def _refuse_if_changed_since_approval(op_id: str, row: Any) -> None:

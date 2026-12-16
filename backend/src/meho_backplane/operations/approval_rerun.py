@@ -74,7 +74,12 @@ from meho_backplane.auth.delegation import ACTOR_SUB_KEY, resolve_actor_sub
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.principal_block import PrincipalBlockUnavailableError
 from meho_backplane.connectors.schemas import OperationResult
-from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus, AuditEventClass
+from meho_backplane.db.models import (
+    ApprovalRequest,
+    ApprovalRequestStatus,
+    AuditEventClass,
+    EndpointDescriptor,
+)
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._errors import result_audit_commit_failed, result_denied
 from meho_backplane.operations._principal_block_gate import (
@@ -582,9 +587,24 @@ def _acting_agent(request: ApprovalRequest) -> Any:
     return structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: request.principal_act})
 
 
+async def _descriptor_of(request: ApprovalRequest) -> EndpointDescriptor | None:
+    """The stored row of the request's operation in its tenant, or ``None`` when MEHO has none."""
+    from meho_backplane.operations._lookup import lookup_descriptor, parse_connector_id
+
+    product, version, impl_id = parse_connector_id(request.connector_id)
+    return await lookup_descriptor(
+        tenant_id=request.tenant_id,
+        product=product,
+        version=version,
+        impl_id=impl_id,
+        op_id=request.op_id,
+    )
+
+
 async def _rights_refusal(
     operator: Operator,
     request: ApprovalRequest,
+    descriptor: EndpointDescriptor,
     target: Any,
     params: dict[str, Any],
     *,
@@ -593,29 +613,10 @@ async def _rights_refusal(
     """Refuse the re-run when a new call of *operator* made now would not run.
 
     The steps of a multi-step operation are checked too, so a refused step
-    refuses the re-run before MEHO takes it. An operation MEHO does not find
-    refuses the re-run (``operation_not_found``).
+    refuses the re-run before MEHO takes it.
     """
-    from meho_backplane.operations._lookup import lookup_descriptor, parse_connector_id
     from meho_backplane.operations.wait_when_set import raise_descriptor_for_call
 
-    product, version, impl_id = parse_connector_id(request.connector_id)
-    descriptor = await lookup_descriptor(
-        tenant_id=request.tenant_id,
-        product=product,
-        version=version,
-        impl_id=impl_id,
-        op_id=request.op_id,
-    )
-    if descriptor is None:
-        why = RerunRefusal.OPERATION_NOT_FOUND
-        return await _refuse(
-            operator,
-            request,
-            RerunNeedsNewApprovalError(request.id, why),
-            code=why.value,
-            status=_CONFLICT_STATUS_CODE,
-        )
     # The rules of this call, as the dispatcher applies them to its row.
     raise_descriptor_for_call(descriptor, params, reveal_secret=reveal_secret)
     with _acting_agent(request), bind_approved_run(request):
@@ -715,10 +716,15 @@ async def _check_rerun(
     # The request's own target for its checks, and the target the run sends
     # to (a step's parent target): each checked against its own record.
     targets: RunTargets | None = None
+    descriptor: EndpointDescriptor | None = None
     if reason is None:
         targets, denied = await rehydrate_run_target(operator, request)
         if denied is not None or targets is None:
             reason = _target_refusal(denied)
+        elif (descriptor := await _descriptor_of(request)) is None:
+            # Before the preview check: a preview of an operation MEHO does not
+            # find does not build, and would read as a changed preview.
+            reason = RerunRefusal.OPERATION_NOT_FOUND
         else:
             # The checks find a target as the run does: as the one who asked.
             with checks_as_the_asker(request):
@@ -726,7 +732,7 @@ async def _check_rerun(
                     reason = RerunRefusal.PREVIEW_CHANGED
                 elif await _object_changed(operator, request, targets.own, effective):
                     reason = RerunRefusal.OBJECT_CHANGED
-    if reason is not None or targets is None:
+    if reason is not None or targets is None or descriptor is None:
         raise await _refuse(
             operator,
             request,
@@ -735,7 +741,7 @@ async def _check_rerun(
             status=_CONFLICT_STATUS_CODE,
         )
     rights = await _rights_refusal(
-        operator, request, targets.own, effective, reveal_secret=reveal_secret
+        operator, request, descriptor, targets.own, effective, reveal_secret=reveal_secret
     )
     if rights is not None:
         raise rights

@@ -359,6 +359,21 @@ async def test_a_step_whose_row_part_of_a_stored_parent_changed_never_runs(
     await _assert_refused(where, request)
 
 
+@pytest.mark.parametrize("where", _WHERE)
+async def test_a_step_whose_stored_input_cannot_be_read_is_a_failed_run(
+    ops: AsyncSession, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """A new store key: MEHO cannot open the stored input, so the run ends as failed."""
+    request = await _step_waits(_SECRET)
+    monkeypatch.setenv("APPROVAL_HANDOFF_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    get_settings.cache_clear()
+
+    await _assert_refused(where, request)
+    async with get_sessionmaker()() as s:
+        left = await s.get(handoff_module.ApprovalExecutionPayload, request.execution_handle)
+    assert left is None, "the unreadable input is deleted"
+
+
 # ---------------------------------------------------------------------------
 # The check value
 # ---------------------------------------------------------------------------

@@ -575,7 +575,11 @@ Two kinds of rows carry a keyed hash of a call's params:
     The row keeps no params (`params` is NULL), and the parent of a step
     keeps only `op_id` and `request_sent`, also when the request is
     approved and never runs. The approved run reads the params from the
-    handoff once and checks them against `params_hash`. A re-run of a
+    handoff once and checks them against `params_hash`. When MEHO cannot
+    read them (no stored row, a key that does not open it, or params that
+    do not match), nothing runs: the run ends as a failed run with
+    `approval_resume_params_unavailable` (`failed_start_without_input`),
+    its audit row holds no input, and the stored input is deleted. A re-run of a
     failed run needs the params sent again. Without a valid
     `APPROVAL_HANDOFF_ENCRYPTION_KEY` MEHO refuses such a call instead of
     letting it wait, with the text "MEHO cannot keep this call while it
@@ -1647,7 +1651,12 @@ same checks before it clears. When a person runs an approved call from an
 approvals surface, the call runs as that person; its steps and child calls
 are judged as the one who asked. Every refusal of the approved call
 carries its code, on the first run (the `reason_code` of the result and
-of the audit row) and in the 409 answer of a re-run.
+of the audit row) and in the 409 answer of a re-run. When the rights of the
+one who asked refuse the call now, the code is the one of the rule that
+refused (`deny_reason_code`, for example `agent_grant_denied`), not
+`policy_denied`: on the first run, on an approved step, and on the run of
+`targets.mark_high_risk` and `targets.unmark_high_risk` (a `connector_error`
+answer whose extras carry `reason_code`).
 An approved multi-step operation whose step lists hold a step the tenant
 may not use now does not start: its code is `step_not_available`, and its
 answer is the sentence a first call gets ("'<operation>' runs nothing,
@@ -2992,7 +3001,7 @@ There is no MCP tool for it; the agent working surface is unchanged.
 | The call is the approved one and runs once. | same (`not_the_approved_call`, `approved_call_used`) |
 | The request has a readable record of who asked, with the MCP profile of the session that asked. | same (`requester_record_missing`) |
 | The one who asked still sees the saved target with that MCP profile. | same (`target_gone`) |
-| MEHO finds the operation of the request. | same (`operation_not_found`) |
+| MEHO finds the operation of the request. Checked before the preview, so a request with a saved preview gets this code too. | same (`operation_not_found`) |
 
 The operation, connector and target always come from the request, so the
 caller cannot change them. A refused re-run runs nothing. The `detail` of a 409 names the code in brackets, for example

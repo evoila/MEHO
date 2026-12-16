@@ -169,27 +169,40 @@ def test_every_approved_dispatch_binds_the_approval_first() -> None:
         assert sent, f"{binder} does not call {entry}"
         bound = _calls_inside_binding(functions[binder], entry)
         assert len(bound) == len(sent), f"{binder} calls {entry} outside the bound approval"
+        if binder == caller:
+            # Every call of the caller that passes an approval, not only its ``dispatch``.
+            unbound = [ast.unparse(call) for call in _unbound_approval_calls(functions[caller])]
+            assert unbound == [], f"{caller} passes an approval outside the binding: {unbound}"
 
 
 #: The functions inside the dispatcher that hand on the flag they were called with.
 _FORWARDS_ITS_OWN_FLAG = {"operations/dispatcher.py::dispatch"}
 
 
-def _passes_an_approval(function: ast.AST) -> bool:
-    """True when *function* passes ``_approved`` to any call, or calls ``dispatch(**...)``."""
-    for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
-        for keyword in call.keywords:
-            if keyword.arg is None and _name(call.func) == "dispatch":
-                return True
-            if keyword.arg == "_approved" and not (
-                isinstance(keyword.value, ast.Constant) and keyword.value.value is False
-            ):
-                return True
+def _passes(call: ast.Call) -> bool:
+    """True when *call* passes ``_approved`` (not ``False``), or is ``dispatch(**...)``."""
+    for keyword in call.keywords:
+        if keyword.arg is None and _name(call.func) == "dispatch":
+            return True
+        if keyword.arg == "_approved" and not (
+            isinstance(keyword.value, ast.Constant) and keyword.value.value is False
+        ):
+            return True
     return False
 
 
-def _calls_inside_binding(function: ast.AST, name: str) -> list[ast.Call]:
-    """The calls of *name* inside a ``with`` that binds the approval (``bind_approved_run``)."""
+def _approval_calls(function: ast.AST) -> list[ast.Call]:
+    """Every call in *function* that passes an approval (:func:`_passes`)."""
+    return [node for node in ast.walk(function) if isinstance(node, ast.Call) and _passes(node)]
+
+
+def _passes_an_approval(function: ast.AST) -> bool:
+    """True when *function* passes ``_approved`` to any call, or calls ``dispatch(**...)``."""
+    return bool(_approval_calls(function))
+
+
+def _inside_binding(function: ast.AST) -> list[ast.Call]:
+    """Every call inside a ``with`` that binds the approval (``bind_approved_run``)."""
     found: list[ast.Call] = []
     for node in ast.walk(function):
         if isinstance(node, (ast.With, ast.AsyncWith)) and any(
@@ -198,5 +211,40 @@ def _calls_inside_binding(function: ast.AST, name: str) -> list[ast.Call]:
             for item in node.items
         ):
             for statement in node.body:
-                found.extend(_calls(statement, name))
+                found.extend(n for n in ast.walk(statement) if isinstance(n, ast.Call))
     return found
+
+
+def _calls_inside_binding(function: ast.AST, name: str) -> list[ast.Call]:
+    """The calls of *name* inside a ``with`` that binds the approval (``bind_approved_run``)."""
+    return [call for call in _inside_binding(function) if _name(call.func) == name]
+
+
+def _unbound_approval_calls(function: ast.AST) -> list[ast.Call]:
+    """The calls in *function* that pass an approval outside a ``with`` that binds it."""
+    bound = {id(call) for call in _inside_binding(function)}
+    return [call for call in _approval_calls(function) if id(call) not in bound]
+
+
+#: A listed function with a second call that passes the approval after the binding ends.
+_SECOND_CALL_OUTSIDE = """
+async def _dispatch_resume_with_bound_context(request, kwargs):
+    with bind_approved_requester(request), bind_approved_run(request):
+        first = await dispatch(op_id="a.b", _approved=True)
+    await run_again(op_id="a.b", _approved=True)
+    await dispatch(**kwargs)
+    await read_only(op_id="a.b", _approved=False)
+    return first
+"""
+
+
+def test_a_second_call_that_passes_an_approval_outside_the_binding_is_found() -> None:
+    """The check sees every call of a listed function, not only the first ``dispatch``."""
+    function = ast.parse(_SECOND_CALL_OUTSIDE).body[0]
+
+    unbound = [ast.unparse(call) for call in _unbound_approval_calls(function)]
+
+    # The call inside the binding is not named; the two outside are.
+    assert unbound == ["run_again(op_id='a.b', _approved=True)", "dispatch(**kwargs)"]
+    # The old check counted only the ``dispatch`` calls with keywords, so it saw none of them.
+    assert len(_calls_inside_binding(function, "dispatch")) == 1

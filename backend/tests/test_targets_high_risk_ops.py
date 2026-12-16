@@ -1190,9 +1190,12 @@ async def test_an_agent_grant_made_while_the_call_waited_refuses_the_approved_ru
 
     assert result.status == "error", result
     assert "did not run" in str(result.extras.get("exception_message") or result.error)
+    # The answer and the audit row name the rule that refused, not a general code.
+    assert result.extras["reason_code"] == "agent_grant_denied", result
     assert await _mark_of(row.id) == before
     (run,) = [r for r in await _audit_rows() if r.method == "DISPATCH"]
     assert run.target_id == row.id
+    assert run.payload["error"]["reason_code"] == "agent_grant_denied"
 
 
 def _list_unreadable_in_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
