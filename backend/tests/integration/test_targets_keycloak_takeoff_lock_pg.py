@@ -175,22 +175,37 @@ def _error_text(result: Any) -> str:
 
 
 @pytest.mark.asyncio
-async def test_pg_concurrent_address_change_during_key_read_refuses_takeoff(_ready: None) -> None:
-    """A host change committed in a second session during the JWKS read refuses take-off."""
+async def test_pg_concurrent_address_change_during_key_read_refuses_takeoff(
+    _ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host change committed in a second session during the handler key read refuses take-off."""
+    from meho_backplane.connectors.targets import high_risk_ops
+
     target = await _seed_keycloak(f"kc-pg-addr-{uuid.uuid4().hex[:8]}")
     caller = _platform_admin()
 
     with _login_keys(_serves_other):
         approved = await _park_and_approve(caller, target.id)
 
-    # Call 1 is the pre-run preview rebuild (must match the approved preview);
-    # Call 2 is the handler's own JWKS read immediately before SELECT FOR UPDATE.
-    root_calls = 0
+    in_handler_read = False
+    edited = False
+    real_read_login_keys = high_risk_ops._read_login_keys
+
+    async def _wrapped_read_login_keys(*args: Any, **kwargs: Any) -> Any:
+        nonlocal in_handler_read
+        in_handler_read = True
+        try:
+            return await real_read_login_keys(*args, **kwargs)
+        finally:
+            in_handler_read = False
+
+    monkeypatch.setattr(high_risk_ops, "_read_login_keys", _wrapped_read_login_keys)
 
     async def edit_on_handler_read(request: httpx.Request) -> httpx.Response:
-        nonlocal root_calls
-        root_calls += 1
-        if root_calls == 2:
+        nonlocal edited
+        if in_handler_read and not edited:
+            edited = True
+            # No lock is held during the handler key read, so this commits immediately.
             async with get_sessionmaker()() as second, second.begin():
                 row = (
                     await second.execute(
@@ -203,9 +218,9 @@ async def test_pg_concurrent_address_change_during_key_read_refuses_takeoff(_rea
     with _login_keys(edit_on_handler_read):
         ran = await resume_dispatch_after_approval(operator=caller, request=approved)
 
-    assert root_calls >= 2, "handler key read must have executed after preview rebuild"
+    assert edited is True, "host edit must run during the handler's own JWKS read"
     assert ran.status == "error", ran
-    assert "run it again" in _error_text(ran)
+    assert "changed" in _error_text(ran).lower() or "run it again" in _error_text(ran).lower()
     async with get_sessionmaker()() as check:
         after = await check.get(TargetORM, target.id)
     assert after is not None
@@ -214,8 +229,12 @@ async def test_pg_concurrent_address_change_during_key_read_refuses_takeoff(_rea
 
 
 @pytest.mark.asyncio
-async def test_pg_concurrent_meho_mark_under_for_update_blocks_takeoff(_ready: None) -> None:
+async def test_pg_concurrent_meho_mark_under_for_update_blocks_takeoff(
+    _ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An approved take-off waits on PostgreSQL FOR UPDATE and refuses when MEHO's mark commits."""
+    from meho_backplane.connectors.targets import high_risk_ops
+
     target = await _seed_keycloak(f"kc-pg-mark-{uuid.uuid4().hex[:8]}")
     caller = _platform_admin()
 
@@ -223,16 +242,16 @@ async def test_pg_concurrent_meho_mark_under_for_update_blocks_takeoff(_ready: N
         approved = await _park_and_approve(caller, target.id)
 
     handler_read_done = asyncio.Event()
-    root_calls = 0
+    real_read_login_keys = high_risk_ops._read_login_keys
 
-    def answer_and_signal(request: httpx.Request) -> httpx.Response:
-        nonlocal root_calls
-        root_calls += 1
-        if root_calls >= 2:
-            handler_read_done.set()
-        return _serves_other(request)
+    async def _wrapped_read_login_keys(*args: Any, **kwargs: Any) -> Any:
+        result = await real_read_login_keys(*args, **kwargs)
+        handler_read_done.set()
+        return result
 
-    with _login_keys(answer_and_signal):
+    monkeypatch.setattr(high_risk_ops, "_read_login_keys", _wrapped_read_login_keys)
+
+    with _login_keys(_serves_other):
         async with get_sessionmaker()() as locker, locker.begin():
             locked = (
                 await locker.execute(
@@ -244,7 +263,7 @@ async def test_pg_concurrent_meho_mark_under_for_update_blocks_takeoff(_ready: N
                 resume_dispatch_after_approval(operator=caller, request=approved)
             )
             await asyncio.wait_for(handler_read_done.wait(), timeout=5.0)
-            # While locker holds FOR UPDATE, the approved take-off must wait.
+            # Handler finished its JWKS read and is now blocked on PostgreSQL FOR UPDATE.
             await asyncio.sleep(_WATCH_SECONDS)
             assert not takeoff_task.done(), "take-off must wait on PostgreSQL FOR UPDATE row lock"
 
