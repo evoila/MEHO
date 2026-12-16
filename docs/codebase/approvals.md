@@ -3937,11 +3937,15 @@ without a second read.
 **Restart recovery.** At start-up (`main.py`, after the release check),
 `recover_interrupted_approvals` gives every `approved` request that has
 `resumed_at` set and no result a stored `uncertain` result and one audit row
-(`path` `approval.recovery`). It runs nothing. It is safe on a one-machine
-install because the old pod is stopped first and its running work drained,
-so a request that is `started` with no result cannot still be running. An
-install with several pods needs a lease (a time-limited claim that shows a
-run is alive) before it may use this step.
+(`path` `approval.recovery`). In the same transaction it deletes the
+request's encrypted stored run input (the `approval_execution_payload` row)
+if one is left. A run deletes that row in its own step just after the request
+is marked started, so a restart in between can leave it behind. The audit
+row says whether a row was deleted (`run_input_removed`). It runs
+nothing. It is safe on a one-machine install because the old pod is stopped
+first and its running work drained, so a request that is `started` with no
+result cannot still be running. An install with several pods needs a lease
+(a time-limited claim that shows a run is alive) before it may use this step.
 
 **What the approver can check.** The approver gets the request itself (the
 operation, the target and the params the approval named), the audit row of
