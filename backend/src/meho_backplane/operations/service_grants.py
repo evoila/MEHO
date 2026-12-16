@@ -674,31 +674,53 @@ async def cover_refusal_by_level(
     return _level_refusal(op_id, level, target, cover)
 
 
+#: The levels a standing grant can cover: a ``destructive`` call always waits.
+_COVERABLE_LEVELS: Final[tuple[str, ...]] = ("safe", "caution", "dangerous")
+
+
 async def _check_approve_rule(
-    tenant_id: uuid.UUID, payload: ServiceGrantCreate, level: str, creator: Role
+    tenant_id: uuid.UUID, payload: ServiceGrantCreate, levels: tuple[str, ...], creator: Role
 ) -> None:
     """Refuse a grant whose maker may not approve the calls it covers.
 
     The one approve rule decides, as for a person who approves a waiting
-    call: the maker's role (*creator*), the level in force *level* of a call
-    of the operation on the grant's one target (or on no target), and the
-    stricter entries of the stored policy files of the install and the
-    tenant. The relation is ``own_agent``: the maker becomes one of the
-    people behind the service login's calls the grant covers.
+    call: the maker's role (*creator*), each level in *levels* a call the
+    grant covers may have, and the stricter entries of the stored policy
+    files of the install and the tenant. *levels* is the level in force of a
+    call of the operation on the grant's one target (or on no target); for
+    an operation MEHO cannot find yet it is every level a grant can cover,
+    since a stricter entry may name any of them. The maker must be allowed
+    for every level. The relation is ``own_agent``: the maker becomes one of
+    the people behind the service login's calls the grant covers. A refusal
+    puts its rule on the audit row of the attempt (``approval_rule``).
     """
     from meho_backplane.operations.approval_queue import load_approve_policy
 
     stricter = (await load_approve_policy(tenant_id)).stricter(payload.op_id)
-    answer = may_approve(creator, level, relation="own_agent", stricter=stricter)
-    if answer.yes:
+    refused: list[tuple[tuple[Role, ...], str, str]] = []
+    for level in levels:
+        answer = may_approve(creator, level, relation="own_agent", stricter=stricter)
+        if not answer.yes:
+            who = roles_that_may_approve(level, relation="own_agent", stricter=stricter)
+            refused.append((who, level, answer.rule))
+    if not refused:
         return
+    # The strictest level is the one the fewest roles may approve.
+    who, level, rule = min(refused, key=lambda entry: len(entry[0]))
+    structlog.contextvars.bind_contextvars(audit_approval_rule=rule)
+    what = f"approves its {level} calls ahead of time, so only a person who may approve them"
+    if len(levels) > 1:
+        what = (
+            "approves its calls ahead of time. MEHO cannot find the operation yet, so its "
+            f"calls may be {', '.join(levels[:-1])} or {levels[-1]}, and only a person who may "
+            "approve each of them"
+        )
     why = ""
     if stricter.not_readable_in:
         why = f" The stored policy of {stricter.not_readable_in} cannot be read."
-    who = roles_in_words(roles_that_may_approve(level, relation="own_agent", stricter=stricter))
     raise GrantApproveRuleError(
-        f"a standing grant for {payload.op_id!r} approves its {level} calls ahead of time, "
-        f"so only a person who may approve them may make it: {who} (rule {answer.rule}).{why}"
+        f"a standing grant for {payload.op_id!r} {what} may make it: "
+        f"{roles_in_words(who)} (rule {rule}).{why}"
     )
 
 
@@ -730,7 +752,7 @@ async def _review_by_level(
     refusal = _level_refusal(payload.op_id, level, target, "standing grant")
     if refusal is not None:
         raise GrantValidationError(refusal)
-    await _check_approve_rule(tenant_id, payload, level.level, creator)
+    await _check_approve_rule(tenant_id, payload, (level.level,), creator)
 
 
 async def _resolve_descriptor_for_classification(
@@ -983,14 +1005,17 @@ class ServicePrincipalGrantService:
         )
         if delete_reason is not None:
             raise GrantValidationError(delete_reason)
-        # An operation MEHO cannot find yet counts as ``dangerous``: the
-        # highest level a grant ever covers, since a ``destructive`` call
-        # always waits for a person.
-        level = "dangerous"
+        # An operation MEHO cannot find yet may load at any level a grant
+        # covers, so the maker must be allowed for each of them.
+        levels = _COVERABLE_LEVELS
         if descriptor is not None:
             target = await _named_target(tenant_id, payload.target_id)
-            level = (await call_level(tenant_id, descriptor, target)).level
-        await _check_approve_rule(tenant_id, payload, level, creator)
+            level_in_force = await call_level(tenant_id, descriptor, target)
+            refusal = _level_refusal(payload.op_id, level_in_force, target, "standing grant")
+            if refusal is not None:
+                raise GrantValidationError(refusal)
+            levels = (level_in_force.level,)
+        await _check_approve_rule(tenant_id, payload, levels, creator)
         return ServicePrincipalGrant
 
     async def _insert(

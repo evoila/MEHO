@@ -385,10 +385,16 @@ force of a call of the op on the grant's one target (or on no target), and
 the stricter entries of the stored policy files of the install and the
 tenant (`approvals.levels`, `approvals.operations`). So with
 `approvals.levels.dangerous: Admin` an Operator cannot make a grant for a
-`dangerous` op; an Admin can. An op MEHO cannot find yet counts as
-`dangerous`, the highest level a grant ever covers. A refusal raises
-`GrantApproveRuleError` (a `GrantValidationError`); REST answers 403
-`approval_group_required: ...` with the roles that may make it.
+`dangerous` op; an Admin can. An op MEHO cannot find yet may load at any
+level a grant covers, so the maker must be allowed for `safe`, `caution`
+and `dangerous` alike: with `approvals.levels.caution: Admin` an Operator
+cannot make a grant for it. An op that leaves out a fact gets the same level
+check as one that declares all nine: a `destructive` level or a call that
+always waits (for example on a high-risk target) refuses the grant for
+every role. A refusal raises `GrantApproveRuleError` (a
+`GrantValidationError`) and puts its rule on the audit row
+(`approval_rule`); REST answers 403 `approval_group_required: ...` with the
+roles that may make it.
 
 **A grant over the target writes.** `targets.register` and
 `targets.update` mark `host` and `fqdn` as addresses MEHO connects to.
