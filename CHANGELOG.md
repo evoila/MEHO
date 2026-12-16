@@ -98,18 +98,18 @@ connector-related release-notes line.
 
 **Container image security fix (`CVE-2026-150246`).** Upgrades the Debian
 `shadow` packages (`login.defs` and `passwd`) in the backplane container image
-to `>= 1:4.17.5-0+deb13u1` so the release image passes the Trivy vulnerability
-scan and publishes cleanly (carrying all `v0.50.2` changes; `v0.50.2` did not
-promote a container image). Also aligns the policy decision record with release
-`0.50` behavior for connector package operations with missing attributes. No
-new database migrations since `v0.50.2` (head stays `0211`; upgrading from
+to `>= 1:4.17.5-0+deb13u1` to address the Trivy vulnerability finding and allow
+image promotion (carrying all `v0.50.2` changes; `v0.50.2` did not promote a
+container image). Also aligns the policy decision record with release `0.50`
+behavior for connector package operations with missing attributes. No new
+database migrations since `v0.50.2` (head stays `0211`; upgrading from
 `v0.50.1` runs migration `0211`). No connector-kit version change.
 
 ### Security
 - **Debian `shadow` image update (`CVE-2026-150246`):** Added `login.defs` and
-  `passwd` (`shadow >= 1:4.17.5-0+deb13u1`) to the runtime stage's targeted
-  security-floor upgrade layer in `backend/Dockerfile` so the container image
-  clears Trivy and promotes cleanly (#8195).
+  `passwd` (`shadow >= 1:4.17.5-0+deb13u1`) to the runtime image's targeted
+  security upgrade step in `backend/Dockerfile` to clear the Trivy finding and
+  allow image promotion (#8195).
 
 ### Documentation
 - **Policy decision record:** Aligned `docs/decisions/2026-11-29-policy-model.md`

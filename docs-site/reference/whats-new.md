@@ -13,8 +13,8 @@ notes.
 
 - **Container image security fix (`CVE-2026-150246`).** Upgrades Debian
   `login.defs` and `passwd` (`shadow >= 1:4.17.5-0+deb13u1`) in the runtime
-  container image so the Trivy security gate passes and the container image
-  publishes cleanly with all `v0.50.2` improvements.
+  container image to address the Trivy security finding and allow the container
+  image to publish with all `v0.50.2` improvements.
 - **Policy decision record aligned with `0.50`.** Updates the policy model
   decision record to match shipped `0.50` behavior for connector package
   operations with missing attributes and declared steps without stored rows.
