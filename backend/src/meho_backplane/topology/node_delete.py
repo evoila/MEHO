@@ -81,6 +81,7 @@ __all__ = [
     "NodeNotDeletableError",
     "NodeNotFoundForDeleteError",
     "delete_node",
+    "find_deletable_node",
 ]
 
 _log = structlog.get_logger(__name__)
@@ -280,18 +281,15 @@ async def _live_edge_ids(
     return list((await session.execute(stmt)).scalars().all())
 
 
-async def _delete_in_txn(
-    session: AsyncSession,
-    operator: Operator,
-    *,
-    node_id: uuid.UUID,
-    audit_id: uuid.UUID,
-) -> DeleteNodeResult:
-    """In-transaction body of :func:`delete_node`.
+async def find_deletable_node(
+    session: AsyncSession, operator: Operator, node_id: uuid.UUID
+) -> GraphNode:
+    """The node :func:`delete_node` would remove, after its three guards.
 
-    Resolves + guards the row, emits the ``removed`` tombstone and the
-    audit row, then hard-deletes the live row. Raises the three guard errors documented on
-    :func:`delete_node`.
+    Reads only, in the operator's tenant. Raises the three guard errors
+    documented on :func:`delete_node`. The ``topology.delete_node``
+    operation also runs it before its call waits for approval, so a call
+    that cannot succeed is refused at once with the same error.
     """
     node = (
         await session.execute(
@@ -310,6 +308,23 @@ async def _delete_in_txn(
     live_edges = await _live_edge_ids(session, tenant_id=operator.tenant_id, node_id=node_id)
     if live_edges:
         raise NodeHasLiveEdgesError(node_id, edge_ids=live_edges)
+    return node
+
+
+async def _delete_in_txn(
+    session: AsyncSession,
+    operator: Operator,
+    *,
+    node_id: uuid.UUID,
+    audit_id: uuid.UUID,
+) -> DeleteNodeResult:
+    """In-transaction body of :func:`delete_node`.
+
+    Resolves + guards the row, emits the ``removed`` tombstone and the
+    audit row, then hard-deletes the live row. Raises the three guard errors documented on
+    :func:`delete_node`.
+    """
+    node = await find_deletable_node(session, operator, node_id)
 
     # Capture the pre-delete identity + snapshot before the row is gone.
     # ``kind`` / ``name`` are read off the live row now because the

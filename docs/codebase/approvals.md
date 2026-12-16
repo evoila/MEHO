@@ -5592,6 +5592,13 @@ field, so an op can turn on its own check.
   check gets the same `PreviewContext` as a preview builder. It answers
   with the reason it refuses the call, or `None`. The reason is shown to
   the caller, so it must name no param value.
+- **A call that cannot succeed.** A check can also answer with the
+  `ValueError` the run of the call would raise, when a read that changes
+  nothing shows the call can only fail (a malformed id, a thing that does
+  not exist). The call then answers the `connector_error` of that error,
+  the same answer the approved run would give, so nobody approves a call
+  that can only fail. The topology writes use this
+  ([topology.md](topology.md)).
 - **Where it runs.** `_park_check.park_check_refusal` runs it at every
   point where a call would wait for approval, before anything else:
   - the dispatcher, first in `_handle_needs_approval`;

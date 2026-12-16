@@ -118,6 +118,8 @@ __all__ = [
     "annotate_edge",
     "annotate_edge_in_txn",
     "annotate_edge_with_plan",
+    "find_curated_edge",
+    "resolve_annotate_endpoints",
     "unannotate_edge",
 ]
 
@@ -1059,6 +1061,24 @@ async def _run_conflict_scans(
     return superseded_pairs, conflict_pairs
 
 
+async def resolve_annotate_endpoints(
+    session: AsyncSession, tenant_id: uuid.UUID, from_ref: NodeRef, kind: str, to_ref: NodeRef
+) -> tuple[str, GraphNode, GraphNode]:
+    """The checked edge kind and the two endpoint nodes of an annotate.
+
+    Reads only, in *tenant_id*. Raises :class:`InvalidEdgeKindError`,
+    :class:`~meho_backplane.topology.resolvers.NodeNotFoundError` or
+    :class:`~meho_backplane.topology.resolvers.AmbiguousNodeError`. The
+    ``topology.annotate`` operation also runs it before its call waits for
+    approval, so a call that cannot succeed is refused at once with the
+    same error.
+    """
+    canonical_kind = _validate_kind(kind)
+    from_node = await resolve_node(session, tenant_id, from_ref.name, from_ref.kind)
+    to_node = await resolve_node(session, tenant_id, to_ref.name, to_ref.kind)
+    return canonical_kind, from_node, to_node
+
+
 async def annotate_edge_in_txn(
     session: AsyncSession,
     operator: Operator,
@@ -1093,9 +1113,9 @@ async def annotate_edge_in_txn(
     Args, return shape, and raised errors otherwise match
     :func:`annotate_edge` verbatim.
     """
-    canonical_kind = _validate_kind(kind)
-    from_node = await resolve_node(session, operator.tenant_id, from_ref.name, from_ref.kind)
-    to_node = await resolve_node(session, operator.tenant_id, to_ref.name, to_ref.kind)
+    canonical_kind, from_node, to_node = await resolve_annotate_endpoints(
+        session, operator.tenant_id, from_ref, kind, to_ref
+    )
     now = datetime.now(UTC)
 
     edge, edge_before, was_created = await _upsert_curated_edge(
@@ -1301,6 +1321,36 @@ def _emit_unannotate_history(
         )
 
 
+async def find_curated_edge(
+    session: AsyncSession,
+    operator: Operator,
+    *,
+    edge_id: uuid.UUID | None,
+    from_ref: NodeRef | None,
+    kind: str | None,
+    to_ref: NodeRef | None,
+) -> tuple[GraphEdge, GraphNode, GraphNode]:
+    """The curated edge :func:`unannotate_edge` would remove, and its endpoints.
+
+    Reads only, in the operator's tenant. Raises the errors documented on
+    :func:`unannotate_edge`. The ``topology.unannotate`` operation also
+    runs it before its call waits for approval, so a call that cannot
+    succeed is refused at once with the same error.
+    """
+    _check_unannotate_selectors(edge_id=edge_id, from_ref=from_ref, kind=kind, to_ref=to_ref)
+    edge, from_node, to_node = await _resolve_unannotate_target(
+        session,
+        operator,
+        edge_id=edge_id,
+        from_ref=from_ref,
+        kind=kind,
+        to_ref=to_ref,
+    )
+    if edge.source != "curated":
+        raise AutoEdgeDeletionError(edge.id)
+    return edge, from_node, to_node
+
+
 async def unannotate_edge(
     session: AsyncSession,
     operator: Operator,
@@ -1358,8 +1408,6 @@ async def unannotate_edge(
             kind slug.
         ValueError: The triple form resolves to no row.
     """
-    _check_unannotate_selectors(edge_id=edge_id, from_ref=from_ref, kind=kind, to_ref=to_ref)
-
     async with session.begin():
         removed_id = await _unannotate_in_txn(
             session,
@@ -1388,7 +1436,7 @@ async def _unannotate_in_txn(
     the diff-on-write history rows, hard-deletes the live row, and
     writes the audit row. Returns the removed edge id.
     """
-    edge, from_node, to_node = await _resolve_unannotate_target(
+    edge, from_node, to_node = await find_curated_edge(
         session,
         operator,
         edge_id=edge_id,
@@ -1396,8 +1444,6 @@ async def _unannotate_in_txn(
         kind=kind,
         to_ref=to_ref,
     )
-    if edge.source != "curated":
-        raise AutoEdgeDeletionError(edge.id)
 
     removed_id = edge.id
     canonical_kind_final = edge.kind

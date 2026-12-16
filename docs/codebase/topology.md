@@ -221,6 +221,21 @@ so does every person's call of these operations, with a token or in the
 web interface. The console graph pages do not call these operations; they
 call the topology services directly (see below).
 
+**A write that cannot succeed does not wait.** Before a call of
+`topology.delete_node`, `topology.unannotate`, `topology.annotate` or
+`topology.bulk_import` waits for approval, the operation runs the same
+read-only guard its handler runs (`connectors/topology/ops_checks.py`,
+turned on with `register_park_check`). A malformed id, a node or edge that
+is missing in the caller's tenant (a row of another tenant counts as
+missing), a probe-owned node, a node with live edges, an unknown endpoint
+and a bad bulk row are refused at once. The answer is the same
+`connector_error` the approved run would give (the MCP tools answer
+-32602 with the same text), no approval request is made, and one `denied`
+audit row is written. The checks read MEHO's database only and change
+nothing; `preview_operation` gives the same answer. `topology.create_node`
+has no check: it takes no id and makes a missing node
+(`tests/test_topology_writes_checked_before_wait.py`).
+
 `topology.delete_node` carries `hard_to_undo: deletes`. A node made again
 with the same kind and name gets a new id, and the edges of the old node do
 not come back (`tests/test_topology_delete_node_hard_to_undo.py`). Since release
