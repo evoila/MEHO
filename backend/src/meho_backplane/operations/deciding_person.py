@@ -48,8 +48,8 @@ class DecidingPerson:
       ``runner`` for a machine login, which never decides.
     * ``approver``: a Reader with the ``approver`` flag.
     * ``tenant_chosen``: the person works in a chosen tenant.
-    * ``sub`` and ``tenant_role``: only for the words of a refusal and the
-      log. No check reads them.
+    * ``sub`` and ``role_label`` (the role group of the login): only for
+      the words of a refusal and the log. No check reads them.
     """
 
     role: Role
@@ -61,7 +61,7 @@ class DecidingPerson:
     approver: bool
     tenant_chosen: bool
     sub: str
-    tenant_role: str
+    role_label: str
 
     @property
     def human(self) -> bool:

@@ -649,7 +649,7 @@ def check_rights_change_approval(
     raise RightsChangeApprovalError(
         request.id,
         operator_sub=who.sub,
-        role=who.tenant_role,
+        role=who.role_label,
         reason=reason,
         decision=decision,
     )
@@ -859,7 +859,7 @@ def _refusal(
     return ApprovalRoleFloorError(
         request.id,
         operator_sub=who.sub,
-        role=who.tenant_role,
+        role=who.role_label,
         denial=denial,
         rule=RIGHTS_OF_A_LOGIN_RULE,
         decision=decision,

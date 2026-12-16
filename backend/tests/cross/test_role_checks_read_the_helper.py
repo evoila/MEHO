@@ -220,7 +220,7 @@ ALLOWED: Final[tuple[Stays, ...]] = (
     Stays(
         _QUEUE,
         "_person_of",
-        (_TENANT_ROLE_FIELD,),
+        ("role_label=" + _ROLE_TEXT,),
         "It only records the group: the checks of who may decide put it in a "
         "field of the refusal they raise. It decides nothing.",
     ),

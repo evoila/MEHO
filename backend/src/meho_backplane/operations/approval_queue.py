@@ -5661,7 +5661,7 @@ def _check_person_may_decide(who: DecidingPerson) -> None:
     if who.role == "Reader" and not who.approver:
         raise UnauthorizedApprovalError(
             operator_sub=who.sub,
-            role=who.tenant_role,
+            role=who.role_label,
             rule=may_approve("Reader", "destructive", relation="other_person").rule,
         )
 
@@ -5934,7 +5934,7 @@ def _person_of(
         approver=operator.approver,
         tenant_chosen=operator.tenant_chosen,
         sub=operator.sub,
-        tenant_role=operator.tenant_role.value,
+        role_label=operator.tenant_role.value,
     )
 
 
@@ -5968,7 +5968,7 @@ def second_person(role: Role, request: ApprovalRequest) -> DecidingPerson:
         approver=False,
         tenant_chosen=True,
         sub="",
-        tenant_role=tenant_role_of(role).value,
+        role_label=tenant_role_of(role).value,
     )
 
 
@@ -6062,7 +6062,7 @@ def _check_approve_rule(
         raise ApprovalGroupForbiddenError(
             request.id,
             operator_sub=who.sub,
-            role=who.tenant_role,
+            role=who.role_label,
             safety_level=level,
             reason=text,
             rule=answer.rule,
@@ -6099,7 +6099,7 @@ def _check_approver_role_floor(
         raise ApprovalRoleFloorError(
             request.id,
             operator_sub=who.sub,
-            role=who.tenant_role,
+            role=who.role_label,
             denial=denial,
             rule=ROLE_FLOOR_RULE,
             decision=decision,
