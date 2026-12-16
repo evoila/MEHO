@@ -30,7 +30,6 @@ from meho_backplane.auth.tenant_admins import (
     LOGIN_REALM_APPROVER,
     NO_ADMIN,
     NO_PLATFORM_ADMIN,
-    ONLY_ONE_ADMIN,
     RIGHTS_CHANGE_GUIDE_URL,
     admin_count,
     only_admin_note,
