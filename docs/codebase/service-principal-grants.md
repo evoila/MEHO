@@ -371,10 +371,10 @@ passes `_review`: `create`. It takes
 `creator_role`, the role of the person. Its default is `operator`, the
 lowest role that makes grants, so a caller that does not pass it is held to
 the floor. REST answers 403 `role_floor_required: <op> needs the
-tenant_admin role; your role is operator`. REST and the console both pass
-the role from the helper (`Operator.effective_tenant_role`), so a platform
-admin is not refused below the floor, whatever their role group in the
-tenant is. The grant writes of the console need `tenant_admin` anyway.
+Admin role; your role is Operator`: the text names roles as people see
+them. REST and the console both pass the role from the helper
+(`Operator.effective_tenant_role`), so a platform admin is not refused
+below the floor, whatever their role group in the tenant is. The grant writes of the console need `tenant_admin` anyway.
 
 **A grant over the target writes.** `targets.register` and
 `targets.update` mark `host` and `fqdn` as addresses MEHO connects to.
@@ -415,8 +415,9 @@ service-principal-park reason and no signal the null was matched literally
 dispatch would park and the **only** live candidate grant for the same
 `(principal_sub, op_id, connector_id)` is a **pure null-target** grant (no
 selector), the gate appends a hint to the park reason naming the mismatch —
-"a null-target standing grant does not match a target-scoped dispatch … scope
-the grant to this target, or use a target selector". The hint lookup
+"this service login has a standing grant with no target, and such a grant
+covers only calls with no target … Give the grant this target, or a product or
+a name pattern of targets". The hint lookup
 (`service_grants.null_target_only_park_hint`) runs only on the park path (the
 slow path), never on the auto-execute hot path.
 

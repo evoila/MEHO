@@ -107,7 +107,7 @@ async def test_an_operator_cannot_grant_an_op_with_a_role_floor(
     assert response.status_code == 403, response.text
     detail = response.json()["detail"]
     assert detail.startswith("role_floor_required: "), detail
-    assert f"{op_id} needs the tenant_admin role; your role is operator" in detail
+    assert f"{op_id} needs the Admin role; your role is Operator" in detail
     assert await _grant_ops() == []
 
 
@@ -140,7 +140,7 @@ async def test_the_service_holds_a_caller_without_a_role_to_the_floor() -> None:
     payload = ServiceGrantCreate.model_validate(
         _body(TARGETS_REGISTER_OP_ID, TARGETS_REGISTRY_CONNECTOR_ID)
     )
-    with pytest.raises(GrantRoleFloorError, match="needs the tenant_admin role"):
+    with pytest.raises(GrantRoleFloorError, match="needs the Admin role"):
         await ServicePrincipalGrantService().create(_TENANT_A, "person-1", payload)
 
     assert await _grant_ops() == []

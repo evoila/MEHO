@@ -396,7 +396,7 @@ async def test_a_person_below_tenant_admin_is_denied_through_call_operation(
 
     assert call["status"] == "denied", call
     # A Reader who asks for a change is refused first, with the plain sentence.
-    expected = "tenant_admin" if role is TenantRole.OPERATOR else READER_CHANGE_SENTENCE
+    expected = "needs the Admin role" if role is TenantRole.OPERATOR else READER_CHANGE_SENTENCE
     assert expected in str(call.get("error"))
     assert (await _row(row.id)).secret_ref == _OLD_REF
     assert await _approval_rows() == []
@@ -412,7 +412,7 @@ async def test_the_preview_says_deny_for_an_operator() -> None:
     )
 
     assert preview["policy_verdict"] == "deny", preview
-    assert "tenant_admin" in str(preview["policy_reason"])
+    assert "needs the Admin role" in str(preview["policy_reason"])
     assert (await _row(row.id)).secret_ref == _OLD_REF
 
 

@@ -826,7 +826,7 @@ async def test_a_hosted_run_of_a_person_below_the_role_is_refused_a_safe_read() 
     with actor_delegation("agent:hosted"):
         called = await call_operation(_caller("personal_agent", "Operator"), _PREVIEW_BODY)
     assert called["status"] == "denied", called
-    assert "needs the tenant_admin role" in str(called["error"])
+    assert "needs the Admin role" in str(called["error"])
 
 
 @pytest.mark.asyncio

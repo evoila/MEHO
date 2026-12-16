@@ -116,6 +116,13 @@ _ROLE_ORDER: tuple[TenantRole, ...] = (
     TenantRole.TENANT_ADMIN,
 )
 
+#: The name of each role as people see it in MEHO.
+_ROLE_NAMES: Final[dict[TenantRole, str]] = {
+    TenantRole.READ_ONLY: "Reader",
+    TenantRole.OPERATOR: "Operator",
+    TenantRole.TENANT_ADMIN: "Admin",
+}
+
 
 def register_role_floor(op_id: str, role: TenantRole) -> None:
     """Record that a person needs at least *role* to run *op_id*."""
@@ -131,12 +138,12 @@ def role_floor_denial(op_id: str, role: TenantRole) -> str | None:
     """Why *role* may not run *op_id*, or ``None`` when it may.
 
     The text names the operation, the role it needs and the caller's role,
-    so the caller can tell whom to ask.
+    as people see the roles, so the caller can tell whom to ask.
     """
     floor = _FLOORS.get(op_id)
     if floor is None or _ROLE_ORDER.index(role) >= _ROLE_ORDER.index(floor):
         return None
-    return f"{op_id} needs the {floor.value} role; your role is {role.value}"
+    return f"{op_id} needs the {_ROLE_NAMES[floor]} role; your role is {_ROLE_NAMES[role]}"
 
 
 def asker_floor_denial(op_id: str, operator: Operator) -> str | None:

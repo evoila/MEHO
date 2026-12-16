@@ -1365,10 +1365,10 @@ async def null_target_only_park_hint(
     if (await session.execute(stmt)).first() is None:
         return None
     return (
-        "a null-target standing grant does not match a target-scoped dispatch "
-        "— null is matched literally, not as an any-target wildcard. Scope the "
-        "grant to this target, or use a target selector (target_product / "
-        "target_name_pattern) to authorise targets that do not exist yet (#3349)"
+        "this service login has a standing grant with no target, and such a grant "
+        "covers only calls with no target, not a call on any target. Give the grant "
+        "this target, or a product or a name pattern of targets, which also matches "
+        "targets that are added later"
     )
 
 

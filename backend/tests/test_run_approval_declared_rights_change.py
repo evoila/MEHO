@@ -117,7 +117,7 @@ async def test_a_list_covers_a_declared_change_of_rights_at_dangerous(
     rule = take_rule()
 
     assert verdict is PermissionVerdict.AUTO_EXECUTE
-    assert reason == f"auto-approved by run approval {approval_id}"
+    assert reason == f"run approval {approval_id} covers this call"
     assert rule is not None
     assert rule.label() == "model:run_approval_runs"
     assert rule.level == "dangerous"
