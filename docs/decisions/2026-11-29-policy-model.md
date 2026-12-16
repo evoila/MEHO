@@ -6,7 +6,7 @@
 **Replaces:** [2026-11-25-custom-policy-model.md](2026-11-25-custom-policy-model.md) and [sandbox-mode.md](sandbox-mode.md). **Changes:** [approval-groups-and-self-approval.md](approval-groups-and-self-approval.md), [2026-11-18-four-default-roles.md](2026-11-18-four-default-roles.md) and more records. See "This record replaces" below.
 **Changed on 2 December 2026:** one platform admin is enough for a change of rights in MEHO's own login realm: the platform admin who asked may approve it. See decision 4, "Keycloak writes". Not built yet for a request made with a token, the command line or MCP.
 **Changed on 4 December 2026:** the record names the mark "high risk" on a target (decision 14). From release 0.50, an agent with no grant is refused on every install (changed again on 8 December 2026). See decision 11, "Policy, sign-in and approval".
-**Changed on 9 December 2026:** for release 0.50, a connector package operation with a missing attribute keeps its registered level, and only the approval mark or an address from the caller lifts it to `dangerous` (decision 1 and "The double check"). A declared step with no stored row counts as `dangerous` in a connector package (decision 5).
+**Changed on 9 December 2026:** for release 0.50, a connector package operation with a missing attribute keeps its registered level, and the approval mark or an address from the caller lifts it to at least `dangerous` (decision 1 and "The double check"). A declared step with no stored row counts as `dangerous` in a connector package (decision 5).
 
 Most of this record is not built yet. Where it says "MEHO will", the code does not do it today.
 
