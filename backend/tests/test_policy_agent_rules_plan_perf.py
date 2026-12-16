@@ -9,11 +9,12 @@ operation, the grants and the read scope of a service login, the code of a
 connector. With 10,000 operations a check of a 20-line file took minutes.
 
 * A preview of a file reads the database the same number of times for 500
-  operations and for twice as many.
+  operations and for twice as many, also under a change ticket
+  (``Meho-Work-Ref``). The tests count reads, not seconds.
 * The answers are the same as with one read per question, for two tenants
   with their own overrides, their own copy of a connector and a read scope.
-* ``POST /api/v1/policy/validate`` does not work out the run lists, and its
-  mistakes and warnings stay the same.
+* ``POST /api/v1/policy/validate`` and ``POST /api/v1/policy/explain`` with
+  a file do not work out the run lists; their answers stay the same.
 * The gate's info lines are left out of the log while the card runs; a
   single call still logs its line.
 * The card gives the event loop a turn every 250 operations.
@@ -25,11 +26,11 @@ DB is the autouse per-test SQLite + ``alembic upgrade head``.
 from __future__ import annotations
 
 import asyncio
-import time
+import dataclasses
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -45,12 +46,14 @@ from meho_backplane.db.models import (
     EndpointDescriptor,
     OperationPolicyOverride,
     PermissionVerdict,
+    RunApproval,
     ServicePrincipalReadScope,
     TenantPolicy,
 )
 from meho_backplane.logging import drop_quiet_info_lines, quiet_info_lines
 from meho_backplane.operations import card_reads as card_reads_module
 from meho_backplane.operations import decide_call
+from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._validate import gate_decision
 from meho_backplane.operations.call_level import call_level
 from meho_backplane.operations.card_reads import (
@@ -62,6 +65,7 @@ from meho_backplane.operations.card_reads import (
 )
 from meho_backplane.operations.decide_call import CallFacts, PolicyDocuments
 from meho_backplane.operations.governed_subops import _REGISTRY, register_governed_subops
+from meho_backplane.operations.op_policy import OpKey, load_overrides
 from meho_backplane.policy import agent_rules_plan
 from meho_backplane.policy.explain_asker import WHAT_IF_SUB
 from meho_backplane.policy.service import build_plan, builtin_install_document
@@ -270,13 +274,10 @@ async def test_a_preview_reads_the_same_number_of_times_for_twice_the_operations
     # A step the tenant may not use adds the reads that say why, once per step.
     unusable = _REGISTRY["perfa.multi.1"].pop("perfdead-1.x")
     with _count_reads() as reads:
-        started = time.monotonic()
         plan = await _preview(TENANT)
-        took = time.monotonic() - started
     assert plan.mistakes == []
     assert len(plan.diff["runs_at_once"]["Admin"]) > 250
     assert len(reads) <= MAX_READS, "\n".join(r[:150] for r in reads)
-    assert took < 2.0
 
     _REGISTRY["perfa.multi.1"]["perfdead-1.x"] = unusable
     with _count_reads() as with_step:
@@ -532,7 +533,8 @@ async def test_the_loaded_reads_answer_only_their_own_tenant() -> None:
     assert await remembered(("k",), load) == 1
     assert await remembered(("k",), load) == 2  # no card open: read every time
     async with get_sessionmaker()() as session, card_reads(session, TENANT, [row, *twice]):
-        assert [o.tenant_id for o in card_overrides(TENANT) or []] == [TENANT]
+        loaded = card_overrides(TENANT) or {}
+        assert [o.tenant_id for o in loaded[("perfa", "1.x", "perfa", "perfa.op.1")]] == [TENANT]
         assert card_overrides(OTHER) is None
         assert card_usable_row(TENANT, "perfa", "1.x", "perfa", "perfa.op.1") is row
         assert card_usable_row(TENANT, "perfa", "1.x", "perfa", "perfa.op.9") is None
@@ -543,3 +545,200 @@ async def test_the_loaded_reads_answer_only_their_own_tenant() -> None:
         assert await remembered(("k",), load) == 3
     assert card_reads_module._CURRENT.get() is None
     assert card_overrides(TENANT) is None
+
+
+@contextmanager
+def _change_ticket(work_ref: str) -> Iterator[None]:
+    token = work_ref_var.set(work_ref)
+    try:
+        yield
+    finally:
+        work_ref_var.reset(token)
+
+
+async def _revoked_run_approval(tenant_id: uuid.UUID, work_ref: str) -> None:
+    """A run approval of the what-if login that lists an operation but covers no call."""
+    now = datetime.now(UTC)
+    await _add(
+        [
+            RunApproval(
+                tenant_id=tenant_id,
+                principal_sub=WHAT_IF_SUB,
+                work_ref=work_ref,
+                entries=[{"connector_id": "perfb-1.x", "op_id": "perfb.op.1"}],
+                reason="test: a run approval of another tenant",
+                requested_at=now,
+                expires_at=now + timedelta(hours=1),
+                approved_at=now,
+                approved_by_sub="person-approver",
+                approver_role="Admin",
+                approver_relation="any_agent",
+                revoked_at=now,
+                revoked_by_sub="person-approver",
+                revoked_reason="test",
+            )
+        ]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("catalog")
+async def test_a_preview_under_a_change_ticket_reads_a_fixed_number_of_times(
+    embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _seed(embedding)
+    # The second tenant has a run approval under the same ticket; this tenant has none.
+    await _revoked_run_approval(OTHER, "CHG-1")
+    with _count_reads() as no_ticket:
+        await _preview(TENANT)
+    with _change_ticket("CHG-1"):
+        with _count_reads() as reads:
+            plan = await _preview(TENANT)
+        assert len(plan.diff["service_agent_runs_at_once"]["Admin"]) > 250
+        # One more read: does the what-if login have a run approval under the ticket?
+        assert len(reads) == len(no_ticket) + 1, "\n".join(r[:150] for r in reads)
+        unusable = _REGISTRY["perfa.multi.1"].pop("perfdead-1.x")
+        with _count_reads() as fewer:
+            await _preview(TENANT)
+        _REGISTRY["perfa.multi.1"]["perfdead-1.x"] = unusable
+        assert len(fewer) <= MAX_READS, "\n".join(r[:150] for r in fewer)
+        batched = {tenant: (await _preview(tenant)).diff for tenant in (TENANT, OTHER)}
+
+        @asynccontextmanager
+        async def one_read_per_question(*_args: Any) -> AsyncIterator[None]:
+            yield
+
+        with monkeypatch.context() as patch:
+            patch.setattr(agent_rules_plan, "card_reads", one_read_per_question)
+            single = {tenant: (await _preview(tenant)).diff for tenant in (TENANT, OTHER)}
+        assert batched == single
+
+        await _ops(250, 250)
+        with _count_reads() as more:
+            await _preview(TENANT)
+    assert len(more) == len(reads)
+
+
+@pytest.mark.asyncio
+async def test_a_tenant_with_no_operations_gets_empty_lists() -> None:
+    await h.store_install(
+        {
+            "classifications": [],
+            "limits": {"personal_agent": "dangerous", "service_agent": "dangerous"},
+        }
+    )
+    async with get_sessionmaker()() as session:
+        assert await agent_rules_plan._visible_rows(session, TENANT) == []
+    with _count_reads() as reads:
+        plan = await _preview(TENANT)
+    assert plan.mistakes == []
+    empty = {"Reader": [], "Operator": [], "Admin": []}
+    assert plan.diff["runs_at_once"] == empty
+    assert plan.diff["service_agent_runs_at_once"] == empty
+    assert len(reads) <= MAX_READS
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("catalog")
+async def test_each_listed_operation_runs_by_the_gate_alone(embedding: AsyncMock) -> None:
+    await _seed(embedding)
+    plan = await _preview(TENANT)
+    before = PolicyDocuments(await h.stored_install() or builtin_install_document(), None)
+    after = before._replace(tenant=plan.document)
+    expected: set[tuple[str, str]] = set()
+    async with get_sessionmaker()() as session:
+        rows = await agent_rules_plan._visible_rows(session, TENANT)
+        for row in rows:
+            level = await call_level(TENANT, row, None, machine=False, session=session)
+            facts = CallFacts(
+                operator=agent_rules_plan._personal_agent(TENANT, "Admin"),
+                descriptor=row,
+                target=None,
+                connector_id=agent_rules_plan.connector_id_of(row),
+                decide_only=True,
+                documents=after,
+                level=level,
+            )
+            runs = (await gate_decision(facts)).verdict is PermissionVerdict.AUTO_EXECUTE
+            ran = (
+                await gate_decision(dataclasses.replace(facts, documents=before))
+            ).verdict is PermissionVerdict.AUTO_EXECUTE
+            if runs and not ran:
+                expected.add((facts.connector_id, row.op_id))
+    listed = {(i["connector_id"], i["op_id"]) for i in plan.diff["runs_at_once"]["Admin"]}
+    assert listed == expected
+    assert len(listed) > 250
+
+
+@pytest.mark.asyncio
+async def test_overrides_for_many_connectors_load_in_parts() -> None:
+    keys = [OpKey(f"many{i}", "1.x", f"many{i}", f"many{i}.op") for i in range(600)]
+    await _add(
+        [
+            OperationPolicyOverride(
+                tenant_id=tenant,
+                product=key.product,
+                version=key.version,
+                impl_id=key.impl_id,
+                op_id=key.op_id,
+                safety_level="dangerous",
+                set_by_sub="fixture",
+            )
+            for i, key in enumerate(keys)
+            for tenant in ((TENANT,) if i % 2 else (OTHER,))
+        ]
+    )
+    async with get_sessionmaker()() as session:
+        with _count_reads() as reads:
+            found = await load_overrides(session, tenant_id=TENANT, keys=keys)
+    assert len(reads) == 3  # 600 connectors, 250 in each read
+    assert set(found) == {key for i, key in enumerate(keys) if i % 2}
+    assert all(row.tenant_id == TENANT for rows in found.values() for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_a_loaded_row_of_another_tenant_is_never_used() -> None:
+    mine = _row("perfa", "perfa.op.1", "typed", tenant_id=TENANT)
+    foreign = _row("perfa", "perfa.op.2", "typed", tenant_id=OTHER)
+    await _add([_override(OTHER, "perfa.op.1", "safe")])
+    async with get_sessionmaker()() as session, card_reads(session, TENANT, [mine, foreign]):
+        assert card_usable_row(TENANT, "perfa", "1.x", "perfa", "perfa.op.1") is mine
+        assert card_usable_row(TENANT, "perfa", "1.x", "perfa", "perfa.op.2") is NOT_LOADED
+        assert card_overrides(TENANT) == {}
+        found = await load_overrides(
+            session, tenant_id=TENANT, keys=[OpKey("perfa", "1.x", "perfa", "perfa.op.1")]
+        )
+        assert found == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_explain_with_a_file_works_out_no_run_lists(
+    client: TestClient, embedding: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await h.setup_ops(embedding)
+    await a.set_limit("dangerous")
+    key = make_rsa_keypair("kid-agents-plan-perf-explain")
+
+    async def not_asked(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("explain worked out the run lists")
+
+    monkeypatch.setattr(agent_rules_plan, "_runs_at_once", not_asked)
+    body = {
+        "connector_id": "inslim-1.x",
+        "op_id": "inslim.vm.restart",
+        "me": True,
+        "file": a.FILE_A,
+    }
+    headers = {"Authorization": f"Bearer {a.tenant_admin(key)}"}
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        answer = client.post("/api/v1/policy/explain", json=body, headers=headers)
+        bad = client.post(
+            "/api/v1/policy/explain",
+            json={**body, "file": "policy: v1\nagents: [1\n"},
+            headers=headers,
+        )
+    assert answer.status_code == 200, answer.text
+    assert bad.status_code == 422, bad.text
+    assert bad.json()["detail"]["mistakes"]

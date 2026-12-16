@@ -13,14 +13,16 @@ and the backplane stopped answering its health check.
 
 While :func:`card_reads` is open, those reads answer from what it loaded once:
 
-* every override the tenant can see (the install's and its own);
+* every override the tenant can see (the install's and its own), by operation;
 * the operations the tenant can use: the rows the card asks about;
 * each other answer, kept the first time it is read (:func:`remembered`).
 
 The gate itself does not change: it asks the same questions and gets the
 same answers. Only the place the answers come from changes. Where the
 loaded data cannot answer exactly (another tenant, a key with two rows),
-the read goes to the database as before. Nothing is written while it is
+the read goes to the database as before. A loaded row or override of
+another tenant is never kept: its operation is read from the database too.
+Nothing is written while it is
 open, so nothing loaded goes stale.
 
 Only the card opens it. Every other call reads the database as before.
@@ -59,7 +61,7 @@ _Key = tuple[str, str, str, str]
 @dataclass
 class _Reads:
     tenant_id: uuid.UUID
-    overrides: list[OperationPolicyOverride]
+    overrides: dict[_Key, list[OperationPolicyOverride]]
     usable: dict[_Key, EndpointDescriptor]
     #: Keys with more than one row: the database answers them, as before.
     ask_database: set[_Key]
@@ -69,8 +71,13 @@ class _Reads:
 _CURRENT: ContextVar[_Reads | None] = ContextVar("card_reads", default=None)
 
 
-def _key(row: EndpointDescriptor) -> _Key:
+def _key(row: EndpointDescriptor | OperationPolicyOverride) -> _Key:
     return (row.product, row.version, row.impl_id, row.op_id)
+
+
+def _seen_by(row: EndpointDescriptor | OperationPolicyOverride, tenant_id: uuid.UUID) -> bool:
+    """True when *row* is the install's or *tenant_id*'s own."""
+    return row.tenant_id is None or row.tenant_id == tenant_id
 
 
 @asynccontextmanager
@@ -81,10 +88,14 @@ async def card_reads(
 
     *usable* is every row the tenant can use, found the way a call finds
     its row (:func:`~meho_backplane.operations._lookup.usable_row`). One
-    read loads the overrides.
+    read loads the overrides. A row of another tenant is not kept: the
+    database answers for its operation.
     """
     rows = list(usable)
     counts = Counter(_key(row) for row in rows)
+    for row in rows:
+        if not _seen_by(row, tenant_id):
+            counts[_key(row)] += 1
     overrides = (
         await session.execute(
             select(OperationPolicyOverride).where(
@@ -95,9 +106,13 @@ async def card_reads(
             )
         )
     ).scalars()
+    by_op: dict[_Key, list[OperationPolicyOverride]] = {}
+    for override in overrides:
+        if _seen_by(override, tenant_id):
+            by_op.setdefault(_key(override), []).append(override)
     reads = _Reads(
         tenant_id=tenant_id,
-        overrides=list(overrides),
+        overrides=by_op,
         usable={_key(row): row for row in rows if counts[_key(row)] == 1},
         ask_database={key for key, count in counts.items() if count > 1},
     )
@@ -120,8 +135,12 @@ def _for(tenant_id: Any) -> _Reads | None:
     return reads
 
 
-def card_overrides(tenant_id: Any) -> list[OperationPolicyOverride] | None:
-    """Every override *tenant_id* can see, or ``None`` when they were not loaded for it."""
+def card_overrides(tenant_id: Any) -> dict[_Key, list[OperationPolicyOverride]] | None:
+    """Every override *tenant_id* can see by operation, or ``None`` when not loaded for it.
+
+    The key is ``(product, version, impl_id, op_id)``. The lists are shared
+    with the card: a caller reads them and never changes them.
+    """
     reads = _for(tenant_id)
     return None if reads is None else reads.overrides
 

@@ -299,16 +299,21 @@ of `docs-site/guides/policy-file.md`.
   answers the gate's reads from one load: every override of the tenant
   (`load_overrides`) and the rows the tenant can use (`_stored_row` in
   `operations/call_level.py`, `why_not_usable`). The standing grants and
-  the read scope of the made-up service login, and the answer for a step
-  the tenant may not use, are read once each. The gate code is the same;
-  only where the answers come from changes. A read for another tenant, or
-  for an operation with two rows, goes to the database as before.
+  the read scope of the made-up service login, whether that login has a
+  run approval under the change ticket of the request (`Meho-Work-Ref`,
+  `_matching_rows` in `operations/run_approval_gate.py`), and the answer
+  for a step the tenant may not use, are read once each. The gate code is
+  the same; only where the answers come from changes. A read for another
+  tenant, for an operation with two rows, or for a loaded row or override
+  of another tenant, goes to the database as before. Outside the card,
+  `load_overrides` reads at most 250 connectors per query.
   `_visible_rows` leaves out a connector whose code is missing with one
   read (`code_missing_connectors`). The card drops the gate's info lines
   (`quiet_info_lines` in `logging.py`), logs one `policy_card_planned`
   line, and gives the event loop a turn every 250 operations, so the
-  health check still answers. `POST /api/v1/policy/validate` shows no
-  diff, so it does not work out the run lists
+  health check still answers. `POST /api/v1/policy/validate` and
+  `POST /api/v1/policy/explain` with a `file` show no diff, so they do
+  not work out the run lists
   (`build_plan(..., runs_at_once=False)`); its mistakes and warnings are
   the same (`backend/tests/test_policy_agent_rules_plan_perf.py`).
 - The command line (`printAgents` in `cli/internal/cmd/policy/file.go`):

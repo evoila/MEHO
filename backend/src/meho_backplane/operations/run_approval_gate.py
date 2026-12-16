@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import Select, select
 
 from meho_backplane.auth.caller_record import caller_columns
 from meho_backplane.auth.current_tenant import tenant_role_source_payload
@@ -31,6 +31,7 @@ from meho_backplane.db.models import AuditEventClass, AuditLog, EndpointDescript
 from meho_backplane.op_classes import needs_per_call_approval
 from meho_backplane.operations.approver_role_now import RoleAtCall, approver_role_now
 from meho_backplane.operations.attribute_rules import leaves_out_a_fact
+from meho_backplane.operations.card_reads import card_reads_open, remembered
 from meho_backplane.operations.run_approval_schemas import RunApprovalEntry
 from meho_backplane.operations.run_approvals import as_utc, target_kinds_enabled
 from meho_backplane.operations.service_grants import never_covered_reason
@@ -124,6 +125,34 @@ def _approver_may_approve(
     return answer is not None and answer[0]
 
 
+def _live_rows_of_run(
+    tenant_id: uuid.UUID, principal_sub: str, work_ref: str
+) -> Select[tuple[RunApproval]]:
+    """The approved run approvals of the run that did not end, newest approve first."""
+    return (
+        select(RunApproval)
+        .where(
+            RunApproval.tenant_id == tenant_id,
+            RunApproval.principal_sub == principal_sub,
+            RunApproval.work_ref == work_ref,
+            RunApproval.approved_at.is_not(None),
+            RunApproval.ended_at.is_(None),
+        )
+        .order_by(RunApproval.approved_at.desc())
+    )
+
+
+async def _has_run_approval_rows(tenant_id: uuid.UUID, principal_sub: str, work_ref: str) -> bool:
+    """True when the login has an approved run approval of the run that did not end."""
+    async with get_sessionmaker()() as session:
+        found = await session.execute(
+            _live_rows_of_run(tenant_id, principal_sub, work_ref)
+            .with_only_columns(RunApproval.id)
+            .limit(1)
+        )
+        return found.first() is not None
+
+
 async def _matching_rows(
     operator: Operator,
     *,
@@ -138,23 +167,22 @@ async def _matching_rows(
     is in the list: it never covers the call (:func:`_find_covering`), but
     the wait reason names it. The newest approve first. One database
     session reads the rows and the tenant setting for target kinds.
+
+    The import card asks for each operation: while it is open
+    (:func:`~meho_backplane.operations.card_reads.card_reads_open`), one
+    read per login and run says whether there is any row to look at.
     """
+    if card_reads_open() and not await remembered(
+        ("run_approval_rows", operator.tenant_id, operator.sub, work_ref),
+        lambda: _has_run_approval_rows(operator.tenant_id, operator.sub, work_ref),
+    ):
+        return []
     target_id, target_product = _target_fields(target)
     now = datetime.now(UTC)
     found: list[tuple[RunApproval, str]] = []
     async with get_sessionmaker()() as session:
         rows = (
-            await session.scalars(
-                select(RunApproval)
-                .where(
-                    RunApproval.tenant_id == operator.tenant_id,
-                    RunApproval.principal_sub == operator.sub,
-                    RunApproval.work_ref == work_ref,
-                    RunApproval.approved_at.is_not(None),
-                    RunApproval.ended_at.is_(None),
-                )
-                .order_by(RunApproval.approved_at.desc())
-            )
+            await session.scalars(_live_rows_of_run(operator.tenant_id, operator.sub, work_ref))
         ).all()
         for row in rows:
             if as_utc(row.expires_at) <= now:

@@ -456,7 +456,8 @@ async def _file_document(
         return None
     _require_policy_admin(operator)
     _check_scope(operator, body.scope)
-    plan = await _plan(session, operator, body.scope, body.file.encode("utf-8"))
+    # Explain needs only the mistakes and the document, not the run lists of the card.
+    plan = await _plan(session, operator, body.scope, body.file.encode("utf-8"), runs_at_once=False)
     # The plan only read; end that transaction before explain opens its own.
     await session.rollback()
     if plan.mistakes:
