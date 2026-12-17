@@ -1520,10 +1520,12 @@ a passkey touch (`ui/routes/approvals/touch.py`, `touch_return.py`,
 `touch_result.py`). The in-order approve of a change ticket
 (`/ui/approvals/in-order`) runs no touch in this step, and its audit row
 has no `presence_observe`. So an approve with no `presence_observe` is
-either "Approve without a passkey" or an in-order approve. Task #6216
-builds the touch on that path.
+either "Approve without a passkey" or an in-order approve.
+With `APPROVAL_PRESENCE_TOUCH=required` (#6216) only a good touch
+approves such a request: the card has no "Approve without a passkey",
+and the plain approve and the in-order list refuse it.
 The full description is in [`approvals.md`](approvals.md), "Passkey
-touch in the console".
+touch in the console" and "Passkey touch required".
 
 The console counts each click on Approve, Deny and "Approve group in
 order" for the person, whatever the setting says, and each touch start

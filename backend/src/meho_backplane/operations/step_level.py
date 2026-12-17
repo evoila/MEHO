@@ -194,7 +194,7 @@ async def step_check(
     stored = stored_row_of(resolved)
     rules: tuple[str, ...] = ()
     if declared is None:
-        write = is_write_step(connector_id, op_id)
+        write = await is_write_step(tenant_id, connector_id, op_id, session=session)
         _stand_in(row, stored, write=write)
         rules = _rules(resolved, stored, write=write)
     else:

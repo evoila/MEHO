@@ -417,12 +417,16 @@ with the platform admin claim keeps its own role.
   the operation's own stored facts say no change and every step on its
   list is a declared read. Both use the same three facts (`says_no_change`):
   the effect `read`, `changes_rights=False` and a `credential` that is
-  declared and is not `write` or `mint`; for a step, its own registered
-  row holds them (`is_declared_read`). A step with its own list is checked the same way,
+  declared and is not `write` or `mint`. For a step they come from the
+  stored row a call of the step would use, found as the dispatcher finds it:
+  the tenant's own row first, then the built-in row (`is_declared_read`). So
+  a confirmed read of an imported API counts as a read step, and a tenant's
+  own row that declares a change counts for that tenant only. A step with its own list is checked the same way,
   at every level, and each operation once. A step with no row or no
   declared effect counts as a change, and so does a step list registered
-  under another connector than the operation's own. MEHO records a declared effect only for an
-  operation that is not left out at registration. MEHO takes no class of a step from its op id. A multi-step
+  under another connector than the operation's own. An operation that is
+  left out at registration, or whose registration was rolled back, has no
+  stored row and so is no declared read. MEHO takes no class of a step from its op id. A multi-step
   operation with no step list counts by its own class, as a single call
   does. The migration inventories of `connectors/inventory/` declare
   their read steps, so a Reader runs them.

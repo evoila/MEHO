@@ -60,7 +60,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor, TenantPolicy
 from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.mcp.handlers import handle_tools_call
-from meho_backplane.operations import _preview, declared_effects, dispatch, governed_subops
+from meho_backplane.operations import _preview, dispatch, governed_subops
 from meho_backplane.operations._errors import READ_SCOPE_DENIED_CODE
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
@@ -88,6 +88,7 @@ from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.document import document_of, parse_policy_file
 from tests import _composite_wait_audit_helpers as h
 from tests import _custom_policy_run_steps_helpers as c
+from tests._declared_rows import store_step_row
 from tests._people_behind_helpers import (
     give_agent_a_known_person,
     give_known_person,
@@ -643,7 +644,7 @@ async def test_a_step_s_own_approval_covers_one_call_and_a_later_call_waits_agai
     """
     await _register(monkeypatch, session, stub_embedding_service, "caution")
     for op_id in (_STEP["caution"], _CHILD):
-        monkeypatch.setitem(declared_effects._READS, (_CONNECTOR, op_id), True)
+        await store_step_row(_CONNECTOR, op_id, "read")
     raised = _step(_STEP["caution"], "dangerous")
     request = await _start([raised, raised])
     assert request.proposed_effect["safety_level"] == "caution"

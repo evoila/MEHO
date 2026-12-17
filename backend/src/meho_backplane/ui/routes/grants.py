@@ -352,6 +352,7 @@ async def _create(
                 service_payload,
                 from_console=True,
                 creator_role=operator.effective_tenant_role,
+                creator_platform_admin=operator.platform_admin,
             )
         else:
             raise ValueError("choose agent or service grant")

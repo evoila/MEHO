@@ -94,7 +94,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from meho_backplane.auth.approval_sign_in import ApprovalAuth
+from meho_backplane.auth.approval_sign_in import ApprovalAuth, approval_method
 from meho_backplane.auth.caller_kind import caller_kind
 from meho_backplane.auth.caller_record import (
     CALLER_KIND_KEY,
@@ -277,6 +277,7 @@ __all__ = [
     "MAX_REASON_LENGTH",
     "POLICY_NOT_READABLE_RULE",
     "ROLE_FLOOR_RULE",
+    "TOUCH_RISK_LEVELS",
     "ApprovalAskerBlockedError",
     "ApprovalError",
     "ApprovalExpiredReason",
@@ -288,6 +289,7 @@ __all__ = [
     "ApprovalResultState",
     "ApprovalRoleFloorError",
     "ApprovalSignInTooOldError",
+    "ApprovalTouchRequiredError",
     "ApproveDecision",
     "ApprovePolicy",
     "ChainPosition",
@@ -622,6 +624,25 @@ class ApprovalSignInTooOldError(ApprovalError):
             f"approval_request {request_id}: the sign-in is older than "
             f"{max_age_seconds} seconds; approving your own change of rights, or an edit "
             "that turns approval off or lowers a risk level, needs a newer one"
+        )
+
+
+class ApprovalTouchRequiredError(ApprovalError):
+    """The approve needs a passkey touch that names the request (#6216).
+
+    With ``APPROVAL_PRESENCE_TOUCH=required``, a ``dangerous`` or
+    ``destructive`` request is approved only with the proof of a passkey
+    touch made for it (:func:`touch_missing`). ``touch_url`` is the path of
+    the console page where the person makes the touch. REST answers ``401``
+    with it; the console shows the touch card.
+    """
+
+    def __init__(self, request_id: uuid.UUID) -> None:
+        self.request_id = request_id
+        self.touch_url = f"/ui/approvals/{request_id}/touch"
+        super().__init__(
+            "A dangerous or destructive approval needs a passkey touch for this request. "
+            f"Approve it in the web console with your passkey: {self.touch_url}"
         )
 
 
@@ -2769,6 +2790,38 @@ def fresh_sign_in_missing(
     return not -CLOCK_SKEW_SECONDS <= age <= max_age
 
 
+#: The risk levels whose approve needs a passkey touch while
+#: ``APPROVAL_PRESENCE_TOUCH`` is not ``off`` (#6215, #6216).
+TOUCH_RISK_LEVELS: Final[frozenset[str]] = frozenset({"dangerous", "destructive"})
+
+
+def touch_missing(request: ApprovalRequest, approval_auth: ApprovalAuth | None) -> bool:
+    """Whether the approve of *request* needs a passkey touch it does not have (#6216).
+
+    Only with ``APPROVAL_PRESENCE_TOUCH=required``, and only for a
+    ``dangerous`` or ``destructive`` request (:func:`approval_risk_level`; an
+    unknown level counts as ``destructive``). Then the proof must be a
+    passkey touch: method ``passkey_touch``, with what Keycloak said about
+    the touch, and a binding that names this request. No proof, the proof
+    of a sign-in only, or a touch for another request is missing (fail
+    closed). The robot login of test mode cannot touch, so it is refused
+    too. ``off`` and ``observe`` never ask.
+    """
+    from meho_backplane.settings import get_settings
+
+    if get_settings().approval_presence_touch != "required":
+        return False
+    if approval_risk_level(request) not in TOUCH_RISK_LEVELS:
+        return False
+    return (
+        approval_auth is None
+        or approval_method(approval_auth) != "passkey_touch"
+        or approval_auth.presence is None
+        or approval_auth.binding is None
+        or str(request.id) not in approval_auth.binding.request_ids
+    )
+
+
 #: The policy edits whose approved run reads the sign-in of the person who clicks.
 _POLICY_EDIT_OPS: Final[frozenset[str]] = frozenset({"policy.op_edit", "policy.op_remove_override"})
 
@@ -2957,6 +3010,10 @@ async def approve_request(
         ApprovalAskerBlockedError: The login that asked is blocked, by its
             id or its agent name, or the block list cannot be read. Nothing
             is stored, so no approval of a blocked asker's request exists.
+        ApprovalTouchRequiredError: ``APPROVAL_PRESENCE_TOUCH=required``,
+            the request is ``dangerous`` or ``destructive``, and
+            *approval_auth* is not a passkey touch that names it
+            (:func:`touch_missing`).
     """
     request, rule = await _load_pending_for_approval(
         session, request_id, operator=operator, params=params
@@ -2970,6 +3027,14 @@ async def approve_request(
     robot = _is_test_mode_robot_proof(approval_auth, operator)
     if fresh_sign_in_missing(operator, request, approval_auth):
         _raise_sign_in_too_old(request, operator)
+    if touch_missing(request, approval_auth):
+        _log().warning(
+            "approval_touch_required",
+            approval_request_id=str(request.id),
+            operator_sub=operator.sub,
+            method=approval_method(approval_auth),
+        )
+        raise ApprovalTouchRequiredError(request.id)
     if approval_auth is not None:
         # The removal of a person's own block refuses a sign-in that already
         # approved a request, and takes this lock before it reads the audit
@@ -4709,6 +4774,7 @@ async def persist_resume_result(
     dumped = _dump_result_envelope(result)
     if dumped is None:
         return
+    _log_failed_run(request_id, parked_op_id, dumped)
     if (parked_op_class or request_op_class(parked_op_id, None)) == "credential_mint":
         dumped = _without_new_credential(dumped)
     dumped = with_approval_guidance(
@@ -4727,6 +4793,28 @@ async def persist_resume_result(
             approval_request_id=str(request_id),
             exc_info=True,
         )
+
+
+def _log_failed_run(request_id: uuid.UUID, parked_op_id: str, dumped: dict[str, Any]) -> None:
+    """Log one error event when the approved run ended with ``status="error"`` (#7623).
+
+    The event holds codes and ids only, never the error text or the answer:
+    those can hold vendor text. The full answer is on the request
+    (``resume_result``) and on the audit row named by ``audit_id``.
+    """
+    if dumped.get("status") != "error":
+        return
+    extras = dumped.get("extras")
+    extras = extras if isinstance(extras, dict) else {}
+    _log().error(
+        "approval_run_failed",
+        approval_request_id=str(request_id),
+        op_id=parked_op_id,
+        error_code=extras.get("error_code"),
+        execution_outcome=extras.get("execution_outcome"),
+        has_remediation=bool(extras.get("remediation")),
+        audit_id=dumped.get("audit_id"),
+    )
 
 
 async def _write_resume_result(request_id: uuid.UUID, dumped: dict[str, Any]) -> None:

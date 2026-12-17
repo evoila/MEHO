@@ -142,7 +142,7 @@ async def test_no_built_in_operation_rises_by_a_declared_write_step() -> None:
                 no_row.append(name)
     assert sorted(raised) == []
     assert sorted(no_row) == []
-    assert [op_id for op_id in with_steps if write_steps(op_id)] == []
+    assert [op_id for op_id in with_steps if await write_steps(_TABLE_TENANT, op_id)] == []
 
 
 def test_the_checked_in_table_is_sorted_and_whole() -> None:

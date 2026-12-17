@@ -3490,6 +3490,50 @@ It uses `read_approval_result` too, so the owner check and the
 unknown id both answer `approval_request_not_found`
 ([mcp.md](mcp.md#reading-the-state-of-your-own-approval-request-mcp_own_request_status-off-by-default)).
 
+### How the one who asked reads the outcome of an approved run (#7623)
+
+The one who asked, a person or an agent, reads the outcome of the run after
+the approval. This holds also when the operation itself ended with a refusal,
+for example a step that could not read a file because the login lacks a
+right. The answer is the same one a direct call gets: the status, the error
+code, the operation's own answer and `extras.remediation`, with secrets
+hidden as in a direct call.
+
+| Front | How to read it |
+|---|---|
+| REST | `GET /api/v1/approvals/{id}/result` (`result` is the stored answer) |
+| Command line | `meho approvals result <id>` |
+| MCP | `call_operation(connector_id, op_id, approval_request_id)`, with `MCP_OWN_REQUEST_STATUS` on |
+| Web console | the request's page shows the summary (`resume_outcome`) |
+
+An agent on MCP that sends the request id as `run_id` gets a `-32602` error
+with `data.reason="run_id_is_approval_request"` and a text that names the
+way to read it: `approval_request_id` with `MCP_OWN_REQUEST_STATUS` on, the
+command line and REST with it off. Only the caller's own request in its
+tenant gets this text. A request of another person or another tenant gets the
+usual `unknown_run` (`_unknown_run_for` in `mcp/tools/_call_operation_async.py`).
+
+**The next step of a multi-step operation's own refusal.** A multi-step
+operation that ends with its own refusal returns an answer with an `error`
+issue and a `guidance` text (#3809). The dispatcher copies that `guidance`
+into `extras.remediation` (`_composite_error_guidance` in
+`operations/dispatcher.py`), the key a raised error with its own next step
+sets. So the caller reads it also when the answer is behind a result handle,
+and the audit row of the run keeps it in `payload.error`. An operation that
+sends or handles a secret gets no copy: an older connector could put vendor
+text in `guidance`, and the dispatcher never hides a `remediation` (#4854).
+
+**An error event.** When MEHO stores a run result with `status="error"`
+(`persist_resume_result`), it logs one `approval_run_failed` event at the
+`error` level. The event holds the request id, the op id, the error code,
+`execution_outcome`, whether there is a `remediation`, and the audit id of the
+run. It holds no error text and no answer.
+
+Tests: `tests/test_approval_result_surface.py` (a waiting call is approved and
+ends with a structured refusal, read on REST and MCP, with a made-up secret and
+a 2nd tenant), `tests/test_operations_dispatcher.py` and
+`tests/test_mcp_call_operation_async.py`.
+
 ## The audit row of an approved run (#3864)
 
 When a person approves a request, MEHO runs the operation. The run writes its
@@ -3501,7 +3545,8 @@ What the run row holds:
 - `method='DISPATCH'`, `path` and `payload.op_id` set to the real op (for
   example `keycloak.user.create`).
 - `payload.result_status` is `ok` or `error`. A failed run also has
-  `payload.error` with the `error_code` and the safe details (#2680).
+  `payload.error` with the `error_code` and the safe details (#2680),
+  with `remediation` when the operation named a next step (#7623).
 - `payload.approval_request_id` names the request it ran for.
 - `parent_audit_id` points at the request's `approval.request` row, next to
   the decision row (#2086). The agent-run resume sets `parent_audit_id` the
@@ -4913,13 +4958,13 @@ With `APPROVAL_PRESENCE_TOUCH=observe`, an approve of a `dangerous` or
 `destructive` request in the approval window of the console also runs a
 passkey touch. The in-order approve of a change ticket ("Approve step k
 and go on") runs no touch in this step: it approves with the sign-in
-check only, and its audit row has no `presence_observe`. Task #6216
-builds the touch on that path. The sign-in check decides. The touch is
-only recorded: a
+check only, and its audit row has no `presence_observe`. The sign-in
+check decides. The touch is only recorded: a
 failed touch never blocks the approval, and the audit row says why it
 failed. `safe` and `caution` approvals do not change. With the setting
-`off` (the default) nothing changes for anyone. Any other value stops
-the start. `/ready` shows the value as `approval_queue.presence_touch`.
+`off` (the default) nothing changes for anyone. `required` is the next
+section. Any other value stops the start. `/ready` shows the value as
+`approval_queue.presence_touch`.
 
 With the setting `off`, no touch starts and no touch that started before
 is accepted. The card step and the start give the normal approval
@@ -5126,6 +5171,53 @@ PostgreSQL that a failed start and an approve take turns.
 runs the migration forward and back on PostgreSQL with rows.
 `tests/integration/test_migration_0210_touch_limit_not_started_reasons_pg.py`
 does the same for the two reasons of the limit on started touches.
+
+## Passkey touch required (`APPROVAL_PRESENCE_TOUCH=required`, #6216)
+
+With `APPROVAL_PRESENCE_TOUCH=required`, a `dangerous` or `destructive`
+request is approved only with a good passkey touch that names it. A
+request with no stored level, or one MEHO does not know, counts as
+`destructive`. `safe` and `caution` approvals, and every reject, keep
+today's check.
+
+- **One check for every channel.** `approve_request` asks
+  `touch_missing` (`operations/approval_queue.py`). The proof must be a
+  passkey touch: method `passkey_touch`, the `presence` Keycloak gave,
+  and a `binding` whose `request_ids` hold this request. No proof, a
+  sign-in only, or a touch for another request raises
+  `ApprovalTouchRequiredError`. Nothing is stored. The robot login of
+  test mode cannot touch, so it is refused too.
+- **Console.** The touch card works as with `observe`, with two changes:
+  it has no "Approve without a passkey" button, and it says that a
+  cancel on the sign-in page approves nothing. The step that saves the
+  decision (`finish_touch`) records the touch as the proof: method
+  `passkey_touch`, `presence` (`acr`, `amr`, `auth_time` of the ID token)
+  and `binding` (the binding hash, the request ids, the card hash and the
+  challenge id). A failed touch, or one that took longer than
+  `APPROVAL_PRESENCE_TOUCH_VALID_SECONDS`, approves nothing: the result
+  page answers `401` and names the reason, and the person clicks Approve
+  again for a new match code. The plain approve route answers with the
+  banner "This approval needs your passkey." The in-order list stops at
+  such a step with one sentence; the steps before it stay approved and
+  the steps after it stay pending.
+- **REST.** `/approve` and `/decide` with `approved` answer `401` with
+  `WWW-Authenticate: Bearer error="insufficient_user_authentication",
+  acr_values="meho-touch", max_age=0` and the body
+  `{"detail": {"detail": "touch_required", "message": ..., "touch_url":
+  "/ui/approvals/{id}/touch"}}`. The approval sign-in is still checked
+  first. There is no other REST way to approve these two levels. The
+  command line hand-over to the touch link is #6217.
+- **Clock.** The ID token's `auth_time` may be up to
+  `TOUCH_CLOCK_LEEWAY_SECONDS` (1 second, `ui/auth/touch_token.py`)
+  before the challenge was made, so a Keycloak clock a little behind
+  MEHO does not fail a good touch.
+- **Not yet in this step.** The 24-hour wait for a new passkey (#6219),
+  standing grants, run approvals and rights changes (#6220), and the
+  command line (#6217).
+
+Tests: `tests/test_approval_touch_required.py` (console),
+`tests/test_api_v1_approvals_touch_required.py` (REST and the service
+check), and one case in `tests/test_ui_approvals_in_order.py`.
 
 ## Limits on approval steps per person (#6218)
 
@@ -5840,6 +5932,12 @@ on `require_approvals_access` alone — so a `service` principal (for
 example an add-on's approval bridge) still lists the tenant queue. The gate removes
 only machine kinds: the `approver` capability model (#3243) and the seniority
 self-approval rules are preserved unchanged for **human** principals.
+
+**A passkey touch for dangerous and destructive approvals (#6216).** With
+`APPROVAL_PRESENCE_TOUCH=required`, REST approves no `dangerous` or
+`destructive` request: `/approve` and `/decide` answer `401`
+`touch_required` with the console link of the touch in `touch_url`. See
+"Passkey touch required" above.
 
 **Approve needs a person's token of the approval client (#3979, #5515).**
 An approval is a person's decision. A normal session is enough for it. On

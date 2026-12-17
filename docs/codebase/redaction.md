@@ -1075,6 +1075,17 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
   text that is not the one the route has now. And it fails when a text
   names another person than the one who asked at "Show value", or when
   one of these refusals says that the approval is still usable.
+- **Whole-path test.** `tests/integration/test_secret_value_whole_path_pg.py`
+  proves the rule through the running backplane. It starts the app under
+  uvicorn, a dev Vault and PostgreSQL, and puts one made-up value into
+  Vault. It sends real requests with signed logins: `vault.kv.read` over
+  REST and MCP by a person, an agent and a service login, with and without
+  `reveal_secret`; `meho operation call` with the CLI built from the
+  checkout; the removed REST fetch route; and the console value page with
+  an old and a fresh second sign-in, and from a person of a second tenant.
+  After each test the value must be in no answer body or header, no CLI
+  output, no log line and no row of any table. Only the one value page
+  answer of the person who asked may hold it.
 - **Audit stamp.** `reveal_secret_var` (bound with the same token/finally
   discipline as `policy_decision_var`) lands as `payload['reveal_secret']`
   on the audit row of every secret read (`True` = values asked for,

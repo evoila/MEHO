@@ -55,7 +55,6 @@ from meho_backplane.operations import dispatch
 from meho_backplane.operations._preview_steps import preview_step_verdict
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.composite import run_governed_subop
-from meho_backplane.operations.declared_effects import record_declared_effect
 from meho_backplane.operations.step_level import step_check
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.operations.write_steps import (
@@ -67,6 +66,7 @@ from meho_backplane.operations.write_steps import (
 from meho_backplane.policy.stamp import take_rule
 from tests import _composite_wait_audit_helpers as h
 from tests import _custom_policy_run_steps_helpers as c
+from tests._declared_rows import store_step_row
 from tests._grant_rows import seed_grant_row
 from tests._people_behind_helpers import give_service_a_known_person
 from tests._step_lists import declare_steps
@@ -183,7 +183,7 @@ async def _register_read_run(
         embedding_service=stub,
     )
     await h.store_step_rows(_CONNECTOR, (_GET_READ,), level="safe")
-    record_declared_effect(_CONNECTOR, _GET_READ, "read", changes_rights=False, credential="none")
+    await store_step_row(_CONNECTOR, _GET_READ, "read")
     await h.register_composite(session, _READ_RUN, "read_run", safety_level="safe", module=__name__)
 
 
@@ -422,18 +422,33 @@ async def test_the_grant_of_another_tenant_does_not_make_the_read_step_wait(
     assert preview["policy_verdict"] == "auto-execute", preview["policy_reason"]
 
 
-def test_a_read_declared_by_another_version_is_no_read_for_this_call(
+async def test_a_read_declared_by_another_version_is_no_read_for_this_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     declare_steps(monkeypatch, _READ_RUN, _CONNECTOR, (_GET_READ,))
-    record_declared_effect(_CONNECTOR, _GET_READ, "read", changes_rights=False, credential="none")
+    await store_step_row(_CONNECTOR, _GET_READ, "read")
 
     step = WriteStep(_CONNECTOR, _GET_READ)
-    assert declared_read_steps(_READ_RUN, _CONNECTOR) == [step]
-    assert declared_write_steps(_READ_RUN, _CONNECTOR) == []
+    tenant = h.TENANT_ID
+    assert await declared_read_steps(tenant, _READ_RUN, _CONNECTOR) == [step]
+    assert await declared_write_steps(tenant, _READ_RUN, _CONNECTOR) == []
     # The other version declares no read: for a call on it the step is a write.
-    assert declared_read_steps(_READ_RUN, _OTHER_CONNECTOR) == []
-    assert declared_write_steps(_READ_RUN, _OTHER_CONNECTOR) == [step]
+    assert await declared_read_steps(tenant, _READ_RUN, _OTHER_CONNECTOR) == []
+    assert await declared_write_steps(tenant, _READ_RUN, _OTHER_CONNECTOR) == [step]
+
+
+async def test_a_read_step_is_a_write_for_a_tenant_whose_own_row_declares_no_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second tenant's own row of the step declares no effect: the step is a write for it."""
+    declare_steps(monkeypatch, _READ_RUN, _CONNECTOR, (_GET_READ,))
+    await store_step_row(_CONNECTOR, _GET_READ, "read")
+    await store_step_row(_CONNECTOR, _GET_READ, None, tenant_id=_OTHER_TENANT)
+
+    step = WriteStep(_CONNECTOR, _GET_READ)
+    assert await declared_read_steps(h.TENANT_ID, _READ_RUN, _CONNECTOR) == [step]
+    assert await declared_read_steps(_OTHER_TENANT, _READ_RUN, _CONNECTOR) == []
+    assert await declared_write_steps(_OTHER_TENANT, _READ_RUN, _CONNECTOR) == [step]
 
 
 # ---------------------------------------------------------------------------

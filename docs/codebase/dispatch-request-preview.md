@@ -305,7 +305,8 @@ connector lists for the operation (`governed_subops_for`, the list behind
 list declared for the operation counts, and each step is checked on the
 connector of the call and on the connector its list names; the stricter
 answer counts (see [policy.md](policy.md)). It
-skips each step whose own registered row declares the effect `read`, no
+skips each step whose stored row (the one the tenant's call would use: its
+own row first, then the built-in row) declares the effect `read`, no
 change of rights and no credential write or mint
 (`is_declared_read` in `operations/declared_effects.py`); the step's id
 does not decide, and a step with no row or no declared effect is checked.

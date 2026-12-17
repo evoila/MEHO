@@ -321,6 +321,76 @@ async def test_unknown_mismatched_or_foreign_run_is_unknown_run(
         assert _invalid_params_reason(response) == "unknown_run"
 
 
+async def _insert_request(*, sub: str, tenant_id: uuid.UUID = OPERATOR_TENANT_ID) -> uuid.UUID:
+    """A waiting approval request of *sub* in *tenant_id*."""
+    from meho_backplane.operations._validate import compute_params_hash
+    from meho_backplane.operations.approval_queue import create_pending_request
+
+    params = {"name": "node-a"}
+    caller = Operator(
+        sub=sub,
+        name="Caller",
+        email=None,
+        raw_jwt="<test-raw-jwt>",
+        tenant_id=tenant_id,
+        tenant_role=TenantRole.OPERATOR,
+    )
+    async with get_sessionmaker()() as session:
+        request = await create_pending_request(
+            session,
+            operator=caller,
+            connector_id=_CONNECTOR,
+            op_id=_OP,
+            target=None,
+            params=params,
+            params_hash=compute_params_hash(params),
+        )
+        await session.commit()
+        return request.id
+
+
+@pytest.mark.parametrize("own_request_status", [False, True])
+@pytest.mark.parametrize("client_with_operator", [TenantRole.OPERATOR], indirect=True)
+async def test_own_approval_request_id_as_run_id_names_the_way_to_read_it(
+    client_with_operator: tuple[TestClient, Operator],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    own_request_status: bool,
+) -> None:
+    """An agent sent its approval request id as ``run_id`` (#7623): the answer names the read."""
+    monkeypatch.setenv("MCP_OWN_REQUEST_STATUS", "true" if own_request_status else "false")
+    get_settings.cache_clear()
+    client, operator = client_with_operator
+    request_id = await _insert_request(sub=operator.sub)
+
+    response = _call(client, {"connector_id": _CONNECTOR, "op_id": _OP, "run_id": str(request_id)})
+
+    assert _invalid_params_reason(response) == "run_id_is_approval_request"
+    message = response.json()["error"]["message"]
+    assert "is the id of your approval request, not of an async run" in message
+    if own_request_status:
+        assert f"`approval_request_id: {request_id}`" in message
+    else:
+        assert f"`meho approvals result {request_id}`" in message
+        assert f"`GET /api/v1/approvals/{request_id}/result`" in message
+
+
+@pytest.mark.parametrize("client_with_operator", [TenantRole.OPERATOR], indirect=True)
+async def test_other_persons_or_tenants_request_id_as_run_id_is_unknown_run(
+    client_with_operator: tuple[TestClient, Operator],  # noqa: F811
+) -> None:
+    """A request of another person, or of the same login name in a 2nd tenant, tells nothing."""
+    client, operator = client_with_operator
+    other_person = await _insert_request(sub="someone-else")
+    other_tenant = await _insert_request(sub=operator.sub, tenant_id=uuid.uuid4())
+
+    for request_id in (other_person, other_tenant):
+        response = _call(
+            client, {"connector_id": _CONNECTOR, "op_id": _OP, "run_id": str(request_id)}
+        )
+        assert _invalid_params_reason(response) == "unknown_run"
+        assert "approval request" not in response.json()["error"]["message"]
+
+
 @pytest.mark.parametrize("client_with_operator", [TenantRole.OPERATOR], indirect=True)
 def test_async_with_run_id_is_refused(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811

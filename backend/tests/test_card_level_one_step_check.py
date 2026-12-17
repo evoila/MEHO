@@ -222,7 +222,7 @@ async def test_a_run_on_either_connector_counts_the_step_of_both_lists_at_the_st
     assert marked.level == "dangerous"
     assert f"step_always_waits:{_STEP}" in marked.reasons
     assert marked.always_waits
-    assert sorted(declared_write_steps(_RUN)) == sorted(
+    assert sorted(await declared_write_steps(g._TENANT, _RUN)) == sorted(
         WriteStep(connector_id, _STEP) for connector_id in _CONNECTORS.values()
     )
 
@@ -347,7 +347,7 @@ async def test_the_preview_checks_a_step_on_the_connector_of_its_list_and_of_the
     for product in _CONNECTORS:
         await _add_step_row(product, "caution")
     person = g._person("previewer", TenantRole.OPERATOR)
-    assert declared_write_steps(_RUN) == [WriteStep(g._OTHER_CONNECTOR, _STEP)]
+    assert await declared_write_steps(g._TENANT, _RUN) == [WriteStep(g._OTHER_CONNECTOR, _STEP)]
 
     found = await preview_step_verdict(
         operator=person, op_id=_RUN, connector_id=g._CONNECTOR, target=None
