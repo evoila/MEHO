@@ -235,7 +235,11 @@ def test_an_agent_create_with_a_bad_target_is_422_and_makes_no_row(target_scope:
     assert _count(AgentPermission) == 0
 
 
-@pytest.mark.parametrize("target_scope", ["", "*", str(uuid.uuid4())])
+#: A fixed id, so every xdist worker collects the same test ids.
+_A_TARGET_ID = "3f2b8c1e-5a4d-4e6f-9b7a-2c1d0e9f8a7b"
+
+
+@pytest.mark.parametrize("target_scope", ["", "*", _A_TARGET_ID])
 def test_an_agent_create_with_a_good_target_opens_the_card(target_scope: str) -> None:
     touch = _GrantTouch()
 
