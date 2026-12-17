@@ -38,6 +38,7 @@ import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware import Middleware
 from structlog.testing import capture_logs
 
@@ -66,6 +67,7 @@ from meho_backplane.ui.auth.touch_token import (
     check_touch_claims,
 )
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
+from meho_backplane.ui.error_pages import web_http_exception_handler
 from meho_backplane.ui.routes.approvals.touch_result import TOUCH_RESULT_TEXT
 from tests._console_app import build_console_app, console_app, console_app_guard
 from tests.conftest import make_rsa_keypair, mint_token, public_jwks
@@ -1208,6 +1210,99 @@ def test_with_the_switch_off_a_checked_touch_is_refused(monkeypatch: pytest.Monk
     touch.resume.assert_not_awaited()
     (row,) = _challenges()
     assert row.used_at is None
+
+
+_PAGE_LOAD = {"accept": "text/html,application/xhtml+xml", "sec-fetch-dest": "document"}
+_EXPIRED_LINE = "This sign-in or touch link expired. Nothing was approved."
+
+
+def _with_error_pages(touch: _Touch) -> TestClient:
+    """The browser of *touch*, on a console app with the error handler of ``main``.
+
+    The shared test console app has no app-level error handler, so the
+    page is checked on one that has it. The flows live in the shared
+    store, so the cookies of *touch* carry over.
+    """
+    app = build_console_app()
+    app.add_exception_handler(StarletteHTTPException, web_http_exception_handler)
+    client = TestClient(app, base_url="https://testserver", follow_redirects=False)
+    client.cookies = touch.client.cookies
+    return client
+
+
+def _assert_recovery_page(response: Any) -> None:
+    """A browser got the recovery page with both ways back, not raw JSON."""
+    assert response.status_code == 400, response.text
+    assert response.headers["content-type"].startswith("text/html")
+    assert _EXPIRED_LINE in response.text
+    assert 'href="/ui/auth/login"' in response.text
+    assert 'href="/ui/approvals"' in response.text
+
+
+def test_an_expired_touch_return_shows_the_recovery_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The return from Keycloak comes after the flow is gone: a page, and nothing approved."""
+    touch = _Touch()
+    touch.begin()
+    with (
+        respx.mock(assert_all_called=False) as router,
+        touch.signed_in(),
+        patch(_RESUME_DISPATCH, touch.resume),
+    ):
+        _mock_oidc_metadata(router, jwks=public_jwks(touch.key))
+        response = _with_error_pages(touch).get(
+            "/ui/auth/callback?code=touch-code&state=gone-state", headers=_PAGE_LOAD
+        )
+    _assert_recovery_page(response)
+    assert _request_status(touch.rid) == _PENDING
+    touch.resume.assert_not_awaited()
+
+
+def test_a_used_touch_link_shows_the_recovery_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next step loaded a second time, as a page: the recovery page, nothing saved twice."""
+    touch = _Touch()
+    challenge = touch.begin()
+    page = touch.back(monkeypatch, touch.answer(touch.id_token(challenge)))
+    _switch_off(monkeypatch)
+    address = _finish_address(page.text)
+    touch.client.cookies.set(SESSION_COOKIE_NAME, str(touch.session_id))
+    with (
+        respx.mock(assert_all_called=False),
+        touch.signed_in(),
+        patch(_RESUME_DISPATCH, touch.resume),
+    ):
+        browser = _with_error_pages(touch)
+        response = browser.get(address, headers=_PAGE_LOAD)
+        fetched = browser.get(address, headers={"accept": "application/json"})
+    _assert_recovery_page(response)
+    # A script that asks for JSON keeps the machine-readable code.
+    assert fetched.status_code == 400
+    assert fetched.json() == {"detail": "authorization_state_expired"}
+    assert _request_status(touch.rid) == _PENDING
+    touch.resume.assert_not_awaited()
+
+
+def test_a_touch_link_moved_to_another_tenants_request_shows_the_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A touch of tenant A sent to a request of tenant B: the page, and neither is approved."""
+    touch = _Touch()
+    challenge = touch.begin()
+    page = touch.back(monkeypatch, touch.answer(touch.id_token(challenge)))
+    _seed_tenant(_TENANT_B, "tenant-b")
+    other_tenant_request = _seed_touch_request(tenant_id=_TENANT_B)
+    address = _finish_address(page.text).replace(str(touch.rid), str(other_tenant_request))
+    touch.client.cookies.set(SESSION_COOKIE_NAME, str(touch.session_id))
+    with (
+        respx.mock(assert_all_called=False),
+        touch.signed_in(),
+        patch(_RESUME_DISPATCH, touch.resume),
+    ):
+        response = _with_error_pages(touch).get(address, headers=_PAGE_LOAD)
+    _assert_recovery_page(response)
+    assert str(other_tenant_request) not in response.text
+    assert _request_status(touch.rid) == _PENDING
+    assert _request_status(other_tenant_request) == _PENDING
+    touch.resume.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
