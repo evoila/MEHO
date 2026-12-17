@@ -4055,7 +4055,9 @@ passkeys.</p>
 check decides, as it does without the touch. A failed or skipped
 touch never blocks the approval: the audit row says what happened.
 With <code>required</code> the touch decides: a <code>dangerous</code> or <code>destructive</code>
-request is approved only with a good touch that names it.</p>
+request, a change of rights, a standing grant change and a run
+approval list with a <code>dangerous</code> operation go through only with a
+good touch made for them.</p>
 </div>
 <h3 id="which-approvals-ask-for-it">Which approvals ask for it<a class="headerlink" href="#which-approvals-ask-for-it" title="Permanent link">&para;</a></h3>
 <ul>
@@ -4064,14 +4066,35 @@ request is approved only with a good touch that names it.</p>
 <li>Only while an admin has set <code>APPROVAL_PRESENCE_TOUCH</code> to <code>observe</code> or
   <code>required</code> (see <a href="#for-admins-turn-the-touch-on">For admins: turn the touch on</a>).</li>
 </ul>
+<p>With <code>required</code>, these need a touch too:</p>
+<ul>
+<li>A <a href="#changes-of-rights">change of rights</a>, at every risk level, also a
+  <code>safe</code> or <code>caution</code> one. The rule that only an Admin approves it, in
+  the web console, stays.</li>
+<li>Creating, raising or revoking a standing grant of a service or an
+  agent. Only the console's <strong>Permission grants</strong> page
+  (<code>https://&lt;meho-host&gt;/ui/grants</code>) runs this touch. The card shows the
+  grant change and a match code. A REST call answers <code>401</code> with a link
+  to that page, and the MCP tools refuse.</li>
+<li>Starting grants of an agent. When you register an agent principal or
+  create or edit an agent definition, a starting grant pick that adds
+  grants (<code>read-everything</code> or <code>read-targets</code>) is refused with
+  <code>touch_required</code>: REST answers <code>401</code>, the MCP tools and the console
+  show an error, and nothing is made. Start with <code>none</code>, then add the
+  grants on the <strong>Permission grants</strong> page with your passkey.</li>
+<li>A run approval list that holds a <code>dangerous</code> operation (see
+  <a href="#when-the-approve-needs-your-passkey">When the approve needs your passkey</a>).</li>
+</ul>
 <p>These approvals do not ask for a touch:</p>
 <ul>
-<li><code>safe</code> and <code>caution</code> approvals.</li>
+<li><code>safe</code> and <code>caution</code> approvals (with <code>required</code>, except a change of
+  rights).</li>
 <li>A reject, at any risk level.</li>
 <li>With <code>observe</code>: the in-order approve of a change ticket (<strong>Approve
   step k and go on</strong>), and an approve on the command line or over REST.
   These approve with the sign-in check only. With <code>required</code>, the
-  in-order list stops at a <code>dangerous</code> or <code>destructive</code> step, and the
+  in-order list stops at a <code>dangerous</code> or <code>destructive</code> step or a
+  change of rights, and the
   command line hands the approve over to a touch link (see
   <a href="#when-the-approve-needs-your-passkey">When the approve needs your passkey</a>).</li>
 </ul>
@@ -4136,7 +4159,19 @@ no such button: add a passkey first, or ask another person to approve.</p>
 <li>anything today about who may approve. The approve rule decides that,
   as before (see <a href="#who-may-approve">Who may approve</a>).</li>
 </ul>
-<p>On the audit ledger, the <code>approval.decision</code> row of a console approve
+<p>With <code>required</code>, the <code>approval.decision</code> row of an approve records the
+touch as the proof: its <code>approval_auth</code> block has the method
+<code>passkey_touch</code>, a <code>presence</code> part (what Keycloak said about the touch)
+and a <code>binding</code> part (the hash the touch was bound to, the request ids
+and the touch's <code>challenge_id</code>). A grant change keeps the same parts in
+<code>grant_touch</code> on its own audit row. There the touch is bound to the
+grant change card you saw: <code>binding</code> has its <code>card_hash</code>, and
+<code>request_ids</code> is <code>[]</code>.</p>
+<p>An approve of a run approval list writes the same <code>approval_auth</code>
+block on the <code>run_approval.approve</code> audit row. Its <code>binding</code> has
+<code>request_ids: ["run_approval:&lt;id&gt;"]</code>. The <code>approval.decision</code> rows of
+the requests the list later approves on its own do not carry the touch.</p>
+<p>With <code>observe</code>, the <code>approval.decision</code> row of a console approve
 with a touch has <code>presence_observe</code> in its <code>approval_auth</code> block:
 <code>result</code> is <code>ok</code>, or the reason the touch failed, and <code>challenge_id</code>
 names the touch. A touch that could not start (Keycloak did not answer,
@@ -4175,7 +4210,7 @@ your chart values, then restart MEHO:</p>
 </tr>
 <tr>
 <td><code>required</code></td>
-<td>A <code>dangerous</code> or <code>destructive</code> request is approved only with a good touch that names it, in the console, over REST and on the command line. REST answers <code>401</code> with the link of the touch page.</td>
+<td>A <code>dangerous</code> or <code>destructive</code> request, a change of rights, a standing grant change and a run approval list with a <code>dangerous</code> operation go through only with a good touch made for them, in the console, over REST and on the command line. REST answers <code>401</code> with the link of the touch page.</td>
 </tr>
 </tbody>
 </table>
