@@ -197,18 +197,18 @@ def test_read_only_role_excludes_operator_floor_tools(
 ) -> None:
     """An op outside the identity's perms is NOT callable (#810 AC).
 
-    The three meta-tools carry an ``OPERATOR`` floor; a ``read_only``
-    identity ranks below it, so even with every tool explicitly listed in the
-    spec, none register — the intersection (spec ∩ identity perms) is empty.
-    To prove the gate is *role-driven* (not a blanket 'read_only gets
-    nothing'), one catalog entry is patched down to a ``READ_ONLY`` floor and
-    must then register for the same identity.
+    The meta-tools carry an ``OPERATOR`` floor, except ``preview_operation``,
+    which every role may call (the policy gate decides). A ``read_only``
+    identity ranks below the rest, so even with every tool explicitly listed
+    in the spec, only the preview registers. To prove the gate is
+    *role-driven*, one more catalog entry is patched down to a ``READ_ONLY``
+    floor and must then register for the same identity.
     """
     spec = {"meta_tools": list(META_TOOL_NAMES)}
     read_only = _make_operator(role=TenantRole.READ_ONLY, sub="op-read-only")
 
-    # Every catalog tool floors at OPERATOR -> read_only sees nothing.
-    assert resolve_agent_tools(spec, read_only) == []
+    # Every other catalog tool floors at OPERATOR -> read_only sees only the preview.
+    assert _tool_names(resolve_agent_tools(spec, read_only)) == {"preview_operation"}
 
     # An OPERATOR identity, same spec -> full surface (the tools ARE callable
     # for a role that meets the floor).
@@ -231,7 +231,7 @@ def test_read_only_role_excludes_operator_floor_tools(
     )
     monkeypatch.setattr(toolset_mod, "_META_TOOL_CATALOG", patched)
     relaxed_tools = resolve_agent_tools(spec, read_only)
-    assert _tool_names(relaxed_tools) == {"list_operation_groups"}
+    assert _tool_names(relaxed_tools) == {"list_operation_groups", "preview_operation"}
 
 
 def test_tenant_admin_sees_all_operator_floor_tools() -> None:
@@ -531,10 +531,10 @@ def test_missing_and_disabled_tools_are_reported_apart() -> None:
 
 
 def test_read_only_role_gets_no_governed_discovery_tool() -> None:
-    """The five adapters all have an OPERATOR floor."""
+    """The adapters have an OPERATOR floor, except the preview, where the policy gate decides."""
     read_only = _make_operator(role=TenantRole.READ_ONLY, sub="op-read-only")
     tools = resolve_agent_tools({}, read_only)
-    assert not (_tool_names(tools) & _DISCOVERY_TOOLS)
+    assert _tool_names(tools) & _DISCOVERY_TOOLS == {"preview_operation"}
 
 
 @pytest.mark.parametrize("name", DISCOVERY_META_TOOL_NAMES)

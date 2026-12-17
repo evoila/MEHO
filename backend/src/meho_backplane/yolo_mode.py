@@ -155,6 +155,7 @@ async def _write_start_audit_row(settings: Settings, host: str) -> uuid.UUID:
                 operator_sub=TEST_MODE_SYSTEM_SUB,
                 tenant_id=None,
                 event_class=AuditEventClass.SECURITY_EVENT,
+                audit_query=False,
                 method="INTERNAL",
                 path=TEST_MODE_AUDIT_PATH,
                 status_code=200,

@@ -52,9 +52,7 @@ from meho_backplane.connectors.targets.ops import (
     targets_register_card_warnings,
 )
 from meho_backplane.connectors.targets.probe import (
-    TARGETS_PROBE_OP_ID,
     register_targets_probe_operation,
-    targets_probe_preflight,
 )
 from meho_backplane.connectors.targets.update import (
     TARGETS_UPDATE_OP_ID,
@@ -65,7 +63,6 @@ from meho_backplane.connectors.targets.update import (
 from meho_backplane.op_classes import declare_wait_when_set
 from meho_backplane.operations._preview import (
     register_card_warnings,
-    register_permission_preflight,
     register_preview_builder,
     register_preview_builder_switch,
 )
@@ -90,7 +87,6 @@ register_preview_builder_switch(TARGETS_REGISTER_OP_ID, lambda: get_settings().p
 # The agent's preview of targets.register opens only with PREVIEW_TYPED_WRITES
 # on, although every call waits for approval.
 register_preview_needs_switch(TARGETS_REGISTER_OP_ID)
-register_permission_preflight(TARGETS_PROBE_OP_ID, targets_probe_preflight)
 # The card shows the realm warnings of the target as it will be after the write.
 register_card_warnings(TARGETS_REGISTER_OP_ID, targets_register_card_warnings)
 register_card_warnings(TARGETS_UPDATE_OP_ID, targets_update_card_warnings)

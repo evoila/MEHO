@@ -53,6 +53,7 @@ RAISED_LINES: Final[dict[str, str]] = {
     "inside_meho": "Raised: inside MEHO",
     "cannot_be_undone": "Raised: the call cannot be undone",
     "imported_by_table": "Raised: by what the operation does",
+    "imported_changes_rights": "Raised: the operation changes rights",
     "highest_step": "Raised: a step of the operation has a higher level",
     "unknown_is_destructive": "Raised: MEHO does not know the level",
     "raised_by_tenant": "Raised: this tenant set a higher level for the operation",

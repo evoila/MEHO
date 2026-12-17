@@ -353,6 +353,7 @@ from meho_backplane.db.models import (
 from meho_backplane.flight_recorder import attach_agent_trace_handle
 from meho_backplane.flight_recorder import capture as flight_recorder_capture
 from meho_backplane.no_store import mark_answer_holds_secret
+from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
 from meho_backplane.operations._after_gate import AfterGateCheck, checks_after_gate
 from meho_backplane.operations._audit import (
     AuditCommitError,
@@ -548,6 +549,7 @@ from meho_backplane.operations.grant_approval import nobody_approves_reason
 from meho_backplane.operations.license_reads import is_license_read
 from meho_backplane.operations.op_class_of import (
     descriptor_op_class,
+    is_audit_query_op,
     note_ran_op_class,
     write_note_op_class,
 )
@@ -585,6 +587,11 @@ from meho_backplane.operations.shutdown_drain import (
     track_operation,
 )
 from meho_backplane.operations.switch_params import schema_for_checks
+from meho_backplane.operations.target_param import (
+    DeclaredTargetGoneError,
+    declared_target,
+    declared_target_param,
+)
 from meho_backplane.operations.uncertain_outcome import (
     UNCERTAIN_OUTCOME,
     changes_target,
@@ -836,6 +843,9 @@ async def _resolve_connector_instance(
         if refusal is not None:
             return None, *refusal
         return get_or_create_connector_instance(cls), None, None
+    if declared_target_param(descriptor.op_id) is not None:
+        # The op changes the target in MEHO's registry; no connector runs it.
+        return None, None, None
     if descriptor.source_kind in ("typed", "composite") and target is not None:
         cls, label, exc_message = resolve_connector_or_label(target)
         if label is not None:
@@ -1638,6 +1648,28 @@ def _composite_error_summary(error_code: str, envelope: dict[str, Any]) -> str:
     return error_code
 
 
+def _composite_error_guidance(
+    descriptor: EndpointDescriptor, envelope: dict[str, Any]
+) -> str | None:
+    """The ``guidance`` of a composite terminal-error envelope, for ``extras.remediation``.
+
+    The envelope's ``guidance`` says what to do next (for example the right
+    the login likely lacks). It becomes ``extras.remediation``, so the audit
+    row of the run keeps it like the next step of a raised error (#7623).
+    ``None`` for an operation that sends or handles a secret: an older
+    connector could copy vendor text into ``guidance``, and the dispatcher
+    never hides a ``remediation`` (the rule of #4854). The envelope has
+    passed the error cleanup already.
+    """
+    op_class = descriptor_op_class(descriptor)
+    if op_class in CREDENTIAL_OP_CLASSES or sends_secret(
+        descriptor.op_id, descriptor.tags, op_class
+    ):
+        return None
+    guidance = envelope.get("guidance")
+    return guidance if isinstance(guidance, str) and guidance else None
+
+
 async def _reduce_composite_error_envelope(
     full_envelope: dict[str, Any],
     *,
@@ -1752,11 +1784,13 @@ async def _reduce_and_audit_composite_error(
             reason="error_redaction_failed",
         )
         error_summary = error_code
+        remediation = None
         envelope, delivery = None, "unavailable"
         redaction = redaction.model_copy(update={"raw": fingerprint_value(redaction.raw)})
     else:
         full_envelope: dict[str, Any] = redaction.redacted
         error_summary = _composite_error_summary(error_code, full_envelope)
+        remediation = _composite_error_guidance(descriptor, full_envelope)
         envelope, handle, delivery = await _reduce_composite_error_envelope(
             full_envelope,
             op_id=op_id,
@@ -1775,6 +1809,7 @@ async def _reduce_and_audit_composite_error(
             duration_ms=duration_ms,
             handle=handle,
             delivery=delivery,
+            remediation=remediation,
         ),
         audit_id=audit_id,
         operator=operator,
@@ -2273,6 +2308,21 @@ async def _run_branch_with_error_handling(
             operator=operator,
             descriptor=descriptor,
             target=target,
+            params=params,
+            params_hash=params_hash,
+            duration_ms=duration_ms,
+        )
+    except DeclaredTargetGoneError as gone:
+        # #8039: the target the params name went away, or out of the view,
+        # while the handler ran. The answer is the one of a new call, and
+        # the row names no target, as for a call whose target is not there.
+        duration_ms = _elapsed_ms(started)
+        return await _audit_error_and_return(
+            gone.answer.model_copy(update={"duration_ms": duration_ms}),
+            audit_id=audit_id,
+            operator=operator,
+            descriptor=descriptor,
+            target=None,
             params=params,
             params_hash=params_hash,
             duration_ms=duration_ms,
@@ -4795,7 +4845,8 @@ async def dispatch(
             if not_started is not None:
                 return not_started
             caller_payload: dict[str, Any] = {}
-            apply_caller_block(caller_payload, operator)
+            audit_query = is_audit_query_op(op_id)
+            apply_caller_block(caller_payload, operator, audit_query=audit_query)
             async with track_operation(
                 op_id=op_id,
                 connector_id=connector_id,
@@ -4804,6 +4855,7 @@ async def dispatch(
                 approved_run=_approved,
                 caller=caller_columns(operator),
                 caller_payload=caller_payload,
+                audit_query=audit_query,
             ):
                 return await _dispatch_now(
                     operator=operator,
@@ -4895,6 +4947,12 @@ async def _dispatch_now(
             target=target,
             params_hash=params_hash,
         )
+    # #8039: an op that names its target in a param finds it below, before
+    # the policy gate. The target checks of a connector-bound op here do not
+    # apply to it; a target the call carries is only compared with that one.
+    carried_target = target
+    if declared_target_param(op_id) is not None:
+        target = None
     # #4139: an op that needs a target (every ingested op, or a typed op
     # bound to a connector) and got none fails here with one clear line,
     # before the catalog guard, the policy gate or a wait for approval.
@@ -4980,6 +5038,10 @@ async def _dispatch_now(
     # journal entry: it decides whether the entry may keep the result.
     note_child_op_class(op_id, op_class)
     secret_read = op_class == "credential_read" or hides_secret_values(op_id)
+    if declared_target_param(op_id) is not None:
+        target, no_target = await declared_target(operator, op_id, carried_target, params)
+        if no_target is not None:
+            return no_target.model_copy(update={"duration_ms": _elapsed_ms(started)})
     # --- Steps 3, 3.4, 3.5 and the reveal refusal: the checks before the gate.
     # One function, shared with the preview of a ``reveal_secret`` call. The
     # refusal of a reveal gets its row below, with the reveal choice bound.
@@ -5259,7 +5321,7 @@ async def _dispatch_now(
             # change again: its own run is refused with the Reader sentence.
             requester_runs = _requester_runs_approved_call(operator)
             role_denial, role_code = (
-                (reader_change_denial(operator, descriptor, params), INSUFFICIENT_ROLE)
+                (await reader_change_denial(operator, descriptor, params), INSUFFICIENT_ROLE)
                 if requester_runs
                 else (role_floor_denial(op_id, operator.effective_tenant_role), ROLE_INSUFFICIENT)
             )

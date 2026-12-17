@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -40,7 +41,13 @@ from meho_backplane.api.v1.approvals import _proposed_effect_for
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.targets.ops import TARGETS_REGISTER_OP_ID
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
+from meho_backplane.db.models import (
+    ApprovalRequest,
+    EndpointDescriptor,
+    GraphEdge,
+    GraphNode,
+    Tenant,
+)
 from meho_backplane.mcp.tools.approvals import _effect_for
 from meho_backplane.operations import _preview, dispatch, effect_sentence, reset_dispatcher_caches
 from meho_backplane.operations._request_preview import preview_dispatch
@@ -148,6 +155,55 @@ _CASES: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
         ),
     ),
 }
+
+#: The node ``topology.delete_node`` deletes, and the link ``topology.unannotate``
+#: removes, in :data:`_CASES`.
+_DELETE_NODE_ID = uuid.UUID("8d0b8a5e-8a4e-4c55-9d1f-0b8e0c1d7834")
+_UNANNOTATE_EDGE_ID = uuid.UUID("3f2d0f1e-4b8a-4c1e-9a55-0e2b7c9d7834")
+
+
+async def seed_topology_cases(tenant_id: uuid.UUID) -> None:
+    """Store, in *tenant_id*, every node and link the ``topology.*`` cases name.
+
+    A topology write is checked against the stored graph before it waits for
+    approval, so a call on a node or link that is not there is refused at once.
+    The node to delete is one a person made, with no target and no link; the
+    link to remove is one a person made too.
+    """
+    now = datetime.now(UTC)
+
+    def node(name: str, **extra: Any) -> GraphNode:
+        fields: dict[str, Any] = {"id": uuid.uuid4(), "kind": "service", "name": name} | extra
+        return GraphNode(
+            tenant_id=tenant_id,
+            target_id=None,
+            properties={},
+            discovered_by="test",
+            first_seen=now,
+            **fields,
+        )
+
+    names = ("svc-a", "db-a", "a", "b", "c", "d", "app-x", "db-x")
+    nodes = {name: node(name) for name in names}
+    async with get_sessionmaker()() as session:
+        session.add_all(nodes.values())
+        session.add(node("old-node", id=_DELETE_NODE_ID, source="curated"))
+        await session.flush()
+        session.add(
+            GraphEdge(
+                id=_UNANNOTATE_EDGE_ID,
+                tenant_id=tenant_id,
+                from_node_id=nodes["app-x"].id,
+                to_node_id=nodes["db-x"].id,
+                kind="depends-on",
+                source="curated",
+                properties={},
+                discovered_by="test",
+                first_seen=now,
+            )
+        )
+        await session.commit()
+
 
 #: The one undo sentence a text may hold.
 _NO_UNDO = "MEHO cannot undo this change."
@@ -337,6 +393,7 @@ async def test_a_sent_value_wins_over_the_default() -> None:
 async def test_a_parked_call_stores_the_sentence_on_its_approval_request() -> None:
     """The whole call: an agent's ``topology.delete_node`` waits; its request holds the sentence."""
     await _rows()
+    await seed_topology_cases(_TENANT)
     # An agent needs a grant. With it, the call waits for a person.
     await give_read_everything(_TENANT, "agent:sentence")
     params = {"node_id": "8d0b8a5e-8a4e-4c55-9d1f-0b8e0c1d7834"}
@@ -353,6 +410,29 @@ async def test_a_parked_call_stores_the_sentence_on_its_approval_request() -> No
     sentence = row.proposed_effect["preview"][SENTENCE_KEY]
     assert "MEHO checks that the node 8d0b8a5e-8a4e-4c55-9d1f-0b8e0c1d7834" in sentence
     assert "no live link still uses it" in sentence
+
+
+@pytest.mark.asyncio
+async def test_a_node_of_another_tenant_is_refused_and_nothing_waits() -> None:
+    """The same node id stored only in a second tenant: the call is refused at once."""
+    await _rows()
+    other = uuid.uuid4()
+    async with get_sessionmaker()() as session:
+        session.add(Tenant(id=other, slug="t-other-7834", name="Other"))
+        await session.commit()
+    await seed_topology_cases(other)
+    await give_read_everything(_TENANT, "agent:sentence")
+    result = await dispatch(
+        operator=_operator(PrincipalKind.AGENT),
+        connector_id="topology-graph-1.x",
+        op_id="topology.delete_node",
+        target=None,
+        params={"node_id": str(_DELETE_NODE_ID)},
+    )
+    assert result.status == "error"
+    assert "NodeNotFoundForDeleteError" in (result.error or "")
+    async with get_sessionmaker()() as session:
+        assert (await session.execute(select(ApprovalRequest))).scalars().all() == []
 
 
 async def _card(op_id: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -530,7 +610,7 @@ async def test_the_unjoin_summary_and_description_promise_no_undo() -> None:
     )
 
 
-_DELETE_PARAMS = {"node_id": "8d0b8a5e-8a4e-4c55-9d1f-0b8e0c1d7834"}
+_DELETE_PARAMS = {"node_id": str(_DELETE_NODE_ID)}
 
 
 async def _park_delete_node() -> ApprovalRequest:
@@ -559,6 +639,7 @@ def _agent_reads(row: ApprovalRequest) -> tuple[Any, Any]:
 @pytest.mark.asyncio
 async def test_with_the_switch_off_an_agent_reads_the_request_as_without_the_text() -> None:
     await _rows()
+    await seed_topology_cases(_TENANT)
     op_id = "topology.delete_node"
     without_text = {
         "builders": patch.dict(_preview._PREVIEW_BUILDERS),

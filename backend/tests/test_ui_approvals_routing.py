@@ -114,13 +114,18 @@ def test_there_is_no_for_you_tab() -> None:
 
 
 def test_the_bell_counts_every_pending_request() -> None:
-    """Also the requests this person may not approve: a Reader approves nothing."""
+    """Also the requests this person may not approve: a Reader approves nothing.
+
+    The Reader has the ``approver`` flag, so the bell shows a count; a
+    Reader without it gets none (``tests/test_reader_approval_pages_parity.py``).
+    """
     _seed_tenant(_TENANT_A, "tenant-a")
     _routed("demo.network.change", ["Admins"])
     _routed("demo.compute.change", ["Operators"])
 
     code, body = _get(
-        "/ui/approvals/badge", _operator(tenant_id=_TENANT_A, role=TenantRole.READ_ONLY)
+        "/ui/approvals/badge",
+        _operator(tenant_id=_TENANT_A, role=TenantRole.READ_ONLY, approver=True),
     )
 
     assert code == 200, body

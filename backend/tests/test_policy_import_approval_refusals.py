@@ -39,9 +39,12 @@ from meho_backplane.connectors.policy.apply import (
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.operations._preview import approved_preview_var
+from meho_backplane.operations.approval_handoff import discard as discard_handoff
+from meho_backplane.operations.approval_queue import RightsChangeApprovalError
 from meho_backplane.operations.secondary_target_policy import bind_approved_requester
 from meho_backplane.ui.routes.approvals import routes as approval_routes
 
+from . import _approval_address_helpers as address
 from . import _install_limits_helpers as h
 from ._install_limits_helpers import (
     client_fixture,  # noqa: F401
@@ -96,6 +99,46 @@ async def test_the_run_of_an_install_import_refuses_a_person_who_is_not_a_platfo
             )
     finally:
         approved_preview_var.reset(bound)
+    assert await h.stored_install() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_an_import_whose_inputs_are_in_the_encrypted_store_is_approved_and_runs(
+    embedding: AsyncMock,
+) -> None:
+    """A file with an address that holds a secret part keeps its inputs off the row."""
+    await h.setup_ops(embedding)
+    content = h.FILE_L + "# copied from " + address.with_query("sig") + "\n"
+    asked = await h.dispatch_apply(h.person("platform-a", web=False), content)
+    assert asked.status == "awaiting_approval", asked
+    (request,) = await h.requests()
+    assert request.params is None
+    assert request.execution_handle is not None
+    assert address.VALUE not in repr(request.proposed_effect)
+
+    result = await h.approve(request.id, h.person("platform-b"))
+
+    assert result.status == "ok", result
+    assert await h.limit() == "dangerous"
+    assert address.VALUE not in repr((await h.requests())[0].proposed_effect)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("switch_on")
+async def test_an_import_whose_stored_inputs_cannot_be_read_is_not_approved(
+    embedding: AsyncMock,
+) -> None:
+    await h.setup_ops(embedding)
+    content = h.FILE_L + "# copied from " + address.with_query("sig") + "\n"
+    await h.dispatch_apply(h.person("platform-a", web=False), content)
+    (request,) = await h.requests()
+    async with get_sessionmaker()() as session, session.begin():
+        await discard_handoff(session, request.id, request.tenant_id)
+
+    with pytest.raises(RightsChangeApprovalError):
+        await h.approve(request.id, h.person("platform-b"))
+
     assert await h.stored_install() is None
 
 

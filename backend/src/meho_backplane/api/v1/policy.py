@@ -227,7 +227,9 @@ async def _plan(
 
 
 def _bind_audit(op_id: str, op_class: str) -> None:
-    structlog.contextvars.bind_contextvars(audit_op_id=op_id, audit_op_class=op_class)
+    structlog.contextvars.bind_contextvars(
+        audit_op_id=op_id, audit_op_class=op_class, row_is_audit_query=False
+    )
 
 
 @router.post("/validate", response_model=PolicyValidateResponse, openapi_extra=_FILE_BODY)
@@ -439,9 +441,6 @@ def _asker(operator: Operator, body: PolicyExplainBody) -> Operator:
         )
     if body.principal != "person":
         raise _unprocessable("principal works only with groups.")
-    if operator.effective_tenant_role == TenantRole.READ_ONLY:
-        # The same role the preview and the call need.
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
     if body.via is None:
         return operator
     if not is_human_principal(operator):

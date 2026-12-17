@@ -601,7 +601,10 @@ target registration) is documented in
   intentionally **no bulk-revoke op** (the vault skill's loudest
   Don't-rule). Token accessors are non-secret reference handles, so they
   are not redacted (`revoke_accessor` / `lookup_accessor` param /
-  `list_accessors` response classify `other`).
+  `list_accessors` response classify `other`). A revoked token cannot
+  come back, so `revoke_accessor` declares that a person approves each
+  call (`declare_per_call_approval` in `ops_token.py`): no standing grant
+  and no run approval covers it.
 
   `lookup_accessor` (#2844, Initiative #2833) reads one token's metadata
   by its accessor (Vault's `POST /v1/auth/token/lookup-accessor`) —

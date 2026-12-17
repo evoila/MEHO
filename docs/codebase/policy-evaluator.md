@@ -88,7 +88,7 @@ no delete sign. It reads the code's own values, so an admin's edit never
 looks like the code's mark. The caller-address check reads the stored
 schema, as the approval floor does, so a field that a switch hides still
 counts. A delete sign is the code's `destructive` level, the HTTP verb
-`DELETE`, the `destructive` tag or a delete name. The delete names are the
+`DELETE` or a delete name. The delete names are the
 built-in list `STANDING_GRANT_DELETE_PATTERNS` (`delete_names.py`); an
 install cannot change it. It reads no database. The step rule of an
 approved run reads it (`_only_plain_mark` in

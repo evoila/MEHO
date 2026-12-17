@@ -1,0 +1,5 @@
+## Note
+A login with the Reader role may call an operation over REST (`POST /api/v1/operations/call`), MCP (`call_operation`) and the web console call form, and may preview one (`POST /api/v1/operations/preview`, `preview_operation`, the console preview). The policy decides as for every caller: a `safe` read runs at once, and a read above `safe` waits for a person. A Reader's change is refused as before, with `insufficient_role` and the Reader sentence, and nothing waits. `meho policy explain` for oneself gives a Reader the answer of the call. MCP lists `call_operation` and `preview_operation` for a Reader. The approval pages of the web console now answer a Reader with `403 insufficient_role`, as `/api/v1/approvals` does; a Reader's approve or reject click gets the same refusal instead of the dialog again, and the bell shows a Reader no count. See https://evoila.github.io/meho/latest/install/keycloak-realm/.
+
+## Action
+No action. A script that read a Reader's `403 insufficient_role` on a `safe` read now gets the result of the read. A Reader who read approval requests in the web console needs the Operator role for that.

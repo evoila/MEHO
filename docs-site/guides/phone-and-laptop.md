@@ -234,6 +234,12 @@ On the command line, `meho approvals approve` opens the browser, and its
 login page offers the passkey too. If you have a one-time code, that
 login still asks for the code after the passkey.
 
+When your admin has turned on the passkey touch, the approve of a
+`dangerous` or `destructive` request in the console shows a card with
+a match code and a **Touch to approve** button. Approving on the phone
+works best: the phone's passkey does the touch. See
+[Approving with a passkey touch](approvals-and-break-glass.md#approving-with-a-passkey-touch).
+
 ### A lost or new device
 
 - **Lost device:** sign in on another device. On the account page, under

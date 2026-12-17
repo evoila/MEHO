@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from meho_backplane.op_classes import declare_card_reads_no_secret_ref
 from meho_backplane.operations._preview import PreviewContext, register_preview_builder
 
 
@@ -97,6 +98,10 @@ async def _userpass_update_password_preview(ctx: PreviewContext) -> dict[str, An
 
 def _register_vault_userpass_preview_builders() -> None:
     """Wire the two userpass preview builders. Called at import time."""
+    # A call with password_secret_ref waits for a person (x-meho-secret-ref).
+    # This card shows the mount and the user, never the named password, so
+    # the card keeps it (meho_backplane.operations.secret_ref).
+    declare_card_reads_no_secret_ref(("vault.auth.userpass.write",))
     register_preview_builder("vault.auth.userpass.write", _userpass_write_preview)
     register_preview_builder(
         "vault.auth.userpass.update_password", _userpass_update_password_preview

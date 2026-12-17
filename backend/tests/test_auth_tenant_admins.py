@@ -29,7 +29,7 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.auth.tenant_admins import (
     LOGIN_REALM_APPROVER,
     NO_ADMIN,
-    ONLY_ONE_ADMIN,
+    NO_PLATFORM_ADMIN,
     RIGHTS_CHANGE_GUIDE_URL,
     admin_count,
     only_admin_note,
@@ -58,8 +58,8 @@ _RIGHTS_OP = "demo.rights.change"
 _FULL_NOTE = (
     "A platform admin must approve this change. It is in MEHO's own login realm, in "
     "`master` or in the target's admin realm, or MEHO could not make sure that it is not. "
-    "You can approve it yourself only if you are a platform admin and asked for it in the "
-    "web console. MEHO found no other platform admin in this tenant. See "
+    "A platform admin who asked for it may approve it themselves. "
+    "MEHO found no platform admin in this tenant. See "
     "https://evoila.github.io/meho/latest/guides/approvals-and-break-glass/"
     "#changes-of-rights-need-another-admin"
 )
@@ -317,23 +317,38 @@ async def test_the_count_is_kept_and_not_known_only_briefly(
 # --- the note --------------------------------------------------------------------------
 
 
-def _known(monkeypatch: pytest.MonkeyPatch, ids: set[str] | None) -> None:
+def _known(monkeypatch: pytest.MonkeyPatch, ids: set[str] | None, *, platform: bool = True) -> None:
+    """The admins MEHO reads: *ids*, all platform admins, or with *platform* false none of them."""
+
     async def read(*_args: object) -> tenant_admins._Admins | None:
-        return None if ids is None else tenant_admins._Admins(frozenset(ids), frozenset(ids))
+        if ids is None:
+            return None
+        return tenant_admins._Admins(frozenset(ids), frozenset(ids if platform else ()))
 
     monkeypatch.setattr(tenant_admins, "_read", read)
 
 
-async def test_the_note_for_the_only_admin_holds_the_sentences_and_the_link(
+async def test_the_note_for_no_platform_admin_holds_the_sentences_and_the_link(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _known(monkeypatch, {_ADMIN_A})
+    _known(monkeypatch, {_ADMIN_A}, platform=False)
     note = await only_admin_note(_TENANT, _ADMIN_A.upper())
     assert (
         note
         == _FULL_NOTE
-        == f"{LOGIN_REALM_APPROVER} {ONLY_ONE_ADMIN} See {RIGHTS_CHANGE_GUIDE_URL}"
+        == f"{LOGIN_REALM_APPROVER} {NO_PLATFORM_ADMIN} See {RIGHTS_CHANGE_GUIDE_URL}"
     )
+    assert "web console" not in note
+    assert "second" not in note
+
+
+async def test_the_only_platform_admin_asks_and_gets_no_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One platform admin is enough: they may approve their own change, so no warning shows."""
+    _known(monkeypatch, {_ADMIN_A})
+    assert await only_admin_note(_TENANT, _ADMIN_A) is None
+    assert await only_admin_note(_TENANT, _ADMIN_A.upper()) is None
 
 
 async def test_the_note_for_no_admin_says_so_and_holds_the_link(
@@ -423,10 +438,10 @@ async def _ask(
     )
 
 
-async def test_the_only_admin_asks_for_a_change_of_rights_and_reads_the_sentence(
+async def test_a_tenant_with_no_platform_admin_asks_for_a_change_of_rights_and_reads_the_note(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _known(monkeypatch, {_ADMIN_A})
+    _known(monkeypatch, {_ADMIN_A}, platform=False)
     result = await _ask(monkeypatch)
     assert result.status == "awaiting_approval"
     assert result.error == (
@@ -480,13 +495,13 @@ async def test_a_step_with_no_admin_reads_no_admin(monkeypatch: pytest.MonkeyPat
         (set(), f"{NO_ADMIN} See {RIGHTS_CHANGE_GUIDE_URL}"),
         ({_ADMIN_A}, _FULL_NOTE),
     ],
-    ids=["no admin", "one admin"],
+    ids=["no admin", "no platform admin"],
 )
 async def test_the_approved_retry_note_for_each_count(
     monkeypatch: pytest.MonkeyPatch, ids: set[str], note: str
 ) -> None:
     """Only the sentence that is false for an approved request goes; the rest stays."""
-    _known(monkeypatch, ids)
+    _known(monkeypatch, ids, platform=False)
     returned = await only_admin_note(_TENANT, _ADMIN_A)
     result = result_awaiting_approval(
         _RIGHTS_OP, uuid.uuid4(), 1.0, note=returned, already_approved=True
@@ -546,7 +561,7 @@ async def test_the_note_shows_only_for_a_change_of_rights_in_the_login_realm(
     monkeypatch: pytest.MonkeyPatch, op_id: str, grant: dict[str, Any] | None, has_note: bool
 ) -> None:
     _grant_op(monkeypatch)
-    _known(monkeypatch, {_ADMIN_A})
+    _known(monkeypatch, {_ADMIN_A}, platform=False)
     note = await rights_change_note(_request(op_id, grant))
     assert note == (_FULL_NOTE if has_note else None)
 
@@ -598,7 +613,7 @@ async def test_a_step_of_a_multi_step_operation_gets_the_note(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _grant_op(monkeypatch)
-    _known(monkeypatch, {_ADMIN_A})
+    _known(monkeypatch, {_ADMIN_A}, platform=False)
     operator = Operator(
         sub=_ADMIN_A,
         raw_jwt="<jwt>",
@@ -677,7 +692,7 @@ def _render(template: str, envelope: dict[str, Any]) -> str:
 def test_the_console_answer_shows_the_note(template: str, marker: str) -> None:
     html = _render(template, _waiting(_NOTE))
     assert marker in html
-    assert ONLY_ONE_ADMIN in html
+    assert NO_PLATFORM_ADMIN in html
     assert RIGHTS_CHANGE_GUIDE_URL in html
 
 
@@ -686,7 +701,7 @@ def test_the_console_answer_without_a_note_is_unchanged(template: str) -> None:
     envelope = _waiting(None)
     html = _render(template, envelope)
     assert "approval-note" not in html
-    assert ONLY_ONE_ADMIN not in html
+    assert NO_PLATFORM_ADMIN not in html
     # The note is escaped like any other text.
     with_markup = _render(template, _waiting("<b>a & b</b>"))
     assert "&lt;b&gt;a &amp; b&lt;/b&gt;" in with_markup
@@ -703,7 +718,7 @@ def test_the_classify_page_shows_the_note() -> None:
     }
     html = template.render(error=None, preview=None, form={}, requested=requested)
     assert "data-classify-approval-note" in html
-    assert ONLY_ONE_ADMIN in html
+    assert NO_PLATFORM_ADMIN in html
     plain = template.render(
         error=None, preview=None, form={}, requested=requested | {"approval_note": None}
     )
@@ -746,15 +761,15 @@ async def test_a_tenant_admin_alone_is_no_platform_admin() -> None:
 @pytest.mark.parametrize(
     ("tenant_side", "platform", "asker", "shows"),
     [
-        ([_ADMIN_A], [_PLATFORM_P], _PLATFORM_P, True),
-        ([_ADMIN_A], [_PLATFORM_P], _PLATFORM_P.upper(), True),
+        ([_ADMIN_A], [_PLATFORM_P], _PLATFORM_P, False),
+        ([_ADMIN_A], [_PLATFORM_P], _PLATFORM_P.upper(), False),
         ([_ADMIN_A], [_PLATFORM_P, _PLATFORM_Q], _PLATFORM_P, False),
         ([_ADMIN_A], [_PLATFORM_P], _ADMIN_A, False),
         ([_ADMIN_A, _ADMIN_B], [], _ADMIN_A, True),
         ([_ADMIN_A], [], "user-operator", True),
     ],
     ids=[
-        "one platform admin asks, a tenant admin is the other admin",
+        "the only platform admin asks and may approve it",
         "the asker id in upper case",
         "two platform admins",
         "a tenant admin asks and a platform admin can approve",
@@ -789,7 +804,31 @@ async def test_the_note_of_a_change_the_asker_never_approves_has_no_self_approva
         "`master` or in the target's admin realm, or MEHO could not make sure that it is not. "
         f"MEHO found no other platform admin in this tenant. See {RIGHTS_CHANGE_GUIDE_URL}"
     )
-    assert "approve it yourself" not in note
+    assert "approve it themselves" not in note
+
+
+async def test_a_change_the_asker_never_approves_gets_no_note_with_a_second_platform_admin() -> (
+    None
+):
+    with respx.mock(assert_all_called=False) as mock:
+        _mount_realm(mock, [_ADMIN_A], [_PLATFORM_P, _PLATFORM_Q])
+        note = await only_admin_note(_TENANT, _PLATFORM_P, asker_never_approves=True)
+    assert note is None
+
+
+async def test_a_platform_admin_of_another_tenant_does_not_count() -> None:
+    """The second tenant's platform admin group does not make the asker's note go away."""
+    other = _group(
+        "g-other-admins", {"tenant_id": [str(_OTHER_TENANT)], "tenant_role": ["tenant_admin"]}
+    )
+    with respx.mock(assert_all_called=False) as mock:
+        _mount(
+            mock,
+            [_admins_group(), other],
+            {"g-admins": [_user(_ADMIN_A)], "g-other-admins": [_user(_PLATFORM_P)]},
+        )
+        note = await only_admin_note(_TENANT, _ADMIN_A)
+    assert note == _FULL_NOTE
 
 
 @pytest.mark.parametrize("member", [{"username": "no-id"}, {"id": "", "username": "empty"}])

@@ -320,8 +320,9 @@ async def test_the_agents_own_approved_probe_uses_the_recorded_profile() -> None
 
     ran = await _approve_and_run(request_id, _login("p-approver", web_session=True))
 
+    # The request records the target: the run answers it is no longer there.
     assert ran.status != "ok", ran
-    assert "no_target" in _error_text(ran)
+    assert ran.extras["error_code"] == "target_gone_since_approval", ran
     assert _PROBED == []
     assert await _stored_result(row.id) is None
 
@@ -368,8 +369,8 @@ async def test_a_session_with_a_profile_probes_no_target_outside_it(by: str) -> 
 async def test_a_hosted_agent_probes_no_target_outside_its_connector_list(by: str) -> None:
     """A hosted agent that may use only the target registry, in a session with no MCP profile.
 
-    The request that waits shows nothing of the target, and the run is the
-    one of a name or id with no target.
+    The call gets the answer of a name or id with no target and does not
+    wait, and so does the run.
     """
     row = await _seed(f"listed-out-{by}")
     agent = _login("agent:hosted", PrincipalKind.AGENT)
@@ -387,15 +388,15 @@ async def test_a_hosted_agent_probes_no_target_outside_its_connector_list(by: st
             _approved=True,
         )
 
+    await give_known_person(agent)
     with connector_limit(_REGISTRY_ONLY):
-        request_id = await _wait(agent, value)
+        call = await call_operation(agent, _args(value))
         hidden, no_target = await run(value), await run(missing)
     async with get_sessionmaker()() as session:
-        request = await session.get_one(ApprovalRequest, request_id)
-    card = json.dumps(request.proposed_effect)
+        assert (await session.execute(select(ApprovalRequest))).first() is None
 
-    assert "requester_denied" not in card
-    assert row.host not in card
+    assert call["extras"]["error_code"] == "no_target", call
+    assert row.host not in json.dumps(call)
     assert hidden.status == "error", hidden
     assert _cut(hidden, value=value) == _cut(no_target, value=missing)
     assert row.host not in json.dumps(hidden.model_dump(mode="json"))
@@ -444,7 +445,7 @@ async def test_a_target_that_leaves_the_profile_during_the_probe_stores_nothing(
     assert hidden.status == "error", hidden
     assert "no_target" in _error_text(hidden)
     assert _cut(hidden, value=row.name) == _cut(asked_again, value=row.name)
-    assert twin.name in _error_text(hidden)
+    assert twin.name in str(hidden.extras["matches"])
     assert "no_target" in _error_text(no_target)
     assert row.host not in json.dumps(hidden.model_dump(mode="json"))
     assert await _stored_result(row.id) is None
@@ -488,6 +489,7 @@ async def test_a_probe_target_that_leaves_the_view_is_not_in_the_audit_row(by: s
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": TARGETS_PROBE_OP_ID},
+        audit_query=False,
     )
     async with get_sessionmaker()() as session:
         audit = await session.get_one(AuditLog, audit_id)

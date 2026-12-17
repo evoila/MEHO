@@ -140,6 +140,11 @@ func mockBackplane(t *testing.T, routes map[string]mockHandler) *httptest.Server
 			h(w, r)
 			return
 		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/touch-link") {
+			// A MEHO with APPROVAL_PRESENCE_TOUCH off: no passkey touch (#6217).
+			writeJSON(t, w, http.StatusConflict, map[string]string{"detail": "touch_not_required"})
+			return
+		}
 		t.Errorf("mockBackplane: unhandled route %s", key)
 		w.WriteHeader(http.StatusNotFound)
 	}))

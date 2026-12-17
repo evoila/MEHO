@@ -30,6 +30,8 @@ from __future__ import annotations
 from typing import Any, Final, NamedTuple
 from weakref import WeakSet
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations._lookup import parse_connector_id
 from meho_backplane.operations.declared_effects import is_declared_read
@@ -96,10 +98,12 @@ def is_step_row(row: Any) -> bool:
     return row in _STEP_ROWS
 
 
-def is_write_step(connector_id: str, op_id: str) -> bool:
-    """True when the declared step *op_id* of *connector_id* is a write step.
+async def is_write_step(
+    tenant_id: Any, connector_id: str, op_id: str, *, session: AsyncSession | None = None
+) -> bool:
+    """True when the declared step *op_id* of *connector_id* is a write step for *tenant_id*.
 
-    A step whose own registered row is a declared read
+    A step whose row (the one the tenant's call would use) is a declared read
     (:func:`~meho_backplane.operations.declared_effects.is_declared_read`)
     is no write step; its id does not decide. A step with no row or no
     declared effect is one, and so is a declared read that writes or makes
@@ -109,11 +113,15 @@ def is_write_step(connector_id: str, op_id: str) -> bool:
     # Imported late: the policy code imports the modules that import this one.
     from meho_backplane.operations.op_policy import writes_a_credential
 
-    return not is_declared_read(connector_id, op_id) or writes_a_credential(op_id)
+    if writes_a_credential(op_id):
+        return True
+    return not await is_declared_read(tenant_id, connector_id, op_id, session=session)
 
 
-def declared_write_steps(op_id: str, call_connector_id: str | None = None) -> list[WriteStep]:
-    """Every listed write step of *op_id*, at every level, each once per list.
+async def declared_write_steps(
+    tenant_id: Any, op_id: str, call_connector_id: str | None = None
+) -> list[WriteStep]:
+    """Every listed write step of *op_id* for *tenant_id*, at every level, each once per list.
 
     Every list declared for *op_id* counts
     (:mod:`~meho_backplane.operations.governed_subops`).
@@ -137,7 +145,7 @@ def declared_write_steps(op_id: str, call_connector_id: str | None = None) -> li
                     continue
                 step = WriteStep(surface.connector_id, step_op_id)
                 checked_on = (surface.connector_id, call_connector_id or surface.connector_id)
-                if step not in steps and any(is_write_step(c, step_op_id) for c in checked_on):
+                if step not in steps and await _write_on_any(tenant_id, checked_on, step_op_id):
                     steps.append(step)
                 if step_op_id not in seen:
                     # A step with its own lists: check their steps too.
@@ -146,6 +154,14 @@ def declared_write_steps(op_id: str, call_connector_id: str | None = None) -> li
     return steps
 
 
-def write_steps(op_id: str) -> list[str]:
+async def _write_on_any(tenant_id: Any, connector_ids: tuple[str, str], op_id: str) -> bool:
+    """True when *op_id* is a write step on one of *connector_ids* (:func:`is_write_step`)."""
+    for connector_id in dict.fromkeys(connector_ids):
+        if await is_write_step(tenant_id, connector_id, op_id):
+            return True
+    return False
+
+
+async def write_steps(tenant_id: Any, op_id: str) -> list[str]:
     """The op ids of :func:`declared_write_steps`, in the same order."""
-    return [step.op_id for step in declared_write_steps(op_id)]
+    return [step.op_id for step in await declared_write_steps(tenant_id, op_id)]

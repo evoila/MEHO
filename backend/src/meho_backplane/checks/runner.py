@@ -183,6 +183,7 @@ from meho_backplane.operations.failed_call import (
 )
 from meho_backplane.operations.meta_tools import _resolve_target_or_error
 from meho_backplane.operations.reducer import FullResultCapture, full_result_capture_var
+from meho_backplane.operations.secret_ref import call_sets_secret_ref
 from meho_backplane.operations.shutdown_drain import is_draining
 from meho_backplane.scheduler.cron import (
     InvalidCronExpressionError,
@@ -537,7 +538,7 @@ async def _safe_tier_floor(snap: _SensorSnapshot) -> AssertionOutcome | None:
         # A ``safe`` write (for example a GitHub ticket write) needs no
         # approval, but it is not a read: never run it on a tick.
         return _unknown_outcome("op_is_write_at_dispatch", safety_level=descriptor.safety_level)
-    if call_always_waits(snap.op_id, snap.params):
+    if call_always_waits(snap.op_id, snap.params) or call_sets_secret_ref(descriptor, snap.params):
         # A call that waits for a person on every call (a read inside a
         # guest, for example) never runs on a tick, and never fills the
         # approval queue with a request per tick.

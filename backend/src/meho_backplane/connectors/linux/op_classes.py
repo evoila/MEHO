@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 from meho_backplane.op_classes import (
+    declare_card_reads_no_secret_ref,
     declare_credential_check,
     declare_op_classes,
     declare_root_shell,
@@ -108,3 +109,8 @@ def sysctl_write_can_run_a_program(params: Mapping[str, Any]) -> bool:
 # or run approval covers it. A plain tuning key with a number keeps the
 # rules of linux.sysctl.write.
 declare_credential_check("linux.sysctl.write", sysctl_write_can_run_a_program)
+
+# A call that sets the ref input waits for a person (x-meho-secret-ref). The
+# card hooks of these ops show the ref or read the target, never the named
+# secret, so the card keeps them (meho_backplane.operations.secret_ref).
+declare_card_reads_no_secret_ref(("linux.script.run",))

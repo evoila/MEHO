@@ -387,11 +387,11 @@ async def test_a_plain_side_needs_a_platform_admin_when_a_protected_name_has_an_
 
 
 #: The one-admin note on a waiting request, word for word.
-_ONE_ADMIN_NOTE = (
+_NO_PLATFORM_ADMIN_NOTE = (
     "A platform admin must approve this change. It is in MEHO's own login realm, in "
     "`master` or in the target's admin realm, or MEHO could not make sure that it is not. "
-    "You can approve it yourself only if you are a platform admin and asked for it in the "
-    "web console. MEHO found no other platform admin in this tenant. See "
+    "A platform admin who asked for it may approve it themselves. "
+    "MEHO found no platform admin in this tenant. See "
     "https://evoila.github.io/meho/latest/guides/approvals-and-break-glass/"
     "#changes-of-rights-need-another-admin"
 )
@@ -428,7 +428,7 @@ def _count_side_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_secret_move_registered")
 @pytest.mark.parametrize("write", _SIDES, ids=["sink", "source"])
-async def test_a_plain_side_with_an_accented_admin_realm_waits_with_the_one_admin_note(
+async def test_a_plain_side_with_an_accented_admin_realm_waits_with_the_platform_admin_note(
     write: _Write,
     fake: _FakeKeycloak,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -436,10 +436,10 @@ async def test_a_plain_side_with_an_accented_admin_realm_waits_with_the_one_admi
     _protect_accented(monkeypatch, "admin-realm")
     monkeypatch.setattr(tenant_admins, "_kept", {})
 
-    async def _only_the_asker(*_args: object) -> tenant_admins._Admins:
-        return tenant_admins._Admins(frozenset({_REQUESTER}), frozenset({_REQUESTER}))
+    async def _no_platform_admin(*_args: object) -> tenant_admins._Admins:
+        return tenant_admins._Admins(frozenset({_REQUESTER}), frozenset())
 
-    monkeypatch.setattr(tenant_admins, "_read", _only_the_asker)
+    monkeypatch.setattr(tenant_admins, "_read", _no_platform_admin)
     vault = install_fake_client(monkeypatch)
     side_calls = _count_side_calls(monkeypatch)
     fake.realm = _OTHER_REALM
@@ -454,9 +454,9 @@ async def test_a_plain_side_with_an_accented_admin_realm_waits_with_the_one_admi
     )
 
     assert result.status == "awaiting_approval"
-    assert result.extras["approval_note"] == _ONE_ADMIN_NOTE
+    assert result.extras["approval_note"] == _NO_PLATFORM_ADMIN_NOTE
     assert result.error is not None
-    assert result.error.endswith(_ONE_ADMIN_NOTE)
+    assert result.error.endswith(_NO_PLATFORM_ADMIN_NOTE)
     async with get_sessionmaker()() as session:
         rows = (await session.execute(select(ApprovalRequest))).scalars().all()
     assert [(row.op_id, row.status) for row in rows] == [

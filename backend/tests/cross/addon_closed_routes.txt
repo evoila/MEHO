@@ -137,6 +137,7 @@ POST /api/v1/approvals/{request_id}/approve
 POST /api/v1/approvals/{request_id}/decide
 POST /api/v1/approvals/{request_id}/outcome-check
 POST /api/v1/approvals/{request_id}/reject
+POST /api/v1/approvals/{request_id}/touch-link
 POST /api/v1/ask_docs
 POST /api/v1/audit/class-counts
 POST /api/v1/audit/query

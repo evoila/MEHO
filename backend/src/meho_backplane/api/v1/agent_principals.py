@@ -148,6 +148,7 @@ async def list_agent_principals(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AgentPrincipalService()
     principals = await service.list_(
@@ -168,6 +169,7 @@ async def show_agent_principal(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AgentPrincipalService()
     entry = await service.get(operator.tenant_id, name)
@@ -199,6 +201,7 @@ async def register_agent_principal(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["register"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_principal_name=body.name,
         **audit_fields(body.starting_grants),
     )
@@ -255,6 +258,7 @@ async def revoke_agent_principal(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["revoke"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_principal_name=name,
     )
     service = AgentPrincipalService()

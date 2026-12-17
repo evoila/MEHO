@@ -6940,7 +6940,7 @@
           "knowledge"
         ],
         "summary": "Create Kb",
-        "description": "Create or update one kb entry under the operator's tenant.\n\nAn update names the revision it read in ``expected_revision``;\na write that does not name the current revision answers 409\n``stale_revision`` and changes nothing.\n\n``tenant_admin`` only -- ``operator`` role gets 403 via\n:func:`require_role`. Invalid slug shape (regex miss) surfaces as\n422 ``invalid_slug``; same status code Pydantic uses for shape\nfailures so callers can branch on 4xx uniformly. A write that\nchanges neither body nor metadata pays only an ``updated_at``\nbump; a change to the metadata alone adds a revision but embeds\nnothing again.\n\nStatus code (#1845 ask 1): the service reports whether the slug\nwas genuinely new. This handler returns **201 Created** only for a\nfresh slug and **200 OK** when an existing row was overwritten in\nplace -- ``201`` for an in-place mutation is REST-incorrect, and\nthe response body already differentiates the two cases (preserved\n``id`` + ``created_at`` on overwrite). The decorator declares\n``201`` as the default so OpenAPI advertises the create path;\n``response.status_code`` is reset to ``200`` on the overwrite path\n(FastAPI lets an injected :class:`Response` override the declared\ncode while still applying ``response_model``).\n\nCross-principal overwrite is wiki-like and intentional (any\n``tenant_admin`` may replace any other's row in-tenant); this\nhandler adds no ownership gate. It does pass ``operator.sub`` as\n``actor_sub`` so the service stamps ``created_by_sub`` /\n``last_updated_by_sub`` into the entry's ``metadata`` -- the entry\nis then self-describing about authorship on every read surface.\n\nBinds ``audit_op_id=\"kb.create\"`` + ``audit_op_class=\"write\"``\nbefore the substrate call. ``audit_slug`` is bound so the audit\nlog payload (and the broadcast ``params``) carries the slug\nthat was created. The body content is NOT bound -- the audit\nrow is for the operation, not the document content (which lives\nin the ``documents`` table and is recoverable via ``kb.show``).\n\nA new slug is first checked for similar entries\n(:func:`~meho_backplane.kb.similar.check_new_entry`). When some exist\nand ``create_anyway`` is not set, nothing is written and the answer\nis **409** with a :class:`KbSimilarCheck`. ``dry_run`` writes nothing\nand answers **200** with a :class:`KbSimilarCheck`.",
+        "description": "Create or update one kb entry under the operator's tenant.\n\nAn update names the revision it read in ``expected_revision``;\na write that does not name the current revision answers 409\n``stale_revision`` and changes nothing.\n\n``tenant_admin`` only -- ``operator`` role gets 403 via\n:func:`require_role`. Invalid slug shape (regex miss) surfaces as\n422 ``invalid_slug``; same status code Pydantic uses for shape\nfailures so callers can branch on 4xx uniformly. A write that\nchanges neither body nor metadata pays only an ``updated_at``\nbump; a change to the metadata alone adds a revision but embeds\nnothing again.\n\nStatus code: **201 Created** for a new slug, **200 OK** when an\nexisting row was overwritten in place (the answer keeps its ``id`` and\n``created_at``). The decorator declares ``201``; the injected\n:class:`Response` sets ``200`` on the overwrite path.\n\nCross-principal overwrite is wiki-like and intentional (any\n``tenant_admin`` may replace any other's row in-tenant); this\nhandler adds no ownership gate. It does pass ``operator.sub`` as\n``actor_sub`` so the service stamps ``created_by_sub`` /\n``last_updated_by_sub`` into the entry's ``metadata`` -- the entry\nis then self-describing about authorship on every read surface.\n\nBinds ``audit_op_id=\"kb.create\"``, ``audit_op_class=\"write\"`` and\n``audit_slug``, so the audit row and the broadcast ``params`` carry the\nslug. The body is NOT bound: it lives in the ``documents`` table\n(``kb.show`` reads it).\n\nA new slug is first checked for similar entries\n(:func:`~meho_backplane.kb.similar.check_new_entry`). When some exist\nand ``create_anyway`` is not set, nothing is written and the answer\nis **409** with a :class:`KbSimilarCheck`. ``dry_run`` writes nothing\nand answers **200** with a :class:`KbSimilarCheck`.",
         "operationId": "create_kb_api_v1_kb_post",
         "parameters": [
           {
@@ -13755,7 +13755,7 @@
           "approvals"
         ],
         "summary": "Approve Approval Request",
-        "description": "Approve a pending request and re-dispatch the original operation.\n\nThe ``params`` body must be the original params unchanged; the service\nre-hashes them and rejects with 422 on a mismatch. On a successful\napproval the original dispatch is re-executed and the result returned.\n\nAsync governed dispatch (#3079): with ``async: true`` the decision is\nstill recorded + audited synchronously, but the resumed op is dispatched\non a background task and the route returns HTTP 202 + a durable run\nhandle (``{\"run_id\", \"status\": \"pending\", \"async\": true}``) instead of\nblocking for the resumed op's full duration. The resume runs through the\nsame exactly-one-resumer claim + approved-run checks + audit path the inline\nresume uses. Default (``async`` absent / false) is byte-identical to the\npre-#3079 inline resume below.\n\nHTTP status codes:\n\n* 200 \u2014 approved + re-dispatched successfully (sync).\n* 202 \u2014 approved; resume launched in the background (``async: true``).\n* 401 \u2014 ``approval_sign_in_required``: the token is not a person's\n  token of the approval client (``azp``). ``meho approvals approve``\n  opens the browser sign-in that gives such a token; a stored\n  ``meho login`` token, an MCP token, an API token or an agent token\n  never approves. Nothing else about the sign-in is asked: one sign-in\n  approves any number of requests, also ``destructive`` ones. The\n  answer carries\n  ``WWW-Authenticate: Bearer error=\"insufficient_user_authentication\"``\n  with ``max_age`` (RFC 9470). The request stays pending.\n* 403 \u2014 caller lacks approvals-plane access (neither ``operator`` role\n  nor the ``approver`` capability, #3243), **or** the one approve rule\n  does not let the approver's role approve the request at its level.\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 request is already decided.\n* 422 \u2014 params hash mismatch, a reason over 2000 characters, or a\n  delegated reason (``Instructed-by:``) missing ``Instruction:`` /\n  ``Refs:`` (#3692).\n* 429 \u2014 the person sent too many decision calls in a short time\n  (``APPROVAL_DECIDE_LIMIT``). ``Retry-After`` says how many seconds\n  to wait. The body is not read, and the request stays pending.",
+        "description": "Approve a pending request and re-dispatch the original operation.\n\nThe ``params`` body must be the original params unchanged; the service\nre-hashes them and rejects with 422 on a mismatch. On a successful\napproval the original dispatch is re-executed and the result returned.\n\nAsync governed dispatch (#3079): with ``async: true`` the decision is\nstill recorded + audited synchronously, but the resumed op is dispatched\non a background task and the route returns HTTP 202 + a durable run\nhandle (``{\"run_id\", \"status\": \"pending\", \"async\": true}``) instead of\nblocking for the resumed op's full duration. The resume runs through the\nsame exactly-one-resumer claim + approved-run checks + audit path the inline\nresume uses. Default (``async`` absent / false) is byte-identical to the\npre-#3079 inline resume below.\n\nHTTP status codes:\n\n* 200 \u2014 approved + re-dispatched successfully (sync).\n* 202 \u2014 approved; resume launched in the background (``async: true``).\n* 401 \u2014 ``approval_sign_in_required``: the token is not a person's\n  token of the approval client (``azp``). ``meho approvals approve``\n  opens the browser sign-in that gives such a token; a stored\n  ``meho login`` token, an MCP token, an API token or an agent token\n  never approves. Nothing else about the sign-in is asked: one sign-in\n  approves any number of requests, also ``destructive`` ones. The\n  answer carries\n  ``WWW-Authenticate: Bearer error=\"insufficient_user_authentication\"``\n  with ``max_age`` (RFC 9470). The request stays pending.\n* 401 \u2014 ``touch_required`` (``APPROVAL_PRESENCE_TOUCH=required``,\n  #6216): the request is ``dangerous`` or ``destructive`` and needs a\n  passkey touch, which only the web console makes. The body's\n  ``detail.touch_url`` is the console page of the touch; the challenge\n  has ``acr_values`` of the touch level and ``max_age=0``. The request\n  stays pending.\n* 403 \u2014 caller lacks approvals-plane access (neither ``operator`` role\n  nor the ``approver`` capability, #3243), **or** the one approve rule\n  does not let the approver's role approve the request at its level.\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 request is already decided.\n* 422 \u2014 params hash mismatch, a reason over 2000 characters, or a\n  delegated reason (``Instructed-by:``) missing ``Instruction:`` /\n  ``Refs:`` (#3692).\n* 429 \u2014 the person sent too many decision calls in a short time\n  (``APPROVAL_DECIDE_LIMIT``). ``Retry-After`` says how many seconds\n  to wait. The body is not read, and the request stays pending.",
         "operationId": "approve_approval_request_api_v1_approvals__request_id__approve_post",
         "parameters": [
           {
@@ -14005,6 +14005,60 @@
         }
       }
     },
+    "/api/v1/approvals/{request_id}/touch-link": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Make Approval Touch Link",
+        "description": "The console link of the passkey touch of one request (#6217).\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` a ``dangerous`` or\n``destructive`` request is approved only with a passkey touch in the\nweb console (#6216). The command line calls this route and shows the\nlink, its match code and a QR code, so the person can make the touch on\nany device, a phone for example. The touch link approves nothing: the\nperson opens it, checks that the match code is the same, and touches.\n\nMEHO makes the touch challenge row here (channel ``cli_link``), so the\nmatch code on the command line is the code the console page shows. No\npasskey prompt starts until the person opens the link and clicks\n\"Touch to approve\". Only that person can use the row, in this tenant,\nuntil it ends.\n\nHTTP status codes:\n\n* 200 \u2014 the link, the match code and how long the link can be used.\n* 403 \u2014 not a person (an agent or a service login), a role that may\n  not decide approvals, or the approve rule does not let this person\n  approve the request (``detail`` is ``may_not_approve``).\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 ``touch_not_required`` when the setting is not ``required`` or\n  the request is ``safe`` or ``caution``: approve it as before. Or\n  ``approval_request_already_<status>`` when it no longer waits, or\n  ``approval_request_expired`` when its deadline has passed.\n* 429 \u2014 the person made too many touch links and started touches in a\n  short time (``APPROVAL_TOUCH_START_LIMIT``, counted per person and\n  tenant). ``Retry-After`` says how many seconds to wait. No link is\n  made.\n* 503 \u2014 MEHO could not count the link, so it made none.",
+        "operationId": "make_approval_touch_link_api_v1_approvals__request_id__touch_link_post",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Request Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchLinkView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/approvals/{request_id}/rerun": {
       "post": {
         "tags": [
@@ -14075,7 +14129,7 @@
           "approvals"
         ],
         "summary": "Decide Approval Request",
-        "description": "Capture an operator decision, re-dispatching a direct op (G11.2-T5, #1503).\n\nFlips the request to ``approved`` or ``rejected``, writes the\ndecision audit row, and records the ``approval.{approved,rejected}``\nadd-on step event. Backs the CLI/MCP operator-decision flow where the\noperator approves by id alone.\n\nOn **every approval** the decision then drives a re-dispatch using the\nparams stored on the row at park time (#1503) \u2014 the direct operator op\n(``run_id IS NULL``) and, since #2293, the **agent-run** request\n(``run_id`` set) alike. The exactly-one-resumer claim\n(:func:`~meho_backplane.operations.approval_queue.claim_resume`, won\ninside ``resume_dispatch_after_approval``) makes this safe for\nrun-bound requests: when the in-process agent waiter is alive it wins\nthe claim and ``/decide``'s re-dispatch no-ops with\n``dispatch_status=\"already_resumed\"``; when the waiter is gone\n(wait-timeout, pod restart, run cancelled) ``/decide`` wins the claim\nand executes the approved op, closing the silent-non-execution seam\nwhere the approval committed but nothing ran. Two independent guards\ncoexist: the already-decided 409 prevents a second *decision*, and the\nclaim prevents a second *dispatch* of one decision.\n\nAn approval needs a person's token of the approval client, the same\ncheck as ``/approve``: otherwise the route answers 401\n``approval_sign_in_required`` with\n``WWW-Authenticate: Bearer error=\"insufficient_user_authentication\"``\nand ``max_age`` (RFC 9470), and the request stays pending. A rejection\nneeds no approval sign-in.\n\nWith ``async: true`` an approval answers at once (#5110): the decision\nis saved and audited as above, the operation starts in the background\nthrough the same resume path (same run claim, same audit), and the\nanswer is HTTP 202 with the run id (:class:`DecideAcceptedBody`).\n\nA person who sends too many decision calls in a short time gets 429\nwith ``Retry-After`` (``APPROVAL_DECIDE_LIMIT``). The body is not read,\nand the request stays pending.",
+        "description": "Capture an operator decision, re-dispatching a direct op (G11.2-T5, #1503).\n\nFlips the request to ``approved`` or ``rejected``, writes the\ndecision audit row, and records the ``approval.{approved,rejected}``\nadd-on step event. Backs the CLI/MCP operator-decision flow where the\noperator approves by id alone.\n\nOn **every approval** the decision then drives a re-dispatch using the\nparams stored on the row at park time (#1503) \u2014 the direct operator op\n(``run_id IS NULL``) and, since #2293, the **agent-run** request\n(``run_id`` set) alike. The exactly-one-resumer claim\n(:func:`~meho_backplane.operations.approval_queue.claim_resume`, won\ninside ``resume_dispatch_after_approval``) makes this safe for\nrun-bound requests: when the in-process agent waiter is alive it wins\nthe claim and ``/decide``'s re-dispatch no-ops with\n``dispatch_status=\"already_resumed\"``; when the waiter is gone\n(wait-timeout, pod restart, run cancelled) ``/decide`` wins the claim\nand executes the approved op, closing the silent-non-execution seam\nwhere the approval committed but nothing ran. Two independent guards\ncoexist: the already-decided 409 prevents a second *decision*, and the\nclaim prevents a second *dispatch* of one decision.\n\nAn approval needs a person's token of the approval client, the same\ncheck as ``/approve``: otherwise the route answers 401\n``approval_sign_in_required`` with\n``WWW-Authenticate: Bearer error=\"insufficient_user_authentication\"``\nand ``max_age`` (RFC 9470), and the request stays pending. A rejection\nneeds no approval sign-in. With ``APPROVAL_PRESENCE_TOUCH=required`` an\napproval of a ``dangerous`` or ``destructive`` request answers 401\n``touch_required`` with the console link of the passkey touch, as\n``/approve`` does (#6216).\n\nWith ``async: true`` an approval answers at once (#5110): the decision\nis saved and audited as above, the operation starts in the background\nthrough the same resume path (same run claim, same audit), and the\nanswer is HTTP 202 with the run id (:class:`DecideAcceptedBody`).\n\nA person who sends too many decision calls in a short time gets 429\nwith ``Retry-After`` (``APPROVAL_DECIDE_LIMIT``). The body is not read,\nand the request stays pending.",
         "operationId": "decide_approval_request_api_v1_approvals__request_id__decide_post",
         "parameters": [
           {
@@ -14244,7 +14298,7 @@
           "service-principal-grants"
         ],
         "summary": "Create Grant",
-        "description": "Create a standing grant (the operator's upfront review).\n\nOnly a person may create one: a machine principal gets 403\n``human_principal_required`` before this runs.\nReturns 422 when the op is delete-shaped, a scope field carries a\nwildcard, ``expires_at`` is in the past, or an active grant for the\nsame fully-scoped key already exists. MEHO makes no delete grant.\nA grant lets the service principal run\nthe op with no approval, so the caller needs the op's role floor\n(the ``topology.*`` writes need ``tenant_admin``); below it the answer\nis 403 ``role_floor_required``. A grant for ``targets.register`` or\n``targets.update`` is refused, because a person approves each call of\nthese ops: 422, or 403 ``role_floor_required`` below ``tenant_admin``.\nAudited via the audit middleware; the\npayload's ``created_via`` is ``api``.",
+        "description": "Create a standing grant (the operator's upfront review).\n\nOnly a person may create one: a machine principal gets 403\n``human_principal_required`` before this runs.\nReturns 422 when the op is delete-shaped, a scope field carries a\nwildcard, ``expires_at`` is in the past, or an active grant for the\nsame fully-scoped key already exists. MEHO makes no delete grant.\nA grant lets the service principal run\nthe op with no approval, so the caller needs the op's role floor\n(the ``topology.*`` writes need ``tenant_admin``); below it the answer\nis 403 ``role_floor_required``. A grant for ``targets.register`` or\n``targets.update`` is refused, because a person approves each call of\nthese ops: 422, or 403 ``role_floor_required`` below ``tenant_admin``.\nThe caller must also be a person who may approve the calls the grant\ncovers, by the same approve rule and stored policy entries\n(``approvals.levels``, ``approvals.operations``) as an approval of a\nwaiting call; otherwise the answer is 403 ``approval_group_required``.\nAudited via the audit middleware; the\npayload's ``created_via`` is ``api``.",
         "operationId": "create_grant_api_v1_service_principals_grants_post",
         "parameters": [
           {
@@ -25391,7 +25445,7 @@
           "ui-approvals"
         ],
         "summary": "Approval Touch",
-        "description": "The result page of the touch.",
+        "description": "The touch card of a link from the command line, else the result page.",
         "operationId": "approval_touch_ui_approvals__request_id__touch_get",
         "parameters": [
           {
@@ -25402,6 +25456,17 @@
               "type": "string",
               "format": "uuid",
               "title": "Request Id"
+            }
+          },
+          {
+            "name": "challenge",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true,
+              "title": "Challenge"
             }
           }
         ],
@@ -26204,7 +26269,7 @@
           "ui-operations"
         ],
         "summary": "Operations Preview",
-        "description": "Render the read-only request **preview** fragment (no dispatch).\n\nCSRF-gated by the ``ui/csrf.py`` middleware (a ``POST`` under\n``/ui/``) and ``require_ui_operator``-gated (``read_only`` gets 403,\nlike on REST). Resolves the same op +\ntarget + params a real dispatch would and renders the literal\nwould-be HTTP request -- ``method`` / ``resolved_path`` / ``query``\n/ ``redacted_body`` -- WITHOUT sending it and WITHOUT writing an\naudit row. Operator-input faults land inside the rendered envelope\n(``status=\"error\"`` / ``\"unavailable\"``); a missing target name\nsurfaces as an inline ``400`` form error. The run window sends its\n``work_ref`` field too. The preview checks it as the call does, and\nshows a ticket id that breaks the rule as the rule text (status\n``422``).",
+        "description": "Render the read-only request **preview** fragment (no dispatch).\n\nCSRF-gated by the ``ui/csrf.py`` middleware (a ``POST`` under\n``/ui/``). Every role may ask, like on REST; the policy gate\ndecides. Resolves the same op +\ntarget + params a real dispatch would and renders the literal\nwould-be HTTP request -- ``method`` / ``resolved_path`` / ``query``\n/ ``redacted_body`` -- WITHOUT sending it and WITHOUT writing an\naudit row. Operator-input faults land inside the rendered envelope\n(``status=\"error\"`` / ``\"unavailable\"``); a missing target name\nsurfaces as an inline ``400`` form error. The run window sends its\n``work_ref`` field too. The preview checks it as the call does, and\nshows a ticket id that breaks the rule as the rule text (status\n``422``).",
         "operationId": "operations_preview_ui_operations_preview_post",
         "requestBody": {
           "content": {
@@ -26301,7 +26366,7 @@
           "ui-operations"
         ],
         "summary": "Operations Run State",
-        "description": "Where a Run from this page is now (#5111): the dialog asks this until it ends.\n\nReads the stored run, so it works on every MEHO server process. Only\nthe person who started a run reads it, and only a run started from\nthis page. Any other id is 404, so no id is confirmed.",
+        "description": "Where a Run from this page is now (#5111): the dialog asks this until it ends.\n\nReads the stored run, so it works on every MEHO server process. Only\nthe person who started a run reads it, and only a run started from\nthis page. Any other id is 404, so no id is confirmed. Every role\nmay ask: a Reader's read that takes longer than a second is polled\nhere too.",
         "operationId": "operations_run_state_ui_operations_runs__run_id__get",
         "parameters": [
           {
@@ -26345,7 +26410,7 @@
           "ui-operations"
         ],
         "summary": "Operations Call",
-        "description": "Dispatch the chosen op in-process; render the ``OperationResult`` inline.\n\nThe highest-blast-radius action the console gains -- it executes a\nreal connector op against a live target. CSRF-gated (a ``POST`` under\n``/ui/``) and ``require_ui_operator_for_call``-gated (``read_only``\ngets 403 before anything is dispatched or queued, like on REST; the\nanswer depends on the operation, see that check); calls\n:func:`~meho_backplane.operations.meta_tools.call_operation`\nin-process (the same BFF pattern the approvals decision POSTs use).\nThe structured envelope is surfaced verbatim\n(``ok`` / ``error`` / ``denied`` / ``awaiting_approval``); the one\n``ValueError`` the meta-tool raises (a missing target name) is mapped\nto an inline ``400`` form error so the operator stays in the modal.\n\nBackground run (#5111): the call starts as a background run and the\nroute answers within about a second, however long the operation\ntakes. A quick run shows its result at once; a long one shows\n\"running\", and the dialog asks ``GET /ui/operations/runs/{run_id}``\nuntil it ends. A call with ``reveal_secret: true`` cannot run in\nthe background (its answer would be stored), so it runs inline.\n\n``preview_hash`` comes from the run window's preview step. A\n``destructive`` op needs it, or MEHO refuses to store the approval\nrequest (#5015).",
+        "description": "Dispatch the chosen op in-process; render the ``OperationResult`` inline.\n\nThe highest-blast-radius action the console gains -- it executes a\nreal connector op against a live target. CSRF-gated (a ``POST`` under\n``/ui/``) and ``require_ui_call_role``-gated (a Reader's change gets\n403 before anything is dispatched or queued, like on REST; a Reader's\nread goes on, and the policy gate decides); calls\n:func:`~meho_backplane.operations.meta_tools.call_operation`\nin-process (the same BFF pattern the approvals decision POSTs use).\nThe structured envelope is surfaced verbatim\n(``ok`` / ``error`` / ``denied`` / ``awaiting_approval``); the one\n``ValueError`` the meta-tool raises (a missing target name) is mapped\nto an inline ``400`` form error so the operator stays in the modal.\n\nBackground run (#5111): the call starts as a background run and the\nroute answers within about a second, however long the operation\ntakes. A quick run shows its result at once; a long one shows\n\"running\", and the dialog asks ``GET /ui/operations/runs/{run_id}``\nuntil it ends. A call with ``reveal_secret: true`` cannot run in\nthe background (its answer would be stored), so it runs inline.\n\n``preview_hash`` comes from the run window's preview step. A\n``destructive`` op needs it, or MEHO refuses to store the approval\nrequest (#5015).",
         "operationId": "operations_call_ui_operations_call_post",
         "requestBody": {
           "content": {
@@ -35501,6 +35566,11 @@
             "nullable": true,
             "title": "Classified Requires Approval"
           },
+          "token_call_waits": {
+            "type": "boolean",
+            "nullable": true,
+            "title": "Token Call Waits"
+          },
           "tenant_enabled": {
             "type": "boolean",
             "nullable": true,
@@ -38881,6 +38951,33 @@
         "title": "ExplainToday",
         "description": "The answer of the policy gate: what MEHO does with the call now."
       },
+      "FactsConfirmation": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          },
+          "confirmed_by": {
+            "type": "string",
+            "nullable": true,
+            "title": "Confirmed By"
+          },
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "title": "Confirmed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmed",
+          "confirmed_by",
+          "confirmed_at"
+        ],
+        "title": "FactsConfirmation",
+        "description": "Who confirmed the facts of an imported operation's group, and when.\n\n``confirmed`` is ``false`` when nobody confirmed the group, when the\noperation is in no group, or when the confirmation is not whole; then\n``confirmed_by`` and ``confirmed_at`` are ``null``. ``confirmed_by`` is a\nperson's sign-in id, or ``pack:<product>/<version>`` when a connector\npack confirmed the group. ``confirmed_at`` is in UTC."
+      },
       "FeatureStatus": {
         "properties": {
           "name": {
@@ -41861,6 +41958,17 @@
             "type": "string",
             "nullable": true,
             "title": "Custom Notes"
+          },
+          "facts": {
+            "$ref": "#/components/schemas/StoredFacts"
+          },
+          "facts_confirmation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FactsConfirmation"
+              }
+            ],
+            "nullable": true
           }
         },
         "type": "object",
@@ -41887,7 +41995,9 @@
           "requires_approval",
           "is_enabled",
           "custom_description",
-          "custom_notes"
+          "custom_notes",
+          "facts",
+          "facts_confirmation"
         ],
         "title": "OperationDescriptor",
         "description": "Full :class:`~meho_backplane.db.models.EndpointDescriptor` read shape.\n\nReturned by :func:`describe_descriptor` (and the\n``GET /api/v1/operations/{descriptor_id}`` route). ``embedding`` is\ndeliberately omitted \u2014 it's a 384-dim float vector that adds wire\nbulk with no operator value at the descriptor-inspection layer.\n``llm_instructions`` IS included; the route is gated on\n``tenant_admin`` so the per-op agent prompt stays out of read-only\noperators' hands."
@@ -48241,6 +48351,80 @@
         "title": "StepPosition",
         "description": "1-indexed position of the current step within the template.\n\n:attr:`n` is the 1-indexed step number; :attr:`total` is the\ntemplate's full step count. Position is the **only** structural\nhint about the template's overall shape that the run surface\nexposes -- operators need to know \"step 3 of 12\" for progress UX,\nbut exposing the count alone is materially different from\nexposing the *contents* of the other steps (which :class:`StepBody`\ndeliberately does not).\n\nInvariants (enforced by :meth:`_validate_n_within_total`):\n\n* ``n >= 1`` (Pydantic ``Field(ge=1)``) -- there is no step 0.\n* ``total >= 1`` (Pydantic ``Field(ge=1)``) -- a runbook has at\n  least one step; an empty template is rejected at publish time\n  anyway (#1295).\n* ``n <= total`` -- you cannot be on step 11 of a 10-step template."
       },
+      "StoredFacts": {
+        "properties": {
+          "effect": {
+            "type": "string",
+            "enum": [
+              "read",
+              "change"
+            ],
+            "nullable": true,
+            "title": "Effect"
+          },
+          "credential": {
+            "type": "string",
+            "enum": [
+              "none",
+              "read",
+              "mint",
+              "write",
+              "use"
+            ],
+            "nullable": true,
+            "title": "Credential"
+          },
+          "changes_rights": {
+            "type": "boolean",
+            "nullable": true,
+            "title": "Changes Rights"
+          },
+          "caller_address": {
+            "type": "boolean",
+            "nullable": true,
+            "title": "Caller Address"
+          },
+          "cannot_be_undone": {
+            "type": "boolean",
+            "nullable": true,
+            "title": "Cannot Be Undone"
+          },
+          "runs_caller_code": {
+            "type": "boolean",
+            "nullable": true,
+            "title": "Runs Caller Code"
+          },
+          "turns_off_safeguard": {
+            "type": "boolean",
+            "nullable": true,
+            "title": "Turns Off Safeguard"
+          },
+          "interrupts_service": {
+            "type": "boolean",
+            "nullable": true,
+            "title": "Interrupts Service"
+          },
+          "deletes": {
+            "type": "boolean",
+            "nullable": true,
+            "title": "Deletes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "effect",
+          "credential",
+          "changes_rights",
+          "caller_address",
+          "cannot_be_undone",
+          "runs_caller_code",
+          "turns_off_safeguard",
+          "interrupts_service",
+          "deletes"
+        ],
+        "title": "StoredFacts",
+        "description": "The nine facts the policy model reads. ``null`` means \"not stored\"."
+      },
       "SurfaceMetrics": {
         "properties": {
           "surface": {
@@ -50167,6 +50351,33 @@
         ],
         "title": "TopologyTimelineResult",
         "description": "Page of timeline rows plus the forward-only continuation cursor.\n\n``next_cursor`` is :data:`None` when fewer than ``limit`` rows\nwere available (the query reached the end of the matching set).\nConsumers iterate by re-issuing the same filter with\n``cursor = next_cursor`` until ``next_cursor`` is None.\n\nThe cursor is opaque (base64-encoded JSON over ``(valid_from,\nhistory_id, source)``) -- consumers treat it as a token. Stability\nunder concurrent inserts: a new history row landing in the window\nbetween page N and page N+1 is naturally placed by the keyset\ncompare (``(valid_from, history_id) < (cursor.ts, cursor.id)``)\nand either appears on a later page (if it falls below the cursor)\nor never (if it lands above the cursor). No row is duplicated or\nskipped by the act of paging."
+      },
+      "TouchLinkView": {
+        "properties": {
+          "touch_url": {
+            "type": "string",
+            "title": "Touch Url",
+            "description": "The path of the console page of the touch, on the same server. The person opens it in a browser with a console session."
+          },
+          "match_code": {
+            "type": "string",
+            "title": "Match Code",
+            "description": "The 6 characters the console page shows next to the touch button."
+          },
+          "expires_in_seconds": {
+            "type": "integer",
+            "title": "Expires In Seconds",
+            "description": "How long the link can be used (APPROVAL_PRESENCE_TOUCH_VALID_SECONDS)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "touch_url",
+          "match_code",
+          "expires_in_seconds"
+        ],
+        "title": "TouchLinkView",
+        "description": "Response for ``\u2026/touch-link`` (#6217): where and how the person makes the passkey touch."
       },
       "TraceSpanView": {
         "properties": {

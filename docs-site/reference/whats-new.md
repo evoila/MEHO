@@ -9,6 +9,19 @@ for each breaking one.
 MEHO is under active development. Each release below links to its full
 notes.
 
+## [v0.50.3](https://github.com/evoila/meho/releases/tag/v0.50.3) — 2026-12-16
+
+- **Container image security fix (`CVE-2026-150246`).** Upgrades Debian
+  `login.defs` and `passwd` (`shadow >= 1:4.17.5-0+deb13u1`) in the runtime
+  container image to address the Trivy security finding and allow the container
+  image to publish with all `v0.50.2` improvements.
+- **Policy decision record aligned with `0.50`.** Updates the policy model
+  decision record to match shipped `0.50` behavior for connector package
+  operations with missing attributes and declared steps without stored rows.
+- **Before the upgrade.** No new database migration since `v0.50.2` (schema
+  head stays `0211`). If you are upgrading from `v0.50.1` or earlier, back up
+  the database first and follow the `v0.50.2` upgrade steps below.
+
 ## [v0.50.2](https://github.com/evoila/meho/releases/tag/v0.50.2) — 2026-12-16
 
 - **Policy and run-approvals pages in the web console.** View, diff, import,

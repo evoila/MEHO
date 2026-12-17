@@ -8,9 +8,8 @@ Each cell names the line of the owner's policy plan (29 November 2026,
 
 * A Reader is refused only for a change (L39). A read stays a read at any
   level (L63): ``vault.kv.read`` reads a secret value, so it is
-  ``dangerous`` (L82) and waits for a person (L26); until #7977 the call
-  doors refuse a Reader first. ``targets.probe`` declares a change, so a
-  Reader is refused.
+  ``dangerous`` (L82) and waits for a person (L26), at every call door.
+  ``targets.probe`` declares a change, so a Reader is refused.
 * A machine login below the role an operation needs waits for a person
   with that role, as on main (planning's decision for the switch); a person
   below it is refused (L39). An agent rule of the policy file does not
@@ -30,7 +29,6 @@ The operations are the built-in ones (``vault.kv.read``, ``targets.probe``,
 from __future__ import annotations
 
 import asyncio
-from collections import Counter
 from collections.abc import Iterator
 from typing import Any
 
@@ -44,16 +42,15 @@ from meho_backplane.policy.store import connector_id_of
 from tests._hard_to_undo_helpers import TENANT, add_connector, seed_target
 from tests._policy_doors_helpers import (
     CALLER_KIND,
-    DOOR_ROLE_REFUSAL,
     DOOR_ROLE_REFUSAL_HTTP,
     Doors,
     check_call_row,
     doors_env,
     seed_tenant,
+    stored_requests,
 )
 from tests.approval_table import register_all_descriptors
-from tests.test_policy_doors_grid import READER_CHANGE, READER_DOOR_REFUSAL_UNTIL_7977
-from tests.test_policy_doors_grid import _grid as grid_cells
+from tests.test_policy_doors_grid import READER_CHANGE
 from tests.test_policy_switch_cells import _CONNECTOR, _NONE, _PRODUCT, _register
 
 _VAULT = "cell-vault-01"
@@ -111,7 +108,7 @@ def _call(ids: dict[str, str], op_id: str) -> dict[str, Any]:
 _READER_READS = [
     pytest.param(op_id, column, door, id=f"Reader_reads_above_safe-{op_id}-{column}-{door}-{lines}")
     for op_id, lines in (
-        ("vault.kv.read", "L39+L63+L82+L26-door_refuses_until_7977"),
+        ("vault.kv.read", "L39+L63+L82+L26"),
         # It declares a change, so a Reader is refused.
         ("targets.probe", "L39"),
     )
@@ -130,30 +127,14 @@ def test_a_reader_s_read_above_safe(
     doors = Doors(column, "Reader")
     got = doors.ask(door, _call(built_in, op_id))
     found = (got.answer, got.reason, got.http_status)
-    by_role = DOOR_ROLE_REFUSAL_HTTP[door]
-    if (op_id, column, "Reader", door) in READER_DOOR_REFUSAL_UNTIL_7977:
-        assert found == ("refuse", DOOR_ROLE_REFUSAL[door], by_role), got
-        return
     if op_id == "targets.probe":
-        assert found == ("refuse", READER_CHANGE, by_role), got
+        assert found == ("refuse", READER_CHANGE, DOOR_ROLE_REFUSAL_HTTP[door]), got
+        assert not stored_requests(op_id), "a refused change waits for nobody"
         return
     assert (got.answer, got.reason) == ("wait", ""), got
     check_call_row(
         got, op_id=op_id, sub=doors.sub, kind=CALLER_KIND[column], rule="model:waits_for_person"
     )
-
-
-def test_the_list_of_reader_cells_that_wait_for_7977_holds_21_cells_of_the_tables() -> None:
-    """The list names only real cells of the tables, and all 21 of them.
-
-    10 are call cells, 7 are preview cells and 4 are explain cells.
-    """
-    built = {tuple(cell.values[:4]) for cell in grid_cells()}
-    built |= {(p.values[0], p.values[1], "Reader", p.values[2]) for p in _READER_READS}
-    assert len(READER_DOOR_REFUSAL_UNTIL_7977) == 21
-    assert built >= READER_DOOR_REFUSAL_UNTIL_7977
-    by_kind = Counter(door.rsplit("_", 1)[1] for *_, door in READER_DOOR_REFUSAL_UNTIL_7977)
-    assert by_kind == {"call": 10, "preview": 7, "explain": 4}
 
 
 # -- below the role an operation needs ---------------------------------------

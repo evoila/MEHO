@@ -65,6 +65,7 @@ from meho_backplane.db.models import (
 from meho_backplane.loop_schedule import FIRST_RUN_DELAY_SECONDS
 from meho_backplane.metrics import note_loop_tick
 from meho_backplane.operations.approval_queue import (
+    TOUCH_RISK_LEVELS,
     ApprovalNotFoundError,
     ApprovalRequestAlreadyDecidedError,
     _deadline_passed_clause,
@@ -94,6 +95,7 @@ __all__ = [
     "stop_presence_challenge_cleanup",
     "touch_applies",
     "touch_binding",
+    "touch_link_page",
     "use_touch",
 ]
 
@@ -118,9 +120,6 @@ _SERVER_RANDOM_BYTES: Final[int] = 32
 #: The advisory-lock scope of one challenge row
 #: (:func:`~meho_backplane.operations.approval_queue.take_approval_lock`).
 _LOCK_SCOPE: Final[str] = "approval-presence-touch"
-
-#: The risk levels whose approval can need a passkey touch.
-TOUCH_RISK_LEVELS: Final[frozenset[str]] = frozenset({"dangerous", "destructive"})
 
 TouchRefusal = Literal["not_found", "used", "expired", "nonce_mismatch", "request_changed"]
 
@@ -251,6 +250,16 @@ def touch_binding(challenge: ApprovalPresenceChallenge) -> TouchBinding:
         card_hash=challenge.card_hash,
         challenge_id=str(challenge.id),
     )
+
+
+def touch_link_page(request_id: uuid.UUID, challenge_id: uuid.UUID) -> str:
+    """The console path that shows the touch card of *challenge_id* (#6217).
+
+    ``POST /api/v1/approvals/{id}/touch-link`` gives it to the command
+    line. The page shows the card only to the person who made the link,
+    while the challenge can still be used.
+    """
+    return f"/ui/approvals/{request_id}/touch?challenge={challenge_id}"
 
 
 def touch_applies(request: ApprovalRequest) -> bool:

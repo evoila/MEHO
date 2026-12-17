@@ -1520,10 +1520,12 @@ a passkey touch (`ui/routes/approvals/touch.py`, `touch_return.py`,
 `touch_result.py`). The in-order approve of a change ticket
 (`/ui/approvals/in-order`) runs no touch in this step, and its audit row
 has no `presence_observe`. So an approve with no `presence_observe` is
-either "Approve without a passkey" or an in-order approve. Task #6216
-builds the touch on that path.
+either "Approve without a passkey" or an in-order approve.
+With `APPROVAL_PRESENCE_TOUCH=required` (#6216) only a good touch
+approves such a request: the card has no "Approve without a passkey",
+and the plain approve and the in-order list refuse it.
 The full description is in [`approvals.md`](approvals.md), "Passkey
-touch in the console".
+touch in the console" and "Passkey touch required".
 
 The console counts each click on Approve, Deny and "Approve group in
 order" for the person, whatever the setting says, and each touch start
@@ -2097,20 +2099,22 @@ body (`_require_ui_role`):
   `read_only` session gets 403 `{"detail": "insufficient_role", "message":
   "<the sentence>"}`, the same answer as REST
   ([agent-permission-model.md](agent-permission-model.md#a-reader-cannot-ask-for-a-change-operationsrole_floorspy)).
-  A `POST` form that only reads (the operation preview, the knowledge
+  A `POST` form that only reads (the knowledge
   search and the editor preview, the corpus search, a docs text read, the
   retrieval pages) uses `require_ui_operator_read` and keeps
-  `operator_required`. The call form `POST /ui/operations/call` uses
-  `require_ui_operator_for_call`: it looks the operation up first, so a
-  `read_only` session gets the code and the sentence only for an
-  operation that asks for a change, and `operator_required` for a `safe`
-  read, an unknown operation or a form that names no operation. It is the
+  `operator_required`. The operation preview uses `require_ui_any_role`:
+  every role passes, and the policy gate decides. The call form
+  `POST /ui/operations/call` uses `require_ui_call_role`: every role
+  passes, except that a `read_only` session gets the code and the
+  sentence for an operation that asks for a change. A Reader's read goes
+  on, and the policy gate decides. The Run dialog's poll
+  `GET /ui/operations/runs/{run_id}` uses `require_ui_any_role` too, so a
+  Reader's read that takes longer than a second shows its result; only
+  the person who started the run reads it, any other id is `404`. It is the
   console twin of
-  the REST `require_role(TenantRole.OPERATOR)` floor and the MCP
-  `required_role=OPERATOR` on `call_operation`. Every console route that
-  runs or queues an operation, or starts, advances or aborts a runbook
-  run, declares it: `POST /ui/operations/call` and `/preview`,
-  `POST /ui/vault/put`, `/delete` and `/move`, `POST /ui/runbooks/runs`,
+  the REST `require_role(TenantRole.OPERATOR)` floor. Every console route that
+  queues an operation, or starts, advances or aborts a runbook
+  run, declares it: `POST /ui/vault/put`, `/delete` and `/move`, `POST /ui/runbooks/runs`,
   `POST /ui/runbooks/runs/{run_id}/next` and `/abort`. So does every
   console page that reads through an operation or the audit log, because
   the REST route it mirrors has the same floor: the whole Vault console

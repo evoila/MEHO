@@ -5,8 +5,9 @@
 
 The console answers ``403`` with the code ``insufficient_role`` and the
 plain sentence, the same as REST and MCP. Nothing is stored and nothing
-runs. A preview and the pages that only read keep their answer
-``operator_required``.
+runs. A Reader's read, and a preview, go on past the door: the policy gate
+decides (the full table of ``test_policy_doors_grid.py`` checks its
+answers). The pages that only read keep their answer ``operator_required``.
 
 A walk over every console route that does not only read, from the route
 table, checks that a Reader session stores no approval request on any of
@@ -37,7 +38,7 @@ from meho_backplane.op_classes import declare_op_classes
 from meho_backplane.operations.grant_approval import register_rights_change_op
 from meho_backplane.operations.role_floors import READER_CHANGE_CODE, READER_CHANGE_SENTENCE
 from meho_backplane.ui.auth import SESSION_COOKIE_NAME
-from meho_backplane.ui.auth.middleware import require_ui_operator, require_ui_operator_for_call
+from meho_backplane.ui.auth.middleware import require_ui_call_role, require_ui_operator
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
 from tests import _composite_wait_audit_helpers as h
 from tests._route_tree_helpers import iter_routes
@@ -77,7 +78,6 @@ _CHANGE_KINDS: dict[str, tuple[str, str, bool]] = {
     "credential_write": ("vault.reader.console_credential_write", "safe", False),
     "multi_step": ("vault.reader.console_multi_step", "caution", False),
 }
-_PLAIN = {"detail": "operator_required"}
 
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _PATH_PARAM = re.compile(r"\{[^}]+\}")
@@ -152,6 +152,7 @@ def _call_form(op_id: str) -> dict[str, str]:
     return {"connector_id": "vault-1.x", "op_id": op_id, "target": "", "params": "{}"}
 
 
+@pytest.mark.usefixtures("_wait_for_the_answer")
 def test_a_reader_console_run_of_each_kind_gets_the_code_and_the_sentence(
     monkeypatch: pytest.MonkeyPatch, reader: tuple[TestClient, str]
 ) -> None:
@@ -159,21 +160,46 @@ def test_a_reader_console_run_of_each_kind_gets_the_code_and_the_sentence(
     client, csrf = reader
     received = _patch_call_operation(monkeypatch, {"status": "ok", "result": {}, "extras": {}})
     _seed_stand_ins()
-    cases: list[tuple[str, dict[str, str], dict[str, str]]] = [
-        (kind, _call_form(op_id), _BODY) for kind, (op_id, _level, _flag) in _CHANGE_KINDS.items()
-    ]
-    cases += [
-        ("safe_read", _call_form(_SAFE_READ), _PLAIN),
-        ("unknown_op", _call_form(_UNKNOWN_OP), _PLAIN),
-        ("empty_form", {}, _PLAIN),
-    ]
 
-    for name, form, body in cases:
-        response = client.post("/ui/operations/call", headers=_csrf_headers(csrf), data=form)
-        assert (response.status_code, response.json()) == (403, body), (name, response.text)
-        assert _approval_requests() == 0, name
-        assert received == [], name
-    assert len(cases) == 10
+    for kind, (op_id, _level, _flag) in _CHANGE_KINDS.items():
+        response = client.post(
+            "/ui/operations/call", headers=_csrf_headers(csrf), data=_call_form(op_id)
+        )
+        assert (response.status_code, response.json()) == (403, _BODY), (kind, response.text)
+        assert _approval_requests() == 0, kind
+        assert received == [], kind
+
+
+@pytest.mark.usefixtures("_wait_for_the_answer")
+def test_a_reader_console_read_goes_on_to_the_call(
+    monkeypatch: pytest.MonkeyPatch, reader: tuple[TestClient, str]
+) -> None:
+    """A read, and an operation the door cannot find, go on: the policy gate decides."""
+    client, csrf = reader
+    received = _patch_call_operation(monkeypatch, {"status": "ok", "result": {}, "extras": {}})
+    _seed_stand_ins()
+
+    for op_id in (_SAFE_READ, _UNKNOWN_OP):
+        response = client.post(
+            "/ui/operations/call", headers=_csrf_headers(csrf), data=_call_form(op_id)
+        )
+        assert response.status_code == 200, (op_id, response.text)
+
+    assert [call["op_id"] for call in received] == [_SAFE_READ, _UNKNOWN_OP]
+    assert _approval_requests() == 0
+
+
+def test_a_reader_console_call_form_with_no_operation_gets_the_form_check(
+    monkeypatch: pytest.MonkeyPatch, reader: tuple[TestClient, str]
+) -> None:
+    client, csrf = reader
+    received = _patch_call_operation(monkeypatch, {"status": "ok", "result": {}, "extras": {}})
+
+    response = client.post("/ui/operations/call", headers=_csrf_headers(csrf), data={})
+
+    assert response.status_code == 422, response.text
+    assert received == []
+    assert _approval_requests() == 0
 
 
 def _nested(levels: int) -> str:
@@ -181,16 +207,16 @@ def _nested(levels: int) -> str:
 
 
 #: ``params`` of the call form that the role check cannot read, or that are
-#: controls next to them: (``params``, Reader answer, Operator answer). An
-#: answer is (status, ``detail`` or the first error type, or ``None``).
-_NESTED_PARAMS: dict[str, tuple[str, tuple[int, str | None], tuple[int, str | None]]] = {
-    "160,000 levels": (_nested(160_000), (403, "operator_required"), (422, "string_too_long")),
-    "100,000 levels": (_nested(100_000), (403, "operator_required"), (422, "string_too_long")),
-    "50,000 levels": (_nested(50_000), (403, "operator_required"), (422, "string_too_long")),
-    "2,000 levels": (_nested(2_000), (403, "operator_required"), (400, None)),
+#: controls next to them: (``params``, answer). A Reader and an Operator get
+#: the same answer, never a server error. An answer is (status, ``detail``
+#: or the first error type, or ``None``).
+_NESTED_PARAMS: dict[str, tuple[str, tuple[int, str | None]]] = {
+    "160,000 levels": (_nested(160_000), (422, "string_too_long")),
+    "100,000 levels": (_nested(100_000), (422, "string_too_long")),
+    "50,000 levels": (_nested(50_000), (422, "string_too_long")),
+    "2,000 levels": (_nested(2_000), (400, None)),
     "200,000 levels, over the form limit": (
         _nested(200_000),
-        (400, "Field exceeded maximum size of 1024KB."),
         (400, "Field exceeded maximum size of 1024KB."),
     ),
 }
@@ -210,12 +236,12 @@ def _nested_form(params: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("case", list(_NESTED_PARAMS))
-def test_a_reader_console_call_form_the_role_check_cannot_read_gets_the_plain_answer(
+def test_a_reader_console_call_form_the_role_check_cannot_read_gets_the_operator_answer(
     monkeypatch: pytest.MonkeyPatch, reader: tuple[TestClient, str], case: str
 ) -> None:
     client, csrf = reader
     received = _patch_call_operation(monkeypatch, {"status": "ok", "result": {}, "extras": {}})
-    params, expected, _ = _NESTED_PARAMS[case]
+    params, expected = _NESTED_PARAMS[case]
 
     response = client.post(
         "/ui/operations/call", headers=_csrf_headers(csrf), data=_nested_form(params)
@@ -233,7 +259,7 @@ def test_an_operator_console_call_form_with_the_same_params_keeps_its_answer(
 ) -> None:
     _seed_tenant(_TENANT_A, "tenant-a")
     received = _patch_call_operation(monkeypatch, {"status": "ok", "result": {}, "extras": {}})
-    params, _, expected = _NESTED_PARAMS[case]
+    params, expected = _NESTED_PARAMS[case]
     client, mock, csrf = _client_with_role_and_csrf(
         tenant_id=_TENANT_A, operator_sub="operator-person", role=TenantRole.OPERATOR
     )
@@ -248,9 +274,10 @@ def test_an_operator_console_call_form_with_the_same_params_keeps_its_answer(
     assert _approval_requests() == 0
 
 
-def test_a_reader_console_preview_keeps_its_answer(
+def test_a_reader_console_preview_goes_on_to_the_preview(
     monkeypatch: pytest.MonkeyPatch, reader: tuple[TestClient, str]
 ) -> None:
+    """The door lets a Reader in; the preview sends nothing and stores nothing."""
     client, csrf = reader
     received = _patch_call_operation(monkeypatch, {"status": "ok", "result": {}, "extras": {}})
 
@@ -260,9 +287,10 @@ def test_a_reader_console_preview_keeps_its_answer(
         data=_call_form(_CAUTION_WRITE),
     )
 
-    assert response.status_code == 403, response.text
-    assert response.json() == {"detail": "operator_required"}
+    assert response.status_code == 200, response.text
+    assert "data-preview-status" in response.text
     assert received == []
+    assert _approval_requests() == 0
 
 
 def _calls(dependant: Dependant) -> Iterator[Any]:
@@ -291,11 +319,15 @@ def _walk(client: TestClient, csrf: str) -> list[str]:
         if _approval_requests() != before:
             problems.append(f"{method} {route.path}: a Reader stored an approval request")
         doors = set(_calls(route.dependant))
-        # The walk sends an empty form: the call form names no operation.
-        expected = _BODY if require_ui_operator in doors else None
-        if require_ui_operator_for_call in doors:
-            expected = _PLAIN
-        if expected and (response.status_code, response.json()) != (403, expected):
+        # The walk sends an empty form: the call form names no operation, so
+        # the Reader goes on past the door to the form check.
+        if require_ui_call_role in doors:
+            wrong = response.status_code != 422
+        elif require_ui_operator in doors:
+            wrong = (response.status_code, response.json()) != (403, _BODY)
+        else:
+            wrong = False
+        if wrong:
             problems.append(f"{method} {route.path}: {response.status_code} {response.text[:120]}")
     return problems
 
@@ -317,9 +349,7 @@ def test_the_console_walk_reads_the_operator_door_of_each_route() -> None:
         r for _m, _p, r in _change_routes() if require_ui_operator in set(_calls(r.dependant))
     ]
     call_door = [
-        r.path
-        for _m, _p, r in _change_routes()
-        if require_ui_operator_for_call in set(_calls(r.dependant))
+        r.path for _m, _p, r in _change_routes() if require_ui_call_role in set(_calls(r.dependant))
     ]
     assert len(behind) > 10
     assert call_door == ["/ui/operations/call"]

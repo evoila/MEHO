@@ -424,6 +424,7 @@ async def test_write_mcp_audit_row_persists_every_field() -> None:
         duration_ms=12.34,
         payload=payload,
         request_id=request_id,
+        audit_query=False,
     )
 
     rows = await _audit_rows()
@@ -667,6 +668,7 @@ async def test_write_helper_leaves_agent_session_id_null_without_contextvar() ->
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "test.tool", "op_class": "read"},
+        audit_query=False,
     )
 
     rows = await _audit_rows()
@@ -725,6 +727,7 @@ async def test_principal_name_and_email_merged_from_operator() -> None:
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "meho_status", "op_class": "read"},
+        audit_query=False,
     )
 
     rows = await _audit_rows()
@@ -772,6 +775,7 @@ async def test_operator_without_name_or_email_writes_no_principal_keys() -> None
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "meho_status", "op_class": "read"},
+        audit_query=False,
     )
 
     rows = await _audit_rows()
@@ -816,6 +820,7 @@ async def test_explicit_payload_principal_name_wins_over_operator() -> None:
             "op_class": "read",
             "principal_name": "Acting Agent Name",
         },
+        audit_query=False,
     )
 
     rows = await _audit_rows()
@@ -851,6 +856,7 @@ async def test_target_id_and_name_hoisted_from_contextvars() -> None:
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "call_operation", "op_class": "tool_call"},
+        audit_query=False,
     )
 
     rows = await _audit_rows()
@@ -885,6 +891,7 @@ async def test_target_id_malformed_contextvar_logs_and_falls_back_to_null() -> N
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "call_operation", "op_class": "tool_call"},
+        audit_query=False,
     )
 
     rows = await _audit_rows()
@@ -914,6 +921,7 @@ async def test_no_target_contextvar_leaves_target_id_null_and_no_name() -> None:
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "meho_status", "op_class": "read"},
+        audit_query=False,
     )
 
     rows = await _audit_rows()

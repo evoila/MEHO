@@ -55,6 +55,7 @@ from tests.test_ui_approvals import (
     _TENANT_A,
     _authenticated_client,
     _bff_env,
+    _checked_operator,
     _dispatch_result,
     _operator,
     _post_decision,
@@ -65,7 +66,7 @@ from tests.test_ui_approvals import (
     _seed_tenant,
 )
 
-__all__ = ["_bff_env"]
+__all__ = ["_bff_env", "_checked_operator"]
 
 _ROBOT_SUB = "robot-approver"
 #: Ten days: far older than any approval sign-in limit.
@@ -253,11 +254,8 @@ def test_test_mode_on_reader_robot_is_refused_as_a_reader(
 
     response = _post_decision(robot, rid, resume_mock=resume_mock)
 
-    assert response.status_code == 200, response.text  # type: ignore[attr-defined]
-    body = response.text  # type: ignore[attr-defined]
-    assert "403" in body
-    assert "Your role is too low to decide approval requests." in body
-    assert "approver capability" not in body
+    assert response.status_code == 403, response.text  # type: ignore[attr-defined]
+    assert response.json() == {"detail": "insufficient_role"}  # type: ignore[attr-defined]
     assert _request_status(rid) == ApprovalRequestStatus.PENDING.value
     resume_mock.assert_not_awaited()
 

@@ -89,6 +89,7 @@ async def declare_capabilities(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["declare"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_addon_name=name,
     )
     service = AddonCapabilityService()
@@ -115,6 +116,7 @@ async def show_capabilities(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AddonCapabilityService()
     declaration = await service.list_declared(operator.tenant_id, name)

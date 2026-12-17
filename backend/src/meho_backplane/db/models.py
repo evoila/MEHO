@@ -498,6 +498,12 @@ class AuditLog(Base):
 
     __tablename__ = "audit_log"
 
+    #: Whether the writer says this row is the row of an audit query. Not a
+    #: column: it only keeps the ``caller`` block off the row
+    #: (:mod:`meho_backplane.auth.caller_record`). Every writer passes it
+    #: (``tests/cross/test_audit_query_statement.py``).
+    audit_query = False
+
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(),
         primary_key=True,
