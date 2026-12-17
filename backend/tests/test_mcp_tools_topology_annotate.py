@@ -56,10 +56,11 @@ from uuid import UUID
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog, GraphEdge, GraphNode, Tenant
+from meho_backplane.db.models import ApprovalRequest, AuditLog, GraphEdge, GraphNode, Tenant
 from meho_backplane.mcp.registry import get_tool
 from meho_backplane.mcp.schemas import INVALID_PARAMS
 from meho_backplane.topology.schemas import TopologyEdge, TopologyEdgeEndpoint
@@ -181,6 +182,17 @@ async def _approved(response: Any) -> dict[str, Any]:
     assert result.status == "ok", result
     assert isinstance(result.result, dict)
     return result.result
+
+
+async def _refused_at_once(response: Any, text: str) -> None:
+    """Check that a doomed write is refused at once and never waits for approval."""
+    body = response.json()
+    assert "result" not in body, body
+    assert body["error"]["code"] == INVALID_PARAMS
+    assert text in body["error"]["message"]
+    async with get_sessionmaker()() as session:
+        count = await session.scalar(select(func.count()).select_from(ApprovalRequest))
+    assert count == 0
 
 
 def _unannotate_call(client: TestClient, call_id: int, arguments: dict[str, Any]) -> Any:
@@ -674,7 +686,7 @@ async def test_unannotate_auto_edge_returns_structured_error(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
     _seeded_tenant: None,
 ) -> None:
-    """Unannotate of an `source='auto'` row: the approved run fails and says why."""
+    """Unannotate of an `source='auto'` row is refused at once and says why."""
     client, _op = client_with_operator
     fid = await _seed_node(kind="vm", name="vm-a")
     tid = await _seed_node(kind="host", name="host-x")
@@ -691,10 +703,7 @@ async def test_unannotate_auto_edge_returns_structured_error(
             "to_node_kind": "host",
         },
     )
-    result = await _approved_run(response)
-    assert result.status == "error", result
-    assert result.extras["exception_class"] == "AutoEdgeDeletionError"
-    assert "auto-discovered" in result.extras["exception_message"]
+    await _refused_at_once(response, "auto-discovered")
 
 
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
@@ -852,7 +861,7 @@ async def test_unannotate_rejects_malformed_edge_id(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
     _seeded_tenant: None,
 ) -> None:
-    """A non-UUID edge_id fails the approved run before the service is asked.
+    """A non-UUID edge_id is refused at once, before any approval wait.
 
     The inputSchema doesn't constrain the UUID *format* — the handler
     still owns the ``uuid.UUID(...)`` parse and answers with a pointed
@@ -861,9 +870,7 @@ async def test_unannotate_rejects_malformed_edge_id(
     """
     client, _op = client_with_operator
     response = _unannotate_call(client, 61, {"edge_id": "not-a-uuid"})
-    result = await _approved_run(response)
-    assert result.status == "error", result
-    assert "valid UUID" in result.extras["exception_message"]
+    await _refused_at_once(response, "valid UUID")
 
 
 # ---------------------------------------------------------------------------
