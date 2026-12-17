@@ -11,7 +11,7 @@ customer never needs kubectl: that is ADR 0007 decision 2 (the support rule)
 and the form-2 design, section 5, the `meho-host` table (the internal
 form-2 design note).
 
-This version has ten commands:
+This version has eleven commands:
 
 - **`meho-host check [--json]`** prints a red/green list of the built-in
   Kubernetes (RKE2): the node, the pods, the disk and RKE2's certificates.
@@ -78,6 +78,16 @@ This version has ten commands:
   and the recovery codes. It removes both from the user in realm `meho`,
   makes the next login ask for a new password and a new code app, and
   writes one audit row for each tenant of the user.
+- **`meho-host keycloak-console on`** and **`meho-host keycloak-console off`**
+  open and close the Keycloak admin console on the MEHO address. An admin
+  uses it to add people to MEHO, to connect an AD or LDAP directory and to
+  put people in their groups. `on` adds the paths `/auth/admin` and
+  `/auth/realms/master` to the Ingress `meho` at once, writes the state to
+  `install.json` and `values-place.yaml`, so an update keeps it, and
+  writes the user name and the temporary password of the console admin to
+  `/var/lib/meho/console-admin-password`, for root only. `off` removes the
+  two paths, writes the closed state and deletes that file. `check` warns
+  while the console is open.
 
 `keyholder` and `unseal` read the unseal key from a hidden prompt, or one
 line of standard input when it is not a terminal. The key is never an
@@ -88,12 +98,13 @@ All need root. Exit codes: `check` exits 0 when every line is ok or a
 warning, and 1 when a line is red; the other commands exit 0 when they are
 done. Any command exits 1 with one `[FAIL]` line when it cannot do its job,
 or with `Stopped. Nothing was changed.` when the admin answers a question
-with anything but `yes`, and 2 for wrong usage.
+with anything but `yes`, and 2 for wrong usage. `reset-second-factor` and
+`keycloak-console` also exit 2 when they do not run as root.
 
 The commands that change the machine take the lock of `install.sh` right
 after the root check (#6870): `admin-network`, `target-networks`,
-`log-server`, `uninstall`, `certificate`, `keyholder` and
-`reset-second-factor`. While `install.sh` or another of these commands
+`log-server`, `uninstall`, `certificate`, `keyholder`,
+`reset-second-factor` and `keycloak-console`. While `install.sh` or another of these commands
 runs, for example during an update, the command stops with one `[FAIL]`
 line and changes nothing. `unseal` takes no lock, so a keyholder can
 unseal OpenBao while an update waits for it. `check`, `support-bundle` and
@@ -109,7 +120,7 @@ the operating system against the CIS Linux benchmark, is not built yet
 
 | File | What it holds |
 | --- | --- |
-| `meho-host` | One bash script: the output helpers, the checks with the rule for the console certificate (`certificate_state`), the bundle and its scrub, the SSH rule rewrite, the log server (rsyslog's file and its firewall rule), the uninstall, the certificate install, the target networks, and the keyholder switch and the unseal of OpenBao. It sources `lib/firewall.sh`, `lib/cis.sh` and `lib/targets.sh` (see [How meho-host finds its lib files](#how-meho-host-finds-its-lib-files)). It carries its own copies of the IPv4 helpers of `lib/net.sh`, and of the paths and of `take_host_lock` of `lib/common.sh` that it needs. |
+| `meho-host` | One bash script: the output helpers, the checks with the rule for the console certificate (`certificate_state`), the bundle and its scrub, the SSH rule rewrite, the log server (rsyslog's file and its firewall rule), the uninstall, the certificate install, the target networks, the keyholder switch and the unseal of OpenBao, and the switch of the Keycloak admin console. It sources `lib/firewall.sh`, `lib/cis.sh` and `lib/targets.sh` (see [How meho-host finds its lib files](#how-meho-host-finds-its-lib-files)). It carries its own copies of the IPv4 helpers of `lib/net.sh`, and of the paths and of `take_host_lock` of `lib/common.sh` that it needs. |
 | `lib/firewall.sh` | `firewall_state` (the firewall line) and the firewall paths `MEHO_FIREWALL_FILE`, `MEHO_FIREWALL_UNIT` and the others. |
 | `lib/cis.sh` | `cis_state` (the CIS profile line), and for the uninstall the paths of the CIS host changes and the `etcd` look-ups (`etcd_user_exists`, `etcd_group_exists`, `etcd_account_recorded`). It reads `RKE2_CONFIG_FILE`, which `meho-host` defines as `lib/common.sh` does. |
 | `lib/targets.sh` | `parse_target_networks`, the rule of the target networks that `install.sh --target-networks` uses too, and `render_target_values`, the last block of `values-place.yaml`. It calls `is_ipv4`, `is_ipv4_network`, `cidrs_overlap` and `PREFIX_RE`, which `meho-host` defines as `lib/net.sh` does. |
@@ -118,9 +129,10 @@ the operating system against the CIS Linux benchmark, is not built yet
 | `packaging/parts.sh`, `packaging/common.sh` | The download ships `meho-host` next to `install.sh`, executable. |
 | `tests/host_harness.py` | A fake installed machine: stub `kubectl`, `rke2`, `journalctl`, `df`, `free`, `ip`, `date`, `nft`, `systemctl`, `getent`, `rsyslogd`, `userdel`, `groupdel` and friends, the files of RKE2's CIS profile, and the real `openssl`. `console_certificate()` makes test certificates with fixed dates, and `certificate_with_key()` also gives the key of the server certificate. `make_appliance()` turns the form-2 machine into the appliance. `environment()` is the environment meho-host runs with, and `run()` takes the answers to the questions (`stdin`) and an SSH session (`ssh_client`). |
 | `tests/test_meho_host.py` | The tests of `check`, `support-bundle`, `admin-network`, `log-server` and `uninstall`, of each check line, of the install by `install.sh`, and of the `etcd` record from the install through an update to `uninstall`. |
-| `tests/fake_cluster.py`, `tests/cluster_harness.py` | A fake `kubectl` that keeps state: the Secrets and ConfigMaps of namespace `meho`, the restarts of `deployment/meho`, and the one OpenBao pod, with its seal state, its uid and the chart's unseal helper. `ClusterHost` is the fake machine with it. |
+| `tests/fake_cluster.py`, `tests/cluster_harness.py` | A fake `kubectl` that keeps state: the Secrets and ConfigMaps of namespace `meho`, the restarts of `deployment/meho`, the one OpenBao pod, with its seal state, its uid and the chart's unseal helper, and the paths of the Ingress `meho`, which a JSON patch (RFC 6902) changes as kubectl does. `ClusterHost` is the fake machine with it, with the Secret of the console admin and the Ingress with the console closed. |
 | `tests/test_meho_host_certificate.py` | The tests of `certificate`. |
 | `tests/test_meho_host_target_networks.py` | The tests of `target-networks`: the two files, the ConfigMap key and the restart, `none`, the two ranges of the record in the values file, a record or a values file of an older `install.sh`, and each refusal and failure. |
+| `tests/test_meho_host_keycloak_console.py` | The tests of `keycloak-console on` and `off`: the Ingress, the two files and the file of the console admin; a second run; the check line; root only (exit code 2 otherwise); a record or a values file of an older `install.sh`; each file that is not in the form `install.sh` writes; RKE2 down, a failed patch, an Ingress that changed after the read, and an install without a console admin. One test renders the chart with Helm and compares the paths with the ones `on` adds. |
 | `tests/test_meho_host_second_factor.py` | The tests of `reset-second-factor`: root only (exit code 2 otherwise), the call into the core pod, and the exit codes it passes on. The reset module itself is tested in `backend/tests/test_core_reset_second_factor.py`, with saved Keycloak answers. |
 | `tests/test_meho_host_unseal.py` | The tests of `keyholder on`, `keyholder off` and `unseal`, and of the unseal key, which never appears in a command line, the output or a file. |
 | `tests/test_meho_host_lock.py` | The tests of the lock of `install.sh`: each command that changes the machine stops while the lock is held and changes nothing; `unseal`, `check`, `support-bundle` and `--help` run; a lock folder of another user, and a file at `/run/meho`. |
@@ -134,8 +146,8 @@ trap that prints one `[FAIL]` line, `fail` and `usage_error`, and the
 
 ### `check`
 
-Each check calls `result <name> <status> <detail> [fix]`. The seven results,
-and on the appliance an eighth (`log-server`), are printed at the end, as
+Each check calls `result <name> <status> <detail> [fix]`. The nine results,
+and on the appliance a tenth (`log-server`), are printed at the end, as
 text or as JSON, in this order:
 
 | Line | ok when | warn when | red when | Source of the facts |
@@ -148,6 +160,7 @@ text or as JSON, in this order:
 | `cis-profile` | `cis_state` says `on`: `config.yaml` sets `profile: cis`, the pod security file exists, the `etcd` user and group exist, `/etc/sysctl.d/60-rke2-cis.conf` exists and the kernel has its values | never | `cis_state` says `off: <reason>` | the files of [RKE2's CIS profile](linux-server-install.md#rke2s-cis-profile) and `/proc/sys` |
 | `console-certificate` | the rule below holds and more than 30 days are left | the rule holds, but 30 days or less are left | the certificate breaks the rule; the Secret cannot be read; the host name is not in `/etc/meho/install.json`; `openssl` is missing | the Secret `meho-core-tls` (`tls.crt`, `ca.crt`), `/etc/meho/install.json`, `openssl` |
 | `connector-packages` | always: it only informs. It lists evoila's connector packages in the MEHO image, `<name> <version>, ...`, or `none` for the public image | never | never | the key `connector_packages` of `/etc/meho/install.json`, which `install.sh` takes from the download's `VERSION` file at every install and update |
+| `keycloak-console` | the Ingress `meho` routes neither `/auth/admin` nor `/auth/realms/master`, and `install.json` does not say open | the Ingress routes one of the two paths, so the console is open; the Ingress routes none, but `install.json` says open, so the next update opens it; the Ingress cannot be read (no kubectl call when the node line found RKE2 down) | never | `kubectl get ingress meho -o jsonpath=...`, the key `keycloak_console` of `/etc/meho/install.json` |
 | `log-server` (only on the appliance) | no log server is set, or one is set and its name resolves to the addresses in the firewall rule | only one of rsyslog's file and the firewall rule is there; the name does not resolve now; it resolves to other addresses now | never | the two lines of `log-server` in the chain `output` of `/etc/meho/firewall.nft`, `/etc/rsyslog.d/10-meho-log-server.conf`, `getent ahostsv4` |
 
 **The rule for the console certificate.** `certificate_state` holds the
@@ -788,6 +801,105 @@ core. The
 Linux user is `SUDO_USER`, or `root` without sudo. kubectl's request
 timeout is 2 minutes for this call, not RKE2's usual 10 seconds.
 
+### `keycloak-console on` and `keycloak-console off`
+
+The chart routes the Keycloak admin console on the MEHO address only when
+`coreKeycloak.ingress.exposeAdmin` is true
+(`meho.coreKeycloakIngressPaths` in
+`deploy/charts/meho/templates/_core-keycloak.tpl`): then the Ingress `meho`
+also has the paths `/auth/admin` and `/auth/realms/master`, with
+`pathType: Prefix`, to the Service `meho-keycloak`. Form 2 sets it to
+false by default. Keycloak's reverse proxy guide says to keep these paths
+internal, so the console is open only while an admin needs it. The command
+changes three places, so the state is the same now and after an update:
+
+- the key `keycloak_console` (`true` or `false`) of `install.json`. An
+  update renders the values file again from the record
+  ([linux-server-install.md](linux-server-install.md#the-answers)),
+  so the record holds the state;
+- `coreKeycloak.ingress.exposeAdmin` in `values-place.yaml`, which shows
+  the state that the next Helm upgrade renders;
+- the Ingress `meho` itself, with a JSON patch, so the change is in force
+  at once. The machine has no Helm and no chart after the install, and
+  the download folder may be gone. Traefik reads an Ingress again when it
+  changes, so no restart is needed. The next Helm upgrade renders the same
+  paths from the values file, so it does not undo the patch.
+
+Both take one value, `on` or `off`. Anything else is a usage error. Run as
+another user than root, the command prints one `[FAIL]` line, changes
+nothing and exits 2. Then it takes the lock of `install.sh`.
+
+`keycloak-console on`:
+
+1. Write the new install record and the new values file next to the old
+   ones with `mktemp`, mode 0600. `record_with_keycloak_console` changes
+   the line of `keycloak_console`, or adds it in front of `from_disk` in a
+   record of an older `install.sh`. `values_with_keycloak_console` puts
+   `  ingress:` and `    exposeAdmin: true` at the end of the block
+   `coreKeycloak`, where `render_place_values` writes them, and removes the
+   old two lines. A file that is not in the form `install.sh` writes stops
+   the command with one `[FAIL]` line, and nothing changes: for the values
+   file, an indented line before the first heading, a top-level line that
+   is not a comment or a plain heading, not exactly one block
+   `coreKeycloak`, an empty line or a comment in that block, a key
+   `ingress` that holds anything else than one line `exposeAdmin` with
+   `true` or `false`, or two keys `ingress`. For the record, a result
+   without exactly one line of the key.
+2. Read the host name from `install.json`, and the paths of the first rule
+   of the Ingress with one jsonpath template: the path, the Service and the
+   port of each. When the Ingress cannot be read, stop, and nothing
+   changes.
+3. Build the JSON patch: a `test` operation that the path
+   `/auth/realms/meho` is still at the index that was read, and one `add`
+   operation at the end of the list (`/spec/rules/0/http/paths/-`) for
+   each console path that is not routed yet, with the Service and the port
+   of the realm path. An Ingress without the realm path, or with a Service
+   name or a port that is not in the form the chart renders, stops the
+   command, and nothing changes.
+4. Copy the user name and the temporary password of the console admin
+   from the Secret `meho-core-console-admin`
+   ([core-bootstrap.md](core-bootstrap.md)) into a new file with one Go
+   template. The values go from kubectl straight into the file and never
+   pass through a variable, the output or a command line. A failed read
+   stops the command, and nothing changes. A Secret that does not exist,
+   or does not hold both keys, means an install made before MEHO 0.44.0.
+   The command then opens the console without the file and prints a
+   `[WARN]` line with the link to the steps that make a console admin by
+   hand.
+5. Move the two files into place.
+6. Send the patch, when a console path is not routed yet. kubectl applies
+   all operations or none: when the Ingress changed after the read, the
+   `test` operation fails and nothing changes. A failed patch is a
+   `[FAIL]` line that says that the two files say open, and to run the
+   command again or to close the console. No password file is written
+   then.
+7. Print the address of the console,
+   `https://<host>/auth/admin/master/console/#/meho`. Move the file of the
+   console admin to `/var/lib/meho/console-admin-password`, mode 0600,
+   and print its path and how to read it. The temporary password works
+   only until the first login of the console admin, which sets a new
+   password and an authenticator code.
+
+`keycloak-console off`:
+
+1. Write the two new files as in `on`, with `false`.
+2. Read the paths of the Ingress. When it cannot be read, stop, and
+   nothing changes.
+3. Move the two files into place, and delete
+   `/var/lib/meho/console-admin-password` when it exists.
+4. When a console path is routed, send a JSON patch that removes each
+   console path, also one that is there twice. The operations go from the
+   last index to the first, so each index still points to its path, and a
+   `test` of the path comes before each `remove`, so the patch changes
+   nothing when the Ingress changed after the read. A failed patch is a
+   `[FAIL]` line that says that the console is still open, that the two
+   files say closed, and to run the command again.
+5. Print that the console is closed.
+
+A second `on` or `off` writes the same files again and sends no patch
+when the Ingress is already in that state. The `check` line
+`keycloak-console` reads the same Ingress paths (see the table above).
+
 ### The lock of `install.sh`
 
 `install.sh` and the commands that change the machine share one lock: the
@@ -824,12 +936,12 @@ Who takes it:
 
 - `admin-network`, `target-networks`, `log-server`, `uninstall`,
   `certificate` and `keyholder`, right after `check_root`, and
-  `reset-second-factor` right after its own root check (exit code 2). So
-  the lock comes before the first read of a file or of the cluster, and
-  before any question. While an update runs, none of them can change the
-  firewall file, rsyslog's files, the install record, the values file,
-  the CA file, the TLS Secret, the unseal Secret or Keycloak at the same
-  time as the update.
+  `reset-second-factor` and `keycloak-console` right after their own root
+  check (exit code 2). So the lock comes before the first read of a file
+  or of the cluster, and before any question. While an update runs, none
+  of them can change the firewall file, rsyslog's files, the install
+  record, the values file, the CA file, the TLS Secret, the unseal Secret,
+  the Ingress or Keycloak at the same time as the update.
 - Not `unseal`. In keyholder mode, an update that restarts OpenBao holds
   the lock while the vault-init Job waits up to 10 minutes for the unseal
   (`_WAIT_S` in `backend/src/meho_backplane/core/vault_init.py`, see
@@ -958,7 +1070,7 @@ that nft or rsyslog refuses, a chain `output` that is not in the form
 nothing changed. The check tests cover the line with and without a log
 server, TCP and TLS, a name that resolves to another address or to none,
 and a log server set only in part; on a form-2 machine the list keeps its
-seven lines. `test_firewall_nft.py` runs `meho-host log-server` with the
+nine lines. `test_firewall_nft.py` runs `meho-host log-server` with the
 real `nft` too, for an address and for `none`.
 
 rsyslog's settings were also tried by hand on Ubuntu 24.04 with rsyslog
@@ -1018,12 +1130,38 @@ no file of the fake machine, and that only `exec -i ... sys/unseal` and
 pseudo-terminal: it types the key only after `read -s` turned the echo off,
 and proves that the terminal never shows it.
 
+`tests/test_meho_host_keycloak_console.py` uses `ClusterHost` too. The fake
+holds the Ingress `meho` with the paths the chart renders when the console
+is closed, and applies a JSON patch as kubectl does: all operations or none,
+with `add`, `remove` and `test`. It can put a new path first into the rule
+right after a read, so a test can prove that the `test` operations stop a
+patch with out-of-date indexes. The tests cover `on` and `off` with the
+whole Ingress, the two files and the file of the console admin (mode 0600,
+its exact text), a second `on` and a second `off` that send no patch, a
+record or a values file of an older `install.sh`, the target networks
+block that stays as it was, and the check line when the console is open,
+closed, or closed with a record that says open. Each failure changes
+nothing: a run as another user (exit code 2), wrong usage, each values
+file and record that is not in the form `install.sh` writes, a record
+without the host name, a missing file, RKE2 down, an Ingress without the
+realm path, and a Secret that cannot be read. A failed patch and an Ingress
+that changed after the read leave the Ingress as it was and the two files
+with the new state; a failed `on` writes no password file, and a failed
+`off` still deletes it. An install without a console admin, or a Secret
+without the password, opens the console with a `[WARN]` line and no file. One test renders the chart with Helm,
+once with `exposeAdmin` false and once true, and compares the paths with
+the ones of the fake Ingress before and after `on`. `test_update.py`
+proves that an update keeps an open console open and a closed console
+closed, that a record of an older `install.sh` keeps it closed, and that
+another value in the record stops the update.
+
 `tests/test_meho_host_lock.py` holds the lock as another run does
 (`held_lock` of `tests/harness.py`: the folder, open, with `flock` on it)
 and runs each command that changes the machine: `admin-network`,
-`log-server`, `uninstall`, `certificate`, `keyholder on`, `keyholder off`
-and `reset-second-factor`, on a fake appliance with a firewall file, RKE2's
-uninstall script and a valid certificate. Each one stops with the one
+`log-server`, `uninstall`, `certificate`, `keyholder on`, `keyholder off`,
+`reset-second-factor`, `keycloak-console on` and `keycloak-console off`, on
+a fake appliance with a firewall file, RKE2's uninstall script, a valid
+certificate and the values file of `install.sh`. Each one stops with the one
 `[FAIL]` line of the lock and exit code 1, and prints nothing else. Every
 file, folder and link below the fake root and every object of the fake
 cluster stay as they were, and the calls log holds only the start of
