@@ -92,8 +92,9 @@ FAKE_RULES = {
 _WAITS = ("wait", "model:waits_for_person")
 _ALL = ("person", "personal_agent", "service_agent")
 #: What the fake answers for an operation that leaves out a fact, by row of
-#: the plan's ``missing_attribute``: the level in force, the level a preview
-#: shows as ``safety_level``, and the answer and rule for each kind of caller.
+#: the plan's ``missing_attribute``: the level in force (a preview shows it as
+#: ``safety_level``), the level a preview shows as ``registered_level``, and
+#: the answer and rule for each kind of caller.
 #: Written by hand here, not read from the plan.
 FAKE_MISSING: dict[str, dict[str, Any]] = {
     "package_caution_marked": {
@@ -660,7 +661,8 @@ class FakeInstall:
         reply = {
             "status": "ok",
             "connector_id": body.get("connector_id"),
-            "safety_level": facts["shown"],
+            "safety_level": facts["level"],
+            "registered_level": facts["shown"],
             "policy_verdict": {"run": "auto-execute", "wait": "needs-approval"}[answer],
             "policy_reason": self._missing_reason(row, facts, column),
         }
@@ -707,8 +709,8 @@ class FakeInstall:
     def _raised_preview(self, op_id: str, login: str) -> dict[str, Any] | None:
         """The preview of a high-risk or an imported operation; None for any other operation.
 
-        It shows the stored level as ``safety_level``, ``source_kind``, and the
-        level in force with its real MEHO reason tags in the reason text of an
+        It shows the stored level as ``registered_level``, the level in force as
+        ``safety_level``, ``source_kind``, and the level in force with its real MEHO reason tags in the reason text of an
         answer that waits.
         """
         high_risk_rule = next((r for r, op in HIGH_RISK_OPS.items() if op == op_id), None)
@@ -734,7 +736,8 @@ class FakeInstall:
             "status": "ok",
             "connector_id": "demo-1.0",
             "source_kind": source_kind,
-            "safety_level": stored,
+            "safety_level": level,
+            "registered_level": stored,
             "policy_verdict": {"run": "auto-execute", "wait": "needs-approval"}[answer],
             "policy_reason": (
                 f"a person approves this call "
@@ -768,6 +771,7 @@ class FakeInstall:
             "status": self.preview_status.get(body["op_id"], "ok"),
             "connector_id": self.picked_connector or body.get("connector_id"),
             "safety_level": level,
+            "registered_level": level,
             "policy_verdict": verdict,
             "preview_hash": f"hash-{level}",
         }

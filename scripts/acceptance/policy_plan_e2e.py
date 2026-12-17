@@ -64,7 +64,7 @@ force and the rule. A ``high_risk`` line counts only when MEHO shows the
 operation stored below the level the rule raises to, and, for the rule
 ``high_risk_target``, when a read of the target shows its mark "high risk".
 An ``imported_level`` line also compares the stored level
-(``safety_level``). No answer of MEHO shows the level that the confirmed
+(``registered_level``). No answer of MEHO shows the level that the confirmed
 facts give: where the cell's facts are above the stored level, the level in
 force proves them; elsewhere the line proves only that they do not raise it,
 and its note says so (:data:`FACTS_NOT_SHOWN`).
@@ -74,10 +74,13 @@ fact) runs with the operation that the stand-in file names for its row. A
 call line compares the answer and the audit row. A preview line and an
 explain line compare the answer and, when it waits, the level in force and
 the rule: only the reason text of an answer that waits names them. A
-preview line of a package row also compares ``safety_level`` with the level
-the package registered. An answer that runs, and a call, carry no level in
-force: there the line compares the answer, and a call line the rule of its
-audit row.
+preview line of a package row also compares ``registered_level`` with the
+level the package registered. A preview shows the level in force as
+``safety_level``: a preview line fails when it is missing, below
+``registered_level``, or not the level that the reason text names, and
+when ``registered_level`` is missing. The reason text of an answer that
+runs names no level in force, and a call carries none: there the line
+compares the answer, and a call line the rule of its audit row.
 
 A "who approves" case whose request can never wait (the cases say so) is
 "proven by test": no run can cover it, and its note names the tests in the
@@ -230,6 +233,8 @@ _LEVEL_IN_FORCE = re.compile(r"\(level in force: ([a-z]+); ")
 _REASONS_IN_REASON = re.compile(r"\(level in force: [a-z]+; (?P<reasons>[^;()]*); rule ")
 _RULE_IN_REASON = re.compile(r"; rule ([a-z]+:[a-z_]{1,60})\)(?:$|; )")
 _LEVELS = ("safe", "caution", "dangerous", "destructive")
+#: The ways whose answer is a preview: it shows ``safety_level`` and ``registered_level``.
+_PREVIEW_WAYS = ("rest_preview", "mcp_preview")
 _SOURCE_KINDS = ("typed", "ingested", "composite")
 _EXTERNAL_RAISES = frozenset(
     {
@@ -724,9 +729,14 @@ class Runner:
                 "POST", "/api/v1/operations/preview", self.s.admin.key, op.body()
             )
             problem = _preview_problem(reply, self.unavailable_ok)
-            got = reply.body.get("safety_level") if problem is None else None
+            got = reply.body.get("registered_level") if problem is None else None
             if problem is not None:
                 self._level_problem[level] = _Failed(f"{op.op_id} for {level}: {problem}")
+            elif got not in self.levels:
+                self._level_problem[level] = _Failed(
+                    f"{op.op_id} for {level}: the preview gave no registered level "
+                    f"({shape(got, self.levels)})"
+                )
             elif got != level:
                 self._level_problem[level] = (
                     f"the stand-in operation {op.op_id} for {level} has the level "
@@ -1842,7 +1852,7 @@ class Runner:
         if not _good_preview(reply, self.unavailable_ok):
             line.fail(str(_preview_problem(reply, self.unavailable_ok)))
             return None
-        line.got["registered"] = shape(reply.body.get("safety_level"), self.levels)
+        line.got["registered"] = shape(reply.body.get("registered_level"), self.levels)
         if line.got["registered"] not in self.levels:
             line.fail(f"the preview gave no stored level ({_http(reply)})")
             return None
@@ -1943,7 +1953,7 @@ def _expected_of(expect: dict[str, Any], way: str) -> dict[str, Any]:
     expects none. For a case that names a level in force, a preview and
     explain also show that level and the rule, but only in the reason text
     of an answer that waits. A preview shows the registered level
-    (``safety_level``).
+    (``registered_level``) and the level in force (``safety_level``).
     """
     keep = ["answer"]
     if way in ("rest", "mcp_call", "console"):
@@ -2066,21 +2076,46 @@ def _level_reasons(reason: Any) -> tuple[str, ...] | None:
     return parts or None
 
 
+def _shown_level(line: Line, body: Mapping[str, Any]) -> str:
+    """The level in force a preview shows (``safety_level``); a missing or low one fails *line*.
+
+    MEHO never shows a level in force below the registered level. Every
+    preview shows ``registered_level``: a line that does not compare it still
+    fails when it is missing.
+    """
+    shown = shape(body.get("safety_level"), _LEVELS)
+    registered = shape(body.get("registered_level"), _LEVELS)
+    if "registered" not in line.expected and registered not in _LEVELS:
+        line.fail(f"the preview gave no registered level (registered_level): got {registered}")
+    if shown not in _LEVELS:
+        line.fail(f"the preview gave no level in force (safety_level): got {shown}")
+    elif registered in _LEVELS and _LEVELS.index(shown) < _LEVELS.index(registered):
+        line.fail(
+            f"level in force (safety_level) {shown} is below the registered level {registered}"
+        )
+    return shown
+
+
 def _check_levels(line: Line, body: Mapping[str, Any]) -> None:
     """Compare the registered level, the level in force and the rule, where *line* expects them.
 
-    The registered level is the preview field ``safety_level``. The level in
-    force and the rule are in the reason text of an answer that waits:
-    ``policy_reason`` of a preview, ``today.reason`` of explain. Only the
-    level word and the rule id go into the line, never the reason text.
+    The registered level is the preview field ``registered_level``. The level
+    in force is the preview field ``safety_level``, and the reason text of
+    an answer that waits names it and the rule: ``policy_reason`` of a
+    preview, ``today.reason`` of explain. Only the level words and the rule
+    id go into the line, never the reason text.
+
+    A preview with no ``registered_level`` or no ``safety_level`` fails the
+    line: no other field stands in for them.
     """
     if "registered" in line.expected:
-        line.got["registered"] = shape(body.get("safety_level"), _LEVELS)
+        line.got["registered"] = shape(body.get("registered_level"), _LEVELS)
         if line.got["registered"] != line.expected["registered"]:
             line.fail(
-                f"registered level (safety_level): expected {line.expected['registered']}, "
+                f"registered level (registered_level): expected {line.expected['registered']}, "
                 f"got {line.got['registered']}"
             )
+    shown = _shown_level(line, body) if line.way in _PREVIEW_WAYS else None
     if "level" not in line.expected or line.got["answer"] != "wait":
         return
     today = body.get("today")
@@ -2092,6 +2127,11 @@ def _check_levels(line: Line, body: Mapping[str, Any]) -> None:
         line.got["level"] = shape(found.group(1), _LEVELS)
         if line.got["level"] != line.expected["level"]:
             line.fail(f"level in force: expected {line.expected['level']}, got {line.got['level']}")
+        elif shown in _LEVELS and shown != line.got["level"]:
+            line.fail(
+                f"level in force (safety_level): the reason text says {line.got['level']}, "
+                f"got {shown}"
+            )
     found = _RULE_IN_REASON.search(reason) if isinstance(reason, str) else None
     if found is None:
         line.fail("the answer names no rule")

@@ -96,7 +96,7 @@ answer and, when it waits, the level in force and the rule of the reason
 text. It counts only when:
 
 - MEHO shows the operation stored below the level the rule raises to
-  (`safety_level` of the preview). Else the raise does not show, and the
+  (`registered_level` of the preview). Else the raise does not show, and the
   line is "not covered".
 - For `high_risk_target`: the operation names a target, and the admin's
   read of that target (`GET /api/v1/targets/<name>`) shows
@@ -108,7 +108,7 @@ force for one stored level and one level that the confirmed facts give.
 Each cell has a case: one REST preview, with the admin's token, of the
 operation that the stand-in file names under `imported_level` for the
 cell (the key is `<stored>:<facts>`, for example `safe:dangerous`). The
-line compares the stored level (`safety_level`), the answer and, when it
+line compares the stored level (`registered_level`), the answer and, when it
 waits, the level in force and the rule.
 
 MEHO shows the stored level and the level in force, but no answer of
@@ -191,10 +191,14 @@ What a line compares:
 | `meho policy explain` | the answer; when it waits, the level in force and the rule |
 
 **The level in force and the registered level are two fields.** The
-preview field `safety_level` is the level the package registered. It is
-not the level in force, so no line compares it with the level in force.
-A preview line of a package row compares `safety_level` with the
-registered level of the plan's row.
+preview field `registered_level` is the level the package registered.
+The preview field `safety_level` is the level in force: it is never
+below `registered_level`. A preview line of a package row compares
+`registered_level` with the registered level of the plan's row. Every
+preview line fails when `safety_level` is missing, below
+`registered_level`, or, for an answer that waits, not the level in force
+that the reason text names. A preview with no `registered_level` fails
+its line: the run never reads `safety_level` in its place.
 
 **Where the level in force and the rule are.** Only an answer that waits
 carries them, in its reason text (`policy_reason` of a preview,
@@ -202,8 +206,11 @@ carries them, in its reason text (`policy_reason` of a preview,
 `rule model:waits_for_person`. The runner reads only the level word and
 the rule id, and compares each with the plan's row. A right level with
 another rule is a failed line. A waiting answer that names no level in
-force, or no rule, is a failed line too. An answer that runs, and a
-call, carry no level in force in any field. A call line compares the
+force, or no rule, is a failed line too. An answer that runs names no
+level in force in its reason text, and that is all it leaves out: its
+preview still shows `safety_level` and `registered_level`, and the
+checks above still apply.
+A call carries no level in force in any field. A call line compares the
 answer, and the rule on its audit row. A preview or explain line of an
 answer that runs compares the answer.
 
@@ -957,9 +964,11 @@ same result and note with and without its audit row. The class
 `MissingAttributeTest` runs only the cases of an operation that leaves
 out a fact: all pass on a build that equals the plan, and another level
 in force, a waiting answer with no level in force, another registered
-level, a wrong rule on the audit row, another rule in the reason text
-alone, a waiting answer with no rule and another answer each fail their
-lines. The CI job
+level, a preview with no `registered_level` or no `safety_level`, a
+`safety_level` below `registered_level` or not the level in force of the
+reason text, a wrong rule on the audit row, another rule in the reason
+text alone, a waiting answer with no rule and another answer each fail
+their lines. The CI job
 `policy-plan-e2e`
 in `.github/workflows/linux-server-test.yml` runs them:
 
