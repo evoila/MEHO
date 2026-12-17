@@ -459,8 +459,8 @@ def _check_rights_changes(row: RunApproval, *, decision: str) -> None:
     A run approval list never covers such an operation
     (:func:`~meho_backplane.operations.grant_approval.is_rights_change_op`): a
     person approves each call in the web console. So nobody approves such a
-    list. An operation that MEHO does not mark, but that declares "changes
-    rights", goes by its level in force (:func:`_entry_level`). The
+    list. An imported operation that declares "changes rights" is
+    ``destructive`` (:func:`_entry_level`), so no list covers it either. The
     turn-down gets the same answer, for every role: a person who may not
     approve the list may not turn it down. *decision* sets only the words
     of the refusal.

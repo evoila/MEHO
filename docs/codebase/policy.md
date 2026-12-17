@@ -514,6 +514,14 @@ mark of the call's target (`is_high_risk`).
    `inventory` (without its inventory sources of vendor systems), `policy`,
    `secret`, `spaces`, `targets`, `tools` and `topology`. A new package of
    MEHO itself must be added to the package list of that test too.
+6. The raise of an imported change of rights. An operation imported from
+   an API file that declares `changes_rights=True` is `destructive` on
+   every target (`imported_changes_rights`), also when it has no preview,
+   as for the high-risk raise. So no standing grant and no run approval
+   covers it, and a person approves each call. The rule table keeps
+   `dangerous` for a change of rights, so a typed or multi-step operation
+   that declares it keeps its level. The reason is added only when the
+   raise changes the level.
 
 The step reasons in `policy/fixed_rules.py` read `changes_rights` too.
 The decision of a call reads it only through `level_in_force`, with
@@ -982,6 +990,11 @@ registers) and read that.
 The guard reads only the listed modules, and only a read that stands in
 the module itself. When you add a module that decides, add it to
 `DECISION_MODULES`.
+
+`operations/op_policy.py` (the check of an edit of a risk level or an
+approval flag) still reads the class guess and a list of names. It is on a
+short list of its own, `HARD_TO_UNDO_ONLY_MODULES`: the guard checks only
+the `hard_to_undo` rule there.
 
 ## The shipped "small team" file
 

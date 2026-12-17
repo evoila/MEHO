@@ -177,8 +177,8 @@ def _refusal(*, agent: bool) -> tuple[str, str]:
     return "reveal_console_only", reveal_refusal_text()
 
 
-def _level(preview: dict[str, Any]) -> tuple[str, bool]:
-    return preview["safety_level"], preview["requires_approval"]
+def _level(preview: dict[str, Any]) -> str:
+    return str(preview["safety_level"])
 
 
 def _assert_refused_preview(preview: dict[str, Any], *, agent: bool) -> None:
@@ -188,6 +188,8 @@ def _assert_refused_preview(preview: dict[str, Any], *, agent: bool) -> None:
     assert preview["error"] == f"denied: {text}"
     assert preview["extras"] == {"error_code": "denied", "reason_code": code, "reason": text}
     assert preview["policy_verdict"] == "deny"
+    # A refused call does not wait, and the two fields agree (#8170).
+    assert preview["requires_approval"] is False
     assert preview["policy_reason"] == text
     assert _REQUEST_KEYS.isdisjoint(preview)
     assert SECRET_VALUE not in str(preview)

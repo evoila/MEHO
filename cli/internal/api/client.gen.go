@@ -960,6 +960,21 @@ const (
 	StepBodyVerifyTypeOperationCall StepBodyVerifyType = "operation_call"
 )
 
+// Defines values for StoredFactsCredential.
+const (
+	StoredFactsCredentialMint  StoredFactsCredential = "mint"
+	StoredFactsCredentialNone  StoredFactsCredential = "none"
+	StoredFactsCredentialRead  StoredFactsCredential = "read"
+	StoredFactsCredentialUse   StoredFactsCredential = "use"
+	StoredFactsCredentialWrite StoredFactsCredential = "write"
+)
+
+// Defines values for StoredFactsEffect.
+const (
+	StoredFactsEffectChange StoredFactsEffect = "change"
+	StoredFactsEffectRead   StoredFactsEffect = "read"
+)
+
 // Defines values for SurfaceMetricsSurface.
 const (
 	SurfaceMetricsSurfaceAgent   SurfaceMetricsSurface = "agent"
@@ -5272,6 +5287,7 @@ type ConnectorReviewOp struct {
 	Summary                    *string            `json:"summary"`
 	Tags                       []string           `json:"tags"`
 	TenantEnabled              *bool              `json:"tenant_enabled"`
+	TokenCallWaits             *bool              `json:"token_call_waits"`
 }
 
 // ConnectorReviewPayload Top-level review payload returned by :meth:`ReviewService.get_review_payload`.
@@ -7191,6 +7207,19 @@ type ExplainToday struct {
 // ExplainTodayVerdict defines model for ExplainToday.Verdict.
 type ExplainTodayVerdict string
 
+// FactsConfirmation Who confirmed the facts of an imported operation's group, and when.
+//
+// “confirmed“ is “false“ when nobody confirmed the group, when the
+// operation is in no group, or when the confirmation is not whole; then
+// “confirmed_by“ and “confirmed_at“ are “null“. “confirmed_by“ is a
+// person's sign-in id, or “pack:<product>/<version>“ when a connector
+// pack confirmed the group. “confirmed_at“ is in UTC.
+type FactsConfirmation struct {
+	Confirmed   bool       `json:"confirmed"`
+	ConfirmedAt *time.Time `json:"confirmed_at"`
+	ConfirmedBy *string    `json:"confirmed_by"`
+}
+
 // FeatureStatus One gated feature from “/ready“'s “features“ block (#4830).
 //
 // “configured“ is the feature's state; “missing_env“ lists the
@@ -9001,9 +9030,13 @@ type OperationCatalogStatus struct {
 // “tenant_admin“ so the per-op agent prompt stays out of read-only
 // operators' hands.
 type OperationDescriptor struct {
-	CustomDescription *string                 `json:"custom_description"`
-	CustomNotes       *string                 `json:"custom_notes"`
-	Description       *string                 `json:"description"`
+	CustomDescription *string `json:"custom_description"`
+	CustomNotes       *string `json:"custom_notes"`
+	Description       *string `json:"description"`
+
+	// Facts The nine facts the policy model reads. ``null`` means "not stored".
+	Facts             StoredFacts             `json:"facts"`
+	FactsConfirmation *FactsConfirmation      `json:"facts_confirmation"`
 	GroupId           *openapi_types.UUID     `json:"group_id"`
 	GroupKey          *string                 `json:"group_key"`
 	HandlerRef        *string                 `json:"handler_ref"`
@@ -12469,6 +12502,25 @@ type StepPosition struct {
 	N     int `json:"n"`
 	Total int `json:"total"`
 }
+
+// StoredFacts The nine facts the policy model reads. “null“ means "not stored".
+type StoredFacts struct {
+	CallerAddress     *bool                  `json:"caller_address"`
+	CannotBeUndone    *bool                  `json:"cannot_be_undone"`
+	ChangesRights     *bool                  `json:"changes_rights"`
+	Credential        *StoredFactsCredential `json:"credential"`
+	Deletes           *bool                  `json:"deletes"`
+	Effect            *StoredFactsEffect     `json:"effect"`
+	InterruptsService *bool                  `json:"interrupts_service"`
+	RunsCallerCode    *bool                  `json:"runs_caller_code"`
+	TurnsOffSafeguard *bool                  `json:"turns_off_safeguard"`
+}
+
+// StoredFactsCredential defines model for StoredFacts.Credential.
+type StoredFactsCredential string
+
+// StoredFactsEffect defines model for StoredFacts.Effect.
+type StoredFactsEffect string
 
 // SurfaceMetrics The four reflex metrics for one surface (“agent“ / “cli_rest“).
 //
