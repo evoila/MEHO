@@ -1571,6 +1571,8 @@ _READ_OP_IDS: frozenset[str] = frozenset(
         "linux.tool.which",
         "linux.identity.show",
         "linux.user.password_status",
+        "linux.packages.installed",
+        "linux.packages.updates",
     }
 )
 
@@ -1590,11 +1592,18 @@ _WRITE_OP_IDS: frozenset[str] = frozenset(
     }
 )
 
-_EXPECTED_OP_IDS: frozenset[str] = _READ_OP_IDS | _WRITE_OP_IDS | {_HTTP_HEAD_OP_ID}
+#: The OS patching writes: the package upgrade (``destructive``, its facts say
+#: it cannot be undone) and the reboot (``dangerous``). Tested in
+#: test_connectors_linux_packages_write.py.
+_PATCHING_OP_IDS: frozenset[str] = frozenset({"linux.packages.upgrade", "linux.power.reboot"})
+
+_EXPECTED_OP_IDS: frozenset[str] = (
+    _READ_OP_IDS | _WRITE_OP_IDS | _PATCHING_OP_IDS | {_HTTP_HEAD_OP_ID}
+)
 
 
 def test_linux_ops_count_matches_expected() -> None:
-    # about + twelve read verbs + http.head + six write verbs = twenty.
+    # about + sixteen read verbs + http.head + six write verbs + two patching writes.
     assert len(LINUX_OPS) == len(_EXPECTED_OP_IDS)
 
 
@@ -1720,6 +1729,8 @@ def test_every_declared_group_has_a_curated_when_to_use() -> None:
         "storage",
         "exec",
         "network",
+        "packages",
+        "power",
     }
     for key in declared:
         blurb = LINUX_WHEN_TO_USE_BY_GROUP.get(key)

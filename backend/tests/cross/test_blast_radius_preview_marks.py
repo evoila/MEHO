@@ -60,6 +60,7 @@ from meho_backplane.connectors.freeipa.connector import FreeipaConnector
 from meho_backplane.connectors.harbor.connector import HarborConnector
 from meho_backplane.connectors.keycloak.connector import KeycloakConnector
 from meho_backplane.connectors.kubernetes.connector import KubernetesConnector
+from meho_backplane.connectors.linux.connector import LinuxSshConnector
 from meho_backplane.connectors.pfsense.connector import PfSenseConnector
 from meho_backplane.connectors.windows_dns.connector import WindowsDnsConnector
 from meho_backplane.db.engine import get_sessionmaker
@@ -320,6 +321,23 @@ def _pfsense(monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]) -> Connect
 
     _fake_run_command(monkeypatch, PfSenseConnector, answer)
     return PfSenseConnector()
+
+
+def _linux_packages(monkeypatch: pytest.MonkeyPatch, _params: dict[str, Any]) -> Connector:
+    """The pending-updates read gives one security update of ``openssl`` on an apt host."""
+    answer = (
+        "===MEHO_PKG_MANAGER=apt===\n"
+        "===MEHO_PKG_SECTION=upgrades===\n"
+        "Listing...\n"
+        "openssl/jammy-updates,jammy-security 3.0.2-0ubuntu1.18 amd64 "
+        "[upgradable from: 3.0.2-0ubuntu1.15]\n"
+        "===MEHO_PKG_SECTION=installed===\n"
+        "ii \topenssl\t3.0.2-0ubuntu1.15\tamd64\n"
+        "===MEHO_PKG_SECTION=reboot===\n"
+        "no\n"
+    )
+    _fake_run_command(monkeypatch, LinuxSshConnector, lambda _cmd: answer)
+    return LinuxSshConnector()
 
 
 def _windns(monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]) -> Connector:
@@ -654,6 +672,9 @@ MARKED_CASES: Final[Mapping[str, BuilderCase]] = {
     "keycloak.group.delete": BuilderCase(_keycloak, _KC_TARGET, {"name": "old-group"}),
     "keycloak.realm.delete": BuilderCase(_keycloak, _KC_TARGET, {}),
     "keycloak.user.delete": BuilderCase(_keycloak, _KC_TARGET, {"username": "old-user"}),
+    "linux.packages.upgrade": BuilderCase(
+        _linux_packages, _target("linux"), {"packages": ["openssl"]}
+    ),
     "pfsense.alias.delete": BuilderCase(_pfsense, _target("pfsense"), {}),
     "pfsense.alias.member.remove": BuilderCase(_pfsense, _target("pfsense"), {}),
     "pfsense.filter.rule.delete": BuilderCase(

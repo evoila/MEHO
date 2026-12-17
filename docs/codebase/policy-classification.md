@@ -771,8 +771,8 @@ that fails for one call does not change it.
 
 Who sets it:
 
-- **Built-in operations.** The 18 built-in builders that give the block set
-  `blast_radius=True`. They are the builders of the 18 built-in
+- **Built-in operations.** The 21 built-in builders that give the block set
+  `blast_radius=True`. They are the builders of the 21 built-in
   `destructive` operations. `tests/cross/test_blast_radius_preview_marks.py`
   runs each marked builder with the examples of its operation and checks
   the preview with `blast_radius_missing_reason`. It also runs every other
