@@ -72,6 +72,7 @@ from meho_backplane.operations.approval_queue import (
     _resolve_default_ttl,
     approval_risk_level,
     take_approval_lock,
+    touch_needed,
 )
 from meho_backplane.settings import get_settings
 
@@ -120,7 +121,9 @@ _SERVER_RANDOM_BYTES: Final[int] = 32
 #: (:func:`~meho_backplane.operations.approval_queue.take_approval_lock`).
 _LOCK_SCOPE: Final[str] = "approval-presence-touch"
 
-TouchRefusal = Literal["not_found", "used", "expired", "nonce_mismatch", "request_changed"]
+TouchRefusal = Literal[
+    "not_found", "used", "expired", "nonce_mismatch", "request_changed", "grant_changed"
+]
 
 _REFUSAL_MESSAGES: Final[dict[str, str]] = {
     "not_found": "This passkey touch is not known. Click Approve again to start a new one.",
@@ -132,6 +135,9 @@ _REFUSAL_MESSAGES: Final[dict[str, str]] = {
     "request_changed": (
         "The request changed after you started the passkey touch. "
         "Click Approve again to see it as it is now."
+    ),
+    "grant_changed": (
+        "The grant change is not the one you started the passkey touch for. Start the change again."
     ),
 }
 
@@ -258,12 +264,16 @@ def touch_applies(request: ApprovalRequest) -> bool:
     still ``pending``, and its risk level is ``dangerous`` or
     ``destructive``. A request with no risk level, or with one MEHO does
     not know, counts as ``destructive``, as it does for the approve rules.
+    With ``required`` a change of rights at any risk level runs the touch
+    too (:func:`~meho_backplane.operations.approval_queue.touch_needed`,
+    #6220); with ``observe`` it does not.
     """
-    return (
-        get_settings().approval_presence_touch != "off"
-        and request.status == ApprovalRequestStatus.PENDING.value
-        and approval_risk_level(request) in TOUCH_RISK_LEVELS
-    )
+    mode = get_settings().approval_presence_touch
+    if mode == "off" or request.status != ApprovalRequestStatus.PENDING.value:
+        return False
+    if mode == "required":
+        return touch_needed(request)
+    return approval_risk_level(request) in TOUCH_RISK_LEVELS
 
 
 async def open_touch(

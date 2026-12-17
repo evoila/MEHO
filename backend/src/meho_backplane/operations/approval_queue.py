@@ -362,6 +362,8 @@ __all__ = [
     "stop_signal_result",
     "take_approval_lock",
     "tenant_role_of",
+    "touch_missing",
+    "touch_needed",
     "withdraw_request",
 ]
 
@@ -628,20 +630,22 @@ class ApprovalSignInTooOldError(ApprovalError):
 
 
 class ApprovalTouchRequiredError(ApprovalError):
-    """The approve needs a passkey touch that names the request (#6216).
+    """The approve needs a passkey touch that names the request (#6216, #6220).
 
     With ``APPROVAL_PRESENCE_TOUCH=required``, a ``dangerous`` or
-    ``destructive`` request is approved only with the proof of a passkey
-    touch made for it (:func:`touch_missing`). ``touch_url`` is the path of
-    the console page where the person makes the touch. REST answers ``401``
-    with it; the console shows the touch card.
+    ``destructive`` request, and a change of rights at any risk level, is
+    approved only with the proof of a passkey touch made for it
+    (:func:`touch_missing`). ``touch_url`` is the path of the console page
+    where the person makes the touch. REST answers ``401`` with it; the
+    console shows the touch card.
     """
 
     def __init__(self, request_id: uuid.UUID) -> None:
         self.request_id = request_id
         self.touch_url = f"/ui/approvals/{request_id}/touch"
         super().__init__(
-            "A dangerous or destructive approval needs a passkey touch for this request. "
+            "A dangerous or destructive approval, or an approval of a change of rights, "
+            "needs a passkey touch for this request. "
             f"Approve it in the web console with your passkey: {self.touch_url}"
         )
 
@@ -2795,12 +2799,22 @@ def fresh_sign_in_missing(
 TOUCH_RISK_LEVELS: Final[frozenset[str]] = frozenset({"dangerous", "destructive"})
 
 
+def touch_needed(request: ApprovalRequest) -> bool:
+    """Whether the approve of *request* needs a passkey touch with the switch on ``required``.
+
+    A ``dangerous`` or ``destructive`` request (:func:`approval_risk_level`;
+    an unknown level counts as ``destructive``, #6216), and a change of
+    rights at every risk level (:func:`is_rights_change`, #6220). The rule
+    that a second admin approves a change of rights stays as it is.
+    """
+    return approval_risk_level(request) in TOUCH_RISK_LEVELS or is_rights_change(request)
+
+
 def touch_missing(request: ApprovalRequest, approval_auth: ApprovalAuth | None) -> bool:
     """Whether the approve of *request* needs a passkey touch it does not have (#6216).
 
-    Only with ``APPROVAL_PRESENCE_TOUCH=required``, and only for a
-    ``dangerous`` or ``destructive`` request (:func:`approval_risk_level`; an
-    unknown level counts as ``destructive``). Then the proof must be a
+    Only with ``APPROVAL_PRESENCE_TOUCH=required``, and only for a request
+    that needs it (:func:`touch_needed`). Then the proof must be a
     passkey touch: method ``passkey_touch``, with what Keycloak said about
     the touch, and a binding that names this request. No proof, the proof
     of a sign-in only, or a touch for another request is missing (fail
@@ -2811,7 +2825,7 @@ def touch_missing(request: ApprovalRequest, approval_auth: ApprovalAuth | None) 
 
     if get_settings().approval_presence_touch != "required":
         return False
-    if approval_risk_level(request) not in TOUCH_RISK_LEVELS:
+    if not touch_needed(request):
         return False
     return (
         approval_auth is None
@@ -3011,8 +3025,8 @@ async def approve_request(
             id or its agent name, or the block list cannot be read. Nothing
             is stored, so no approval of a blocked asker's request exists.
         ApprovalTouchRequiredError: ``APPROVAL_PRESENCE_TOUCH=required``,
-            the request is ``dangerous`` or ``destructive``, and
-            *approval_auth* is not a passkey touch that names it
+            the request is ``dangerous`` or ``destructive`` or a change of
+            rights, and *approval_auth* is not a passkey touch that names it
             (:func:`touch_missing`).
     """
     request, rule = await _load_pending_for_approval(

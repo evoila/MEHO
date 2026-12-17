@@ -93,6 +93,11 @@ class TouchFlow:
     ID token. ``presence`` is what the ID token says about a good touch
     (``acr``, ``amr``, ``auth_time``), ``None`` otherwise. The next step of
     the console saves the decision with them.
+
+    ``grant_card`` is set only for the touch of a standing grant change
+    (#6220): the canonical text of the change the person saw
+    (:func:`~meho_backplane.operations.grant_touch.grant_card`). Such a
+    flow approves no request; its ``request_id`` is the challenge id.
     """
 
     challenge_id: uuid.UUID
@@ -102,6 +107,7 @@ class TouchFlow:
     result: str | None = None
     nonce: str = ""
     presence: TouchPresence | None = None
+    grant_card: str = ""
 
 
 @dataclass(frozen=True)

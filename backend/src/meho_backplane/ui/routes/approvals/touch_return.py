@@ -54,6 +54,7 @@ from meho_backplane.operations.approval_queue import (
     ApprovalAskerBlockedError,
     ApprovalTouchRequiredError,
 )
+from meho_backplane.operations.grant_touch import GRANT_TOUCH_URL
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.flow import (
     OAuthFlowError,
@@ -232,10 +233,11 @@ async def handle_touch_callback(request: Request, *, state: str, idp_error: str 
     """
     pending, touch, session_id = await _flow_of(request, state, checked=False)
     session = await _started_by(request, touch, session_id)
+    # The touch of a standing grant change goes on to the grants page (#6220).
+    page = GRANT_TOUCH_URL if touch.grant_card else touch_page(touch.request_id)
+    finish_path = f"{GRANT_TOUCH_URL}/touch/finish" if touch.grant_card else f"{page}/finish"
     if session is None:
-        return RedirectResponse(
-            url=login_location(touch_page(touch.request_id)), status_code=status.HTTP_302_FOUND
-        )
+        return RedirectResponse(url=login_location(page), status_code=status.HTTP_302_FOUND)
     await require_ui_operator(request, session)
     operator = await _routes._resolve_operator(session)
     result, nonce, presence = await _touch_result(
@@ -260,7 +262,7 @@ async def handle_touch_callback(request: Request, *, state: str, idp_error: str 
     response = get_templates().TemplateResponse(
         request,
         "approvals/touch_return.html",
-        {"request_id": str(touch.request_id), "state": state},
+        {"finish_path": finish_path, "state": state},
     )
     response.headers["cache-control"] = "no-store"
     return response
@@ -293,7 +295,7 @@ async def finish_touch(
        sentence of the approve dialog: the request waits.
     """
     _pending, touch, session_id = await _flow_of(request, state, checked=True)
-    if touch.request_id != request_id:
+    if touch.grant_card or touch.request_id != request_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=AUTHORIZATION_STATE_EXPIRED_DETAIL
         )

@@ -39,6 +39,12 @@ Route inventory
   on the audit row. 204 on success; 404 when absent / already revoked /
   cross-tenant. Role: ``operator`` + human principal.
 
+With ``APPROVAL_PRESENCE_TOUCH=required`` (#6220) create and revoke
+answer 401 ``touch_required``: a standing grant change needs a passkey
+touch, which only the web console makes. The body's ``detail.touch_url``
+is the console page (``/ui/grants``). With ``off`` or ``observe`` nothing
+changes.
+
 Role: ``operator`` (not ``tenant_admin``) — mirrors the approvals surface,
 because a standing grant is the persistent form of the same approve
 decision an operator already makes on the approval queue.
@@ -61,6 +67,7 @@ from fastapi.responses import Response
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import require_human_principal, require_role
+from meho_backplane.operations.grant_touch import refuse_grant_change_without_touch
 from meho_backplane.operations.service_grant_schemas import (
     ServiceGrantCreate,
     ServiceGrantListResponse,
@@ -87,6 +94,11 @@ _require_operator = Depends(require_role(TenantRole.OPERATOR))
 #: decision routes and ``api.v1.agent_grants`` carry. List and show keep
 #: the plain role check.
 _require_human = Depends(require_human_principal)
+
+#: The passkey touch gate on create and revoke (#6220). With
+#: ``APPROVAL_PRESENCE_TOUCH=required`` both answer 401 ``touch_required``
+#: with the console page of the touch, because only the console makes it.
+_require_touch = Depends(refuse_grant_change_without_touch)
 
 _GRANT_OP_IDS: Final[dict[str, str]] = {
     "list": "service_grant.list",
@@ -151,7 +163,7 @@ async def show_grant(
     "",
     response_model=ServiceGrantRead,
     status_code=http_status.HTTP_201_CREATED,
-    dependencies=[_require_human],
+    dependencies=[_require_human, _require_touch],
 )
 async def create_grant(
     payload: ServiceGrantCreate,
@@ -172,6 +184,10 @@ async def create_grant(
     these ops: 422, or 403 ``role_floor_required`` below ``tenant_admin``.
     Audited via the audit middleware; the
     payload's ``created_via`` is ``api``.
+
+    With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
+    ``touch_required``: create the grant in the web console with a
+    passkey touch (``detail.touch_url``).
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["create"],
@@ -203,7 +219,7 @@ async def create_grant(
 @router.delete(
     "/{grant_id}",
     status_code=http_status.HTTP_204_NO_CONTENT,
-    dependencies=[_require_human],
+    dependencies=[_require_human, _require_touch],
 )
 async def revoke_grant(
     grant_id: Annotated[UUID, Path()],
@@ -227,6 +243,10 @@ async def revoke_grant(
 
     Returns 204 on success; 404 when the grant is absent, already revoked,
     or belongs to another tenant. Audited via the audit middleware.
+
+    With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
+    ``touch_required``: revoke the grant in the web console with a
+    passkey touch (``detail.touch_url``).
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["revoke"],

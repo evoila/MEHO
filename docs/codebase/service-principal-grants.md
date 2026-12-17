@@ -781,6 +781,21 @@ show keep the role check alone. Create also checks the op's role floor
 | `POST` | `/api/v1/service-principals/grants` | Create (the review; `reason` required). 422 on wildcard / delete-shaped / past expiry / duplicate / `target_id`+selector. |
 | `DELETE` | `/api/v1/service-principals/grants/{id}` | Revoke (soft-delete). Optional `reason` query parameter (1–2048 chars, same limit as create), stored as `revoked_reason` and on the audit row. 404 when absent / already revoked / cross-tenant. |
 
+**Passkey touch (#6220).** With `APPROVAL_PRESENCE_TOUCH=required`,
+create and revoke answer `401` `touch_required`
+(`refuse_grant_change_without_touch` in `operations/grant_touch.py`):
+`WWW-Authenticate: Bearer error="insufficient_user_authentication",
+acr_values="meho-touch", max_age=0` and the body
+`{"detail": {"detail": "touch_required", "message": ..., "touch_url":
+"/ui/grants"}}`. A REST call carries no passkey touch, so the change is
+made on the console's Permission grants page. There, "Issue grant" and
+"Revoke" show the touch card (the grant change and a match code) first;
+the change is made only after a good touch bound to a hash of exactly
+that change (principal, operation, connector, target, expiry and reason;
+the grant id for a revoke), and its audit row carries the touch in
+`grant_touch`. With `off` or `observe` nothing changes. Tests:
+`tests/test_grant_touch_required.py`, `tests/test_ui_grant_touch.py`.
+
 The read scope (#4992) has its own router, `api/v1/service_read_scopes.py`,
 with the same role and people-only rules (set and clear need a person):
 

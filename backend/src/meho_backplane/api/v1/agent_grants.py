@@ -29,6 +29,12 @@ Route inventory
   204; 404 when absent / cross-tenant. Role: ``tenant_admin``; a
   ``deny`` or ``needs-approval`` grant also needs a person.
 
+With ``APPROVAL_PRESENCE_TOUCH=required`` (#6220) create, elevate and
+revoke answer 401 ``touch_required``: a standing grant change needs a
+passkey touch, which only the web console makes. The body's
+``detail.touch_url`` is the console page (``/ui/grants``). With ``off``
+or ``observe`` nothing changes.
+
 Why ``tenant_admin``-only for reads
 -------------------------------------
 
@@ -76,6 +82,7 @@ from meho_backplane.agents.grants import (
 )
 from meho_backplane.auth.operator import Operator, TenantRole, is_human_principal
 from meho_backplane.auth.rbac import ensure_human_principal, require_human_principal, require_role
+from meho_backplane.operations.grant_touch import refuse_grant_change_without_touch
 
 __all__ = ["router"]
 
@@ -92,6 +99,11 @@ _require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
 #: row; a ``deny`` or ``needs-approval`` row needs a person, because
 #: removing it can let a broader grant apply again (:func:`revoke_grant`).
 _require_human = Depends(require_human_principal)
+
+#: The passkey touch gate on create, elevate and revoke (#6220). With
+#: ``APPROVAL_PRESENCE_TOUCH=required`` they answer 401 ``touch_required``
+#: with the console page of the touch, because only the console makes it.
+_require_touch = Depends(refuse_grant_change_without_touch)
 
 #: The text of the 403 when a machine login revokes a ``deny`` or
 #: ``needs-approval`` grant.
@@ -167,7 +179,7 @@ async def show_grant(
     "",
     response_model=AgentGrantRead,
     status_code=http_status.HTTP_201_CREATED,
-    dependencies=[_require_human],
+    dependencies=[_require_human, _require_touch],
 )
 async def create_grant(
     payload: AgentGrantCreate,
@@ -179,6 +191,9 @@ async def create_grant(
     is audited automatically via :class:`~meho_backplane.audit.AuditMiddleware`.
     Returns HTTP 422 when ``expires_at`` is in the past or
     ``target_scope`` is an invalid UUID.
+
+    With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
+    ``touch_required`` (``detail.touch_url`` is the console page).
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["create"],
@@ -200,7 +215,7 @@ async def create_grant(
     "/elevate",
     response_model=AgentGrantRead,
     status_code=http_status.HTTP_201_CREATED,
-    dependencies=[_require_human],
+    dependencies=[_require_human, _require_touch],
 )
 async def elevate_grant(
     payload: AgentElevationCreate,
@@ -211,6 +226,9 @@ async def elevate_grant(
     Shorthand route for change windows. The grant-expiry sweeper
     removes the row automatically after ``expires_at``, reverting the
     agent to its baseline permissions.
+
+    With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
+    ``touch_required`` (``detail.touch_url`` is the console page).
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["elevate"],
@@ -228,7 +246,11 @@ async def elevate_grant(
     return entry
 
 
-@router.delete("/{grant_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{grant_id}",
+    status_code=http_status.HTTP_204_NO_CONTENT,
+    dependencies=[_require_touch],
+)
 async def revoke_grant(
     grant_id: Annotated[UUID, Path()],
     operator: Operator = _require_admin,
@@ -240,6 +262,9 @@ async def revoke_grant(
     only an ``auto-execute`` grant; a ``deny`` or ``needs-approval``
     grant gets 403 ``human_principal_required`` and stays. The
     revocation is audited via the audit middleware.
+
+    With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
+    ``touch_required`` (``detail.touch_url`` is the console page).
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["revoke"],

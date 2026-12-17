@@ -66,7 +66,7 @@
               <td class="whitespace-nowrap text-xs">{{ grant.expires_at or "permanent" }}</td>
               <td class="max-w-xs break-all text-xs">{{ grant.created_by }}</td>
               {% if can_write %}
-                <td class="text-right"><form hx-post="/ui/grants/service/{{ grant.id }}/revoke" hx-confirm="Revoke this service-principal grant?">{{ button("Revoke", variant="danger", size="xs", type="submit") }}</form></td>
+                <td class="text-right"><form hx-post="/ui/grants/service/{{ grant.id }}/revoke" hx-target="#grants-modal-container" hx-swap="innerHTML" hx-confirm="Revoke this service-principal grant?">{{ button("Revoke", variant="danger", size="xs", type="submit") }}</form></td>
               {% endif %}
             </tr>
           {% else %}
@@ -107,7 +107,7 @@
                 <td>{{ badge(grant.effect, variant="outline") }}</td>
                 <td class="whitespace-nowrap text-xs">{{ grant.expires_at or "permanent" }}</td>
                 <td class="max-w-xs break-all text-xs">{{ grant.created_by }}</td>
-                <td class="text-right"><form hx-post="/ui/grants/agent/{{ grant.id }}/revoke" hx-confirm="Revoke this agent grant?">{{ button("Revoke", variant="danger", size="xs", type="submit") }}</form></td>
+                <td class="text-right"><form hx-post="/ui/grants/agent/{{ grant.id }}/revoke" hx-target="#grants-modal-container" hx-swap="innerHTML" hx-confirm="Revoke this agent grant?">{{ button("Revoke", variant="danger", size="xs", type="submit") }}</form></td>
               </tr>
             {% else %}
               <tr><td colspan="7" class="py-8 text-center text-muted">No agent grants match this filter.</td></tr>
