@@ -4044,6 +4044,14 @@ in order. <code>safe</code> and <code>caution</code> requests in the same run ke
 approval sign-in. Only the person who ran the command can use the link,
 in their own tenant, while it lasts. Opening it starts nothing: the
 touch starts when you click <strong>Touch to approve</strong>.</p>
+<p>A run approval works the same way. When its operation list holds a
+<code>dangerous</code> operation, <code>meho approvals runs approve</code> prints the match
+code, a link to the run approval page of the console and the QR code,
+and waits until the list is approved or the link ends. In the console,
+<strong>Approve</strong> on such a list shows the match code and <strong>Touch to approve</strong>.
+The touch names the list as it is: when the list changes before you come
+back, MEHO does not approve. A list with only <code>safe</code> and <code>caution</code>
+operations keeps the sign-in.</p>
 <h2 id="approving-with-a-passkey-touch">Approving with a passkey touch<a class="headerlink" href="#approving-with-a-passkey-touch" title="Permanent link">&para;</a></h2>
 <p>An admin can turn on a passkey touch for the approvals that matter most.
 You then touch your passkey (Face ID, Touch ID, a fingerprint, Windows
