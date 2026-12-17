@@ -49,7 +49,9 @@ NOT_APPLICABLE = "N/A — "
 _HEADING = re.compile(r"^### Security(\s|$)")
 _ROW = re.compile(r"^\| [0-9]+ \|")
 _CLASSES = ("vuln", "dep", "hardening", "docs")
-_TAG = re.compile(r"^v(?P<major>0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?P<rc>-rc\.[1-9][0-9]*)?$")
+_TAG = re.compile(
+    r"^v(?P<major>0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?P<rc>-rc\.[1-9][0-9]*)?$"
+)
 
 
 class LedgerError(Exception):
@@ -90,22 +92,28 @@ def parse_rows(ledger_text: str) -> list[tuple[int, str, str]]:
 def check_row(number: int, row_class: str, disposition: str) -> list[str]:
     """Problems with one row's class and disposition."""
     if not row_class.startswith(_CLASSES):
-        return [f"row {number}: unknown class {row_class!r} (expected one of {', '.join(_CLASSES)})"]
+        return [
+            f"row {number}: unknown class {row_class!r} (expected one of {', '.join(_CLASSES)})"
+        ]
     known = (
         disposition.startswith((OWED, EXEMPT, NOT_APPLICABLE))
         or PUBLISHED.match(disposition) is not None
     )
     if not known:
         return [
-            f"row {number}: the disposition {disposition[:60]!r} is not an admitted form "
-            f"({OWED!r}, 'Published — GHSA-xxxx-xxxx-xxxx', {EXEMPT!r}, or 'N/A — ...')"
+            (
+                f"row {number}: the disposition {disposition[:60]!r} is not an admitted form "
+                f"({OWED!r}, 'Published — GHSA-xxxx-xxxx-xxxx', {EXEMPT!r}, or 'N/A — ...')"
+            )
         ]
     if row_class.startswith("vuln") and not (
         OWED in disposition or EXEMPT in disposition or PUBLISHED.search(disposition)
     ):
         return [
-            f"row {number}: a vuln row must read {OWED!r}, 'Published — GHSA-...', "
-            f"or {EXEMPT!r}; 'N/A' does not close a MEHO-code vulnerability"
+            (
+                f"row {number}: a vuln row must read {OWED!r}, 'Published — GHSA-...', "
+                f"or {EXEMPT!r}; 'N/A' does not close a MEHO-code vulnerability"
+            )
         ]
     return []
 
@@ -156,8 +164,12 @@ def check(root: pathlib.Path, tag: str | None) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path("."), help="repository root")
-    parser.add_argument("--tag", help="release tag being cut, for example v1.0.0 or v1.0.0-rc.1")
+    parser.add_argument(
+        "--root", type=pathlib.Path, default=pathlib.Path("."), help="repository root"
+    )
+    parser.add_argument(
+        "--tag", help="release tag being cut, for example v1.0.0 or v1.0.0-rc.1"
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -176,7 +188,9 @@ def main(argv: list[str] | None = None) -> int:
     owed = sum(1 for _, _, disposition in rows if OWED in disposition)
     print(f"advisory ledger OK: {len(rows)} rows match the '### Security' headings.")
     if owed:
-        print(f"{owed} rows still read {OWED!r}; a GA tag (v1.0.0 and later) will fail until they are decided.")
+        print(
+            f"{owed} rows still read {OWED!r}; a GA tag (v1.0.0 and later) will fail until they are decided."
+        )
     return 0
 
 

@@ -23,12 +23,16 @@ _SCRIPT = _REPO_ROOT / "scripts" / "release" / "check_advisory_ledger.py"
 
 _HEAD = "| # | Version | Line | Summary | Class | Disposition |\n|---|---|---|---|---|---|\n"
 _DEP = "| 1 | 0.1.0 | 9 | Image package bump (#1). | dep | N/A — upstream advisory |\n"
-_PUBLISHED = "| 2 | 0.2.0 | 5 | Fixed a cross-tenant read (#2). | vuln | Published — GHSA-v2v2-4gh2-m4q8 |\n"
+_PUBLISHED = (
+    "| 2 | 0.2.0 | 5 | Fixed a cross-tenant read (#2). | vuln | Published — GHSA-v2v2-4gh2-m4q8 |\n"
+)
 _OWED = "| 3 | 0.3.0 | 1 | Fixed a token check (#3). | vuln | Owed — decision pending |\n"
 
 
 def _write(root: Path, rows: str, headings: int) -> None:
-    sections = "".join(f"## [0.{n}.0]\n\n### Security — fix {n}\n- a fix\n\n" for n in range(headings))
+    sections = "".join(
+        f"## [0.{n}.0]\n\n### Security — fix {n}\n- a fix\n\n" for n in range(headings)
+    )
     (root / "CHANGELOG.md").write_text(f"# Changelog\n\n{sections}", encoding="utf-8")
     ledger = root / "docs" / "security" / "advisory-ledger.md"
     ledger.parent.mkdir(parents=True, exist_ok=True)
@@ -89,7 +93,9 @@ def test_owed_row_is_allowed_before_ga_and_on_an_rc(tmp_path: Path, tag: str | N
     assert "1 rows still read" in result.stdout
 
 
-@pytest.mark.parametrize("tag", ["1.0.0", "v1.0", "v1.0.0-beta.1", "v01.0.0", "", "main", "v1.0.0-rc.0"])
+@pytest.mark.parametrize(
+    "tag", ["1.0.0", "v1.0", "v1.0.0-beta.1", "v01.0.0", "", "main", "v1.0.0-rc.0"]
+)
 def test_tag_of_unknown_shape_fails_closed(tmp_path: Path, tag: str) -> None:
     _write(tmp_path, _DEP, headings=1)
     result = _run(tmp_path, "--tag", tag)
@@ -109,7 +115,9 @@ def test_heading_count_matches_the_runbook_prefix_rule(tmp_path: Path) -> None:
     # A bare heading and a titled one both count; a longer word does not.
     _write(tmp_path, _DEP + _PUBLISHED, headings=0)
     changelog = tmp_path / "CHANGELOG.md"
-    changelog.write_text("### Security\n- a\n### Security — titled\n- b\n### Securityish\n", encoding="utf-8")
+    changelog.write_text(
+        "### Security\n- a\n### Security — titled\n- b\n### Securityish\n", encoding="utf-8"
+    )
     assert _run(tmp_path).returncode == 0
 
 
@@ -140,7 +148,10 @@ def test_missing_file_fails(tmp_path: Path, missing: str) -> None:
         ("| 1 | 0.1.0 | 9 | Fix. | vuln | Decided |\n", "not an admitted form"),
         ("| 1 | 0.1.0 | 9 | Fix. | vuln | |\n", "not an admitted form"),
         ("| 1 | 0.1.0 | 9 | Fix. | vuln | Published — GHSA-TODO |\n", "not an admitted form"),
-        ("| 1 | 0.1.0 | 9 | Fix. | vuln | N/A — hardening |\n", "does not close a MEHO-code vulnerability"),
+        (
+            "| 1 | 0.1.0 | 9 | Fix. | vuln | N/A — hardening |\n",
+            "does not close a MEHO-code vulnerability",
+        ),
     ],
 )
 def test_malformed_row_fails_even_without_a_tag(tmp_path: Path, row: str, message: str) -> None:
