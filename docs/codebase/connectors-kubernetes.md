@@ -1151,6 +1151,18 @@ raises from aiohttp). The discovery reads that
 path, but a denied discovery read still ends in an error (usually
 `ResourceNotFoundError`), not a false success.
 
+**Error text of an `ApiException`.** `str()` of an `ApiException` puts
+the whole `HTTP response headers` dump before the body, so the
+256-character cap of `extras.exception_message` cut off the API server's
+message, and the headers can hold a cookie or a token. The error builder
+`result_connector_error` uses `kubernetes_api_error_text`
+(`connectors/_shared/k8s_api_error.py`) instead: `HTTP <status> <reason>:
+<message>`, where the message is the `message` of the JSON `Status` body,
+else its `reason`, else the body text. The headers are never part of it.
+For an answer with a status, the result also has `extras.http_status` and
+the message in `extras.upstream_message`, like an httpx error. The
+`k8s.ls` count row and the `k8s.apply` dry-run note use the same text.
+
 **`k8s.apply` API-server warnings (#3842).** The API server can accept
 an apply and still send `Warning` response headers, for example when the
 manifest uses a deprecated `apiVersion`. Each entry in `applied` has a

@@ -956,6 +956,7 @@
   "tests/test_inventory_shapes.py": 0.83,
   "tests/test_jsonflux_query_contract.py": 3.29,
   "tests/test_jsonflux_query_engine_sandbox.py": 0.31,
+  "tests/test_k8s_api_error_text.py": 2.0,
   "tests/test_k8s_apply_card_command_line_join.py": 0.08,
   "tests/test_k8s_apply_card_p_flag.py": 14.5,
   "tests/test_k8s_apply_card_secrets.py": 22.85,
