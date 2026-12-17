@@ -943,7 +943,9 @@ async def _allowlist_rows(tenant_id: uuid.UUID) -> list[RunnerWriteAllowlistEntr
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
         result = await session.execute(
-            select(RunnerWriteAllowlistEntry).where(RunnerWriteAllowlistEntry.tenant_id == tenant_id)
+            select(RunnerWriteAllowlistEntry).where(
+                RunnerWriteAllowlistEntry.tenant_id == tenant_id
+            )
         )
         return list(result.scalars().all())
 
