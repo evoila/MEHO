@@ -252,8 +252,8 @@ def test_output_schema_names_the_fields() -> None:
 
 
 def test_category_text_sends_the_agent_to_the_preview_for_one_call() -> None:
-    """The text calls ``requires_approval`` a setting, not the answer for a call."""
+    """``requires_approval`` is the caller's answer; the preview answers one call (#8170)."""
     text = CLASSIFICATION_PROPERTIES["category"]["description"]
-    assert "`requires_approval` is the operation's approval setting." in text
+    assert "`requires_approval` says if your call waits for approval." in text
     assert "`preview_operation` says what a specific call will do." in text
     assert "whether a call waits" not in text

@@ -160,13 +160,15 @@ def test_the_floor_refuses_no_platform_admin_who_asks(group: TenantRole) -> None
     assert asker_floor_denial(_OP, _person(group, platform_admin=True)) is None
 
 
-@pytest.mark.parametrize("group", [TenantRole.OPERATOR, TenantRole.READ_ONLY])
+@pytest.mark.parametrize(
+    ("group", "name"), [(TenantRole.OPERATOR, "Operator"), (TenantRole.READ_ONLY, "Reader")]
+)
 def test_the_floor_refuses_a_person_below_the_role_who_is_no_platform_admin(
-    group: TenantRole,
+    group: TenantRole, name: str
 ) -> None:
     denial = asker_floor_denial(_OP, _person(group))
 
-    assert denial == f"{_OP} needs the tenant_admin role; your role is {group.value}"
+    assert denial == f"{_OP} needs the Admin role; your role is {name}"
 
 
 @pytest.mark.parametrize(
@@ -250,7 +252,7 @@ def test_an_operator_who_is_no_platform_admin_is_refused_and_nothing_is_stored(
     got = operator.ask(door, registry)
 
     assert (got.answer, got.reason) == ("refuse", "denied"), got
-    assert "needs the tenant_admin role; your role is operator" in str(got.body)
+    assert "needs the Admin role; your role is Operator" in str(got.body)
     check_call_row(got, op_id=_OP, sub=operator.sub, kind="personal_agent", rule="model:role_floor")
     assert _stored(ApprovalRequest) == []
     assert _stored(Target) == []

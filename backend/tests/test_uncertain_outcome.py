@@ -13,6 +13,7 @@ the code they cover.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -29,7 +30,10 @@ from meho_backplane.db.models import (
     AuditLog,
     Tenant,
 )
+from meho_backplane.operations import approval_restart_recovery as recovery_module
 from meho_backplane.operations._errors import result_audit_commit_failed, result_connector_timeout
+from meho_backplane.operations.approval_handoff import ApprovalExecutionPayload
+from meho_backplane.operations.approval_handoff import store as store_handoff
 from meho_backplane.operations.approval_outcome import resume_outcome, resume_outcome_from_envelope
 from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
@@ -37,7 +41,10 @@ from meho_backplane.operations.approval_queue import (
     result_state_of_envelope,
 )
 from meho_backplane.operations.approval_rerun import _not_failed_state
-from meho_backplane.operations.approval_restart_recovery import recover_interrupted_approvals
+from meho_backplane.operations.approval_restart_recovery import (
+    mark_interrupted_approvals_uncertain,
+    recover_interrupted_approvals,
+)
 from meho_backplane.operations.uncertain_outcome import (
     UNCERTAIN_ADVICE,
     changes_target,
@@ -232,18 +239,21 @@ async def _seed_request(
     resumed_at: datetime | None,
     resume_result: dict[str, Any] | None = None,
     op_id: str = "vm.create",
+    tenant_id: uuid.UUID = _TENANT,
 ) -> uuid.UUID:
     request_id = uuid.uuid4()
     # Leave the column unset for "no result": a Python None would be stored as JSON null.
     result_kwargs = {} if resume_result is None else {"resume_result": resume_result}
     async with get_sessionmaker()() as session, session.begin():
-        if await session.get(Tenant, _TENANT) is None:
-            session.add(Tenant(id=_TENANT, slug="uncertain-5025", name="Uncertain 5025"))
+        if await session.get(Tenant, tenant_id) is None:
+            session.add(
+                Tenant(id=tenant_id, slug=f"uncertain-{tenant_id.hex[-8:]}", name="Uncertain")
+            )
             await session.flush()
         session.add(
             ApprovalRequest(
                 id=request_id,
-                tenant_id=_TENANT,
+                tenant_id=tenant_id,
                 run_id=None,
                 principal_sub="requester",
                 op_id=op_id,
@@ -328,3 +338,147 @@ async def test_recovery_is_safe_to_run_twice() -> None:
     await recover_interrupted_approvals()
 
     assert (await _load(started)).resume_result == first
+
+
+# ---------------------------------------------------------------------------
+# After a restart: the encrypted stored run input is deleted
+# ---------------------------------------------------------------------------
+
+_MADE_UP_SECRET = "made-up-restart-secret-7731"
+
+
+async def _store_run_input(request_id: uuid.UUID, tenant_id: uuid.UUID = _TENANT) -> None:
+    """Give the request an encrypted stored run input that holds a made-up secret."""
+    async with get_sessionmaker()() as session, session.begin():
+        handle = store_handoff(
+            session,
+            request_id,
+            tenant_id,
+            {"params": {"flavor": "small", "password": _MADE_UP_SECRET}},
+        )
+        await session.flush()
+        request = await session.get(ApprovalRequest, request_id)
+        assert request is not None
+        request.execution_handle = handle
+
+
+async def _run_input_rows(request_id: uuid.UUID) -> int:
+    async with get_sessionmaker()() as session:
+        rows = await session.scalars(
+            select(ApprovalExecutionPayload).where(
+                ApprovalExecutionPayload.request_id == request_id
+            )
+        )
+        return len(list(rows))
+
+
+async def _recovery_audit_rows(request_id: uuid.UUID) -> list[AuditLog]:
+    async with get_sessionmaker()() as session:
+        rows = (
+            (await session.execute(select(AuditLog).where(AuditLog.path == "approval.recovery")))
+            .scalars()
+            .all()
+        )
+    return [r for r in rows if r.payload.get("approval_request_id") == str(request_id)]
+
+
+@pytest.mark.asyncio
+async def test_recovery_deletes_the_stored_run_input_a_restart_left_behind() -> None:
+    started = await _seed_request(resumed_at=datetime.now(UTC))
+    await _store_run_input(started)
+    assert await _run_input_rows(started) == 1
+
+    await recover_interrupted_approvals()
+
+    assert await _run_input_rows(started) == 0
+    row = await _load(started)
+    assert approval_result_state(row) is ApprovalResultState.UNCERTAIN
+    (audit,) = await _recovery_audit_rows(started)
+    assert audit.payload["run_input_removed"] is True
+    # The made-up secret is in neither the stored result nor the audit row.
+    assert _MADE_UP_SECRET not in json.dumps(row.resume_result)
+    assert _MADE_UP_SECRET not in json.dumps(audit.payload, default=str)
+
+
+@pytest.mark.asyncio
+async def test_recovery_without_a_stored_run_input_says_so_in_the_audit_row() -> None:
+    started = await _seed_request(resumed_at=datetime.now(UTC))
+
+    await recover_interrupted_approvals()
+
+    assert approval_result_state(await _load(started)) is ApprovalResultState.UNCERTAIN
+    (audit,) = await _recovery_audit_rows(started)
+    assert audit.payload["run_input_removed"] is False
+
+
+@pytest.mark.asyncio
+async def test_recovery_keeps_the_run_input_of_a_request_that_can_still_start() -> None:
+    not_started = await _seed_request(resumed_at=None)
+    await _store_run_input(not_started)
+
+    await recover_interrupted_approvals()
+
+    assert await _run_input_rows(not_started) == 1
+    assert approval_result_state(await _load(not_started)) is ApprovalResultState.NOT_STARTED
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_run_input_is_safe_to_run_twice() -> None:
+    started = await _seed_request(resumed_at=datetime.now(UTC))
+    await _store_run_input(started)
+    await recover_interrupted_approvals()
+    first = (await _load(started)).resume_result
+
+    await recover_interrupted_approvals()
+
+    assert await _run_input_rows(started) == 0
+    assert (await _load(started)).resume_result == first
+    assert len(await _recovery_audit_rows(started)) == 1
+
+
+@pytest.mark.asyncio
+async def test_recovery_of_one_tenant_leaves_the_other_tenants_run_input_alone() -> None:
+    other_tenant = uuid.uuid4()
+    mine = await _seed_request(resumed_at=datetime.now(UTC))
+    theirs = await _seed_request(resumed_at=datetime.now(UTC), tenant_id=other_tenant)
+    await _store_run_input(mine)
+    await _store_run_input(theirs, tenant_id=other_tenant)
+
+    async with get_sessionmaker()() as session:
+        rows = await mark_interrupted_approvals_uncertain(session, tenant_id=_TENANT)
+        await session.commit()
+
+    assert theirs not in {r.id for r in rows}
+    assert await _run_input_rows(mine) == 0
+    assert await _run_input_rows(theirs) == 1
+    assert (await _load(theirs)).resume_result is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_recovery_keeps_the_run_input_and_stores_no_result() -> None:
+    """A failure rolls back the whole tenant: no result, no half-deleted input."""
+    from unittest.mock import AsyncMock, patch
+
+    failing_tenant = uuid.uuid4()
+    other_tenant = uuid.uuid4()
+    failing = await _seed_request(resumed_at=datetime.now(UTC), tenant_id=failing_tenant)
+    other = await _seed_request(resumed_at=datetime.now(UTC), tenant_id=other_tenant)
+    await _store_run_input(failing, tenant_id=failing_tenant)
+    await _store_run_input(other, tenant_id=other_tenant)
+
+    real_write = recovery_module._write_audit_row
+
+    async def write_or_fail(session: Any, **kwargs: Any) -> None:
+        if kwargs["request"].tenant_id == failing_tenant:
+            raise RuntimeError("audit store is down")
+        await real_write(session, **kwargs)
+
+    with patch.object(
+        recovery_module, "_write_audit_row", new=AsyncMock(side_effect=write_or_fail)
+    ):
+        await recover_interrupted_approvals()
+
+    assert await _run_input_rows(failing) == 1
+    assert (await _load(failing)).resume_result is None
+    assert await _run_input_rows(other) == 0
+    assert approval_result_state(await _load(other)) is ApprovalResultState.UNCERTAIN

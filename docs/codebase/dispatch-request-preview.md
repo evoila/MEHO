@@ -445,6 +445,12 @@ carries, unhashed: `safety_level` (`safe` / `caution` / `dangerous` /
 (`auto-execute` / `needs-approval` / `deny`) from the dispatcher's own
 policy gate for this caller and target, and `policy_reason` (the gate's
 reason, or `null` when it gives none — a person's call that runs at once).
+
+`requires_approval` in the preview is not the stored setting: it is true
+exactly when `policy_verdict` is `needs-approval`, and false for
+`auto-execute` and `deny` (a refused call does not wait). So the two fields
+never disagree. Before evoila/meho#8170 a `caution` operation that a token
+call made wait still showed `requires_approval: false`.
 The CLI prints them as one plain line, for example
 "Risk level: dangerous. This call waits for approval." The level in the
 line is the level in force of the call, which the approval card shows too.

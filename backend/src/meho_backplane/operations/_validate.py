@@ -626,7 +626,7 @@ async def _grant_or_run_approval(
             grant_id=str(grant_id),
         )
     if grant_id is not None:
-        return "standing_grant", f"auto-granted by standing grant {grant_id}"
+        return "standing_grant", f"standing grant {grant_id} covers this call"
 
     # #4126: a person approved the operation list of this run once.
     run_approval_id = await consult_and_record_run_approval(
@@ -640,7 +640,7 @@ async def _grant_or_run_approval(
         record=not decide_only,
     )
     if run_approval_id is not None:
-        return "run_approval", f"auto-approved by run approval {run_approval_id}"
+        return "run_approval", f"run approval {run_approval_id} covers this call"
     return None
 
 
@@ -659,11 +659,6 @@ def waits_only_for_token_call(operator: Operator, descriptor: EndpointDescriptor
         and descriptor.safety_level == "caution"
         and not descriptor.requires_approval
     )
-
-
-#: Why a call to an operation set to always wait for approval waits. It
-#: names no approver: who may approve is the approve rule's answer.
-REQUIRES_APPROVAL_REASON = "the operation is set to always wait for approval"
 
 
 async def _service_read_scope_denial(*, operator: Operator, target: Any) -> str | None:

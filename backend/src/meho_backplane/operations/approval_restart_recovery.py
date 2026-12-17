@@ -9,7 +9,10 @@ between (a restart, a crash), the request stays ``started`` with no result,
 for ever. The vendor may have done the work, so nobody can call it failed.
 
 At start-up, :func:`recover_interrupted_approvals` gives each such request a
-stored ``uncertain`` result and one audit row. It never runs anything: an
+stored ``uncertain`` result and one audit row. It also deletes the
+request's encrypted stored run input if a restart left it behind: a run
+takes that row away in its own step just after the request is marked
+started, so a restart in between leaves it. It never runs anything: an
 approved request starts only once, so the request cannot run again, and the
 approver is told to check the target.
 
@@ -25,11 +28,12 @@ from __future__ import annotations
 import uuid
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus, AuditEventClass, Tenant
+from meho_backplane.operations.approval_handoff import ApprovalExecutionPayload
 from meho_backplane.operations.approval_queue import (
     _write_audit_row,
     expiry_operator,
@@ -52,7 +56,9 @@ async def mark_interrupted_approvals_uncertain(
 ) -> list[ApprovalRequest]:
     """Store an ``uncertain`` result on every started approved request of a tenant.
 
-    Rows another transaction holds are skipped. The caller commits.
+    Also deletes the encrypted stored run input of each such request in the
+    same transaction, so none is left once the request has a result. Rows
+    another transaction holds are skipped. The caller commits.
     """
     stmt = (
         select(ApprovalRequest)
@@ -65,6 +71,12 @@ async def mark_interrupted_approvals_uncertain(
     rows = list((await session.execute(stmt)).scalars().all())
     operator = expiry_operator(tenant_id)
     for request in rows:
+        removed = await session.execute(
+            delete(ApprovalExecutionPayload)
+            .where(ApprovalExecutionPayload.request_id == request.id)
+            .where(ApprovalExecutionPayload.tenant_id == tenant_id)
+            .returning(ApprovalExecutionPayload.handle)
+        )
         audit_id = uuid.uuid4()
         await _write_audit_row(
             session,
@@ -79,6 +91,7 @@ async def mark_interrupted_approvals_uncertain(
                 "execution_outcome": "uncertain",
                 "reason": "interrupted_by_restart",
                 "resumed_at": request.resumed_at.isoformat() if request.resumed_at else None,
+                "run_input_removed": removed.first() is not None,
             },
         )
         envelope = result_interrupted_by_restart(request.op_id).model_dump(mode="json")

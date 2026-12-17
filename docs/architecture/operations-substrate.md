@@ -495,7 +495,7 @@ Per [CLAUDE.md](../../CLAUDE.md) postulate 5, the agent never sees per-op MCP to
 - `POST /api/v1/operations/result-query` (body: `ResultQueryBody`) — the REST twin of the MCP `result_query` tool; both wrap the shared `read_result_window` core so a REST consumer that received a reduced handle off `/call` can page it back (#3179)
 - `POST /api/v1/operations/preview` — `preview_operation`
 - `GET /api/v1/operations/governed-subops` — the governed sub-operations of multi-step operations
-- `GET /api/v1/operations/{descriptor_id}` — inspect a single descriptor (gated on `tenant_admin` because `llm_instructions` is the per-op agent prompt and reading it amounts to a prompt leak)
+- `GET /api/v1/operations/{descriptor_id}` — inspect a single descriptor (gated on `tenant_admin` because `llm_instructions` is the per-op agent prompt and reading it amounts to a prompt leak). It also shows the nine stored facts the policy model reads (`facts`) and, for an imported operation, who confirmed its group and when (`facts_confirmation`)
 
 The CLI `meho operation ...` verbs mirror the same surface. Wire identity across MCP + REST + CLI is the contract every CLI verb relies on.
 

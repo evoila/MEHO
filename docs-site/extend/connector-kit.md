@@ -66,7 +66,7 @@ Your package imports MEHO only through one module:
 import meho_connector_kit as kit
 ```
 
-The kit version this page describes: **1.17**.
+The kit version this page describes: **1.18**.
 
 The names below are the promise. Every other MEHO module is private. It
 can change in any MEHO release, without notice. A module whose path has a
@@ -115,6 +115,8 @@ part that starts with an underscore is private by its name too.
 | Approvals | `register_preview_builder` | Register a preview for one operation. |
 | Approvals | `PermissionPreflight` | The type of a check that runs while a change waits: may the caller make it? |
 | Approvals | `register_permission_preflight` | Register such a check for one operation. |
+| Approvals | `declare_op_classes` | Declare the exact class of an operation whose op id does not tell it: a read whose answer holds a secret (`credential_read`), a change that makes a new credential (`credential_mint`), a change that sets a password, key, token or certificate (`credential_write`), a call that carries or sends a secret but writes none (`credential_use`), or a change whose op id ends in no write word (`write`). Call it at import. Needs kit 1.18 or higher. |
+| Approvals | `declare_per_call_approval` | Mark the operations that a person approves call by call, for example one that adds a member to a directory group. No standing grant and no run approval covers them. Call it at import. Needs kit 1.18 or higher. |
 | Approvals | `declare_root_shell` | Mark the operations that change a host by running a command or script as root, for example over SSH with `sudo`. A run approval of an automation run never covers them: a person approves each call. |
 | Requests | `build_http_client` | Build an `httpx.AsyncClient` that checks the caller's block before each request. The one way your package builds an `httpx` client. See "A client your package builds" below. Needs kit 1.12 or higher. |
 | Requests | `check_before_send` | The check of a caller's block right before a request goes out. Call it right before each call of a client that is not `httpx`. See "A client your package builds" below. Needs kit 1.8 or higher. |

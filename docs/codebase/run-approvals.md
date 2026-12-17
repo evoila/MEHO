@@ -490,10 +490,11 @@ role for the highest level in force of the list:
   entry, the rule and the roles that may approve.
 - An entry whose operation MEHO marks as a change of rights
   (`is_rights_change_op` in `operations/grant_approval.py`): nobody
-  approves it (`rights_change_required`). An operation that MEHO does not
-  mark, but that declares "changes rights", goes by its level in force:
-  at `dangerous` a list can cover it; on a high-risk target it is
-  `destructive`, and no list covers it.
+  approves it (`rights_change_required`). An imported operation that
+  declares "changes rights" is `destructive` on every target
+  (`imported_changes_rights` in `policy/level.py`): a list that names it
+  is refused when it is asked for, and a list approved before it declared
+  "changes rights" covers no call of it.
 
 **Who may turn a pending list down.** `RunApprovalService.revoke` on a
 `pending` list asks the same function as the approve

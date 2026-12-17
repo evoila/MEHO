@@ -156,11 +156,13 @@ __all__ = [
     "is_rights_change_op",
     "login_realm_role",
     "may_make_alone",
+    "nobody_approves_on_policy",
     "nobody_approves_reason",
     "platform_admin_reason",
     "register_grant_op",
     "register_harmless_keys_rule",
     "register_nobody_approves",
+    "register_nobody_approves_on_policy",
     "register_platform_admin_approves",
     "register_rights_change_check",
     "register_rights_change_op",
@@ -393,6 +395,39 @@ async def nobody_approves_reason(
         return None
     card = (proposed_effect or {}).get("preview")
     return await check(card if isinstance(card, dict) else {}, params or {}, tenant_id, stored)
+
+
+#: The part of a :data:`CannotRunCheck` that reads only the stored policy files:
+#: (approval card, params, the install's policy, the tenant's policy) -> why the
+#: call cannot run, or ``None``.
+CannotRunOnPolicyCheck = Callable[[dict[str, Any], dict[str, Any], Any, Any], str | None]
+
+#: Operations with such a part: op_id -> the check.
+_NOBODY_APPROVES_ON_POLICY: dict[str, CannotRunOnPolicyCheck] = {}
+
+
+def register_nobody_approves_on_policy(op_id: str, check: CannotRunOnPolicyCheck) -> None:
+    """Record *check*: the part of the :func:`register_nobody_approves` check of *op_id*
+    that reads only the stored policy files.
+
+    A list reads the files once and asks it for every row
+    (:func:`nobody_approves_on_policy`). The click asks the whole check.
+    """
+    _NOBODY_APPROVES_ON_POLICY[op_id] = check
+
+
+def nobody_approves_on_policy(request: ApprovalRequest, install: Any, tenant: Any) -> str | None:
+    """Why *request* cannot run, from the stored policy files *install* and *tenant*.
+
+    ``None`` when its operation has no such check, or the check finds
+    nothing. Reads nothing.
+    """
+    check = _NOBODY_APPROVES_ON_POLICY.get(request.op_id)
+    if check is None:
+        return None
+    card = (request.proposed_effect or {}).get("preview")
+    params = request.params if isinstance(request.params, dict) else {}
+    return check(card if isinstance(card, dict) else {}, params, install, tenant)
 
 
 def _card_check(
