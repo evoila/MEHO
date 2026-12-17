@@ -297,9 +297,10 @@ jobs:
   policy-plan-e2e:
     name: Run the tests of the policy plan test
     # Same runner choice as job test: a fork PR runs on a disposable
-    # GitHub-hosted runner.
+    # GitHub-hosted runner. The tests run the whole runner about 200 times
+    # and took 8 to 10 minutes in December 2026, so the job has 20.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || 'meho-runners-ci' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
