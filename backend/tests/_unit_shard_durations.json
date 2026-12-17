@@ -944,6 +944,7 @@
   "tests/test_ingest_skips_typed_rows.py": 0.47,
   "tests/test_ingest_stored_address.py": 151.08,
   "tests/test_ingested_import_name_rules.py": 1.24,
+  "tests/test_ingested_stored_label_rules.py": 1.5,
   "tests/test_input_refusal.py": 15.38,
   "tests/test_input_refusal_places.py": 0.36,
   "tests/test_instance_settings_keycloak_realm.py": 0.89,

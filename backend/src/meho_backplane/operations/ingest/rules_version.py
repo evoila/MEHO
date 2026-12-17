@@ -34,7 +34,12 @@ from typing import Final
 from meho_backplane.operations.ingest import catalog
 from meho_backplane.operations.ingest.exceptions import UncoveredVersionLabel
 
-__all__ = ["UnknownRulesVersionError", "rules_version_for", "stored_rules_version_for"]
+__all__ = [
+    "UnknownRulesVersionError",
+    "catalog_versions",
+    "rules_version_for",
+    "stored_rules_version_for",
+]
 
 _NUMBERS: Final = re.compile(r"\d+(\.\d+)*", re.ASCII)
 _FAMILY: Final = re.compile(r"\d+(\.\d+)*(\.x)?", re.ASCII)
@@ -78,13 +83,18 @@ def _belongs(label: str, family: str) -> bool:
     return True
 
 
+def catalog_versions(product: str) -> list[str]:
+    """The versions of *product*'s catalog rows, sorted."""
+    return sorted({e.version for e in catalog.load_catalog().entries if e.product == product})
+
+
 def rules_version_for(*, product: str, version: str, impl_id: str) -> str | None:
     """The catalog version whose rules hold for *version*, or ``None`` with no catalog row.
 
     Raises :class:`UnknownRulesVersionError` when the product has catalog
     rows and *version* belongs to none of them.
     """
-    known = sorted({e.version for e in catalog.load_catalog().entries if e.product == product})
+    known = catalog_versions(product)
     if not known:
         return None
     fits = [family for family in known if _belongs(version, family)]
@@ -113,7 +123,7 @@ def stored_rules_version_for(
     back to ``None`` or a broader catalog family. Legacy rows with
     ``stored is None`` infer their rules version from *version*.
     """
-    known = sorted({e.version for e in catalog.load_catalog().entries if e.product == product})
+    known = catalog_versions(product)
     if stored is not None:
         if stored in known:
             return stored

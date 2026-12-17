@@ -101,6 +101,26 @@ Examples in current use:
   registers` — see
   `docs/codebase/spec-ingestion.md`, "Which connector class ingested
   operations run on")
+- `unknown_version_label` (`call_operation` and `preview_operation`: a
+  stored ingested op whose version label, or stored catalog version,
+  belongs to none of its product's catalog versions. An older release
+  stored it; MEHO cannot tell which safety rules hold for it. Refused at
+  the same places as `ingested_ops_not_accepted`, with the same audit row;
+  nothing reaches the vendor. Message: `unknown_version_label: this
+  operation was imported under the version label '<label>', and MEHO has
+  safety rules for product '<product>' under the versions <versions> only.
+  ... Import the API file under a label that starts with one of these
+  versions` — see `docs/codebase/spec-ingestion.md`, "Rules version of an
+  import label")
+- `rules_not_applied` (`call_operation` and `preview_operation`: a stored
+  ingested op under a label more exact than its catalog version, for
+  example `9.0.2` for `9.0`, stored before MEHO kept the rules version.
+  The catalog's rules did not run on it. Refused like
+  `unknown_version_label` until the API file is imported again under the
+  same label. Message: `rules_not_applied: this operation was imported
+  under the label '<label>' before MEHO kept the catalog version whose
+  safety rules an import uses, ... It does not run until the API file is
+  imported again under the same label`)
 - `target_connector_mismatch` (`call_operation` and `preview_operation`:
   a typed or multi-step operation whose handler is a method of one
   connector class, called on a target whose connector does not have that

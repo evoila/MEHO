@@ -879,7 +879,9 @@ def _ingested_refusal_of(
     return ingested_class_refusal(
         cls,
         product=descriptor.product,
+        version=descriptor.version,
         impl_id=descriptor.impl_id,
+        rules_version=descriptor.rules_version,
         tenant_id=tenant_id if isinstance(tenant_id, uuid.UUID) else None,
     )
 
@@ -894,7 +896,8 @@ async def _ingested_ops_refusal(
 
     Refuses an ingested op whose target resolves to a class that does not
     accept ingested operations, or that does not run an operation imported
-    under this name (:mod:`~meho_backplane.operations._ingested_owner`).
+    under this name, and a row that may lack the catalog rules of its label
+    (:mod:`~meho_backplane.operations._ingested_owner`).
     Runs before a call waits for approval, so no approval is spent on a call
     that cannot run. Any other resolution outcome is left to Step 5.
     """

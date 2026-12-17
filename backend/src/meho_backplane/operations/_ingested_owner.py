@@ -35,6 +35,20 @@ own name; which rules then hold is decided by the import's label. The
 version label is checked by the class's version range, as before.
 Otherwise the call is refused with ``imported_under_another_name``, at the
 same places and in the same way.
+
+The import runs the catalog's rules under the catalog version its label
+belongs to and stores that version on each row (``rules_version``, see
+:mod:`~meho_backplane.operations.ingest.rules_version`). A row that an older
+release stored may not have had those rules (:func:`stored_rules_refusal`).
+Such a row does not run until its API file is imported again, at the same
+places and in the same way:
+
+* ``unknown_version_label``: the row's label (or its stored catalog
+  version) belongs to none of the product's catalog versions. MEHO cannot
+  tell which rules hold for it.
+* ``rules_not_applied``: the row was stored before MEHO kept the rules
+  version, under a label more exact than its catalog version (``9.0.2``
+  for ``9.0``). The rules of ``9.0`` did not run on it.
 """
 
 from __future__ import annotations
@@ -51,6 +65,8 @@ __all__ = [
     "IMPORTED_UNDER_ANOTHER_NAME",
     "INGESTED_OPS_NOT_ACCEPTED",
     "INGESTED_REFUSALS",
+    "RULES_NOT_APPLIED",
+    "UNKNOWN_VERSION_LABEL",
     "IngestedOperationsNotAccepted",
     "accepts_ingested_operations",
     "assert_ingest_target_accepts",
@@ -60,6 +76,7 @@ __all__ = [
     "ingested_ops_refusal_message",
     "result_ingested_ops_not_accepted",
     "result_ingested_refusal",
+    "stored_rules_refusal",
 ]
 
 #: The ``error_code`` of a refused ingested operation.
@@ -69,8 +86,23 @@ INGESTED_OPS_NOT_ACCEPTED: Final = "ingested_ops_not_accepted"
 #: of the connector class that would run it.
 IMPORTED_UNDER_ANOTHER_NAME: Final = "imported_under_another_name"
 
-#: Every ``error_code`` with which the class of the target refuses an ingested operation.
-INGESTED_REFUSALS: Final = frozenset({INGESTED_OPS_NOT_ACCEPTED, IMPORTED_UNDER_ANOTHER_NAME})
+#: The ``error_code`` of an imported operation whose version label belongs to
+#: none of its product's catalog versions.
+UNKNOWN_VERSION_LABEL: Final = "unknown_version_label"
+
+#: The ``error_code`` of an imported operation stored before the import ran the
+#: catalog's rules under the catalog version its label belongs to.
+RULES_NOT_APPLIED: Final = "rules_not_applied"
+
+#: Every ``error_code`` with which MEHO refuses an ingested operation before it runs.
+INGESTED_REFUSALS: Final = frozenset(
+    {
+        INGESTED_OPS_NOT_ACCEPTED,
+        IMPORTED_UNDER_ANOTHER_NAME,
+        UNKNOWN_VERSION_LABEL,
+        RULES_NOT_APPLIED,
+    }
+)
 
 
 def accepts_ingested_operations(cls: type[Connector]) -> bool:
@@ -152,21 +184,74 @@ def import_name_refusal(
     )
 
 
-def ingested_class_refusal(
-    cls: type[Connector], *, product: str, impl_id: str, tenant_id: UUID | None
+def stored_rules_refusal(
+    *, product: str, version: str, impl_id: str, rules_version: str | None
 ) -> tuple[str, str] | None:
-    """The code and the reason with which *cls* refuses an imported operation, or ``None``.
+    """The code and the reason why a stored imported row may lack its catalog rules, or ``None``.
 
-    The two checks of the module text, in this order: the class accepts
-    ingested operations, and the product and connector name of the import
-    are one of the class's own names in the view of *tenant_id*.
+    *version* is the row's label and *rules_version* the catalog version the
+    import stored (``None`` for a product with no catalog row, and for a
+    row stored before MEHO kept it).
+    """
+    # Imported here: the ingest package imports this module (a top-level
+    # import would be circular).
+    from meho_backplane.operations.ingest.rules_version import (
+        UnknownRulesVersionError,
+        catalog_versions,
+        stored_rules_version_for,
+    )
+
+    try:
+        rules = stored_rules_version_for(
+            product=product, version=version, impl_id=impl_id, stored=rules_version
+        )
+    except UnknownRulesVersionError:
+        known = ", ".join(catalog_versions(product)) or "none"
+        imported = (
+            f"the version label {version!r}"
+            if rules_version is None
+            else f"the label {version!r} with the rules of version {rules_version!r}"
+        )
+        return UNKNOWN_VERSION_LABEL, (
+            f"this operation was imported under {imported}, and MEHO has safety rules "
+            f"for product {product!r} under the versions {known} only. MEHO cannot tell "
+            "which safety rules hold for it, so it does not run. Import the API file "
+            "under a label that starts with one of these versions"
+        )
+    if rules_version is None and rules is not None and rules != version:
+        return RULES_NOT_APPLIED, (
+            f"this operation was imported under the label {version!r} before MEHO kept "
+            "the catalog version whose safety rules an import uses, so the safety rules "
+            f"of version {rules!r} did not run on it. It does not run until the API file "
+            "is imported again under the same label"
+        )
+    return None
+
+
+def ingested_class_refusal(
+    cls: type[Connector],
+    *,
+    product: str,
+    version: str,
+    impl_id: str,
+    rules_version: str | None,
+    tenant_id: UUID | None,
+) -> tuple[str, str] | None:
+    """The code and the reason with which MEHO refuses an imported operation on *cls*, or ``None``.
+
+    The three checks of the module text, in this order: the class accepts
+    ingested operations, the product and connector name of the import are
+    one of the class's own names in the view of *tenant_id*, and the import
+    ran the catalog's rules for its label (:func:`stored_rules_refusal`).
     """
     if not accepts_ingested_operations(cls):
         return INGESTED_OPS_NOT_ACCEPTED, ingested_ops_refusal_message(cls)
     reason = import_name_refusal(cls, product=product, impl_id=impl_id, tenant_id=tenant_id)
     if reason is not None:
         return IMPORTED_UNDER_ANOTHER_NAME, reason
-    return None
+    return stored_rules_refusal(
+        product=product, version=version, impl_id=impl_id, rules_version=rules_version
+    )
 
 
 class IngestedOperationsNotAccepted(ValueError):  # noqa: N818 -- the name states the refusal
