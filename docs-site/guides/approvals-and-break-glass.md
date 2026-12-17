@@ -245,7 +245,9 @@ passkeys.
     check decides, as it does without the touch. A failed or skipped
     touch never blocks the approval: the audit row says what happened.
     With `required` the touch decides: a `dangerous` or `destructive`
-    request is approved only with a good touch that names it.
+    request, a change of rights, a standing grant change and a run
+    approval list with a `dangerous` operation go through only with a
+    good touch made for them.
 
 ### Which approvals ask for it
 
@@ -264,17 +266,25 @@ With `required`, these need a touch too:
   (`https://<meho-host>/ui/grants`) runs this touch. The card shows the
   grant change and a match code. A REST call answers `401` with a link
   to that page, and the MCP tools refuse.
+- Starting grants of an agent. When you register an agent principal or
+  create or edit an agent definition, a starting grant pick that adds
+  grants (`read-everything` or `read-targets`) is refused with
+  `touch_required`: REST answers `401`, the MCP tools and the console
+  show an error, and nothing is made. Start with `none`, then add the
+  grants on the **Permission grants** page with your passkey.
 - A run approval list that holds a `dangerous` operation (see
   [When the approve needs your passkey](#when-the-approve-needs-your-passkey)).
 
 These approvals do not ask for a touch:
 
-- `safe` and `caution` approvals.
+- `safe` and `caution` approvals (with `required`, except a change of
+  rights).
 - A reject, at any risk level.
 - With `observe`: the in-order approve of a change ticket (**Approve
   step k and go on**), and an approve on the command line or over REST.
   These approve with the sign-in check only. With `required`, the
-  in-order list stops at a `dangerous` or `destructive` step, and the
+  in-order list stops at a `dangerous` or `destructive` step or a
+  change of rights, and the
   command line hands the approve over to a touch link (see
   [When the approve needs your passkey](#when-the-approve-needs-your-passkey)).
 
@@ -351,7 +361,14 @@ touch as the proof: its `approval_auth` block has the method
 `passkey_touch`, a `presence` part (what Keycloak said about the touch)
 and a `binding` part (the hash the touch was bound to, the request ids
 and the touch's `challenge_id`). A grant change keeps the same parts in
-`grant_touch` on its own audit row.
+`grant_touch` on its own audit row. There the touch is bound to the
+grant change card you saw: `binding` has its `card_hash`, and
+`request_ids` is `[]`.
+
+An approve of a run approval list writes the same `approval_auth`
+block on the `run_approval.approve` audit row. Its `binding` has
+`request_ids: ["run_approval:<id>"]`. The `approval.decision` rows of
+the requests the list later approves on its own do not carry the touch.
 
 With `observe`, the `approval.decision` row of a console approve
 with a touch has `presence_observe` in its `approval_auth` block:
@@ -384,7 +401,7 @@ extraEnv:
 |---|---|
 | `off` (default) | No touch. Nothing changes for anyone. A touch that started before is not accepted. |
 | `observe` | A console approve of a `dangerous` or `destructive` request runs the touch. The touch is recorded; the sign-in check decides. |
-| `required` | A `dangerous` or `destructive` request is approved only with a good touch that names it, in the console, over REST and on the command line. REST answers `401` with the link of the touch page. |
+| `required` | A `dangerous` or `destructive` request, a change of rights, a standing grant change and a run approval list with a `dangerous` operation go through only with a good touch made for them, in the console, over REST and on the command line. REST answers `401` with the link of the touch page. |
 
 Any other value stops the start of MEHO with a message that names the
 setting.
