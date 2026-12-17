@@ -39,6 +39,7 @@ build can't pick it up.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
@@ -53,6 +54,18 @@ from meho_backplane.ui.auth.session_store import create_session
 
 DEV_OPERATOR_SUB = "dev-operator"
 DEV_DISPLAY_NAME = "Dev Operator"
+
+#: A real signed token for the session to carry, when something minted
+#: one. The console re-verifies this token to lift the operator's role,
+#: and the lift fails soft -- so with the placeholder below the console
+#: opens but treats the person as having no role, and every surface that
+#: asks for ``operator`` or higher answers 401. That is enough to click
+#: around the dashboard and no use at all for walking the whole menu, so
+#: the browser tests start an issuer, mint a token against it and hand it
+#: over here. The placeholder stays the default: a developer who just
+#: wants the console does not have to run an issuer to get one.
+DEV_ACCESS_TOKEN_ENV = "MEHO_DEV_ACCESS_TOKEN"
+_PLACEHOLDER_ACCESS_TOKEN = "dev-access-token"
 
 
 @app.middleware("http")
@@ -84,7 +97,7 @@ async def dev_login(return_to: str = "/ui/", name: str = DEV_DISPLAY_NAME) -> Re
             session,
             operator_sub=DEV_OPERATOR_SUB,
             tenant_id=await dev_tenant_id(session),
-            access_token="dev-access-token",
+            access_token=os.environ.get(DEV_ACCESS_TOKEN_ENV) or _PLACEHOLDER_ACCESS_TOKEN,
             refresh_token="dev-refresh-token",
             lifetime=timedelta(days=30),
             display_name=name or None,
