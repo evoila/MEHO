@@ -89,6 +89,7 @@ nav:
       - "Keycloak break-glass: get admin access back": install/keycloak-break-glass.md
       - Company login with authentik: install/company-login-authentik.md
       - "OpenBao unseal key: who keeps what": install/openbao-unseal-key.md
+      - Hardening guide for security teams: install/hardening-guide.md
       - Company login:
           - install/login/index.md
           - Local users: install/login/local-users.md
