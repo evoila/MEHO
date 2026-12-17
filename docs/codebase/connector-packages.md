@@ -907,6 +907,19 @@ without an import of a core module. The kit does not have
 connectors inside this repository call them today. A package that needs
 one asks for it in a kit change of its own.
 
+From kit 1.19 the kit has `require_authenticated_tls`, `AuthenticatedTls`
+and `InsecureTransportError` (`connectors/_shared/authenticated_tls.py`).
+A package calls `require_authenticated_tls(target)` before it reads the
+target's secret. It refuses a target set to `extras.scheme=http`, a
+`verify_tls` that is not exactly `True`, a host that is empty or a full
+address, and a CA pin or TLS server name of the wrong type or shape. It has
+no switch to turn it off. Otherwise it returns an SSL context with
+`CERT_REQUIRED` and the host name check on (the certifi or `SSL_CERT_FILE`
+store, plus the CA pin through `_build_ca_pinned_ssl_context` of the HTTP
+adapter), and the name the certificate must match (`tls_server_name`, else
+the host). `HttpConnector` does not call it yet: it still honours
+`verify_tls=false` and `extras.scheme=http` for the targets that use them.
+
 For three classes, the kit also promises some of their insides:
 `HttpConnector` (`__init__`, `auth_headers`, `aclose`,
 `trace_response_body`, `_get_json`, `_post_json`), `PreviewContext`

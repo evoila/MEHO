@@ -66,7 +66,7 @@ Your package imports MEHO only through one module:
 import meho_connector_kit as kit
 ```
 
-The kit version this page describes: **1.18**.
+The kit version this page describes: **1.19**.
 
 The names below are the promise. Every other MEHO module is private. It
 can change in any MEHO release, without notice. A module whose path has a
@@ -121,11 +121,14 @@ part that starts with an underscore is private by its name too.
 | Requests | `build_http_client` | Build an `httpx.AsyncClient` that checks the caller's block before each request. The one way your package builds an `httpx` client. See "A client your package builds" below. Needs kit 1.12 or higher. |
 | Requests | `check_before_send` | The check of a caller's block right before a request goes out. Call it right before each call of a client that is not `httpx`. See "A client your package builds" below. Needs kit 1.8 or higher. |
 | Requests | `PrincipalBlockedStepError` | The refusal that `check_before_send` raises when the caller is blocked. Let it pass: do not retry it and do not turn it into a vendor error. Needs kit 1.8 or higher. |
+| Requests | `require_authenticated_tls` | Check that a target is reached over HTTPS with a checked certificate, before you read its secret. It returns an `AuthenticatedTls`. See "HTTPS before the credential" below. Needs kit 1.19 or higher. |
+| Requests | `AuthenticatedTls` | The answer of `require_authenticated_tls`: an SSL context that checks the certificate, and the name the certificate must match. Needs kit 1.19 or higher. |
+| Requests | `InsecureTransportError` | The refusal of `require_authenticated_tls`: the target would send its secret in plain text or without a certificate check. Let it pass. Needs kit 1.19 or higher. |
 | Requests | `login_request` | Name the requests sent inside it as a login, so they follow a redirect on the same address. See "Logins and redirects" below. Needs kit 1.13 or higher. |
 | Requests | `send_login_request` | Send one login request for a target through the client of `HttpConnector`, named as a login. See "Logins and redirects" below. Needs kit 1.13 or higher. |
 | Audit | `compute_audit_digest_hash` | A hash made with a secret key of MEHO, for a value that lands in an audit or approval row. |
 
-Inside six classes, the kit also promises some parts:
+Inside seven classes, the kit also promises some parts:
 
 - `HttpConnector`: `__init__`, `auth_headers`, `aclose`,
   `trace_response_body`, `_get_json` and `_post_json`. The last two
@@ -140,6 +143,7 @@ Inside six classes, the kit also promises some parts:
 - `CredentialWay`: `key`, `label` and `fields`.
 - `CredentialField`: `name`, `label`, `help`, `required`, `hidden` and
   `multiline`.
+- `AuthenticatedTls`: `ssl_context` and `server_name`.
 
 For every other class, the kit promises only the name.
 
@@ -332,6 +336,43 @@ For a client your package builds itself:
   test that runs them.
 
 Outside a running call the check does nothing.
+
+### HTTPS before the credential
+
+A client your package builds sends the target's secret. Call
+`kit.require_authenticated_tls(target)` first, before
+`kit.load_vault_secret_data`. It reads no secret and opens no connection.
+It raises `kit.InsecureTransportError` when:
+
+- the target is set to plain HTTP (`extras.scheme` is not `https`);
+- the target turns the certificate check off (`verify_tls` is not `true`);
+- the host is empty or is a full address, or the CA pin or the TLS server
+  name has the wrong type, or the CA pin is not a PEM certificate bundle.
+
+There is no switch to turn the check off. Otherwise you get an
+`AuthenticatedTls`. Its `ssl_context` checks the certificate chain and
+the host name. A CA pin on the target (`tls_ca_pin`) adds the pinned CA to
+the system trust store; it turns no check off. `server_name` is the name
+the certificate must match: the target's TLS server name
+(`tls_server_name`) when it is set, else its host. So a target reached by
+IP address keeps its host name check:
+
+```python
+async def auth_headers(self, target: kit.Target, operator: kit.Operator) -> dict[str, str]:
+    tls = kit.require_authenticated_tls(target)
+    data = await kit.load_vault_secret_data(target, operator)
+    async with kit.build_http_client(
+        base_url=f"https://{target.host}", verify=tls.ssl_context
+    ) as client:
+        resp = await client.post(
+            "/api/login",
+            json={"user": data["username"], "password": data["password"]},
+            extensions={"sni_hostname": tls.server_name},
+        )
+    ...
+```
+
+Needs kit 1.19 or higher: `meho-connector-kit>=1.19,<2`.
 
 ## 5. Add operations
 
