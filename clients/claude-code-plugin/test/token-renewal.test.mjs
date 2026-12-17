@@ -127,6 +127,7 @@ test("a renewed login with a wrong field type is not saved", async () => {
     { access_token: 42, refresh_token: "refresh-bad" },
     { access_token: "access-bad", refresh_token: null },
     { refresh_token: "refresh-bad" },
+    { access_token: "", refresh_token: "refresh-bad" },
     [{ access_token: "access-bad" }],
     null,
   ]) {

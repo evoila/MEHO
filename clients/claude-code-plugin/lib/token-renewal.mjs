@@ -120,7 +120,7 @@ class TooLarge extends Error {}
 // Read the answer, but never more than MAX_ANSWER_BYTES (rule 6).
 async function readCapped(response) {
   if (Number(response.headers.get("content-length")) > MAX_ANSWER_BYTES) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => {});
     throw new TooLarge();
   }
   if (!response.body) return "";
@@ -145,7 +145,7 @@ function tokenFields(answer) {
     if (typeof value !== type) return null;
     tokens[name] = value;
   }
-  return typeof tokens.access_token === "string" ? tokens : null;
+  return tokens.access_token?.length > 0 ? tokens : null;
 }
 
 export function installRenewal({ serverUrl, isConnected, say, retryBaseMs = 1000 }) {
@@ -239,7 +239,7 @@ export function installRenewal({ serverUrl, isConnected, say, retryBaseMs = 1000
         if (response.status < 500) {
           return { status: response.status, text: await readCapped(response) };
         }
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => {});
         problem = `HTTP ${response.status}`;
       } catch (err) {
         if (err instanceof TooLarge) return { tooLarge: true };

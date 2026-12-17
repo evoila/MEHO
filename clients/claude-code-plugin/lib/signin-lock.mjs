@@ -45,6 +45,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
+  constants,
   fstatSync,
   ftruncateSync,
   linkSync,
@@ -228,14 +229,16 @@ function takeOverStaleLock(path, stale) {
   }
   let fd;
   try {
-    fd = openSync(claim, "r+");
+    // The second name is this process's own hard link, never a symlink.
+    fd = openSync(claim, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
     const seen = readOpenLock(fd);
     if (seen.names !== 2 || seen.text !== stale.text) return false;
     const mine = lockText();
     ftruncateSync(fd, 0);
     writeSync(fd, mine, 0);
-    closeSync(fd);
+    const open = fd;
     fd = undefined;
+    closeSync(open);
     return readLock(path)?.text === mine;
   } finally {
     if (fd !== undefined) closeSync(fd);
