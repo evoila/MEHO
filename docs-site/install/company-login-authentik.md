@@ -161,8 +161,9 @@ authenticator set up. To make every person set one up:
 1. Open **Flows and Stages > Stages**, find
    `default-authentication-mfa-validation`, and click **Edit**.
 2. **Device Classes**: pick **TOTP** (an authenticator app).
-3. **Not configured action**: pick **Configure**. authentik then makes
-   the person set up an authenticator at their next login.
+3. **Not configured action**: pick **Force the user to configure an
+   authenticator** (in authentik's docs: **Configure**). authentik then
+   makes the person set up an authenticator at their next login.
 4. **Configuration stages**: pick `default-authenticator-totp-setup`.
 5. Click **Update**.
 
