@@ -1073,26 +1073,9 @@ is one sentence that names the entry:
 - Two entries that give one operation a different category (or a different
   value for one label key) at the same level.
 - **Routing** (`policy/routing.py`, `routing_mistakes`): an unknown
-  category or risk level in `match`; a group kind that may approve none of
-  the changes the entry routes ("`routing[N]` asks `ROLE`, but `ROLE` has
-  no `approve` rule for these changes."); and a risk level that no group
-  kind of the entry may approve ("A LEVEL change in category CAT can wait,
-  but no role may approve it. It would wait until it expires."). An entry
-  without `risk` is checked on all four risk levels. Readers never
-  approve; Operators approve only `safe` and `caution`
-  changes of other people.
-- **Routing and the role floor** (`policy/validate.py`,
-  `_routing_floor_mistakes`): only Admins approve an operation that needs
-  the `tenant_admin` role (for example `targets.register`). For each known
-  operation with that floor, the check works like the run: for each risk
-  level the operation can wait at (its level and every level above), the
-  first entry that fits wins (by its category, its connector, and a
-  `risk` that is that level, or no `risk`). Only that entry is checked.
-  When it does not ask Admins, that is a mistake ("`routing[N]` fits
-  `OP` of connector `C`, but only MEHO-Admins may approve it and the entry
-  does not ask them. It would wait until it expires."). So an earlier
-  entry with `risk: caution` that asks Admins covers the `caution` level,
-  and a later entry is not checked at that level.
+  category or risk level in `match`. The section is stored as data and
+  decides nothing, so the import does not check who an entry asks: the
+  approve rule and the `approvals` part decide who may approve.
 
 - **Limits** (`policy/limits.py`, `limits_mistakes`): the check reads
   whether the file has the key `limits`, not whether it has a value. A
