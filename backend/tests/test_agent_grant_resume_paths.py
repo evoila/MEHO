@@ -274,6 +274,34 @@ async def test_single_step_call_with_no_record_on_the_card_is_refused(
     assert _MULTI_RUNS == []
 
 
+async def test_a_grant_set_to_deny_while_the_call_waited_names_its_code_on_the_first_run(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """The refusal names the rule that refused (``agent_grant_denied``), not ``policy_denied``."""
+    await _register(stub_embedding_service)
+    await _register_single(stub_embedding_service)
+    await _grant(_SINGLE_OP, "needs-approval")
+    request_id = await _park(_operator(), op_id=_SINGLE_OP)
+    async with get_sessionmaker()() as session:
+        await session.execute(
+            update(AgentPermission)
+            .where(AgentPermission.op_pattern == _SINGLE_OP)
+            .values(verdict="deny")
+        )
+        await session.commit()
+
+    result = await _resume(request_id, _reviewer())
+
+    assert result.status == "denied", result
+    assert result.extras["reason_code"] == AGENT_GRANT_DENIED
+    assert _MULTI_RUNS == []
+    (denied,) = [r for r in await _audit_rows(_SINGLE_OP) if r.policy_decision == "deny"]
+    assert denied.payload["error"]["reason_code"] == AGENT_GRANT_DENIED
+    stored = (await _request(request_id)).resume_result
+    assert stored is not None
+    assert stored["extras"]["reason_code"] == AGENT_GRANT_DENIED
+
+
 # --- A hosted agent run: both orders of the race ----------------------------------
 
 
@@ -387,6 +415,10 @@ async def test_approved_step_is_checked_for_the_agent_before_it_clears(
     assert result.status == "denied", result
     assert "deny" in (result.error or "")
     assert _STEP_RUNS == []
+    # The answer and the step's audit row name the rule that refused.
+    assert result.extras["reason_code"] == AGENT_GRANT_DENIED
+    (denied,) = [r for r in await _audit_rows(_WAITING_STEP) if r.policy_decision == "deny"]
+    assert denied.payload["error"]["reason_code"] == AGENT_GRANT_DENIED
 
 
 async def test_rerun_checks_the_steps_before_it_takes_the_run(

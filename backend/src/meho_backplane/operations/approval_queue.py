@@ -343,6 +343,7 @@ __all__ = [
     "expire_older_release_requests",
     "expire_stale_requests",
     "expiry_operator",
+    "failed_start_without_input",
     "find_remote_write_approval",
     "get_decision_delegation",
     "get_request",
@@ -3948,22 +3949,14 @@ async def resume_dispatch_after_approval(
     resume_parent_override: dict[str, Any] | None = None
     handoff: dict[str, Any] | None = None
     if request.execution_handle is not None:
-        from meho_backplane.db.engine import get_sessionmaker
-
-        async with get_sessionmaker()() as handoff_session:
-            handoff = await consume_handoff(
-                handoff_session, request.execution_handle, request.id, request.tenant_id
-            )
-            await handoff_session.commit()
+        stored = await consume_run_input(operator, request)
+        if isinstance(stored, OperationResult):
+            return stored
+        # Never assign decrypted composite inputs to the ORM row: an
+        # attached request could autoflush them back into approval_request.
+        handoff = stored
         effective_params = cast(dict[str, Any], handoff["params"])
-        if not params_hash_matches(effective_params, request.params_hash):
-            raise ApprovalHandoffError(
-                "approval execution payload does not match the approved request"
-            )
-        if handoff.get("resume_parent") is not None:
-            # Never assign decrypted composite inputs to the ORM row: an
-            # attached request could autoflush them back into approval_request.
-            resume_parent_override = cast(dict[str, Any], handoff["resume_parent"])
+        resume_parent_override = cast(dict[str, Any] | None, handoff.get("resume_parent"))
 
     # The preview as it was built, when the stored card shows another one.
     card = approved_card(request.proposed_effect, handoff)
@@ -4045,6 +4038,17 @@ async def refuse_resume_if_parent_changed(
     ):
         return None
     _log_parent_mismatch(request, resume_parent, from_store=from_store)
+    return await _store_params_unavailable(operator, request)
+
+
+async def _store_params_unavailable(
+    operator: Operator, request: ApprovalRequest
+) -> OperationResult:
+    """End a claimed run that has no input MEHO can run with as a failed run.
+
+    One audit row records the refusal (it holds no input), and the refusal
+    is stored as the run result.
+    """
     refusal = result_resume_params_unavailable(request.op_id, approval_request_id=request.id)
     error_code = str((refusal.extras or {}).get("error_code"))
     audit_id = await _audit_resume_refusal(
@@ -4052,8 +4056,68 @@ async def refuse_resume_if_parent_changed(
     )
     if audit_id is not None:
         refusal = refusal.model_copy(update={"audit_id": audit_id})
-    await persist_resume_result(request.id, refusal, parked_op_id=request.op_id)
+    await persist_resume_result(
+        request.id,
+        refusal,
+        parked_op_id=request.op_id,
+        parked_op_class=request_op_class(request.op_id, request.proposed_effect),
+    )
     return refusal
+
+
+async def failed_start_without_input(
+    operator: Operator, request: ApprovalRequest, error: ApprovalHandoffError
+) -> OperationResult:
+    """End a claimed run whose stored input MEHO cannot read as a failed run.
+
+    The stored input is missing, the key does not open it, or it is not the
+    input of this request. Nothing runs. The refusal and its audit row hold
+    no input (:func:`_store_params_unavailable`), and the unreadable input is
+    deleted. The request is a failed run, not a run that never ends, so the
+    one who asked can run it again with the input, or ask again.
+    """
+    _log().warning(
+        "approval_run_input_unreadable",
+        approval_request_id=str(request.id),
+        op_id=request.op_id,
+        error_class=type(error).__name__,
+    )
+    refusal = await _store_params_unavailable(operator, request)
+    try:
+        await _discard_refused_handoff(request)
+    except Exception:
+        _log().exception("approval_run_input_discard_failed", approval_request_id=str(request.id))
+    return refusal
+
+
+async def consume_run_input(
+    operator: Operator, request: ApprovalRequest
+) -> dict[str, Any] | OperationResult:
+    """Read and delete the stored input of a claimed run: its params, its parent and its preview.
+
+    A failed run (:func:`failed_start_without_input`) when MEHO cannot read
+    it, when its params do not match the approved request, or when either
+    ``params`` or ``resume_parent`` has an unexpected shape.
+    """
+    from meho_backplane.db.engine import get_sessionmaker
+
+    try:
+        async with get_sessionmaker()() as session:
+            handoff = await consume_handoff(
+                session, cast(uuid.UUID, request.execution_handle), request.id, request.tenant_id
+            )
+            await session.commit()
+        params = handoff.get("params")
+        if not isinstance(params, dict) or not params_hash_matches(params, request.params_hash):
+            raise ApprovalHandoffError(
+                "approval execution payload does not match the approved request"
+            )
+        resume_parent = handoff.get("resume_parent")
+        if resume_parent is not None and not isinstance(resume_parent, dict):
+            raise ApprovalHandoffError("approval execution payload has a malformed parent")
+    except ApprovalHandoffError as error:
+        return await failed_start_without_input(operator, request, error)
+    return handoff
 
 
 def _stored_call(

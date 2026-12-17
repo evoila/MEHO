@@ -317,6 +317,7 @@ async def test_the_agent_waiter_never_runs_a_step_whose_parent_params_changed(
     else:
         request = await _step_waits(_SECRET_PARENT)
         import meho_backplane.operations.approval_handoff as handoff_module
+        import meho_backplane.operations.approval_queue as approval_queue_module
 
         real_consume = handoff_module.consume
 
@@ -327,6 +328,7 @@ async def test_the_agent_waiter_never_runs_a_step_whose_parent_params_changed(
             return payload
 
         monkeypatch.setattr(handoff_module, "consume", _consume)
+        monkeypatch.setattr(approval_queue_module, "consume_handoff", _consume)
 
     envelope = await _agent_resume(request)
 

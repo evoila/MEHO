@@ -18,6 +18,7 @@ Covers the service (:func:`rerun_failed_request`) and the REST route
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
@@ -29,7 +30,7 @@ import pytest
 import respx
 import structlog
 from httpx import ASGITransport
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 import meho_backplane.operations.dispatcher as dispatcher_module
 from meho_backplane.auth.jwt import clear_jwks_cache
@@ -42,11 +43,13 @@ from meho_backplane.db.models import (
     ApprovalRequestStatus,
     AuditEventClass,
     AuditLog,
+    EndpointDescriptor,
 )
 from meho_backplane.main import app
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._errors import result_connector_auth_failed
 from meho_backplane.operations._validate import compute_params_hash
+from meho_backplane.operations.approval_handoff import ApprovalExecutionPayload
 from meho_backplane.operations.approval_queue import (
     ApprovalNotFoundError,
     ApprovalResultState,
@@ -55,6 +58,7 @@ from meho_backplane.operations.approval_queue import (
     create_pending_request,
     get_request,
     rehydrate_run_target,
+    resume_dispatch_after_approval,
 )
 from meho_backplane.operations.approval_rerun import (
     RERUN_AUDIT_PATH,
@@ -575,6 +579,32 @@ async def test_destructive_request_checks_the_preview_again(
     await _assert_refused_and_nothing_ran(request_id, fake_dispatch, "preview_changed")
 
 
+async def _with_a_saved_preview_and_no_operation() -> uuid.UUID:
+    """A failed request with a saved preview hash, whose operation MEHO then removes."""
+    request_id = await _park_failed()
+    async with get_sessionmaker()() as s:
+        row = await get_request(s, tenant_id=_TENANT_ID, request_id=request_id)
+        row.preview_hash = "0" * 64
+        await s.execute(delete(EndpointDescriptor).where(EndpointDescriptor.op_id == _OP_ID))
+        await s.commit()
+    return request_id
+
+
+@pytest.mark.asyncio
+async def test_rerun_of_a_removed_operation_with_a_saved_preview_says_operation_not_found(
+    fake_dispatch: _FakeDispatch,
+) -> None:
+    request_id = await _with_a_saved_preview_and_no_operation()
+
+    with pytest.raises(RerunNeedsNewApprovalError) as exc_info:
+        await rerun_failed_request(operator=_operator(), request_id=request_id)
+
+    assert exc_info.value.reason is RerunRefusal.OPERATION_NOT_FOUND
+    await _assert_refused_and_nothing_ran(request_id, fake_dispatch, "operation_not_found")
+    (audit,) = await _rerun_rows(request_id)
+    assert audit.status_code == 409
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("host_changed", [False, True])
 async def test_rerun_checks_the_target_settings_again(
@@ -783,6 +813,126 @@ async def test_other_tenant_request_is_not_found(fake_dispatch: _FakeDispatch) -
 
 
 # ---------------------------------------------------------------------------
+# A start that MEHO cannot make: the stored input cannot be read
+# ---------------------------------------------------------------------------
+
+#: Made up. A value under a secret name keeps the params only in the encrypted store.
+_MADE_UP_SECRET = "made-up-" + "quokka-pass-5521"
+_SECRET_PARAMS = {"vm": "vm-42", "password": _MADE_UP_SECRET}
+
+
+async def _approved_with_stored_input(tenant_id: uuid.UUID = _TENANT_ID) -> ApprovalRequest:
+    """Park a call whose params live only in the encrypted store; an Admin approves it."""
+    async with get_sessionmaker()() as s:
+        parked = await create_pending_request(
+            s,
+            operator=_operator(tenant_id=tenant_id),
+            connector_id=_CONNECTOR_ID,
+            op_id=_OP_ID,
+            target=None,
+            params=_SECRET_PARAMS,
+            params_hash=compute_params_hash(_SECRET_PARAMS),
+            proposed_effect={"safety_level": "caution", "registered_level": "caution"},
+        )
+        await s.commit()
+        request_id = parked.id
+    admin = _operator(sub=_OTHER_SUB, tenant_id=tenant_id).model_copy(
+        update={"tenant_role": TenantRole.TENANT_ADMIN, "principal_kind": PrincipalKind.USER}
+    )
+    async with get_sessionmaker()() as s:
+        await approve_request(s, request_id, operator=admin, params=_SECRET_PARAMS)
+        await s.commit()
+        request = await get_request(s, tenant_id=tenant_id, request_id=request_id)
+    assert request.execution_handle is not None
+    assert request.params is None
+    return request
+
+
+def _new_store_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The store key changes, so MEHO cannot open the stored input any more."""
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("APPROVAL_HANDOFF_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    get_settings.cache_clear()
+
+
+async def _start_rows(request_id: uuid.UUID) -> list[AuditLog]:
+    async with get_sessionmaker()() as s:
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+    return [r for r in rows if (r.payload or {}).get("approval_request_id") == str(request_id)]
+
+
+@pytest.mark.asyncio
+async def test_a_start_that_cannot_read_the_stored_input_is_a_failed_run(
+    fake_dispatch: _FakeDispatch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = await _approved_with_stored_input()
+    _new_store_key(monkeypatch)
+
+    result = await resume_dispatch_after_approval(operator=_operator(), request=request)
+
+    assert result.status == "denied", result
+    assert result.extras["error_code"] == "approval_resume_params_unavailable"
+    assert fake_dispatch.calls == []
+    row = await _row(request.id)
+    assert approval_result_state(row) is ApprovalResultState.FAILED
+    assert row.resume_result["extras"]["error_code"] == "approval_resume_params_unavailable"
+    async with get_sessionmaker()() as s:
+        left = (await s.execute(select(ApprovalExecutionPayload))).scalars().all()
+    assert [p for p in left if p.request_id == request.id] == []
+    (start,) = [r for r in await _start_rows(request.id) if r.path == "approval.resume"]
+    assert start.payload["result_status"] == "approval_resume_params_unavailable"
+    # Neither the answer, the stored result nor any audit row holds the input.
+    stored = json.dumps([r.payload for r in await _start_rows(request.id)], default=str)
+    for text in (stored, result.model_dump_json(), json.dumps(row.resume_result)):
+        assert _MADE_UP_SECRET not in text
+        assert "vm-42" not in text
+
+
+@pytest.mark.asyncio
+async def test_after_a_failed_start_the_asker_runs_again_or_asks_again(
+    fake_dispatch: _FakeDispatch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failed = await _approved_with_stored_input()
+    _new_store_key(monkeypatch)
+    await resume_dispatch_after_approval(operator=_operator(), request=failed)
+
+    # The same request runs again with the params sent again: no new approval.
+    outcome = await rerun_failed_request(
+        operator=_operator(), request_id=failed.id, params=_SECRET_PARAMS
+    )
+    # A new request for the same call is approved and runs too.
+    fresh = await _approved_with_stored_input()
+    result = await resume_dispatch_after_approval(operator=_operator(), request=fresh)
+
+    assert outcome.result.status == "ok", outcome.result
+    assert result.status == "ok", result
+    assert [call["params"] for call in fake_dispatch.calls] == [_SECRET_PARAMS, _SECRET_PARAMS]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_start_in_one_tenant_is_not_seen_or_run_from_another(
+    fake_dispatch: _FakeDispatch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failed = await _approved_with_stored_input(tenant_id=_OTHER_TENANT_ID)
+    _new_store_key(monkeypatch)
+    await resume_dispatch_after_approval(
+        operator=_operator(tenant_id=_OTHER_TENANT_ID), request=failed
+    )
+
+    with pytest.raises(ApprovalNotFoundError):
+        await _row(failed.id)
+    with pytest.raises(ApprovalNotFoundError):
+        await rerun_failed_request(
+            operator=_operator(), request_id=failed.id, params=_SECRET_PARAMS
+        )
+    assert fake_dispatch.calls == []
+    assert approval_result_state(await _row(failed.id, _OTHER_TENANT_ID)) is (
+        ApprovalResultState.FAILED
+    )
+
+
+# ---------------------------------------------------------------------------
 # REST
 # ---------------------------------------------------------------------------
 
@@ -846,6 +996,24 @@ async def test_route_different_params_get_409_and_nothing_runs(
     assert response.status_code == 409, response.text
     assert response.json()["detail"].startswith("approval_rerun_needs_new_approval:")
     assert fake_dispatch.calls == []
+
+
+@pytest.mark.asyncio
+async def test_route_rerun_of_a_removed_operation_gets_409_with_its_code(
+    client: tuple[httpx.AsyncClient, Any], fake_dispatch: _FakeDispatch
+) -> None:
+    ac, key = client
+    request_id = await _with_a_saved_preview_and_no_operation()
+
+    response = await ac.post(
+        f"/api/v1/approvals/{request_id}/rerun", json={}, headers=_headers(key)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "(operation_not_found)" in response.json()["detail"]
+    assert fake_dispatch.calls == []
+    (audit,) = await _rerun_rows(request_id)
+    assert audit.payload["refusal"] == "operation_not_found"
 
 
 @pytest.mark.asyncio

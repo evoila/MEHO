@@ -556,7 +556,6 @@ async def _resume_approved_or_already_resumed(
     """
     from meho_backplane.db.engine import get_sessionmaker
     from meho_backplane.operations.approval_card_inputs import approved_card, stored_preview_differs
-    from meho_backplane.operations.approval_handoff import consume as consume_handoff
     from meho_backplane.operations.approval_handoff import discard as discard_handoff
     from meho_backplane.operations.approval_queue import (
         ApprovalNotFoundError,
@@ -712,23 +711,27 @@ async def _resume_approved_or_already_resumed(
         if request.resume_parent is None
         else dict(request.params or {})
     )
-    async with get_sessionmaker()() as session:
-        resume_parent = request.resume_parent
-        parent_from_store = False
-        handoff: dict[str, Any] | None = None
-        if request.execution_handle is not None and (
-            resume_parent is not None or stored_preview_differs(request.proposed_effect)
-        ):
-            handoff = await consume_handoff(
-                session, request.execution_handle, request.id, request.tenant_id
-            )
-            if resume_parent is not None:
-                parent_from_store = True
-                resume_parent = cast("dict[str, Any] | None", handoff.get("resume_parent"))
-                own_params = dict(cast("dict[str, Any]", handoff.get("params") or {}))
-        else:
+    resume_parent = request.resume_parent
+    parent_from_store = False
+    handoff: dict[str, Any] | None = None
+    if request.execution_handle is not None and (
+        resume_parent is not None or stored_preview_differs(request.proposed_effect)
+    ):
+        from meho_backplane.operations.approval_queue import consume_run_input
+
+        consumed = await consume_run_input(operator, request)
+        if not isinstance(consumed, dict):
+            # MEHO cannot read or verify the stored input: the request is a failed run.
+            return consumed.model_dump(mode="json")
+        handoff = consumed
+        if resume_parent is not None:
+            parent_from_store = True
+            resume_parent = cast("dict[str, Any] | None", handoff.get("resume_parent"))
+            own_params = dict(cast("dict[str, Any]", handoff["params"]))
+    else:
+        async with get_sessionmaker()() as session:
             await discard_handoff(session, approval_request_id, operator.tenant_id)
-        await session.commit()
+            await session.commit()
     card = approved_card(request.proposed_effect, handoff)
 
     # The parent of a step must be the one stored with the request.

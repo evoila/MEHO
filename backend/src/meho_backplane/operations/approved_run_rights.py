@@ -91,7 +91,11 @@ from meho_backplane.operations.composite import (
     composite_depth_var,
     composite_dispatch_var,
 )
-from meho_backplane.operations.deny_reasons import LEVEL_ROSE_SINCE_APPROVAL, POLICY_DENIED
+from meho_backplane.operations.deny_reasons import (
+    LEVEL_ROSE_SINCE_APPROVAL,
+    POLICY_DENIED,
+    deny_reason_code,
+)
 from meho_backplane.operations.secondary_target_policy import (
     act_binding,
     approved_agent_requester,
@@ -820,9 +824,11 @@ async def _asker_rights_refusal(
             requester_sub=principal.sub,
             operator_sub=operator.sub,
         )
+        # The code of the rule that refused, as for a first call (``agent_grant_denied``, ...).
         # Another login never reads the name of the MCP profile of the session that asked.
-        why = reason if requester_runs else text_for_others(reason)
-        return _refusal(run, why or POLICY_DENIED, new_approval=False, code=POLICY_DENIED)
+        why = reason or POLICY_DENIED
+        text = why if requester_runs else (text_for_others(why) or POLICY_DENIED)
+        return _refusal(run, text, new_approval=False, code=deny_reason_code(why))
     return None
 
 
@@ -950,4 +956,5 @@ async def approved_step_refusal_now(
     if verdict is not PermissionVerdict.DENY:
         return None
     _log.info("approved_step_grant_refused", op_id=descriptor.op_id, requester_sub=requester.sub)
-    return Stop(POLICY_DENIED, _step_refusal_text(reason or POLICY_DENIED))
+    why = reason or POLICY_DENIED
+    return Stop(deny_reason_code(why), _step_refusal_text(why))
