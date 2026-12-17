@@ -3998,7 +3998,7 @@ Every night the workflow sends made-up input to the parsers and the API of
 - **The checks can fail.** `test_fuzz_seeded_bugs.py` and the last tests of
   `api_fuzz.py` plant a malformed-input bug and expect the same check to
   catch it.
-- **Two profiles** (`backend/tests/fuzz/conftest.py`, `MEHO_FUZZ_PROFILE`):
+- **Two profiles** (`backend/tests/fuzz/_profile.py`, `MEHO_FUZZ_PROFILE`):
   the parser tests also run in the unit shards of every pull request with
   `ci` (40 fixed inputs per test). The nightly run uses `nightly` (3000
   random inputs). `api_fuzz.py` has no `test_` prefix, so only the nightly

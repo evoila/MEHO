@@ -8,7 +8,7 @@ it answers, or it raises an error its callers turn into a clean refusal
 (``assert_fails_closed``). Any other error would reach the caller as a crash.
 
 The pull request run uses the small ``ci`` profile; the nightly workflow
-runs the same tests with many more inputs (see ``conftest.py``).
+runs the same tests with many more inputs (see ``_profile.py``).
 """
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ from meho_backplane.operations.result_query import _query_pipeline_sync, _Worker
 from meho_backplane.ui.safe_yaml import load_yaml_no_alias
 
 from ._fuzz_checks import assert_fails_closed
+from ._profile import FUZZ_PROFILE
 
 # Any JSON value, small enough to run fast.
 json_values = st.recursive(
@@ -124,9 +125,11 @@ openapi_texts = (
 
 
 # Each @example is an input an earlier run found that crashed the parser.
+@FUZZ_PROFILE
 @given(openapi_texts)
 @example("[" * 100_000 + "]" * 100_000)
 @example("openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths:\n  0: {}\n")
+@example("openapi: 3.0.3\nx: " + "1" * 5000 + "\n")
 def test_openapi_parser_fails_closed(text: str) -> None:
     assert_fails_closed(
         lambda content: parse_openapi("fuzz.yaml", content=content), text, _OPENAPI_ERRORS
@@ -136,6 +139,7 @@ def test_openapi_parser_fails_closed(text: str) -> None:
 # --- YAML (the target import and the topology rows in the web console) -------
 
 
+@FUZZ_PROFILE
 @given(yaml_texts)
 @example("a: 2001-02-30")
 @example("!!timestamp ")
@@ -156,6 +160,7 @@ _XML_ATTRIBUTES = [
 xml_texts = _joined([*_XML_SYNTAX, *_XML_SOAP, *_XML_ATTRIBUTES]) | st.text()
 
 
+@FUZZ_PROFILE
 @given(xml_texts)
 def test_soap_fault_parser_fails_closed(text: str) -> None:
     # A body with entities is refused (defusedxml); that is a clean refusal too.
@@ -176,6 +181,7 @@ webhook_bodies = (
 
 
 @pytest.mark.parametrize("kind", sorted(registered_kinds()))
+@FUZZ_PROFILE
 @given(body=webhook_bodies)
 def test_webhook_body_fails_closed(kind: str, body: bytes) -> None:
     """A body is refused with ``IngestPayloadError``, or becomes a stored event and a prompt."""
@@ -233,6 +239,7 @@ query_specs = st.fixed_dictionaries(
 )
 
 
+@FUZZ_PROFILE
 @given(query_specs)
 def test_result_query_fails_closed(raw: dict[str, Any]) -> None:
     """A query is refused before it runs, or runs on the stored rows."""
@@ -245,6 +252,7 @@ def test_result_query_fails_closed(raw: dict[str, Any]) -> None:
     assert_fails_closed(run, raw, (ValidationError, QueryContractError))
 
 
+@FUZZ_PROFILE
 @given(_joined(["/", "~", "~0", "~1", "~2", "0", "-", "01"]) | st.text())
 def test_json_pointer_parser_fails_closed(pointer: str) -> None:
     assert_fails_closed(parse_json_pointer, pointer, (JsonPointerError,))

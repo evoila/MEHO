@@ -110,6 +110,7 @@ jobs:
           exit "${status}"
 
       - name: Encrypt the crash report
+        id: encrypt
         if: failure() && steps.fuzz.outcome == 'failure'
         env:
           FUZZ_REPORT_KEY: ${{ secrets.FUZZ_REPORT_KEY }}
@@ -125,7 +126,7 @@ jobs:
                 --output "${RUNNER_TEMP}/fuzz-report.tar.gz.gpg" 3<<<"${FUZZ_REPORT_KEY}"
 
       - name: Keep the encrypted crash report
-        if: failure() && steps.fuzz.outcome == 'failure'
+        if: failure() && steps.encrypt.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: fuzz-report-${{ matrix.name }}

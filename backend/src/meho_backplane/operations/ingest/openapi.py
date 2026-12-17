@@ -1033,12 +1033,21 @@ def _decode_spec(content: bytes) -> dict[str, Any]:
     when available; JSON parsing uses stdlib.
 
     Raises:
-        InvalidSpecError: Root document isn't a mapping.
+        InvalidSpecError: Root document isn't a mapping, the document is
+            nested too deep to read (``RecursionError``), or a value cannot
+            be read (a number with more digits than Python reads).
         yaml.YAMLError: Malformed YAML.
         json.JSONDecodeError: Malformed JSON.
     """
     fmt = detect_spec_format(content)
-    parsed: Any = json.loads(content) if fmt == "json" else _load_yaml_spec(content)
+    try:
+        parsed: Any = json.loads(content) if fmt == "json" else _load_yaml_spec(content)
+    except RecursionError as exc:
+        raise InvalidSpecError("OpenAPI document is nested too deep to read") from exc
+    except (json.JSONDecodeError, InvalidSpecError):
+        raise
+    except ValueError as exc:
+        raise InvalidSpecError(f"OpenAPI document has a value that cannot be read: {exc}") from exc
     if not isinstance(parsed, dict):
         raise InvalidSpecError(
             f"OpenAPI document must parse to a mapping, got {type(parsed).__name__}"

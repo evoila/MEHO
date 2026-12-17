@@ -2674,9 +2674,34 @@ _SPEC_HEAD = "openapi: 3.0.3\ninfo: {title: t, version: '1'}\n"
     ],
 )
 def test_spec_nested_too_deep_is_refused_as_invalid(content: str) -> None:
-    """Deep nesting is a clean refusal (400), not a RecursionError (500)."""
+    """Deep nesting is a clean refusal (400), not a RecursionError (500).
+
+    The ingest pipeline reads ``info.version`` first, so that read must refuse it too.
+    """
     with pytest.raises(InvalidSpecError, match="nested too deep"):
         parse_openapi("fuzz.yaml", content=content)
+    with pytest.raises(InvalidSpecError, match="nested too deep"):
+        read_spec_info_version("fuzz.yaml", content=content)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param('{"openapi": "3.0.3", "x": ' + "1" * 5000 + "}", id="json"),
+        pytest.param(_SPEC_HEAD + "paths: {}\nx: " + "1" * 5000 + "\n", id="yaml"),
+    ],
+)
+def test_spec_with_a_number_too_long_to_read_is_refused_as_invalid(content: str) -> None:
+    """Python refuses to read a number with more than 4300 digits (ValueError, a 500)."""
+    for read in (parse_openapi, read_spec_info_version):
+        with pytest.raises(InvalidSpecError, match="value that cannot be read"):
+            read("fuzz.yaml", content=content)
+
+
+def test_spec_with_malformed_json_still_raises_the_decode_error() -> None:
+    """Only the errors above become InvalidSpecError; a JSON syntax error keeps its type."""
+    with pytest.raises(json.JSONDecodeError):
+        read_spec_info_version("fuzz.json", content='{"openapi": ')
 
 
 def test_spec_with_an_unquoted_response_code_is_refused_with_the_fix() -> None:
