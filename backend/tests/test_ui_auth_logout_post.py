@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Console sign-out needs a CSRF-checked POST (B-030).
+"""Console sign-out needs a CSRF-checked POST.
 
 * ``GET /ui/auth/logout`` changes nothing: it revokes no session and
   clears no ``__Host-meho_session`` cookie. With a session cookie it shows
@@ -132,12 +132,16 @@ def _is_revoked(session_id: uuid.UUID) -> bool:
     return asyncio.run(_check())
 
 
-def _clears_session_cookie(response: httpx.Response) -> bool:
+def _clears_cookie(response: httpx.Response, name: str) -> bool:
     for header in response.headers.get_list("set-cookie"):
         lowered = header.lower()
-        if lowered.startswith(f"{SESSION_COOKIE_NAME.lower()}="):
+        if lowered.startswith(f"{name.lower()}="):
             return "max-age=0" in lowered or "expires=" in lowered
     return False
+
+
+def _clears_session_cookie(response: httpx.Response) -> bool:
+    return _clears_cookie(response, SESSION_COOKIE_NAME)
 
 
 def _post(
@@ -183,7 +187,7 @@ def test_get_with_a_session_shows_the_sign_out_form_and_keeps_the_session() -> N
 
 
 def test_get_from_another_site_keeps_the_session() -> None:
-    """The Daybreak case: a cross-site link or image hits the GET."""
+    """A cross-site link or image hits the GET: nothing changes."""
     session_id = _seed_session()
     response = _client().get(
         _LOGOUT,
@@ -230,6 +234,7 @@ def test_post_with_the_token_revokes_and_clears() -> None:
     assert response.status_code == 303
     assert response.headers["location"].startswith(_END_SESSION_ENDPOINT)
     assert _clears_session_cookie(response)
+    assert _clears_cookie(response, CSRF_COOKIE_NAME)
     assert _is_revoked(session_id)
 
 

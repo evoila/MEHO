@@ -7,7 +7,7 @@
   The page changes nothing. Its "Sign out" button sends
   ``POST /ui/auth/logout`` with the CSRF token, which ends the session.
   So a link or an image on another site cannot sign a person out
-  (B-030). "Cancel" goes back to the console.
+  "Cancel" goes back to the console.
 
   A standalone document, not ``base.html``: the ``/ui/auth/*`` routes
   load no session, so there is no sidebar, tenant or account to show.

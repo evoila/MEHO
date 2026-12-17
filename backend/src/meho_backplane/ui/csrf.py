@@ -194,7 +194,7 @@ _UI_PREFIX: Final[str] = "/ui/"
 
 #: BFF auth surfaces -- ``/ui/auth/login`` / ``/ui/auth/callback`` are
 #: ``GET`` per Task #865, so they fall through ``_SAFE_METHODS``.
-#: ``POST /ui/auth/logout`` is not exempt: it needs the token (B-030).
+#: ``POST /ui/auth/logout`` is not exempt: it needs the token.
 #: The constant is documented for greppability rather than as a runtime
 #: branch.
 _AUTH_PREFIX: Final[str] = "/ui/auth/"

@@ -422,6 +422,7 @@ _RENDER_VALUES: dict[str, dict[str, Any]] = {
         "finish_url": f"/ui/approvals/{uuid.uuid4()}/touch/finish?state=flow-state",
     },
     "auth/session_ended.html": {"sign_in_url": "/ui/auth/login"},
+    "auth/sign_out.html": {"csrf_token": "csrf", "sign_out_url": "/ui/auth/logout"},
     "errors/web_error.html": {
         "status": 404,
         "heading": "Page not found",

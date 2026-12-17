@@ -26,7 +26,7 @@ auth surfaces:
 
 * ``GET /ui/auth/logout`` -- changes nothing. It shows a small
   "Sign out" page whose button sends the ``POST`` below with the CSRF
-  token, so a link on another site cannot sign a person out (B-030).
+  token, so a link on another site cannot sign a person out.
   With no session cookie it 302s to ``/ui/auth/login``.
 
 * ``POST /ui/auth/logout`` -- the CSRF middleware checks the token
@@ -824,7 +824,7 @@ async def _handle_logout_page(request: Request) -> Response:
     """Show the "Sign out" page. Revokes nothing and clears no cookie.
 
     A ``GET`` can come from a link or an image on another site, so it
-    must not end the session (B-030). The page's button sends the
+    must not end the session. The page's button sends the
     ``POST`` with the CSRF token; the page also sets the matching
     ``meho_csrf`` cookie, as every console page does. With no session
     cookie there is nothing to sign out: 302 to the login page.
@@ -857,12 +857,17 @@ async def _handle_logout(request: Request) -> RedirectResponse:
     """Revoke the session row, clear the cookie, 303 to the end-session URL.
 
     Only ``POST``: the CSRF middleware has checked the token before this
-    runs.
+    runs. Also clears the ``meho_csrf`` cookie: its token is bound to the
+    session that just ended.
     """
+    # Imported here: ``meho_backplane.ui.csrf`` imports this package.
+    from meho_backplane.ui.csrf import CSRF_COOKIE_NAME
+
     await _revoke_session_if_present(read_session_cookie(request.scope))
     target = await _resolve_end_session_target(get_settings())
     response = RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
     clear_session_cookie(response)
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/ui", secure=True, samesite="strict")
     return response
 
 
