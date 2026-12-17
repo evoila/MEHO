@@ -9692,7 +9692,7 @@
           "agent-grants"
         ],
         "summary": "Revoke Grant",
-        "description": "Revoke (delete) a permission grant.\n\nReturns 204 on success; 404 when the grant is absent or belongs to\nanother tenant. A machine login (agent / service / runner) removes\nonly an ``auto-execute`` grant; a ``deny`` or ``needs-approval``\ngrant gets 403 ``human_principal_required`` and stays. The\nrevocation is audited via the audit middleware.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401\n``touch_required`` (``detail.touch_url`` is the console page).",
+        "description": "Revoke (delete) a permission grant.\n\nReturns 204 on success; 404 when the grant is absent or belongs to\nanother tenant. A machine login (agent / service / runner) removes\nonly an ``auto-execute`` grant; a ``deny`` or ``needs-approval``\ngrant gets 403 ``human_principal_required`` and stays. The\nrevocation is audited via the audit middleware.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` a person gets 401\n``touch_required`` (``detail.touch_url`` is the console page), and a\nmachine login gets 403 ``human_principal_required`` for any verdict:\nit cannot make a passkey touch.",
         "operationId": "revoke_grant_api_v1_agents_grants__grant_id__delete",
         "parameters": [
           {
