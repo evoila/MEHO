@@ -14005,6 +14005,60 @@
         }
       }
     },
+    "/api/v1/approvals/{request_id}/touch-link": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Make Approval Touch Link",
+        "description": "The console link of the passkey touch of one request (#6217).\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` a ``dangerous`` or\n``destructive`` request is approved only with a passkey touch in the\nweb console (#6216). The command line calls this route and shows the\nlink, its match code and a QR code, so the person can make the touch on\nany device, a phone for example. The touch link approves nothing: the\nperson opens it, checks that the match code is the same, and touches.\n\nMEHO makes the touch challenge row here (channel ``cli_link``), so the\nmatch code on the command line is the code the console page shows. No\npasskey prompt starts until the person opens the link and clicks\n\"Touch to approve\". Only that person can use the row, in this tenant,\nuntil it ends.\n\nHTTP status codes:\n\n* 200 \u2014 the link, the match code and how long the link can be used.\n* 403 \u2014 not a person (an agent or a service login), a role that may\n  not decide approvals, or the approve rule does not let this person\n  approve the request (``detail`` is ``may_not_approve``).\n* 404 \u2014 request not found (or belongs to another tenant).\n* 409 \u2014 ``touch_not_required`` when the setting is not ``required`` or\n  the request is ``safe`` or ``caution``: approve it as before. Or\n  ``approval_request_already_<status>`` when it no longer waits.",
+        "operationId": "make_approval_touch_link_api_v1_approvals__request_id__touch_link_post",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Request Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchLinkView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/approvals/{request_id}/rerun": {
       "post": {
         "tags": [
@@ -25391,7 +25445,7 @@
           "ui-approvals"
         ],
         "summary": "Approval Touch",
-        "description": "The result page of the touch.",
+        "description": "The touch card of a link from the command line, else the result page.",
         "operationId": "approval_touch_ui_approvals__request_id__touch_get",
         "parameters": [
           {
@@ -25402,6 +25456,17 @@
               "type": "string",
               "format": "uuid",
               "title": "Request Id"
+            }
+          },
+          {
+            "name": "challenge",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true,
+              "title": "Challenge"
             }
           }
         ],
@@ -50167,6 +50232,33 @@
         ],
         "title": "TopologyTimelineResult",
         "description": "Page of timeline rows plus the forward-only continuation cursor.\n\n``next_cursor`` is :data:`None` when fewer than ``limit`` rows\nwere available (the query reached the end of the matching set).\nConsumers iterate by re-issuing the same filter with\n``cursor = next_cursor`` until ``next_cursor`` is None.\n\nThe cursor is opaque (base64-encoded JSON over ``(valid_from,\nhistory_id, source)``) -- consumers treat it as a token. Stability\nunder concurrent inserts: a new history row landing in the window\nbetween page N and page N+1 is naturally placed by the keyset\ncompare (``(valid_from, history_id) < (cursor.ts, cursor.id)``)\nand either appears on a later page (if it falls below the cursor)\nor never (if it lands above the cursor). No row is duplicated or\nskipped by the act of paging."
+      },
+      "TouchLinkView": {
+        "properties": {
+          "touch_url": {
+            "type": "string",
+            "title": "Touch Url",
+            "description": "The path of the console page of the touch, on the same server. The person opens it in a browser with a console session."
+          },
+          "match_code": {
+            "type": "string",
+            "title": "Match Code",
+            "description": "The 6 characters the console page shows next to the touch button."
+          },
+          "expires_in_seconds": {
+            "type": "integer",
+            "title": "Expires In Seconds",
+            "description": "How long the link can be used (APPROVAL_PRESENCE_TOUCH_VALID_SECONDS)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "touch_url",
+          "match_code",
+          "expires_in_seconds"
+        ],
+        "title": "TouchLinkView",
+        "description": "Response for ``\u2026/touch-link`` (#6217): where and how the person makes the passkey touch."
       },
       "TraceSpanView": {
         "properties": {

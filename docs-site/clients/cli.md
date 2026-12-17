@@ -186,7 +186,9 @@ and nothing comes back to it. The CLI waits, then stores the resulting
 token in your OS keyring (Keychain / Secret Service / Wincred).
 
 `meho approvals approve` is different. It opens a browser sign-in on
-the same machine, for the approval only.
+the same machine, for the approval only. When a request needs a passkey
+touch, it prints a touch link and a QR code instead and waits
+([details](../guides/approvals-and-break-glass.md#when-the-approve-needs-your-passkey)).
 
 The CLI also writes the backplane URL to `~/.config/meho/config.json`
 (`$XDG_CONFIG_HOME/meho/config.json` when set) so later subcommands do

@@ -5144,18 +5144,56 @@ today's check.
   `{"detail": {"detail": "touch_required", "message": ..., "touch_url":
   "/ui/approvals/{id}/touch"}}`. The approval sign-in is still checked
   first. There is no other REST way to approve these two levels. The
-  command line hand-over to the touch link is #6217.
+  command line hands over to a touch link (next section).
 - **Clock.** The ID token's `auth_time` may be up to
   `TOUCH_CLOCK_LEEWAY_SECONDS` (1 second, `ui/auth/touch_token.py`)
   before the challenge was made, so a Keycloak clock a little behind
   MEHO does not fail a good touch.
 - **Not yet in this step.** The 24-hour wait for a new passkey (#6219),
-  standing grants, run approvals and rights changes (#6220), and the
-  command line (#6217).
+  standing grants, run approvals and rights changes (#6220).
 
 Tests: `tests/test_approval_touch_required.py` (console),
 `tests/test_api_v1_approvals_touch_required.py` (REST and the service
 check), and one case in `tests/test_ui_approvals_in_order.py`.
+
+## The command line hands over to a touch link (#6217)
+
+`POST /api/v1/approvals/{id}/touch-link` gives a person the console link
+of a passkey touch: `{touch_url, match_code, expires_in_seconds}`. It
+makes the challenge row (channel `cli_link`, session kind `cli`), so the
+code on the command line is the code the console shows. No passkey
+prompt starts and nothing is approved. Only a person gets a link
+(`403` for an agent or service login, a Reader, or a person the approve
+rule refuses: `may_not_approve`). A request of another tenant, or no
+request, is `404`. A request that no longer waits is `409`
+`approval_request_already_<status>`. A `safe` or `caution` request, or a
+setting other than `required`, is `409` `touch_not_required`. The call
+has its own audit row (`approval.touch_link`).
+
+`touch_url` is `/ui/approvals/{id}/touch?challenge=<id>`
+(`touch_link_page` in `operations/approval_presence.py`). That console
+page shows the touch card of the challenge, open on a whole page, with a
+field for the reason, to the person who made the link only, while the
+challenge can be used (`open_touch`). Any other case, and the switch
+`off`, shows the result page. From the card the touch runs as in the
+console.
+
+`meho approvals approve` (`cli/internal/cmd/approvals/touch_link.go`)
+asks for the link before it opens the approval sign-in, for every
+request that is not `safe` or `caution`. `touch_not_required`, or a 404
+or 405 of an older MEHO without the route, keeps the sign-in. A `401`
+`touch_required` from `/decide` also hands over, and the CLI never signs
+in again for it. The CLI prints the card, the match code, the link and
+a QR code (`github.com/skip2/go-qrcode`), opens the browser when it
+can, and reads the request every 3 seconds until it is decided or the
+link has ended plus 60 seconds. `--no-wait` (one id) prints the link and
+exits. With several ids and `--in-order` each such request gets its own
+link. A link of another site, with no match code or no lifetime, stops
+the command, as does every other refusal.
+
+Tests: `tests/test_api_v1_approvals_touch_link.py` (the route),
+`tests/test_ui_approvals_touch_link.py` (the console page) and
+`cli/internal/cmd/approvals/touch_link_test.go`.
 
 ## Limits on approval steps per person (#6218)
 

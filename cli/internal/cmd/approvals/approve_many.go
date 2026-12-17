@@ -129,7 +129,27 @@ func runApproveMany(cmd *cobra.Command, idArgs []string, reason string, jsonOut 
 				res.Outcome, res.Detail = manySkipped, "you did not type yes"
 				break
 			}
-			resp, err := sendDecide(ctx, client, id, body, signIn)
+			// A request that needs a passkey touch gets its own touch link
+			// and is never approved with the sign-in (#6217).
+			out, handled, terr := touchFirst(ctx, cmd, client, backplaneURL, detail, false, reason)
+			var resp *api.DecideApprovalRequestApiV1ApprovalsRequestIdDecidePostResponse
+			if !handled {
+				resp, err = sendDecide(ctx, client, id, body, signIn)
+				if isTouchRequired(err) {
+					out, handled, terr = touchAfter(ctx, cmd, client, backplaneURL, detail, false, reason, true)
+				}
+			}
+			if handled {
+				if terr != nil {
+					printManySummary(cmd, results, jsonOut)
+					return routeTouchError(cmd, backplaneURL, terr, jsonOut)
+				}
+				res.Outcome, res.Request = manyApproved, out.detail
+				if out.notApproved != "" {
+					res.Outcome, res.Detail = manySkipped, out.notApproved
+				}
+				break
+			}
 			if err != nil {
 				printManySummary(cmd, results, jsonOut)
 				var noBrowser *auth.NoBrowserError

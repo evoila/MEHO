@@ -190,6 +190,38 @@ Admin approves your change of rights, a normal session is enough.
 Without a browser (for example over SSH), the command prints the sign-in
 link and stops. Approve in the console instead.
 
+### When the approve needs your passkey
+
+When the server setting `APPROVAL_PRESENCE_TOUCH` is `required`, a
+`dangerous` or `destructive` request is approved only with a passkey
+touch in the web console. `meho approvals approve` then opens **no**
+sign-in for that request. It hands the approve over to the console:
+
+1. It shows the request, a 6-character **match code** in large letters,
+   a link to the touch page, and the same link as a QR code.
+2. It opens the link in your browser when it can. You can also scan the
+   QR code with your phone. Any device where you are signed in to the
+   console works.
+3. On the touch page, check that it shows the same match code. Type a
+   reason there if you want one (`--reason` is not sent with the link),
+   then click **Touch to approve** and touch your passkey.
+4. The command asks MEHO every 3 seconds and prints how the request
+   ended, the same way as any approve. It waits at most until the link
+   has ended (`APPROVAL_PRESENCE_TOUCH_VALID_SECONDS`, 120 seconds by
+   default) plus one minute.
+
+The command exits non-zero when the request was not approved: someone
+rejected it, it ended, or the link ended before the touch. Run it again
+for a new link and a new match code. With `--no-wait` (one id only) it
+prints the link and exits at once; check the request later with
+`meho approvals show <id>`.
+
+With several ids or `--in-order`, each such request gets its own link,
+in order. `safe` and `caution` requests in the same run keep the
+approval sign-in. Only the person who ran the command can use the link,
+in their own tenant, while it lasts. Opening it starts nothing: the
+touch starts when you click **Touch to approve**.
+
 ## A second person is a second login
 
 MEHO tells two people apart by their login: the login ID in the token.

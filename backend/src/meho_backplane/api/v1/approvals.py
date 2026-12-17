@@ -139,9 +139,11 @@ from meho_backplane.operations.approval_outcome_check import (
 from meho_backplane.operations.approval_outcome_check import (
     outcome_unknown as outcome_unknown_of,
 )
+from meho_backplane.operations.approval_presence import start_touch, touch_link_page
 from meho_backplane.operations.approval_queue import (
     EXPIRED_REASON_MESSAGES,
     MAX_REASON_LENGTH,
+    TOUCH_RISK_LEVELS,
     ApprovalAskerBlockedError,
     ApprovalExpiredReason,
     ApprovalGroupForbiddenError,
@@ -166,6 +168,7 @@ from meho_backplane.operations.approval_queue import (
     WithdrawForbiddenError,
     approval_expired_reason,
     approval_result_state,
+    approval_risk_level,
     approve_request,
     get_decision_delegation,
     get_request,
@@ -1854,6 +1857,111 @@ async def mark_approval_outcome_checked(
             operator, request, policy=await load_approve_policy(operator.tenant_id)
         ),
         operator=operator,
+    )
+
+
+class TouchLinkView(BaseModel):
+    """Response for ``…/touch-link`` (#6217): where and how the person makes the passkey touch."""
+
+    model_config = ConfigDict(frozen=True)
+
+    touch_url: str = Field(
+        description=(
+            "The path of the console page of the touch, on the same server. "
+            "The person opens it in a browser with a console session."
+        ),
+    )
+    match_code: str = Field(
+        description="The 6 characters the console page shows next to the touch button.",
+    )
+    expires_in_seconds: int = Field(
+        description="How long the link can be used (APPROVAL_PRESENCE_TOUCH_VALID_SECONDS).",
+    )
+
+
+@router.post(
+    "/{request_id}/touch-link",
+    response_model=TouchLinkView,
+    dependencies=[_require_human],
+)
+async def make_approval_touch_link(
+    request_id: Annotated[uuid.UUID, Path()],
+    operator: Operator = _require_approvals_access,
+) -> TouchLinkView:
+    """The console link of the passkey touch of one request (#6217).
+
+    With ``APPROVAL_PRESENCE_TOUCH=required`` a ``dangerous`` or
+    ``destructive`` request is approved only with a passkey touch in the
+    web console (#6216). The command line calls this route and shows the
+    link, its match code and a QR code, so the person can make the touch on
+    any device, a phone for example. The touch link approves nothing: the
+    person opens it, checks that the match code is the same, and touches.
+
+    MEHO makes the touch challenge row here (channel ``cli_link``), so the
+    match code on the command line is the code the console page shows. No
+    passkey prompt starts until the person opens the link and clicks
+    "Touch to approve". Only that person can use the row, in this tenant,
+    until it ends.
+
+    HTTP status codes:
+
+    * 200 — the link, the match code and how long the link can be used.
+    * 403 — not a person (an agent or a service login), a role that may
+      not decide approvals, or the approve rule does not let this person
+      approve the request (``detail`` is ``may_not_approve``).
+    * 404 — request not found (or belongs to another tenant).
+    * 409 — ``touch_not_required`` when the setting is not ``required`` or
+      the request is ``safe`` or ``caution``: approve it as before. Or
+      ``approval_request_already_<status>`` when it no longer waits.
+    """
+    structlog.contextvars.bind_contextvars(
+        audit_op_id="approval.touch_link",
+        audit_op_class="write",
+        audit_approval_request_id=str(request_id),
+    )
+    settings = get_settings()
+    async with get_sessionmaker()() as session:
+        try:
+            row = await get_request(session, tenant_id=operator.tenant_id, request_id=request_id)
+        except ApprovalNotFoundError as exc:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND, detail="approval_request_not_found"
+            ) from exc
+        if row.status != ApprovalRequestStatus.PENDING.value:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail=f"approval_request_already_{row.status}",
+            )
+        if (
+            settings.approval_presence_touch != "required"
+            or approval_risk_level(row) not in TOUCH_RISK_LEVELS
+        ):
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT, detail="touch_not_required"
+            )
+        policy = await load_approve_policy(operator.tenant_id, session)
+        if not approve_right(operator, row, policy=policy).may_approve:
+            raise HTTPException(
+                status_code=http_status.HTTP_403_FORBIDDEN, detail="may_not_approve"
+            )
+        try:
+            challenge = await start_touch(
+                session,
+                operator=operator,
+                request_ids=[request_id],
+                channel="cli_link",
+                session_kind="cli",
+            )
+        except ApprovalRequestAlreadyDecidedError as exc:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail=f"approval_request_already_{exc.status}",
+            ) from exc
+        await session.commit()
+    return TouchLinkView(
+        touch_url=touch_link_page(request_id, challenge.id),
+        match_code=challenge.match_code,
+        expires_in_seconds=settings.approval_presence_touch_valid_seconds,
     )
 
 

@@ -63,7 +63,10 @@ const maxWaitFailures = 5
 
 // decisionOpts are the flags of approve and reject that runDecision reads.
 type decisionOpts struct {
-	Wait              bool
+	Wait bool
+	// NoWait prints the touch link of a request that needs a passkey
+	// touch and does not wait for the touch (#6217).
+	NoWait            bool
 	JSONOut           bool
 	BackplaneOverride string
 }
