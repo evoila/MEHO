@@ -3,21 +3,43 @@
 
 """One approval of a multi-step operation covers the steps on its card, end to end.
 
-A service login starts a made-up multi-step operation through the real
-dispatch. The whole run waits once. Its card says ``dangerous``, also when
-its highest declared step is stored at ``caution``: a run with a write step
-counts at least as ``dangerous``. A person approves it, and the run goes
-on: each step through the step gate, and one child call through
-``dispatch_child``. The approve table of the policy plan
-(``tests/policy_plan/plan_tables.yaml``) gives the answer of each role for a
-``dangerous`` card:
+A login asks for a made-up multi-step operation through the real dispatch.
+The whole run waits once. A person approves it in the web console, and the
+run goes on: each step through the step gate, and one child call through
+``dispatch_child``. The grid has one cell for each role, card level and
+asker; the approve table of the policy plan
+(``tests/policy_plan/plan_tables.yaml``) gives each answer:
 
-* a person who may approve the card: every step on the card and the child
-  call run once, and no second request is stored;
-* a person who may not approve it: the approval is refused and nothing runs.
+* the roles: Reader, Operator, Admin and Platform Admin;
+* the card levels: ``caution`` (the run has no write step), ``dangerous``
+  (a run with a write step counts at least as ``dangerous``, also when its
+  highest step is stored at ``caution``) and ``destructive`` (the run is
+  registered at ``destructive`` and its call has a bound preview);
+* the askers, by the relation of the person who approves to the request:
+  an agent's request (a service login, an agent login), the person's own
+  agent (a service login they set up), a login with nobody known behind it,
+  another person's request and the person's own request (each with a token
+  and in the web console).
 
-The audit rows name the rule and the kind of caller: the run's
-``approval.request`` row and the child call's row.
+A person who may approve the card: every step on the card and the child
+call run once, and no second request is stored. A person who may not
+approve it: the approval is refused with the rule of the approve table,
+and nothing runs.
+
+The audit rows name the rule and the kind of caller in every cell: the
+run's ``approval.request`` row, the decision row (the role and the
+relation), and the rows of the run after the approval (the run's own row
+and the child call's row). The steps that go ahead write no row of their
+own.
+
+Cells that no run reaches are left out (:func:`_unreachable`): a
+``caution`` call of a person in the web console runs at once, and a Reader
+cannot ask for a change. The ``safe`` row of the approve table is not in
+the grid: a ``safe`` run never waits.
+
+A declared step with no stored row sets the level of the card
+(``step_no_stored_row`` of the plan), and the run goes on to its end. A
+person of another tenant finds no request to approve or to go on with.
 
 Then the run goes on with a call that is not on the card, and that call
 waits for its own approval (``not_on_the_approval_card``):
@@ -62,9 +84,12 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.mcp.handlers import handle_tools_call
 from meho_backplane.operations import _preview, dispatch, governed_subops
 from meho_backplane.operations._errors import READ_SCOPE_DENIED_CODE
+from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
     ApprovalGroupForbiddenError,
+    ApprovalNotFoundError,
+    SelfApprovalForbiddenError,
     UnauthorizedApprovalError,
     approve_request,
     create_pending_request,
@@ -107,15 +132,15 @@ _ROLES = {
     "Reader": TenantRole.READ_ONLY,
     "Operator": TenantRole.OPERATOR,
     "Admin": TenantRole.TENANT_ADMIN,
+    "Platform Admin": TenantRole.TENANT_ADMIN,
 }
+#: The person who approves in the grid; they also ask for the run when it is their own.
+_APPROVER = "grid-approver"
+#: A tenant with no part in the run.
+_OTHER_TENANT = UUID("00000000-0000-0000-0000-0000000081b3")
+#: The step of the run that has no stored row.
+_NO_ROW = "vault.grid.step_without_row"
 _NOT_ON_THE_CARD = f"{WAIT_REASON_PREFIX} (not_on_the_approval_card)"
-#: The level on the card of a run with a write step.
-_CARD = "dangerous"
-#: The rule on the child call's row in the run after the approval, by the child's level.
-#: The child is judged as the service login that asked, so at either level it goes ahead
-#: under the approval.
-_CHILD_RULE = {"caution": "gate:run", "dangerous": "gate:run"}
-
 #: Every step and child call that ran, in order.
 ran: list[str] = []
 
@@ -181,11 +206,21 @@ def stub_embedding_service() -> AsyncMock:
 
 
 async def _register(
-    monkeypatch: pytest.MonkeyPatch, session: AsyncSession, stub: AsyncMock, card: str
+    monkeypatch: pytest.MonkeyPatch,
+    session: AsyncSession,
+    stub: AsyncMock,
+    card: str,
+    *,
+    run_level: str = "safe",
+    no_row: tuple[str, ...] = (),
 ) -> None:
-    """The run declares its steps up to *card* and the child, each stored at its level."""
+    """The run declares its steps up to *card* and the child, each stored at its level.
+
+    The run itself is registered at *run_level*. Each step of *no_row* is
+    declared too, with no stored row.
+    """
     steps = [_STEP["caution"]] + ([_STEP["dangerous"]] if card == "dangerous" else [])
-    declare_steps(monkeypatch, _RUN, _CONNECTOR, (*steps, _CHILD))
+    declare_steps(monkeypatch, _RUN, _CONNECTOR, (*steps, *no_row, _CHILD))
     await h.register_child(stub)
     await register_typed_operation(
         product="vault",
@@ -203,7 +238,7 @@ async def _register(
     for step in steps:
         level = "dangerous" if step == _STEP["dangerous"] else "caution"
         await h.store_step_rows(_CONNECTOR, (step,), level=level)
-    await h.register_composite(session, _RUN, "card_grid", module=__name__)
+    await h.register_composite(session, _RUN, "card_grid", safety_level=run_level, module=__name__)
 
 
 async def _register_safe_run(session: AsyncSession, stub: AsyncMock) -> None:
@@ -283,67 +318,327 @@ async def _request_row(request: ApprovalRequest) -> AuditLog:
     return found
 
 
-def _cells() -> list[Any]:
-    """Each role and each highest step level, with the approve table cell of the card.
+#: Each run of the grid: the level on its card, the level of each step, and
+#: the level the run itself is registered at.
+_RUNS: dict[str, tuple[str, tuple[str, ...], str]] = {
+    # The step and the child are declared reads: the run has no write step.
+    "caution": ("caution", ("caution",), "safe"),
+    # A run with a write step counts at least as ``dangerous``.
+    "dangerous-by-its-write-step": ("dangerous", ("caution",), "safe"),
+    "dangerous": ("dangerous", ("caution", "dangerous"), "safe"),
+    "destructive": ("destructive", ("caution", "dangerous"), "destructive"),
+}
 
-    The card of a run with a write step says ``dangerous``, so the cell is
-    the one of a ``dangerous`` request of any agent.
+#: Who asks for the run: the relation of the person who approves to the
+#: request (a column of the approve table), and the kind of caller.
+_ASKERS: dict[str, tuple[str, str]] = {
+    "a-service-login": ("any_agent", "service_agent"),
+    "an-agent-login": ("any_agent", "service_agent"),
+    "a-service-login-the-approver-set-up": ("own_agent", "service_agent"),
+    "a-service-login-with-nobody-known-behind-it": ("unknown_requester", "service_agent"),
+    "another-person-s-token": ("other_person", "personal_agent"),
+    "another-person-in-the-web-console": ("other_person", "person"),
+    "the-approver-s-token": ("own", "personal_agent"),
+    "the-approver-in-the-web-console": ("own", "person"),
+}
+
+#: The rule on the run's request row, by the level on the card.
+_WAIT_RULE = {
+    "caution": "model:waits_for_person",
+    "dangerous": "model:waits_for_person",
+    "destructive": "model:destructive_waits",
+}
+
+#: The rule of a refused approval, by the role of the person who approves.
+_REFUSAL_RULE = {
+    "Reader": "approve:reader_never",
+    "Operator": "approve:operator_up_to_dangerous",
+}
+
+
+def _unreachable(run: str, asker: str, role: str) -> bool:
+    """A cell that no run reaches.
+
+    * A ``caution`` call of a person in the web console runs at once (the
+      default policy), so it never waits for an approval.
+    * A Reader cannot ask for a change, so a Reader's own request never waits.
+    * The level on the card does not depend on who asks: the run whose card
+      is ``dangerous`` by its write step alone is asked for by one login.
     """
+    if run == "caution" and _ASKERS[asker][1] == "person":
+        return True
+    if _ASKERS[asker][0] == "own" and role == "Reader":
+        return True
+    return run == "dangerous-by-its-write-step" and asker != "a-service-login"
+
+
+def _cells() -> list[Any]:
+    """Each role, run and asker, with the approve table cell of the run's card."""
     cells = []
     for row in load_plan()["approve"]:
-        if row["role"] in _ROLES and row["level"] == _CARD:
-            yes = row["any_agent"] == "yes"
-            cells += [
-                pytest.param(
-                    row["role"],
-                    highest,
-                    yes,
-                    id=f"{row['role']}-{highest}-step-{'runs' if yes else 'refused'}",
+        for run, (card, _, _) in _RUNS.items():
+            if row["level"] != card:
+                continue
+            for asker, (relation, _) in _ASKERS.items():
+                if _unreachable(run, asker, row["role"]):
+                    continue
+                yes = row[relation] == "yes"
+                cells.append(
+                    pytest.param(
+                        row["role"],
+                        run,
+                        asker,
+                        yes,
+                        id=f"{row['role']}-{run}-{asker}-{'runs' if yes else 'refused'}",
+                    )
                 )
-                for highest in _STEP
-            ]
     return cells
 
 
+def _person(role: str, *, web: bool = True, sub: str = _APPROVER) -> Operator:
+    """A person with *role*: in the web console, or with a token."""
+    who = h.operator(sub=sub).model_copy(
+        update={"tenant_role": _ROLES[role], "platform_admin": role == "Platform Admin"}
+    )
+    return who.model_copy(update={"web_session": True} if web else {"token_checked": True})
+
+
+async def _asker(asker: str, role: str) -> Operator:
+    """The login that asks for the run; the approver has *role*."""
+    if asker == "an-agent-login":
+        agent = h.operator(sub="agent-grid-1", principal_kind=PrincipalKind.AGENT)
+        await give_agent_a_known_person(h.TENANT_ID, agent.sub)
+        return agent
+    if asker.startswith("another-person"):
+        return _person("Operator", web=asker.endswith("web-console"), sub="grid-requester")
+    if asker.startswith("the-approver-"):
+        return _person(role, web=asker.endswith("web-console"))
+    sub = {
+        "a-service-login": _SERVICE,
+        "a-service-login-the-approver-set-up": "svc-grid-own",
+        "a-service-login-with-nobody-known-behind-it": "svc-grid-nobody",
+    }[asker]
+    if asker == "a-service-login":
+        await give_service_a_known_person(h.TENANT_ID, sub)
+    elif asker == "a-service-login-the-approver-set-up":
+        await give_service_a_known_person(h.TENANT_ID, sub, giver=_APPROVER)
+    return h.operator(sub=sub, principal_kind=PrincipalKind.SERVICE)
+
+
+async def _what_else_is_affected(ctx: Any) -> dict[str, Any]:
+    """The block a ``destructive`` call needs before it may wait for approval."""
+    del ctx
+    return {
+        "blast_radius": {
+            "object": {"kind": "vm", "id": "vm-1"},
+            "children": [],
+            "irreversibility": "permanent",
+        }
+    }
+
+
+async def _ask(
+    monkeypatch: pytest.MonkeyPatch, who: Operator, steps: list[list[Any]], *, card: str
+) -> ApprovalRequest:
+    """*who* asks for the run; the whole run waits once.
+
+    A ``destructive`` call needs a bound preview first, with its "what else
+    is affected" block.
+    """
+    call = {"connector_id": _CONNECTOR, "op_id": _RUN, "target": None, "params": {"steps": steps}}
+    bound: dict[str, Any] = {}
+    if card == "destructive":
+        monkeypatch.setitem(_preview._PREVIEW_BUILDERS, _RUN, _what_else_is_affected)
+        monkeypatch.setattr(
+            _preview, "_BLAST_RADIUS_PREVIEWS", {*_preview._BLAST_RADIUS_PREVIEWS, _RUN}
+        )
+        preview = await preview_dispatch(operator=who, **call)
+        assert preview["status"] == "ok", preview
+        bound = {"preview_hash": preview["preview_hash"]}
+    first = await dispatch(operator=who, **call, **bound)
+    assert first.status == "awaiting_approval", first.error
+    return await h.request(UUID(first.extras["approval_request_id"]))
+
+
+async def _refused(request: ApprovalRequest, approver: Operator, role: str) -> None:
+    """The approve rule refuses *approver*; the request still waits, and nothing ran."""
+    with pytest.raises(
+        (ApprovalGroupForbiddenError, UnauthorizedApprovalError, SelfApprovalForbiddenError)
+    ) as refused:
+        async with get_sessionmaker()() as s:
+            await approve_request(s, request.id, operator=approver, params=None)
+    assert refused.value.rule == _REFUSAL_RULE[role]
+    assert (await h.request(request.id)).status == "pending"
+    assert await h.rows("approval.decision") == []
+    assert ran == []
+
+
+async def _approved_and_resumed(request: ApprovalRequest, approver: Operator) -> Any:
+    """*approver* approves in the web console, and the run goes on."""
+    async with get_sessionmaker()() as s:
+        await approve_request(s, request.id, operator=approver, params=None)
+        await s.commit()
+    return await resume_dispatch_after_approval(
+        operator=approver, request=await h.request(request.id), params=None
+    )
+
+
+async def _run_and_child_rows(request: ApprovalRequest) -> tuple[AuditLog, AuditLog]:
+    """The rows of the run after the approval: the run's own row and the child call's row.
+
+    Both are written as the person who approved, in the web console. The
+    steps that go ahead under the approval write no row of their own. The
+    gate does not run again for the approved run itself (no rule on its
+    row); it decides the child call.
+    """
+    [run_row] = await h.rows(_RUN)
+    [child_row] = await h.rows(_CHILD)
+    for done in (run_row, child_row):
+        assert done.payload["result_status"] == "ok"
+        assert done.payload["approval_request_id"] == str(request.id)
+        assert done.caller_kind == "person"
+        assert done.operator_sub == _APPROVER
+    assert run_row.policy_rule is None
+    assert child_row.policy_rule == "gate:run"
+    assert child_row.parent_audit_id == run_row.id
+    return run_row, child_row
+
+
 # ---------------------------------------------------------------------------
-# The grid: each role at each card level, by the approve table
+# The grid: each role, card level and asker, by the approve table
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("role", "card", "yes"), _cells())
+@pytest.mark.parametrize(("role", "run", "asker", "yes"), _cells())
 async def test_one_approval_runs_every_step_on_the_card_once(
     monkeypatch: pytest.MonkeyPatch,
     session: AsyncSession,
     stub_embedding_service: AsyncMock,
     role: str,
-    card: str,
+    run: str,
+    asker: str,
     yes: bool,
 ) -> None:
-    await _register(monkeypatch, session, stub_embedding_service, card)
-    steps = [_step(_STEP["caution"], "caution")]
-    if card == "dangerous":
-        steps.append(_step(_STEP["dangerous"], "dangerous"))
-    request = await _start(steps)
-    assert request.proposed_effect["safety_level"] == _CARD
+    card, levels, run_level = _RUNS[run]
+    await _register(monkeypatch, session, stub_embedding_service, levels[-1], run_level=run_level)
+    if card == "caution":
+        for op_id in (_STEP["caution"], _CHILD):
+            await store_step_row(_CONNECTOR, op_id, "read")
+    steps = [_step(_STEP[level], level) for level in levels]
+    request = await _ask(monkeypatch, await _asker(asker, role), steps, card=card)
+    assert request.proposed_effect["safety_level"] == card
     row = await _request_row(request)
-    assert row.policy_rule == "model:waits_for_person"
-    assert row.caller_kind == "service_agent"
+    assert row.policy_rule == _WAIT_RULE[card]
+    assert row.caller_kind == _ASKERS[asker][1]
+    approver = _person(role)
+    relation = _ASKERS[asker][0]
 
     if not yes:
-        with pytest.raises((ApprovalGroupForbiddenError, UnauthorizedApprovalError)):
-            await _approve(request, _ROLES[role])
-        assert ran == []
+        await _refused(request, approver, role)
         return
-    result = await _go_on(await _approve(request, _ROLES[role]), _ROLES[role])
+    result = await _approved_and_resumed(request, approver)
 
     assert result.status == "ok", result.error
     assert ran == [*(step[1] for step in steps), _CHILD]
     assert [r.id for r in await _requests()] == [request.id]
-    [child_row] = await h.rows(_CHILD)
-    assert child_row.payload["result_status"] == "ok"
-    assert child_row.policy_rule == _CHILD_RULE[card]
-    # The run after the approval runs as the person who approved, in the web console.
-    assert child_row.caller_kind == "person"
+    [decision] = await h.rows("approval.decision")
+    assert decision.payload["approver_role"] == role
+    assert decision.payload["approver_relation"] == relation
+    assert decision.payload["self_approved"] is (relation in ("own", "own_agent"))
+    await _run_and_child_rows(request)
+
+
+# ---------------------------------------------------------------------------
+# A declared step with no stored row, through the run and the resume
+# ---------------------------------------------------------------------------
+
+
+def _no_row_cells() -> list[Any]:
+    """Each role, with the approve table cell of an agent's request at the level in force."""
+    (plan,) = [
+        row
+        for row in load_plan()["step_no_stored_row"]["rows"]
+        if (row["kind"], row["registered"]) == ("package", "safe")
+    ]
+    return [
+        pytest.param(
+            row["role"],
+            plan,
+            row["any_agent"] == "yes",
+            id=f"{row['role']}-{'runs' if row['any_agent'] == 'yes' else 'refused'}",
+        )
+        for row in load_plan()["approve"]
+        if row["level"] == plan["level"]
+    ]
+
+
+@pytest.mark.parametrize(("role", "plan", "yes"), _no_row_cells())
+async def test_a_declared_step_with_no_stored_row_runs_to_the_end_under_one_approval(
+    monkeypatch: pytest.MonkeyPatch,
+    session: AsyncSession,
+    stub_embedding_service: AsyncMock,
+    role: str,
+    plan: dict[str, str],
+    yes: bool,
+) -> None:
+    """The run is of a connector package (its handler is outside MEHO's code).
+
+    Its declared step with no stored row sets the level on the card
+    (``step_no_stored_row`` of the plan). A person who may approve that
+    level approves once, and the step, the other step and the child call
+    each run once. A person who may not is refused, and nothing runs.
+    """
+    await _register(monkeypatch, session, stub_embedding_service, "caution", no_row=(_NO_ROW,))
+    steps = [_step(_STEP["caution"], "caution"), _step(_NO_ROW, "caution")]
+    request = await _start(steps)
+    assert request.proposed_effect["safety_level"] == plan["level"]
+    assert request.proposed_effect["registered_level"] == plan["registered"]
+    row = await _request_row(request)
+    assert plan["reason"] in row.payload["wait_reason"]
+    assert row.policy_rule == _WAIT_RULE[plan["level"]]
+    assert row.caller_kind == "service_agent"
+    approver = _person(role)
+
+    if not yes:
+        await _refused(request, approver, role)
+        return
+    result = await _approved_and_resumed(request, approver)
+
+    assert result.status == "ok", result.error
+    assert ran == [_STEP["caution"], _NO_ROW, _CHILD]
+    assert [r.id for r in await _requests()] == [request.id]
+    await _run_and_child_rows(request)
+
+
+# ---------------------------------------------------------------------------
+# A person of another tenant
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("role", ["Admin", "Platform Admin"])
+async def test_a_person_of_another_tenant_neither_approves_nor_goes_on_with_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+    session: AsyncSession,
+    stub_embedding_service: AsyncMock,
+    role: str,
+) -> None:
+    """The request is not found for them; after an approval in its own tenant, nothing runs."""
+    await _register(monkeypatch, session, stub_embedding_service, "dangerous")
+    steps = [_step(_STEP["caution"], "caution"), _step(_STEP["dangerous"], "dangerous")]
+    request = await _start(steps)
+    other = _person(role).model_copy(update={"tenant_id": _OTHER_TENANT})
+
+    with pytest.raises(ApprovalNotFoundError):
+        async with get_sessionmaker()() as s:
+            await approve_request(s, request.id, operator=other, params=None)
+    assert (await h.request(request.id)).status == "pending"
+
+    approved = await _approve(request, TenantRole.TENANT_ADMIN)
+    with pytest.raises(ApprovalNotFoundError):
+        await resume_dispatch_after_approval(operator=other, request=approved, params=None)
+
+    assert ran == []
+    assert await h.rows(_CHILD) == []
 
 
 # ---------------------------------------------------------------------------
