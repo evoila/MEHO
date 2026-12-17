@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Tests for the opt-in ``/metrics`` + ``/ready`` bearer-token guard (#3499, #3594).
+"""Tests for the ``/metrics`` + ``/ready`` bearer-token guard.
 
 Covers :mod:`meho_backplane.metrics_access` and its wiring onto the two
 exposition endpoints:
 
-* **Default-open** — with ``METRICS_AUTH_TOKEN`` unset, ``/metrics`` and
-  ``/ready`` (full body, ``features`` included) are reachable unauthenticated
-  exactly as before (no 401).
+* **Closed by default** — with ``METRICS_AUTH_TOKEN`` unset, ``/metrics``
+  answers 401 and ``/ready`` leaves out ``features`` for every caller.
+* **Explicit opt-in** — with no token and ``METRICS_ALLOW_UNAUTHENTICATED``
+  on, both are open; the opt-in is ignored once a token is set.
 * **``/metrics`` guard** — with the token set, ``/metrics`` refuses a
   missing / malformed / mismatched bearer with 401 and admits the correct one.
 * **``/ready`` split** — with the token set, ``/ready`` never answers 401.
@@ -40,10 +41,11 @@ _TOKEN = "s3cr3t-scrape-token"
 
 @pytest.fixture(autouse=True)
 def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Pin the minimal Settings env; ``METRICS_AUTH_TOKEN`` starts unset."""
+    """Pin the minimal Settings env; the token and the opt-in start unset."""
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.delenv("METRICS_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("METRICS_ALLOW_UNAUTHENTICATED", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -59,22 +61,116 @@ def _set_token(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     get_settings.cache_clear()
 
 
+def _allow_unauthenticated(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("METRICS_ALLOW_UNAUTHENTICATED", value)
+    get_settings.cache_clear()
+
+
+_ANY_HEADERS = [
+    {},
+    {"Authorization": "Bearer"},
+    {"Authorization": "Bearer "},
+    {"Authorization": "Bearer some-guess"},
+    {"Authorization": "Basic dXNlcjpwYXNz"},
+]
+_ANY_HEADER_IDS = ["no-header", "empty-bearer", "blank-bearer", "guessed-bearer", "basic"]
+
+
 # ---------------------------------------------------------------------------
-# Default-open: behaviour unchanged when the guard is not configured
+# No token: closed for every caller unless the opt-in is on
 # ---------------------------------------------------------------------------
 
 
-def test_metrics_open_by_default(client: TestClient) -> None:
-    resp = client.get("/metrics")
-    assert resp.status_code == 200
-    assert "http_requests_total" in resp.text or resp.text  # exposition rendered
+@pytest.mark.parametrize("headers", _ANY_HEADERS, ids=_ANY_HEADER_IDS)
+def test_metrics_refused_without_token_by_default(
+    client: TestClient, headers: dict[str, str]
+) -> None:
+    resp = client.get("/metrics", headers=headers)
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "metrics_auth_required"
+    assert resp.headers.get("www-authenticate") == "Bearer"
+    assert "http_requests_total" not in resp.text
 
 
-def test_ready_open_by_default(client: TestClient) -> None:
-    # No probes registered (no lifespan) -> 503, but crucially NOT 401.
-    resp = client.get("/ready")
-    assert resp.status_code != 401
-    assert set(resp.json()) == {"status", "checks", "features"}
+@pytest.mark.parametrize("headers", _ANY_HEADERS, ids=_ANY_HEADER_IDS)
+def test_ready_leaves_out_features_without_token_by_default(
+    client: TestClient, headers: dict[str, str]
+) -> None:
+    # No probes registered (no lifespan) -> 503 not ready; never 401.
+    resp = client.get("/ready", headers=headers)
+    assert resp.status_code == 503
+    assert resp.json() == {"status": "not_ready", "checks": []}
+
+
+def test_ready_without_token_still_gives_200_when_ready(client: TestClient) -> None:
+    clear_probes()
+    register_probe("stub", lambda: ProbeResult(name="stub", ok=True))
+    try:
+        resp = client.get("/ready")
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "status": "ready",
+            "checks": [{"name": "stub", "ok": True, "detail": None}],
+        }
+    finally:
+        clear_probes()
+
+
+@pytest.mark.parametrize("token", ["", "   ", "\t\n"], ids=["empty", "spaces", "whitespace"])
+def test_blank_token_counts_as_no_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, token: str
+) -> None:
+    _set_token(monkeypatch, token)
+    assert client.get("/metrics").status_code == 401
+    assert client.get("/metrics", headers={"Authorization": "Bearer "}).status_code == 401
+    assert "features" not in client.get("/ready").json()
+
+
+@pytest.mark.parametrize("value", ["false", "0", "no", "off", "", "maybe", "disabled"])
+def test_opt_in_off_or_unclear_stays_closed(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    _allow_unauthenticated(monkeypatch, value)
+    assert client.get("/metrics").status_code == 401
+    assert "features" not in client.get("/ready").json()
+
+
+@pytest.mark.parametrize("value", ["true", "1", "TRUE"])
+def test_opt_in_opens_both_without_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    _allow_unauthenticated(monkeypatch, value)
+    metrics = client.get("/metrics")
+    assert metrics.status_code == 200
+    assert "http_requests_total" in metrics.text
+    ready = client.get("/ready")
+    assert ready.status_code == 503
+    assert set(ready.json()) == {"status", "checks", "features"}
+
+
+def test_opt_in_is_ignored_when_token_set(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _allow_unauthenticated(monkeypatch, "true")
+    _set_token(monkeypatch, _TOKEN)
+    assert client.get("/metrics").status_code == 401
+    assert "features" not in client.get("/ready").json()
+    authed = {"Authorization": f"Bearer {_TOKEN}"}
+    assert client.get("/metrics", headers=authed).status_code == 200
+    assert "features" in client.get("/ready", headers=authed).json()
+
+
+def test_token_never_shows_in_a_refusal(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made_up = "made-up-metrics-token-5531"
+    _set_token(monkeypatch, made_up)
+    for headers in ({}, {"Authorization": f"Bearer {made_up}x"}):
+        metrics = client.get("/metrics", headers=headers)
+        ready = client.get("/ready", headers=headers)
+        assert made_up not in metrics.text
+        assert made_up not in str(metrics.headers)
+        assert made_up not in ready.text
 
 
 # ---------------------------------------------------------------------------

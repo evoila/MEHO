@@ -40,6 +40,9 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://keycloak.test/realms/meho")
     monkeypatch.setenv("KEYCLOAK_AUDIENCE", "meho-backplane")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.test")
+    # Lets /ready show `features` without a token.
+    monkeypatch.delenv("METRICS_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("METRICS_ALLOW_UNAUTHENTICATED", "true")
     get_settings.cache_clear()
     reset_templating_for_testing()
     yield

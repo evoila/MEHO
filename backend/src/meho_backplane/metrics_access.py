@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""Opt-in bearer-token guard for the operational exposition endpoints (#3499).
+"""Bearer-token guard for the operational exposition endpoints.
 
 ``GET /metrics`` (:mod:`meho_backplane.main`) and ``GET /ready``
 (:mod:`meho_backplane.health`) are served on the shared ingress. Left
@@ -11,11 +11,12 @@ that hosts an untrusted-visitor tenant (for example a public event booth), that
 is production activity exposed to the public.
 
 :func:`verify_metrics_access` is the FastAPI dependency ``/metrics`` declares.
-It is **opt-in and default-open**: when
+It **fails closed**: when
 :attr:`~meho_backplane.settings.Settings.metrics_auth_token` is empty (the
-default) it returns immediately, so behaviour is unchanged and the in-cluster
-scraper keeps working with no config change. When the token is set it requires
-``Authorization: Bearer <token>`` and refuses anything else with ``401``.
+default) it refuses every caller with ``401``, unless
+:attr:`~meho_backplane.settings.Settings.metrics_allow_unauthenticated` is on.
+When the token is set it requires ``Authorization: Bearer <token>`` and refuses
+anything else with ``401``; the opt-in is then ignored.
 
 Design notes:
 
@@ -54,14 +55,15 @@ _log = structlog.get_logger(__name__)
 def has_metrics_access(request: Request) -> bool:
     """Return ``True`` when *request* may read the guarded content.
 
-    ``True`` when ``metrics_auth_token`` is unset (default-open) or when the
-    request presents ``Authorization: Bearer <token>`` matching the configured
-    token. Never logs and never raises, so ``/ready`` can call it on every
-    probe hit.
+    With ``metrics_auth_token`` unset, ``True`` only when
+    ``metrics_allow_unauthenticated`` is on. With the token set, ``True`` only
+    when the request presents ``Authorization: Bearer <token>`` matching it.
+    Never logs and never raises, so ``/ready`` can call it on every probe hit.
     """
-    token = get_settings().metrics_auth_token
+    settings = get_settings()
+    token = settings.metrics_auth_token
     if not token:
-        return True
+        return settings.metrics_allow_unauthenticated
     header = request.headers.get("authorization", "")
     scheme, _, presented = header.partition(" ")
     return (
@@ -72,12 +74,11 @@ def has_metrics_access(request: Request) -> bool:
 
 
 async def verify_metrics_access(request: Request) -> None:
-    """Enforce the opt-in bearer-token guard on ``/metrics``.
+    """Enforce the bearer-token guard on ``/metrics``.
 
-    A no-op when ``metrics_auth_token`` is unset (default-open). Otherwise the
-    request must present ``Authorization: Bearer <token>`` matching the
-    configured token; a missing, malformed, or mismatched header raises ``401``
-    with a ``WWW-Authenticate: Bearer`` challenge.
+    Raises ``401`` with a ``WWW-Authenticate: Bearer`` challenge whenever
+    :func:`has_metrics_access` says no: no token configured (and no opt-in),
+    or a missing, malformed, or mismatched header.
     """
     if has_metrics_access(request):
         return

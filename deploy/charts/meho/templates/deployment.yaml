@@ -188,6 +188,12 @@ spec:
                 secretKeyRef:
                   name: {{ include "meho.metricsAuthSecretName" . | quote }}
                   key: {{ .Values.metricsAuth.secretKey | quote }}
+            {{- else }}
+            # No metrics token: the backplane would refuse `/metrics` and
+            # the `features` block of `/ready` to every caller, so open them
+            # as `metricsAuth.enabled: false` says.
+            - name: METRICS_ALLOW_UNAUTHENTICATED
+              value: "true"
             {{- end }}
             {{- if .Values.broadcast.enabled }}
             # BROADCAST_REDIS_URL points the backplane at the in-cluster
