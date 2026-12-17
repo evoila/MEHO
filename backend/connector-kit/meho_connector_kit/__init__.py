@@ -29,6 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.principal_block import PrincipalBlockedStepError, check_before_send
 from meho_backplane.auth.vault import VaultClientError
+from meho_backplane.connectors._shared.bounded_parse import (
+    YamlLimitError,
+    ZipReadError,
+    read_zip_member_bounded,
+    safe_yaml_load,
+)
 from meho_backplane.connectors._shared.cache_key import DEFAULT_PORTS, TenantScopedTargetLike
 from meho_backplane.connectors._shared.cache_key import target_cache_key as _target_cache_key
 from meho_backplane.connectors._shared.credential_backend import CredentialsReadError
@@ -292,6 +298,8 @@ __all__ = [
     "TargetField",
     "VaultClientError",
     "VaultCredentialsReadError",
+    "YamlLimitError",
+    "ZipReadError",
     "build_http_client",
     "check_before_send",
     "compute_audit_digest_hash",
@@ -303,6 +311,7 @@ __all__ = [
     "load_param_secret_data",
     "load_vault_secret_data",
     "login_request",
+    "read_zip_member_bounded",
     "register_connector_catalog",
     "register_connector_v2",
     "register_permission_preflight",
@@ -310,6 +319,7 @@ __all__ = [
     "register_retired_operations",
     "register_typed_op_registrar",
     "register_typed_operation",
+    "safe_yaml_load",
     "send_login_request",
     "strip_credential_value",
     "synthesise_system_operator",

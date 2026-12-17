@@ -66,7 +66,7 @@ Your package imports MEHO only through one module:
 import meho_connector_kit as kit
 ```
 
-The kit version this page describes: **1.18**.
+The kit version this page describes: **1.19**.
 
 The names below are the promise. Every other MEHO module is private. It
 can change in any MEHO release, without notice. A module whose path has a
@@ -123,6 +123,10 @@ part that starts with an underscore is private by its name too.
 | Requests | `PrincipalBlockedStepError` | The refusal that `check_before_send` raises when the caller is blocked. Let it pass: do not retry it and do not turn it into a vendor error. Needs kit 1.8 or higher. |
 | Requests | `login_request` | Name the requests sent inside it as a login, so they follow a redirect on the same address. See "Logins and redirects" below. Needs kit 1.13 or higher. |
 | Requests | `send_login_request` | Send one login request for a target through the client of `HttpConnector`, named as a login. See "Logins and redirects" below. Needs kit 1.13 or higher. |
+| Input | `safe_yaml_load` | Read one YAML document from a caller or a vendor, like `yaml.safe_load`, with limits on size, nesting, aliases and values. Use it for every YAML text. Needs kit 1.19 or higher. |
+| Input | `read_zip_member_bounded` | Read one file from a ZIP archive held in memory, with limits on archive size, entries, unpacked size and how much the file packs. Use it for every ZIP archive. Needs kit 1.19 or higher. |
+| Input | `YamlLimitError` | The refusal of `safe_yaml_load` when the text is over a limit. It is a `yaml.YAMLError`. Needs kit 1.19 or higher. |
+| Input | `ZipReadError` | The refusal of `read_zip_member_bounded`: a broken archive, a missing file, or a limit. Needs kit 1.19 or higher. |
 | Audit | `compute_audit_digest_hash` | A hash made with a secret key of MEHO, for a value that lands in an audit or approval row. |
 
 Inside six classes, the kit also promises some parts:

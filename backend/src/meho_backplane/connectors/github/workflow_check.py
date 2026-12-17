@@ -34,6 +34,8 @@ from urllib.parse import quote
 import httpx
 import yaml
 
+from meho_backplane.connectors._shared.bounded_parse import safe_yaml_load
+
 if TYPE_CHECKING:
     from meho_backplane.auth.operator import Operator
     from meho_backplane.connectors.github.connector import GitHubRestConnector
@@ -80,7 +82,7 @@ def workflow_events(text: str) -> set[str]:
         The text is not YAML, or not a map.
     """
     try:
-        doc = yaml.safe_load(text)
+        doc = safe_yaml_load(text)
     except yaml.YAMLError as exc:
         raise ValueError(f"not valid YAML: {exc}") from exc
     if not isinstance(doc, Mapping):

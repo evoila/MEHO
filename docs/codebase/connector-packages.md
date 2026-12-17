@@ -907,6 +907,23 @@ without an import of a core module. The kit does not have
 connectors inside this repository call them today. A package that needs
 one asks for it in a kit change of its own.
 
+From kit 1.19 the kit has `safe_yaml_load` and `read_zip_member_bounded`
+(`connectors/_shared/bounded_parse.py`), with their errors
+`YamlLimitError` (a `yaml.YAMLError`) and `ZipReadError` (a `ValueError`).
+A connector reads YAML text or a ZIP archive from a caller or a vendor only
+through them. `safe_yaml_load` reads one document like `yaml.safe_load`, and
+refuses text over 1 MiB, nesting deeper than 64 levels, more than 100 aliases,
+and more than 100 000 values once every alias counts as its full copy (a
+"billion laughs" text). `read_zip_member_bounded` reads one member of an
+archive in memory, and refuses an archive over 50 MiB or with more than
+1000 entries, a member that unpacks to more than 10 MiB or to more than 100
+times its packed size (from 64 KiB on), an encrypted member, a broken
+archive, and a name with no member or more than one. Each limit is an input
+given only by name. The Semgrep rule `meho-connector-unbounded-parse`
+(`.semgrep/rules/meho-bounded-parse.yaml`) flags `yaml.safe_load`,
+`yaml.load`, their `_all` forms and `zipfile` reads in any
+`meho_backplane/connectors/` folder, so also in a connector package.
+
 For three classes, the kit also promises some of their insides:
 `HttpConnector` (`__init__`, `auth_headers`, `aclose`,
 `trace_response_body`, `_get_json`, `_post_json`), `PreviewContext`

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-connector-unbounded-parse
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This connector reads YAML text or a ZIP archive with no limits. A small
+      text with nested aliases, very deep nesting, or a ZIP member that
+      unpacks a thousand times can use all of MEHO's memory or CPU. Use the
+      kit's safe_yaml_load(...) or read_zip_member_bounded(...)
+      (connectors/_shared/bounded_parse.py): they refuse input over their
+      size, entry, ratio, value, alias and depth limits.
+    metadata:
+      category: security
+      cwe: "CWE-400: Uncontrolled Resource Consumption"
+    paths:
+      include:
+        # Connectors in this repository and in connector packages, which
+        # use the same folder.
+        - "**/meho_backplane/connectors/**"
+      exclude:
+        # The bounded helpers themselves.
+        - "**/meho_backplane/connectors/_shared/bounded_parse.py"
+    pattern-either:
+      - pattern: yaml.safe_load(...)
+      - pattern: yaml.safe_load_all(...)
+      - pattern: yaml.load(...)
+      - pattern: yaml.load_all(...)
+      - pattern: yaml.compose(...)
+      - pattern: yaml.compose_all(...)
+      - pattern: zipfile.ZipFile(...)
+      - pattern: zipfile.Path(...)
+      - pattern: shutil.unpack_archive(...)

@@ -85,6 +85,7 @@ import yaml
 
 from meho_backplane.auth.principal_block_run import finish_without_block_check
 from meho_backplane.auth.send_check import to_thread_checked
+from meho_backplane.connectors._shared.bounded_parse import safe_yaml_load
 from meho_backplane.connectors._shared.vault_creds import strip_credential_value
 from meho_backplane.connectors.base import ConnectorOwnMessage
 from meho_backplane.connectors.rke2._rke2_bin import (
@@ -851,7 +852,7 @@ async def rke2_config_update(
         return {"updated": False, "path": path, "error": "failed to read the current config file"}
 
     try:
-        current_raw = yaml.safe_load(_stdout(read_proc))
+        current_raw = safe_yaml_load(_stdout(read_proc))
     except yaml.YAMLError as exc:
         return {"updated": False, "path": path, "error": f"current config is not valid YAML: {exc}"}
     current: dict[str, Any] = current_raw if current_raw is not None else {}
@@ -861,7 +862,7 @@ async def rke2_config_update(
     merged = apply_config_patch(current, patch, semantics)
     try:
         new_text = yaml.safe_dump(merged, default_flow_style=False, sort_keys=False)
-        reparsed = yaml.safe_load(new_text)
+        reparsed = safe_yaml_load(new_text)
     except yaml.YAMLError as exc:
         return {
             "updated": False,

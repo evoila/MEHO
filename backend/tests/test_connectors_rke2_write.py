@@ -460,6 +460,22 @@ async def test_config_update_rejects_non_mapping_current_config() -> None:
 
 
 @pytest.mark.asyncio
+async def test_config_update_refuses_an_alias_bomb_in_current_config() -> None:
+    """A config file on the host with nested aliases is refused, not expanded."""
+    bomb = "a: &a [x, x, x, x, x, x, x, x, x, x]\n" + "".join(
+        f"{key}: &{key} [{', '.join([f'*{prev}'] * 10)}]\n"
+        for prev, key in zip("abcde", "bcdef", strict=True)
+    )
+    connector = Rke2SshConnector()
+    with patch.object(connector, "_run_command", new_callable=AsyncMock) as mock_cmd:
+        mock_cmd.return_value = _proc(stdout=bomb, exit_status=0)
+        result = await connector.config_update(_TARGET, {"patch": {"a": 1}})
+    mock_cmd.assert_awaited_once()  # the read only: nothing is written
+    assert result["updated"] is False
+    assert "not valid YAML" in result["error"]
+
+
+@pytest.mark.asyncio
 async def test_config_update_absent_file_creates_from_patch() -> None:
     """An absent config (empty read, exit 0) merges onto an empty mapping."""
     connector = Rke2SshConnector()

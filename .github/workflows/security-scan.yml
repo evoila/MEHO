@@ -9,7 +9,8 @@
 # cannot know: command and PowerShell text built from operation params,
 # SQL built from strings, connector HTTP clients without the checked or
 # pinned transport, TLS checks turned off, direct Vault calls outside the
-# reviewed files, unsafe YAML and XML parsing, and routes that take no
+# reviewed files, unsafe YAML and XML parsing, YAML and ZIP reads in
+# connectors without the kit's size limits, and routes that take no
 # login. Every MEHO rule is error level. Each rule has a fixture file in
 # .semgrep/rules/tests/: "ruleid" lines it must report, "ok" lines it must
 # not. The step "Test the MEHO rules" runs them with semgrep --test.

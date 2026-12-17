@@ -1,5 +1,5 @@
 {
-  "kit_version": "1.18",
+  "kit_version": "1.19",
   "names": {
     "AUTH_REASON_MISSING_RIGHT": {
       "kind": "value",
@@ -269,6 +269,12 @@
     "VaultCredentialsReadError": {
       "kind": "class"
     },
+    "YamlLimitError": {
+      "kind": "class"
+    },
+    "ZipReadError": {
+      "kind": "class"
+    },
     "build_http_client": {
       "inputs": [
         "*",
@@ -365,6 +371,19 @@
       "kind": "function",
       "returns": "Iterator[None]"
     },
+    "read_zip_member_bounded": {
+      "inputs": [
+        "archive: bytes",
+        "member: str",
+        "*",
+        "max_archive_bytes: int = 52428800",
+        "max_entries: int = 1000",
+        "max_member_bytes: int = 10485760",
+        "max_ratio: int = 100"
+      ],
+      "kind": "function",
+      "returns": "bytes"
+    },
     "register_connector_catalog": {
       "inputs": [
         "package: str",
@@ -452,6 +471,18 @@
       ],
       "kind": "function",
       "returns": "None"
+    },
+    "safe_yaml_load": {
+      "inputs": [
+        "text: str | bytes",
+        "*",
+        "max_bytes: int = 1048576",
+        "max_nodes: int = 100000",
+        "max_aliases: int = 100",
+        "max_depth: int = 64"
+      ],
+      "kind": "function",
+      "returns": "Any"
     },
     "send_login_request": {
       "inputs": [

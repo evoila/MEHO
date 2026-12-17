@@ -73,6 +73,7 @@ import structlog
 import yaml
 
 from meho_backplane.auth.operator import Operator
+from meho_backplane.connectors._shared.bounded_parse import safe_yaml_load
 from meho_backplane.connectors._shared.vault_creds import (
     BasicCredentialsTargetLike,
     VaultCredentialsReadError,
@@ -217,8 +218,9 @@ so existing kubeconfig-only injections keep working unchanged.
 def parse_kubeconfig_yaml(kubeconfig_text: str) -> dict[str, Any]:
     """Parse a kubeconfig YAML string into the dict shape k_a consumes.
 
-    Wraps :func:`yaml.safe_load` so callers get a single failure path
-    when a Vault secret's ``kubeconfig`` field is malformed. Both
+    Wraps :func:`safe_yaml_load` (``yaml.safe_load`` with size, depth
+    and alias limits) so callers get a single failure path when a
+    Vault secret's ``kubeconfig`` field is malformed. Both
     failure shapes — syntactically invalid YAML (parser/scanner
     errors) and structurally wrong YAML (scalar, empty, list) — raise
     :exc:`ValueError`, never the underlying :exc:`yaml.YAMLError`
@@ -236,7 +238,7 @@ def parse_kubeconfig_yaml(kubeconfig_text: str) -> dict[str, Any]:
     subprocess/file-read boundary.
     """
     try:
-        parsed = yaml.safe_load(kubeconfig_text)
+        parsed = safe_yaml_load(kubeconfig_text)
     except yaml.YAMLError as exc:
         raise ValueError(f"kubeconfig YAML failed to parse: {exc}") from exc
     if not isinstance(parsed, dict):
