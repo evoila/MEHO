@@ -38,8 +38,9 @@ __all__ = ["POWER_OPS", "REBOOT_REASON_PATTERN", "build_reboot_script", "linux_p
 
 #: The reboot reason: a letter or digit first, then letters, digits, spaces
 #: and ``. , : ; _ ( ) / + -``. No quote, ``$``, backquote or control
-#: character, so it is plain text for the wall message of ``shutdown``.
-REBOOT_REASON_PATTERN: Final[str] = r"^[A-Za-z0-9][A-Za-z0-9 .,:;_()/+-]{0,199}$"
+#: character, so it is plain text for the wall message of ``shutdown``. It
+#: ends with ``(?![\s\S])``, not ``$``, so a trailing line break fails too.
+REBOOT_REASON_PATTERN: Final[str] = r"^[A-Za-z0-9][A-Za-z0-9 .,:;_()/+-]{0,199}(?![\s\S])"
 _REBOOT_REASON_RE: Final[re.Pattern[str]] = re.compile(REBOOT_REASON_PATTERN)
 
 _DEFAULT_REBOOT_DELAY_MIN: Final[int] = 1

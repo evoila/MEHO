@@ -70,12 +70,15 @@ MANAGERS: Final[tuple[Manager, ...]] = ("apt", "dnf", "zypper")
 
 #: A package name as ``dpkg`` and ``rpm`` write it: a letter or digit first,
 #: then letters, digits and ``+ . _ -``. No shell sign and no space, and never
-#: a leading ``-``, so a name can never be read as an option.
-PACKAGE_NAME_PATTERN: Final[str] = r"^[A-Za-z0-9][A-Za-z0-9+._-]{0,127}$"
+#: a leading ``-``, so a name can never be read as an option. It ends with
+#: ``(?![\s\S])``, not ``$``: a JSON Schema check searches the pattern, and
+#: ``$`` also matches before a trailing line break.
+PACKAGE_NAME_PATTERN: Final[str] = r"^[A-Za-z0-9][A-Za-z0-9+._-]{0,127}(?![\s\S])"
 _PACKAGE_NAME_RE: Final[re.Pattern[str]] = re.compile(PACKAGE_NAME_PATTERN)
 
-#: A version as ``dpkg`` and ``rpm`` write it (epoch ``:``, ``~``, ``+``).
-_VERSION_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+~:_-]{0,127}$")
+#: A version as ``dpkg`` and ``rpm`` write it (epoch ``:``, ``~``, ``+``, and
+#: the ``^`` of an RPM snapshot version such as ``0^20230222.g4ddbcb9-2.el9_2``).
+_VERSION_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+~:^_-]{0,127}$")
 
 #: An architecture (``amd64``, ``x86_64``, ``noarch``, ``all``). ``rpm``
 #: writes ``(none)`` for the ``gpg-pubkey`` entries.
@@ -424,7 +427,6 @@ def _parse_dnf_upgrades(
     lines: list[str], advisories: list[str], installed: dict[tuple[str, str], str]
 ) -> tuple[list[PendingUpdate], bool]:
     by_package = _parse_dnf_advisories(advisories)
-    security_known = bool(by_package)
     updates: list[PendingUpdate] = []
     for line_no, line in enumerate(lines, start=1):
         if not line.strip():
@@ -449,7 +451,9 @@ def _parse_dnf_upgrades(
                 advisory=", ".join(advisory[1]) if advisory else None,
             )
         )
-    return updates, security_known
+    # A host with nothing pending has no advisory to list. No update is
+    # unmarked, so security_only selects nothing instead of failing.
+    return updates, bool(by_package) or not updates
 
 
 def _parse_zypper_upgrades(

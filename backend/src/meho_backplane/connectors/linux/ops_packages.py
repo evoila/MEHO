@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
 """OS package reads of :class:`LinuxSshConnector`: installed packages and pending updates.
 
 Two ``safe`` reads, group ``packages``:

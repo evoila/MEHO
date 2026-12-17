@@ -44,6 +44,8 @@ from meho_backplane.connectors.linux.ops_write import (
     _target_label,
 )
 from meho_backplane.connectors.linux.packages_parse import (
+    _ARCH_RE,
+    _VERSION_RE,
     MANAGERS,
     PACKAGE_NAME_PATTERN,
     PendingUpdate,
@@ -208,29 +210,49 @@ def _parse_upgrade_output(stdout: str) -> tuple[int, bool | None, list[str]]:
     return int(code_text), reboot, lines[:exit_at][-_OUTPUT_TAIL_LINES:]
 
 
-def _card_updates(card: dict[str, Any]) -> tuple[str, list[PendingUpdate]]:
-    """The manager and the updates on the approval card. Raises when the card has none."""
+_NO_CARD_LIST: Final[str] = (
+    "the approval card holds no package list, so MEHO cannot tell what the "
+    "approver saw; send a new request"
+)
+
+
+def _card_updates(card: dict[str, Any]) -> tuple[str, list[PendingUpdate], list[str]]:
+    """The manager, the updates and the not-pending names on the approval card.
+
+    Raises when the card has no package list, or a row whose name, arch or
+    new version is not one a package manager writes.
+    """
     block = card.get("blast_radius")
     obj = block.get("object") if isinstance(block, dict) else None
     children = block.get("children") if isinstance(block, dict) else None
     manager = obj.get("manager") if isinstance(obj, dict) else None
     if manager not in MANAGERS or not isinstance(children, list):
-        raise LinuxPackagesUpgradeError(
-            "the approval card holds no package list, so MEHO cannot tell what the "
-            "approver saw; send a new request"
-        )
+        raise LinuxPackagesUpgradeError(_NO_CARD_LIST)
     updates = []
     for child in children:
+        if not isinstance(child, dict):
+            raise LinuxPackagesUpgradeError(_NO_CARD_LIST)
+        arch, version = child.get("arch"), child.get("to_version")
+        if not isinstance(arch, str) or not _ARCH_RE.fullmatch(arch):
+            raise LinuxPackagesUpgradeError(_NO_CARD_LIST)
+        if not isinstance(version, str) or not _VERSION_RE.fullmatch(version):
+            raise LinuxPackagesUpgradeError(_NO_CARD_LIST)
         update = PendingUpdate(
             name=validate_package_name(child.get("name")),
-            arch=str(child.get("arch")),
+            arch=arch,
             current_version=child.get("from_version"),
-            candidate_version=str(child.get("to_version")),
+            candidate_version=version,
             security=child.get("security"),
             advisory=child.get("advisory"),
         )
         updates.append(update)
-    return str(manager), updates
+    raw_not_pending = card.get("not_pending")
+    not_pending = (
+        [name for name in raw_not_pending if isinstance(name, str)]
+        if isinstance(raw_not_pending, list)
+        else []
+    )
+    return str(manager), updates, not_pending
 
 
 # ---------------------------------------------------------------------------
@@ -263,9 +285,8 @@ async def linux_packages_upgrade(
     security_only = _bound_security_only(params.get("security_only"))
     packages = _bound_packages(params.get("packages"))
     card = approved_preview(_UPGRADE_OP_ID)
-    not_pending: list[str] = []
     if card is not None:
-        manager, chosen = _card_updates(card)
+        manager, chosen, not_pending = _card_updates(card)
     else:
         pending = await read_pending_updates(connector, target, operator)
         manager = pending.manager
@@ -357,8 +378,9 @@ async def _linux_packages_upgrade_preview(ctx: PreviewContext) -> dict[str, Any]
                 "manager": pending.manager,
                 "packages": specs,
             },
+            # No match_count: a count of 0 would read as "absent", and an
+            # approved list that empties would then run instead of refusing.
             "children": [{"kind": "package", **_update_row(update)} for update in chosen],
-            "match_count": len(chosen),
             "irreversibility": "permanent",
         },
     }

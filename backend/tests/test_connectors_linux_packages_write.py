@@ -45,7 +45,11 @@ from meho_backplane.connectors.linux.ops_packages_write import (
     package_spec,
     select_updates,
 )
-from meho_backplane.connectors.linux.ops_power import build_reboot_script, linux_power_reboot
+from meho_backplane.connectors.linux.ops_power import (
+    REBOOT_REASON_PATTERN,
+    build_reboot_script,
+    linux_power_reboot,
+)
 from meho_backplane.connectors.linux.ops_write import LinuxWriteError, LinuxWriteSafetyError
 from meho_backplane.connectors.linux.packages_parse import (
     PendingUpdate,
@@ -78,6 +82,24 @@ _APT_ANSWER = (
     "ii \topenssl\t3.0.2-0ubuntu1.15\tamd64\n"
     "===MEHO_PKG_SECTION=reboot===\n"
     "no\n"
+)
+
+#: The same host after someone else patched it: nothing is pending.
+_APT_UP_TO_DATE = (
+    "===MEHO_PKG_MANAGER=apt===\n"
+    "===MEHO_PKG_SECTION=upgrades===\n"
+    "Listing...\n"
+    "===MEHO_PKG_SECTION=installed===\n"
+    "ii \topenssl\t3.0.2-0ubuntu1.18\tamd64\n"
+    "===MEHO_PKG_SECTION=reboot===\n"
+    "yes\n"
+)
+
+_DNF_UP_TO_DATE = (
+    "===MEHO_PKG_MANAGER=dnf===\n===MEHO_PKG_SECTION=upgrades===\n"
+    "===MEHO_PKG_SECTION=advisories===\n"
+    "===MEHO_PKG_SECTION=installed===\nopenssl\t1:3.0.7-27.el9\tx86_64\n"
+    "===MEHO_PKG_SECTION=reboot===\nno\n"
 )
 
 
@@ -335,6 +357,18 @@ async def test_nothing_pending_sends_no_sudo_command(host: _Host) -> None:
 
 
 @pytest.mark.asyncio
+async def test_security_only_on_an_up_to_date_dnf_host_is_ok_and_sends_nothing(
+    host: _Host,
+) -> None:
+    host.read_answer = _DNF_UP_TO_DATE
+    result = await linux_packages_upgrade(host, _TARGET, {"security_only": True})
+    assert result["ok"] is True
+    assert result["manager"] == "dnf"
+    assert result["upgraded"] == []
+    assert host.sudo_runs == []
+
+
+@pytest.mark.asyncio
 async def test_named_package_that_is_not_pending_is_reported(host: _Host) -> None:
     host.sudo_proc = _upgrade_ok()
     result = await linux_packages_upgrade(host, _TARGET, {"packages": ["openssl", "nginx"]})
@@ -476,6 +510,33 @@ async def test_approved_run_installs_exactly_the_card_and_reads_nothing(host: _H
         {},
         {"blast_radius": {"object": {"manager": "pacman"}, "children": []}},
         {"blast_radius": {"object": {"manager": "apt"}, "children": [{"name": "$(id)"}]}},
+        {"blast_radius": {"object": {"manager": "apt"}, "children": ["openssl"]}},
+        {"blast_radius": {"object": {"manager": "apt"}, "children": [None]}},
+        {"blast_radius": {"object": {"manager": "apt"}, "children": [{"name": "openssl"}]}},
+        {
+            "blast_radius": {
+                "object": {"manager": "apt"},
+                "children": [{"name": "openssl", "arch": "amd64;id", "to_version": "3.0.2-2"}],
+            }
+        },
+        {
+            "blast_radius": {
+                "object": {"manager": "apt"},
+                "children": [{"name": "openssl", "arch": "amd64", "to_version": "-o"}],
+            }
+        },
+        {
+            "blast_radius": {
+                "object": {"manager": "apt"},
+                "children": [{"name": "openssl", "arch": "amd64", "to_version": "3.0.2-2\n"}],
+            }
+        },
+        {
+            "blast_radius": {
+                "object": {"manager": "apt"},
+                "children": [{"name": "openssl", "arch": "amd64", "to_version": 3}],
+            }
+        },
     ],
 )
 async def test_approved_run_with_a_card_without_a_package_list_is_refused(
@@ -488,6 +549,33 @@ async def test_approved_run_with_a_card_without_a_package_list_is_refused(
     finally:
         approved_preview_var.reset(token)
     assert host.sudo_runs == []
+
+
+@pytest.mark.asyncio
+async def test_approved_run_keeps_the_not_pending_names_of_the_card(host: _Host) -> None:
+    params = {"packages": ["openssl", "nginx"]}
+    card = await _linux_packages_upgrade_preview(_ctx(host, params))
+    assert card is not None
+    assert card["not_pending"] == ["nginx"]
+    host.sudo_proc = _upgrade_ok()
+    token = approved_preview_var.set((_UPGRADE, card))
+    try:
+        result = await linux_packages_upgrade(host, _TARGET, params)
+    finally:
+        approved_preview_var.reset(token)
+    assert result["not_pending"] == ["nginx"]
+    assert [row["name"] for row in result["upgraded"]] == ["openssl"]
+
+
+@pytest.mark.asyncio
+async def test_preview_block_has_no_match_count(host: _Host) -> None:
+    # A count of 0 reads as "object absent" in the approval check, which
+    # would let an approved upgrade run after its list emptied.
+    host.read_answer = _APT_UP_TO_DATE
+    preview = await _linux_packages_upgrade_preview(_ctx(host, {}))
+    assert preview is not None
+    assert "match_count" not in preview["blast_radius"]
+    assert preview["blast_radius"]["object"]["packages"] == []
 
 
 # -- the reboot ------------------------------------------------------------------------
@@ -544,6 +632,25 @@ async def test_rejected_reboot_is_an_error(host: _Host) -> None:
     with pytest.raises(LinuxWriteError, match="no reboot is scheduled") as raised:
         await linux_power_reboot(host, _TARGET, {})
     assert _SUDO_CANARY not in str(raised.value)
+
+
+@pytest.mark.parametrize("bad", ["kernel update\n", "kernel update\r\n"])
+def test_reboot_reason_pattern_refuses_a_trailing_line_break(bad: str) -> None:
+    # A JSON Schema check searches the pattern; ``$`` would match before "\n".
+    assert re.search(REBOOT_REASON_PATTERN, bad) is None
+    assert re.search(REBOOT_REASON_PATTERN, "kernel update") is not None
+
+
+def test_caret_snapshot_version_round_trips_through_the_dnf_word() -> None:
+    pending = parse_updates_output(
+        "===MEHO_PKG_MANAGER=dnf===\n===MEHO_PKG_SECTION=upgrades===\n"
+        "passt\t0^20231204.gb86afe3-1.el9\tx86_64\n\n===MEHO_PKG_SECTION=advisories===\n"
+        "RLSA-2026:0303 Moderate/Sec. passt-0^20231204.gb86afe3-1.el9.x86_64\n"
+        "===MEHO_PKG_SECTION=installed===\npasst\t0^20230222.g4ddbcb9-2.el9_2\tx86_64\n"
+        "===MEHO_PKG_SECTION=reboot===\nno\n"
+    )
+    chosen, _ = select_updates(pending, security_only=True, packages=None)
+    assert [package_spec("dnf", u) for u in chosen] == ["passt-0^20231204.gb86afe3-1.el9.x86_64"]
 
 
 def test_dnf_answer_round_trips_through_the_exact_version_words() -> None:
@@ -737,6 +844,22 @@ async def test_approved_upgrade_is_refused_when_the_pending_list_changed(
         "openssl/jammy-updates,jammy-security 3.0.2-0ubuntu1.18",
         "openssl/jammy-updates,jammy-security 3.0.2-0ubuntu1.19",
     )
+    _card, result = await _approve_and_run(request_id)
+
+    assert result.status == "denied", result
+    assert result.extras["error_code"] == "object_changed_since_approval"
+    assert dispatch_host.sudo_runs == []
+
+
+@pytest.mark.asyncio
+async def test_approved_upgrade_is_refused_when_nothing_is_pending_any_more(
+    dispatch_host: _Host,
+) -> None:
+    await _store_targets()
+    dispatch_host.sudo_proc = _upgrade_ok()
+    request_id = await _request_upgrade(dispatch_host)
+    # Someone patched the host after the request: the list the approver saw is gone.
+    dispatch_host.read_answer = _APT_UP_TO_DATE
     _card, result = await _approve_and_run(request_id)
 
     assert result.status == "denied", result

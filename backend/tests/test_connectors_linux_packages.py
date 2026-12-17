@@ -19,6 +19,7 @@ All host names, versions and advisories are made up.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -32,6 +33,7 @@ from meho_backplane.connectors.linux.ops_packages import (
     linux_packages_updates,
 )
 from meho_backplane.connectors.linux.packages_parse import (
+    PACKAGE_NAME_PATTERN,
     LinuxPackagesReadError,
     LinuxPackagesUnsupportedError,
     build_installed_script,
@@ -238,6 +240,40 @@ async def test_dnf_host_without_advisory_data_says_security_is_unknown() -> None
     assert {row["security"] for row in result["rows"]} == {None}
 
 
+@pytest.mark.asyncio
+async def test_dnf_reads_an_rpm_snapshot_version_with_a_caret() -> None:
+    # Stock EL 9 ships snapshot versions with ``^`` (passt, for one).
+    result = await _updates(
+        _answer(
+            "dnf",
+            upgrades="passt\t0^20231204.gb86afe3-1.el9\tx86_64\n\n",
+            advisories="",
+            installed="passt\t0^20230222.g4ddbcb9-2.el9_2\tx86_64\n",
+            reboot="no",
+        )
+    )
+    [row] = result["rows"]
+    assert row["current_version"] == "0^20230222.g4ddbcb9-2.el9_2"
+    assert row["candidate_version"] == "0^20231204.gb86afe3-1.el9"
+
+
+@pytest.mark.asyncio
+async def test_up_to_date_dnf_host_says_security_is_known() -> None:
+    # Nothing pending and so no advisory: no update is unmarked, so
+    # security_only must not be refused on a fully patched host.
+    result = await _updates(_answer("dnf", upgrades="", advisories="", installed=_RPM, reboot="no"))
+    assert result["rows"] == []
+    assert result["security_known"] is True
+
+
+@pytest.mark.asyncio
+async def test_up_to_date_zypper_host_still_says_security_is_unknown() -> None:
+    xml = "<?xml version='1.0'?><stream><update-status><update-list/></update-status></stream>"
+    result = await _updates(_answer("zypper", upgrades=xml, installed=_ZYPPER_RPM, reboot="no"))
+    assert result["rows"] == []
+    assert result["security_known"] is False
+
+
 # -- zypper ------------------------------------------------------------------
 
 
@@ -389,6 +425,14 @@ def test_package_name_check_refuses_options_and_shell_signs(bad: Any) -> None:
 @pytest.mark.parametrize("good", ["openssl", "libstdc++6", "python3.11", "gpg-pubkey", "Xorg_x11"])
 def test_package_name_check_lets_real_names_through(good: str) -> None:
     assert validate_package_name(good) == good
+
+
+@pytest.mark.parametrize("bad", ["openssl\n", "openssl\r\n"])
+def test_package_name_pattern_refuses_a_trailing_line_break(bad: str) -> None:
+    # A JSON Schema check searches the pattern; ``$`` would match before "\n".
+    assert re.search(PACKAGE_NAME_PATTERN, bad) is None
+    with pytest.raises(ValueError):
+        validate_package_name(bad)
 
 
 def test_reads_are_safe_and_declare_all_nine_facts() -> None:

@@ -1152,7 +1152,9 @@ error too. Large lists spill through JSONFlux.
   `dnf` 5 layouts): `true` for a security advisory, `false` for another
   advisory, `null` when no advisory names the package. `zypper`'s update
   list does not say, so it is `null` there. `security_known` is `false`
-  when the host gives no security data at all.
+  when the host gives no security data at all. A `dnf` host with nothing
+  pending lists no advisory, so it is `true` there; a `zypper` host is
+  always `false`.
 - `reboot_required`: `apt` hosts: `true` when `/var/run/reboot-required`
   is there, `false` only when `update-notifier` (which writes that file) is
   installed. `dnf` hosts: `needs-restarting -r` (exit 1 or 0), only when the
@@ -1172,7 +1174,7 @@ same way as `linux.packages.updates`, applies `security_only` and
 "what else is affected" block. The object of the block holds the sorted
 exact-version words (`name:arch=version`). Right before the approved run
 MEHO builds the card again and refuses the run when that list changed
-(`object_changed_since_request`). The run then installs exactly the versions
+(`object_changed_since_approval`). The run then installs exactly the versions
 on the card (`approved_preview`), with no read of its own:
 
 - `apt`: `apt-get install -y --only-upgrade name:arch=version` (no
@@ -1182,7 +1184,8 @@ on the card (`approved_preview`), with no read of its own:
 - `zypper`: `zypper --non-interactive install --no-recommends name.arch=version`.
 
 `security_only` on a host that does not mark security updates (`zypper`,
-or `dnf` with no advisory data) is refused instead of guessed. A package
+or `dnf` with pending updates but no advisory data) is refused instead of
+guessed. On a fully patched `dnf` host it installs nothing. A package
 name must match `PACKAGE_NAME_PATTERN` (a letter or digit first, then
 letters, digits and `+ . _ -`), so no name can carry a shell sign or be
 read as an option; every word is also `shlex.quote`d. The command runs under
