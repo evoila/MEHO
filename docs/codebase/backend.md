@@ -1184,6 +1184,7 @@ Pinned-floor declarations; exact versions resolved into `uv.lock`.
 | (dev) `pytest-asyncio` ≥ 1.4.0 | | Async test support; `asyncio_mode = "auto"` in pyproject. |
 | `cryptography` ≥ 50.0.0 | | Runtime dependency (for example the `Fernet` key check in `features.py`); also RSA keypair generation in test fixtures. |
 | (dev) `respx` ≥ 0.21 | | httpx-native mock router used to stub Keycloak's discovery + JWKS endpoints in `tests/test_auth_jwt.py`. |
+| (dev) `hypothesis` ≥ 6.100 | | Property fuzz tests (`tests/test_fuzz_*.py`): generated Unicode, control characters, traversal parts and secret shapes against PowerShell quoting, path parameters, the target address guard and redaction. They share one setting (`tests/_fuzz_settings.py`) with a fixed seed, so every run tries the same inputs. |
 | (dev) `pytest-cov` ≥ 5.0 | | Line-coverage reporting; Task #25 acceptance criterion pins `auth/jwt.py` and `auth/vault.py` at >90% line coverage. |
 | (dev) `ruff` ≥ 0.16.1 | | Lint + format. |
 | (dev) `mypy` ≥ 2.3.0 | | Strict type checking. |
@@ -1617,6 +1618,7 @@ ecosystem catches up to the 1.0.0 format, the constant in
 - [hvac JWT/OIDC auth](https://python-hvac.org/en/stable/usage/auth_methods/jwt-oidc.html)
 - [Vault `/sys/health` HTTP API](https://developer.hashicorp.com/vault/api-docs/system/health)
 - [respx mock router](https://lundberg.github.io/respx/)
+- [Hypothesis settings (`derandomize`)](https://hypothesis.readthedocs.io/en/latest/reference/api.html#hypothesis.settings)
 - [OIDC core — token validation](https://openid.net/specs/openid-connect-core-1_0.html#TokenResponseValidation)
 - [uv project structure](https://docs.astral.sh/uv/concepts/projects/)
 - [uv production Docker pattern](https://docs.astral.sh/uv/guides/integration/docker/)
