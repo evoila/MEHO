@@ -78,6 +78,7 @@ __all__ = [
     "compute_params_hash",
     "compute_value_fingerprint",
     "derive_install_key",
+    "derive_server_key",
     "gate_decision",
     "ingested_schema_for_validation",
     "params_check_errors",
@@ -204,6 +205,17 @@ def derive_install_key(label: bytes) -> bytes:
     if not own_key:
         raise InstallKeyMissingError
     return hmac.new(_derive_key(own_key), label, hashlib.sha256).digest()
+
+
+def derive_server_key(label: bytes) -> bytes:
+    """Return a server key for one purpose, named by *label*.
+
+    Like :func:`derive_install_key`, but it never raises: without
+    ``PARAMS_HASH_KEY`` it uses the key made from ``DATABASE_URL``, as the
+    params hashes do. The MCP session ids use it
+    (:mod:`meho_backplane.mcp.session_binding`).
+    """
+    return hmac.new(_params_hash_key(), label, hashlib.sha256).digest()
 
 
 def warn_if_params_hash_key_missing(params_hash_key: str) -> bool:

@@ -40,6 +40,7 @@ from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AuditLog
 from meho_backplane.mcp.registry import get_tool
 from meho_backplane.mcp.schemas import INVALID_PARAMS
+from meho_backplane.mcp.session_binding import issue_session_id
 from tests.mcp_test_fixtures import (
     OPERATOR_TENANT_ID,
     client_with_operator,  # noqa: F401 — pytest-discovered fixture
@@ -564,7 +565,8 @@ def test_query_audit_tree_own_session_returns_tree(
     through the substrate.
     """
     client, op = client_with_operator
-    _seed_own_session_row(op, _SESSION_ID)
+    session_id = str(issue_session_id(op.sub))
+    _seed_own_session_row(op, session_id)
     mock_replay = AsyncMock(return_value=_two_level_tree())
     mock_count = AsyncMock(return_value=2)
     with patch(_REPLAY_PATCH, new=mock_replay), patch(_COUNT_PATCH, new=mock_count):
@@ -576,15 +578,15 @@ def test_query_audit_tree_own_session_returns_tree(
                 "method": "tools/call",
                 "params": {
                     "name": "query_audit",
-                    "arguments": {"agent_session_id": _SESSION_ID, "shape": "tree"},
+                    "arguments": {"agent_session_id": session_id, "shape": "tree"},
                 },
             },
-            headers={"Mcp-Session-Id": _SESSION_ID},
+            headers={"Mcp-Session-Id": session_id},
         )
     body = response.json()
     assert body["result"]["isError"] is False
     payload = json.loads(body["result"]["content"][0]["text"])
-    assert payload["session_id"] == _SESSION_ID
+    assert payload["session_id"] == session_id
     assert payload["tenant_id"] == str(op.tenant_id)
     assert payload["row_count"] == 2
     # #2776: parity — the operator self-session tree branch carries the key too.
@@ -603,9 +605,10 @@ def test_query_audit_tree_replays_only_the_rows_of_the_caller(
 ) -> None:
     """``shape="tree"`` replays with the caller's own ``sub`` as ``owner_sub``.
 
-    Also for a person, and whatever session id the ``Mcp-Session-Id`` header
-    names. With no row of the caller in the session the substrate returns no
-    root, so the answer is the same as for a session that does not exist.
+    Also for a person. (A ``Mcp-Session-Id`` header that names a session of
+    another login is refused before the call runs, B-031.) With no row of
+    the caller in the session the substrate returns no root, so the answer
+    is the same as for a session that does not exist.
     """
     client, op = client_with_operator
     _seed_own_session_row(op.model_copy(update={"sub": "someone-else"}), _OTHER_SESSION_ID)
@@ -623,7 +626,6 @@ def test_query_audit_tree_replays_only_the_rows_of_the_caller(
                     "arguments": {"agent_session_id": _OTHER_SESSION_ID, "shape": "tree"},
                 },
             },
-            headers={"Mcp-Session-Id": _OTHER_SESSION_ID},
         )
     body = response.json()
     assert body["result"]["isError"] is False
@@ -654,7 +656,6 @@ def test_query_audit_tree_without_agent_session_id_returns_invalid_params(
                 "method": "tools/call",
                 "params": {"name": "query_audit", "arguments": {"shape": "tree"}},
             },
-            headers={"Mcp-Session-Id": _SESSION_ID},
         )
     body = response.json()
     assert body["error"]["code"] == INVALID_PARAMS
@@ -720,7 +721,6 @@ def test_query_audit_tree_session_too_large_returns_invalid_params(
                     "arguments": {"agent_session_id": _SESSION_ID, "shape": "tree"},
                 },
             },
-            headers={"Mcp-Session-Id": _SESSION_ID},
         )
     body = response.json()
     assert body["error"]["code"] == INVALID_PARAMS
@@ -761,7 +761,6 @@ def test_query_audit_flat_shape_still_dispatches_normally(
                     "arguments": {"shape": "flat", "agent_session_id": _SESSION_ID},
                 },
             },
-            headers={"Mcp-Session-Id": _SESSION_ID},
         )
     body = response.json()
     assert body["result"]["isError"] is False

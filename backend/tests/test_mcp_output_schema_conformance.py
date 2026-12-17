@@ -50,6 +50,7 @@ from meho_backplane.db.models import Target as TargetORM
 from meho_backplane.main import app
 from meho_backplane.mcp import registry as mcp_registry
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
+from meho_backplane.mcp.session_binding import issue_session_id
 from meho_backplane.operations._errors import result_rate_limited
 from meho_backplane.operations.addon_capability import AddonCapabilityService
 from meho_backplane.operations.addon_capability_schemas import (
@@ -346,8 +347,8 @@ def test_query_audit_tree_shape_conforms(
     contract; the widened ``oneOf`` (flat | replay) is validated here
     against a real self-session replay.
     """
-    client, _op = client_with_operator
-    session_id = str(uuid.uuid4())
+    client, op = client_with_operator
+    session_id = str(issue_session_id(op.sub))
     response = _call(
         client,
         "query_audit",
