@@ -94,6 +94,170 @@ connector-related release-notes line.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-17
+
+**Passkey touch can now be required, and approvals and the policy are
+harder to get around.** `APPROVAL_PRESENCE_TOUCH` takes a new value,
+`required`: a person then approves a `dangerous` or `destructive` request,
+a change of rights, a run approval list with a `dangerous` entry, and every
+change of a standing grant only with a passkey touch made for that one
+change. The command line hands such an approve over to the web console with
+a match code, a link and a QR code. The default stays `off`. This release
+also closes policy and approval gaps: an imported change of rights is
+`destructive`, a call that names its own secret in Vault waits for a
+person, a Reader's read goes through the policy, and who may make a
+standing grant follows the one approve rule. **Action needed on upgrade**
+for some answers that scripts read — see "Breaking changes" and the upgrade
+table in `docs/deploying.md` (12 rows). No new database migration since
+`v0.50.3` (head stays `0211`). Connector kit 1.18.
+
+### Breaking changes
+- **A preview gives the level in force in `safety_level`:** `safety_level`
+  of a preview is now the risk level MEHO decides the call at, also when the
+  call runs at once or is refused. The level of the operation's own row
+  moves to the new field `registered_level`. Migration: a script that read
+  `safety_level` of a preview as the row's level reads `registered_level`
+  (#8216).
+- **`requires_approval` says whether your call waits:** in a preview it is
+  `true` exactly when `policy_verdict` is `needs-approval`; in
+  `list_operation_groups` and `search_operations` it is the answer for the
+  caller by the default policy, so a `caution` operation says `true` for a
+  token, an agent or a service login. Migration: read the stored setting
+  from `meho connector review`, which keeps it and adds `token_call_waits`
+  (#8199).
+- **A refusal after an approval names its rule:** an approved call that
+  the rights of the one who asked refuse answers with the rule's code (for
+  example `agent_grant_denied`), not `policy_denied`. A re-run of a removed
+  operation answers `operation_not_found`, not `preview_changed`. Migration:
+  a script that matched `policy_denied` or `preview_changed` there also
+  reads the new codes (#8204).
+- **A Reader's read gets its result:** a Reader may call and preview an
+  operation over REST, MCP and the web console. A `safe` read runs at once,
+  a read above `safe` waits for a person, and a change is still refused with
+  `insufficient_role`. The console approval pages now answer a Reader with
+  `403 insufficient_role`. Migration: a Reader who read approval requests in
+  the web console needs the Operator role (#8223).
+- **Waiting `targets.probe`, `targets.mark_high_risk` and
+  `targets.unmark_high_risk` requests:** these are now checked on the target
+  their params name. A request that waited before the upgrade does not run
+  after its approval. Migration: ask again after the upgrade (#8220).
+- **A call with a secret part of an address needs the handoff key:** such a
+  call keeps its inputs only in the encrypted one-time store, and without
+  `APPROVAL_HANDOFF_ENCRYPTION_KEY` MEHO refuses it instead of letting it
+  wait. Migration: set `APPROVAL_HANDOFF_ENCRYPTION_KEY` (Helm chart:
+  `approvalHandoff`) (#8087).
+
+### Added
+- **Passkey touch `required`:** with `APPROVAL_PRESENCE_TOUCH=required`, a
+  `dangerous` or `destructive` approve runs only with a good passkey touch
+  that names the request, in the console and over REST. REST answers `401
+  touch_required` with the link of the touch page. With `off` (the default)
+  and `observe`, nothing changes (#8210).
+- **Passkey touch for standing grants and changes of rights:** with
+  `required`, a change of rights needs a touch at every risk level, and
+  creating, raising or revoking a service grant or an agent grant needs a
+  touch on the Permission grants page. The touch binds the grant change as
+  shown, and a changed grant is refused. Registering or defining an agent
+  with a starting grant pick that adds grants (`read-everything` or
+  `read-targets`) is refused too (`touch_required`): start with
+  `set='none'` and add the grants on the Permission grants page
+  (`/ui/grants`) (#8232).
+- **Passkey touch for run approvals:** with `required`, approving a run
+  approval list with a `dangerous` entry needs a touch made for that list.
+  A list that changed after the touch started stays pending (#8233).
+- **The command line hands a passkey approve over to a touch link:** with
+  `required`, `meho approvals approve` and `meho approvals runs approve`
+  print the request card, a match code, the link and a QR code, open the
+  browser when they can, and wait for the outcome (`--no-wait` prints the
+  link and exits). New routes `POST /api/v1/approvals/{request_id}/touch-link`
+  and `POST /api/v1/service-principals/run-approvals/{run_approval_id}/touch-link`
+  (#8230, #8233).
+- **Known limit of `required`:** a passkey added just now can approve at
+  once, because the 24-hour wait for a new passkey is not in this release.
+  Update the `meho` command line to 0.51.0 on every approver's machine
+  before you set `required`.
+- **The read of one operation shows its stored facts:**
+  `GET /api/v1/operations/{descriptor_id}` has a `facts` block with the nine
+  facts the policy reads, and for an imported operation a
+  `facts_confirmation` block that says who confirmed its group and when
+  (#8206).
+- **An operation names the param that holds its target:** the policy, the
+  approval request and the audit row use that target, in the caller's
+  tenant and view (#8220).
+- **A Platform Admin can lower a Keycloak target:** only when MEHO reads the
+  target's login keys at that moment and they are not MEHO's own. If they
+  are MEHO's own, the target keeps a high-risk mark for good (#8198).
+
+### Changed
+- **An imported change of rights is `destructive`:** an imported operation
+  that declares "changes rights" is `destructive` on every target, so no
+  standing grant and no run approval list covers it, and a person approves
+  each call (#8209).
+- **A call that names its own secret in Vault waits for a person:** an input
+  with the new schema mark `x-meho-secret-ref: true` makes every call that
+  sets it wait. No grant, agent rule or run approval covers it, and its
+  approval card reads no secret (#8208).
+- **A confirmed read of an imported API counts as a read step:** a Reader
+  can run a multi-step read whose steps are all confirmed reads. A step with
+  no row or no confirmed effect still counts as a change (#8219).
+- **Preview and step checks use the same level:** a multi-step preview
+  checks agent rules on read steps too, and a step runs at the higher of
+  its handler's level and its stored row's level (#8216).
+- **Who may make a standing grant follows the one approve rule,** including
+  the stricter entries of the stored policy files (#8211).
+- **One platform admin approves their own change of rights in MEHO's login
+  realm,** also when they asked with a token, the command line, MCP or
+  their own agent. `meho doctor` warns only at zero platform admins (#8229).
+- **Plain words in policy reasons:** roles are named Reader, Operator and
+  Admin, and the grant and run approval texts say what covers the call
+  (#8221).
+- **Waiting calls are named:** the approval dialog says when the person who
+  asked must send the call again, and a run approval names the listed calls
+  that still wait (#8207).
+- **Each audit row writer says whether its row is an audit query,** which
+  decides the `caller` block of a personal agent's row (#8226).
+- **The CLI warns whenever it is older than the backplane,** also by one
+  minor or one patch version (#8213).
+- **Faster decisions:** a request that decides many operations reads the
+  policy files and each level once (#8203).
+- **Internal clean-up with no change in answers:** the list of who may
+  approve and the click ask one function (#8225), and standing-grant and
+  plain-mark checks no longer read the free-form destructive tag (#8201).
+
+### Fixed
+- **The approvals list hides Approve for a stale policy import** (#8200).
+- **Restart recovery deletes the stored run input it finds** of an approved
+  run the restart cut short (#8214).
+- **The console Re-probe runs the check of the secret field map,** and a map
+  that names a missing field answers 422 with an alert (#8217).
+- **The one who asked reads the next step of an approved run's refusal,** on
+  REST, MCP and in the audit row (#8228).
+- **A topology write that cannot succeed is refused before it waits** for
+  approval (#8215).
+- **A stored approval request holds no secret part of an address;** the
+  card shows `[REDACTED:url_secret]` in its place (#8087).
+- **A start MEHO cannot make is a failed run:** an approved request whose
+  stored input cannot be read ends with
+  `approval_resume_params_unavailable` and no longer stays started (#8204).
+
+### Connector kit
+- Connector kit 1.18 (it was 1.17 in 0.50.3). The kit exports
+  `declare_op_classes` and `declare_per_call_approval`, so a package no
+  longer imports `meho_backplane.op_classes` (#8212).
+
+### CI and tests
+- Whole-path tests prove no secret value comes back on REST, MCP or the
+  command line (#8227).
+- Tests pin that the policy reads `cannot_be_undone`, never `hard_to_undo`
+  (#8218).
+- The multi-step approval grid covers every level, role and relation
+  (#8224).
+- A reject from another tenant finds no request (#8222).
+
+### Documentation
+- The approvals guide shows how to approve with a passkey touch in the
+  console (#8231).
+
 ## [0.50.3] - 2026-12-16
 
 **Container image security fix (`CVE-2026-150246`).** Upgrades the Debian
