@@ -1907,6 +1907,7 @@
   "tests/test_chart_vault_addr_optional.py": 0.69,
   "tests/test_check_tested_live_claims.py": 7.82,
   "tests/test_ci_backend_python_skip.py": 13.89,
+  "tests/test_ci_check_advisory_ledger.py": 1.8,
   "tests/test_ci_check_chart_namespace_scope.py": 0.73,
   "tests/test_ci_check_connector_kit_release.py": 1.03,
   "tests/test_ci_check_contract_compat.py": 5.85,
