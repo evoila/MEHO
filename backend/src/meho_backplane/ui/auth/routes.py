@@ -24,8 +24,14 @@ auth surfaces:
   (``HttpOnly; Secure; SameSite=Strict; Path=/``), and 302s to the
   originally-requested page.
 
-* ``GET /ui/auth/logout`` -- revokes the session row, clears the
-  ``__Host-meho_session`` cookie, and 302s to Keycloak's end-session
+* ``GET /ui/auth/logout`` -- changes nothing. It shows a small
+  "Sign out" page whose button sends the ``POST`` below with the CSRF
+  token, so a link on another site cannot sign a person out (B-030).
+  With no session cookie it 302s to ``/ui/auth/login``.
+
+* ``POST /ui/auth/logout`` -- the CSRF middleware checks the token
+  first. Then it revokes the session row, clears the
+  ``__Host-meho_session`` cookie, and 303s to Keycloak's end-session
   endpoint. The IdP-side logout is best-effort: if the discovery doc
   does not advertise an ``end_session_endpoint`` (a pre-OIDC-Session-
   Management Keycloak release, hypothetically), the route still
@@ -102,7 +108,7 @@ from authlib.integrations.base_client.errors import (
     OAuthError,
 )
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from meho_backplane.auth.jwt import verify_jwt_for_audience
 from meho_backplane.auth.operator import TenantRole, is_human_principal
@@ -814,11 +820,48 @@ async def _resolve_end_session_target(settings_: Settings) -> str:
     return post_logout if post_logout != LOGIN_PATH else LOGIN_PATH
 
 
+async def _handle_logout_page(request: Request) -> Response:
+    """Show the "Sign out" page. Revokes nothing and clears no cookie.
+
+    A ``GET`` can come from a link or an image on another site, so it
+    must not end the session (B-030). The page's button sends the
+    ``POST`` with the CSRF token; the page also sets the matching
+    ``meho_csrf`` cookie, as every console page does. With no session
+    cookie there is nothing to sign out: 302 to the login page.
+    """
+    # Imported here: ``meho_backplane.ui.csrf`` imports this package.
+    from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
+
+    session_id = read_session_cookie(request.scope)
+    if not session_id:
+        return RedirectResponse(url=LOGIN_PATH, status_code=status.HTTP_302_FOUND)
+    csrf_token = mint_csrf_token(session_id)
+    page = get_templates().TemplateResponse(
+        request,
+        "auth/sign_out.html",
+        {"csrf_token": csrf_token, "sign_out_url": _LOGOUT_PATH},
+    )
+    page.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=csrf_token,
+        httponly=False,
+        secure=True,
+        samesite="strict",
+        path="/ui",
+    )
+    page.headers["cache-control"] = "no-store"
+    return page
+
+
 async def _handle_logout(request: Request) -> RedirectResponse:
-    """Revoke the session row, clear the cookie, 302 to the end-session URL."""
+    """Revoke the session row, clear the cookie, 303 to the end-session URL.
+
+    Only ``POST``: the CSRF middleware has checked the token before this
+    runs.
+    """
     await _revoke_session_if_present(read_session_cookie(request.scope))
     target = await _resolve_end_session_target(get_settings())
-    response = RedirectResponse(url=target, status_code=status.HTTP_302_FOUND)
+    response = RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
     clear_session_cookie(response)
     return response
 
@@ -858,11 +901,18 @@ def build_router() -> APIRouter:
     )
     router.add_api_route(
         "/logout",
-        _handle_logout,
+        _handle_logout_page,
         methods=["GET"],
+        name="ui_auth_logout_page",
+        response_class=HTMLResponse,
+    )
+    router.add_api_route(
+        "/logout",
+        _handle_logout,
+        methods=["POST"],
         name="ui_auth_logout",
         response_class=RedirectResponse,
-        status_code=status.HTTP_302_FOUND,
+        status_code=status.HTTP_303_SEE_OTHER,
     )
     # Imported here: that module imports helpers from this one (#6282).
     from meho_backplane.ui.auth.approval_sign_in_routes import add_approval_sign_in_routes
