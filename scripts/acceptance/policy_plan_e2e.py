@@ -103,8 +103,7 @@ It never approves a request. It sends a call that may run (REST or MCP
 ``call_operation``) only when the stand-in file marks the operation with
 ``may_run: true``: :meth:`Runner.call` decides that for every way in.
 
-It starts only on a test install: ``yolo_mode`` on, or ``sandbox_mode`` on
-while that field exists, in ``/api/v1/health``. The run has one tenant ID,
+It starts only on a test install: ``yolo_mode`` on in ``/api/v1/health``. The run has one tenant ID,
 fixed at the start from the named ``tenant`` or from the admin's health
 answer; every login must be able to use it, or the run stops before any call.
 
@@ -627,12 +626,9 @@ def check_test_install(reply: Reply) -> None:
     body = reply.body
     if body.get("yolo_mode") == "on":
         return
-    if "sandbox_mode" in body and body.get("sandbox_mode") == "on":
-        return
     raise RefusedError(
         "refused: this is not a test install (yolo_mode: "
-        f"{shape(body.get('yolo_mode', 'missing'), _MODES)}, sandbox_mode: "
-        f"{shape(body.get('sandbox_mode', 'missing'), _MODES)}). Run it only on a test install."
+        f"{shape(body.get('yolo_mode', 'missing'), _MODES)}). Run it only on a test install."
     )
 
 
