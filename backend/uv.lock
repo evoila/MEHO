@@ -1748,7 +1748,7 @@ docs = [
 
 [[package]]
 name = "meho-connector-kit"
-version = "1.17"
+version = "1.18"
 source = { editable = "connector-kit" }
 
 [[package]]

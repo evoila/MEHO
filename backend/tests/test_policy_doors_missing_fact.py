@@ -43,8 +43,10 @@ What a cell compares:
   preview and of explain that wait says ``level in force: <level>``. A call,
   and an answer that runs, carry no level in force: there the cell compares
   the answer and the rule id;
-* for a package operation, the preview field ``safety_level``: it is the
-  registered level, not the level in force.
+* the preview fields ``safety_level`` and ``registered_level``: the first is
+  the level in force, the second the level of the operation's own row
+  (#8077). For a package operation that is its registered level; for an
+  imported operation it is the stored ``caution``.
 
 The approve cells show the level in force by who may approve. An Operator
 approves the waiting call of the package operation with the approval mark.
@@ -331,9 +333,10 @@ def _check_reason(reason: Any, row: dict[str, Any], rule: str) -> None:
 def _check_preview(got: Answer, row: dict[str, Any], answer: str, rule: str) -> None:
     """A preview over REST or MCP: the answer, the registered level, and the level in force."""
     assert (got.answer, got.reason, got.http_status) == (answer, "", 200), got
-    if row["kind"] == "package":
-        # The preview field is the registered level, not the level in force.
-        assert got.body["safety_level"] == row["registered"], got.body
+    # safety_level is the level in force; registered_level is the own row's level (#8077).
+    assert got.body["safety_level"] == row["level"], got.body
+    registered = row["registered"] if row["kind"] == "package" else "caution"
+    assert got.body["registered_level"] == registered, got.body
     if answer == "wait":
         _check_reason(got.body["policy_reason"], row, rule)
     else:

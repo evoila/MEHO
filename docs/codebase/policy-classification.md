@@ -392,6 +392,20 @@ answer is left out at registration.
 and `cannot_be_undone=True`; `overwrites` means `cannot_be_undone=True`;
 `stops` gives no first answer. The coder checks each.
 
+The policy reads `cannot_be_undone`, never `hard_to_undo`. Registration
+still accepts `hard_to_undo` and stores it, so a connector package that
+passes it keeps working, but it does not turn the old mark into a fact:
+
+- `cannot_be_undone=True` gives the same level in force with
+  `hard_to_undo` and without it.
+- `hard_to_undo` alone (with `cannot_be_undone` not declared or `False`)
+  gives the level of the same operation with no mark. A connector package
+  operation with a missing fact keeps its registered level. To make such a
+  call `destructive`, the package declares `cannot_be_undone=True`.
+- `backend/tests/test_cannot_be_undone_not_hard_to_undo.py` checks this,
+  also through a standing grant in the caller's tenant and in a second
+  tenant.
+
 All nine facts are optional for a connector package. A built-in operation
 must declare all nine; registration leaves it out otherwise (see
 "Registration checks the level" below). What a missing fact gives depends
@@ -564,7 +578,7 @@ so no level changes because of it.
 | `read` | `effect` is `read` | `safe` |
 | `change` | `effect` is `change` | `caution` |
 | `credential` | any credential: `read`, `mint`, `write`, `use` | `dangerous` |
-| `changes_rights` | changes rights | `dangerous` |
+| `changes_rights` | changes rights | `dangerous` (an imported operation is `destructive`, see [policy.md](policy.md), "The level in force") |
 | `caller_address` | address from the caller | `dangerous` |
 | `runs_caller_code` | runs code the caller gives | `dangerous` |
 | `turns_off_safeguard` | turns off a safeguard | `dangerous` |
@@ -669,8 +683,9 @@ connector: the connector id (`<impl_id>-<version>`) and the operation id.
 Another connector, or another version of the same connector, that registers
 the same operation id gets no exception from an entry.
 
-- `AS_ON_MAIN`: 56 built-in operations, each with exactly one level and one
-  approval mark. A pinned operation registers only at that level and mark.
+- `AS_ON_MAIN`: 0 built-in operations; the list is empty. A pin gives an
+  operation exactly one level and one approval mark. A pinned operation
+  registers only at that level and mark.
   Any other level or mark, below, at or above the table, leaves it out, and
   no other list allows it another one. A change that moves a pinned
   operation takes its pin out in the same change.

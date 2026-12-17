@@ -277,6 +277,13 @@ def test_the_http_verb_delete_is_a_delete_sign() -> None:
     assert has_plain_mark(_in_memory("fixturepets.pet.walk", method="DELETE")) is False
 
 
+@pytest.mark.parametrize("tags", [["destructive"], ["write", "Destructive"], [""], None])
+def test_a_tag_is_no_delete_sign(tags: list[str] | None) -> None:
+    row = _in_memory("fixturepets.pet.walk")
+    row.tags = tags
+    assert has_plain_mark(row) is True
+
+
 @pytest.mark.asyncio
 async def test_an_admin_raise_to_destructive_is_not_a_delete_sign() -> None:
     op_id = "fixturepets.pet.groom"

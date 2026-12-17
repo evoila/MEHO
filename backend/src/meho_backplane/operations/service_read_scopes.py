@@ -35,6 +35,7 @@ from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ServicePrincipalReadScope
 from meho_backplane.operations._errors import READ_SCOPE_DENIED_CODE
+from meho_backplane.operations.card_reads import remembered
 from meho_backplane.operations.service_read_scope_schemas import (
     ReadScopeEntry,
     ServiceReadScopeRead,
@@ -217,24 +218,29 @@ async def read_scope_denial(*, operator: Operator, target: Any) -> str | None:
     :func:`meho_backplane.operations._errors.result_denied` reports that
     stable error code. Reads one row; writes nothing.
     """
-    sessionmaker = get_sessionmaker()
-    async with sessionmaker() as session:
-        row = await session.scalar(
-            select(ServicePrincipalReadScope).where(
-                ServicePrincipalReadScope.tenant_id == operator.tenant_id,
-                ServicePrincipalReadScope.principal_sub == operator.sub,
+
+    async def load() -> list[Any] | None:
+        async with get_sessionmaker()() as session:
+            row = await session.scalar(
+                select(ServicePrincipalReadScope).where(
+                    ServicePrincipalReadScope.tenant_id == operator.tenant_id,
+                    ServicePrincipalReadScope.principal_sub == operator.sub,
+                )
             )
-        )
-        if row is None:
-            return None
-        entries = [ReadScopeEntry.model_validate(entry) for entry in row.entries]
+            return None if row is None else row.entries
+
+    # The import card asks for each operation: the scope is read once.
+    stored = await remembered(("read_scope", operator.tenant_id, operator.sub), load)
+    if stored is None:
+        return None
+    entries = [ReadScopeEntry.model_validate(entry) for entry in stored]
 
     if target is None:
         if any(entry.no_target for entry in entries):
             return None
         return (
             f"{READ_SCOPE_DENIED_CODE}: this call has no target, and the read scope of "
-            f"service principal {operator.sub!r} has no 'no target' entry; {_HOW_TO_CHANGE}"
+            f"service login {operator.sub!r} has no 'no target' entry; {_HOW_TO_CHANGE}"
         )
 
     target_id, target_product, target_name = _target_fields(target)
@@ -247,5 +253,5 @@ async def read_scope_denial(*, operator: Operator, target: Any) -> str | None:
         return None
     return (
         f"{READ_SCOPE_DENIED_CODE}: target {target_name!r} ({target_id}) is outside the read "
-        f"scope of service principal {operator.sub!r}; {_HOW_TO_CHANGE}"
+        f"scope of service login {operator.sub!r}; {_HOW_TO_CHANGE}"
     )

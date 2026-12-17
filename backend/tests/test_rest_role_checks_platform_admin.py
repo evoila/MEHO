@@ -130,12 +130,13 @@ def test_a_platform_admin_asks_why_their_own_call_waits_as_an_admin(group: str) 
     assert _without_the_asker(got.json()) == _without_the_asker(admin.json())
 
 
-def test_a_reader_who_is_no_platform_admin_gets_no_answer_for_their_own_call() -> None:
+def test_a_reader_who_is_no_platform_admin_asks_as_a_reader() -> None:
     asyncio.run(register_op(_OP, None))
 
     got = _explain_own_call(Login("Readers"))
 
-    assert (got.status_code, got.json()) == (403, {"detail": "insufficient_role"})
+    assert got.status_code == 200, got.text
+    assert got.json()["asker"]["role"] == "read_only"
 
 
 @pytest.mark.parametrize("column", MACHINE_LOGINS)
@@ -145,7 +146,8 @@ def test_a_machine_login_with_the_platform_admin_claim_asks_as_its_group(column:
     reader = _explain_own_call(Login("Readers", column=column, platform_admin=True))
     operator = _explain_own_call(Login("Operators", column=column, platform_admin=True))
 
-    assert (reader.status_code, reader.json()) == (403, {"detail": "insufficient_role"})
+    assert reader.status_code == 200, reader.text
+    assert reader.json()["asker"]["role"] == "read_only"
     assert operator.status_code == 200, operator.text
     assert operator.json()["asker"]["role"] == "operator"
 
@@ -191,7 +193,7 @@ def test_a_person_who_is_no_platform_admin_makes_no_grant_below_the_floor() -> N
 
     assert operator.status_code == 403, operator.text
     assert operator.json()["detail"].startswith("role_floor_required: ")
-    assert "needs the tenant_admin role; your role is operator" in operator.json()["detail"]
+    assert "needs the Admin role; your role is Operator" in operator.json()["detail"]
     assert reader.status_code == 403, reader.text
     assert reader.json() == {"detail": "insufficient_role", "message": READER_CHANGE_SENTENCE}
     assert _stored_grants() == []

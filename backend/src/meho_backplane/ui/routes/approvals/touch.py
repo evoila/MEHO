@@ -18,8 +18,11 @@ The steps:
   the "Touch to approve" button. The reason the person typed comes in the
   form body, and the card carries it on in a hidden form field.
 * ``GET /ui/approvals/{id}/touch`` shows the result page
-  (:mod:`.touch_result`). It makes no challenge and takes nothing from the
-  address.
+  (:mod:`.touch_result`). It makes no challenge and takes nothing else
+  from the address. With ``?challenge=<id>``, the link the command line
+  got from ``POST /api/v1/approvals/{id}/touch-link`` (#6217), it shows
+  the touch card of that challenge as a page, to the person who made the
+  link only, while the challenge can still be used.
 * ``POST /ui/approvals/{id}/touch/start`` (session and CSRF checked, like
   every console POST) sends the browser to Keycloak with the console
   client: ``acr_values=meho-touch`` and ``nonce`` = the binding hash of
@@ -41,6 +44,10 @@ The steps:
   nothing. ``GET /ui/approvals/{id}/touch/finish`` then saves the
   decision, for the console session that started the touch
   (:mod:`.touch_return` has both steps and says why there are two).
+
+With ``APPROVAL_PRESENCE_TOUCH=required`` (#6216) the touch decides: the
+card offers no approve without a passkey, and the approve service refuses
+every approve of such a request that carries no good touch for it.
 
 The reason of the approve is a text a person typed. Every step takes it
 from the form body or from the flow kept on the server, never from the
@@ -120,13 +127,21 @@ _SESSION_KIND: Final[str] = "console"
 
 #: What the card says when the touch could not start, by the reason kept for the audit row.
 _NOT_STARTED_NOTICE: Final[dict[str, str]] = {
-    NOT_STARTED_UNAVAILABLE: (
-        "MEHO could not reach Keycloak for the passkey touch. You can approve without it below."
-    ),
-    NOT_STARTED_NOT_CONFIGURED: (
-        "MEHO is not set up for the passkey touch. You can approve without it below."
-    ),
+    NOT_STARTED_UNAVAILABLE: "MEHO could not reach Keycloak for the passkey touch.",
+    NOT_STARTED_NOT_CONFIGURED: "MEHO is not set up for the passkey touch.",
 }
+
+
+def _touch_required() -> bool:
+    """Whether only a good touch approves (``APPROVAL_PRESENCE_TOUCH=required``, #6216)."""
+    return get_settings().approval_presence_touch == "required"
+
+
+def _not_started_notice(not_started: str) -> str:
+    """The sentence of a touch that could not start, and what the person can do now."""
+    if _touch_required():
+        return f"{_NOT_STARTED_NOTICE[not_started]} Try again in a moment."
+    return f"{_NOT_STARTED_NOTICE[not_started]} You can approve without it below."
 
 
 def _state_ref(state: str) -> str:
@@ -206,6 +221,51 @@ async def _render_card(
     )
 
 
+async def _link_card(
+    request: Request,
+    session: UISessionContext,
+    request_id: uuid.UUID,
+    challenge_id: uuid.UUID,
+) -> HTMLResponse | None:
+    """The touch card of a link from the command line (#6217), as a page.
+
+    ``POST /api/v1/approvals/{id}/touch-link`` made the challenge, so the
+    page shows the match code the command line shows. Opening the page
+    starts nothing: the touch starts when the person clicks "Touch to
+    approve". The person types the reason on the card. ``None`` (the
+    result page is shown) when the switch is off, the request no longer
+    needs a touch, or the challenge is not this person's, names another
+    request, was used or has ended.
+    """
+    if get_settings().approval_presence_touch == "off":
+        return None
+    operator = await _routes._resolve_operator(session)
+    async with get_sessionmaker()() as db_session:
+        challenge = await open_touch(
+            db_session, challenge_id, operator=operator, request_id=request_id
+        )
+    if challenge is None:
+        return None
+    (
+        approval,
+        reviewer_context,
+        _delegation,
+        _chain,
+        _blocked,
+    ) = await _routes._get_request_with_context_or_404(session, request_id)
+    if not touch_applies(approval):
+        return None
+    return _card(
+        request,
+        session,
+        approval,
+        challenge,
+        target_name=reviewer_context.target_name,
+        reason="",
+        as_page=True,
+    )
+
+
 def _card(
     request: Request,
     session: UISessionContext,
@@ -216,11 +276,13 @@ def _card(
     reason: str,
     notice: str | None = None,
     refused: StepRefusal | None = None,
+    as_page: bool = False,
 ) -> HTMLResponse:
     """The touch card of *challenge*, with the reason the person typed in both forms.
 
     *refused* is the refusal of a start that was not allowed: the card
-    shows its sentence.
+    shows its sentence. *as_page* renders the card as a whole page, open,
+    with a field for the reason: the page of a link from the command line.
     """
     csrf_token = mint_csrf_token(str(session.session_id))
     context: dict[str, object] = {
@@ -239,9 +301,14 @@ def _card(
         # the one who asked sends the call again with the approval id.
         "calls_again": runs_when_called_again(approval),
         "account_url": _account_url(),
+        # With ``required`` the card offers no approve without the passkey.
+        "touch_required": _touch_required(),
         "csrf_token": csrf_token,
+        "as_page": as_page,
+        "active_surface": "approvals",
     }
-    response = get_templates().TemplateResponse(request, "approvals/_touch.html", context)
+    template = "approvals/touch_link.html" if as_page else "approvals/_touch.html"
+    response = get_templates().TemplateResponse(request, template, context)
     set_csrf_cookie(response, csrf_token)
     return response
 
@@ -336,7 +403,7 @@ async def _start(
             reason=not_started,
         )
         return await _render_card(
-            request, session, request_id, reason=reason, notice=_NOT_STARTED_NOTICE[not_started]
+            request, session, request_id, reason=reason, notice=_not_started_notice(not_started)
         )
     # The prompt is ready to go out: count this start for the person. Over
     # the limit, or when MEHO cannot count, the browser is not sent to
@@ -429,8 +496,13 @@ def build_touch_router() -> APIRouter:
         request: Request,
         request_id: uuid.UUID,
         session: UISessionContext = _require_operator,
+        challenge: Annotated[uuid.UUID | None, Query()] = None,
     ) -> HTMLResponse:
-        """The result page of the touch."""
+        """The touch card of a link from the command line, else the result page."""
+        if challenge is not None:
+            card = await _link_card(request, session, request_id, challenge)
+            if card is not None:
+                return card
         return await render_touch_page(request, session, request_id)
 
     @router.post("/ui/approvals/{request_id}/touch/start")

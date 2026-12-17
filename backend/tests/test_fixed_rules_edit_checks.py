@@ -289,7 +289,7 @@ async def test_an_operation_with_no_fixed_rule_may_still_lose_its_approval() -> 
 
 #: A tenant's own copy of a plain built-in operation -> what the copy changes.
 _COPIES: dict[str, dict[str, Any]] = {
-    "destructive_tag": {"tags": ["destructive"]},
+    "delete_verb": {"method": "DELETE"},
     "caller_address": {"parameter_schema": _ADDRESS_SCHEMA},
 }
 

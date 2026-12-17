@@ -3,12 +3,12 @@
 
 """Real-Postgres check: two people approve one pending run at the same moment.
 
-Only one person approves a pending run. Both requests read the run as
-pending, and each takes the lock of its own sign-in, so neither waits
-for the other there. The approve is stored only while the run is still
-pending (``_approve_if_still_pending`` in
-:mod:`meho_backplane.operations.run_approvals`): the second update waits
-for the row of the first, then matches no row.
+Only one person approves a pending run. Each approve locks the run row
+first and reads it again (``RunApprovalService.approve`` in
+:mod:`meho_backplane.operations.run_approvals`), so the second approve
+waits for the row of the first, then reads it as approved. The approve is
+also stored only while the run is still pending
+(``_approve_if_still_pending``).
 
 * One request gets ``200`` and the other ``409``.
 * The run names the one person who approved it.
@@ -142,17 +142,16 @@ def _sign_in(key: Any, sub: str, auth_time: int) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-class _BothReadPending:
-    """Hold each approve at the lock of its sign-in until both are there.
+class _SecondWaitsForTheRow:
+    """Hold the first approve at the lock of its sign-in until the other waits for the row.
 
-    The approve takes that lock after it read the run and passed its
-    checks, and before it writes. So both requests have read the run as
-    pending before either of them stores an approve.
+    The approve takes that lock after it locked the run row and passed its
+    checks, and before it writes. So the other approve is waiting for the
+    row before the first one stores its approve.
     """
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.arrived = 0
-        self._both = asyncio.Event()
         take = approval_queue.take_approval_lock
 
         async def _take_and_wait(session: AsyncSession, scope: str, key: str) -> None:
@@ -160,9 +159,8 @@ class _BothReadPending:
             if scope != SIGN_IN_LOCK_SCOPE:
                 return
             self.arrived += 1
-            if self.arrived >= 2:
-                self._both.set()
-            await asyncio.wait_for(self._both.wait(), _WAIT_SECONDS)
+            if self.arrived == 1:
+                await _wait_for_a_row_lock_wait()
 
         monkeypatch.setattr(approval_queue, "take_approval_lock", _take_and_wait)
 
@@ -196,7 +194,7 @@ async def test_two_approves_of_one_pending_run_at_the_same_time_give_one_200_and
     assert asked.status_code == 201, asked.text
     run_approval_id = asked.json()["id"]
     auth_time = int(time.time())
-    held = _BothReadPending(monkeypatch)
+    held = _SecondWaitsForTheRow(monkeypatch)
 
     answers = await asyncio.wait_for(
         asyncio.gather(
@@ -210,7 +208,9 @@ async def test_two_approves_of_one_pending_run_at_the_same_time_give_one_200_and
         2 * _WAIT_SECONDS,
     )
 
-    assert held.arrived == 2, "one approve did not reach the lock of its sign-in"
+    # The second approve read the run as approved after the wait: it never
+    # reached the lock of its sign-in.
+    assert held.arrived == 1, "both approves reached the lock of their sign-in"
     by_person = dict(zip(_PEOPLE, answers, strict=True))
     assert sorted(a.status_code for a in answers) == [200, 409], [a.text for a in answers]
     winner = next(sub for sub, answer in by_person.items() if answer.status_code == 200)

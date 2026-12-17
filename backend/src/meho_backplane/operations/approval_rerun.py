@@ -83,6 +83,7 @@ from meho_backplane.operations._principal_block_gate import (
 )
 from meho_backplane.operations._secret_values import asks_reveal
 from meho_backplane.operations._validate import params_hash_matches
+from meho_backplane.operations.approval_card_inputs import stored_preview_differs
 from meho_backplane.operations.approval_object_check import object_changed_since_request
 from meho_backplane.operations.approval_queue import (
     ApprovalError,
@@ -114,6 +115,7 @@ from meho_backplane.operations.grant_approval import grant_changed_since_request
 from meho_backplane.operations.op_class_of import request_op_class
 from meho_backplane.operations.reveal_console_only import may_return_secret_values, reveal_refusal
 from meho_backplane.operations.role_floors import reader_change_refusal
+from meho_backplane.operations.secondary_target_policy import bind_approved_requester
 from meho_backplane.operations.uncertain_outcome import (
     LOGIN_ENDED_ADVICE,
     UNCERTAIN_OUTCOME,
@@ -171,6 +173,7 @@ class RerunRefusal(StrEnum):
     REQUESTER_RECORD_MISSING = "requester_record_missing"
     ASKER_BLOCKED = "asker_blocked"
     OPERATION_NOT_FOUND = "operation_not_found"
+    APPROVED_PREVIEW_USED = "approved_preview_used"
     TARGET_NOT_RECORDED = "target_not_recorded"
 
 
@@ -216,6 +219,9 @@ _REFUSAL_MESSAGES: Final[dict[RerunRefusal, str]] = {
         "so the approval covers no later run"
     ),
     RerunRefusal.OPERATION_NOT_FOUND: "MEHO does not find the operation of the request",
+    RerunRefusal.APPROVED_PREVIEW_USED: (
+        "MEHO kept the preview of the approved call for one run only, and that run used it"
+    ),
     RerunRefusal.TARGET_NOT_RECORDED: (
         "the request has no record of its target and its per-call host; send a new request"
     ),
@@ -348,6 +354,8 @@ def _static_refusal(request: ApprovalRequest, params: dict[str, Any]) -> RerunRe
         return RerunRefusal.WORK_REF_CHANGED
     if not params_hash_matches(params, request.params_hash):
         return RerunRefusal.PARAMS_CHANGED
+    if stored_preview_differs(request.proposed_effect):
+        return RerunRefusal.APPROVED_PREVIEW_USED
     return None
 
 
@@ -495,6 +503,7 @@ async def _refuse_other_caller(
                 operator_sub=operator.sub,
                 tenant_id=operator.tenant_id,
                 event_class=AuditEventClass.POLICY_DECISION,
+                audit_query=False,
                 method="APPROVAL",
                 path=RERUN_AUDIT_PATH,
                 status_code=_FORBIDDEN_STATUS_CODE,
@@ -619,15 +628,17 @@ async def _rights_refusal(
     # The rules of this call, as the dispatcher applies them to its row.
     raise_descriptor_for_call(descriptor, params, reveal_secret=reveal_secret)
     with _acting_agent(request), bind_approved_run(request):
-        refusal = await approved_run_refusal(
-            operator=operator,
-            requester_runs=True,
-            descriptor=descriptor,
-            connector_id=request.connector_id,
-            target=target,
-            params=params,
-            preview_hash=request.preview_hash,
-        )
+        # Who asked counts too, with the MCP profile of the session that asked.
+        with bind_approved_requester(request):
+            refusal = await approved_run_refusal(
+                operator=operator,
+                requester_runs=True,
+                descriptor=descriptor,
+                connector_id=request.connector_id,
+                target=target,
+                params=params,
+                preview_hash=request.preview_hash,
+            )
         step_reason = None
         if refusal is None:
             step_reason = await approved_step_refusal(

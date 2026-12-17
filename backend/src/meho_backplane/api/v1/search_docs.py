@@ -476,6 +476,7 @@ async def _handle_single(
     structlog.contextvars.bind_contextvars(
         audit_op_id="meho.docs.search",
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_query_hash=_compute_query_hash(body.query),
         audit_collection=docs_scope.collection_key,
         audit_product=docs_scope.product,
@@ -559,6 +560,7 @@ async def _handle_fanout(
     structlog.contextvars.bind_contextvars(
         audit_op_id="meho.docs.search",
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_query_hash=_compute_query_hash(body.query),
         audit_collection=",".join(queried),
     )

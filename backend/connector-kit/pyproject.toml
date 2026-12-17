@@ -13,7 +13,7 @@
 # the meho-backplane package of the same image or checkout.
 [project]
 name = "meho-connector-kit"
-version = "1.17"
+version = "1.18"
 description = "The MEHO names a connector package may import."
 requires-python = ">=3.14"
 license = "Apache-2.0"

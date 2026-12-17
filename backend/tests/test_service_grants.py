@@ -5,7 +5,7 @@
 
 Exercises :class:`~meho_backplane.operations.service_grants.ServicePrincipalGrantService`
 directly (no HTTP): create with the full create-time review (wildcard
-refusal, delete-shaped refusal by pattern and by descriptor tag, past /
+refusal, delete-shaped refusal by pattern and by descriptor, past /
 naive expiry, duplicate-active refusal), soft-delete revoke, and list
 filtering (active-only vs full history).
 """
@@ -357,18 +357,16 @@ async def test_decide_only_consult_reports_the_grant_but_records_no_use() -> Non
 
 
 @pytest.mark.asyncio
-async def test_create_refuses_destructive_tagged_descriptor() -> None:
-    """A non-delete-named op whose descriptor carries 'destructive' is refused.
+@pytest.mark.parametrize("tenant_id", [_TENANT_ID, _OTHER_TENANT])
+async def test_create_does_not_read_a_destructive_tag(tenant_id: uuid.UUID) -> None:
+    """A free-form ``destructive`` tag is for grouping and display: it refuses no grant.
 
-    Belt-and-suspenders beyond the pattern set: the second, descriptor-level
-    check catches a hand-tagged destructive typed op that the name globs miss.
+    Each tenant has its own tagged row of the op; the grant of each is made.
     """
-    # Seed a descriptor that does NOT match a delete-shaped name pattern but
-    # is tagged destructive (vault-1.x → product/version/impl = vault//vault).
     async with get_sessionmaker()() as s:
         s.add(
             EndpointDescriptor(
-                tenant_id=_TENANT_ID,
+                tenant_id=tenant_id,
                 product="vault",
                 version="1.x",
                 impl_id="vault",
@@ -376,7 +374,7 @@ async def test_create_refuses_destructive_tagged_descriptor() -> None:
                 source_kind="typed",
                 method="POST",
                 safety_level="dangerous",
-                tags=["write", "destructive"],
+                tags=["write", "destructive", "Destructive", ""],
                 is_enabled=True,
             )
         )
@@ -384,16 +382,28 @@ async def test_create_refuses_destructive_tagged_descriptor() -> None:
 
     svc = ServicePrincipalGrantService()
     payload = _payload(op_id="vault.sys.seal", connector_id="vault-1.x")
-    with pytest.raises(GrantValidationError) as exc:
-        await svc.create(_TENANT_ID, _CREATOR, payload)
-    assert "destructive" in str(exc.value)
+    entry = await svc.create(tenant_id, _CREATOR, payload)
+    assert entry.op_id == "vault.sys.seal"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tenant_id", [_TENANT_ID, _OTHER_TENANT])
+async def test_create_refuses_a_token_revoke_in_every_tenant(tenant_id: uuid.UUID) -> None:
+    """``vault.token.revoke_accessor`` declares that a person approves each call.
+
+    The declaration, not a tag, keeps the op out of every standing grant.
+    """
+    svc = ServicePrincipalGrantService()
+    payload = _payload(op_id="vault.token.revoke_accessor", connector_id="vault-1.x")
+    with pytest.raises(GrantValidationError, match="a person approves each call"):
+        await svc.create(tenant_id, _CREATOR, payload)
 
 
 @pytest.mark.asyncio
 async def test_create_refuses_destructive_tier_descriptor() -> None:
     """An op whose descriptor is in the ``destructive`` safety tier (#3183) is
-    refused at grant creation, even without a delete-shaped name or the
-    ``destructive`` tag — the tier itself is the authoritative signal.
+    refused at grant creation, even without a delete-shaped name — the
+    tier itself is the authoritative signal.
     """
     async with get_sessionmaker()() as s:
         s.add(
@@ -905,7 +915,7 @@ async def test_null_target_only_park_hint_fires_for_target_scoped_dispatch(
         target_id=uuid.uuid4(),
     )
     assert hint is not None
-    assert "null-target" in hint
+    assert "standing grant with no target" in hint
 
     # A targetless dispatch has no mismatch to name.
     assert (

@@ -995,6 +995,7 @@ async def test_approve_and_reject_reason_payloads_are_symmetric(
         "approver_role",
         "approver_relation",
         "approver_may_approve_high_risk",
+        "approver_platform_admin",
     }
 
 
@@ -1201,6 +1202,50 @@ async def test_approve_request_tenant_isolation(session: AsyncSession) -> None:
     async with get_sessionmaker()() as s2:
         with pytest.raises(ApprovalNotFoundError):
             await approve_request(s2, pending.id, operator=other_op, params=params)
+
+
+@pytest.mark.asyncio
+async def test_reject_request_tenant_isolation(session: AsyncSession) -> None:
+    """A reject from another tenant finds no request and changes nothing.
+
+    The REST and MCP reject both call :func:`reject_request`. Even an Admin of
+    the second tenant gets :class:`ApprovalNotFoundError`; the request stays
+    pending in its own tenant and no decision audit row is written.
+    """
+    owner_op = _make_operator(tenant_id=_TENANT_ID)
+    params: dict[str, Any] = {}
+
+    pending = await create_pending_request(
+        session,
+        operator=owner_op,
+        connector_id="vault-1.x",
+        op_id="vault.kv.delete",
+        target=None,
+        params=params,
+        params_hash=compute_params_hash(params),
+        proposed_effect={"safety_level": "caution", "registered_level": "caution"},
+    )
+    await session.commit()
+
+    other_admin = _make_operator(
+        sub="other-tenant-admin", role=TenantRole.TENANT_ADMIN, tenant_id=_OTHER_TENANT_ID
+    )
+    async with get_sessionmaker()() as s2:
+        with pytest.raises(ApprovalNotFoundError):
+            await reject_request(s2, pending.id, operator=other_admin, reason="not mine")
+        await s2.commit()
+
+    async with get_sessionmaker()() as fresh:
+        row = await fresh.get(ApprovalRequest, pending.id)
+        decision_rows = (
+            (await fresh.execute(select(AuditLog).where(AuditLog.path == "approval.decision")))
+            .scalars()
+            .all()
+        )
+    assert row is not None
+    assert row.status == ApprovalRequestStatus.PENDING.value
+    assert row.reviewed_by is None
+    assert decision_rows == []
 
 
 # ---------------------------------------------------------------------------

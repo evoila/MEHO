@@ -79,6 +79,7 @@ async def export_dashboard_file(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["export"],
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_dashboard_name=name,
     )
     _bind_tenant_scope(operator, target_tenant)
@@ -108,6 +109,7 @@ async def import_dashboard_file(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["import"],
         audit_op_class="read" if body.dry_run else "write",
+        row_is_audit_query=False,
         audit_dashboard_name=body.file.dashboard.name,
         audit_dry_run=body.dry_run,
         audit_target_map=dict(body.target_map),

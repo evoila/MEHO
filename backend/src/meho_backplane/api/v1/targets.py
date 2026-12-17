@@ -1494,6 +1494,7 @@ async def discover_targets(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_DISCOVER_OP_ID,
         audit_op_class="read",
+        row_is_audit_query=False,
     )
 
     seed: TargetORM | None = None
@@ -2330,6 +2331,7 @@ async def delete_target(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_DELETE_OP_ID,
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     t = await resolve_route_target(session, operator.tenant_id, name)
     await soft_delete_target(session, t, operator=operator, force=force)

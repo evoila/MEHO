@@ -127,6 +127,27 @@ run approval covers them:
   `model:policy_not_readable_waits` (`decide` in `policy/model.py`), which
   `_coverable` does not let a cover clear either.
 
+The check of a request (`_entry_refusal`) lets two of these kinds be
+listed: an operation named under `approvals.operations` (or a call for
+which a stored part of the policy file cannot be read), and a Keycloak
+write, whose realm is a value of each call. So the answer of request,
+show and approve names such an entry in `entries_that_wait`
+(`_policy_or_call_check_note` in `operations/run_approval_notes.py`), and
+the person who approves sees that its calls still wait:
+
+- "op '…' is named in the policy file under approvals.operations. A run
+  approval does not cover it: each call waits for a person";
+- "op '…': the stored policy of this tenant cannot be read, so MEHO acts
+  as if it names this operation. …" (or "of the install");
+- "op '…' checks the values of each call, for example a Keycloak write in
+  a protected realm. A run approval does not cover a call that this check
+  refuses: such a call waits for a person". The values are not known when
+  the request is made, so the note does not say that every call waits.
+
+The note adds words only: the request is still made, and the policy gate
+decides each call as above. The policy files read are those of the
+request's tenant.
+
 For an operation that leaves out one of the nine facts, `_cover` looks up
 nothing when a fixed rule holds for it (`policy/fixed_rules.fixed_rule_for`,
 [policy-evaluator.md](policy-evaluator.md)). Otherwise `_cover` calls
@@ -145,8 +166,8 @@ call, it calls `consult_and_record_run_approval`:
   makes or uses a credential (see below), one a connector marks for per-call
   approval, one that connects to an address the caller gives, one marked
   to wait on every call (`policy_always_wait`), or one with a delete sign
-  (the `destructive` level, the HTTP verb `DELETE`, the `destructive` tag,
-  or a name of the built-in delete list). The standing grant check uses
+  (the `destructive` level, the HTTP verb `DELETE`, or a name of the
+  built-in delete list). The standing grant check uses
   the same function. On top of it, a run approval never covers such an
   operation when it runs a command as root on the host. Those wait for a
   person on each call.
@@ -451,8 +472,8 @@ Secret or cannot be read. The rule is the one of the standing grants
   the call is refused before any approval request exists (it does not
   wait), the one sentence about secret values, and that a call from the
   web console waits for a person. A read
-  that returns no secret value gets no note. Request answers have an empty
-  list. The list, revoke and end routes leave the field `null`, because
+  that returns no secret value gets no note. A request answer names only
+  the entries of "Control flow at call time" that a request may list. The list, revoke and end routes leave the field `null`, because
   they look up no operation.
   An operation that declares all nine facts gets its note from the level
   check, with the target the entry names, resolved in the tenant of the
@@ -490,10 +511,11 @@ role for the highest level in force of the list:
   entry, the rule and the roles that may approve.
 - An entry whose operation MEHO marks as a change of rights
   (`is_rights_change_op` in `operations/grant_approval.py`): nobody
-  approves it (`rights_change_required`). An operation that MEHO does not
-  mark, but that declares "changes rights", goes by its level in force:
-  at `dangerous` a list can cover it; on a high-risk target it is
-  `destructive`, and no list covers it.
+  approves it (`rights_change_required`). An imported operation that
+  declares "changes rights" is `destructive` on every target
+  (`imported_changes_rights` in `policy/level.py`): a list that names it
+  is refused when it is asked for, and a list approved before it declared
+  "changes rights" covers no call of it.
 
 **Who may turn a pending list down.** `RunApprovalService.revoke` on a
 `pending` list asks the same function as the approve
@@ -523,6 +545,61 @@ covers `destructive`. A target the tenant does not have is refused.
 
 See [The people behind a request](approvals.md#the-people-behind-a-request).
 
+## A list with a dangerous entry needs a passkey touch
+
+With `APPROVAL_PRESENCE_TOUCH=required` (#6220), a list that holds an entry
+whose level in force is `dangerous` is approved only with a passkey touch
+made for that list, the same touch as for one dangerous request (see
+[approvals.md](approvals.md)). A list with only `safe` and `caution`
+entries keeps the sign-in of today: the approval sign-in on REST, the
+fresh sign-in in the console. With `off` or `observe` nothing changes.
+
+- **Who decides.** `RunApprovalService.approve` reads the levels in force
+  while it checks who may approve (`_check_may_decide`), then asks
+  `touch_needed`. Without the proof of a touch it raises
+  `RunApprovalTouchRequiredError` and stores nothing. REST answers 401
+  `touch_required` with `detail.touch_url` (the console page of the run
+  approval) and `WWW-Authenticate: Bearer
+  error="insufficient_user_authentication", acr_values="meho-touch",
+  max_age=0`. The list stays pending.
+- **What the touch binds.** The touch uses the challenge rows of the
+  approval touch (`approval_presence_challenge`), with its own binding
+  (`operations/run_approval_touch.py`): the row names `run_approval:<id>`,
+  its card hash is the SHA-256 of the ordered entry list
+  (`entry_list_hash`), and its binding hash is SHA-256 over the tenant,
+  the run approval id, that entry list hash and 32 random bytes of the
+  server (`sha256/meho-run-touch-binding-v1`). Keycloak signs the binding
+  hash into the ID token of the touch as its `nonce`.
+- **Fail closed.** The approve checks the challenge and marks it used in
+  its own transaction (`use_run_touch`, on the shared `use_challenge`): the
+  person's own row, in the tenant, unused, not ended, the same `nonce`, and
+  the entry list read again gives the same binding hash. A list that
+  changed after the touch started (an entry changed, added, removed or
+  moved), a touch of another list, of another person, of an approval
+  request, or one used before is refused, and the list stays pending.
+  The approve locks the run row (`FOR UPDATE`) and reads it again before
+  it checks who may approve and the touch, and keeps the lock until the
+  commit. So an edit of the list that commits during the approve is waited
+  for and checked: a list is never approved under the entries of an older
+  read.
+- **Web console.** Approve on the card of such a list counts a touch start
+  for the person, makes the challenge and shows the match code and "Touch
+  to approve" (`ui/routes/run_approvals/touch.py`). Over the touch limit
+  the card answers 429 with `Retry-After`, and 503 when MEHO cannot count;
+  then no challenge row is made. The start counts against the touch
+  limit of the person, then sends the browser to Keycloak. The way back
+  is the one of the request touch (`handle_touch_callback`; the flow is
+  marked `run_approval`), and `GET /ui/run-approvals/{id}/touch/finish`
+  approves only for the console session that started the touch. The audit
+  row of the approve records method `passkey_touch`, the presence and the
+  binding.
+- **Command line.** `meho approvals runs approve` first asks
+  `POST .../{id}/touch-link`. When the list needs a touch, it prints the
+  match code, the link and a QR code, opens the link, and waits for the
+  run approval to leave `pending`, as `meho approvals approve` does
+  (#6217). It never opens the approval sign-in for such a list.
+  `--no-wait` prints the link and exits.
+
 ## REST
 
 | Verb | Path | Who |
@@ -530,7 +607,8 @@ See [The people behind a request](approvals.md#the-people-behind-a-request).
 | `POST` | `/api/v1/service-principals/run-approvals` | a service principal; others get 403 `service_principal_required`. 422 for an entry whose operation id, connector id or target kind is a pattern (`*`), an entry that runs a command as root on the host, an entry whose target is not found, a target kind the tenant does not allow, a bad expiry; 409 when the run already has a live request. 422 also for an entry that the check of the request refuses (`_entry_refusal`, when the request is made): for an operation that declares all nine facts, one that its connector marked "a person approves each call" or credential capable, one whose level in force is `destructive`, or one whose every call waits for a person; for an operation that leaves out one of the nine facts, one that is `destructive` (on the target it names), one marked "a person approves each call", one that reads, writes, makes or uses a credential, one that takes an address from the caller, one marked to wait on every call, or one with a delete sign. A `dangerous` operation that declares its facts and reads a credential can be listed. A 201 does not mean that each listed call runs without a person: the five kinds of call of "Control flow at call time" are checked when the operation is called, so such a call waits although the request was accepted, for example an operation named under `approvals.operations` of the policy file or a Keycloak write in a protected realm |
 | `GET` | `/api/v1/service-principals/run-approvals` | approvals access (`operator` role or `approver`); filters `principal_sub`, `status` |
 | `GET` | `.../{id}` | approvals access; 404 across tenants |
-| `POST` | `.../{id}/approve` | a person with approvals access and a token of the approval client, like approving one request: a machine token gets 403 `human_principal_required`, a stored login token gets 401 `approval_sign_in_required` with the RFC 9470 challenge. Nothing else about the sign-in is asked. The approve takes the lock of its sign-in and commits the audit row of the request (`run_approval.approve`, with the sign-in in `approval_auth`) together with the approve, so the removal of the person's own block sees it (`auth/sign_in_use.py`). Only one person approves a pending request: the approve is stored only while the request is still pending (`_approve_if_still_pending`), so of two approves at the same moment one gets 200 and the other 409, and the request names the one person who approved it. The decision is stored only inside the deadline: the approve locks the row first and reads the time of the write after the lock, and the same update asks that `expires_at` lies after that time. So an approve after the deadline (for example one that waited for the lock of its sign-in, or for the row while another write held it and rolled back) answers 409 and stores no approve. The route records the 409 as a refusal in the audit row of the request; no successful approve is recorded, and the sign-in is not counted as used. The whole answer, with `entries_that_wait`, is built before the commit: 200 means the approve is stored, and an error means it is not. 409 when not pending; 403 `role_floor_required` when an entry needs a higher role; 403 `approval_group_required` when the one approve rule does not let the person's role approve an entry at its level in force, the same rule as approving one request; 422 when MEHO cannot find an entry's operation in the tenant, because its risk level is not known; 403 `principal_blocked` when the person is blocked in the tenant, and 503 `principal_block_check_unavailable` when the block list cannot be read: then nothing is stored (see "A block of the person who approved") |
+| `POST` | `.../{id}/approve` | a person with approvals access and a token of the approval client, like approving one request: a machine token gets 403 `human_principal_required`, a stored login token gets 401 `approval_sign_in_required` with the RFC 9470 challenge. Nothing else about the sign-in is asked. The approve takes the lock of its sign-in and commits the audit row of the request (`run_approval.approve`, with the sign-in in `approval_auth`) together with the approve, so the removal of the person's own block sees it (`auth/sign_in_use.py`). Only one person approves a pending request: the approve is stored only while the request is still pending (`_approve_if_still_pending`), so of two approves at the same moment one gets 200 and the other 409, and the request names the one person who approved it. The decision is stored only inside the deadline: the approve locks the row first and reads the time of the write after the lock, and the same update asks that `expires_at` lies after that time. So an approve after the deadline (for example one that waited for the lock of its sign-in, or for the row while another write held it and rolled back) answers 409 and stores no approve. The route records the 409 as a refusal in the audit row of the request; no successful approve is recorded, and the sign-in is not counted as used. The whole answer, with `entries_that_wait`, is built before the commit: 200 means the approve is stored, and an error means it is not. 409 when not pending; 401 `touch_required` when the list needs a passkey touch (see "A list with a dangerous entry needs a passkey touch"); 403 `role_floor_required` when an entry needs a higher role; 403 `approval_group_required` when the one approve rule does not let the person's role approve an entry at its level in force, the same rule as approving one request; 422 when MEHO cannot find an entry's operation in the tenant, because its risk level is not known; 403 `principal_blocked` when the person is blocked in the tenant, and 503 `principal_block_check_unavailable` when the block list cannot be read: then nothing is stored (see "A block of the person who approved") |
+| `POST` | `.../{id}/touch-link` | a person with approvals access (a stored login is enough). With `APPROVAL_PRESENCE_TOUCH=required` and a list with a `dangerous` entry: 200 with `touch_url` (`/ui/run-approvals/{id}?challenge=<id>`), `match_code` and `expires_in_seconds`; the challenge has channel `cli_link`. Each link counts as a started touch of the person, as the link of one request does: 429 over `APPROVAL_TOUCH_START_LIMIT` and 503 when MEHO cannot count, and then no link is made. 409 `touch_not_required` for any other list or setting (it counts nothing); 409 when not pending; 403 for a machine or a person who may not approve the list; 404 across tenants |
 | `POST` | `.../{id}/revoke` | a person with approvals access. Body `{"reason": ...}` (optional). Works on a pending request too (turns it down); then 403 `approval_group_required` when the one approve rule does not let the person approve the list, and the list stays pending. The revoke is written only while the row is not revoked and not ended: a block or an end at the same moment keeps its own values, and the revoke gets 409 |
 | `POST` | `.../{id}/end` | the principal that asked; 404 for anyone else |
 
@@ -552,7 +630,9 @@ the checks of the REST routes:
   calls run without a wait. Without one the card shows a link to sign in
   again and nothing is stored. The approve commits its audit row
   (`run_approval.approve`) with the approve, like the REST route;
-- a row of another tenant is 404.
+- a row of another tenant is 404;
+- with `APPROVAL_PRESENCE_TOUCH=required`, a list with a `dangerous` entry
+  shows the passkey touch in place of the approve (see above).
 
 A refused approve or revoke answers 200 with the card and the reason, and
 the audit row says `refused`.
@@ -613,3 +693,8 @@ refusals at create time), `tests/test_api_v1_run_approvals.py`
 (the approver's role and relation),
 `cli/internal/cmd/approvals/runs_test.go`.
 `tests/test_ui_run_approvals.py` covers the web console pages.
+`tests/test_run_approval_touch_required.py` (the passkey touch rules of
+the service), `tests/test_ui_run_approvals_touch.py` (the console touch
+through a fake Keycloak), the touch part of
+`tests/test_api_v1_run_approvals.py` and
+`cli/internal/cmd/approvals/runs_touch_test.go` cover the passkey touch.

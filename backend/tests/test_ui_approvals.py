@@ -171,6 +171,24 @@ def _bff_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     reset_engine_for_testing()
 
 
+@pytest.fixture(autouse=True)
+def _checked_operator() -> Iterator[None]:
+    """Give every session a checked ``operator`` login of the session's own tenant.
+
+    Every ``/ui/approvals*`` route checks the login of the session (the
+    badge too), and these tests have no sign-in service. A test that needs
+    another login patches :data:`_RESOLVE_OPERATOR` itself, inside this
+    one. A Reader's refusal and a login that cannot be checked are covered
+    in ``tests/test_reader_approval_pages_parity.py``.
+    """
+    with patch(
+        _RESOLVE_OPERATOR,
+        new_callable=AsyncMock,
+        side_effect=lambda session: _operator(tenant_id=session.tenant_id),
+    ):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -1430,12 +1448,10 @@ def test_approver_read_only_cannot_reject_via_bff() -> None:
 def test_console_decide_refuses_read_only_without_approver(action: str) -> None:
     """A ``read_only`` principal WITHOUT ``approver`` cannot decide on the console.
 
-    The service ``_check_reviewer_role`` raises ``UnauthorizedApprovalError``,
-    which the BFF maps to a 403 re-rendered in the modal banner. The banner
-    says only that the role is too low: the approver flag lets no Reader
-    decide, so the text does not name it. The row stays pending
-    and nothing re-dispatches — fail-closed, unchanged by #3243. Covers both
-    decision verbs since each runs the gate on its own service call.
+    The role check of the REST approvals plane runs before the click is
+    counted and before the dialog is built, so the answer is ``403
+    insufficient_role``, as on REST, and shows no part of the request. The
+    row stays pending and nothing re-dispatches. Covers both decision verbs.
     """
     _seed_tenant(_TENANT_A, "tenant-a")
     rid = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
@@ -1458,13 +1474,9 @@ def test_console_decide_refuses_read_only_without_approver(action: str) -> None:
                 headers={CSRF_HEADER_NAME: csrf},
             )
 
-    assert response.status_code == 200, response.text
-    body = response.text
-    assert "403" in body
-    assert "Your role is too low to decide approval requests." in body
-    assert "approver capability" not in body
-    assert "Request approved" not in body
-    assert "Request denied" not in body
+    assert response.status_code == 403, response.text
+    assert response.json() == {"detail": "insufficient_role"}
+    assert "vsphere.vm.create" not in response.text
     assert _request_status(rid) == ApprovalRequestStatus.PENDING.value
     resume_mock.assert_not_awaited()
 
@@ -1508,18 +1520,23 @@ def test_approver_read_only_cannot_self_approve_via_bff() -> None:
 def test_approver_read_only_sees_badge_and_history() -> None:
     """A ``read_only`` + ``approver`` session reaches the read surfaces (AC1).
 
-    The read surfaces (badge / panel / history / detail) gate on the BFF
-    session alone, so an approver-provisioned principal reaches the same
-    tenant-scoped queue the REST list/show routes return. This also pins that
-    the read surfaces stay session-open — a future over-tightening to an
-    operator-role gate would regress here (and would wrongly hide the queue
-    from an approver whose role is ``read_only``).
+    The read surfaces (badge / panel / history / detail) ask the check of
+    the REST approvals plane, which lets in a login with the ``approver``
+    capability, so an approver-provisioned principal reaches the same
+    tenant-scoped queue the REST list/show routes return and the badge
+    shows its count. A check that asked for the ``operator`` role alone
+    would regress here (and would wrongly hide the queue from an approver
+    whose role is ``read_only``).
     """
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_request(tenant_id=_TENANT_A, op_id="vsphere.vm.create")
     session_id = _seed_session_sync(tenant_id=_TENANT_A)
 
-    with respx.mock(assert_all_called=False):
+    operator = _operator(tenant_id=_TENANT_A, role=TenantRole.READ_ONLY, approver=True)
+    with (
+        respx.mock(assert_all_called=False),
+        patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator),
+    ):
         client = _authenticated_client(session_id)
         badge = client.get("/ui/approvals/badge")
         history = client.get("/ui/approvals/list", headers=_HX_HEADERS)
@@ -3834,9 +3851,10 @@ def _positions(body: str, *markers: str) -> list[int]:
     return [body.index(marker) for marker in markers]
 
 
-def test_panel_lists_a_chain_oldest_first_with_step_numbers() -> None:
-    """The bell panel shows a change ticket's pending steps oldest first,
-    each with "Step k of N", without any filter typing."""
+def test_panel_lists_newest_first_even_with_a_chain() -> None:
+    """The bell panel stays newest first when a change ticket has pending
+    steps, so a new request shows at the top; each step keeps its
+    "Step k of N" badge."""
     _seed_chain()
     session_id = _seed_session_sync(tenant_id=_TENANT_A)
 
@@ -3846,10 +3864,10 @@ def test_panel_lists_a_chain_oldest_first_with_step_numbers() -> None:
 
     assert response.status_code == 200, response.text
     body = response.text
-    first, second, third, unrelated = _positions(
-        body, "chain.step1", "chain.step2", "chain.step3", "unrelated.op"
+    unrelated, third, second, first = _positions(
+        body, "unrelated.op", "chain.step3", "chain.step2", "chain.step1"
     )
-    assert first < second < third < unrelated
+    assert unrelated < third < second < first
     assert "Step 1 of 3" in body
     assert "Step 2 of 3" in body
     assert "Step 3 of 3" in body
@@ -3875,9 +3893,10 @@ def test_panel_stays_newest_first_without_a_chain() -> None:
     assert "data-approval-chain-step=" not in body
 
 
-def test_pending_tab_lists_a_chain_oldest_first_by_default() -> None:
-    """The default Pending tab reads a chain oldest first, with step numbers,
-    and the oldest/newest toggle shows oldest as the active order."""
+def test_pending_tab_lists_newest_first_by_default_even_with_a_chain() -> None:
+    """The unfiltered Pending tab stays newest first when a change ticket
+    has pending steps; the steps keep their numbers and the toggle shows
+    newest as the active order."""
     _seed_chain()
     session_id = _seed_session_sync(tenant_id=_TENANT_A)
 
@@ -3887,13 +3906,135 @@ def test_pending_tab_lists_a_chain_oldest_first_by_default() -> None:
 
     assert response.status_code == 200, response.text
     body = response.text
+    unrelated, third, second, first = _positions(
+        body, "unrelated.op", "chain.step3", "chain.step2", "chain.step1"
+    )
+    assert unrelated < third < second < first
+    assert "Step 2 of 3" in body
+    assert 'aria-pressed="true"' in _opening_tag(body, 'data-approval-order="newest"')
+    assert 'aria-pressed="false"' in _opening_tag(body, 'data-approval-order="oldest"')
+
+
+def test_pending_tab_blank_ticket_filter_stays_newest_first() -> None:
+    """A blank or space-only ticket box is no filter: newest first."""
+    _seed_chain()
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        bodies = [
+            client.get(f"/ui/approvals/list?tab=pending&work_ref={value}", headers=_HX_HEADERS)
+            for value in ("", "%20%20")
+        ]
+
+    for response in bodies:
+        assert response.status_code == 200, response.text
+        unrelated, first = _positions(response.text, "unrelated.op", "chain.step1")
+        assert unrelated < first
+
+
+def test_pending_tab_filtered_to_a_chain_lists_oldest_first() -> None:
+    """Filtered to a change ticket with two or more pending steps, the
+    Pending tab reads the steps oldest first."""
+    _seed_chain()
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        response = client.get("/ui/approvals", params={"work_ref": _CHAIN_REF})
+
+    assert response.status_code == 200, response.text
+    body = response.text
+    first, second, third = _positions(body, "chain.step1", "chain.step2", "chain.step3")
+    assert first < second < third
+    assert "unrelated.op" not in body
+    assert 'aria-pressed="true"' in _opening_tag(body, 'data-approval-order="oldest"')
+
+
+def test_pending_tab_filtered_to_a_chain_can_pick_newest_first() -> None:
+    """``order=newest`` wins over the oldest-first default of a ticket filter."""
+    _seed_chain()
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        response = client.get("/ui/approvals", params={"work_ref": _CHAIN_REF, "order": "newest"})
+
+    assert response.status_code == 200, response.text
+    body = response.text
+    third, second, first = _positions(body, "chain.step3", "chain.step2", "chain.step1")
+    assert third < second < first
+    assert 'aria-pressed="true"' in _opening_tag(body, 'data-approval-order="newest"')
+
+
+def test_pending_tab_filtered_to_a_lone_request_stays_newest_first() -> None:
+    """A ticket filter with one pending request has no chain: newest first."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    base = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    _seed_request(tenant_id=_TENANT_A, op_id="lone.op", work_ref=_CHAIN_REF, created_at=base)
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        response = client.get("/ui/approvals", params={"work_ref": _CHAIN_REF})
+
+    assert response.status_code == 200, response.text
+    body = response.text
+    assert "lone.op" in body
+    assert 'aria-pressed="true"' in _opening_tag(body, 'data-approval-order="newest"')
+
+
+def test_pending_tab_unfiltered_can_pick_oldest_first() -> None:
+    """``order=oldest`` still works on the unfiltered Pending tab."""
+    _seed_chain()
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        response = client.get("/ui/approvals", params={"order": "oldest"})
+
+    assert response.status_code == 200, response.text
+    body = response.text
     first, second, third, unrelated = _positions(
         body, "chain.step1", "chain.step2", "chain.step3", "unrelated.op"
     )
     assert first < second < third < unrelated
-    assert "Step 2 of 3" in body
     assert 'aria-pressed="true"' in _opening_tag(body, 'data-approval-order="oldest"')
-    assert 'aria-pressed="false"' in _opening_tag(body, 'data-approval-order="newest"')
+
+
+def test_other_tenant_chain_does_not_change_the_order() -> None:
+    """Tenant B's pending chain under the same ticket id never shows in, or
+    reorders, tenant A's panel or Pending tab, filtered or not."""
+    _seed_tenant(_TENANT_A, "tenant-a")
+    _seed_tenant(_TENANT_B, "tenant-b")
+    base = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    for n in (1, 2):
+        _seed_request(
+            tenant_id=_TENANT_B,
+            op_id=f"other.step{n}",
+            work_ref=_CHAIN_REF,
+            created_at=base + timedelta(minutes=n),
+        )
+    _seed_request(tenant_id=_TENANT_A, op_id="a.older", work_ref=_CHAIN_REF, created_at=base)
+    _seed_request(tenant_id=_TENANT_A, op_id="a.newer", created_at=base + timedelta(hours=1))
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+
+    with respx.mock(assert_all_called=False):
+        client = _authenticated_client(session_id)
+        panel = client.get("/ui/approvals", headers=_HX_HEADERS)
+        page = client.get("/ui/approvals")
+        filtered = client.get("/ui/approvals", params={"work_ref": _CHAIN_REF})
+
+    for response in (panel, page):
+        assert response.status_code == 200, response.text
+        newer, older = _positions(response.text, "a.newer", "a.older")
+        assert newer < older
+    assert filtered.status_code == 200, filtered.text
+    assert "a.older" in filtered.text
+    assert 'aria-pressed="true"' in _opening_tag(filtered.text, 'data-approval-order="newest"')
+    for response in (panel, page, filtered):
+        assert "other.step" not in response.text
+        assert "data-approval-chain-step=" not in response.text
 
 
 def test_history_toggle_can_pick_newest_first() -> None:

@@ -170,6 +170,7 @@ func runInOrder(cmd *cobra.Command, opts inOrderOpts) error {
 	r := &inOrderRunner{
 		cmd: cmd, client: client, opts: opts, in: bufio.NewReader(cmd.InOrStdin()),
 		total: len(items), signIn: newApprovalSignIn(client, cmd.ErrOrStderr()),
+		backplaneURL: backplaneURL,
 	}
 	var stop *stepStop
 	for i := range items {
@@ -203,7 +204,7 @@ func runInOrder(cmd *cobra.Command, opts inOrderOpts) error {
 		return nil
 	}
 	if stop.err != nil {
-		return routeApproveError(cmd, backplaneURL, stop.err, opts.JSONOut)
+		return routeTouchError(cmd, backplaneURL, stop.err, opts.JSONOut)
 	}
 	return output.RenderError(cmd.ErrOrStderr(), output.Unexpected(stopMessage(res)), opts.JSONOut)
 }
@@ -220,6 +221,8 @@ type inOrderRunner struct {
 	total  int
 	// signIn is the one approval sign-in of the run (#5515).
 	signIn *approvalSignIn
+	// backplaneURL is the base of the touch links (#6217).
+	backplaneURL string
 }
 
 // runStep handles one request. It returns nil when the run may go on to
@@ -266,21 +269,47 @@ func (r *inOrderRunner) runStep(ctx context.Context, item *api.ApprovalRequestVi
 		return &stepStop{detail: why}
 	}
 
+	// A step that needs a passkey touch gets its own touch link and is
+	// never approved with the sign-in (#6217).
+	out, handled, terr := touchFirst(ctx, r.cmd, r.client, r.backplaneURL, item, false, r.opts.Reason)
+	if handled {
+		return r.touchStep(ctx, item, step, out, terr)
+	}
 	body := api.DecideRequestBody{Decision: "approved"}
 	if r.opts.Reason != "" {
 		reason := r.opts.Reason
 		body.Reason = &reason
 	}
 	resp, err := sendDecide(ctx, r.client, item.Id, body, r.signIn)
+	if isTouchRequired(err) {
+		out, _, terr = touchAfter(ctx, r.cmd, r.client, r.backplaneURL, item, false, r.opts.Reason, true)
+		return r.touchStep(ctx, item, step, out, terr)
+	}
 	if err != nil {
 		return &stepStop{detail: "the approval was refused: " + err.Error(), err: err}
 	}
 	step.SelfApproval = selfApprovalLine(resp.JSON200)
 	stop, claimedElsewhere := checkDispatch(resp, item, step)
 	if claimedElsewhere {
-		return r.waitForStoredResult(ctx, item.Id, step)
+		return r.waitForStoredResult(ctx, item.Id, step, "the waiting requester")
 	}
 	return stop
+}
+
+// touchStep reads how the hand-over of a step to its touch link ended.
+// The run goes on only when the step was approved and its run was OK.
+func (r *inOrderRunner) touchStep(ctx context.Context, item *api.ApprovalRequestView, step *inOrderStep, out *touchOutcome, err error) *stepStop {
+	if err != nil {
+		return &stepStop{detail: "the passkey touch could not be used: " + err.Error(), err: err}
+	}
+	if out.notApproved != "" {
+		return &stepStop{detail: out.notApproved}
+	}
+	if stop := r.waitForStoredResult(ctx, item.Id, step, "MEHO"); stop != nil {
+		return stop
+	}
+	step.Detail = "approved with your passkey touch; ran OK"
+	return nil
 }
 
 // stepWaitsStop is the stop text of a step whose run had a step that
@@ -339,36 +368,37 @@ func checkDispatch(resp *api.DecideApprovalRequestApiV1ApprovalsRequestIdDecideP
 		"from here. Ask the requester to send it again"}, false
 }
 
-// waitForStoredResult reads the request until the run the waiting
-// requester claimed has a stored result. "executed" lets the run go on;
+// waitForStoredResult reads the request until the run that runner (the
+// waiting requester, or MEHO after a passkey touch) started has a stored
+// result. "executed" lets the run go on;
 // "failed" stops it. No result within inOrderResultWait also stops it:
 // the outcome is unknown, and the steps after it may depend on it.
-func (r *inOrderRunner) waitForStoredResult(ctx context.Context, id uuid.UUID, step *inOrderStep) *stepStop {
+func (r *inOrderRunner) waitForStoredResult(ctx context.Context, id uuid.UUID, step *inOrderStep, runner string) *stepStop {
 	deadline := time.Now().Add(inOrderResultWait)
 	for {
 		detail, err := fetchDetail(ctx, r.client, id)
 		if err != nil {
-			return &stepStop{detail: "approved; the waiting requester is running it, but MEHO could not " +
+			return &stepStop{detail: "approved; " + runner + " is running it, but MEHO could not " +
 				"read how the run ended", err: err}
 		}
 		if detail != nil && detail.ResultState != nil {
 			switch *detail.ResultState {
 			case api.ApprovalResultStateExecuted:
 				step.Outcome = stepApproved
-				step.Detail = "the waiting requester ran it; ran OK"
+				step.Detail = runner + " ran it; ran OK"
 				return nil
 			case api.ApprovalResultStateUncertain:
 				return &stepStop{detail: "approved, but " + uncertainStopAdvice}
 			case api.ApprovalResultStateFailed:
 				if waitsForStepApproval(detail) {
-					return &stepStop{detail: "approved; the waiting requester ran it. " + stepWaitsStop}
+					return &stepStop{detail: "approved; " + runner + " ran it. " + stepWaitsStop}
 				}
-				return &stepStop{detail: "approved, but the run by the waiting requester failed. An approval " +
+				return &stepStop{detail: "approved, but the run by " + runner + " failed. An approval " +
 					"is used once, so this step cannot run again from here. Ask the requester to send it again"}
 			}
 		}
 		if time.Now().After(deadline) {
-			return &stepStop{detail: "approved; the waiting requester is running it, but " +
+			return &stepStop{detail: "approved; " + runner + " is running it, but " +
 				fmt.Sprintf(stepNotEnded, step.ID)}
 		}
 		timer := time.NewTimer(inOrderResultPoll)
@@ -376,7 +406,7 @@ func (r *inOrderRunner) waitForStoredResult(ctx context.Context, id uuid.UUID, s
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			return &stepStop{detail: "approved; the waiting requester is running it, but the wait for " +
+			return &stepStop{detail: "approved; " + runner + " is running it, but the wait for " +
 				"its result was cancelled. Check it with meho approvals show " + step.ID, err: ctx.Err()}
 		}
 	}

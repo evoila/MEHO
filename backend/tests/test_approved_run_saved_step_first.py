@@ -52,7 +52,7 @@ from meho_backplane.settings import get_settings
 from meho_backplane.targets import high_risk
 from meho_backplane.targets.caller_view import bound_target_view, caller_view_of
 from meho_backplane.targets.resolver import resolve_target_by_id
-from tests._composite_wait_audit_helpers import EMBEDDING, fail_operation_row
+from tests._composite_wait_audit_helpers import EMBEDDING, fail_operation_row, store_step_rows
 from tests._people_behind_helpers import give_known_person
 from tests.test_agent_grant_required import _grant, _operator
 from tests.test_approved_run_level_in_force import (
@@ -167,6 +167,9 @@ async def _store_run() -> None:
         )
         session.add(_step_row())
         await session.commit()
+    # The read's stored row, as an install has one: without it the step gate
+    # counts the read at least ``dangerous`` (#7998).
+    await store_step_rows(_CONNECTOR, (_READ,), level="safe")
 
 
 @pytest.mark.parametrize("rose", [True, False], ids=["level-rose", "no-rise"])
@@ -404,6 +407,8 @@ async def _store_own_run(run_op: str, step: EndpointDescriptor) -> None:
         )
         session.add(step)
         await session.commit()
+    # The read's stored row on the connector it runs on (#7998).
+    await store_step_rows(_OWN_STEP[0][0], (_READ,), level="safe")
 
 
 async def _seed_pg_target() -> Target:

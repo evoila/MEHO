@@ -7,12 +7,12 @@ A change of rights waits for a platform admin when it is in MEHO's own
 login realm, in ``master`` or in the target's admin realm, or when MEHO could
 not make sure that it is not (the approval card's ``login_realm`` fact is
 true).
-The person who asked approves it only when they are a platform admin and
-asked for it in the web console
-(:func:`~meho_backplane.operations.grant_approval.check_rights_change_approval`).
-So when the person who asked is the only admin of the tenant, nobody else in
-the tenant can approve it. In every other realm, the person who asked
-approves the change in the web console, so it needs no other admin.
+A platform admin who asked may approve it themselves, whatever way they
+asked (:func:`~meho_backplane.operations.grant_approval.check_grant_approval`).
+So one platform admin is enough. Only a change that sets the password of the
+asker's own login needs a platform admin other than the person who asked. In
+every other realm, the person who asked approves the change in the web
+console, so it needs no other admin.
 
 In MEHO's own login realm, in ``master`` and in the target's admin realm,
 only a platform admin approves a change of rights. So the note counts the
@@ -50,15 +50,15 @@ The answer is ``None`` ("not known") when MEHO cannot count:
 * :func:`only_admin_note` at request time. The caller
   (:func:`~meho_backplane.operations.approval_queue.rights_change_note`)
   asks for it for every waiting change of rights. A sure count of zero
-  gives the "no admin" note for each of them. The note that the person who
-  asked is the only admin shows only for a change in MEHO's own login
-  realm, in ``master`` or in the target's admin realm, or where MEHO could
-  not make sure that it is not;
+  gives the "no admin" note for each of them. The note that no platform
+  admin can approve shows only for a change in MEHO's own login realm, in
+  ``master`` or in the target's admin realm, or where MEHO could not make
+  sure that it is not;
 * the doctor line "second admin" of ``meho doctor``. It reads
   :func:`platform_admin_count` from ``GET /api/v1/tenants/platform-admins``,
-  a route only an admin or a platform admin may call, and warns at zero or
-  one platform admin that some changes of rights in that realm need a
-  platform admin other than the person who asked.
+  a route only an admin or a platform admin may call. It warns at zero
+  platform admins. At one it only says that a second platform admin is good
+  practice, in case the first one loses access.
 
 ``/api/v1/health`` reports :func:`admin_count` in
 ``approvals.rights_change_admins`` (tenant admins and platform admins
@@ -72,7 +72,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import quote
@@ -90,6 +90,7 @@ __all__ = [
     "LOGIN_REALM_APPROVER",
     "LOGIN_REALM_APPROVER_BASE",
     "NO_ADMIN",
+    "NO_PLATFORM_ADMIN",
     "ONLY_ONE_ADMIN",
     "RIGHTS_CHANGE_GUIDE_URL",
     "admin_count",
@@ -100,8 +101,7 @@ __all__ = [
 ]
 
 #: The first part of the note, for a change that the person who asked can
-#: never approve (it can change the approval sign-in, or it sets the password
-#: of the asker's own login).
+#: never approve (it sets the password of the asker's own login).
 LOGIN_REALM_APPROVER_BASE: Final[str] = (
     "A platform admin must approve this change. "
     "It is in MEHO's own login realm, in `master` or in the target's admin realm, "
@@ -113,13 +113,14 @@ LOGIN_REALM_APPROVER_BASE: Final[str] = (
 #: sure that it is not: the first part of the note. An answer about an approved request
 #: leaves it out.
 LOGIN_REALM_APPROVER: Final[str] = (
-    f"{LOGIN_REALM_APPROVER_BASE} "
-    "You can approve it yourself only if you are a platform admin and asked for it "
-    "in the web console."
+    f"{LOGIN_REALM_APPROVER_BASE} A platform admin who asked for it may approve it themselves."
 )
 
 #: The sentence a person reads when MEHO found no other platform admin in the tenant.
 ONLY_ONE_ADMIN: Final[str] = "MEHO found no other platform admin in this tenant."
+
+#: The sentence a person reads when MEHO found no platform admin in the tenant.
+NO_PLATFORM_ADMIN: Final[str] = "MEHO found no platform admin in this tenant."
 
 #: The sentence a person reads when the tenant has no admin who could approve at all.
 NO_ADMIN: Final[str] = "This tenant has no admin."
@@ -367,9 +368,8 @@ async def only_admin_note(
     *,
     login_realm: bool = True,
     asker_never_approves: bool = False,
-    also_refused: Iterable[str] = (),
 ) -> str | None:
-    """The note for a waiting change of rights no other admin could approve, else ``None``.
+    """The note for a waiting change of rights no admin could approve, else ``None``.
 
     The caller asks for every waiting change of rights. *login_realm* is
     true when a platform admin must approve it: it is in MEHO's own login
@@ -379,26 +379,26 @@ async def only_admin_note(
     * No admin at all: :data:`NO_ADMIN`, for every change of rights. It has
       no sentence about who must approve, because one more admin alone
       would not be enough.
-    * *login_realm* is true and MEHO finds no platform admin in the tenant
-      other than the requester: :data:`LOGIN_REALM_APPROVER` and
-      :data:`ONLY_ONE_ADMIN`.
-    * With *asker_never_approves* the note leaves out the sentence about
-      approving it yourself: the person who asked is always refused.
-    * *also_refused* are the user ids that the approve refuses like the
-      requester: the people behind an agent, service or runner login that
-      asked for a change that can change the approval sign-in. They do not
-      count as another platform admin either.
-    * ``None`` when another platform admin is found, when *login_realm* is
-      false, and when the count is not known (also when a group member has
-      no id): then MEHO says nothing new.
+    * *login_realm* is true and MEHO finds no platform admin in the tenant:
+      :data:`LOGIN_REALM_APPROVER` and :data:`NO_PLATFORM_ADMIN`. A platform
+      admin who asked may approve it themselves, so the person who asked
+      counts like any other platform admin.
+    * With *asker_never_approves* (the change sets the password of the
+      asker's own login) the person who asked does not count, and the note
+      says :data:`LOGIN_REALM_APPROVER_BASE` and :data:`ONLY_ONE_ADMIN` when
+      MEHO finds no other platform admin.
+    * ``None`` when a platform admin who may approve is found, when
+      *login_realm* is false, and when the count is not known (also when a
+      group member has no id): then MEHO says nothing new.
     """
     admins = await _tenant_admins(tenant_id)
     if admins is None or not admins.every_id_read:
         return None
     if not admins.everyone:
         return f"{NO_ADMIN} See {RIGHTS_CHANGE_GUIDE_URL}"
-    refused = {requester_sub.casefold(), *(sub.casefold() for sub in also_refused)}
+    refused = {requester_sub.casefold()} if asker_never_approves else set()
     if not login_realm or admins.platform - refused:
         return None
-    who = LOGIN_REALM_APPROVER_BASE if asker_never_approves else LOGIN_REALM_APPROVER
-    return f"{who} {ONLY_ONE_ADMIN} See {RIGHTS_CHANGE_GUIDE_URL}"
+    if asker_never_approves:
+        return f"{LOGIN_REALM_APPROVER_BASE} {ONLY_ONE_ADMIN} See {RIGHTS_CHANGE_GUIDE_URL}"
+    return f"{LOGIN_REALM_APPROVER} {NO_PLATFORM_ADMIN} See {RIGHTS_CHANGE_GUIDE_URL}"

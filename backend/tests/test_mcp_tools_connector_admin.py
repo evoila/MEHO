@@ -2227,6 +2227,7 @@ _REVIEW_OP_KEYS: frozenset[str] = frozenset(
         "needs_reingest",
         "classified_safety_level",
         "classified_requires_approval",
+        "token_call_waits",
         "tenant_enabled",
     },
 )

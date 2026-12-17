@@ -30,7 +30,7 @@ from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, OperationPolicyOverride
-from meho_backplane.operations import declared_effects, dispatch, reset_dispatcher_caches
+from meho_backplane.operations import dispatch, reset_dispatcher_caches
 from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
     approval_result_state,
@@ -39,6 +39,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.composite import enforce_subop_policy
 from meho_backplane.operations.governed_subops import register_governed_subops
 from tests._composite_wait_audit_helpers import register_composite, store_step_rows
+from tests._declared_rows import store_step_row
 from tests._people_behind_helpers import give_known_person
 from tests.test_agent_grant_required import _grant, _operator, _seed_vault_target
 from tests.test_approved_run_rights import (
@@ -97,7 +98,6 @@ async def parent(monkeypatch: pytest.MonkeyPatch, stub_embedding_service: Any) -
     _STEP_RUNS.clear()
     # The step counts as a declared read on the parent's list. So the parent has no
     # write step, keeps its level ``safe`` and runs at once; only the step waits.
-    monkeypatch.setitem(declared_effects._READS, (_CONNECTOR, _STEP), True)
     register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
     async with get_sessionmaker()() as session:
         await register_composite(session, _PARENT, "_parent_handler", module=__name__)
@@ -105,12 +105,16 @@ async def parent(monkeypatch: pytest.MonkeyPatch, stub_embedding_service: Any) -
     # The step has a stored row, as on an install: a step with none counts as destructive.
     # The step row leaves out its facts, the true case of a pack operation today.
     await store_step_rows(_CONNECTOR, (_STEP,))
+    await store_step_row(_CONNECTOR, _STEP, "read")
     await _grant(_PARENT, "auto-execute")
     await _grant(_STEP, "needs-approval")
 
 
 async def _declare_the_step_facts() -> None:
     """The step row declares all nine facts: no floor lifts it, and its card says ``safe``.
+
+    It declares the effect ``read``, as the parent's list needs: so the parent has no
+    write step and runs at once.
 
     An agent's ``safe`` step still waits, through its ``needs-approval`` grant.
     """
@@ -119,7 +123,7 @@ async def _declare_the_step_facts() -> None:
             update(EndpointDescriptor)
             .where(EndpointDescriptor.op_id == _STEP)
             .values(
-                effect="change",
+                effect="read",
                 credential="none",
                 caller_address=False,
                 deletes=False,

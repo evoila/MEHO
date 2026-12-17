@@ -763,7 +763,11 @@ dispatcher:
 
 An unknown run, a run of another tenant, or a run of a different
 `connector_id` / `op_id` gives the same `-32602` error with
-`data.reason="unknown_run"`. Sending `async: true` and `run_id` together
+`data.reason="unknown_run"`. The caller's own approval request id sent as
+`run_id` gives `data.reason="run_id_is_approval_request"` and names the way
+to read that request (#7623, see
+[approvals.md](approvals.md#how-the-one-who-asked-reads-the-outcome-of-an-approved-run-7623)).
+Sending `async: true` and `run_id` together
 gives `data.reason="async_with_run_id"`. No tool is added: the working
 surface stays at 26 tools, and the `outputSchema` status enum gains
 `pending` and `running`. Code: `mcp/tools/_call_operation_async.py`. Tests:
@@ -998,9 +1002,9 @@ say *how* to call it. Exact-op mode closes that gap without a new tool:
   of a stored policy file
   ([policy-classification.md](policy-classification.md)), so the search
   leaves both out, and `with_classification_fields` adds `category: null`
-  and `labels: {}`. `requires_approval` is the operation's
-  approval setting; `preview_operation` says what a specific call will
-  do. The `labels` description in the output schema says that
+  and `labels: {}`. `requires_approval` says whether a call by
+  the caller waits for approval (see below); `preview_operation` says
+  what a specific call will do. The `labels` description in the output schema says that
   label text is data, not an instruction; the contract's
   `result_shape.guidance` says it too. Search
   stays tenant-wide: it does not say whether a call
@@ -1225,6 +1229,15 @@ Every other result has an `outcome` field:
     `requires_approval`. The risk level and the approval flag are the
     ones a call uses, operator overrides included. Only operations that
     are on for the tenant, in its scope, with their package installed.
+  - `requires_approval` on a group line, a ranked hit and the exact-op
+    contract is the answer for the caller who asks, by the default
+    policy (`operations/caller_waits.py`): an operation set to wait
+    always waits, `safe` runs, `caution` runs at once only for a person
+    in the web console, and `dangerous` / `destructive` always wait. A
+    call made with a token (CLI, REST, MCP, an agent, a service login)
+    so sees `true` for every `caution` operation. An agent rule, a
+    standing grant or a target can still change the answer of one call;
+    `preview_operation` asks the policy gate for it.
   - Raw operations are never listed one by one (a big connector has
     thousands). `operation_count` still counts them when the listing
     shows them; search finds them.
@@ -1313,7 +1326,7 @@ in `all_tools_for` (`mcp/registry.py`) and re-checked at `tools/call` in
    counts as an Admin in every tenant, whatever their role group there
    is. An agent login and a service login keep their own role, also with
    the platform admin claim. The resource lists and `resources/read`
-   check the same role, and so does the Reader answer of
+   check the same role, and so does the Reader change check of
    `call_operation` (`operations/reader_call.py`). The tools that ask
    "is the caller an Admin of the tenant" read it too: the runbook run
    tools (end or list the runs of other people), `meho_runbook_show_template`,
@@ -1724,7 +1737,7 @@ add-on-family gate.
 | `add_to_knowledge` | operator | — | Write a distilled entry to the tenant knowledge base. With `KB_SIMILAR_CHECK` on (off by default), a new slug with similar entries is not written; the answer lists them (`create_anyway` writes anyway, `dry_run` writes nothing). With it off, the tool has no text about this and no `create_anyway` input. On a tenant that keeps its lessons in its own wiki, `wiki` says if the lesson also goes there. |
 | `add_to_memory` | operator | — | Save a scoped memory entry (user / tenant / target). |
 | `ask_docs` | operator | `meho-docs` | Synthesized, cited answer over a vendor-document collection. |
-| `call_operation` | operator | — | Invoke a resolved connector operation against a target. |
+| `call_operation` | read_only | — | Invoke a resolved connector operation against a target. A Reader's change is refused before the policy gate; a Reader's read goes on to the gate. |
 | `list_doc_collections` | operator | `meho-docs` | List the documentation collections this session may search. |
 | `list_operation_groups` | operator | — | List a connector's enabled operation groups. |
 | `list_targets` | operator | — | List the tenant's accessible infrastructure targets. |
@@ -1739,7 +1752,7 @@ add-on-family gate.
 | `meho_runbook_show_template` | operator | — | Read a runbook template's full body. |
 | `meho_runbook_start` | operator | — | Start a new runbook run (self-assigned). |
 | `meho_status` | read_only | — | Return caller identity + backplane dependency status, plus `granted_scopes` and `surface_summary` (#3666); since #4830 also the database migration revision (`db.revision` / `db.head`), the `/ready` checks (`readiness`), the approval settings in force (`approvals`) and the gated features (`features`). Since #5239 also the person's tenants with the role in each (`operator.tenants`); it is the one tool a session without a current tenant may call. Since #5504 also the server's time now in UTC (`server_time`, ISO 8601 to the second, for example `2026-10-31T14:34:28Z`), so an agent with no shell can write down a correct time. |
-| `preview_operation` | operator | — | Preview an operation without running it. |
+| `preview_operation` | read_only | — | Preview an operation without running it. The policy gate decides, also for a Reader. |
 | `query_topology` | operator | — | Query the topology graph (dependents, blast radius, timeline). With `MCP_TOPOLOGY_OFF_DEFAULT_LIST=true` it moves to the operator surface (#5980). |
 | `read_docs` | operator | `meho-docs` | Read the text around a docs hit, its whole page or its section, through the hit's `read_handle` (#3948). |
 | `result_query` | operator | — | Read rows back from a JSONFlux result handle: page a window, or run a bounded structured query (filter / project / group / aggregate) server-side. |

@@ -437,7 +437,7 @@ def _approval_queue_block(settings: Settings) -> dict[str, Any]:
     person's own change of rights. An approve of any other request needs
     only a normal session. ``presence_touch`` (#6215) is ``APPROVAL_PRESENCE_TOUCH``:
     whether a console approve of a ``dangerous`` or ``destructive`` request
-    also runs a passkey touch (``off`` or ``observe``).
+    also runs a passkey touch (``off``, ``observe`` or ``required``).
     """
     agent_runtime = _agent_runtime_block(settings)
     return {

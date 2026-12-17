@@ -168,6 +168,7 @@ async def _open_run(
             AuditLog(
                 id=anchor_audit_id,
                 event_class=AuditEventClass.OPERATION_EXECUTION,
+                audit_query=False,
                 occurred_at=now,
                 operator_sub=operator.sub,
                 tenant_id=operator.tenant_id,

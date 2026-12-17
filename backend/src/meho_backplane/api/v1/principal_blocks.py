@@ -131,7 +131,9 @@ async def _require_unblock_caller(
     operator: Operator = Depends(verify_jwt_and_bind_platform_admin_way_back),
 ) -> Operator:
     """A person who is an Admin of the tenant. A platform admin is one in every tenant."""
-    structlog.contextvars.bind_contextvars(audit_op_id="principal.unblock", audit_op_class="write")
+    structlog.contextvars.bind_contextvars(
+        audit_op_id="principal.unblock", audit_op_class="write", row_is_audit_query=False
+    )
     if operator.effective_tenant_role is not TenantRole.TENANT_ADMIN:
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="insufficient_role")
     ensure_human_principal(operator, remediation=_PEOPLE_ONLY)
@@ -242,7 +244,7 @@ async def list_blocked_principals(
 ) -> BlockListResponse:
     """List the blocked logins the admin may see."""
     structlog.contextvars.bind_contextvars(
-        audit_op_id="principal.blocked.list", audit_op_class="read"
+        audit_op_id="principal.blocked.list", audit_op_class="read", row_is_audit_query=False
     )
     return BlockListResponse(blocked=[_read(p) for p in await list_blocked(operator)])
 
@@ -253,7 +255,9 @@ async def block_principal_route(
     operator: Operator = Depends(_require_person_admin),
 ) -> BlockCreated:
     """Block a login. Blocking again in the same scope updates the reason."""
-    structlog.contextvars.bind_contextvars(audit_op_id="principal.block", audit_op_class="write")
+    structlog.contextvars.bind_contextvars(
+        audit_op_id="principal.block", audit_op_class="write", row_is_audit_query=False
+    )
     try:
         person, ended = await block_principal(operator, body.sub, body.reason)
     except CannotBlockSelfError as exc:

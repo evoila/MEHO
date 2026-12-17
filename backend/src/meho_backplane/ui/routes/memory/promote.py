@@ -171,6 +171,7 @@ def _bind_audit_for_promote(
         tenant_id=str(session_ctx.tenant_id),
         audit_op_id="memory.promote",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_scope=source_scope.value,
         audit_slug=slug,
         audit_promotion_target_scope=target_scope.value,

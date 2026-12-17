@@ -54,6 +54,7 @@ def add_audit_row(
         AuditLog(
             id=audit_id,
             event_class=event_class,
+            audit_query=False,
             occurred_at=datetime.now(UTC),
             operator_sub=operator.sub,
             actor_sub=resolve_actor_sub(),

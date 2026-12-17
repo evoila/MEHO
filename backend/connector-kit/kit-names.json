@@ -1,5 +1,5 @@
 {
-  "kit_version": "1.17",
+  "kit_version": "1.18",
   "names": {
     "AUTH_REASON_MISSING_RIGHT": {
       "kind": "value",
@@ -293,6 +293,30 @@
       ],
       "kind": "function",
       "returns": "str"
+    },
+    "declare_op_classes": {
+      "inputs": [
+        "*",
+        "credential_read: Iterable[str] = ()",
+        "credential_mint: Iterable[str] = ()",
+        "credential_write: Iterable[str] = ()",
+        "credential_use: Iterable[str] = ()",
+        "write: Iterable[str] = ()",
+        "product: str | None = None",
+        "impl_id: str | None = None"
+      ],
+      "kind": "function",
+      "returns": "None"
+    },
+    "declare_per_call_approval": {
+      "inputs": [
+        "op_ids: Iterable[str]",
+        "*",
+        "product: str | None = None",
+        "impl_id: str | None = None"
+      ],
+      "kind": "function",
+      "returns": "None"
     },
     "declare_root_shell": {
       "inputs": [

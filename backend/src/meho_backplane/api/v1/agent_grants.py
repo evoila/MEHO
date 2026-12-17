@@ -29,6 +29,12 @@ Route inventory
   204; 404 when absent / cross-tenant. Role: ``tenant_admin``; a
   ``deny`` or ``needs-approval`` grant also needs a person.
 
+With ``APPROVAL_PRESENCE_TOUCH=required`` (#6220) create, elevate and
+revoke answer 401 ``touch_required``: a standing grant change needs a
+passkey touch, which only the web console makes. The body's
+``detail.touch_url`` is the console page (``/ui/grants``). With ``off``
+or ``observe`` nothing changes.
+
 Why ``tenant_admin``-only for reads
 -------------------------------------
 
@@ -76,6 +82,10 @@ from meho_backplane.agents.grants import (
 )
 from meho_backplane.auth.operator import Operator, TenantRole, is_human_principal
 from meho_backplane.auth.rbac import ensure_human_principal, require_human_principal, require_role
+from meho_backplane.operations.grant_touch import (
+    grant_touch_required,
+    refuse_grant_change_without_touch,
+)
 
 __all__ = ["router"]
 
@@ -100,6 +110,12 @@ _REVOKE_NEEDS_PERSON: Final[str] = (
     "Remove it as a person in the operator console, or with "
     "`meho agent grant revoke <grant-id>`. A machine login may remove an "
     "auto-execute grant."
+)
+
+#: The 403 text of a machine login's grant delete with the touch required.
+_REVOKE_NEEDS_TOUCH: Final[str] = (
+    "removing an agent grant needs a person's passkey touch. Remove it as a "
+    "person in the operator console."
 )
 
 _GRANT_OP_IDS: Final[dict[str, str]] = {
@@ -128,6 +144,7 @@ async def list_grants(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AgentGrantService()
     grants = await service.list_(
@@ -152,6 +169,7 @@ async def show_grant(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AgentGrantService()
     entry = await service.get(operator.tenant_id, grant_id)
@@ -179,10 +197,16 @@ async def create_grant(
     is audited automatically via :class:`~meho_backplane.audit.AuditMiddleware`.
     Returns HTTP 422 when ``expires_at`` is in the past or
     ``target_scope`` is an invalid UUID.
+
+    With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
+    ``touch_required`` (``detail.touch_url`` is the console page).
     """
+    # After the sign-in and role checks, so a caller without them gets 401/403 first.
+    refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["create"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=payload.principal_sub,
     )
     service = AgentGrantService()
@@ -211,10 +235,16 @@ async def elevate_grant(
     Shorthand route for change windows. The grant-expiry sweeper
     removes the row automatically after ``expires_at``, reverting the
     agent to its baseline permissions.
+
+    With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
+    ``touch_required`` (``detail.touch_url`` is the console page).
     """
+    # After the sign-in and role checks, so a caller without them gets 401/403 first.
+    refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["elevate"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=payload.principal_sub,
     )
     service = AgentGrantService()
@@ -228,7 +258,10 @@ async def elevate_grant(
     return entry
 
 
-@router.delete("/{grant_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{grant_id}",
+    status_code=http_status.HTTP_204_NO_CONTENT,
+)
 async def revoke_grant(
     grant_id: Annotated[UUID, Path()],
     operator: Operator = _require_admin,
@@ -240,10 +273,21 @@ async def revoke_grant(
     only an ``auto-execute`` grant; a ``deny`` or ``needs-approval``
     grant gets 403 ``human_principal_required`` and stays. The
     revocation is audited via the audit middleware.
+
+    With ``APPROVAL_PRESENCE_TOUCH=required`` a person gets 401
+    ``touch_required`` (``detail.touch_url`` is the console page), and a
+    machine login gets 403 ``human_principal_required`` for any verdict:
+    it cannot make a passkey touch.
     """
+    # After the sign-in and role checks, so a caller without them gets 401/403 first.
+    # A machine login gets its 403 before the touch rule, which names the console page.
+    if grant_touch_required():
+        ensure_human_principal(operator, remediation=_REVOKE_NEEDS_TOUCH)
+    refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["revoke"],
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     service = AgentGrantService()
     try:

@@ -180,6 +180,7 @@ async def list_sensors(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SENSOR_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     _bind_tenant_scope_contextvar(
         operator_tenant_id=operator.tenant_id,
@@ -221,6 +222,7 @@ async def create_sensor(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SENSOR_OP_IDS["create"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_sensor_cadence_kind=body.cadence_kind.value,
     )
     _bind_tenant_scope_contextvar(
@@ -304,6 +306,7 @@ async def delete_sensor(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SENSOR_OP_IDS["delete"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_sensor_id=str(sensor_id),
     )
     _bind_tenant_scope_contextvar(
@@ -349,6 +352,7 @@ async def list_sensor_results(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SENSOR_OP_IDS["results"],
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_sensor_id=str(sensor_id),
     )
     service = SensorAdminService()
@@ -399,6 +403,7 @@ async def edit_sensor(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SENSOR_OP_IDS["edit"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_sensor_id=str(sensor_id),
     )
     _bind_tenant_scope_contextvar(
@@ -463,6 +468,7 @@ async def run_sensor_now(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SENSOR_OP_IDS["run"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_sensor_id=str(sensor_id),
     )
     _bind_tenant_scope_contextvar(

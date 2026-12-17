@@ -105,28 +105,37 @@ func secondAdminLine(t *testing.T, body string, code int) *doctorReport {
 }
 
 func TestSecondAdminCheck(t *testing.T) {
-	for name, body := range map[string]string{
-		"one platform admin (one tenant admin next to it)": `{"platform_admins":1}`,
-		"no platform admin": `{"platform_admins":0}`,
-	} {
-		t.Run(name+" warns with the full texts", func(t *testing.T) {
-			r := secondAdminLine(t, body, 0)
-			c := findCheck(t, r, secondAdminCheckName)
-			if c.Layer != layerAuthed || c.Status != doctorWarn {
-				t.Errorf("layer/status = %s/%s, want %s/%s", c.Layer, c.Status, layerAuthed, doctorWarn)
-			}
-			want := "Some changes of rights in MEHO's own login realm need a platform admin " +
-				"other than the person who asked."
-			if c.Detail != want {
-				t.Errorf("detail = %q, want %q", c.Detail, want)
-			}
-			wantHint := "add a second person to the Keycloak group MEHO-Platform-Admins; " +
-				"MEHO counts only the platform admins who get the rights from a group"
-			if c.Hint != wantHint {
-				t.Errorf("hint = %q, want %q", c.Hint, wantHint)
-			}
-		})
-	}
+	t.Run("no platform admin warns with the full texts", func(t *testing.T) {
+		c := findCheck(t, secondAdminLine(t, `{"platform_admins":0}`, 0), secondAdminCheckName)
+		if c.Layer != layerAuthed || c.Status != doctorWarn {
+			t.Errorf("layer/status = %s/%s, want %s/%s", c.Layer, c.Status, layerAuthed, doctorWarn)
+		}
+		want := "No platform admin in this tenant: nobody can approve a change of rights " +
+			"in MEHO's own login realm."
+		if c.Detail != want {
+			t.Errorf("detail = %q, want %q", c.Detail, want)
+		}
+		wantHint := "add a person to the Keycloak group MEHO-Platform-Admins; " +
+			"MEHO counts only the platform admins who get the rights from a group"
+		if c.Hint != wantHint {
+			t.Errorf("hint = %q, want %q", c.Hint, wantHint)
+		}
+	})
+	t.Run("one platform admin is ok with a plain note", func(t *testing.T) {
+		r := secondAdminLine(t, `{"platform_admins":1}`, 0)
+		c := findCheck(t, r, secondAdminCheckName)
+		want := "1 platform admin in this tenant; one is enough to approve changes of rights. " +
+			"A second platform admin is good practice, in case the first one loses access."
+		if c.Status != doctorOK || c.Detail != want || c.Hint != "" {
+			t.Errorf("status/detail/hint = %s/%q/%q, want ok with the note", c.Status, c.Detail, c.Hint)
+		}
+		if strings.Contains(c.Detail, "other than the person who asked") {
+			t.Errorf("detail still names the old rule: %q", c.Detail)
+		}
+		if doctorExitCode(r) != 0 {
+			t.Errorf("exit code = %d, want 0: one platform admin is no warning", doctorExitCode(r))
+		}
+	})
 	t.Run("two platform admins is ok", func(t *testing.T) {
 		c := findCheck(t, secondAdminLine(t, `{"platform_admins":2}`, 0), secondAdminCheckName)
 		if c.Status != doctorOK || c.Detail != "2 platform admins in this tenant" || c.Hint != "" {
@@ -161,8 +170,8 @@ func TestSecondAdminCheck(t *testing.T) {
 // and who approves it when it waits.
 func TestApprovalFlowFixSaysWhoRunsAndApprovesIt(t *testing.T) {
 	want := "a platform admin runs the operation keycloak.authflow.ensure_approval_flow " +
-		"on the Keycloak target in the web console; asked with a token, a second platform admin " +
-		"approves it; with the built-in Keycloak, `helm upgrade` does it too; see " +
+		"on the Keycloak target and approves it (the platform admin who asked may approve it); " +
+		"with the built-in Keycloak, `helm upgrade` does it too; see " +
 		"https://evoila.github.io/meho/install/keycloak-realm/#add-the-approval-flow-to-a-running-realm-through-meho"
 	if approvalFlowFix != want {
 		t.Errorf("approvalFlowFix = %q, want %q", approvalFlowFix, want)

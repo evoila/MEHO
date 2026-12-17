@@ -115,6 +115,7 @@ def _audit_row(
         operator_sub=ALERT_MAIL_SYSTEM_SUB,
         tenant_id=tenant_id,
         event_class=AuditEventClass.OPERATION_EXECUTION,
+        audit_query=False,
         method="INTERNAL",
         path=ALERT_MAIL_OP_ID,
         status_code=_SENT_STATUS if sent else _FAILED_STATUS,

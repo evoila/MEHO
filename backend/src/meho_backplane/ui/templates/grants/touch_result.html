@@ -1,0 +1,23 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  The page of a standing grant change that MEHO did not make after the
+  passkey touch (#6220): the touch failed, it was for another change, or
+  the grant service refused the change. A made change goes straight back
+  to the Permission grants page instead.
+
+  Context:
+    text -- str: one sentence that says why nothing changed
+-#}
+{% extends "base.html" %}
+
+{% block page_title %}Passkey touch &middot; MEHO Operator Console{% endblock %}
+
+{% block content %}
+<section class="mx-auto max-w-xl space-y-4" data-testid="grant-touch-result">
+  <h1 class="text-xl font-semibold">Passkey touch</h1>
+  <div class="alert alert-error text-sm" role="alert" data-testid="grant-touch-result-text">{{ text }}</div>
+  <a class="btn btn-primary btn-sm" href="/ui/grants">Back to the permission grants</a>
+</section>
+{% endblock %}

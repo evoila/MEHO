@@ -64,6 +64,7 @@ async def list_automation_surface(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_LIST_OP_ID,
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     surface = await active_automation_surface(operator.tenant_id)
     if not surface.providers:

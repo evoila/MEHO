@@ -96,6 +96,7 @@ __all__ = [
     "builtin_install_document",
     "export_policy",
     "install_limits_sha256",
+    "limits_sha256_of",
     "list_history",
     "stored_policy_sha256",
 ]
@@ -197,7 +198,12 @@ async def stored_policy_sha256(
 
 async def install_limits_sha256(session: AsyncSession) -> str:
     """The hash of the ``limits`` and ``classifications`` of the install's stored policy."""
-    document = await _stored_document(session, "install", None) or {}
+    return limits_sha256_of(await _stored_document(session, "install", None))
+
+
+def limits_sha256_of(install: dict[str, Any] | None) -> str:
+    """The hash of the ``limits`` and ``classifications`` of the install's policy *install*."""
+    document = install or {}
     return canonical_sha256({key: document.get(key) for key in ("limits", "classifications")})
 
 
@@ -437,6 +443,7 @@ async def build_plan(
     tenant_id: uuid.UUID | None,
     content: bytes,
     custom_policy: bool = False,
+    runs_at_once: bool = True,
 ) -> PolicyPlan:
     """Check *content* for *scope* and work out what it would change. Writes nothing.
 
@@ -446,7 +453,9 @@ async def build_plan(
     ``risk_levels`` part that is not exactly the stored risk-level edits is
     a mistake (:func:`~meho_backplane.policy.risk_levels.risk_levels_mistakes`),
     named next to the mistakes of the other parts. The planned document
-    never holds that part: the import changes no edit.
+    never holds that part: the import changes no edit. With *runs_at_once*
+    off (``POST /api/v1/policy/validate``, which shows no diff) the card's
+    run lists are not worked out; the mistakes and warnings stay the same.
     """
     before = await _stored_document(session, scope, tenant_id)
     plan = PolicyPlan(
@@ -515,6 +524,7 @@ async def build_plan(
         document=document,
         install_document=install_document,
         custom_policy=custom_policy,
+        runs_at_once=runs_at_once,
     )
     plan.diff.update(sections)
     plan.warnings.extend(warnings)

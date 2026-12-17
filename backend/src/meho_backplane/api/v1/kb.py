@@ -416,6 +416,7 @@ async def list_kb(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_KB_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = KbService()
     entries = await service.list_entries(
@@ -450,6 +451,7 @@ async def show_kb(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_KB_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = KbService()
     entry = await service.get_entry(tenant_id=operator.tenant_id, slug=slug)
@@ -510,16 +512,10 @@ async def create_kb(
     bump; a change to the metadata alone adds a revision but embeds
     nothing again.
 
-    Status code (#1845 ask 1): the service reports whether the slug
-    was genuinely new. This handler returns **201 Created** only for a
-    fresh slug and **200 OK** when an existing row was overwritten in
-    place -- ``201`` for an in-place mutation is REST-incorrect, and
-    the response body already differentiates the two cases (preserved
-    ``id`` + ``created_at`` on overwrite). The decorator declares
-    ``201`` as the default so OpenAPI advertises the create path;
-    ``response.status_code`` is reset to ``200`` on the overwrite path
-    (FastAPI lets an injected :class:`Response` override the declared
-    code while still applying ``response_model``).
+    Status code: **201 Created** for a new slug, **200 OK** when an
+    existing row was overwritten in place (the answer keeps its ``id`` and
+    ``created_at``). The decorator declares ``201``; the injected
+    :class:`Response` sets ``200`` on the overwrite path.
 
     Cross-principal overwrite is wiki-like and intentional (any
     ``tenant_admin`` may replace any other's row in-tenant); this
@@ -528,12 +524,10 @@ async def create_kb(
     ``last_updated_by_sub`` into the entry's ``metadata`` -- the entry
     is then self-describing about authorship on every read surface.
 
-    Binds ``audit_op_id="kb.create"`` + ``audit_op_class="write"``
-    before the substrate call. ``audit_slug`` is bound so the audit
-    log payload (and the broadcast ``params``) carries the slug
-    that was created. The body content is NOT bound -- the audit
-    row is for the operation, not the document content (which lives
-    in the ``documents`` table and is recoverable via ``kb.show``).
+    Binds ``audit_op_id="kb.create"``, ``audit_op_class="write"`` and
+    ``audit_slug``, so the audit row and the broadcast ``params`` carry the
+    slug. The body is NOT bound: it lives in the ``documents`` table
+    (``kb.show`` reads it).
 
     A new slug is first checked for similar entries
     (:func:`~meho_backplane.kb.similar.check_new_entry`). When some exist
@@ -544,6 +538,7 @@ async def create_kb(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_KB_OP_IDS["create"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=body.slug,
     )
     service = KbService()
@@ -639,6 +634,7 @@ async def delete_kb(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_KB_OP_IDS["delete"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=slug,
     )
     service = KbService()
@@ -681,6 +677,7 @@ async def ingest_kb(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_KB_OP_IDS["ingest"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_dry_run=body.dry_run,
     )
     if body.tarball_url:
@@ -782,6 +779,7 @@ async def import_kb_pages(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_KB_OP_IDS["import"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_dry_run=body.dry_run,
     )
     result = await import_pages(body, tenant_id=operator.tenant_id, actor_sub=operator.sub)
@@ -828,6 +826,7 @@ async def export_kb_pages(operator: Operator = Depends(_require_exporter)) -> Kb
     structlog.contextvars.bind_contextvars(
         audit_op_id=_KB_OP_IDS["export"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     result = await export_pages(operator.tenant_id)
     structlog.contextvars.bind_contextvars(

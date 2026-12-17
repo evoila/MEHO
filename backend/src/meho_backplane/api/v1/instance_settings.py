@@ -199,7 +199,9 @@ async def export(
     ``settings_export_refused`` when stored data holds a secret; ``mistakes``
     names each path.
     """
-    structlog.contextvars.bind_contextvars(audit_op_id=_OP_ID_EXPORT, audit_op_class="read")
+    structlog.contextvars.bind_contextvars(
+        audit_op_id=_OP_ID_EXPORT, audit_op_class="read", row_is_audit_query=False
+    )
     if tenant_id is not None:
         tenant_ids = [authorize_tenant_scope(operator, tenant_id)]
     elif operator.platform_admin and is_human_principal(operator):
@@ -242,13 +244,15 @@ async def import_settings(
     try:
         if preview:
             structlog.contextvars.bind_contextvars(
-                audit_op_id=_OP_ID_PREVIEW, audit_op_class="read"
+                audit_op_id=_OP_ID_PREVIEW, audit_op_class="read", row_is_audit_query=False
             )
             return _plan_response(await build_plan(session, operator, content), preview=True)
 
         # "read" until the service is about to write (it re-binds "write"), so
         # a refused or unchanged file leaves no write in the audit log.
-        structlog.contextvars.bind_contextvars(audit_op_id=_OP_ID_IMPORT, audit_op_class="read")
+        structlog.contextvars.bind_contextvars(
+            audit_op_id=_OP_ID_IMPORT, audit_op_class="read", row_is_audit_query=False
+        )
         bind_attempt(content)
         result = await apply_import(session, operator, content)
         await session.commit()
@@ -285,7 +289,9 @@ async def history(
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
 ) -> list[SettingsRevision]:
     """The settings revisions the caller may see, newest first."""
-    structlog.contextvars.bind_contextvars(audit_op_id=_OP_ID_HISTORY, audit_op_class="read")
+    structlog.contextvars.bind_contextvars(
+        audit_op_id=_OP_ID_HISTORY, audit_op_class="read", row_is_audit_query=False
+    )
     rows = await list_history(session, operator, limit=limit)
     return [SettingsRevision.model_validate(row) for row in rows]
 
@@ -332,7 +338,7 @@ async def conventions_drift(
     (403 for another tenant, 413 for a body over 4 MiB). Writes nothing.
     """
     structlog.contextvars.bind_contextvars(
-        audit_op_id=_OP_ID_CONVENTIONS_DRIFT, audit_op_class="read"
+        audit_op_id=_OP_ID_CONVENTIONS_DRIFT, audit_op_class="read", row_is_audit_query=False
     )
     content = await _read_file(request)
     try:

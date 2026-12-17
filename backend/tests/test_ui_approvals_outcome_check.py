@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
@@ -37,6 +38,7 @@ from tests.test_ui_approvals import (
     _TENANT_B,
     _authenticated_client,
     _bff_env,  # noqa: F401 -- autouse fixture: pins the BFF env for these tests
+    _checked_operator,  # noqa: F401 -- autouse fixture: a checked operator login by default
     _csrf_token,
     _operator,
     _seed_request,
@@ -299,7 +301,7 @@ def test_mark_as_checked_refusals_show_in_the_modal() -> None:
     session_id = _seed_session_sync(tenant_id=_TENANT_A)
     csrf = _csrf_token(session_id)
 
-    def post(rid: uuid.UUID, role: TenantRole, note: str = "checked") -> str:
+    def post(rid: uuid.UUID, role: TenantRole, note: str = "checked") -> tuple[int, str]:
         operator = _operator(tenant_id=_TENANT_A, role=role)
         with respx.mock(assert_all_called=False):
             client = _authenticated_client(session_id)
@@ -310,14 +312,19 @@ def test_mark_as_checked_refusals_show_in_the_modal() -> None:
                     data={"verdict": "happened", "note": note},
                     headers={CSRF_HEADER_NAME: csrf},
                 )
-        assert response.status_code == 200, response.text
-        return response.text
+        return response.status_code, response.text
 
-    assert "has no unknown outcome to check" in post(ran_ok, TenantRole.OPERATOR)
-    refused = post(uncertain, TenantRole.READ_ONLY)
-    assert "Your role is too low to mark approval requests as checked." in refused
-    assert "approver capability" not in refused
-    assert "Write what you checked" in post(uncertain, TenantRole.OPERATOR, note="  ")
+    def modal(rid: uuid.UUID, note: str = "checked") -> str:
+        code, body = post(rid, TenantRole.OPERATOR, note)
+        assert code == 200, body
+        return body
+
+    assert "has no unknown outcome to check" in modal(ran_ok)
+    # A Reader gets the 403 of REST before the modal is built.
+    code, refused = post(uncertain, TenantRole.READ_ONLY)
+    assert code == 403, refused
+    assert json.loads(refused) == {"detail": "insufficient_role"}
+    assert "Write what you checked" in modal(uncertain, note="  ")
     assert _load(uncertain).outcome_checked_at is None
 
 

@@ -122,7 +122,11 @@ async def _preview(op_id: str, params: dict[str, Any]) -> dict[str, Any]:
 async def test_caution_write_without_requires_approval_previews(
     stub_embedding_service: AsyncMock,
 ) -> None:
-    """A caution write that needs no approval still previews."""
+    """A caution write not set to wait still previews.
+
+    The caller has a token, so the call waits (#3980), and the preview says
+    so in both fields (#8170).
+    """
     await _register(stub_embedding_service, "demo.lab.create", safety_level="caution")
     params = {"name": "lab-a", "product": "demo"}
 
@@ -131,7 +135,8 @@ async def test_caution_write_without_requires_approval_previews(
     assert envelope["status"] == "ok"
     assert envelope["method"] == "COMPOSITE"
     assert envelope["redacted_body"] == params
-    assert envelope["requires_approval"] is False
+    assert envelope["requires_approval"] is True
+    assert envelope["policy_verdict"] == "needs-approval"
     assert isinstance(envelope["preview_hash"], str)
     assert envelope["plan_shown"] is True
     assert envelope["proposed_effect"]["params_echo"]["name"] == "lab-a"

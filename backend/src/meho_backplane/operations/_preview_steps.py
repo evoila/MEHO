@@ -19,7 +19,11 @@ run, because it never contacts the target. So it checks every listed step
 that is not a declared read (its own registered row declares the effect
 ``read``), and the call reads as covered only when each of them is. A
 declared read that writes or makes a credential (its declared class) is
-checked too, because the step gate makes it wait. That can say "waits"
+checked too, because the step gate makes it wait. For an agent's call the
+declared reads are checked as well, each at its own level, because an
+agent grant can ask approval for a read alone or refuse it (#8027); a
+read step that the step gate refuses previews as ``deny``, like a write
+step. That can say "waits"
 for a call that then does not need the step; it never says "runs at
 once" for a call whose step will wait.
 
@@ -72,6 +76,7 @@ from meho_backplane.operations.deny_reasons import (
 from meho_backplane.operations.governed_subops import steps_declared
 from meho_backplane.operations.write_steps import (
     WriteStep,
+    declared_read_steps,
     declared_write_steps,
 )
 from meho_backplane.policy.stamp import forget_rule, keep_rule, take_rule
@@ -129,6 +134,18 @@ async def _step_verdict(
     )
 
 
+async def _steps_to_check(operator: Operator, op_id: str, connector_id: str) -> list[WriteStep]:
+    """The steps the preview checks.
+
+    The write steps; for an agent's call the read steps too, because an
+    agent grant can ask approval for a read step alone or refuse it (#8027).
+    """
+    steps = await declared_write_steps(operator.tenant_id, op_id, connector_id)
+    if agent_acts(operator):
+        steps = [*steps, *await declared_read_steps(operator.tenant_id, op_id, connector_id)]
+    return steps
+
+
 async def preview_step_verdict(
     *,
     operator: Operator,
@@ -140,7 +157,10 @@ async def preview_step_verdict(
     """The verdict of the operation's write steps, or ``None`` when all may run.
 
     ``None`` also when the operation lists no steps. A denied step gives
-    ``DENY``; else a step that waits gives ``NEEDS_APPROVAL``. The reason
+    ``DENY``; else a step that waits gives ``NEEDS_APPROVAL``. For an
+    agent's call (:func:`agent_acts`) the declared read steps are checked
+    too, each at its own level, and they count like the write steps: an
+    agent grant can ask approval for a read alone or refuse it (#8027). The reason
     names the steps, and says both cases for a step that waits only in a
     protected realm. The steps come from
     :func:`~meho_backplane.operations.write_steps.declared_write_steps`, with
@@ -156,7 +176,7 @@ async def preview_step_verdict(
     waiting: list[str] = []
     realm_not_known: list[str] = []
     waiting_rule = None
-    for step in declared_write_steps(op_id, connector_id):
+    for step in await _steps_to_check(operator, op_id, connector_id):
         step_op_id = step.op_id
         verdict, reason = await _step_verdict(
             operator=operator,
@@ -218,14 +238,14 @@ def _undeclared_write_composite(descriptor: EndpointDescriptor) -> bool:
     )
 
 
-def has_steps_to_check(descriptor: EndpointDescriptor) -> bool:
-    """True when :func:`agent_step_refusal` has something to check for this operation.
+async def has_steps_to_check(tenant_id: Any, descriptor: EndpointDescriptor) -> bool:
+    """True when :func:`agent_step_refusal` has something to check for this operation and tenant.
 
     That is a listed write step, or a multi-step write that lists no steps.
     """
     connector_id = connector_key(descriptor.product, descriptor.version, descriptor.impl_id)
     return bool(
-        declared_write_steps(descriptor.op_id, connector_id)
+        await declared_write_steps(tenant_id, descriptor.op_id, connector_id)
     ) or _undeclared_write_composite(descriptor)
 
 
@@ -271,7 +291,7 @@ async def agent_step_refusal(
     op_id = descriptor.op_id
     if agent_acts(operator) and _undeclared_write_composite(descriptor):
         return _steps_not_declared_refusal(operator, descriptor)
-    for step in declared_write_steps(op_id, connector_id):
+    for step in await declared_write_steps(operator.tenant_id, op_id, connector_id):
         step_op_id = step.op_id
         verdict, reason = await _step_verdict(
             operator=operator, step=step, target=target, connector_id=connector_id

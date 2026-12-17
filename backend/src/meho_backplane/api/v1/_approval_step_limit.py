@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 evoila Group
 
-"""The per-person limit on the REST decision routes (#6218).
+"""The per-person limits on the REST approval routes (#6218).
 
 ``POST /api/v1/approvals/{id}/approve``, ``.../reject`` and ``.../decide``
 count each call of a person
@@ -9,6 +9,12 @@ count each call of a person
 Over the limit the route answers 429 with one plain sentence and a
 ``Retry-After`` header, before the body is read and before anything is
 decided. The request stays as it is.
+
+``POST /api/v1/approvals/{id}/touch-link`` makes a touch challenge row,
+so it counts as a started passkey touch
+(:func:`~meho_backplane.operations.approval_rate_limit.count_touch_start`,
+:func:`limit_touch_link`). Over the limit it answers 429 the same way and
+makes no row. When MEHO cannot count, it answers 503 and makes no row.
 
 FastAPI reads the body of a request before it runs the checks of the
 route. A body that is not JSON would so get its 422 before the call is
@@ -35,10 +41,12 @@ from meho_backplane.operations.approval_rate_limit import (
     TOO_MANY_APPROVAL_STEPS,
     ApprovalRateLimitAuditError,
     ApprovalRateLimitError,
+    ApprovalRateLimitUnavailableError,
     count_decision,
+    count_touch_start,
 )
 
-__all__ = ["CountedFirstRoute", "limit_decision_calls"]
+__all__ = ["CountedFirstRoute", "limit_decision_calls", "limit_touch_link"]
 
 _Handler = Callable[[Request], Coroutine[Any, Any, Response]]
 
@@ -54,22 +62,45 @@ async def limit_decision_calls(operator: Operator = Depends(verify_jwt_and_bind)
     try:
         await count_decision(operator)
     except (ApprovalRateLimitError, ApprovalRateLimitAuditError) as exc:
-        structlog.contextvars.bind_contextvars(
-            audit_op_id=RATE_LIMITED_PATH,
-            audit_op_class="write",
-            audit_outcome="refused",
-            audit_error={"exception_class": type(exc).__name__},
-        )
-        if isinstance(exc, ApprovalRateLimitAuditError):
-            raise HTTPException(
-                status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=AUDIT_WRITE_FAILED,
-            ) from exc
+        raise _refusal(exc) from exc
+
+
+async def limit_touch_link(operator: Operator) -> None:
+    """Count a new touch link as a started touch; refuse it over the limit.
+
+    429 over the limit, 500 ``audit_write_failed`` when the audit row of
+    the refusal cannot be written, 503 when MEHO cannot count (Valkey is
+    away). The caller makes no challenge row then.
+    """
+    try:
+        await count_touch_start(operator)
+    except ApprovalRateLimitUnavailableError as exc:
         raise HTTPException(
-            status_code=http_status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=TOO_MANY_APPROVAL_STEPS,
-            headers={"Retry-After": str(exc.retry_after_seconds)},
+            status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
+    except (ApprovalRateLimitError, ApprovalRateLimitAuditError) as exc:
+        raise _refusal(exc) from exc
+
+
+def _refusal(exc: ApprovalRateLimitError | ApprovalRateLimitAuditError) -> HTTPException:
+    """The answer of a refused step, with the audit keys of the refusal bound."""
+    structlog.contextvars.bind_contextvars(
+        audit_op_id=RATE_LIMITED_PATH,
+        audit_op_class="write",
+        row_is_audit_query=False,
+        audit_outcome="refused",
+        audit_error={"exception_class": type(exc).__name__},
+    )
+    if isinstance(exc, ApprovalRateLimitAuditError):
+        return HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=AUDIT_WRITE_FAILED,
+        )
+    return HTTPException(
+        status_code=http_status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=TOO_MANY_APPROVAL_STEPS,
+        headers={"Retry-After": str(exc.retry_after_seconds)},
+    )
 
 
 async def _no_answer() -> None:

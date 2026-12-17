@@ -9,6 +9,47 @@ for each breaking one.
 MEHO is under active development. Each release below links to its full
 notes.
 
+## [v0.50.3](https://github.com/evoila/meho/releases/tag/v0.50.3) — 2026-12-16
+
+- **Container image security fix (`CVE-2026-150246`).** Upgrades Debian
+  `login.defs` and `passwd` (`shadow >= 1:4.17.5-0+deb13u1`) in the runtime
+  container image to address the Trivy security finding and allow the container
+  image to publish with all `v0.50.2` improvements.
+- **Policy decision record aligned with `0.50`.** Updates the policy model
+  decision record to match shipped `0.50` behavior for connector package
+  operations with missing attributes and declared steps without stored rows.
+- **Before the upgrade.** No new database migration since `v0.50.2` (schema
+  head stays `0211`). If you are upgrading from `v0.50.1` or earlier, back up
+  the database first and follow the `v0.50.2` upgrade steps below.
+
+## [v0.50.2](https://github.com/evoila/meho/releases/tag/v0.50.2) — 2026-12-16
+
+- **Policy and run-approvals pages in the web console.** View, diff, import,
+  and explain the tenant policy file on `/ui/policy`, and list, inspect,
+  approve, or revoke run approvals on `/ui/run-approvals`.
+- **Fast policy imports on large catalogs.** Policy validate skips the
+  run-list sweep, and policy diff and import batch database reads up front
+  instead of querying per operation, cutting multi-minute imports and log
+  floods on installs with thousands of operations.
+- **Pending approvals stay newest-first.** The Pending approvals list now
+  starts newest-first by default and the slide-out bell panel is always
+  newest-first; oldest-first ordering applies on the Pending list only when
+  filtering a specific change ticket (`work_ref`) with two or more pending
+  requests or picking `oldest` explicitly.
+- **Patch version imports keep safety rules.** Importing an API file under a
+  patch label (such as `9.0.2`) now applies the matching catalog version's
+  safety rules (`9.0`) without changing the connector name or grants, and
+  refuses labels that match no catalog version.
+- **Cleaner CLI and zero legacy built-in pins.** `meho version` and
+  `meho login` now decode numeric settings in `/version` so false read
+  warnings stop and skew/test-mode warnings show again, all 73 remaining
+  built-in `AS_ON_MAIN` exception pins are removed (`0` left), and dead
+  pre-0.50 policy evaluator modules are deleted.
+- **Before the upgrade.** Back up the database first: the upgrade runs 1
+  database migration (schema head becomes `0211`). If you previously
+  imported an API file under a patch version label, re-import it once under
+  the same label so stored operations pick up the catalog's safety rules.
+
 ## [v0.50.1](https://github.com/evoila/meho/releases/tag/v0.50.1) — 2026-12-15
 
 - **Scoped agent rules enforced at call time.** Connector- and role-scoped

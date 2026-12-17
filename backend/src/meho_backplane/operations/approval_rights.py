@@ -40,13 +40,18 @@ The answer is a read. It writes nothing.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from enum import StrEnum
 
+import structlog
+
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
+from meho_backplane.operations.approval_deciders import CANNOT_TELL
 from meho_backplane.operations.approval_queue import (
     POLICY_NOT_READABLE_RULE,
+    ApprovalCardUnreadableError,
     ApprovalGroupForbiddenError,
     ApprovalRoleFloorError,
     ApproveDecision,
@@ -58,6 +63,7 @@ from meho_backplane.operations.approval_queue import (
     _check_reviewer_role,
     check_may_decide,
 )
+from meho_backplane.operations.grant_approval import nobody_approves_on_policy
 
 __all__ = [
     "WEB_APPROVAL_HINT",
@@ -65,11 +71,15 @@ __all__ = [
     "ApproveRightReason",
     "approve_right",
     "approve_right_any_status",
+    "approve_right_on_list",
+    "cannot_run_on_list",
     "decide_refusal",
     "refusal_when_change_cannot_run",
     "right_when_card_cannot_be_read",
     "self_approval_confirmation",
 ]
+
+_log = structlog.get_logger(__name__)
 
 #: Ends every approve refusal, on the command line and in the web interface.
 WEB_APPROVAL_HINT = (
@@ -104,6 +114,10 @@ class ApproveRightReason(StrEnum):
     * ``policy_not_readable`` — a stored part of the policy cannot be read,
       so only a Platform Admin may approve until a Platform Admin stores
       the policy again.
+    * ``cannot_run`` — the change cannot run any more, so nobody can
+      approve it: for example a policy import whose stored policy changed
+      after it was asked for. Only the approvals list and the "approve in
+      order" window give it (:func:`approve_right_on_list`).
     """
 
     OK = "ok"
@@ -116,6 +130,7 @@ class ApproveRightReason(StrEnum):
     NOT_PENDING = "not_pending"
     CANNOT_TELL = "cannot_tell"
     POLICY_NOT_READABLE = "policy_not_readable"
+    CANNOT_RUN = "cannot_run"
 
 
 @dataclass(frozen=True)
@@ -207,6 +222,52 @@ def approve_right_any_status(
     return _right(operator, request, policy, check_pending=False)
 
 
+def approve_right_on_list(
+    operator: Operator, request: ApprovalRequest, *, policy: ApprovePolicy
+) -> ApproveRight:
+    """:func:`approve_right`, and no approve for a request that cannot run now.
+
+    The approvals list and the "approve in order" window ask it for each row.
+    A request whose operation says, from the stored policy files in *policy*,
+    that it cannot run (a policy import planned against a policy that changed
+    since) is refused for every person, with that reason in plain words
+    (``cannot_run``). *policy* is read once for the whole list, so the list
+    reads nothing per row. When the check fails, MEHO cannot tell, and the
+    answer is a refusal too. The approve still runs the whole check at the
+    click. A refusal the approve gives before it reads the request stays.
+
+    The request window does not ask it: there a person who may decide a
+    request that cannot run can still reject it.
+    """
+    right = approve_right(operator, request, policy=policy)
+    if right.reason in _BEFORE_THE_REQUEST:
+        return right
+    refusal = cannot_run_on_list(request, operator.tenant_id, policy)
+    if refusal is None:
+        return right
+    return _refused(ApproveRightReason.CANNOT_RUN, refusal)
+
+
+def cannot_run_on_list(
+    request: ApprovalRequest, tenant_id: uuid.UUID, policy: ApprovePolicy
+) -> str | None:
+    """Why nobody can approve *request* now, from the stored policy files, or ``None``.
+
+    *policy* is the stored policy files of *tenant_id*, read once for the
+    whole list. A request of another tenant, or a check that fails, gives
+    :data:`~meho_backplane.operations.approval_deciders.CANNOT_TELL`: MEHO
+    never offers an approve it is not sure of. Reads nothing.
+    """
+    try:
+        # *policy* holds the stored policy of *tenant_id* only.
+        if request.tenant_id != tenant_id:
+            raise ValueError("the request is not of the tenant whose policy was read")
+        return nobody_approves_on_policy(request, policy.install, policy.tenant)
+    except Exception:
+        _log.warning("cannot_run_on_list_cannot_tell", op_id=request.op_id, exc_info=True)
+        return CANNOT_TELL
+
+
 #: The refusals the approve gives before it reads anything of the request.
 _BEFORE_THE_REQUEST: frozenset[ApproveRightReason] = frozenset(
     {
@@ -284,6 +345,8 @@ def _right(
         )
     try:
         decision = check_may_decide(operator, request, policy)
+    except ApprovalCardUnreadableError as exc:
+        return _refused(ApproveRightReason.CANNOT_TELL, exc.reason_text)
     except SelfApprovalForbiddenError as exc:
         return _refused(_reason_of(exc.rule, ApproveRightReason.OWN_CHANGE), exc.reason_text)
     except ApprovalGroupForbiddenError as exc:

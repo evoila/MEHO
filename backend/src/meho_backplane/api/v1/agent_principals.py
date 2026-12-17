@@ -52,7 +52,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi import status as http_status
 from pydantic import BaseModel, ConfigDict
 
-from meho_backplane.agents.grant_sets import audit_fields
+from meho_backplane.agents.grant_sets import audit_fields, writes_rows
 from meho_backplane.auth.agent_principals import (
     NAME_MAX_LENGTH,
     AgentPrincipalCreate,
@@ -68,6 +68,7 @@ from meho_backplane.auth.keycloak_admin import (
 )
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import require_human_principal, require_role
+from meho_backplane.operations.grant_touch import refuse_grant_change_without_touch
 from meho_backplane.scheduler.vault_credentials import (
     SCHEDULER_VAULT_TOKEN_INVALID_DETAIL,
     SchedulerVaultBrokerError,
@@ -148,6 +149,7 @@ async def list_agent_principals(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AgentPrincipalService()
     principals = await service.list_(
@@ -168,6 +170,7 @@ async def show_agent_principal(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AgentPrincipalService()
     entry = await service.get(operator.tenant_id, name)
@@ -194,14 +197,19 @@ async def register_agent_principal(
     ``tenant_admin`` only. Returns 409 on duplicate ``(tenant, name)``.
     Returns 503 when Keycloak admin is not configured. Returns 422 when
     the starting grant pick is missing (``starting_grants_required``) or
-    names a target that does not resolve; nothing is created then.
+    names a target that does not resolve; nothing is created then. With
+    ``APPROVAL_PRESENCE_TOUCH=required`` a pick that adds grants gets 401
+    ``touch_required`` and nothing is created (``set='none'`` works).
     """
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["register"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_principal_name=body.name,
         **audit_fields(body.starting_grants),
     )
+    if writes_rows(body.starting_grants):
+        refuse_grant_change_without_touch()
     service = AgentPrincipalService()
     try:
         return await service.register(
@@ -255,6 +263,7 @@ async def revoke_agent_principal(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["revoke"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_principal_name=name,
     )
     service = AgentPrincipalService()

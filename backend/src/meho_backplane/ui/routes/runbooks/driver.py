@@ -274,6 +274,7 @@ async def _advance(
         tenant_id=str(session.tenant_id),
         audit_op_id="runbook.next_step",
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     try:
         result = await service.next_step(
@@ -430,6 +431,7 @@ async def _abort(
         tenant_id=str(session.tenant_id),
         audit_op_id="runbook.abort",
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     try:
         result = await service.abort_run(
@@ -520,6 +522,7 @@ async def _reassign(
         tenant_id=str(session.tenant_id),
         audit_op_id="runbook.reassign",
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     try:
         await service.reassign_run(

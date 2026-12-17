@@ -55,7 +55,6 @@ from tests.test_reader_change_refused import (
     _CONNECTOR,
     _KINDS,
     _PARAMS,
-    _PLAIN_MCP,
     _READ_OP,
     _READERS,
     _REST_BODY,
@@ -225,7 +224,7 @@ async def test_every_built_in_write_counts_as_a_change(monkeypatch: pytest.Monke
     for row in writes:
         # The level of the row does not matter: a write is a change also at ``safe``.
         row.safety_level, row.requires_approval = "safe", False
-        if not asks_for_change(row, {}):
+        if not await asks_for_change(None, row, {}):
             missed.append(row.op_id)
     assert missed == []
 
@@ -245,7 +244,6 @@ async def test_a_reader_credential_read_is_a_change_unless_it_shows_no_secret_va
 
 # --- The general call doors look the operation up ----------------------------------------
 
-_PLAIN_REST = {"detail": READER_CHANGE_CODE}
 _UNKNOWN_OP = "vault.reader.no_such_operation"
 
 
@@ -267,20 +265,19 @@ async def test_the_rest_call_route_looks_the_operation_up_for_a_reader(
     ac, key = client
     headers = _reader_tokens(key)[login]
     await _seed_vault_target()
-    expected = {
-        _READ_OP: _PLAIN_REST,
-        _UNKNOWN_OP: _PLAIN_REST,
-        _KINDS["write_caution"][0]: _REST_BODY,
-        _SAFE_WRITE: _REST_BODY,
-        _CREDENTIAL_READ: _REST_BODY,
-    }
-
-    for op_id, body in expected.items():
+    for op_id in (_KINDS["write_caution"][0], _SAFE_WRITE, _CREDENTIAL_READ):
         response = await ac.post("/api/v1/operations/call", json=_call_body(op_id), headers=headers)
         assert response.status_code == 403, (op_id, response.text)
-        assert response.json() == body, op_id
-
+        assert response.json() == _REST_BODY, op_id
     await _assert_nothing_stored_or_run()
+
+    # A read, and an operation the door cannot find, go on to the policy gate.
+    for op_id in (_READ_OP, _UNKNOWN_OP):
+        response = await ac.post("/api/v1/operations/call", json=_call_body(op_id), headers=headers)
+        assert response.status_code == 200, (op_id, response.text)
+        assert response.json()["extras"].get("error_code") != READER_CHANGE_CODE, op_id
+    assert _RUNS in ([], [_READ_OP])
+    assert await _count(ApprovalRequest) == 0
 
 
 @pytest.mark.parametrize("login", ["person_token", "service", "agent"])
@@ -292,20 +289,19 @@ async def test_call_operation_looks_the_operation_up_for_a_reader(
 ) -> None:
     ac, _ = client
     mcp_as(_READERS[login])
-    expected = {
-        _READ_OP: _PLAIN_MCP,
-        _UNKNOWN_OP: _PLAIN_MCP,
-        _KINDS["write_caution"][0]: _ANSWER,
-        _SAFE_WRITE: _ANSWER,
-        _CREDENTIAL_READ: _ANSWER,
-    }
-
-    for op_id, message in expected.items():
+    for op_id in (_KINDS["write_caution"][0], _SAFE_WRITE, _CREDENTIAL_READ):
         body = await _mcp_call(ac, "call_operation", _call_body(op_id))
         assert body["error"]["code"] == INVALID_PARAMS, body
-        assert body["error"]["message"] == message, op_id
-
+        assert body["error"]["message"] == _ANSWER, op_id
     await _assert_nothing_stored_or_run()
+
+    # A read, and an operation the door cannot find, go on to the policy gate.
+    for op_id in (_READ_OP, _UNKNOWN_OP):
+        body = await _mcp_call(ac, "call_operation", _call_body(op_id))
+        content = body["result"]["structuredContent"]
+        assert content["extras"].get("error_code") != READER_CHANGE_CODE, (op_id, body)
+    assert _RUNS in ([], [_READ_OP])
+    assert await _count(ApprovalRequest) == 0
 
 
 @pytest.mark.usefixtures("safe_kinds")
@@ -361,8 +357,8 @@ async def test_the_rest_call_route_answers_a_body_that_is_not_a_json_object(
         headers={**_token(key, "operator-person", role=TenantRole.OPERATOR), **type_header},
     )
 
-    assert reader.status_code == 403, reader.text
-    assert reader.json() == _PLAIN_REST
+    # The role check names no operation in such a body: a Reader goes on like an Operator.
+    assert reader.status_code == 422, reader.text
     assert operator.status_code == 422, operator.text
     await _assert_nothing_stored_or_run()
 

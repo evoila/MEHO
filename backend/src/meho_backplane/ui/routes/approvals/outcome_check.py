@@ -31,12 +31,13 @@ from meho_backplane.operations.approval_queue import (
     ApprovalNotFoundError,
     UnauthorizedApprovalError,
 )
-from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
+from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.routes.approvals import routes as _routes
+from meho_backplane.ui.routes.approvals.access import require_ui_approvals_access
 
 __all__ = ["build_outcome_check_router"]
 
-_require_session = Depends(require_ui_session)
+_require_session = Depends(require_ui_approvals_access)
 
 #: The refusal text per service error. The approval-not-found case is not
 #: here: the modal cannot be shown for it, so it stays a 404.

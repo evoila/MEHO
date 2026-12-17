@@ -6,8 +6,8 @@
 
   The modal body the app-shell bell opens (``hx-get /ui/approvals`` swapped
   into ``#meho-approvals-modal``). Lists this tenant's pending requests
-  newest-first -- or oldest-first when a change ticket (``work_ref``) has two
-  or more pending requests, so a chain reads in the order it was sent; each
+  newest-first, so a new request shows at the top. When a change ticket
+  (``work_ref``) has two or more pending requests, each
   such row shows "Step k of N" for its change ticket (#3596). Each row's
   "Review" button swaps the same modal container
   with the request-detail + approve/deny fragment (``hx-get
