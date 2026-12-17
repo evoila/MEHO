@@ -174,9 +174,14 @@ async def test_the_console_shows_the_tenant_data_to_no_one_but_a_platform_admin(
     client.cookies.clear()
 
     for name, page in pages.items():
+        assert not names_b(page.text), name
+        if role is TenantRole.READ_ONLY:
+            # A plain read_only person has no right to read approvals at all.
+            assert page.status_code == 403, (name, page.text)
+            assert page.json() == {"detail": "insufficient_role"}, name
+            continue
         assert page.status_code == 200, (name, page.text)
         assert POLICY_APPLY_OP_ID in page.text, name
-        assert not names_b(page.text), name
 
 
 @pytest.mark.asyncio
