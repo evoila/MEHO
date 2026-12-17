@@ -692,7 +692,13 @@ principal then reads every target again.
 **The check** (`_validate.py::_non_agent_verdict`, via
 `service_read_scopes.read_scope_denial`). It runs for a service principal
 on a call that would run at once: a `safe` operation, or a read-only
-`caution` operation (`GET` / `HEAD`). When the principal has a scope and
+`caution` operation (`GET` / `HEAD`). It also runs for a read that a
+standing grant or a run approval covers: a cover never widens the targets
+the principal may read (`decide_call._read_scope_refusal`). A read is a
+call with the HTTP method `GET` or `HEAD` (a `safe` call with no method),
+or a call whose row declares a read that changes nothing. The refused
+call does not use the cover: no `approval.decision` row is written. When
+the principal has a scope and
 no entry covers the call's target, the verdict is `deny`. The result has
 `status=denied` and the stable error code `read_scope_denied`; the reason
 names the target and the principal and says how a person changes the
@@ -716,9 +722,9 @@ What the scope does not change:
 - A principal without a scope gets exactly today's verdicts.
 - A person (`principal_kind=user`) and an agent login are never limited by
   a scope row. Agent logins already have `deny` grants.
-- Read steps inside a multi-step operation run as today. The gate checks
-  the multi-step operation itself, with its own target; the steps inside
-  it do not go through the gate again.
+- A step of a multi-step operation that goes through the step gate
+  (`composite.enforce_subop_policy`) gets the same check as the direct
+  call, also under a run approval.
 
 **Who writes it.** Only a person, like a grant: set and clear carry
 `require_human_principal`; a token of an agent, a service principal or a

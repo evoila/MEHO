@@ -41,7 +41,9 @@ The order:
    stored.
 4. **A cover.** A waiting call of a service login may run under a live
    standing grant or a live run approval, by level only: never at
-   ``destructive``.
+   ``destructive``. The read scope of the service login is asked for every
+   read, also under a cover: a read outside the scope is refused
+   (``model:read_scope``), and the cover is not used.
 5. **A check of the call's input.** An operation can register a check of
    its params that says the call needs a person
    (:func:`~meho_backplane.operations.grant_cover_check.grant_cover_refusal`):
@@ -536,6 +538,8 @@ async def _cover(facts: CallFacts, inputs: _Inputs) -> tuple[Cover, str] | None:
         facts.operator, facts.descriptor, facts.target, facts.connector_id, facts.params
     ):
         return None
+    # A read the scope refuses is refused at the run (:func:`_run`): the cover is not used.
+    scope_refuses = await _read_scope_refusal(facts, covered=True) is not None
     target_id_str = str(getattr(facts.target, "id", None)) if facts.target is not None else None
     cleared = await _grant_or_run_approval(
         operator=facts.operator,
@@ -545,7 +549,7 @@ async def _cover(facts: CallFacts, inputs: _Inputs) -> tuple[Cover, str] | None:
         target_id_str=target_id_str,
         preview_hash=facts.preview_hash,
         params=facts.params,
-        decide_only=facts.decide_only,
+        decide_only=facts.decide_only or scope_refuses,
         level=inputs.level.level,
         policy=inputs.approve_policy,
         refused=inputs.refused_run_approvals,
@@ -636,15 +640,32 @@ async def _answer(
     return stricter(answer, own), cover_reason
 
 
+async def _read_scope_refusal(facts: CallFacts, *, covered: bool) -> str | None:
+    """Why the read scope of a service login refuses this call, or ``None``.
+
+    The scope is asked for every call of a service login that runs at once.
+    Under a standing grant or a run approval (*covered*) it is asked for a
+    read: a cover never widens the targets the login may read. A change under
+    a cover keeps the rules of the cover. A call is a read when its HTTP
+    method is ``GET`` or ``HEAD`` (a ``safe`` call with no method), or when
+    its row declares a read that changes nothing.
+    """
+    from meho_backplane.operations._validate import _is_mutating, _service_read_scope_denial
+    from meho_backplane.operations.declared_effects import row_says_read
+
+    if facts.operator.principal_kind is not PrincipalKind.SERVICE:
+        return None
+    if covered and _is_mutating(facts.descriptor) and not row_says_read(facts.descriptor):
+        return None
+    return await _service_read_scope_denial(operator=facts.operator, target=facts.target)
+
+
 async def _run(
     facts: CallFacts, answer: ModelAnswer, cover_reason: str | None, level: LevelInForce
 ) -> CallDecision:
-    from meho_backplane.operations._validate import _service_read_scope_denial
-
-    if facts.operator.principal_kind is PrincipalKind.SERVICE and cover_reason is None:
-        denial = await _service_read_scope_denial(operator=facts.operator, target=facts.target)
-        if denial is not None:
-            return _refuse("model:read_scope", denial, level)
+    denial = await _read_scope_refusal(facts, covered=cover_reason is not None)
+    if denial is not None:
+        return _refuse("model:read_scope", denial, level)
     _stamp(answer.rule, "run", level)
     return CallDecision(PermissionVerdict.AUTO_EXECUTE, cover_reason, answer.rule, level)
 
