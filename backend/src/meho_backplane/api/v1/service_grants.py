@@ -96,11 +96,6 @@ _require_operator = Depends(require_role(TenantRole.OPERATOR))
 #: the plain role check.
 _require_human = Depends(require_human_principal)
 
-#: The passkey touch gate on create and revoke (#6220). With
-#: ``APPROVAL_PRESENCE_TOUCH=required`` both answer 401 ``touch_required``
-#: with the console page of the touch, because only the console makes it.
-_require_touch = Depends(refuse_grant_change_without_touch)
-
 _GRANT_OP_IDS: Final[dict[str, str]] = {
     "list": "service_grant.list",
     "show": "service_grant.show",
@@ -164,7 +159,7 @@ async def show_grant(
     "",
     response_model=ServiceGrantRead,
     status_code=http_status.HTTP_201_CREATED,
-    dependencies=[_require_human, _require_touch],
+    dependencies=[_require_human],
 )
 async def create_grant(
     payload: ServiceGrantCreate,
@@ -194,6 +189,8 @@ async def create_grant(
     ``touch_required``: create the grant in the web console with a
     passkey touch (``detail.touch_url``).
     """
+    # After the sign-in and role checks, so a caller without them gets 401/403 first.
+    refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["create"],
         audit_op_class="write",
@@ -230,7 +227,7 @@ async def create_grant(
 @router.delete(
     "/{grant_id}",
     status_code=http_status.HTTP_204_NO_CONTENT,
-    dependencies=[_require_human, _require_touch],
+    dependencies=[_require_human],
 )
 async def revoke_grant(
     grant_id: Annotated[UUID, Path()],
@@ -259,6 +256,8 @@ async def revoke_grant(
     ``touch_required``: revoke the grant in the web console with a
     passkey touch (``detail.touch_url``).
     """
+    # After the sign-in and role checks, so a caller without them gets 401/403 first.
+    refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["revoke"],
         audit_op_class="write",

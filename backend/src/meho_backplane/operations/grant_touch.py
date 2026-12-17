@@ -141,8 +141,13 @@ def grant_card(
 
     A create carries the checked grant *fields* (the ``model_dump`` of the
     create schema, in JSON mode). A delete carries the *grant_id*. The text
-    is the same for the same change, so its hash names the change.
+    is the same for the same change, so its hash names the change. An
+    unknown *kind* or *action* raises :class:`ValueError`.
     """
+    if kind not in ("agent", "service"):
+        raise ValueError("a grant card names an agent or a service grant")
+    if action not in ("create", "revoke"):
+        raise ValueError("a grant card names a create or a revoke")
     if action == "create":
         if fields is None or grant_id is not None:
             raise ValueError("a create names the grant fields and no grant id")
@@ -153,8 +158,15 @@ def grant_card(
 
 
 def read_grant_card(card: str) -> dict[str, Any]:
-    """The grant change of a card made by :func:`grant_card`."""
-    value = json.loads(card)
+    """The grant change of a card made by :func:`grant_card`.
+
+    Text that is not a JSON object raises :class:`ValueError`, also JSON
+    nested too deep to read.
+    """
+    try:
+        value = json.loads(card)
+    except RecursionError as exc:
+        raise ValueError("a grant card is nested too deep") from exc
     if not isinstance(value, dict):
         raise ValueError("a grant card is a JSON object")
     return value

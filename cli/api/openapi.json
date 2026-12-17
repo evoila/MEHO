@@ -10397,7 +10397,7 @@
           "agents"
         ],
         "summary": "Create Agent",
-        "description": "Create one agent definition under the operator's tenant.\n\n``tenant_admin`` only. A duplicate ``(tenant, name)`` returns 409\n``agent_already_exists`` (the per-tenant name natural-key contract\nthe ``agent_definition_tenant_name_idx`` unique index enforces).\nThe system prompt / toolset content is never bound to the audit row;\nonly the agent name and the starting grant pick are. A missing pick\n(while the agent has no grant) or an unknown target name returns 422\nand writes nothing. A pick only adds grants and never takes one away;\nto narrow an agent that already has a wider grant, revoke that grant\n(``meho agent grant revoke``). A pick that adds grants is for a\nperson only, the same rule as the grant routes: an agent, service or\nrunner login gets 403 ``human_principal_required``.\nThe answer lists the live grants of the agent in ``live_grants``.",
+        "description": "Create one agent definition under the operator's tenant.\n\n``tenant_admin`` only. A duplicate ``(tenant, name)`` returns 409\n``agent_already_exists`` (the per-tenant name natural-key contract\nthe ``agent_definition_tenant_name_idx`` unique index enforces).\nThe system prompt / toolset content is never bound to the audit row;\nonly the agent name and the starting grant pick are. A missing pick\n(while the agent has no grant) or an unknown target name returns 422\nand writes nothing. A pick only adds grants and never takes one away;\nto narrow an agent that already has a wider grant, revoke that grant\n(``meho agent grant revoke``). A pick that adds grants is for a\nperson only, the same rule as the grant routes: an agent, service or\nrunner login gets 403 ``human_principal_required``. With\n``APPROVAL_PRESENCE_TOUCH=required`` such a pick gets 401\n``touch_required`` and nothing is written (``set='none'`` works).\nThe answer lists the live grants of the agent in ``live_grants``.",
         "operationId": "create_agent_api_v1_agents_post",
         "parameters": [
           {
@@ -10687,7 +10687,7 @@
           "agent-principals"
         ],
         "summary": "Register Agent Principal",
-        "description": "Register a new agent principal (creates Keycloak client + DB row).\n\n``tenant_admin`` only. Returns 409 on duplicate ``(tenant, name)``.\nReturns 503 when Keycloak admin is not configured. Returns 422 when\nthe starting grant pick is missing (``starting_grants_required``) or\nnames a target that does not resolve; nothing is created then.",
+        "description": "Register a new agent principal (creates Keycloak client + DB row).\n\n``tenant_admin`` only. Returns 409 on duplicate ``(tenant, name)``.\nReturns 503 when Keycloak admin is not configured. Returns 422 when\nthe starting grant pick is missing (``starting_grants_required``) or\nnames a target that does not resolve; nothing is created then. With\n``APPROVAL_PRESENCE_TOUCH=required`` a pick that adds grants gets 401\n``touch_required`` and nothing is created (``set='none'`` works).",
         "operationId": "register_agent_principal_api_v1_agent_principals_post",
         "parameters": [
           {
@@ -21398,7 +21398,7 @@
           "ui-grants"
         ],
         "summary": "Grant Touch Start",
-        "description": "Send the browser to Keycloak for the touch of *challenge_id*.",
+        "description": "Send the browser to Keycloak for the touch of *challenge_id*.\n\nNo answer here makes a challenge row: a bad card is 422 or 404, an\nended challenge gets the closed window, and a refused start or a\nKeycloak error shows the same card again.",
         "operationId": "grant_touch_start_ui_grants_touch_start_post",
         "requestBody": {
           "content": {

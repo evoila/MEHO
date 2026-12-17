@@ -16,7 +16,9 @@ after a good touch for exactly that change (:mod:`.grant_touch`).
 
 from __future__ import annotations
 
+import hmac
 from datetime import UTC, datetime
+from typing import Final
 from uuid import UUID
 
 import structlog
@@ -38,6 +40,7 @@ from meho_backplane.operations.grant_touch import (
     GrantKind,
     grant_card,
     grant_touch_required,
+    read_grant_card,
 )
 from meho_backplane.operations.service_grant_schemas import (
     ServiceGrantCreate,
@@ -359,7 +362,7 @@ async def _create(
         if grant_touch_required():
             # The grant is made after a good passkey touch for exactly these fields.
             grant_kind: GrantKind = "agent" if kind == "agent" else "service"
-            card = grant_card(grant_kind, "create", fields=payload.model_dump(mode="json"))
+            card = _card_of(grant_kind, payload)
             return await render_grant_touch_card(request, session, operator, card)
         await _write_create(kind, payload, session, operator)
     except (
@@ -464,11 +467,72 @@ async def _revoke(
         ):
             raise HTTPException(status_code=404, detail="grant_not_found")
         revoke_kind: GrantKind = "agent" if kind == "agent" else "service"
-        card = grant_card(revoke_kind, "revoke", grant_id=grant_id)
+        card = _card_of(revoke_kind, grant_id)
         return await render_grant_touch_card(request, session, operator, card)
     if not await _write_revoke(kind, grant_id, session):
         raise HTTPException(status_code=404, detail="grant_not_found")
     return HTMLResponse(status_code=204, headers={"HX-Redirect": "/ui/grants"})
+
+
+#: The keys of a grant card, by its action (:func:`grant_card`).
+_CARD_KEYS: Final[dict[str, frozenset[str]]] = {
+    "create": frozenset({"kind", "action", "grant"}),
+    "revoke": frozenset({"kind", "action", "grant_id"}),
+}
+
+_CARD_INVALID: Final[str] = "MEHO did not make the grant change: it is not a valid grant change."
+
+
+def _read_change(
+    change: dict[str, object],
+) -> tuple[GrantKind, AgentGrantCreate | ServiceGrantCreate | UUID]:
+    """The kind and the checked content of a grant card's change.
+
+    A create gives its checked create fields, a revoke its grant id. A
+    change that MEHO does not make (another kind or action, other keys,
+    fields the create form refuses, a grant id that is no UUID) raises
+    :class:`GrantChangeError` 422.
+    """
+    kind = change.get("kind")
+    action = change.get("action")
+    keys = _CARD_KEYS.get(action) if isinstance(action, str) else None
+    if kind not in ("agent", "service") or keys is None or set(change) != keys:
+        raise GrantChangeError(422, _CARD_INVALID)
+    grant_kind: GrantKind = "agent" if kind == "agent" else "service"
+    try:
+        if action == "revoke":
+            return grant_kind, UUID(str(change["grant_id"]))
+        schema = AgentGrantCreate if grant_kind == "agent" else ServiceGrantCreate
+        return grant_kind, schema.model_validate(change["grant"])
+    except (ValidationError, ValueError) as exc:
+        raise GrantChangeError(422, _CARD_INVALID) from exc
+
+
+def _card_of(kind: GrantKind, change: AgentGrantCreate | ServiceGrantCreate | UUID) -> str:
+    """The canonical card of a checked grant change (:func:`grant_card`)."""
+    if isinstance(change, UUID):
+        return grant_card(kind, "revoke", grant_id=change)
+    return grant_card(kind, "create", fields=change.model_dump(mode="json"))
+
+
+async def _check_card(session: UISessionContext, card: str) -> None:
+    """Check a grant card the browser sent back, before a touch starts.
+
+    The card must be one MEHO makes: a valid change (:func:`_read_change`)
+    whose canonical text is exactly *card*, so the person saw what is
+    checked. A revoke must name a grant of the session's tenant. Else
+    :class:`GrantChangeError`: 422 for a card MEHO did not make, 404 for a
+    grant that is not there.
+    """
+    try:
+        change = read_grant_card(card)
+    except ValueError as exc:
+        raise GrantChangeError(422, _CARD_INVALID) from exc
+    kind, checked = _read_change(change)
+    if not hmac.compare_digest(_card_of(kind, checked).encode(), card.encode()):
+        raise GrantChangeError(422, _CARD_INVALID)
+    if isinstance(checked, UUID) and not await _grant_exists(kind, checked, session.tenant_id):
+        raise GrantChangeError(404, "MEHO did not revoke the grant: it is not there.")
 
 
 async def _apply_change(
@@ -478,32 +542,23 @@ async def _apply_change(
 
     The change is the one the person saw on the touch card, checked
     against the hash of the touch. A refused change raises
-    :class:`~meho_backplane.ui.routes.grant_touch.GrantChangeError`.
+    :class:`~meho_backplane.ui.routes.grant_touch.GrantChangeError`: 422
+    for a change MEHO does not make, 404 for a grant that is gone.
     """
-    kind = str(change.get("kind"))
-    if change.get("action") == "revoke":
+    kind, checked = _read_change(change)
+    if isinstance(checked, UUID):
         bind_op = "agent.grant.revoke" if kind == "agent" else "service_grant.revoke"
         structlog.contextvars.bind_contextvars(audit_op_id=bind_op, audit_op_class="write")
-        if not await _write_revoke(kind, UUID(str(change.get("grant_id"))), session):
+        if not await _write_revoke(kind, checked, session):
             raise GrantChangeError(404, "MEHO did not revoke the grant: it is not there anymore.")
         return
-    fields = change.get("grant")
+    if kind == "agent":
+        structlog.contextvars.bind_contextvars(
+            audit_op_id="agent.grant.create", audit_op_class="write"
+        )
     try:
-        payload: AgentGrantCreate | ServiceGrantCreate
-        if kind == "agent":
-            structlog.contextvars.bind_contextvars(
-                audit_op_id="agent.grant.create", audit_op_class="write"
-            )
-            payload = AgentGrantCreate.model_validate(fields)
-        else:
-            payload = ServiceGrantCreate.model_validate(fields)
-        await _write_create(kind, payload, session, operator)
-    except (
-        ValidationError,
-        AgentGrantValidationError,
-        ServiceGrantValidationError,
-        ValueError,
-    ) as exc:
+        await _write_create(kind, checked, session, operator)
+    except (AgentGrantValidationError, ServiceGrantValidationError, ValueError) as exc:
         message = getattr(exc, "message", None) or str(exc)
         raise GrantChangeError(422, f"MEHO did not make the grant: {message}") from exc
 
@@ -527,5 +582,7 @@ def build_grants_router() -> APIRouter:
         methods=["POST"],
         response_class=HTMLResponse,
     )
-    add_grant_touch_routes(router, human_admin=_human_admin, apply_change=_apply_change)
+    add_grant_touch_routes(
+        router, human_admin=_human_admin, check_card=_check_card, apply_change=_apply_change
+    )
     return router

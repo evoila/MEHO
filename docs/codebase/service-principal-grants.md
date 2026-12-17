@@ -815,8 +815,14 @@ made on the console's Permission grants page. There, "Issue grant" and
 the change is made only after a good touch bound to a hash of exactly
 that change (principal, operation, connector, target, expiry and reason;
 the grant id for a revoke), and its audit row carries the touch in
-`grant_touch`. With `off` or `observe` nothing changes. Tests:
-`tests/test_grant_touch_required.py`, `tests/test_ui_grant_touch.py`.
+`grant_touch`. The handler asks the touch rule first thing, after the
+sign-in, `operator` role and person checks: a caller without a sign-in
+gets the plain 401, a `read_only` caller 403, never `touch_required`. The
+console checks the posted card and counts every new card before it makes
+a challenge row (see `agent-permission-grants.md`). With `off` or
+`observe` nothing changes. Tests: `tests/test_grant_touch_required.py`,
+`tests/test_grant_touch_rest_order.py`, `tests/test_ui_grant_touch.py`,
+`tests/test_ui_grant_touch_bounds.py`.
 
 The read scope (#4992) has its own router, `api/v1/service_read_scopes.py`,
 with the same role and people-only rules (set and clear need a person):

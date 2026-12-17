@@ -238,7 +238,7 @@ def test_a_failed_touch_makes_no_grant(
 
 
 def test_a_grant_change_that_differs_from_the_card_starts_no_touch() -> None:
-    """A card form with other grant fields gets a new card for what it says, never a touch."""
+    """A card form with other grant fields starts no touch and makes no new challenge."""
     touch = _GrantTouch()
     card = touch.post("/ui/grants/create", _SERVICE_FORM)
     challenge_id, grant_card = _card_form(card.text)
@@ -248,8 +248,9 @@ def test_a_grant_change_that_differs_from_the_card_starts_no_touch() -> None:
 
     assert response.status_code == 200, response.text
     assert "HX-Redirect" not in response.headers
-    assert "Here is a new match code." in response.text
-    assert "service:other" in response.text
+    assert 'data-testid="grant-touch-closed"' in response.text
+    assert "service:other" not in response.text
+    assert len(_challenges()) == 1
     assert all(row.used_at is None for row in _challenges())
     assert _count(ServicePrincipalGrant) == 0
 

@@ -10,14 +10,21 @@ revoking one shows the touch card instead: the grant change as it will be
 made, and a match code. The steps then are the ones of the approval touch
 (:mod:`meho_backplane.ui.routes.approvals.touch`):
 
-1. **The card.** :func:`render_grant_touch_card` makes the challenge row
+1. **The card.** :func:`render_grant_touch_card` counts the new card for
+   the person with the touch start limit, then makes the challenge row
    (:func:`~meho_backplane.operations.grant_touch.start_grant_touch`),
-   bound to a hash of the grant change the card shows.
+   bound to a hash of the grant change the card shows. Over the limit, or
+   when MEHO cannot count, no row is made: the answer is 429 or 503 with
+   one sentence.
 2. **The start** (``POST /ui/grants/touch/start``). The card posts its
-   challenge and its grant change. A change that is not the one of the
-   challenge, or a challenge that ended, gets a new card. Else the start
+   challenge and its grant change. MEHO first checks the change: it must
+   be a valid change in MEHO's own form, and a revoke must name a grant of
+   the tenant (else 422 or 404). A challenge that ended, or one that names
+   another change, gets a window that says to start again. Else the start
    is counted for the person (the limit of #6218), and the browser goes
-   to Keycloak with the binding hash as the ``nonce``.
+   to Keycloak with the binding hash as the ``nonce``. No answer of the
+   start makes a new challenge row: a refused start or a Keycloak error
+   shows the same card again.
 3. **The return** from Keycloak checks the touch
    (:func:`~meho_backplane.ui.routes.approvals.touch_return.handle_touch_callback`)
    and sends the browser on to the next step.
@@ -48,6 +55,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from meho_backplane.auth.approval_sign_in import TOUCH_LEVEL_ACR
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.models import ApprovalPresenceChallenge
 from meho_backplane.operations.approval_presence import TouchChallengeError
 from meho_backplane.operations.grant_touch import (
     GRANT_TOUCH_URL,
@@ -89,7 +97,9 @@ _SESSION_KIND: Final[str] = "console"
 #: The longest grant change the card form carries back (a few form fields).
 _MAX_CARD_LENGTH: Final[int] = 16384
 
-_NEW_CODE_NOTICE: Final[str] = "That took too long. Here is a new match code."
+_ENDED_NOTICE: Final[str] = (
+    "This passkey touch ended. Close this window and issue or revoke the grant again."
+)
 _NOT_STARTED_NOTICE: Final[str] = (
     "MEHO could not reach Keycloak for the passkey touch. Try again in a moment."
 )
@@ -124,6 +134,10 @@ class GrantChangeError(Exception):
 #: :class:`GrantChangeError` when the change is refused.
 ApplyChange = Callable[[UISessionContext, Operator, dict[str, Any]], Awaitable[None]]
 
+#: Checks a card the browser sent back (``grants._check_card``). Raises
+#: :class:`GrantChangeError` (422 or 404) for a card MEHO must not use.
+CheckCard = Callable[[UISessionContext, str], Awaitable[None]]
+
 
 def _rows(change: dict[str, Any]) -> list[tuple[str, str]]:
     """The lines of the card: what the grant change is, field by field."""
@@ -145,15 +159,33 @@ async def render_grant_touch_card(
     session: UISessionContext,
     operator: Operator,
     card: str,
-    *,
-    notice: str | None = None,
 ) -> HTMLResponse:
-    """Make a touch challenge for the grant change *card* and render the touch card."""
+    """Make a touch challenge for the grant change *card* and render the touch card.
+
+    The new challenge is counted for the person first (the touch start
+    limit). Over the limit, or when MEHO cannot count, no row is made and
+    the answer is the closed window with the refusal (429 or 503).
+    """
+    refusal = await refuse_touch_start(operator)
+    if refusal is not None:
+        return mark_refused(_closed_window(request, refusal.text), refusal)
     async with get_sessionmaker()() as db_session:
         challenge = await start_grant_touch(
             db_session, operator=operator, card=card, session_kind=_SESSION_KIND
         )
         await db_session.commit()
+    return _card_page(request, session, card, challenge)
+
+
+def _card_page(
+    request: Request,
+    session: UISessionContext,
+    card: str,
+    challenge: ApprovalPresenceChallenge,
+    *,
+    notice: str | None = None,
+) -> HTMLResponse:
+    """The touch card of an existing *challenge*; it makes no row."""
     change = read_grant_card(card)
     csrf_token = mint_csrf_token(str(session.session_id))
     context: dict[str, object] = {
@@ -170,6 +202,11 @@ async def render_grant_touch_card(
     response = get_templates().TemplateResponse(request, "grants/_touch.html", context)
     set_csrf_cookie(response, csrf_token)
     return response
+
+
+def _closed_window(request: Request, text: str) -> HTMLResponse:
+    """The window of a touch that cannot go on: one sentence and Close, no form."""
+    return get_templates().TemplateResponse(request, "grants/_touch_closed.html", {"text": text})
 
 
 def _result_page(request: Request, text: str, status_code: int) -> HTMLResponse:
@@ -193,13 +230,14 @@ def add_grant_touch_routes(
     router: APIRouter,
     *,
     human_admin: Callable[..., Awaitable[Operator]],
+    check_card: CheckCard,
     apply_change: ApplyChange,
 ) -> None:
     """Add the start and the next step of the grant touch to *router*.
 
     *human_admin* is the dependency of the grants page that lets only a
-    person who is a tenant admin change a grant; *apply_change* makes the
-    checked change.
+    person who is a tenant admin change a grant; *check_card* checks a card
+    the browser sent back; *apply_change* makes the checked change.
     """
     require_human_admin = Depends(human_admin)
 
@@ -210,21 +248,24 @@ def add_grant_touch_routes(
         session: UISessionContext = _session,
         operator: Operator = require_human_admin,
     ) -> Response:
-        """Send the browser to Keycloak for the touch of *challenge_id*."""
+        """Send the browser to Keycloak for the touch of *challenge_id*.
+
+        No answer here makes a challenge row: a bad card is 422 or 404, an
+        ended challenge gets the closed window, and a refused start or a
+        Keycloak error shows the same card again.
+        """
         if not grant_touch_required():
             raise _not_required()
         try:
-            read_grant_card(card)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail="grant_card_invalid") from exc
+            await check_card(session, card)
+        except GrantChangeError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         async with get_sessionmaker()() as db_session:
             challenge = await open_grant_touch(
                 db_session, challenge_id, operator=operator, card=card
             )
         if challenge is None:
-            return await render_grant_touch_card(
-                request, session, operator, card, notice=_NEW_CODE_NOTICE
-            )
+            return _closed_window(request, _ENDED_NOTICE)
         try:
             prepared = await prepare_authorization_request(
                 redirect_uri=compute_redirect_uri(),
@@ -245,14 +286,10 @@ def add_grant_touch_routes(
                 error_class=type(exc).__name__,
                 challenge_id=str(challenge.id),
             )
-            return await render_grant_touch_card(
-                request, session, operator, card, notice=_NOT_STARTED_NOTICE
-            )
+            return _card_page(request, session, card, challenge, notice=_NOT_STARTED_NOTICE)
         refusal = await refuse_touch_start(operator)
         if refusal is not None:
-            card_page = await render_grant_touch_card(
-                request, session, operator, card, notice=refusal.text
-            )
+            card_page = _card_page(request, session, card, challenge, notice=refusal.text)
             return mark_refused(card_page, refusal)
         await prepared.register()
         log.info(

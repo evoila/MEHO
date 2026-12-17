@@ -100,11 +100,6 @@ _require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
 #: removing it can let a broader grant apply again (:func:`revoke_grant`).
 _require_human = Depends(require_human_principal)
 
-#: The passkey touch gate on create, elevate and revoke (#6220). With
-#: ``APPROVAL_PRESENCE_TOUCH=required`` they answer 401 ``touch_required``
-#: with the console page of the touch, because only the console makes it.
-_require_touch = Depends(refuse_grant_change_without_touch)
-
 #: The text of the 403 when a machine login revokes a ``deny`` or
 #: ``needs-approval`` grant.
 _REVOKE_NEEDS_PERSON: Final[str] = (
@@ -179,7 +174,7 @@ async def show_grant(
     "",
     response_model=AgentGrantRead,
     status_code=http_status.HTTP_201_CREATED,
-    dependencies=[_require_human, _require_touch],
+    dependencies=[_require_human],
 )
 async def create_grant(
     payload: AgentGrantCreate,
@@ -195,6 +190,8 @@ async def create_grant(
     With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
     ``touch_required`` (``detail.touch_url`` is the console page).
     """
+    # After the sign-in and role checks, so a caller without them gets 401/403 first.
+    refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["create"],
         audit_op_class="write",
@@ -215,7 +212,7 @@ async def create_grant(
     "/elevate",
     response_model=AgentGrantRead,
     status_code=http_status.HTTP_201_CREATED,
-    dependencies=[_require_human, _require_touch],
+    dependencies=[_require_human],
 )
 async def elevate_grant(
     payload: AgentElevationCreate,
@@ -230,6 +227,8 @@ async def elevate_grant(
     With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
     ``touch_required`` (``detail.touch_url`` is the console page).
     """
+    # After the sign-in and role checks, so a caller without them gets 401/403 first.
+    refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["elevate"],
         audit_op_class="write",
@@ -249,7 +248,6 @@ async def elevate_grant(
 @router.delete(
     "/{grant_id}",
     status_code=http_status.HTTP_204_NO_CONTENT,
-    dependencies=[_require_touch],
 )
 async def revoke_grant(
     grant_id: Annotated[UUID, Path()],
@@ -266,6 +264,8 @@ async def revoke_grant(
     With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
     ``touch_required`` (``detail.touch_url`` is the console page).
     """
+    # After the sign-in and role checks, so a caller without them gets 401/403 first.
+    refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["revoke"],
         audit_op_class="write",

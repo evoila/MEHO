@@ -409,8 +409,31 @@ tenant changes nothing. The audit row of the change carries the touch in
 `grant_touch`. The forms of `/ui/agents/grants` make no change then: they
 say to use the Permission grants page.
 
-Known gap: the starting grants picked when an agent is registered or
-defined (`agents/grant_sets.py`) are written without a touch.
+The start of the touch (`POST /ui/grants/touch/start`) checks the posted
+card first (`_check_card` in `ui/routes/grants.py`): it must be a grant
+change in MEHO's own form (kind `agent` or `service`, action `create` or
+`revoke`, no other keys, create fields the create form accepts, a UUID
+grant id), and a revoke must name a grant of the tenant. Else 422 or 404.
+Every new card is counted with the touch start limit before its challenge
+row is made (`render_grant_touch_card`); over the limit the answer is 429
+(503 when MEHO cannot count) and no row is made. No answer of the start
+makes a new row: an unknown or ended challenge gets a small window that
+says to start again, and a start over the limit or a Keycloak error shows
+the same card. So one grant change counts two touch starts: the card and
+the start.
+
+The starting grants picked when an agent is registered or defined
+(`agents/grant_sets.py`) follow the same rule. With `required` a pick that
+adds grants (`read-everything`, `read-targets`) is refused before anything
+is made (`refuse_rows_without_touch`): no Keycloak client, no definition,
+no grant row. REST answers 401 `touch_required`; MCP and the console show
+the `touch_required` error of the pick. `set='none'` still works; add the
+grants on the Permission grants page with the touch afterwards.
+
+On the REST grant routes the touch rule runs inside the handler, after
+the sign-in, role and person checks. So a caller without a sign-in gets
+the plain 401, and a caller without the role gets 403, never
+`touch_required`.
 
 ## A grant makes its giver a person behind the agent
 

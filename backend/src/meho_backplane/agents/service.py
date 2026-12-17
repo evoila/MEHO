@@ -79,6 +79,7 @@ from meho_backplane.agents.grant_sets import (
     StartingGrants,
     StartingGrantsError,
     has_live_grant,
+    refuse_rows_without_touch,
     require_pick,
     resolve_scopes,
     write_starting_grants,
@@ -215,6 +216,7 @@ class AgentDefinitionService:
             When *name* contains characters outside the safe set.
         """
         validate_name(payload.name)
+        refuse_rows_without_touch(payload.starting_grants)
         row = build_definition_row(tenant_id, created_by_sub, payload)
         sessionmaker = get_sessionmaker()
         async with sessionmaker() as session:
@@ -381,6 +383,7 @@ class AgentDefinitionService:
         :class:`StartingGrantsError` and writes nothing when the pick is
         missing or names a target that does not resolve.
         """
+        refuse_rows_without_touch(payload.starting_grants, outcome="Nothing was changed.")
         changes = payload.model_dump(
             exclude_unset=True, exclude_none=True, exclude={"starting_grants"}
         )
