@@ -254,6 +254,19 @@ passkeys.
 - Only while an admin has set `APPROVAL_PRESENCE_TOUCH` to `observe` or
   `required` (see [For admins: turn the touch on](#for-admins-turn-the-touch-on)).
 
+With `required`, these need a touch too:
+
+- A [change of rights](#changes-of-rights), at every risk level, also a
+  `safe` or `caution` one. The rule that only an Admin approves it, in
+  the web console, stays.
+- Creating, raising or revoking a standing grant of a service or an
+  agent. Only the console's **Permission grants** page
+  (`https://<meho-host>/ui/grants`) runs this touch. The card shows the
+  grant change and a match code. A REST call answers `401` with a link
+  to that page, and the MCP tools refuse.
+- A run approval list that holds a `dangerous` operation (see
+  [When the approve needs your passkey](#when-the-approve-needs-your-passkey)).
+
 These approvals do not ask for a touch:
 
 - `safe` and `caution` approvals.
@@ -333,7 +346,14 @@ The touch does not prove:
 - anything today about who may approve. The approve rule decides that,
   as before (see [Who may approve](#who-may-approve)).
 
-On the audit ledger, the `approval.decision` row of a console approve
+With `required`, the `approval.decision` row of an approve records the
+touch as the proof: its `approval_auth` block has the method
+`passkey_touch`, a `presence` part (what Keycloak said about the touch)
+and a `binding` part (the hash the touch was bound to, the request ids
+and the touch's `challenge_id`). A grant change keeps the same parts in
+`grant_touch` on its own audit row.
+
+With `observe`, the `approval.decision` row of a console approve
 with a touch has `presence_observe` in its `approval_auth` block:
 `result` is `ok`, or the reason the touch failed, and `challenge_id`
 names the touch. A touch that could not start (Keycloak did not answer,
