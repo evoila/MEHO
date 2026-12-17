@@ -21,6 +21,7 @@ import asyncio
 import uuid
 from collections.abc import Iterator
 from typing import Any, Final
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from scripts.write_policy_plan_tables import load_plan
@@ -31,6 +32,9 @@ from meho_backplane.operations.approval_queue import (
     ApprovalGroupForbiddenError,
     approve_request,
 )
+from meho_backplane.operations.approval_rate_limit import TOO_MANY_APPROVAL_STEPS
+from meho_backplane.ui.routes.approvals import step_limit
+from meho_backplane.ui.routes.approvals.step_limit import StepRefusal
 from tests._approve_rule_helpers import (
     APPROVER,
     PARAMS,
@@ -143,6 +147,35 @@ def test_each_cell_of_the_approve_table_through_each_door(
     assert row.payload["approval_rule"] == _RULE[role]
     assert row.payload["approver_role"] == role
     assert row.payload["approver_relation"] == relation
+
+
+@pytest.mark.usefixtures("env")
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_a_reader_over_the_click_limit_gets_403_and_the_row_names_the_rule(
+    decision: str,
+) -> None:
+    """The count refuses every click; the Reader still gets 403 and the attempt names the rule.
+
+    The role check runs before the count, so the answer shows no part of
+    the request. The audit row of the attempt names ``approve:reader_never``.
+    """
+    request_id = _request("safe", "own")
+    over = StepRefusal(status_code=429, text=TOO_MANY_APPROVAL_STEPS, retry_after_seconds=30)
+    counted = AsyncMock(return_value=over)
+    with patch(f"{step_limit.__name__}.refuse_decision", counted):
+        response = getattr(Approver("Reader"), decision)("console", request_id)
+
+    assert response.status_code == 403, response.text
+    assert response.json() == {"detail": "insufficient_role"}
+    assert counted.await_count == 0
+    for shown in (str(request_id), "<dialog", TOO_MANY_APPROVAL_STEPS):
+        assert shown not in response.text
+    assert status_of(request_id) == "pending"
+    assert decision_row(request_id) is None
+    attempt = attempt_row(request_id, "console", decision)
+    assert attempt is not None
+    assert attempt.caller_kind == "person"
+    assert attempt.payload["approval_rule"] == "approve:reader_never"
 
 
 # -- the stricter entries of the stored policy files ---------------------------

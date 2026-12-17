@@ -47,6 +47,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from meho_backplane.auth.operator import Operator
 from meho_backplane.auth.rbac import require_approvals_access
+from meho_backplane.operations.approval_queue import reader_refusal_rule
 from meho_backplane.operations.approval_rate_limit import (
     AUDIT_WRITE_FAILED,
     ApprovalRateLimitAuditError,
@@ -248,7 +249,11 @@ class CountedClickRoute(APIRoute):
             operator = await self.operator_of(session)
             # The role check comes before the count: a Reader gets 403
             # ``insufficient_role`` and never the refused answer, which
-            # shows the request.
+            # shows the request. The audit row of the attempt still names
+            # the rule that refuses a Reader, as REST does.
+            rule = reader_refusal_rule(operator)
+            if rule is not None:
+                structlog.contextvars.bind_contextvars(audit_approval_rule=rule)
             require_approvals_access(operator)
             refusal = await refuse_decision(operator)
             if refusal is not None:

@@ -6170,7 +6170,8 @@ Reader without the flag gets `403 insufficient_role` on the console pages
 and on a decide click, the same answer as `/api/v1/approvals`. The click
 limit of a decide click (`CountedClickRoute` in `step_limit.py`) runs the
 same check before it counts, so a Reader over the limit still gets `403`
-and never the refused window. The bell badge is the one route that does
+and never the refused window. The audit row of that attempt still names
+`approve:reader_never` as `approval_rule`, as REST does. The bell badge is the one route that does
 not refuse a Reader: every console page loads it, so it shows a count
 only when `may_read_approvals` holds. When the login cannot be checked
 (the sign-in service does not answer), the badge is an error, never a
