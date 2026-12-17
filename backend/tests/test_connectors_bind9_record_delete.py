@@ -698,7 +698,7 @@ async def test_park_refusal_for_unmanaged_zone_names_the_cause() -> None:
 
 
 async def test_park_works_when_only_sudo_can_read_the_zonefile() -> None:
-    """B-017: the zone file is not readable by the sign-in user, as on many servers.
+    """The zone file is not readable by the sign-in user, as on many servers.
 
     The delete reads the file with sudo under the server lock. The preview
     used a plain ``cat`` and gave up without a word, so every park was

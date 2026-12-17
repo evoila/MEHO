@@ -16,7 +16,7 @@ message, and the headers could hold a cookie or a token. These tests pin:
 * a made-up secret in the headers is in no part of the result, and one in
   the body is redacted;
 * a preview builder that raises the error gives the same text in the
-  "what else is affected" refusal (B-017).
+  "what else is affected" refusal.
 """
 
 from __future__ import annotations
