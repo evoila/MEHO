@@ -84,14 +84,17 @@ def _settings_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
 
 
-def _serve_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
-    """From now on the catalog has one Robot row, ``2026.04``."""
+def _serve_catalog(monkeypatch: pytest.MonkeyPatch, *versions: str) -> None:
+    """From now on the catalog has one Robot row per version (``2026.04`` by default)."""
     catalog = parse_catalog(
         "entries:\n"
-        f"  - product: {ROBOT_PRODUCT}\n"
-        f'    version: "{_CATALOG_VERSION}"\n'
-        f"    impl_id: {ROBOT_IMPL_ID}\n"
-        "    requires_connector_class: HetznerRobotConnector\n"
+        + "".join(
+            f"  - product: {ROBOT_PRODUCT}\n"
+            f'    version: "{version}"\n'
+            f"    impl_id: {ROBOT_IMPL_ID}\n"
+            "    requires_connector_class: HetznerRobotConnector\n"
+            for version in versions or (_CATALOG_VERSION,)
+        )
     )
     monkeypatch.setattr(catalog_module, "load_catalog", lambda: catalog)
 
@@ -103,11 +106,18 @@ def _console_operator(tenant_id: uuid.UUID = TENANT) -> Operator:
     )
 
 
-async def _import(version: str, *, tenant_id: uuid.UUID | None = None) -> None:
+async def _import(
+    version: str,
+    *,
+    tenant_id: uuid.UUID | None = None,
+    level: tuple[str, bool] | None = ("caution", False),
+) -> None:
     """Import the Robot file under *version* and switch on the add, stored too weak.
 
-    The add is set to ``caution`` with no approval, as the import of an
-    older release stored it under a label with no rules.
+    The add is set to *level* (risk level, waits for approval): by default
+    ``caution`` with no approval, as the import of an older release stored
+    it under a label with no rules. With ``None`` the add keeps the level
+    the import gave it.
     """
     content = files("meho_backplane.operations.ingest.specs").joinpath(SPEC_RESOURCE)
     operations = parse_openapi(
@@ -132,7 +142,14 @@ async def _import(version: str, *, tenant_id: uuid.UUID | None = None) -> None:
                 EndpointDescriptor.impl_id == ROBOT_IMPL_ID,
                 EndpointDescriptor.op_id == ADD_OP,
             )
-            .values(is_enabled=True, safety_level="caution", requires_approval=False)
+            .values(
+                is_enabled=True,
+                **(
+                    {"safety_level": level[0], "requires_approval": level[1]}
+                    if level is not None
+                    else {}
+                ),
+            )
         )
         await session.commit()
     await confirm_imported_rows()
@@ -162,7 +179,7 @@ async def _seed_other_tenant_target() -> Target:
 
 
 async def _call(
-    target: Target, version: str, operator: Operator | None = None
+    target: Target, version: str, operator: Operator | None = None, *, approved: bool = False
 ) -> tuple[str, object, int, str | None]:
     """Call the add; return status, error code, sends to Robot and the error text."""
     async with respx.mock(base_url=BASE_URL, assert_all_called=False) as mock:
@@ -173,6 +190,7 @@ async def _call(
             op_id=ADD_OP,
             target=target,
             params=membership_params(1),
+            _approved=approved,
         )
     code = (result.extras or {}).get("error_code")
     return result.status, code, route.call_count, result.error
@@ -217,6 +235,56 @@ def test_a_stored_row_runs_only_when_its_import_ran_the_catalog_rules(
     )
 
     assert (refusal[0] if refusal else None) == code
+
+
+@pytest.mark.parametrize(
+    ("version", "rules_version", "code"),
+    [
+        pytest.param(_PATCH, _CATALOG_VERSION, RULES_NOT_APPLIED, id="catalog-took-the-patch-row"),
+        pytest.param(_PATCH, _PATCH, None, id="patch-rules"),
+        pytest.param(_CATALOG_VERSION, _CATALOG_VERSION, None, id="catalog-label"),
+        pytest.param(_CATALOG_VERSION, _PATCH, RULES_NOT_APPLIED, id="rules-of-another-label"),
+    ],
+)
+def test_a_stored_rules_version_must_be_the_one_of_todays_catalog(
+    monkeypatch: pytest.MonkeyPatch, version: str, rules_version: str, code: str | None
+) -> None:
+    """The catalog took a more exact row after the import: its rules did not run."""
+    _serve_catalog(monkeypatch, _CATALOG_VERSION, _PATCH)
+
+    refusal = stored_rules_refusal(
+        product=ROBOT_PRODUCT, version=version, impl_id=ROBOT_IMPL_ID, rules_version=rules_version
+    )
+
+    assert (refusal[0] if refusal else None) == code
+    if refusal is not None:
+        assert "Those rules did not run on it" in refusal[1]
+        assert "imported again under the same label" in refusal[1]
+
+
+def test_a_stored_rules_version_is_refused_when_the_catalog_has_no_row_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The catalog dropped every row of the product: MEHO cannot tell which rules hold."""
+    other_product_only = parse_catalog(
+        "entries:\n"
+        "  - product: other-product\n"
+        '    version: "1.0"\n'
+        "    impl_id: other-rest\n"
+        "    requires_connector_class: OtherConnector\n"
+    )
+    monkeypatch.setattr(catalog_module, "load_catalog", lambda: other_product_only)
+
+    refusal = stored_rules_refusal(
+        product=ROBOT_PRODUCT,
+        version=_PATCH,
+        impl_id=ROBOT_IMPL_ID,
+        rules_version=_CATALOG_VERSION,
+    )
+
+    assert refusal is not None
+    assert refusal[0] == UNKNOWN_VERSION_LABEL
+    assert "under no version any more" in refusal[1]
 
 
 def test_a_product_with_no_catalog_row_is_not_checked() -> None:
@@ -304,16 +372,21 @@ async def test_a_row_stored_before_the_rules_version_is_refused_until_imported_a
     assert "imported again under the same label" in error
     assert await _count(ApprovalRequest) == 0
 
-    # The fix: one new import under the same label. The Robot floor makes
-    # the add wait for approval again.
-    await _import(_PATCH)
+    # The fix: one new import under the same label, nothing set by hand.
+    # The import stores the rules version, and the Robot floor makes the add
+    # wait for approval again.
+    await _import(_PATCH, level=None)
     async with get_sessionmaker()() as session:
-        await session.execute(
-            update(EndpointDescriptor)
-            .where(EndpointDescriptor.op_id == ADD_OP)
-            .values(safety_level="dangerous", requires_approval=True)
-        )
-        await session.commit()
+        row = (
+            await session.execute(
+                select(
+                    EndpointDescriptor.rules_version,
+                    EndpointDescriptor.safety_level,
+                    EndpointDescriptor.requires_approval,
+                ).where(EndpointDescriptor.op_id == ADD_OP)
+            )
+        ).one()
+    assert tuple(row) == (_CATALOG_VERSION, "dangerous", True)
 
     status, code, sent, _error = await _call(target, _PATCH)
 
@@ -335,6 +408,56 @@ async def test_a_row_under_the_catalog_label_is_not_refused(
 
     assert code not in {UNKNOWN_VERSION_LABEL, RULES_NOT_APPLIED}
     assert (status, sent) == ("ok", 1)
+
+
+# ---------------------------------------------------------------------------
+# A row that waits for approval, and an approved run
+# ---------------------------------------------------------------------------
+
+
+async def _store_refused_row(case: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Store the add as an older release did for *case*, waiting for approval; return its label."""
+    version = _UNKNOWN if case == UNKNOWN_VERSION_LABEL else _PATCH
+    await _import(version, level=("dangerous", True))
+    _serve_catalog(monkeypatch)
+    return version
+
+
+@pytest.mark.parametrize("case", [UNKNOWN_VERSION_LABEL, RULES_NOT_APPLIED])
+@pytest.mark.asyncio
+async def test_a_row_that_waits_for_approval_is_refused_before_an_approval_request(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """A row stored as ``dangerous`` with approval: no approval request is made for it."""
+    version = await _store_refused_row(case, monkeypatch)
+    target = await seed_target()
+    install_connector()
+
+    status, code, sent, _error = await _call(target, version)
+
+    assert (status, code, sent) == ("error", case, 0)
+    assert await _count(ApprovalRequest) == 0
+    (row,) = await _audit_rows()
+    assert row.payload["result_status"] == "denied"
+    assert row.payload["error"]["error_code"] == case
+
+
+@pytest.mark.parametrize("case", [UNKNOWN_VERSION_LABEL, RULES_NOT_APPLIED])
+@pytest.mark.asyncio
+async def test_an_approved_run_of_a_refused_row_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """A person approved the call before the upgrade: the run is refused all the same."""
+    version = await _store_refused_row(case, monkeypatch)
+    target = await seed_target()
+    install_connector()
+
+    status, code, sent, _error = await _call(target, version, approved=True)
+
+    assert (status, code, sent) == ("error", case, 0)
+    (row,) = await _audit_rows()
+    assert row.payload["result_status"] == "denied"
+    assert row.payload["error"]["error_code"] == case
 
 
 # ---------------------------------------------------------------------------

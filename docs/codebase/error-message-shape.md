@@ -110,7 +110,8 @@ Examples in current use:
   operation was imported under the version label '<label>', and MEHO has
   safety rules for product '<product>' under the versions <versions> only.
   ... Import the API file under a label that starts with one of these
-  versions` — see `docs/codebase/spec-ingestion.md`, "Rules version of an
+  versions`; when the catalog has no row of the product left, it says
+  `under no version any more` in place of the versions — see `docs/codebase/spec-ingestion.md`, "Rules version of an
   import label")
 - `rules_not_applied` (`call_operation` and `preview_operation`: a stored
   ingested op under a label more exact than its catalog version, for
@@ -120,7 +121,12 @@ Examples in current use:
   same label. Message: `rules_not_applied: this operation was imported
   under the label '<label>' before MEHO kept the catalog version whose
   safety rules an import uses, ... It does not run until the API file is
-  imported again under the same label`)
+  imported again under the same label`. A row whose stored catalog
+  version is not the one today's catalog gives its label, because the
+  catalog took a more exact row after the import, gets the same code:
+  `rules_not_applied: this operation was imported under the label
+  '<label>' with the safety rules of version '<stored>', and MEHO now has
+  safety rules of version '<today>' for this label. ...`)
 - `target_connector_mismatch` (`call_operation` and `preview_operation`:
   a typed or multi-step operation whose handler is a method of one
   connector class, called on a target whose connector does not have that

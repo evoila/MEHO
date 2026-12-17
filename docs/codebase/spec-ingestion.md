@@ -844,6 +844,10 @@ row stays stored:
   exact than its catalog version (`9.0.2` for `9.0`): the row was stored
   before the column existed, under the rules of no catalog row. One new
   import under the same label writes `rules_version` and raises the row.
+  The same code answers a row whose `rules_version` is not the catalog
+  version that today's catalog gives its label: the catalog took a more
+  exact row (`9.0.2` next to `9.0`) after the import, and its rules did
+  not run on the row.
 
 A row under the catalog's own label, and a product with no catalog row,
 are not refused. Tests: `tests/test_ingested_stored_label_rules.py`.

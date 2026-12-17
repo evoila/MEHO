@@ -48,7 +48,10 @@ places and in the same way:
   tell which rules hold for it.
 * ``rules_not_applied``: the row was stored before MEHO kept the rules
   version, under a label more exact than its catalog version (``9.0.2``
-  for ``9.0``). The rules of ``9.0`` did not run on it.
+  for ``9.0``). The rules of ``9.0`` did not run on it. The same code
+  answers a row whose stored catalog version is not the one today's
+  catalog gives its label: the catalog took a more exact row (``9.0.2``
+  next to ``9.0``) after the import.
 """
 
 from __future__ import annotations
@@ -198,6 +201,7 @@ def stored_rules_refusal(
     from meho_backplane.operations.ingest.rules_version import (
         UnknownRulesVersionError,
         catalog_versions,
+        rules_version_for,
         stored_rules_version_for,
     )
 
@@ -205,8 +209,17 @@ def stored_rules_refusal(
         rules = stored_rules_version_for(
             product=product, version=version, impl_id=impl_id, stored=rules_version
         )
+        # The rules the label gets from today's catalog. A stored rules
+        # version must be these: a catalog that took a more exact row since
+        # the import (``9.0.2`` next to ``9.0``) has rules that did not run.
+        expected = rules_version_for(product=product, version=version, impl_id=impl_id)
     except UnknownRulesVersionError:
-        known = ", ".join(catalog_versions(product)) or "none"
+        versions = catalog_versions(product)
+        known = (
+            f"under the versions {', '.join(versions)} only"
+            if versions
+            else "under no version any more"
+        )
         imported = (
             f"the version label {version!r}"
             if rules_version is None
@@ -214,7 +227,7 @@ def stored_rules_refusal(
         )
         return UNKNOWN_VERSION_LABEL, (
             f"this operation was imported under {imported}, and MEHO has safety rules "
-            f"for product {product!r} under the versions {known} only. MEHO cannot tell "
+            f"for product {product!r} {known}. MEHO cannot tell "
             "which safety rules hold for it, so it does not run. Import the API file "
             "under a label that starts with one of these versions"
         )
@@ -224,6 +237,13 @@ def stored_rules_refusal(
             "the catalog version whose safety rules an import uses, so the safety rules "
             f"of version {rules!r} did not run on it. It does not run until the API file "
             "is imported again under the same label"
+        )
+    if rules_version is not None and rules_version != expected:
+        return RULES_NOT_APPLIED, (
+            f"this operation was imported under the label {version!r} with the safety "
+            f"rules of version {rules_version!r}, and MEHO now has safety rules of version "
+            f"{expected!r} for this label. Those rules did not run on it. It does not run "
+            "until the API file is imported again under the same label"
         )
     return None
 
