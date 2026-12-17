@@ -45,14 +45,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
+  fstatSync,
+  ftruncateSync,
   linkSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
-  statSync,
   unlinkSync,
-  writeFileSync,
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -95,29 +95,38 @@ function lockText() {
   return JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() });
 }
 
-// `age` counts from the last write.
-function readLock(path) {
-  let text;
-  let stat;
-  try {
-    text = readFileSync(path, "utf8");
-    stat = statSync(path);
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  }
+// `age` counts from the last write. The text and the age come from one open
+// file, so they always belong to the same file.
+function readOpenLock(fd) {
+  const text = readFileSync(fd, "utf8");
+  const stat = fstatSync(fd);
   let pid;
   try {
     pid = JSON.parse(text).pid;
   } catch {
     pid = undefined;
   }
-  const now = Date.now();
   return {
     pid: Number.isInteger(pid) ? pid : undefined,
     text,
-    age: now - stat.mtimeMs,
+    age: Date.now() - stat.mtimeMs,
+    names: stat.nlink,
   };
+}
+
+function readLock(path) {
+  let fd;
+  try {
+    fd = openSync(path, "r");
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+  try {
+    return readOpenLock(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 // Why the lock is stale, or null when it is not.
@@ -205,6 +214,9 @@ function removeAbandonedClaims(path) {
 //    counts the names (see releaseLock), so it cannot delete the lock
 //    while this name exists; the check is a safety net.
 // 6. Remove the second name.
+//
+// Steps 3 to 5 use one open file of the second name, so the file that is
+// counted and checked is the same file that gets the new process id.
 function takeOverStaleLock(path, stale) {
   removeAbandonedClaims(path);
   const claim = claimName(path);
@@ -214,13 +226,19 @@ function takeOverStaleLock(path, stale) {
     if (err.code === "ENOENT") return false;
     throw err;
   }
+  let fd;
   try {
-    if (statSync(claim).nlink !== 2) return false;
-    if (readLock(claim)?.text !== stale.text) return false;
+    fd = openSync(claim, "r+");
+    const seen = readOpenLock(fd);
+    if (seen.names !== 2 || seen.text !== stale.text) return false;
     const mine = lockText();
-    writeFileSync(claim, mine);
+    ftruncateSync(fd, 0);
+    writeSync(fd, mine, 0);
+    closeSync(fd);
+    fd = undefined;
     return readLock(path)?.text === mine;
   } finally {
+    if (fd !== undefined) closeSync(fd);
     removeQuietly(claim);
   }
 }
@@ -260,8 +278,10 @@ function releaseLock(path) {
     return true;
   }
   try {
-    if (statSync(claim).nlink !== 2) return false;
-    if (readLock(claim)?.pid === process.pid) removeQuietly(path);
+    const seen = readLock(claim);
+    if (seen === null) return true;
+    if (seen.names !== 2) return false;
+    if (seen.pid === process.pid) removeQuietly(path);
     return true;
   } finally {
     removeQuietly(claim);
