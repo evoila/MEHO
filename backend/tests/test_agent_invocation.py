@@ -67,6 +67,7 @@ from meho_backplane.agent.run import (
 from meho_backplane.agents.grant_sets import StartingGrants, StartingGrantSet
 from meho_backplane.agents.schemas import AgentDefinitionCreate, AgentModelTier
 from meho_backplane.agents.service import AgentDefinitionService
+from meho_backplane.auth.delegation import actor_delegation
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.registry import clear_registry, register_connector_v2
@@ -439,6 +440,131 @@ def test_run_output_visible_to(
     row = AgentRunRow(tenant_id=_TENANT_A, identity_sub="op-starter", trigger=trigger.value)
     operator = _make_operator(sub=reader_sub)
     assert run_output_visible_to(row, operator, root_trigger=root_trigger.value) is visible
+
+
+@pytest.mark.parametrize("root_trigger", [AgentRunTrigger.SCHEDULED, AgentRunTrigger.EVENT])
+@pytest.mark.parametrize(
+    ("reader_kind", "reader_sub", "visible"),
+    [
+        (PrincipalKind.USER, "op-human", True),
+        (PrincipalKind.AGENT, "agent:runner", True),
+        (PrincipalKind.AGENT, "agent:sibling", False),
+        (PrincipalKind.SERVICE, "svc-sibling", False),
+        (PrincipalKind.RUNNER, "runner-sibling", False),
+    ],
+)
+def test_agent_own_run_output_is_for_people_and_the_agent_itself(
+    root_trigger: AgentRunTrigger, reader_kind: PrincipalKind, reader_sub: str, visible: bool
+) -> None:
+    """Another agent, service or runner login sees no output of an agent's own run."""
+    row = AgentRunRow(tenant_id=_TENANT_A, identity_sub="agent:runner", trigger=root_trigger.value)
+    operator = _make_operator(sub=reader_sub, principal_kind=reader_kind)
+    assert run_output_visible_to(row, operator, root_trigger=root_trigger.value) is visible
+
+
+@pytest.mark.parametrize(
+    ("actor_sub", "visible"), [("agent:sibling", False), ("agent:runner", True)]
+)
+def test_agent_own_run_output_for_a_hosted_run_that_acts_for_a_person(
+    actor_sub: str, visible: bool
+) -> None:
+    """A person's hosted agent run reads an agent's own run only when it is that agent."""
+    row = AgentRunRow(
+        tenant_id=_TENANT_A,
+        identity_sub="agent:runner",
+        trigger=AgentRunTrigger.SCHEDULED.value,
+    )
+    with actor_delegation(actor_sub):
+        result = run_output_visible_to(
+            row, _make_operator(sub="op-human"), root_trigger=AgentRunTrigger.SCHEDULED.value
+        )
+    assert result is visible
+
+
+def test_direct_run_output_stays_with_the_starter_for_a_hosted_run() -> None:
+    """A hosted run that acts for the starter of a direct run still reads its output."""
+    row = AgentRunRow(
+        tenant_id=_TENANT_A, identity_sub="op-starter", trigger=AgentRunTrigger.DIRECT.value
+    )
+    with actor_delegation("agent:helper"):
+        starter = run_output_visible_to(
+            row, _make_operator(sub="op-starter"), root_trigger=AgentRunTrigger.DIRECT.value
+        )
+        colleague = run_output_visible_to(
+            row, _make_operator(sub="op-colleague"), root_trigger=AgentRunTrigger.DIRECT.value
+        )
+    assert starter is True
+    assert colleague is False
+
+
+async def _record_agent_own_run(
+    *, trigger: AgentRunTrigger, agent_sub: str, tenant_id: UUID = _TENANT_A, error: str | None
+) -> UUID:
+    """Record a finished run of *trigger* that the agent login *agent_sub* ran.
+
+    With *error* the run failed with that text; else its output is
+    ``{"text": "private answer"}``.
+    """
+    await _seed_tenants()
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as session:
+        row = await run_lifecycle.create_run(
+            session,
+            tenant_id=tenant_id,
+            identity_sub=agent_sub,
+            trigger=trigger,
+            model_tier="cheap",
+        )
+        await run_lifecycle.start_run(session, row, provider="anthropic", model="test-model")
+        await session.commit()
+        run_id = row.id
+    await _finalize_child_run(run_id, output="private answer", error=error)
+    return run_id
+
+
+@pytest.mark.parametrize("trigger", [AgentRunTrigger.SCHEDULED, AgentRunTrigger.EVENT])
+@pytest.mark.parametrize("error", [None, "token=made-up-secret-b027"])
+@pytest.mark.parametrize("sibling_kind", [PrincipalKind.AGENT, PrincipalKind.SERVICE])
+async def test_poll_agent_own_run_hides_output_from_a_sibling_login(
+    trigger: AgentRunTrigger, error: str | None, sibling_kind: PrincipalKind
+) -> None:
+    """A low-grant sibling login with the operator role sees the state but no output or error."""
+    run_id = await _record_agent_own_run(trigger=trigger, agent_sub="agent:high", error=error)
+    invoker = AgentInvoker()
+
+    sibling = await invoker.poll(
+        _make_operator(sub="agent:low", principal_kind=sibling_kind), run_id
+    )
+    assert sibling.status is (AgentRunStatus.FAILED if error else AgentRunStatus.SUCCEEDED)
+    assert sibling.identity_sub == "agent:high"
+    assert sibling.output is None
+    assert sibling.error is None
+    assert "made-up-secret" not in repr(sibling)
+
+    for reader in (
+        _make_operator(sub="op-human"),
+        _make_operator(sub="op-reader", role=TenantRole.READ_ONLY),
+        _make_operator(sub="agent:high", principal_kind=PrincipalKind.AGENT),
+    ):
+        view = await invoker.poll(reader, run_id)
+        if error is None:
+            assert view.output == {"text": "private answer"}
+        else:
+            assert view.error == error
+
+
+async def test_poll_agent_own_run_of_another_tenant_is_not_found() -> None:
+    """The same agent name in a second tenant does not reach the first tenant's run."""
+    run_id = await _record_agent_own_run(
+        trigger=AgentRunTrigger.SCHEDULED, agent_sub="agent:high", error=None
+    )
+    with pytest.raises(AgentRunNotFoundError):
+        await AgentInvoker().poll(
+            _make_operator(
+                tenant_id=_TENANT_B, sub="agent:high", principal_kind=PrincipalKind.AGENT
+            ),
+            run_id,
+        )
 
 
 async def _record_parent_and_child(
