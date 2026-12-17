@@ -14,8 +14,8 @@ Two commands:
     Reads a findings file from a seat and keeps only the findings whose
     pytest reproducer fails, offline, every time it runs. A finding with
     no reproducer, a reproducer that passes, or a reproducer that breaks
-    for another reason (import error, timeout, a flaky result) is
-    rejected. Before any run, the sandbox must prove that it has no
+    for another reason (import error, an error other than a failed assertion, a
+    timeout, a flaky result) is rejected. Before any run, the sandbox must prove that it has no
     network; when it cannot, nothing is verified.
 
 Sandboxes for ``verify``:
@@ -26,7 +26,8 @@ Sandboxes for ``verify``:
     at ``/src``; only the reproducer file goes in, read-only.
 ``bwrap``
     bubblewrap on this machine: no network, a read-only view of the
-    file system, a fresh ``/tmp``. Uses ``backend/.venv``.
+    file system and the repository, a fresh ``/tmp``. Uses
+    ``backend/.venv``.
 ``here``
     No wrapper, for a seat that already runs inside the offline image.
     The network check still runs.
@@ -42,7 +43,8 @@ bug exists and passes after the fix. Exit codes: 0 the run finished
 (read the verdicts), 1 the findings file or a slice is wrong, 2 the
 sandbox is not offline or does not start.
 
-This is a maintainer tool, not part of the product.
+Run it with the backend Python (``backend/.venv/bin/python``), which
+has ``defusedxml``. This is a maintainer tool, not part of the product.
 """
 
 from __future__ import annotations
@@ -55,17 +57,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
+
+from defusedxml import DefusedXmlException
+from defusedxml.ElementTree import fromstring
 
 _HERE = Path(__file__).resolve().parent
 _THREAT_MODEL = _HERE / "threat_model.md"
 _IMAGE_SRC = "/src"
 _OUT = "/hunt-out"
-_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-_REPRODUCER_RE = re.compile(r"^backend/tests/(?:[a-z0-9_]+/)*test_[a-z0-9_]+\.py$")
+_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
+_REPRODUCER_RE = re.compile(r"^backend/tests/(?:[a-z0-9_]+/)*test_[a-z0-9_]+\.py\Z")
 _EXCERPT = 2000
+_MAX_JUNIT_BYTES = 5 * 1024 * 1024
+# How pytest starts the message of a failed assertion, a failed
+# ``pytest.raises`` or a ``pytest.fail``. Any other start is a crash
+# (an import error, a missing file, ...), not proof of the bug.
+_ASSERTION_STARTS = ("assert ", "AssertionError", "Failed: ")
 
 # Exit 0 only when a connection could be opened: the sandbox has network.
 _NETWORK_PROBE = """
@@ -113,8 +123,9 @@ class Sandbox:
             return [
                 "bwrap", "--unshare-net", "--unshare-pid", "--die-with-parent",
                 "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-                "--tmpfs", "/tmp", "--bind", str(out_dir), str(out_dir),
-                "--chdir", str(self.repo / "backend"), *inner,
+                "--tmpfs", "/tmp", "--ro-bind", str(self.repo), str(self.repo),
+                "--bind", str(out_dir), str(out_dir),
+                "--chdir", str(self.repo / "backend"), "--", *inner,
             ]  # fmt: skip
         return inner
 
@@ -189,19 +200,26 @@ def check_reproducer(repo: Path, value: object) -> str | None:
         return "no reproducer"
     if not isinstance(value, str) or not _REPRODUCER_RE.match(value):
         return "reproducer must be a backend/tests/test_*.py path"
+    tests = repo / "backend" / "tests"
     path = repo / value
-    if path.is_symlink() or not path.is_file():
+    node = tests
+    for part in path.relative_to(tests).parts:
+        node = node / part
+        if node.is_symlink():
+            return "reproducer file not found"
+    if not path.resolve().is_relative_to(tests.resolve()) or not path.is_file():
         return "reproducer file not found"
     return None
 
 
-def ensure_offline(sandbox: Sandbox, out_dir: Path) -> None:
+def ensure_offline(sandbox: Sandbox) -> None:
     """Stop unless the sandbox starts and cannot reach the network."""
-    argv = sandbox.argv([sandbox.python_bin(), "-I", "-c", _NETWORK_PROBE], out_dir, None)
     try:
-        result = subprocess.run(
-            argv, env=_base_env(), capture_output=True, timeout=120, check=False
-        )
+        with _out_dir() as tmp:
+            argv = sandbox.argv([sandbox.python_bin(), "-I", "-c", _NETWORK_PROBE], Path(tmp), None)
+            result = subprocess.run(
+                argv, env=_base_env(), capture_output=True, timeout=120, check=False
+            )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise HuntError(f"sandbox did not start: {exc}", 2) from exc
     if result.returncode == 0:
@@ -211,22 +229,36 @@ def ensure_offline(sandbox: Sandbox, out_dir: Path) -> None:
         raise HuntError(f"sandbox network check failed: {err}", 2)
 
 
-def _read_junit(path: Path) -> tuple[int, int, int, str]:
-    """Tests, failures, errors and the first failure text from a JUnit file."""
-    root = ET.parse(path).getroot()
+def _out_dir() -> tempfile.TemporaryDirectory[str]:
+    """A fresh folder for one sandboxed run, so runs cannot share files."""
+    return tempfile.TemporaryDirectory(prefix="meho-hunt-", ignore_cleanup_errors=True)
+
+
+def _read_junit(path: Path) -> tuple[int, int, int, list[str]]:
+    """Tests, failures, errors and every failure message from a JUnit file."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("junit.xml is missing or not a plain file")
+    with path.open("rb") as handle:
+        data = handle.read(_MAX_JUNIT_BYTES + 1)
+    if len(data) > _MAX_JUNIT_BYTES:
+        raise ValueError("junit.xml is larger than 5 MiB")
+    root = fromstring(data)
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
     tests = sum(int(s.get("tests", "0")) for s in suites)
     failures = sum(int(s.get("failures", "0")) for s in suites)
     errors = sum(int(s.get("errors", "0")) for s in suites)
-    first = next(root.iter("failure"), None)
-    text = "" if first is None else (first.get("message") or first.text or "")
-    return tests, failures, errors, text[:_EXCERPT]
+    messages = [f.get("message") or f.text or "" for f in root.iter("failure")]
+    return tests, failures, errors, messages
 
 
-def run_once(sandbox: Sandbox, reproducer: str, out_dir: Path, timeout: int) -> tuple[bool, str]:
+def run_once(sandbox: Sandbox, reproducer: str, timeout: int) -> tuple[bool, str]:
     """Run the reproducer once: (it failed on an assertion, detail)."""
+    with _out_dir() as tmp:
+        return _run_in(sandbox, reproducer, Path(tmp), timeout)
+
+
+def _run_in(sandbox: Sandbox, reproducer: str, out_dir: Path, timeout: int) -> tuple[bool, str]:
     junit = out_dir / "junit.xml"
-    junit.unlink(missing_ok=True)
     inner = [
         sandbox.python_bin(), "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:randomly",
         "-q", "-o", "addopts=", f"--junitxml={sandbox.out_path(out_dir)}/junit.xml",
@@ -248,12 +280,15 @@ def run_once(sandbox: Sandbox, reproducer: str, out_dir: Path, timeout: int) -> 
         tail = result.stdout.decode(errors="replace")[-_EXCERPT:]
         return False, f"reproducer did not run cleanly (pytest exit {result.returncode}): {tail}"
     try:
-        tests, failures, errors, text = _read_junit(junit)
-    except (OSError, ET.ParseError, ValueError) as exc:
+        tests, failures, errors, messages = _read_junit(junit)
+    except (OSError, DefusedXmlException, ParseError, ValueError) as exc:
         return False, f"no readable test report: {exc}"
-    if errors or not tests or not failures:
+    if errors or tests < 1 or failures < 1 or len(messages) != failures:
         return False, f"reproducer had {errors} errors and {failures} failures in {tests} tests"
-    return True, text
+    crash = next((m for m in messages if not m.startswith(_ASSERTION_STARTS)), None)
+    if crash is not None:
+        return False, f"reproducer crashed instead of failing an assertion: {crash[:_EXCERPT]}"
+    return True, messages[0][:_EXCERPT]
 
 
 def _base_env() -> dict[str, str]:
@@ -271,22 +306,20 @@ def verify(
     """Split the findings into verified and rejected, with a reason each."""
     verified: list[dict[str, object]] = []
     rejected: list[dict[str, object]] = []
-    with tempfile.TemporaryDirectory(prefix="meho-hunt-") as tmp:
-        out_dir = Path(tmp)
-        ensure_offline(sandbox, out_dir)
-        for finding in findings:
-            reason = check_reproducer(sandbox.repo, finding.get("reproducer"))
-            detail = ""
-            if reason is None:
-                for _ in range(runs):
-                    ok, detail = run_once(sandbox, str(finding["reproducer"]), out_dir, timeout)
-                    if not ok:
-                        reason = detail
-                        break
-            if reason is None:
-                verified.append({**finding, "status": "verified", "failure": detail})
-            else:
-                rejected.append({**finding, "status": "rejected", "reason": reason})
+    ensure_offline(sandbox)
+    for finding in findings:
+        reason = check_reproducer(sandbox.repo, finding.get("reproducer"))
+        detail = ""
+        if reason is None:
+            for _ in range(runs):
+                ok, detail = run_once(sandbox, str(finding["reproducer"]), timeout)
+                if not ok:
+                    reason = detail
+                    break
+        if reason is None:
+            verified.append({**finding, "status": "verified", "failure": detail})
+        else:
+            rejected.append({**finding, "status": "rejected", "reason": reason})
     return {"verified": verified, "rejected": rejected}
 
 

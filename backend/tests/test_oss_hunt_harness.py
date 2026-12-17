@@ -19,6 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -68,10 +69,10 @@ def repo(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hunt, "ensure_offline", lambda sandbox, out_dir: None)
+    monkeypatch.setattr(hunt, "ensure_offline", lambda sandbox: None)
 
 
-def _sandbox(repo: Path, kind: str = "here") -> object:
+def _sandbox(repo: Path, kind: str = "here") -> Any:
     return hunt.Sandbox(kind=kind, repo=repo, python=sys.executable, image="meho-oss-scan")
 
 
@@ -121,6 +122,7 @@ def test_fixed_code_makes_the_reproducer_pass_and_the_finding_rejected(
         ("backend/tests/../../vuln.py", "must be a backend/tests/test_*.py"),
         ("backend/tests/conftest.py", "must be a backend/tests/test_*.py"),
         ("backend/src/test_x.py", "must be a backend/tests/test_*.py"),
+        ("backend/tests/test_hunt_self_approval.py\n", "must be a backend/tests/test_*.py"),
         ("backend/tests/test_hunt_missing.py", "reproducer file not found"),
     ],
 )
@@ -137,6 +139,17 @@ def test_symlinked_reproducer_is_rejected(repo: Path, offline: None) -> None:
     link.symlink_to(repo / "backend" / "tests" / "test_hunt_self_approval.py")
     result = hunt.verify(
         _sandbox(repo), [_finding("f", "backend/tests/test_hunt_link.py")], runs=1, timeout=120
+    )
+    assert result["rejected"][0]["reason"] == "reproducer file not found"
+
+
+def test_symlinked_folder_under_tests_is_rejected(repo: Path, offline: None) -> None:
+    outside = repo / "elsewhere"
+    outside.mkdir()
+    (outside / "test_hunt_x.py").write_text(_REPRODUCER)
+    (repo / "backend" / "tests" / "sub").symlink_to(outside)
+    result = hunt.verify(
+        _sandbox(repo), [_finding("f", "backend/tests/sub/test_hunt_x.py")], runs=1, timeout=120
     )
     assert result["rejected"][0]["reason"] == "reproducer file not found"
 
@@ -181,6 +194,97 @@ def test_error_in_a_fixture_is_not_a_verified_failure(repo: Path, offline: None)
     )
     assert result["verified"] == []
     assert result["rejected"][0]["reason"] == "reproducer had 1 errors and 1 failures in 2 tests"
+
+
+@pytest.mark.parametrize(
+    ("body", "crash"),
+    [
+        ("    import not_a_module_anywhere\n", "ModuleNotFoundError"),
+        ("    open('/nonexistent/hunt/x')\n", "FileNotFoundError"),
+        ("    undefined_name\n", "NameError"),
+    ],
+)
+def test_crash_inside_the_test_is_not_a_verified_failure(
+    repo: Path, offline: None, body: str, crash: str
+) -> None:
+    (repo / "backend" / "tests" / "test_hunt_crash.py").write_text(f"def test_crash():\n{body}")
+    result = hunt.verify(
+        _sandbox(repo), [_finding("crash", "backend/tests/test_hunt_crash.py")], runs=1, timeout=120
+    )
+    assert result["verified"] == []
+    reason = result["rejected"][0]["reason"]
+    assert reason.startswith("reproducer crashed instead of failing an assertion: " + crash)
+
+
+def test_did_not_raise_and_pytest_fail_are_verified(repo: Path, offline: None) -> None:
+    (repo / "backend" / "tests" / "test_hunt_raises.py").write_text(
+        "import pytest\nfrom vuln import can_approve\n\n"
+        "def test_raises():\n    with pytest.raises(PermissionError):\n"
+        "        can_approve('alice', 'alice')\n\n"
+        "def test_fail():\n    pytest.fail('approved own request')\n"
+    )
+    findings = [_finding("raises", "backend/tests/test_hunt_raises.py")]
+    result = hunt.verify(_sandbox(repo), findings, runs=1, timeout=120)
+    assert result["verified"][0]["failure"] == "Failed: DID NOT RAISE PermissionError"
+
+
+def test_each_run_gets_a_fresh_report_folder(
+    repo: Path, offline: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A real failing run first, then a run that exits 1 but writes no
+    # report: an old report must not be read again.
+    sandbox = _sandbox(repo)
+    assert hunt.run_once(sandbox, "backend/tests/test_hunt_self_approval.py", 120)[0]
+    monkeypatch.setattr(
+        hunt.subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 1, b"", b"")
+    )
+    ok, detail = hunt.run_once(sandbox, "backend/tests/test_hunt_self_approval.py", 120)
+    assert not ok
+    assert detail.startswith("no readable test report")
+
+
+_FAILED_SUITE = (
+    '<testsuite tests="1" failures="1" errors="0">'
+    '<testcase name="t"><failure message="assert False"/></testcase></testsuite>'
+)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"<testsuite",
+        b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><testsuite>&a;</testsuite>',
+        b"<testsuite>" + b" " * (5 * 1024 * 1024) + b"</testsuite>",
+        b'<testsuite tests="many" failures="1" errors="0"/>',
+    ],
+)
+def test_bad_report_is_not_trusted(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, content: bytes
+) -> None:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        report = next(a for a in argv if a.startswith("--junitxml=")).split("=", 1)[1]
+        Path(report).write_bytes(content)
+        return subprocess.CompletedProcess(argv, 1, b"", b"")
+
+    monkeypatch.setattr(hunt.subprocess, "run", fake_run)
+    ok, detail = hunt.run_once(_sandbox(repo), "backend/tests/test_hunt_self_approval.py", 120)
+    assert not ok
+    assert detail.startswith("no readable test report")
+
+
+def test_symlinked_report_is_not_read(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    planted = repo / "planted.xml"
+    planted.write_text(_FAILED_SUITE)
+
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        report = next(a for a in argv if a.startswith("--junitxml=")).split("=", 1)[1]
+        Path(report).symlink_to(planted)
+        return subprocess.CompletedProcess(argv, 1, b"", b"")
+
+    monkeypatch.setattr(hunt.subprocess, "run", fake_run)
+    ok, detail = hunt.run_once(_sandbox(repo), "backend/tests/test_hunt_self_approval.py", 120)
+    assert not ok
+    assert "not a plain file" in detail
 
 
 def test_slow_reproducer_is_rejected(repo: Path, offline: None) -> None:
@@ -241,7 +345,7 @@ def test_sandbox_that_cannot_prove_it_is_offline_stops_the_run(
 
     monkeypatch.setattr(hunt.subprocess, "run", fake_run)
     with pytest.raises(hunt.HuntError, match=message) as err:
-        hunt.ensure_offline(_sandbox(repo), repo)
+        hunt.ensure_offline(_sandbox(repo))
     assert err.value.code == 2
 
 
@@ -255,6 +359,7 @@ def test_sandbox_that_cannot_prove_it_is_offline_stops_the_run(
         {"findings": [{"title": "no id"}]},
         {"findings": [{"id": ""}]},
         {"findings": [{"id": "../x"}]},
+        {"findings": [{"id": "a\n"}]},
         {"findings": [{"id": 7}]},
         {"findings": [{"id": "a"}, {"id": "a"}]},
     ],
@@ -325,10 +430,18 @@ def test_docker_command_has_no_network_and_mounts_only_the_reproducer(repo: Path
 
 
 def test_bwrap_command_cuts_the_network_and_mounts_read_only(repo: Path) -> None:
-    argv = _sandbox(repo, "bwrap").argv(["x"], repo / "out", None)
+    out = repo / "out"
+    argv = _sandbox(repo, "bwrap").argv(["x"], out, None)
     assert argv[:2] == ["bwrap", "--unshare-net"]
     assert argv[argv.index("--ro-bind") + 1 : argv.index("--ro-bind") + 3] == ["/", "/"]
-    assert argv[-1] == "x"
+    # The repository is mounted read-only again after the fresh /tmp, so
+    # a checkout under /tmp is still there; only the report folder is
+    # writable.
+    tmpfs, repo_bind = argv.index("--tmpfs"), argv.index(str(repo))
+    assert tmpfs < repo_bind < argv.index("--bind")
+    assert argv[repo_bind - 1 : repo_bind + 2] == ["--ro-bind", str(repo), str(repo)]
+    assert argv[argv.index("--bind") + 1 : argv.index("--bind") + 3] == [str(out), str(out)]
+    assert argv[-2:] == ["--", "x"]
 
 
 def _bwrap_works() -> bool:
@@ -355,5 +468,5 @@ def test_bwrap_sandbox_end_to_end(repo: Path) -> None:
     assert verdicts["no-proof"]["reason"] == "no reproducer"
     # The checkout is read-only inside the sandbox: a reproducer cannot
     # change the code under test.
-    assert "Read-only file system" in verdicts["writes"]["failure"]
+    assert "Read-only file system" in verdicts["writes"]["reason"]
     assert "seeded bug" in (repo / "backend" / "vuln.py").read_text()
