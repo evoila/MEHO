@@ -138,8 +138,8 @@ Source: `backend/src/meho_backplane/connectors/pfsense/`.
   `pfsense_alias_member_remove`), the mandatory blast-radius preview builders
   (one per op, registered at import via
   `register_pfsense_delete_preview_builders`), and the `DELETE_OPS` tuple. All
-  fold into the destructive-tier service-grant refusal (safety_level +
-  `destructive` tag; `alias.member.remove`, whose op-id does not end in
+  fold into the destructive-tier service-grant refusal (safety_level;
+  `alias.member.remove`, whose op-id does not end in
   `.delete`, is refused via the tier rather than the `*.delete` glob) with no
   new pattern list.
 
