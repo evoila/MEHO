@@ -17,7 +17,10 @@ In MEHO's own login realm
   ``keycloak.client.update`` refuses too;
 * ``keycloak.client_scope.protocol_mapper.update`` on a client scope that
   such a client has as a default or optional scope
-  (:func:`refuse_scope_mapper_write`).
+  (:func:`refuse_scope_mapper_write`);
+* ``keycloak.authflow.ensure_approval_flow`` on such a client that is not an
+  approval client: the op sets the client's own login flow, which
+  ``keycloak.client.update`` refuses too.
 
 **MEHO's own clients** (:func:`meho_own_client_ids`) come from MEHO's
 settings: ``KEYCLOAK_ADMIN_CLIENT_ID``, ``CHECK_RUNNER_CLIENT_ID``,
@@ -44,7 +47,7 @@ realm counts as the login realm.
 
 The check runs before the request waits for approval
 (:func:`register_meho_own_login_checks`) and again when the call runs, in
-the handlers of the five writes. So no approval and no standing grant lets
+the handlers of the six writes. So no approval and no standing grant lets
 such a write through. On doubt MEHO refuses at the run: when it cannot read
 its settings or the realm, or the client or realm comes back in an odd
 shape. Before approval, a client or realm MEHO cannot read is left to the
@@ -70,6 +73,7 @@ from meho_backplane.connectors.keycloak._paths import (
     _CLIENTS_PATH,
     fill_path,
 )
+from meho_backplane.connectors.keycloak.ops_authflow_schemas import ENSURE_APPROVAL_FLOW_OP_ID
 from meho_backplane.connectors.keycloak.ops_user_meho_access_guard import (
     NO_APPROVAL,
     MehoAccessRefusedError,
@@ -89,12 +93,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     "APPROVAL_CLIENT_CHANGES",
+    "APPROVAL_FLOW_OP",
     "CLIENT_UPDATE_OP",
     "LOGIN_REALM_CHANGES",
     "MAPPER_CREATE_OP",
     "OWN_CLIENT_CHANGES",
     "REALM_UPDATE_OP",
     "SCOPE_MAPPER_UPDATE_OP",
+    "approval_flow_park_check",
     "blocked_changes",
     "login_realm_park_reason",
     "meho_approval_client_ids",
@@ -110,6 +116,7 @@ CLIENT_UPDATE_OP: Final = "keycloak.client.update"
 REALM_UPDATE_OP: Final = "keycloak.realm.update"
 MAPPER_CREATE_OP: Final = "keycloak.protocol_mapper.create"
 SCOPE_MAPPER_UPDATE_OP: Final = "keycloak.client_scope.protocol_mapper.update"
+APPROVAL_FLOW_OP: Final = ENSURE_APPROVAL_FLOW_OP_ID
 
 _OWN_CLIENT: Final = "meho_own_client"
 _LOGIN_REALM: Final = "meho_login_realm"
@@ -308,6 +315,15 @@ def _client_changes(op_id: str, client: Any, named: str | None) -> dict[str, Cha
     return APPROVAL_CLIENT_CHANGES
 
 
+def _may_bind_approval_flow(op_id: str, client: Any, named: str | None) -> bool:
+    """Whether no name of *client* is one of MEHO's own clients but the approval clients."""
+    try:
+        others = meho_own_client_ids() - meho_approval_client_ids()
+    except Exception as exc:
+        raise _not_checked(op_id, "MEHO could not read its settings") from exc
+    return _client_names(op_id, client, named).isdisjoint(others)
+
+
 def _may_be_own_client(client: Any, named: str | None) -> bool:
     """Whether the client may be one MEHO uses; ``True`` when MEHO cannot tell."""
     try:
@@ -372,6 +388,10 @@ async def refuse_own_client_write(
         action = "deleting it"
     elif op_id == MAPPER_CREATE_OP:
         action = "adding a protocol mapper to it"
+    elif op_id == APPROVAL_FLOW_OP:
+        if _may_bind_approval_flow(op_id, client, named_text):
+            return
+        action = "setting its login flow"
     else:
         allowed = _client_changes(op_id, client, named_text)
         blocked = blocked_changes(client, requested or {}, allowed)
@@ -573,6 +593,41 @@ async def login_realm_park_reason(ctx: PreviewContext) -> str | None:
     except MehoAccessRefusedError as exc:
         return exc.reason
     return None
+
+
+def approval_flow_park_check(default_client_id: str) -> ParkCheck:
+    """The check of ``keycloak.authflow.ensure_approval_flow`` before approval.
+
+    *default_client_id* is the client the op binds when the call names none.
+    The op finds the client by its exact client id, so the name in the call
+    is the stored one: MEHO reads Keycloak only for the realm, and only when
+    the name is one of its own clients but the approval clients. The op
+    registers the check (:mod:`.ops_authflow`).
+    """
+
+    async def _check(ctx: PreviewContext) -> str | None:
+        client = {"clientId": _text(ctx.params.get("client_id")) or default_client_id}
+        try:
+            if _may_bind_approval_flow(APPROVAL_FLOW_OP, client, None):
+                return None
+            connector = _live_connector(ctx)
+            if connector is None:
+                return None
+            await refuse_own_client_write(
+                connector,
+                ctx.operator,
+                ctx.target,
+                APPROVAL_FLOW_OP,
+                resolve_realm_config(ctx.target).managed_realm,
+                client,
+                named=None,
+                refuse_unread=False,
+            )
+        except MehoAccessRefusedError as exc:
+            return exc.reason
+        return None
+
+    return _check
 
 
 def register_meho_own_login_checks() -> None:
