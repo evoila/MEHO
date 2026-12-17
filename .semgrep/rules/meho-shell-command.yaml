@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+rules:
+  - id: meho-shell-command
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This runs a command through a shell. A value in the command text can
+      then run its own commands. Call subprocess or
+      asyncio.create_subprocess_exec with a list of arguments, without
+      shell=True.
+    metadata:
+      category: security
+      cwe: "CWE-78: OS Command Injection"
+    paths:
+      include:
+        - "/backend/src/**"
+    pattern-either:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - pattern: asyncio.create_subprocess_shell(...)
+  - id: meho-ssh-command-from-params
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options:
+      # Only string building carries a value into the command. A helper
+      # that builds the command (and quotes it) is trusted.
+      taint_assume_safe_functions: true
+      taint_assume_safe_indexes: true
+    message: >-
+      A value from the operation's params goes into an SSH command without
+      shell quoting. A value like "x; rm -rf /" then runs its own command on
+      the target. Wrap each value in shlex.quote(...), or turn it into a
+      number with int(...).
+    metadata:
+      category: security
+      cwe: "CWE-78: OS Command Injection"
+    paths:
+      include:
+        - "/backend/src/**"
+    pattern-sources:
+      - pattern-either:
+          - pattern: params
+          - pattern: params.get(...)
+          - pattern: params.pop(...)
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: shlex.quote(...)
+          - pattern: shlex.join(...)
+          - pattern: int(...)
+          - pattern: float(...)
+          - pattern: len(...)
+      # A value checked against a fixed list, or checked to be an int, before
+      # use. The check must raise when the value is not allowed.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if $X not in $ALLOWED:
+                      raise $ERR
+                  ...
+              - pattern-inside: |
+                  if <... not isinstance($X, int) ...>:
+                      raise $ERR
+                  ...
+          - pattern: $X
+    pattern-propagators:
+      - pattern: $TO = $TEMPLATE.format(..., $FROM, ...)
+        from: $FROM
+        to: $TO
+      - pattern: $TO = $TEMPLATE.format(..., $KEY=$FROM, ...)
+        from: $FROM
+        to: $TO
+      - pattern: $TO = $SEP.join($FROM)
+        from: $FROM
+        to: $TO
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: $CONN._run_command($TARGET, $CMD, ...)
+          - focus-metavariable: $CMD
+      - patterns:
+          - pattern-either:
+              - pattern-inside: $CONN._run_command($TARGET, $TEMPLATE.format(..., $VALUE, ...), ...)
+              - pattern-inside: $CONN._run_command($TARGET, $TEMPLATE.format(..., $KEY=$VALUE, ...), ...)
+              - pattern-inside: $CONN._run_command($TARGET, $SEP.join($VALUE), ...)
+          - focus-metavariable: $VALUE
