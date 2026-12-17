@@ -90,6 +90,7 @@ from meho_backplane.settings import get_settings
 __all__ = [
     "CHALLENGE_TTL",
     "MAX_LABEL_LENGTH",
+    "MAX_OPEN_CHALLENGES",
     "MAX_PASSKEYS_PER_PERSON",
     "PASSKEY_REGISTER_AUDIT_PATH",
     "PASSKEY_REVOKE_AUDIT_PATH",
@@ -123,6 +124,10 @@ MAX_PASSKEYS_PER_PERSON: Final[int] = 20
 #: The longest label a person may give a passkey.
 MAX_LABEL_LENGTH: Final[int] = 64
 
+#: The most challenges one person may have open in one tenant. A new one
+#: drops the oldest, so asking for options again and again stores no more.
+MAX_OPEN_CHALLENGES: Final[int] = 5
+
 PURPOSE_REGISTER: Final[str] = "register"
 PURPOSE_APPROVE: Final[str] = "approve"
 
@@ -136,6 +141,8 @@ _KNOWN_TRANSPORTS: Final[frozenset[str]] = frozenset(t.value for t in Authentica
 
 _NOT_VALID_ANY_MORE = "This passkey step is not valid any more. Start again."
 _NOT_ACCEPTED = "MEHO did not accept this passkey answer. Start again."
+_STORE_NOT_REACHED = "MEHO could not reach its database just now. Try again."
+_DEFAULT_PORTS: Final[dict[str, int]] = {"https": 443, "http": 80}
 
 
 class PasskeyError(Exception):
@@ -174,7 +181,8 @@ def relying_party() -> RelyingParty:
     """Return the rp id and origin from ``BACKPLANE_URL``, or raise.
 
     ``https`` is required; ``http`` only for ``localhost`` (browsers allow
-    passkeys there). A path, user or query in the URL is ignored.
+    passkeys there). A path, user or query in the URL is ignored, and so
+    is the default port (the browser leaves it out of the origin it sends).
     """
     raw = get_settings().backplane_url.strip()
     try:
@@ -188,6 +196,8 @@ def relying_party() -> RelyingParty:
         raise PasskeyNotConfiguredError(
             "Passkeys need BACKPLANE_URL set to the https address of this console."
         )
+    if port == _DEFAULT_PORTS[scheme]:
+        port = None
     origin = f"{scheme}://{host}" if port is None else f"{scheme}://{host}:{port}"
     return RelyingParty(rp_id=host, origin=origin)
 
@@ -206,6 +216,18 @@ def user_handle(tenant_id: uuid.UUID, user_sub: str) -> bytes:
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _store_failed(
+    event: str, *, user_sub: str, tenant_id: uuid.UUID, message: str = _STORE_NOT_REACHED
+) -> PasskeyStoreError:
+    """Log a database failure with safe fields only; return the error to raise.
+
+    Raise it ``from None``: the database error text can hold the bound
+    values (a challenge, a credential id).
+    """
+    _log.warning(event, operator_sub=user_sub, tenant_id=str(tenant_id))
+    return PasskeyStoreError(message)
 
 
 def _aware(value: datetime) -> datetime:
@@ -265,15 +287,22 @@ async def _store_challenge(
     challenge: bytes,
     binding_hash: str | None,
 ) -> None:
-    """Store a new challenge and drop the person's used or old ones."""
+    """Store a new challenge; drop the person's used, old and surplus ones."""
     now = _now()
+    mine = (WebAuthnChallenge.tenant_id == tenant_id) & (WebAuthnChallenge.user_sub == user_sub)
     await db.execute(
         delete(WebAuthnChallenge).where(
-            (WebAuthnChallenge.tenant_id == tenant_id)
-            & (WebAuthnChallenge.user_sub == user_sub)
+            mine
             & (WebAuthnChallenge.consumed_at.is_not(None) | (WebAuthnChallenge.expires_at < now))
         )
     )
+    newest = (
+        select(WebAuthnChallenge.id)
+        .where(mine)
+        .order_by(WebAuthnChallenge.created_at.desc(), WebAuthnChallenge.id.desc())
+        .limit(MAX_OPEN_CHALLENGES - 1)
+    )
+    await db.execute(delete(WebAuthnChallenge).where(mine & WebAuthnChallenge.id.not_in(newest)))
     db.add(
         WebAuthnChallenge(
             tenant_id=tenant_id,
@@ -306,21 +335,26 @@ async def _consume_challenge(
     except (WebAuthnException, ValueError, TypeError, KeyError, AttributeError):
         raise PasskeyRefusedError(_NOT_ACCEPTED) from None
     now = _now()
-    async with db.begin():
-        row = (
-            await db.execute(
-                update(WebAuthnChallenge)
-                .where(
-                    (WebAuthnChallenge.challenge_bytes == challenge)
-                    & (WebAuthnChallenge.tenant_id == tenant_id)
-                    & (WebAuthnChallenge.user_sub == user_sub)
-                    & (WebAuthnChallenge.purpose == purpose)
-                    & WebAuthnChallenge.consumed_at.is_(None)
+    try:
+        async with db.begin():
+            row = (
+                await db.execute(
+                    update(WebAuthnChallenge)
+                    .where(
+                        (WebAuthnChallenge.challenge_bytes == challenge)
+                        & (WebAuthnChallenge.tenant_id == tenant_id)
+                        & (WebAuthnChallenge.user_sub == user_sub)
+                        & (WebAuthnChallenge.purpose == purpose)
+                        & WebAuthnChallenge.consumed_at.is_(None)
+                    )
+                    .values(consumed_at=now)
+                    .returning(WebAuthnChallenge.expires_at, WebAuthnChallenge.binding_hash)
                 )
-                .values(consumed_at=now)
-                .returning(WebAuthnChallenge.expires_at, WebAuthnChallenge.binding_hash)
-            )
-        ).one_or_none()
+            ).one_or_none()
+    except SQLAlchemyError:
+        raise _store_failed(
+            "passkey_challenge_store_failed", user_sub=user_sub, tenant_id=tenant_id
+        ) from None
     if row is None or _aware(row.expires_at) <= now:
         _log.info(
             "passkey_challenge_refused",
@@ -369,33 +403,39 @@ async def begin_registration(
     this tenant, so the same device is not added twice.
     """
     rp = relying_party()
-    async with db.begin():
-        rows = await _active_credentials(db, tenant_id=tenant_id, user_sub=user_sub)
-        if len(rows) >= MAX_PASSKEYS_PER_PERSON:
-            raise PasskeyRefusedError(
-                f"You have {MAX_PASSKEYS_PER_PERSON} passkeys. Remove one before you add another."
+    try:
+        async with db.begin():
+            rows = await _active_credentials(db, tenant_id=tenant_id, user_sub=user_sub)
+            if len(rows) >= MAX_PASSKEYS_PER_PERSON:
+                raise PasskeyRefusedError(
+                    f"You have {MAX_PASSKEYS_PER_PERSON} passkeys. "
+                    "Remove one before you add another."
+                )
+            options = generate_registration_options(
+                rp_id=rp.rp_id,
+                rp_name=_RP_NAME,
+                user_id=user_handle(tenant_id, user_sub),
+                user_name=user_name or user_sub,
+                timeout=int(CHALLENGE_TTL.total_seconds() * 1000),
+                attestation=AttestationConveyancePreference.NONE,
+                authenticator_selection=AuthenticatorSelectionCriteria(
+                    resident_key=ResidentKeyRequirement.PREFERRED,
+                    user_verification=UserVerificationRequirement.REQUIRED,
+                ),
+                exclude_credentials=_descriptors(rows),
             )
-        options = generate_registration_options(
-            rp_id=rp.rp_id,
-            rp_name=_RP_NAME,
-            user_id=user_handle(tenant_id, user_sub),
-            user_name=user_name or user_sub,
-            timeout=int(CHALLENGE_TTL.total_seconds() * 1000),
-            attestation=AttestationConveyancePreference.NONE,
-            authenticator_selection=AuthenticatorSelectionCriteria(
-                resident_key=ResidentKeyRequirement.PREFERRED,
-                user_verification=UserVerificationRequirement.REQUIRED,
-            ),
-            exclude_credentials=_descriptors(rows),
-        )
-        await _store_challenge(
-            db,
-            tenant_id=tenant_id,
-            user_sub=user_sub,
-            purpose=PURPOSE_REGISTER,
-            challenge=options.challenge,
-            binding_hash=None,
-        )
+            await _store_challenge(
+                db,
+                tenant_id=tenant_id,
+                user_sub=user_sub,
+                purpose=PURPOSE_REGISTER,
+                challenge=options.challenge,
+                binding_hash=None,
+            )
+    except SQLAlchemyError:
+        raise _store_failed(
+            "passkey_register_options_store_failed", user_sub=user_sub, tenant_id=tenant_id
+        ) from None
     return options_to_json(options)
 
 
@@ -490,10 +530,12 @@ async def finish_registration(
         )
         raise PasskeyRefusedError("MEHO has this passkey already.") from None
     except SQLAlchemyError:
-        _log.warning(
-            "passkey_register_store_failed", operator_sub=user_sub, tenant_id=str(tenant_id)
-        )
-        raise PasskeyStoreError("MEHO could not store the passkey just now. Try again.") from None
+        raise _store_failed(
+            "passkey_register_store_failed",
+            user_sub=user_sub,
+            tenant_id=tenant_id,
+            message="MEHO could not store the passkey just now. Try again.",
+        ) from None
     _log.info(
         "passkey_registered",
         operator_sub=user_sub,
@@ -507,8 +549,11 @@ async def list_passkeys(
     db: AsyncSession, *, tenant_id: uuid.UUID, user_sub: str
 ) -> list[WebAuthnCredential]:
     """Return the person's passkeys in this tenant, oldest first (all of them)."""
-    async with db.begin():
-        return await _active_credentials(db, tenant_id=tenant_id, user_sub=user_sub)
+    try:
+        async with db.begin():
+            return await _active_credentials(db, tenant_id=tenant_id, user_sub=user_sub)
+    except SQLAlchemyError:
+        raise _store_failed("passkey_list_failed", user_sub=user_sub, tenant_id=tenant_id) from None
 
 
 async def revoke_passkey(
@@ -540,8 +585,12 @@ async def revoke_passkey(
                 )
             )
     except SQLAlchemyError:
-        _log.warning("passkey_revoke_store_failed", operator_sub=user_sub, tenant_id=str(tenant_id))
-        raise PasskeyStoreError("MEHO could not remove the passkey just now. Try again.") from None
+        raise _store_failed(
+            "passkey_revoke_store_failed",
+            user_sub=user_sub,
+            tenant_id=tenant_id,
+            message="MEHO could not remove the passkey just now. Try again.",
+        ) from None
     _log.info(
         "passkey_revoked",
         operator_sub=user_sub,
@@ -562,24 +611,29 @@ async def begin_assertion(
     if not binding_hash:
         raise PasskeyRefusedError("A passkey touch must name the request it approves.")
     rp = relying_party()
-    async with db.begin():
-        rows = await _active_credentials(db, tenant_id=tenant_id, user_sub=user_sub)
-        if not rows:
-            raise PasskeyRefusedError("You have no passkey. Add one on your account page.")
-        options = generate_authentication_options(
-            rp_id=rp.rp_id,
-            timeout=int(CHALLENGE_TTL.total_seconds() * 1000),
-            allow_credentials=_descriptors(rows),
-            user_verification=UserVerificationRequirement.REQUIRED,
-        )
-        await _store_challenge(
-            db,
-            tenant_id=tenant_id,
-            user_sub=user_sub,
-            purpose=PURPOSE_APPROVE,
-            challenge=options.challenge,
-            binding_hash=binding_hash,
-        )
+    try:
+        async with db.begin():
+            rows = await _active_credentials(db, tenant_id=tenant_id, user_sub=user_sub)
+            if not rows:
+                raise PasskeyRefusedError("You have no passkey. Add one on your account page.")
+            options = generate_authentication_options(
+                rp_id=rp.rp_id,
+                timeout=int(CHALLENGE_TTL.total_seconds() * 1000),
+                allow_credentials=_descriptors(rows),
+                user_verification=UserVerificationRequirement.REQUIRED,
+            )
+            await _store_challenge(
+                db,
+                tenant_id=tenant_id,
+                user_sub=user_sub,
+                purpose=PURPOSE_APPROVE,
+                challenge=options.challenge,
+                binding_hash=binding_hash,
+            )
+    except SQLAlchemyError:
+        raise _store_failed(
+            "passkey_touch_options_store_failed", user_sub=user_sub, tenant_id=tenant_id
+        ) from None
     return options_to_json(options)
 
 
@@ -661,8 +715,10 @@ async def verify_assertion(
             row.sign_count = verified.new_sign_count
             row.last_used_at = _now()
     except SQLAlchemyError:
-        _log.warning(
-            "passkey_assertion_store_failed", operator_sub=user_sub, tenant_id=str(tenant_id)
-        )
-        raise PasskeyStoreError("MEHO could not check the passkey just now. Try again.") from None
+        raise _store_failed(
+            "passkey_assertion_store_failed",
+            user_sub=user_sub,
+            tenant_id=tenant_id,
+            message="MEHO could not check the passkey just now. Try again.",
+        ) from None
     return row

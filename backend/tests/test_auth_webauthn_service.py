@@ -16,19 +16,21 @@ Every answer comes from a made-up device with a real key
   verification, a good signature and a counter that goes up.
 * ``BACKPLANE_URL`` empty or plain ``http`` on a real host: nothing works.
 * No credential id, key, signature or challenge in a log line, an error
-  or an audit row.
+  or an audit row, also when the database fails.
+* A person has at most a few open challenges; a new one drops the oldest.
 """
 
 from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import CapturingLogger
 
@@ -464,6 +466,57 @@ async def test_counter_that_does_not_go_up_is_refused() -> None:
     assert stored[0].sign_count == 5
 
 
+async def test_same_counter_again_is_refused() -> None:
+    device = SoftAuthenticator()
+    await _register(device)
+    await _verify(device.assertion(await _touch_options(), origin=_ORIGIN, count_step=5))
+    with pytest.raises(svc.PasskeyRefusedError):
+        await _verify(device.assertion(await _touch_options(), origin=_ORIGIN, count_step=0))
+    assert (await _rows(WebAuthnCredential))[0].sign_count == 5
+
+
+async def test_device_that_does_not_count_works() -> None:
+    # Many passkeys (synced ones) always answer 0; 0 after 0 is fine.
+    device = SoftAuthenticator()
+    await _register(device)
+    for _ in range(2):
+        await _verify(device.assertion(await _touch_options(), origin=_ORIGIN, count_step=0))
+    assert (await _rows(WebAuthnCredential))[0].sign_count == 0
+
+
+async def test_open_challenges_are_capped_and_the_oldest_goes() -> None:
+    device = SoftAuthenticator()
+    async with _db() as db:
+        first = await svc.begin_registration(db, tenant_id=_TENANT_A, user_sub=_ME, user_name="x")
+    for _ in range(svc.MAX_OPEN_CHALLENGES + 2):
+        async with _db() as db:
+            last = await svc.begin_registration(
+                db, tenant_id=_TENANT_A, user_sub=_ME, user_name="x"
+            )
+    async with _db() as db:
+        await svc.begin_registration(db, tenant_id=_TENANT_B, user_sub=_ME, user_name="x")
+    stored = await _rows(WebAuthnChallenge)
+    assert len([c for c in stored if c.tenant_id == _TENANT_A]) == svc.MAX_OPEN_CHALLENGES
+    assert len([c for c in stored if c.tenant_id == _TENANT_B]) == 1
+    async with _db() as db:
+        with pytest.raises(svc.PasskeyRefusedError, match="not valid any more"):
+            await svc.finish_registration(
+                db,
+                tenant_id=_TENANT_A,
+                user_sub=_ME,
+                credential_json=json.dumps(device.register(first, origin=_ORIGIN)),
+                label="",
+            )
+    async with _db() as db:
+        await svc.finish_registration(
+            db,
+            tenant_id=_TENANT_A,
+            user_sub=_ME,
+            credential_json=json.dumps(device.register(last, origin=_ORIGIN)),
+            label="",
+        )
+
+
 async def test_expired_touch_challenge_is_refused() -> None:
     device = SoftAuthenticator()
     await _register(device)
@@ -560,6 +613,23 @@ def test_relying_party_from_backplane_url(monkeypatch: pytest.MonkeyPatch) -> No
     assert svc.relying_party().origin == "http://localhost:8000"
 
 
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        ("https://meho.test:443/", "https://meho.test"),
+        ("http://localhost:80", "http://localhost"),
+        ("https://meho.test:80", "https://meho.test:80"),
+    ],
+)
+def test_default_port_is_left_out_of_the_origin(
+    monkeypatch: pytest.MonkeyPatch, url: str, origin: str
+) -> None:
+    # The browser sends the origin without the default port.
+    monkeypatch.setenv("BACKPLANE_URL", url)
+    get_settings.cache_clear()
+    assert svc.relying_party().origin == origin
+
+
 async def test_no_key_material_in_logs_errors_or_audit_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -587,3 +657,69 @@ async def test_no_key_material_in_logs_errors_or_audit_rows(
         assert bad["response"]["signature"] not in text
         assert b64url(public_key) not in text
         assert public_key.hex() not in text
+
+
+_DB_SECRET = "MADE-UP-SECRET-CHALLENGE-IN-A-DB-ERROR"
+
+
+async def _db_fails(*_args: object, **_kwargs: object) -> object:
+    # A real driver error prints its bound values; this one holds a secret.
+    raise OperationalError(
+        "UPDATE webauthn_challenges", {"challenge_bytes": _DB_SECRET}, Exception("database down")
+    )
+
+
+async def _step_after_setup(step: str) -> Callable[[AsyncSession], Awaitable[object]]:
+    """Set up what *step* needs while the database works; return the step."""
+    if step == "register_options":
+        return lambda db: svc.begin_registration(
+            db, tenant_id=_TENANT_A, user_sub=_ME, user_name="x"
+        )
+    if step == "list":
+        return lambda db: svc.list_passkeys(db, tenant_id=_TENANT_A, user_sub=_ME)
+    device = SoftAuthenticator()
+    if step == "register":
+        async with _db() as db:
+            options = await svc.begin_registration(
+                db, tenant_id=_TENANT_A, user_sub=_ME, user_name="x"
+            )
+        answer = json.dumps(device.register(options, origin=_ORIGIN))
+        return lambda db: svc.finish_registration(
+            db, tenant_id=_TENANT_A, user_sub=_ME, credential_json=answer, label=""
+        )
+    row = await _register(device)
+    if step == "revoke":
+        return lambda db: svc.revoke_passkey(
+            db, tenant_id=_TENANT_A, user_sub=_ME, passkey_id=row.id
+        )
+    if step == "touch_options":
+        return lambda db: svc.begin_assertion(
+            db, tenant_id=_TENANT_A, user_sub=_ME, binding_hash=_BINDING
+        )
+    touch = json.dumps(device.assertion(await _touch_options(), origin=_ORIGIN))
+    return lambda db: svc.verify_assertion(
+        db, tenant_id=_TENANT_A, user_sub=_ME, credential_json=touch, binding_hash=_BINDING
+    )
+
+
+@pytest.mark.parametrize(
+    "step", ["register_options", "register", "list", "revoke", "touch_options", "touch"]
+)
+async def test_database_failure_is_a_store_error_without_the_database_text(
+    monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    capturing = CapturingLogger()
+    monkeypatch.setattr(svc, "_log", capturing)
+    run = await _step_after_setup(step)
+    monkeypatch.setattr(AsyncSession, "execute", _db_fails)
+    monkeypatch.setattr(AsyncSession, "scalar", _db_fails)
+    with pytest.raises(svc.PasskeyStoreError) as failed:
+        async with _db() as db:
+            await run(db)
+    assert failed.value.__cause__ is None
+    assert failed.value.__suppress_context__ is True
+    logs = json.dumps([{"args": c.args, **c.kwargs} for c in capturing.calls], default=str)
+    for text in (logs, failed.value.message, str(failed.value)):
+        assert _DB_SECRET not in text
+        assert "webauthn_challenges" not in text
+    assert any(c.method_name == "warning" for c in capturing.calls)

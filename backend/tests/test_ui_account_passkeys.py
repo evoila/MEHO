@@ -12,6 +12,9 @@
   removes the passkey (404).
 * A malformed body is 422 with one plain sentence; a missing CSRF token is
   403; the label is shown escaped.
+* A database failure is 503 with one plain sentence, and neither the answer
+  nor a log line holds the database text.
+* The options answer is never cached; the routes are not in OpenAPI.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import json
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
+from typing import Any
 
 import pytest
 import respx
@@ -28,7 +32,11 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession
+from structlog.testing import CapturingLogger
 
+from meho_backplane.auth import webauthn_service as svc
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.webauthn_models import WebAuthnCredential
 from meho_backplane.db.engine import get_sessionmaker, reset_engine_for_testing
@@ -237,7 +245,7 @@ def test_second_tenant_and_second_person_neither_see_nor_remove_it() -> None:
     assert _audit_paths() == ["passkey.register"]
 
 
-@pytest.mark.parametrize("passkey_id", ["not-a-uuid", "1", str(uuid.uuid4())])
+@pytest.mark.parametrize("passkey_id", ["not-a-uuid", "1", "00000000-0000-0000-0000-000000000000"])
 def test_remove_of_an_unknown_id_is_404(passkey_id: str) -> None:
     client, mock = _client()
     try:
@@ -317,3 +325,67 @@ def test_register_without_csrf_token_is_403() -> None:
         mock.stop()
     assert response.status_code == 403
     assert _rows() == []
+
+
+def test_options_are_never_cached_and_routes_stay_out_of_openapi() -> None:
+    client, mock = _client()
+    try:
+        options = client.post(_OPTIONS)
+    finally:
+        mock.stop()
+    assert options.headers["cache-control"] == "no-store"
+    assert not [path for path in _app().openapi()["paths"] if "passkeys" in path]
+
+
+# ---------------------------------------------------------------------------
+# The database fails
+# ---------------------------------------------------------------------------
+
+_DB_SECRET = "MADE-UP-SECRET-CHALLENGE-IN-A-DB-ERROR"
+
+
+def _fail_passkey_tables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every statement on a passkey table fail; the session table still works."""
+    for name in ("execute", "scalar"):
+        real = getattr(AsyncSession, name)
+
+        async def _call(
+            self: AsyncSession, statement: Any, *a: Any, _real: Any = real, **k: Any
+        ) -> Any:
+            if "webauthn_" in str(statement):
+                raise OperationalError(
+                    str(statement), {"challenge_bytes": _DB_SECRET}, Exception("database down")
+                )
+            return await _real(self, statement, *a, **k)
+
+        monkeypatch.setattr(AsyncSession, name, _call)
+
+
+@pytest.mark.parametrize("step", ["list", "options", "register", "remove"])
+def test_database_failure_is_503_without_the_database_text(
+    monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    capturing = CapturingLogger()
+    monkeypatch.setattr(svc, "_log", capturing)
+    client, mock = _client()
+    try:
+        device = SoftAuthenticator()
+        passkey_id = _add(client, device)
+        answer = device.register(client.post(_OPTIONS).text, origin=_ORIGIN)
+        _fail_passkey_tables(monkeypatch)
+        if step == "list":
+            response = client.get(_LIST)
+        elif step == "options":
+            response = client.post(_OPTIONS)
+        elif step == "register":
+            response = client.post(_REGISTER, json={"credential": answer, "label": ""})
+        else:
+            response = client.delete(f"{_LIST}/{passkey_id}")
+    finally:
+        mock.stop()
+    assert response.status_code == 503
+    assert response.text.startswith("MEHO could not")
+    logs = json.dumps([{"args": c.args, **c.kwargs} for c in capturing.calls], default=str)
+    for text in (response.text, logs):
+        assert _DB_SECRET not in text
+        assert "webauthn_" not in text

@@ -1733,14 +1733,17 @@ always come from the session):
 
 A refused answer is 422, an unknown passkey 404, and `BACKPLANE_URL` not set
 (or plain `http` on a host other than `localhost`) or a database error 503,
-each with one plain sentence. The routes live under `/ui`, not `/api/v1`: the
+each with one plain sentence; a database error never shows or logs the
+database text, which can hold a challenge. The options answer carries
+`Cache-Control: no-store`. The routes live under `/ui`, not `/api/v1`: the
 browser does the passkey step with its console session, and `/api/v1` takes
-bearer tokens only.
+bearer tokens only. They are not in the OpenAPI document.
 
 **The checks** (`auth/webauthn_service.py`, using the `webauthn` library):
 
 - The rp id is the host of `BACKPLANE_URL`; the origin is its scheme, host
-  and port. An answer for another origin or rp id is refused.
+  and port (without a default port such as `:443`, as the browser sends it).
+  An answer for another origin or rp id is refused.
 - User verification is required (the `UV` flag). An answer without it is
   refused, when adding and when touching.
 - A challenge is for one person, one tenant and one purpose (`register` or
@@ -1756,10 +1759,13 @@ bearer tokens only.
 - A signature counter that does not go up (when the device counts) is
   refused: the key may have been copied.
 - At most 20 passkeys per person and tenant, so the list is always complete.
+- At most 5 open challenges per person and tenant; a new one drops the oldest.
 
 **Storage** (migration `0212`): `webauthn_credentials` holds only public data
 (credential id, COSE public key, counter, transports, label, `aaguid`, added,
-last used, removed). `webauthn_challenges` holds the challenges. Adding and
+last used, removed). `webauthn_challenges` holds the challenges. Both models
+live in `auth/webauthn_models.py`; `alembic/env.py` imports them, so they are
+in the metadata Alembic sees. Adding and
 removing write an `audit_log` row (`passkey.register`, `passkey.revoke`,
 class `security_event`) in the same transaction as the change. Logs and audit
 rows never hold the credential id, the key, a signature or a challenge.

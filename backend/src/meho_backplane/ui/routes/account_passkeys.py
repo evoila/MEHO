@@ -20,7 +20,9 @@ person or tenant from the request body):
 
 The checks live in :mod:`meho_backplane.auth.webauthn_service`. A refused
 answer is 422, an unknown passkey 404, and a missing ``BACKPLANE_URL`` or a
-database that refuses the write 503, each with one plain sentence. The
+database that fails 503, each with one plain sentence. The options answer
+is never cached. The routes take the console cookie and CSRF token, so they
+stay out of the OpenAPI document (and the CLI and MCP snapshots). The
 script ``static/src/app/passkey-register.js`` drives the "Add passkey"
 button.
 """
@@ -95,8 +97,11 @@ async def _list(
     request: Request,
     session_ctx: UISessionContext = _require_ui_session_dep,
     db_session: AsyncSession = _get_raw_session_dep,
-) -> HTMLResponse:
-    return await _render_list(request, session_ctx=session_ctx, db_session=db_session)
+) -> Response:
+    try:
+        return await _render_list(request, session_ctx=session_ctx, db_session=db_session)
+    except PasskeyError as exc:
+        return _error_response(exc)
 
 
 async def _register_options(
@@ -112,7 +117,9 @@ async def _register_options(
         )
     except PasskeyError as exc:
         return _error_response(exc)
-    return Response(content=options, media_type="application/json")
+    return Response(
+        content=options, media_type="application/json", headers={"Cache-Control": "no-store"}
+    )
 
 
 def _read_register_body(raw: bytes) -> tuple[str, str]:
@@ -168,14 +175,14 @@ async def _remove(
             user_sub=session_ctx.operator_sub,
             passkey_id=wanted,
         )
+        return await _render_list(request, session_ctx=session_ctx, db_session=db_session)
     except PasskeyError as exc:
         return _error_response(exc)
-    return await _render_list(request, session_ctx=session_ctx, db_session=db_session)
 
 
 def build_account_passkeys_router() -> APIRouter:
     """Construct the passkey routes of the account page."""
-    router = APIRouter(tags=["ui-account"])
+    router = APIRouter(tags=["ui-account"], include_in_schema=False)
     router.add_api_route(
         "/ui/account/passkeys",
         _list,
