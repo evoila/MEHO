@@ -442,14 +442,13 @@ async def build_plan(
     scope: Scope,
     tenant_id: uuid.UUID | None,
     content: bytes,
-    custom_policy: bool = False,
     runs_at_once: bool = True,
 ) -> PolicyPlan:
     """Check *content* for *scope* and work out what it would change. Writes nothing.
 
-    The diff always shows the ``limits``, ``agents`` and ``approvals`` parts.
-    With *custom_policy*, the diff also shows what the personal agent rules let run at once
-    (:func:`~meho_backplane.policy.agent_rules_plan.agents_plan`), and a
+    The diff shows the ``limits``, ``agents`` and ``approvals`` parts, and
+    what the personal agent rules let run at once
+    (:func:`~meho_backplane.policy.agent_rules_plan.agents_plan`). A
     ``risk_levels`` part that is not exactly the stored risk-level edits is
     a mistake (:func:`~meho_backplane.policy.risk_levels.risk_levels_mistakes`),
     named next to the mistakes of the other parts. The planned document
@@ -464,10 +463,8 @@ async def build_plan(
         file_sha256=file_sha256(content),
         based_on=canonical_sha256(before),
     )
-    parsed = parse_policy_file(content, read_risk_levels=custom_policy)
-    part_mistakes = (
-        await _part_mistakes(session, content, parsed, scope, tenant_id) if custom_policy else []
-    )
+    parsed = parse_policy_file(content, read_risk_levels=True)
+    part_mistakes = await _part_mistakes(session, content, parsed, scope, tenant_id)
     if parsed.model is None:
         plan.mistakes = parsed.mistakes + part_mistakes
         return plan
@@ -523,7 +520,6 @@ async def build_plan(
         before=before,
         document=document,
         install_document=install_document,
-        custom_policy=custom_policy,
         runs_at_once=runs_at_once,
     )
     plan.diff.update(sections)
@@ -578,7 +574,6 @@ async def apply_policy(
     based_on: str,
     imported_by: str,
     approved_by: str,
-    custom_policy: bool = False,
     check_plan: Callable[[dict[str, Any]], str | None] | None = None,
 ) -> dict[str, Any]:
     """Store the file after the approval; return what happened.
@@ -593,9 +588,7 @@ async def apply_policy(
         raise PolicyApplyError("The file does not match its SHA-256. Run the import again.")
     lock_id = tenant_id if scope == "tenant" and tenant_id is not None else _INSTALL_LOCK_ID
     await _lock_tenant_policy(session, lock_id)
-    plan = await build_plan(
-        session, scope=scope, tenant_id=tenant_id, content=content, custom_policy=custom_policy
-    )
+    plan = await build_plan(session, scope=scope, tenant_id=tenant_id, content=content)
     if plan.based_on != based_on:
         raise PolicyApplyError(POLICY_CHANGED)
     if plan.mistakes or plan.document is None or plan.diff is None:
@@ -713,14 +706,13 @@ async def export_policy(
     *,
     scope: Scope,
     tenant_id: uuid.UUID | None,
-    custom_policy: bool = False,
 ) -> str:
     """The stored policy of *scope* as a ``policy: v1`` file (see :func:`_stored_document`).
 
     The file holds the stored ``limits``, ``agents`` and ``approvals``
     parts. It holds the ``risk_levels`` part with the risk-level edits of
-    *scope* (:func:`~meho_backplane.policy.risk_levels.stored_risk_levels`)
-    only with *custom_policy*. The file has no ``risk_levels``
+    *scope* (:func:`~meho_backplane.policy.risk_levels.stored_risk_levels`).
+    The file has no ``risk_levels``
     part when *scope* has no risk-level edit. Each text of the part reads
     back exactly as stored (:func:`~meho_backplane.policy.risk_levels.exact_texts`).
     A file larger than the import reads raises
@@ -740,9 +732,7 @@ async def export_policy(
             head[key] = document[key]
     routes = list(document.get("routing") or [])
     end = _end_parts(document)
-    edits = (
-        await stored_risk_levels(session, scope=scope, tenant_id=tenant_id) if custom_policy else []
-    )
+    edits = await stored_risk_levels(session, scope=scope, tenant_id=tenant_id)
     if edits:
         end["risk_levels"] = exact_texts(edits)
     entries = list(document.get("classifications") or [])

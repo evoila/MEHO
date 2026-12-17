@@ -108,7 +108,6 @@ async def _plan(operator: Operator, content: bytes) -> PolicyPlan:
             scope="tenant",
             tenant_id=operator.tenant_id,
             content=content,
-            custom_policy=True,
         )
 
 

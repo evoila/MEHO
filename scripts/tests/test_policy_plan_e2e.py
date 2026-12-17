@@ -763,17 +763,28 @@ class RunnerTest(_RunsTheRunner, unittest.TestCase):
         self.assertNotIn("person", {r["caller_kind"] for r in self.install.rows.values()})
 
     def test_it_refuses_an_install_that_is_not_a_test_install(self) -> None:
-        self.install.health = {"status": "ok", "sandbox_mode": "off", "yolo_mode": "off"}
+        self.install.health = {"status": "ok", "yolo_mode": "off"}
         code, _, err, lines = self.run_runner()
         self.assertEqual(code, 2)
         self.assertIn("not a test install", err)
         self.assertEqual(lines, [])
         self.assertEqual([x["path"] for x in self.install.log], ["/api/v1/health"])
 
-    def test_sandbox_mode_counts_while_that_field_exists(self) -> None:
-        self.install.health = {"status": "ok", "sandbox_mode": "on"}
-        code, text, _, _ = self.run_runner()
-        self.assertEqual(code, 0, text)
+    def test_an_old_sandbox_mode_field_does_not_make_a_test_install(self) -> None:
+        for health in (
+            {"status": "ok", "sandbox_mode": "on"},
+            {"status": "ok", "sandbox_mode": "on", "yolo_mode": "off"},
+            {"status": "ok", "sandbox_mode": "on", "yolo_mode": True},
+        ):
+            with self.subTest(health=health):
+                self.install.health = health
+                self.install.log.clear()
+                code, _, err, lines = self.run_runner()
+                self.assertEqual(code, 2)
+                self.assertIn("not a test install", err)
+                self.assertNotIn("sandbox_mode", err)
+                self.assertEqual(lines, [])
+                self.assertEqual([x["path"] for x in self.install.log], ["/api/v1/health"])
 
     def test_no_token_or_password_appears_in_any_output(self) -> None:
         self.install.wrong_rest_answer = ("caution", "service_agent")

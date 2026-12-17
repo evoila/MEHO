@@ -649,8 +649,8 @@ stays "not covered" with its reason.
 ## Rules
 
 - It starts only on a test install: `/api/v1/health` says `yolo_mode: on`.
-  The health answer has no `sandbox_mode` field. Else it stops with exit
-  code 2 before any other call.
+  Else it stops with exit code 2 before any other call. An old
+  `sandbox_mode` field in the answer counts for nothing.
 - The install address must be `https://`. Plain `http://` is only for
   `localhost` and the loopback address.
 - No HTTP call of the runner follows a redirect. A redirect is the
