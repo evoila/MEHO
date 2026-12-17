@@ -574,7 +574,7 @@ func TestApproveFlagMixesSendNothing(t *testing.T) {
 
 // runTwoIDs approves stubID (a request that needs a touch, served by
 // touch) and touchID2 (a caution request, approved with the sign-in).
-func runTwoIDs(t *testing.T, touch *touchServer, jsonOut bool) (string, string, error, *touchServer) {
+func runTwoIDs(t *testing.T, touch *touchServer, jsonOut bool) (string, string, *touchServer, error) {
 	t.Helper()
 	other := view(t, "caution", "pending", "")
 	other.Id = mustUUID(t, touchID2)
@@ -601,7 +601,7 @@ func runTwoIDs(t *testing.T, touch *touchServer, jsonOut bool) (string, string, 
 	cmd.SetIn(strings.NewReader("yes\nyes\n"))
 	cmd.SetContext(context.Background())
 	err := runApproveMany(cmd, []string{stubID, touchID2}, "", jsonOut, srv.URL)
-	return stdout.String(), stderr.String(), err, sign
+	return stdout.String(), stderr.String(), sign, err
 }
 
 func TestSeveralIDsATouchRequestNotApprovedFailsTheRun(t *testing.T) {
@@ -627,7 +627,7 @@ func TestSeveralIDsATouchRequestNotApprovedFailsTheRun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			touch := &touchServer{linkHT: http.StatusOK, linkBody: tc.link, reads: tc.reads, poll: tc.poll}
 
-			stdout, stderr, err, sign := runTwoIDs(t, touch, false)
+			stdout, stderr, sign, err := runTwoIDs(t, touch, false)
 
 			if err == nil {
 				t.Fatalf("want a non-zero exit; stdout:\n%s", stdout)
@@ -653,7 +653,7 @@ func TestSeveralIDsNotApprovedInJSON(t *testing.T) {
 		view(t, "destructive", "pending", ""), view(t, "destructive", "rejected", "bob@example.com"),
 	}}
 
-	stdout, _, err, _ := runTwoIDs(t, touch, true)
+	stdout, _, _, err := runTwoIDs(t, touch, true)
 
 	if err == nil {
 		t.Fatalf("want a non-zero exit; stdout:\n%s", stdout)
