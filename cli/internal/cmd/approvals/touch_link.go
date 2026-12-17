@@ -48,6 +48,11 @@ const touchHelp = "When MEHO needs a passkey touch for a dangerous or " +
 // it short.
 var touchPollInterval = 3 * time.Second
 
+// touchPollDelay is how long approve waits before read number n (1 is the
+// first) of the wait for a passkey touch. A variable so tests can stop the
+// reads at a known point.
+var touchPollDelay = func(int) time.Duration { return touchPollInterval }
+
 // touchWaitExtra is how long approve waits after the link has ended: the
 // person may have touched just before the end.
 var touchWaitExtra = 60 * time.Second
@@ -259,7 +264,7 @@ func printTouchLink(w io.Writer, link *touchLink) {
 	}
 }
 
-// waitForTouch reads the request every touchPollInterval until it is no
+// waitForTouch reads the request every touchPollDelay until it is no
 // longer pending or deadline has passed. A failed read is tried again, up
 // to maxWaitFailures in a row. The deadline holds for the whole wait,
 // also for a read that hangs.
@@ -270,8 +275,8 @@ func waitForTouch(ctx context.Context, client *api.AuthedClient, id uuid.UUID, d
 	// pending is the last read when it worked and showed the request
 	// still waiting; nil when the last read failed.
 	var pending *api.ApprovalRequestView
-	for {
-		timer := time.NewTimer(touchPollInterval)
+	for reads := 1; ; reads++ {
+		timer := time.NewTimer(touchPollDelay(reads))
 		select {
 		case <-pollCtx.Done():
 			timer.Stop()

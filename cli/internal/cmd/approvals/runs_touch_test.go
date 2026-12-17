@@ -216,17 +216,27 @@ func TestRunTouchRequiredWithoutALinkFailsClosed(t *testing.T) {
 }
 
 func TestRunTouchThatDoesNotEndApprovedExitsNonZero(t *testing.T) {
-	for name, statuses := range map[string][]string{
-		"link ends":   {"pending"},
-		"turned down": {"pending", "revoked"},
-		"expired":     {"expired"},
+	for name, tc := range map[string]struct {
+		statuses []string
+		want     string
+		// linkEnds gives a 1 s link and one read, so the link always
+		// ends between two reads, never during one.
+		linkEnds bool
+	}{
+		"link ends":   {[]string{"pending"}, "the touch link ended and the run approval still waits", true},
+		"turned down": {[]string{"pending", "revoked"}, "the run approval is revoked, not approved", false},
+		"expired":     {[]string{"expired"}, "the run approval is expired, not approved", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := &runTouchServer{linkHT: http.StatusOK, linkBody: goodRunLink(), statuses: statuses}
-			s.linkBody = api.TouchLinkView{TouchUrl: runTouchPath, MatchCode: touchCode, ExpiresInSeconds: 1}
+			s := &runTouchServer{linkHT: http.StatusOK, linkBody: goodRunLink(), statuses: tc.statuses}
+			if tc.linkEnds {
+				s.linkBody = api.TouchLinkView{TouchUrl: runTouchPath, MatchCode: touchCode, ExpiresInSeconds: 1}
+				readOnceThenWait(t)
+			}
 			run := runRunsApprove(t, s)
-			if run.err == nil || !strings.Contains(run.stderr, "MEHO did not approve") {
-				t.Fatalf("want a non-zero exit; err %v\nstderr:\n%s", run.err, run.stderr)
+			if run.err == nil || !strings.Contains(run.stderr, "MEHO did not approve") ||
+				!strings.Contains(run.stderr, tc.want) {
+				t.Fatalf("want a non-zero exit with %q; err %v\nstderr:\n%s", tc.want, run.err, run.stderr)
 			}
 			if s.approves != 0 || run.signIns != 0 {
 				t.Errorf("approves %d, sign-ins %d; want none", s.approves, run.signIns)
@@ -307,6 +317,30 @@ func TestRunTouchReadThatHangsPastTheEndSaysItDoesNotKnow(t *testing.T) {
 	s.mu.Unlock()
 	if reads < 2 || approves != 0 || run.signIns != 0 {
 		t.Errorf("reads %d, approves %d, sign-ins %d; want 2+ reads and nothing sent", reads, approves, run.signIns)
+	}
+}
+
+func TestRunTouchPendingThenAReadThatHangsSaysItDoesNotKnow(t *testing.T) {
+	// Read 1 is the read before the link, read 2 shows the list still
+	// waiting, and read 3 hangs past the deadline. The CLI does not know
+	// what happened after read 2, so it must not say the list still waits.
+	s := &runTouchServer{
+		linkHT: http.StatusOK, statuses: []string{"pending"}, stallFrom: 3,
+		linkBody: api.TouchLinkView{TouchUrl: runTouchPath, MatchCode: touchCode, ExpiresInSeconds: 1},
+	}
+	run := runRunsApprove(t, s)
+	s.mu.Lock()
+	reads, approves := s.nReads, s.approves
+	s.mu.Unlock()
+	if reads < 3 {
+		t.Fatalf("reads %d, want a pending read and then a hanging one", reads)
+	}
+	if run.err == nil || !strings.Contains(run.stderr, "does not know if it was approved") {
+		t.Fatalf("want the not-known error; err %v\nstderr:\n%s", run.err, run.stderr)
+	}
+	if strings.Contains(run.stderr, "still waits") || approves != 0 || run.signIns != 0 {
+		t.Errorf("approves %d, sign-ins %d; want none and no still-waits text\nstderr:\n%s",
+			approves, run.signIns, run.stderr)
 	}
 }
 
