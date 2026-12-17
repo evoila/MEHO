@@ -15,7 +15,9 @@ from the tenant-unique key helpers of
 :mod:`meho_backplane.connectors._shared.cache_key`, or name ``tenant_id``.
 A key may come there in steps: through a local name, a function of the same
 module that returns such a key, a parameter typed with that function's
-return type, or a loop over the keys the dict already holds.
+return type when it is a key type the module names itself (``type PoolKey =
+...``), or a loop over the keys the dict already holds. A value read from a
+dict is not a key, even when the dict was read with a tenant key.
 
 A dict that holds no data shared across tenants, or lives for one call
 only, goes on :data:`EXEMPT` with the reason. An entry there that the test
@@ -56,6 +58,8 @@ EXEMPT: Final[dict[tuple[str, str], str]] = {
 }
 
 _MAPPING_METHODS: Final[frozenset[str]] = frozenset({"get", "pop", "setdefault"})
+_VALUE_METHODS: Final[frozenset[str]] = _MAPPING_METHODS | {"values", "items"}
+_COPY_CALLS: Final[frozenset[str]] = frozenset({"list", "tuple", "set", "sorted"})
 _DICT_CALLS: Final[frozenset[str]] = frozenset({"dict", "OrderedDict", "defaultdict"})
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -120,6 +124,7 @@ class _Module:
                 self.functions.setdefault(node.name, []).append(node)
         self.key_functions: set[str] = set(KEY_HELPERS)
         self.key_types: set[str] = set()
+        aliases = _type_aliases(tree)
         changed = True
         while changed:
             changed = False
@@ -127,11 +132,13 @@ class _Module:
                 if name not in self.key_functions and any(map(self._returns_a_key, functions)):
                     self.key_functions.add(name)
                     changed = True
+        #: The return types of the key functions that the module names itself.
+        #: ``str`` or ``dict[str, Any]`` is no key type: a host name is a ``str`` too.
         self.key_types = {
-            ast.unparse(function.returns)
+            function.returns.id
             for name in self.key_functions & set(self.functions)
             for function in self.functions[name]
-            if function.returns is not None
+            if isinstance(function.returns, ast.Name) and function.returns.id in aliases
         }
 
     def _returns_a_key(self, function: _Function) -> bool:
@@ -141,7 +148,7 @@ class _Module:
 
     def has_tenant(self, expr: ast.AST, names: set[str]) -> bool:
         """True when *expr* is built from a tenant key, ``tenant_id`` or a name in *names*."""
-        for node in ast.walk(expr):
+        for node in _walk_keys(expr):
             if _call_name(node) in self.key_functions:
                 return True
             if isinstance(node, ast.Attribute) and node.attr == "tenant_id":
@@ -172,6 +179,49 @@ class _Module:
         return names
 
 
+def _type_aliases(tree: ast.Module) -> set[str]:
+    """The type names the module sets at its top.
+
+    ``type X = ...``, ``X: TypeAlias = ...`` and ``X = tuple[...]``.
+    """
+    found: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.TypeAlias) and isinstance(node.name, ast.Name):
+            found.add(node.name.id)
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and ast.unparse(node.annotation) in {"TypeAlias", "typing.TypeAlias"}
+        ):
+            found.add(node.target.id)
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Subscript):
+            found.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return found
+
+
+def _reads_a_value(node: ast.AST) -> bool:
+    """True for a read of a stored value: ``self._x[k]``, ``.get(k)``, ``.values()``."""
+    if isinstance(node, ast.Subscript):
+        return _self_attr(node.value) is not None
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _VALUE_METHODS
+        and _self_attr(node.func.value) is not None
+    )
+
+
+def _walk_keys(expr: ast.AST) -> Iterable[ast.AST]:
+    """Like :func:`ast.walk`, but not into a read of a stored value: it gives a value, not a key."""
+    todo = [expr]
+    while todo:
+        node = todo.pop()
+        if _reads_a_value(node):
+            continue
+        yield node
+        todo.extend(ast.iter_child_nodes(node))
+
+
 def _bindings(node: ast.AST) -> list[tuple[ast.expr, ast.expr]]:
     if isinstance(node, ast.Assign):
         return [(target, node.value) for target in node.targets]
@@ -186,7 +236,13 @@ def _reads_own_keys(value: ast.expr, node: ast.AST, caches: set[str]) -> bool:
     """True for a loop over the keys a cache already holds (``for key in self._x``)."""
     if not isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
         return False
-    return any(_self_attr(sub) in caches for sub in ast.walk(value))
+    while isinstance(value, ast.Call) and _call_name(value) in _COPY_CALLS and len(value.args) == 1:
+        value = value.args[0]
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
+        if value.func.attr != "keys" or value.args:
+            return False
+        value = value.func.value
+    return _self_attr(value) in caches
 
 
 def _cache_uses(function: _Function, caches: set[str]) -> list[tuple[str, ast.expr, int]]:
@@ -303,6 +359,10 @@ class DummyConnector:
     def forget(self, target) -> None:
         for key in [k for k in self._sessions if k[:2] == target_cache_key(target)]:
             del self._sessions[key]
+
+    def forget_all(self) -> None:
+        for key in list(self._sessions.keys()):
+            del self._sessions[key]
 """
 
 
@@ -342,3 +402,43 @@ def test_a_dict_made_outside_init_is_not_a_cache() -> None:
 def test_a_module_with_no_class_has_no_findings() -> None:
     assert unscoped_cache_uses("", "empty.py") == []
     assert unscoped_cache_uses("CACHE = {}\n", "plain.py") == []
+
+
+_LEAKS = """
+from meho_backplane.connectors._shared.cache_key import target_cache_key
+
+
+def _label(target) -> str:
+    return f"{target.tenant_id}:{target.name}"
+
+
+class LeakyConnector:
+    def __init__(self) -> None:
+        self._sessions = {}
+        self._tokens = {}
+
+    def by_host(self, host: str):
+        return self._tokens[host]
+
+    def by_stored_value(self, target):
+        session = self._sessions.get(target_cache_key(target))
+        return self._tokens[session.host]
+
+    def by_stored_values(self) -> None:
+        for session in self._sessions.values():
+            self._tokens.pop(session.host, None)
+"""
+
+
+def test_a_plain_type_a_stored_value_or_a_values_loop_is_no_tenant_key() -> None:
+    """``host: str`` is no key, even when a key function of the module returns ``str``.
+
+    A value read from a cache with a tenant key, and a value of a ``.values()``
+    loop, are stored values, not keys.
+    """
+    found = unscoped_cache_uses(_LEAKS, "leaky/connector.py")
+    assert [(f.cache, f.key) for f in found] == [
+        ("LeakyConnector._tokens", "host"),
+        ("LeakyConnector._tokens", "session.host"),
+        ("LeakyConnector._tokens", "session.host"),
+    ]

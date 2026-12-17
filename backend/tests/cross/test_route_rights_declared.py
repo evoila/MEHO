@@ -31,7 +31,7 @@ from functools import cache
 from typing import Any, Final
 
 import pytest
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, WebSocket
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from starlette.routing import Mount
@@ -57,10 +57,11 @@ SIGN_IN_CHECKS: Final[frozenset[str]] = frozenset(
 )
 
 #: The dependencies that refuse a caller without the rights, by ``module:qualname``.
-#: A soft check that only changes what a page shows is not on the list.
+#: A soft check that only changes what a page shows is not on the list. A
+#: check that only refuses an agent login (:data:`HUMAN_CHECKS`) is not on it
+#: either: a person with the read-only role passes it.
 RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
     {
-        "meho_backplane.api.v1.approvals:_require_human_approver",
         "meho_backplane.api.v1.health:_status_operator",
         "meho_backplane.api.v1.instance_settings:_require_drift_checker",
         "meho_backplane.api.v1.instance_settings:_require_human_settings_admin",
@@ -71,15 +72,12 @@ RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
         "meho_backplane.api.v1.policy:_require_policy_admin",
         "meho_backplane.api.v1.principal_blocks:_require_person_admin",
         "meho_backplane.api.v1.principal_blocks:_require_unblock_caller",
-        "meho_backplane.api.v1.runner_principals:_require_person",
         "meho_backplane.api.v1.sessions:_require.<locals>.check",
         "meho_backplane.api.v1.targets:_require_admin_person",
         "meho_backplane.api.v1.tenants:_require_admin_or_platform_admin",
         "meho_backplane.api.v1.topology:_require_admin_person",
-        "meho_backplane.auth.rbac:require_approval_sign_in",
         "meho_backplane.auth.rbac:require_approvals_access",
         "meho_backplane.auth.rbac:require_call_role",
-        "meho_backplane.auth.rbac:require_human_principal",
         "meho_backplane.auth.rbac:require_role.<locals>._checker",
         "meho_backplane.auth.runner_guard:require_runner.<locals>._checker",
         "meho_backplane.first_start:_require_admin_person",
@@ -117,8 +115,15 @@ RIGHTS_CHECKS: Final[frozenset[str]] = frozenset(
 HUMAN_CHECKS: Final[frozenset[str]] = frozenset(
     {
         "meho_backplane.api.v1.approvals:_require_human_approver",
+        "meho_backplane.api.v1.runner_principals:_require_person",
         "meho_backplane.auth.rbac:require_human_principal",
     }
+)
+
+#: The HTTP methods the console session middleware checks. It lets a
+#: websocket through with no session.
+_SESSION_METHODS: Final[frozenset[str]] = frozenset(
+    {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 )
 
 #: The last word of a REST path that only a person may call.
@@ -251,7 +256,7 @@ def _session_middleware_signs_in(key: str) -> bool:
     """True for a console page the session middleware lets through only with a session."""
     method, _, path = key.partition(" ")
     return (
-        method != "MOUNT"
+        method in _SESSION_METHODS
         and path.startswith("/ui/")
         and not path.startswith((AUTH_PREFIX, STATIC_PREFIX))
     )
@@ -372,24 +377,44 @@ def _dummy_app() -> FastAPI:
     router = APIRouter(prefix="/api/v1/dummy")
 
     @router.get("/guarded", dependencies=[Depends(require_role(TenantRole.OPERATOR))])
-    def guarded() -> None: ...
+    def guarded() -> None:
+        pass
 
     @router.get("/open")
-    def unguarded() -> None: ...
+    def unguarded() -> None:
+        pass
 
     @router.post("/signed-in", dependencies=[Depends(verify_jwt)])
-    def signed_in_only() -> None: ...
+    def signed_in_only() -> None:
+        pass
 
     @router.post("/{request_id}/approve", dependencies=[Depends(require_role(TenantRole.OPERATOR))])
-    def approve_without_human_check() -> None: ...
+    def approve_without_human_check() -> None:
+        pass
 
-    @router.post("/grants/elevate", dependencies=[Depends(require_human_principal)])
-    def elevate_with_human_check() -> None: ...
+    @router.post(
+        "/grants/elevate",
+        dependencies=[
+            Depends(require_human_principal),
+            Depends(require_role(TenantRole.TENANT_ADMIN)),
+        ],
+    )
+    def elevate_with_human_check() -> None:
+        pass
+
+    @router.post("/human-only", dependencies=[Depends(require_human_principal)])
+    def human_check_without_role() -> None:
+        pass
 
     dummy.include_router(router)
 
     @dummy.post("/ui/dummy/delete")
-    def console_page_without_rights() -> None: ...
+    def console_page_without_rights() -> None:
+        pass
+
+    @dummy.websocket("/ui/dummy/ws")
+    async def console_websocket_without_sign_in(websocket: WebSocket) -> None:
+        pass
 
     dummy.mount("/files", StaticFiles(directory="."), name="files")
     return dummy
@@ -409,6 +434,18 @@ def test_a_console_page_without_a_rights_check_fails() -> None:
     """The session middleware signs the page in; the rights check is still needed."""
     problems = route_problems(_dummy_app().routes, open_routes={}, rights_in_handler=frozenset())
     assert any(p.startswith("POST /ui/dummy/delete: no rights check") for p in problems)
+
+
+def test_a_human_check_alone_is_no_rights_check() -> None:
+    """``require_human_principal`` refuses an agent, but a read-only person passes it."""
+    problems = route_problems(_dummy_app().routes, open_routes={}, rights_in_handler=frozenset())
+    assert any(p.startswith("POST /api/v1/dummy/human-only: no rights check") for p in problems)
+
+
+def test_a_console_websocket_without_a_sign_in_check_fails() -> None:
+    """The console session middleware lets a websocket through, so it signs nothing in."""
+    problems = route_problems(_dummy_app().routes, open_routes={}, rights_in_handler=frozenset())
+    assert any(p.startswith("WEBSOCKET /ui/dummy/ws: no sign-in check") for p in problems)
 
 
 def test_an_approve_route_without_a_human_check_fails() -> None:
@@ -433,8 +470,18 @@ def test_the_lists_let_a_dummy_route_through() -> None:
     """An entry on a list is what lets a route without a check pass."""
     problems = route_problems(
         _dummy_app().routes,
-        open_routes={"GET /api/v1/dummy/open": "test", "MOUNT /files": "test"},
-        rights_in_handler=frozenset({"POST /api/v1/dummy/signed-in", "POST /ui/dummy/delete"}),
+        open_routes={
+            "GET /api/v1/dummy/open": "test",
+            "MOUNT /files": "test",
+            "WEBSOCKET /ui/dummy/ws": "test",
+        },
+        rights_in_handler=frozenset(
+            {
+                "POST /api/v1/dummy/signed-in",
+                "POST /api/v1/dummy/human-only",
+                "POST /ui/dummy/delete",
+            }
+        ),
     )
     assert [p.split(":")[0] for p in problems] == ["POST /api/v1/dummy/{request_id}/approve"]
 

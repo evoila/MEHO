@@ -132,7 +132,8 @@ rule. Each one names what to fix:
 - `test_route_rights_declared.py`: every route signs the caller in and
   runs a rights check, or is on a reviewed list with the reason. A REST
   route that approves, rejects, decides or raises rights also refuses an
-  agent login.
+  agent login. A check that only refuses an agent login is no rights
+  check: a person with the read-only role passes it.
 - `test_redaction_exceptions_reviewed.py`: every field a connector shows
   in full although its name looks like a secret
   (`register_plain_fields`), and every credential read that runs at once
@@ -140,7 +141,8 @@ rule. Each one names what to fix:
 - `test_connector_cache_keys_tenant_scoped.py`: every dict a connector
   class keeps is keyed with the tenant (`target_cache_key`,
   `target_secret_cache_key` or `credential_cache_key`), or is on a list
-  with the reason.
+  with the reason. A value read from a cache, or a parameter typed `str`,
+  does not count as a tenant key.
 
 ## Examples in this repo
 
