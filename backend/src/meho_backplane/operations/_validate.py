@@ -626,7 +626,7 @@ async def _grant_or_run_approval(
             grant_id=str(grant_id),
         )
     if grant_id is not None:
-        return "standing_grant", f"auto-granted by standing grant {grant_id}"
+        return "standing_grant", f"standing grant {grant_id} covers this call"
 
     # #4126: a person approved the operation list of this run once.
     run_approval_id = await consult_and_record_run_approval(
@@ -640,7 +640,7 @@ async def _grant_or_run_approval(
         record=not decide_only,
     )
     if run_approval_id is not None:
-        return "run_approval", f"auto-approved by run approval {run_approval_id}"
+        return "run_approval", f"run approval {run_approval_id} covers this call"
     return None
 
 
@@ -661,11 +661,6 @@ def waits_only_for_token_call(operator: Operator, descriptor: EndpointDescriptor
     )
 
 
-#: Why a call to an operation set to always wait for approval waits. It
-#: names no approver: who may approve is the approve rule's answer.
-REQUIRES_APPROVAL_REASON = "the operation is set to always wait for approval"
-
-
 async def _service_read_scope_denial(*, operator: Operator, target: Any) -> str | None:
     """The #4992 read-scope refusal for a service principal, or ``None``.
 
@@ -680,7 +675,7 @@ async def _service_read_scope_denial(*, operator: Operator, target: Any) -> str 
     return await read_scope_denial(operator=operator, target=target)
 
 
-def _reader_change_denial(
+async def _reader_change_denial(
     operator: Operator, descriptor: EndpointDescriptor, params: dict[str, Any] | None
 ) -> str | None:
     """Why a caller with the Reader role may not ask for this call, or ``None``.
@@ -692,9 +687,9 @@ def _reader_change_denial(
     asked for the run
     (:func:`~meho_backplane.operations.role_floors.requester_change_denial`).
     """
-    denial = reader_change_denial(operator, descriptor, params) or requester_change_denial(
-        descriptor, params
-    )
+    denial = await reader_change_denial(
+        operator, descriptor, params
+    ) or await requester_change_denial(descriptor, params)
     if denial is not None:
         _log.info(
             "policy_gate_reader_change_denied",
@@ -846,7 +841,7 @@ async def gate_decision(facts: CallFacts) -> CallDecision:
         if is_step_row(descriptor)
         else descriptor
     )
-    reader_denial = _reader_change_denial(operator, asked, params)
+    reader_denial = await _reader_change_denial(operator, asked, params)
     if reader_denial is not None:
         return _refused_before_model("reader_change", reader_denial)
     requester_denial = _requester_denial(operator, descriptor, params)
@@ -1001,7 +996,9 @@ async def _profile_denial(
     # Imported here: the ``mcp`` package imports this module.
     from meho_backplane.mcp.profiles import profile_denial, profile_target_denial
 
-    mutating = asks_for_change(descriptor, params) or _is_mutating(descriptor)
+    mutating = await asks_for_change(operator.tenant_id, descriptor, params) or _is_mutating(
+        descriptor
+    )
     denial = profile_denial(operator.mcp_tool_profile, connector_id, mutating=mutating)
     if denial is not None:
         return denial

@@ -415,6 +415,7 @@ async def _write_create(
         structlog.contextvars.bind_contextvars(
             audit_op_id="service_grant.create",
             audit_op_class="write",
+            row_is_audit_query=False,
             audit_agent_name=payload.principal_sub,
             audit_created_via="console",
         )
@@ -438,6 +439,7 @@ async def _write_revoke(kind: str, grant_id: UUID, session: UISessionContext) ->
         structlog.contextvars.bind_contextvars(
             audit_op_id="service_grant.revoke",
             audit_op_class="write",
+            row_is_audit_query=False,
         )
         return await ServicePrincipalGrantService().revoke(
             session.tenant_id, grant_id, session.operator_sub
@@ -554,13 +556,15 @@ async def _apply_change(
     kind, checked = _read_change(change)
     if isinstance(checked, UUID):
         bind_op = "agent.grant.revoke" if kind == "agent" else "service_grant.revoke"
-        structlog.contextvars.bind_contextvars(audit_op_id=bind_op, audit_op_class="write")
+        structlog.contextvars.bind_contextvars(
+            audit_op_id=bind_op, audit_op_class="write", row_is_audit_query=False
+        )
         if not await _write_revoke(kind, checked, session):
             raise GrantChangeError(404, "MEHO did not revoke the grant: it is not there anymore.")
         return
     if kind == "agent":
         structlog.contextvars.bind_contextvars(
-            audit_op_id="agent.grant.create", audit_op_class="write"
+            audit_op_id="agent.grant.create", audit_op_class="write", row_is_audit_query=False
         )
     try:
         await _write_create(kind, checked, session, operator)

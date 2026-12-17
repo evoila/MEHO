@@ -238,6 +238,7 @@ def _bind_audit_overrides(op_id: str = _AUDIT_QUERY_OP_ID) -> None:
     structlog.contextvars.bind_contextvars(
         audit_op_id=op_id,
         audit_op_class="audit_query",
+        row_is_audit_query=True,
     )
 
 

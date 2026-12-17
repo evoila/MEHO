@@ -354,6 +354,7 @@ async def start_run(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_RUN_OP_IDS["start"],
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     try:
         return await service.start_run(operator.tenant_id, operator.sub, request)
@@ -412,6 +413,7 @@ async def advance_run(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_RUN_OP_IDS["next"],
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     try:
         return await service.next_step(
@@ -465,6 +467,7 @@ async def abort_run(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_RUN_OP_IDS["abort"],
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     caller_is_admin = operator.effective_tenant_role == TenantRole.TENANT_ADMIN
     try:
@@ -509,6 +512,7 @@ async def reassign_run(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_RUN_OP_IDS["reassign"],
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     try:
         return await service.reassign_run(operator.tenant_id, operator.sub, run_id, request)
@@ -575,6 +579,7 @@ async def list_runs(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_RUN_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     caller_is_admin = operator.effective_tenant_role == TenantRole.TENANT_ADMIN
     filter_ = ListRunsFilter(

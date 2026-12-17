@@ -398,6 +398,7 @@ def _bind_audit_for_create(*, session_ctx: UISessionContext, kind: str) -> None:
         tenant_id=str(session_ctx.tenant_id),
         audit_op_id="scheduler.create",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_trigger_kind=kind,
     )
 

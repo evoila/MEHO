@@ -162,6 +162,7 @@ async def show_budgets(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_BUDGET_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_agent_name=principal_sub,
     )
     windows = [window] if window is not None else list(BudgetWindowKind)
@@ -179,6 +180,7 @@ async def set_budget(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_BUDGET_OP_IDS["set"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=payload.principal_sub,
     )
     async with get_sessionmaker()() as session, session.begin():
@@ -204,6 +206,7 @@ async def clear_budget(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_BUDGET_OP_IDS["clear"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=principal_sub,
     )
     async with get_sessionmaker()() as session, session.begin():

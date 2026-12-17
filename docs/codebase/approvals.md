@@ -571,12 +571,62 @@ Two kinds of rows carry a keyed hash of a call's params:
       secret-named field hidden. The check and the card read a text in a
       worker thread, as the answer path does, so a large text does not
       hold up other requests.
+    - a call whose params, or whose parent (its params, saved state and
+      saved steps), hold a secret part of an address, in a value or in a
+      key at any depth (`holds_address_secret` in
+      `redaction/address_secret.py`). The secret parts are: the user
+      part before the host of an address with a scheme or that starts
+      with two slashes; a user name and a password before the host, also
+      in an address that has no scheme; and the value of a query parameter
+      with a secret name (`token`, `sig`, `signature`, `password`,
+      `api_key`, ...), with `&` or `;` between the parameters. A text
+      with a list of addresses (`,`, `;` or `|` between them) is read
+      address by address. An operation that takes a secret in any other
+      part of an address declares that param with
+      `declare_hidden_stored_param`. This check also runs in a worker
+      thread.
 
     The row keeps no params (`params` is NULL), and the parent of a step
     keeps only `op_id` and `request_sent`, also when the request is
-    approved and never runs. The approved run reads the params from the
+    approved and never runs. The stored card (`proposed_effect`) shows
+    no such input either (`card_without_secret_inputs` in
+    `operations/approval_card_inputs.py`): its params echo shows each
+    secret part of an address as `[REDACTED:url_secret]` and a declared
+    param as `[REDACTED:param_name]`, and a card text that repeats an
+    input text with such a part, or only the address inside it, shows it
+    with the secret part replaced. Every other card text is read for a
+    secret part of an address too, so an address that the preview parsed
+    out of quotes or escapes (YAML in single quotes, JSON with `\/`) shows
+    it replaced. This holds for every form in the list
+    above. Two map keys that read the same after the replacement stay
+    two entries: the later one gets ` (2)` at its end. What MEHO itself
+    writes on the card keeps its value: who asked and through which
+    tool, and the `grant` block of the preview.
+    When this changes the `preview` of the card, the stored card says so
+    (`stored_preview_differs: true`), and the handoff also keeps the
+    `preview` as it was built. The approved run reads that one
+    (`approved_card`), on the operator's run and on the agent's own run,
+    so it acts on the values of the call as the caller sent them. A run
+    that does not find it does not start.
+    The approve checks still decide on the call as it was sent. When the
+    row keeps no params, the card holds what the checks of a change of
+    rights read from them (`call_facts`: whether the operation's params
+    check passed, and the login and the group the params name;
+    `call_facts` in `operations/grant_approval.py`). The check of whether
+    the call can still run (`register_nobody_approves`, the policy
+    import) reads the params and the built preview from the handoff and
+    leaves them there (`stored_call_cannot_run` in
+    `operations/approval_stored_call.py`). When it cannot read them, or
+    when the card shows another preview and the built one is not in the
+    handoff, it answers that the call cannot run, on its own, before the
+    check runs: no one may approve it, and a new request is needed. It
+    reads the handoff for an operation with no such check too. The REST and MCP approval tools leave the two
+    card keys `stored_preview_differs` and `call_facts` out.
+    The approved run reads the params from the
     handoff once and checks them against `params_hash`. A re-run of a
-    failed run needs the params sent again. Without a valid
+    failed run needs the params sent again, and a request with
+    `stored_preview_differs` needs a new approval
+    (`approved_preview_used`). Without a valid
     `APPROVAL_HANDOFF_ENCRYPTION_KEY` MEHO refuses such a call instead of
     letting it wait, with the text "MEHO cannot keep this call while it
     waits: the encrypted one-time store has no valid key
@@ -591,6 +641,11 @@ Two kinds of rows carry a keyed hash of a call's params:
     started in time), each secret-named value in that column (a
     password or a licence key inside a deployment spec; the name rule of
     the broadcast scrub) is replaced by the marker `[REDACTED:param_name]`.
+    Each secret part of an address in that column is replaced by
+    `[REDACTED:url_secret]` in the same step. The stored card gets the
+    same replacement then (`stored_card_cleaned`), so a request made by
+    an older release ends with no such part on its row. The clean-up at
+    start-up of requests that cannot run does both too.
     The other fields keep their value. A row without such a field is not
     rewritten. Migration `0132` did the same, once, for every row that was
     already decided. A re-run of a failed run
@@ -3006,6 +3061,7 @@ There is no MCP tool for it; the agent working surface is unchanged.
 | The request has a readable record of who asked, with the MCP profile of the session that asked. | same (`requester_record_missing`) |
 | The one who asked still sees the saved target with that MCP profile. | same (`target_gone`) |
 | MEHO finds the operation of the request. | same (`operation_not_found`) |
+| The stored card holds the preview as it was built (no `stored_preview_differs`). MEHO keeps a built preview that differs for one run only. | same (`approved_preview_used`) |
 
 The operation, connector and target always come from the request, so the
 caller cannot change them. A refused re-run runs nothing. The `detail` of a 409 names the code in brackets, for example
@@ -3490,6 +3546,50 @@ It uses `read_approval_result` too, so the owner check and the
 unknown id both answer `approval_request_not_found`
 ([mcp.md](mcp.md#reading-the-state-of-your-own-approval-request-mcp_own_request_status-off-by-default)).
 
+### How the one who asked reads the outcome of an approved run (#7623)
+
+The one who asked, a person or an agent, reads the outcome of the run after
+the approval. This holds also when the operation itself ended with a refusal,
+for example a step that could not read a file because the login lacks a
+right. The answer is the same one a direct call gets: the status, the error
+code, the operation's own answer and `extras.remediation`, with secrets
+hidden as in a direct call.
+
+| Front | How to read it |
+|---|---|
+| REST | `GET /api/v1/approvals/{id}/result` (`result` is the stored answer) |
+| Command line | `meho approvals result <id>` |
+| MCP | `call_operation(connector_id, op_id, approval_request_id)`, with `MCP_OWN_REQUEST_STATUS` on |
+| Web console | the request's page shows the summary (`resume_outcome`) |
+
+An agent on MCP that sends the request id as `run_id` gets a `-32602` error
+with `data.reason="run_id_is_approval_request"` and a text that names the
+way to read it: `approval_request_id` with `MCP_OWN_REQUEST_STATUS` on, the
+command line and REST with it off. Only the caller's own request in its
+tenant gets this text. A request of another person or another tenant gets the
+usual `unknown_run` (`_unknown_run_for` in `mcp/tools/_call_operation_async.py`).
+
+**The next step of a multi-step operation's own refusal.** A multi-step
+operation that ends with its own refusal returns an answer with an `error`
+issue and a `guidance` text (#3809). The dispatcher copies that `guidance`
+into `extras.remediation` (`_composite_error_guidance` in
+`operations/dispatcher.py`), the key a raised error with its own next step
+sets. So the caller reads it also when the answer is behind a result handle,
+and the audit row of the run keeps it in `payload.error`. An operation that
+sends or handles a secret gets no copy: an older connector could put vendor
+text in `guidance`, and the dispatcher never hides a `remediation` (#4854).
+
+**An error event.** When MEHO stores a run result with `status="error"`
+(`persist_resume_result`), it logs one `approval_run_failed` event at the
+`error` level. The event holds the request id, the op id, the error code,
+`execution_outcome`, whether there is a `remediation`, and the audit id of the
+run. It holds no error text and no answer.
+
+Tests: `tests/test_approval_result_surface.py` (a waiting call is approved and
+ends with a structured refusal, read on REST and MCP, with a made-up secret and
+a 2nd tenant), `tests/test_operations_dispatcher.py` and
+`tests/test_mcp_call_operation_async.py`.
+
 ## The audit row of an approved run (#3864)
 
 When a person approves a request, MEHO runs the operation. The run writes its
@@ -3501,7 +3601,8 @@ What the run row holds:
 - `method='DISPATCH'`, `path` and `payload.op_id` set to the real op (for
   example `keycloak.user.create`).
 - `payload.result_status` is `ok` or `error`. A failed run also has
-  `payload.error` with the `error_code` and the safe details (#2680).
+  `payload.error` with the `error_code` and the safe details (#2680),
+  with `remediation` when the operation named a next step (#7623).
 - `payload.approval_request_id` names the request it ran for.
 - `parent_audit_id` points at the request's `approval.request` row, next to
   the decision row (#2086). The agent-run resume sets `parent_audit_id` the

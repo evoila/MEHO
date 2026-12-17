@@ -219,4 +219,5 @@ def bind_ui_view_audit(
         tenant_id=tenant_id,
         audit_op_id=f"ui.view.{surface}",
         audit_op_class=UI_AUDIT_OP_CLASS,
+        row_is_audit_query=False,
     )

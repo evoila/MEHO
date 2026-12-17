@@ -459,6 +459,7 @@ async def stream_run_events(
     structlog.contextvars.bind_contextvars(
         audit_op_id="agent.run_events",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=name,
     )
     run_id = await _start_run(operator, name=name, input_=decoded.input, work_ref=decoded.work_ref)
@@ -512,6 +513,7 @@ async def cancel_run(
     structlog.contextvars.bind_contextvars(
         audit_op_id="agent.cancel_run",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=name,
     )
     invoker = get_agent_invoker()

@@ -173,7 +173,7 @@ async def test_a_child_with_the_admin_role_floor_runs_for_a_platform_admin(
 
     assert (_CHILD.op_id in c.ran) is runs, ran
     if not runs:
-        assert "needs the tenant_admin role" in str(ran.error) + str(ran.extras), ran
+        assert "needs the Admin role" in str(ran.error) + str(ran.extras), ran
 
 
 @pytest.mark.parametrize(("flag", "runs"), [(True, True), (None, False)])

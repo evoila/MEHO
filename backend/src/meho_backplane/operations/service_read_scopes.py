@@ -240,7 +240,7 @@ async def read_scope_denial(*, operator: Operator, target: Any) -> str | None:
             return None
         return (
             f"{READ_SCOPE_DENIED_CODE}: this call has no target, and the read scope of "
-            f"service principal {operator.sub!r} has no 'no target' entry; {_HOW_TO_CHANGE}"
+            f"service login {operator.sub!r} has no 'no target' entry; {_HOW_TO_CHANGE}"
         )
 
     target_id, target_product, target_name = _target_fields(target)
@@ -253,5 +253,5 @@ async def read_scope_denial(*, operator: Operator, target: Any) -> str | None:
         return None
     return (
         f"{READ_SCOPE_DENIED_CODE}: target {target_name!r} ({target_id}) is outside the read "
-        f"scope of service principal {operator.sub!r}; {_HOW_TO_CHANGE}"
+        f"scope of service login {operator.sub!r}; {_HOW_TO_CHANGE}"
     )

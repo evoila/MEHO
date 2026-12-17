@@ -579,7 +579,7 @@ async def test_a_typed_change_at_safe_with_no_approval_has_no_request_preview(
     assert preview["status"] == "unavailable", preview
 
 
-def test_a_declared_change_at_safe_is_a_change_for_the_reader_rule_only() -> None:
+async def test_a_declared_change_at_safe_is_a_change_for_the_reader_rule_only() -> None:
     row = EndpointDescriptor(
         product="roprofile",
         version="1.x",
@@ -592,7 +592,7 @@ def test_a_declared_change_at_safe_is_a_change_for_the_reader_rule_only() -> Non
         effect="change",
     )
 
-    assert asks_for_change(row, {}) is True
+    assert await asks_for_change(uuid.UUID(DEFAULT_TENANT_ID), row, {}) is True
     assert _is_mutating(row) is False
 
 

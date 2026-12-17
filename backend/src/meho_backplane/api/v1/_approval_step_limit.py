@@ -57,6 +57,7 @@ async def limit_decision_calls(operator: Operator = Depends(verify_jwt_and_bind)
         structlog.contextvars.bind_contextvars(
             audit_op_id=RATE_LIMITED_PATH,
             audit_op_class="write",
+            row_is_audit_query=False,
             audit_outcome="refused",
             audit_error={"exception_class": type(exc).__name__},
         )

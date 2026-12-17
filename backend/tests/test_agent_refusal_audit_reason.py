@@ -167,7 +167,7 @@ async def test_agent_grant_and_role_refusals_get_different_codes(
         assert row.policy_decision == "deny"
         assert row.actor_sub == _AGENT
     assert role_row.payload["error"]["reason_code"] == ROLE_INSUFFICIENT
-    assert "needs the tenant_admin role" in role_row.payload["error"]["reason"]
+    assert "needs the Admin role" in role_row.payload["error"]["reason"]
     assert grant_row.payload["error"]["reason_code"] == AGENT_GRANT_DENIED
     assert "pattern='vault.*'" in grant_row.payload["error"]["reason"]
     assert "agent agent:reader acting for" in grant_row.payload["error"]["reason"]

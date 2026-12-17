@@ -231,6 +231,7 @@ async def test_mcp_tool_row_carries_the_agent_name() -> None:
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "meho_status", "op_class": "read"},
+        audit_query=False,
     )
 
     assert (await _row(audit_id)).payload["principal_name"] == _AGENT_NAME
@@ -246,6 +247,7 @@ async def test_mcp_tool_row_of_a_person_keeps_the_name_claim() -> None:
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "meho_status", "op_class": "read"},
+        audit_query=False,
     )
 
     assert (await _row(audit_id)).payload["principal_name"] == "Alice Example"

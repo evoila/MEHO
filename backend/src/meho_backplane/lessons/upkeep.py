@@ -533,6 +533,7 @@ def _report_row(tenant_id: uuid.UUID, payload: dict[str, Any], duration_ms: floa
         operator_sub=SYSTEM_OPERATOR_SUB,
         tenant_id=tenant_id,
         event_class=AuditEventClass.OPERATION_EXECUTION,
+        audit_query=False,
         method=INTERNAL_METHOD,
         path=UPKEEP_PATH,
         status_code=200,

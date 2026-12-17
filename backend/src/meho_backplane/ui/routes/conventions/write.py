@@ -168,6 +168,7 @@ def _bind_write_audit(*, operator: Operator, op_id: str, slug: str) -> None:
         tenant_id=str(operator.tenant_id),
         audit_op_id=op_id,
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=slug,
     )
 

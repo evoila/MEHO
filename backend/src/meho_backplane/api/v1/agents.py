@@ -145,6 +145,7 @@ async def list_agents(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_AGENT_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AgentDefinitionService()
     agents = await service.list_(operator.tenant_id, limit=limit, offset=offset)
@@ -165,6 +166,7 @@ async def show_agent(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_AGENT_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = AgentDefinitionService()
     entry = await service.get(operator.tenant_id, name)
@@ -205,6 +207,7 @@ async def create_agent(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_AGENT_OP_IDS["create"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=body.name,
         **audit_fields(body.starting_grants, agent=body.identity_ref),
     )
@@ -262,6 +265,7 @@ async def edit_agent(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_AGENT_OP_IDS["edit"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=name,
     )
     if body.identity_ref is not None:
@@ -310,6 +314,7 @@ async def delete_agent(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_AGENT_OP_IDS["delete"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=name,
     )
     service = AgentDefinitionService()
