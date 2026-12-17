@@ -37,6 +37,7 @@ from meho_backplane.auth.operator import PrincipalKind
 from meho_backplane.connectors._shared.vault_creds import TargetSecretNotFoundError
 from meho_backplane.connectors.targets.ops import TARGETS_REGISTRY_CONNECTOR_ID
 from meho_backplane.operations._target_connector_limit import connector_id_of
+from tests._people_behind_helpers import give_known_person
 from tests._targets_helpers import _insert_target
 from tests.test_a_probe_saves_only_an_unchanged_visible_target import (
     _ALIAS,
@@ -104,6 +105,8 @@ async def _ask(entrance: str, value: str) -> Any:
         return _op_answer(await _op(value), value)
     if entrance == "op-hosted-agent":
         agent = _login("agent:prober", PrincipalKind.AGENT)
+        # An agent needs a grant for the probe: the dispatcher checks it on the target.
+        await give_known_person(agent)
         return _op_answer(await _op(value, caller=agent, limit=_AGENT_LIST), value)
     return _rest_answer(_rest(value), value)
 

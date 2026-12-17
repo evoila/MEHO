@@ -23,31 +23,24 @@ connector kind), and the operation's text for the agent says what to do for
 each reason. With the switch off, the result, its schema and that text are
 those of v0.49.0. The stored probe result holds ``reason`` in both cases.
 
-Policy for the named target: the op is targetless, so the dispatcher's
-policy gate runs with no target and a grant that names one target does not
-match there. The handler finds the target and then checks MEHO's policy for
-``targets.probe`` on that target
-(:func:`~meho_backplane.operations.secondary_target_policy.secondary_target_refusal`),
-before the system is contacted and before anything is stored. A deny for
-that target refuses the call.
-
-A call that waits for approval (an agent with a ``needs-approval`` grant)
-runs, once approved, as the reviewer. So the park records who asked and
-the requester's policy on the named target
-(:func:`targets_probe_preflight`, through
-:func:`~meho_backplane.operations.secondary_target_policy.requester_policy_preflight`),
-and the approved run checks the requester again. A deny for the target
-added while the request waited still stops it.
+Policy for the named target: the op declares ``name`` as the param that
+holds its target
+(:func:`~meho_backplane.operations.target_param.register_target_param`).
+So the dispatcher finds that target before its one policy check, and a
+rule for that one target counts, for example a grant that names it. The
+wait for approval, the approved run and the audit row use that target.
+The approved run checks who asked again on it, with the MCP profile of
+the session that asked.
 
 The target is found as the caller may see it
 (:func:`~meho_backplane.operations.secondary_target_policy.seen_by_caller`):
-in the handler and in the check when the call starts to wait. A hosted
-agent with a connector list sees only the targets of those connectors, and
-an MCP session with a profile only the targets of the profile's connectors.
-In the run of an approved request the profile is the one of the session
-that asked, whoever runs the request, also the same person in the web
-console. A target outside that view gets the answer of a name with no
-target: nothing is probed and nothing is stored.
+in the dispatcher and again in the handler, by the id the dispatcher
+found. A hosted agent with a connector list sees only the targets of those
+connectors, and an MCP session with a profile only the targets of the
+profile's connectors. In the run of an approved request the profile is the
+one of the session that asked, whoever runs the request, also the same
+person in the web console. A target outside that view gets the answer of a
+name with no target: nothing is probed and nothing is stored.
 """
 
 from __future__ import annotations
@@ -76,19 +69,26 @@ from meho_backplane.connectors.targets.ops import (
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.operations.secondary_target_policy import (
     SecondaryTargetWrite,
-    requester_policy_preflight,
     secondary_target_refusal,
     seen_by_caller,
 )
+from meho_backplane.operations.target_param import (
+    DeclaredTargetGoneError,
+    gone_answer,
+    register_target_param,
+)
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.settings import parse_bool_env
-from meho_backplane.targets.resolver import AmbiguousTargetError, TargetNotFoundError
+from meho_backplane.targets.resolver import (
+    AmbiguousTargetError,
+    TargetNotFoundError,
+    resolve_target_by_id,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from meho_backplane.auth.operator import Operator
-    from meho_backplane.operations._preview import PreviewContext
     from meho_backplane.retrieval.embedding import EmbeddingService
 
 __all__ = [
@@ -101,14 +101,13 @@ __all__ = [
     "probe_reason_on",
     "register_targets_probe_operation",
     "targets_probe",
-    "targets_probe_preflight",
 ]
 
 TARGETS_PROBE_OP_ID: Final[str] = "targets.probe"
 
-#: The policy check for the target named in the params. The dispatcher
-#: checks ``targets.probe`` with no target; this checks it on the found
-#: target, so a grant that names the target counts.
+#: The policy check of the REST route ``POST /api/v1/targets/{name}/probe``
+#: on the found target. The operation needs none: the dispatcher checks it
+#: on its declared target.
 _PROBE_ON_TARGET: Final[SecondaryTargetWrite] = SecondaryTargetWrite(
     connector_id=TARGETS_REGISTRY_CONNECTOR_ID,
     op_ids=(TARGETS_PROBE_OP_ID,),
@@ -263,9 +262,8 @@ def probe_reason_on() -> bool:
 async def probe_policy_refusal(operator: Operator, row: Any) -> str | None:
     """MEHO's policy for ``targets.probe`` on the found target *row*; ``None`` = allowed.
 
-    The one check behind the ``targets.probe`` operation and the REST route
-    ``POST /api/v1/targets/{name}/probe``. Returns the refusal reason, which
-    names the target.
+    The check of the REST route ``POST /api/v1/targets/{name}/probe``.
+    Returns the refusal reason, which names the target.
     """
     return await secondary_target_refusal(operator, _PROBE_ON_TARGET, row)
 
@@ -306,6 +304,23 @@ async def gone_target_answer(
     return _not_seen(name)
 
 
+async def _row_of(session: AsyncSession, operator: Operator, target: Any, name: str) -> Any:
+    """The row of *target*, the target the dispatcher found for *name*, as *operator* may see it.
+
+    Loaded again by its id, so a rename since then changes nothing. With no
+    *target*, or a row the caller cannot see now, the ``no_target`` error
+    of *name* (:func:`_not_seen`).
+    """
+    row = None
+    if target is not None:
+        row = await seen_by_caller(
+            operator, await resolve_target_by_id(session, operator.tenant_id, target.id)
+        )
+    if row is None:
+        raise _not_seen(name)
+    return row
+
+
 def _not_seen(name: str) -> TargetNotFoundError:
     """The ``no_target`` error for *name*: the one of a name, alias or id with no target.
 
@@ -323,16 +338,17 @@ def _not_seen(name: str) -> TargetNotFoundError:
 async def targets_probe(operator: Operator, target: Any, params: dict[str, Any]) -> dict[str, Any]:
     """Detect one target's product and version and store it on the row.
 
-    Op-id: ``targets.probe``. Targetless typed op; the target is named in
-    *params*. Refuses a ``read_only`` login, as the REST route does. The
-    target is looked up in the operator's tenant only, so a target of
-    another tenant is not found; so is a target the caller cannot see
-    (:func:`_seen_target`). MEHO's policy for ``targets.probe`` on
-    the found target is checked next; a refusal is a :class:`ValueError`
-    and the system is not contacted. Service exceptions (unknown target,
-    no connector, a connector that fails) are re-raised as
-    :class:`ValueError`, like the other ``targets.*`` ops; nothing is
-    stored then. Only with ``TARGETS_PROBE_REASON`` on, an error of the
+    Op-id: ``targets.probe``. The target is named in *params*; the
+    dispatcher found it (*target*) and checked MEHO's policy on it.
+    Refuses a ``read_only`` login, as the REST route does. The row is
+    loaded again by the id of *target*, in the operator's tenant only and
+    only when the caller may see it; else, and with no *target*, the
+    answer is the one of a name with no target, and the system is not
+    contacted. A target that went away, or out of the view, before the
+    store is a :class:`DeclaredTargetGoneError`: the answer of a new call.
+    Other service exceptions (no connector, a connector that fails) are
+    re-raised as :class:`ValueError`, like the other ``targets.*`` ops;
+    nothing is stored then. Only with ``TARGETS_PROBE_REASON`` on, an error of the
     target is stored as ``reachable=False`` and returned like any other
     result. A target secret MEHO cannot read passes unchanged, so
     the dispatcher answers ``target_secret_not_found`` or
@@ -346,10 +362,7 @@ async def targets_probe(operator: Operator, target: Any, params: dict[str, Any])
     sessionmaker = get_sessionmaker()
     try:
         async with sessionmaker() as session, session.begin():
-            row = await _seen_target(session, operator, str(params["name"]))
-            refusal = await probe_policy_refusal(operator, row)
-            if refusal is not None:
-                raise ValueError(f"{refusal}. Nothing was probed or stored.")
+            row = await _row_of(session, operator, target, str(params["name"]))
             # With the switch off, an error of the target that v0.49.0
             # answered as an error is that error, and nothing is stored.
             fp = await probe_and_store_fingerprint(
@@ -360,6 +373,11 @@ async def targets_probe(operator: Operator, target: Any, params: dict[str, Any])
                 store_target_errors=probe_reason_on(),
             )
             target_id, name = str(row.id), row.name
+    except (TargetNotFoundError, AmbiguousTargetError) as gone:
+        # The target went away, or out of the view, before the store.
+        raise DeclaredTargetGoneError(
+            await gone_answer(operator, TARGETS_PROBE_OP_ID, params)
+        ) from gone
     except HTTPException as exc:
         detail = exc.detail
         # A failed read at the store keeps the store's status in the error.
@@ -385,26 +403,6 @@ async def targets_probe(operator: Operator, target: Any, params: dict[str, Any])
         # probe worked); with it off it holds no ``reason``, as in v0.49.0.
         **({"reason": fp.reason} if probe_reason_on() else {}),
     }
-
-
-async def targets_probe_preflight(ctx: PreviewContext) -> dict[str, Any] | None:
-    """Record the requester's policy on the named target when the call parks.
-
-    Registered as the park-time permission check of ``targets.probe`` (the
-    package ``__init__``). Runs as the requester. Returns the ``requester``,
-    ``requester_denied`` and ``requester_reason`` keys of the approval card,
-    so a reviewer sees a denied requester and the approved run can check the
-    requester again. ``None`` when the target is not found, or the caller
-    cannot see it (:func:`_seen_target`): the handler refuses the run itself
-    then.
-    """
-    sessionmaker = get_sessionmaker()
-    try:
-        async with sessionmaker() as session:
-            row = await _seen_target(session, ctx.operator, str(ctx.params.get("name")))
-    except HTTPException:
-        return None
-    return await requester_policy_preflight(ctx.operator, _PROBE_ON_TARGET, row)
 
 
 async def register_targets_probe_operation(
@@ -448,3 +446,7 @@ async def register_targets_probe_operation(
         llm_instructions=_LLM_INSTRUCTIONS_WITH_REASON if probe_reason_on() else _LLM_INSTRUCTIONS,
         embedding_service=embedding_service,
     )
+
+
+# The dispatcher finds the target that ``name`` names before its policy check.
+register_target_param(TARGETS_PROBE_OP_ID, "name", ids_only=False)

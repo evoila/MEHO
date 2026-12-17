@@ -13,7 +13,8 @@ session with a read-only profile runs a multi-step operation: a credential
 read stored as a read, then a read that waits for a person. The stored row
 of the credential read goes away while the run waits. A person with no
 profile approves. The read now has no stored row, so it counts as a change,
-and the asker's read-only profile refuses it: the read is sent once.
+and the asker's read-only profile refuses the run before any step is sent
+again: the read is sent once.
 """
 
 from __future__ import annotations
@@ -199,9 +200,9 @@ async def test_a_read_sent_again_is_judged_with_the_askers_profile() -> None:
         operator=h.operator(sub="op-approver"), request=request, params=None
     )
 
-    assert resumed.status == "error", resumed
-    assert resumed.extras["error_code"] == "composite_resume_read_not_sent", resumed
-    assert resumed.extras["blocked_op_id"] == _READ
+    assert resumed.status == "denied", resumed
+    assert resumed.extras["reason_code"] == "policy_denied", resumed
+    assert "MCP profile of the session that asked" in resumed.extras["reason"]
     assert _SENT == [_READ], "the read is sent once"
 
 
