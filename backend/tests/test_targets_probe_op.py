@@ -718,7 +718,8 @@ async def test_a_deny_grant_for_the_target_stops_the_probe(by: str) -> None:
     result = await _approved_probe("denied-system" if by == "name" else str(denied.id), agent)
 
     assert result["status"] == "denied", result
-    assert result["extras"]["reason_code"] == "policy_denied"
+    # The answer names the rule that refused, not a general code.
+    assert result["extras"]["reason_code"] == "agent_grant_denied", result
     assert await _stored_fingerprint(denied.id) is None
     assert asked == []
 
