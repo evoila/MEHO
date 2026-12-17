@@ -5376,6 +5376,11 @@ Rows of the next release are in this table at once.</p>
 </tr>
 <tr>
 <td><strong>v0.50.4</strong></td>
+<td>A step of a multi-step operation counts as a read when the stored row that the call would use says it is a read: the tenant's own row first, then the built-in row. So a step that calls an imported API counts as a read once a person or a pack confirmed its effect <code>read</code>, and a Reader can now run a multi-step read whose steps are all confirmed reads; before, every imported step counted as a change and the Reader was refused. A step with no row, or with no confirmed effect, still counts as a change. A tenant's own row counts for that tenant only, also when it declares a change under the key of a built-in read: then the multi-step operation counts as a change for that tenant.</td>
+<td>None. To let a Reader run a multi-step read with imported steps, confirm the effect <code>read</code> of those imported operations (Connectors, review the imported group).</td>
+</tr>
+<tr>
+<td><strong>v0.50.4</strong></td>
 <td>An operation imported from an API file that declares "changes rights" now has the risk level <code>destructive</code> on every target, also when it has no preview. Before, it was <code>dangerous</code>, and a standing grant or a run approval could cover it. Now a person approves each call, and the approval card says "Raised: the operation changes rights". A new standing grant or run approval list that names such an operation is refused, and one made before the upgrade covers no call of it. Operations in MEHO's own code and in connector packages keep their level. See https://github.com/evoila/meho/blob/main/docs/codebase/policy.md.</td>
 <td>An agent or a service login that ran such an operation under a grant or a run approval now waits for a person on each call. Approve those calls in the web console, or confirm the facts of the operation again if it does not change rights. No schema action.</td>
 </tr>
