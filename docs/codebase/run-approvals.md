@@ -127,6 +127,27 @@ run approval covers them:
   `model:policy_not_readable_waits` (`decide` in `policy/model.py`), which
   `_coverable` does not let a cover clear either.
 
+The check of a request (`_entry_refusal`) lets two of these kinds be
+listed: an operation named under `approvals.operations` (or a call for
+which a stored part of the policy file cannot be read), and a Keycloak
+write, whose realm is a value of each call. So the answer of request,
+show and approve names such an entry in `entries_that_wait`
+(`_policy_or_call_check_note` in `operations/run_approval_notes.py`), and
+the person who approves sees that its calls still wait:
+
+- "op '…' is named in the policy file under approvals.operations. A run
+  approval does not cover it: each call waits for a person";
+- "op '…': the stored policy of this tenant cannot be read, so MEHO acts
+  as if it names this operation. …" (or "of the install");
+- "op '…' checks the values of each call, for example a Keycloak write in
+  a protected realm. A run approval does not cover a call that this check
+  refuses: such a call waits for a person". The values are not known when
+  the request is made, so the note does not say that every call waits.
+
+The note adds words only: the request is still made, and the policy gate
+decides each call as above. The policy files read are those of the
+request's tenant.
+
 For an operation that leaves out one of the nine facts, `_cover` looks up
 nothing when a fixed rule holds for it (`policy/fixed_rules.fixed_rule_for`,
 [policy-evaluator.md](policy-evaluator.md)). Otherwise `_cover` calls
@@ -451,8 +472,8 @@ Secret or cannot be read. The rule is the one of the standing grants
   the call is refused before any approval request exists (it does not
   wait), the one sentence about secret values, and that a call from the
   web console waits for a person. A read
-  that returns no secret value gets no note. Request answers have an empty
-  list. The list, revoke and end routes leave the field `null`, because
+  that returns no secret value gets no note. A request answer names only
+  the entries of "Control flow at call time" that a request may list. The list, revoke and end routes leave the field `null`, because
   they look up no operation.
   An operation that declares all nine facts gets its note from the level
   check, with the target the entry names, resolved in the tenant of the
@@ -490,10 +511,11 @@ role for the highest level in force of the list:
   entry, the rule and the roles that may approve.
 - An entry whose operation MEHO marks as a change of rights
   (`is_rights_change_op` in `operations/grant_approval.py`): nobody
-  approves it (`rights_change_required`). An operation that MEHO does not
-  mark, but that declares "changes rights", goes by its level in force:
-  at `dangerous` a list can cover it; on a high-risk target it is
-  `destructive`, and no list covers it.
+  approves it (`rights_change_required`). An imported operation that
+  declares "changes rights" is `destructive` on every target
+  (`imported_changes_rights` in `policy/level.py`): a list that names it
+  is refused when it is asked for, and a list approved before it declared
+  "changes rights" covers no call of it.
 
 **Who may turn a pending list down.** `RunApprovalService.revoke` on a
 `pending` list asks the same function as the approve

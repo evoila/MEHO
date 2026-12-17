@@ -60,7 +60,11 @@ from meho_backplane.settings import Settings, get_settings
 from meho_backplane.ui.auth import flow as oauth_flow
 from meho_backplane.ui.auth.routes import SESSION_COOKIE_NAME
 from meho_backplane.ui.auth.session_store import revoke_session
-from meho_backplane.ui.auth.touch_token import TOUCH_OK, check_touch_claims
+from meho_backplane.ui.auth.touch_token import (
+    TOUCH_CLOCK_LEEWAY_SECONDS,
+    TOUCH_OK,
+    check_touch_claims,
+)
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
 from meho_backplane.ui.routes.approvals.touch_result import TOUCH_RESULT_TEXT
 from tests._console_app import build_console_app, console_app, console_app_guard
@@ -1894,9 +1898,11 @@ def test_the_claim_checks_pass_a_good_token_and_name_each_failure() -> None:
 
 
 def test_a_sign_in_from_before_the_challenge_is_not_a_touch() -> None:
-    """The times are compared in whole seconds, as the token carries them. No leeway."""
+    """The times are compared in whole seconds, with one second of clock leeway (#6216)."""
     created = int(_CREATED.timestamp())
-    assert _check(auth_time=created - 1) == "auth_time_before_challenge"
+    assert TOUCH_CLOCK_LEEWAY_SECONDS == 1
+    assert _check(auth_time=created - 2) == "auth_time_before_challenge"
+    assert _check(auth_time=created - 1) == TOUCH_OK
     assert _check(auth_time=created) == TOUCH_OK
     assert _check(auth_time=created + 1) == TOUCH_OK
     assert _check(auth_time=created - 30) == "auth_time_before_challenge"
@@ -1915,13 +1921,16 @@ def test_a_challenge_made_late_in_a_second_takes_a_sign_in_of_that_second() -> N
 
 @pytest.mark.parametrize(
     ("seconds", "result"),
-    [(-1, "auth_time_before_challenge"), (0, "ok"), (1, "ok")],
-    ids=["one-second-before", "the-same-second", "one-second-after"],
+    [(-2, "auth_time_before_challenge"), (-1, "ok"), (0, "ok"), (1, "ok")],
+    ids=["two-seconds-before", "one-second-before", "the-same-second", "one-second-after"],
 )
 def test_the_sign_in_time_of_the_touch_is_recorded_against_the_challenge(
     monkeypatch: pytest.MonkeyPatch, seconds: int, result: str
 ) -> None:
-    """Through the whole way back: a sign-in one second before the challenge is no touch."""
+    """Through the whole way back: a sign-in two seconds before the challenge is no touch.
+
+    One second before is a clock of Keycloak a little behind the clock of MEHO (#6216).
+    """
     touch = _Touch()
     challenge = touch.begin()
     made = int(challenge.created_at.replace(tzinfo=UTC).timestamp())
@@ -1931,13 +1940,14 @@ def test_the_sign_in_time_of_the_touch_is_recorded_against_the_challenge(
     assert touch.recorded() == {"result": result, "challenge_id": str(challenge.id)}
 
 
-@pytest.mark.parametrize("value", ["on", "required", "observ", "1"])
+@pytest.mark.parametrize("value", ["on", "require", "observ", "1"])
 def test_an_unknown_value_of_the_switch_stops_the_start(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
     monkeypatch.setenv("APPROVAL_PRESENCE_TOUCH", value)
     get_settings.cache_clear()
-    with pytest.raises(ValueError, match="APPROVAL_PRESENCE_TOUCH must be one of: off, observe"):
+    allowed = "off, observe, required"
+    with pytest.raises(ValueError, match=f"APPROVAL_PRESENCE_TOUCH must be one of: {allowed}"):
         get_settings()
 
 

@@ -104,7 +104,7 @@ Have these ready too:
   MEHO. You add them after the install (see
   [Step 6](#step-6-set-up-meho-for-your-team)).
 
-**Plan for a second platform admin.** An admin makes most changes of rights alone in the web console. A few changes in MEHO's own login realm need a platform admin other than you, and MEHO refuses some changes there completely. The approvals guide lists them. See [who approves a change of rights](../guides/approvals-and-break-glass.md#changes-of-rights-need-another-admin). On this form you cannot add the second person yourself yet (see [Add more people](#add-more-people)).
+**Plan for a second platform admin.** One platform admin is enough: as a platform admin you approve your own changes of rights, also in MEHO's own login realm. A second platform admin is good practice, in case the first one loses access, and for the one change only another person approves: a new password for your own login. MEHO refuses some changes in its own login realm completely. The approvals guide lists them. See [who approves a change of rights](../guides/approvals-and-break-glass.md#changes-of-rights-need-another-admin). On this form you cannot add the second person yourself yet (see [Add more people](#add-more-people)).
 
 MEHO runs on your management network only, never on the internet. Users
 reach it on ports 80 and 443 from the management network. The MEHO

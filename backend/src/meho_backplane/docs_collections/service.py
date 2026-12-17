@@ -339,6 +339,7 @@ async def create_doc_collection(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_CREATE_OP_ID,
         audit_op_class="write",
+        row_is_audit_query=False,
     )
 
     # Validate ``backend.type`` against the registry BEFORE the insert so
@@ -495,6 +496,7 @@ async def update_doc_collection(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_UPDATE_OP_ID,
         audit_op_class="write",
+        row_is_audit_query=False,
     )
 
     # Platform-seat gate for the shared catalogue, checked first: a
@@ -642,6 +644,7 @@ async def delete_doc_collection(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_DELETE_OP_ID,
         audit_op_class="write",
+        row_is_audit_query=False,
     )
 
     if collection.tenant_id is None:

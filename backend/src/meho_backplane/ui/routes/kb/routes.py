@@ -923,6 +923,7 @@ def build_kb_router() -> APIRouter:
             structlog.contextvars.bind_contextvars(
                 audit_op_id="kb.ui_upload",
                 audit_op_class="write",
+                row_is_audit_query=False,
             )
             try:
                 check = await check_new_entry(

@@ -352,6 +352,25 @@ async def _module_composite_handler_terminal_error(
     }
 
 
+#: What a refused step names as the next step (#7623).
+_REFUSED_READ_GUIDANCE = "Give the login the right 'read' on /srv/app/conf; nothing was changed."
+
+
+async def _module_composite_handler_read_refused(
+    operator: Operator,
+    target: Any,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """Composite whose last step was refused: an ``error`` issue and a ``guidance`` (#7623)."""
+    return {
+        "status": "read_refused",
+        "issues": [
+            {"category": "permission", "severity": "error", "message": "read of a file refused"}
+        ],
+        "guidance": params.get("guidance", _REFUSED_READ_GUIDANCE),
+    }
+
+
 #: Enough same-named folders to push the refusal envelope well past the 4 KB
 #: inline byte threshold (#4223).
 #: Enough same-named folders to push the refusal envelope well past the 4 KB
@@ -2559,7 +2578,14 @@ async def test_dispatch_composite_receives_dispatch_and_emits_child_row(
 # ---------------------------------------------------------------------------
 
 
-async def _register_module_composite(op_id: str, handler_ref: str, embedding: Any) -> None:
+async def _register_module_composite(
+    op_id: str,
+    handler_ref: str,
+    embedding: Any,
+    *,
+    tags: list[str] | None = None,
+    op_class: str | None = None,
+) -> None:
     """Insert a ``source_kind='composite'`` descriptor pointing at a module handler.
 
     T4's ``register_composite_operation`` helper emits typed rows only, so the
@@ -2583,7 +2609,8 @@ async def _register_module_composite(op_id: str, handler_ref: str, embedding: An
                 handler_ref=handler_ref,
                 summary="Composite terminal-error probe.",
                 description="Composite returning a structured envelope.",
-                tags=[],
+                tags=tags or [],
+                op_class=op_class,
                 parameter_schema={"type": "object"},
                 response_schema=None,
                 llm_instructions=None,
@@ -2653,6 +2680,97 @@ async def test_dispatch_composite_terminal_error_envelope_audits_error(
     assert row.payload["result_status"] == "error"
     assert row.status_code == 500
     assert row.payload["error"]["error_code"] == "create_error"
+
+
+async def _dispatch_read_refused(
+    stub_embedding_service: AsyncMock,
+    params: dict[str, Any],
+    *,
+    tags: list[str] | None = None,
+    op_class: str | None = None,
+) -> tuple[OperationResult, AuditLog]:
+    """Dispatch the refused-read composite; return the result and its audit row."""
+    register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
+    await _register_module_composite(
+        "vault.composite.read_refused",
+        "tests.test_operations_dispatcher._module_composite_handler_read_refused",
+        stub_embedding_service.encode_one.return_value,
+        tags=tags,
+        op_class=op_class,
+    )
+    result = await dispatch(
+        operator=_make_operator(),
+        connector_id="vault-1.x",
+        op_id="vault.composite.read_refused",
+        target=_FakeTarget(product="vault"),
+        params=params,
+        # A credential-class op waits for approval; run it as approved.
+        _approved=True,
+    )
+    async with get_sessionmaker()() as fresh:
+        row = (
+            (
+                await fresh.execute(
+                    select(AuditLog).where(AuditLog.path == "vault.composite.read_refused")
+                )
+            )
+            .scalars()
+            .one()
+        )
+    return result, row
+
+
+@pytest.mark.asyncio
+async def test_dispatch_composite_terminal_error_keeps_its_guidance_as_remediation(
+    stub_embedding_service: AsyncMock,
+) -> None:
+    """The envelope's ``guidance`` is the caller's and the audit row's next step (#7623)."""
+    result, row = await _dispatch_read_refused(stub_embedding_service, {})
+
+    assert result.status == "error"
+    assert result.extras["error_code"] == "read_refused"
+    assert result.extras["remediation"] == _REFUSED_READ_GUIDANCE
+    assert row.status_code == 500
+    assert row.payload["error"] == {
+        "error_code": "read_refused",
+        "remediation": _REFUSED_READ_GUIDANCE,
+    }
+
+
+@pytest.mark.parametrize("guidance", [None, "", 42, ["a list"]])
+@pytest.mark.asyncio
+async def test_dispatch_composite_terminal_error_without_text_guidance_has_no_remediation(
+    stub_embedding_service: AsyncMock, guidance: Any
+) -> None:
+    """A missing, empty or non-text ``guidance`` adds no ``remediation``; the error stays."""
+    result, row = await _dispatch_read_refused(stub_embedding_service, {"guidance": guidance})
+
+    assert result.status == "error"
+    assert "remediation" not in result.extras
+    assert row.payload["error"] == {"error_code": "read_refused"}
+
+
+@pytest.mark.parametrize(
+    ("tags", "op_class"),
+    [(["secret"], None), (None, "credential_read")],
+    ids=["sends-a-secret", "credential-class"],
+)
+@pytest.mark.asyncio
+async def test_dispatch_composite_terminal_error_of_a_secret_op_keeps_no_remediation(
+    stub_embedding_service: AsyncMock, tags: list[str] | None, op_class: str | None
+) -> None:
+    """An op that sends or handles a secret gets no ``remediation`` from its ``guidance``.
+
+    An older connector could copy vendor text into ``guidance``, and the
+    dispatcher never hides a ``remediation`` (#4854).
+    """
+    result, row = await _dispatch_read_refused(
+        stub_embedding_service, {}, tags=tags, op_class=op_class
+    )
+
+    assert result.status == "error"
+    assert "remediation" not in result.extras
+    assert "remediation" not in row.payload["error"]
 
 
 async def _dispatch_issue_list_error(

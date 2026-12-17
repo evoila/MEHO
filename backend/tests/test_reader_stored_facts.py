@@ -136,7 +136,7 @@ async def test_a_reader_is_refused_an_operation_that_makes_or_stores_a_credentia
     """At every level, also when the row declares the effect ``read``."""
     descriptor = _row(source_kind, level=level, credential=credential)
 
-    assert asks_for_change(descriptor, {}) is True
+    assert await asks_for_change(_TENANT, descriptor, {}) is True
     assert await _gate(descriptor) == (PermissionVerdict.DENY, "gate:reader_change")
 
 
@@ -150,7 +150,7 @@ async def test_an_imported_credential_class_counts_when_the_column_is_empty(
     descriptor = _row("ingested", level=level, credential=credential)
     descriptor.credential = None
 
-    assert asks_for_change(descriptor, {}) is True
+    assert await asks_for_change(_TENANT, descriptor, {}) is True
     assert await _gate(descriptor) == (PermissionVerdict.DENY, "gate:reader_change")
 
 
@@ -162,7 +162,7 @@ async def test_the_credential_column_of_an_imported_row_does_not_count(column: s
     descriptor.credential = column
 
     assert facts_of(descriptor).credential == "none"
-    assert asks_for_change(descriptor, {}) is False
+    assert await asks_for_change(_TENANT, descriptor, {}) is False
     assert await _gate(descriptor) == (PermissionVerdict.AUTO_EXECUTE, "model:safe_runs")
 
 
@@ -175,7 +175,7 @@ async def test_a_reader_is_refused_an_operation_that_changes_rights(
     """``changes_rights`` counts at every level, also at ``safe``."""
     descriptor = _row(source_kind, level=level, changes_rights=True)
 
-    assert asks_for_change(descriptor, {}) is True
+    assert await asks_for_change(_TENANT, descriptor, {}) is True
     assert await _gate(descriptor) == (PermissionVerdict.DENY, "gate:reader_change")
 
 
@@ -190,7 +190,7 @@ async def test_a_plain_read_keeps_running_for_a_reader(source_kind: str, credent
     """
     descriptor = _row(source_kind, credential=credential)
 
-    assert asks_for_change(descriptor, {}) is False
+    assert await asks_for_change(_TENANT, descriptor, {}) is False
     verdict, rule = await _gate(descriptor)
     assert verdict is not PermissionVerdict.DENY, rule
     assert rule is not None and rule.startswith("model:"), rule
@@ -204,7 +204,7 @@ async def test_a_declared_read_above_safe_gets_the_answer_of_its_level(source_ki
     """A read at ``dangerous`` with no such fact waits for a person; it is not refused."""
     descriptor = _row(source_kind, level="dangerous")
 
-    assert asks_for_change(descriptor, {}) is False
+    assert await asks_for_change(_TENANT, descriptor, {}) is False
     assert await _gate(descriptor) == (
         PermissionVerdict.NEEDS_APPROVAL,
         "model:waits_for_person",

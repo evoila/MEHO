@@ -974,7 +974,7 @@ field, so a response from an older backplane prints as it always did.
 | `DB: …` | `db` | `DB: migrated, revision 0115` |
 | `Server time: …` | `server_time` | `Server time: 2026-10-31T14:34:28Z` — the server's time in UTC (#5504); also printed for a login that chose no tenant |
 | `Readiness: …` | `readiness` | `Readiness: ready (keycloak, vault, db, broadcast, docs_backends ok)` |
-| `Approvals: …` | `approvals` | `Approvals: you may approve your own changes (a change of rights only with a click in the web console; in MEHO's own login realm a change of rights needs a platform admin, one you sent with a token needs a second person who is a platform admin, and so does one that can change the approval sign-in, which never runs alone, also not for a platform admin); MEHO refuses a change that resets or sets the password of your own login; decisions on someone else's instruction are refused; approval key configured` (the first part follows your role in the current tenant; with no tenant or an unknown role it is neutral, and a login with several tenants that chose none gets the neutral line too; a Reader, who gets the liveness answer, sees `Approvals: you cannot run changes`; for an Operator, the text "a few operations, for example registering a target, need the Admin role: you cannot run them or approve them" is added only with the switch `MEHO_STATUS_ROLE_FLOOR_EXAMPLE=1`, which is off by default until it is measured in #7007) |
+| `Approvals: …` | `approvals` | `Approvals: you may approve your own changes (a change of rights only with a click in the web console; in MEHO's own login realm a change of rights needs a platform admin, who may approve one they asked for, also with a token or an agent; one that can change the approval sign-in never runs alone, also not for a platform admin); MEHO refuses a change that resets or sets the password of your own login; decisions on someone else's instruction are refused; approval key configured` (the first part follows your role in the current tenant; with no tenant or an unknown role it is neutral, and a login with several tenants that chose none gets the neutral line too; a Reader, who gets the liveness answer, sees `Approvals: you cannot run changes`; for an Operator, the text "a few operations, for example registering a target, need the Admin role: you cannot run them or approve them" is added only with the switch `MEHO_STATUS_ROLE_FLOOR_EXAMPLE=1`, which is off by default until it is measured in #7007) |
 | `Features: …` | `features` | `Features: all configured` or `Features: not configured: agent_runtime (needs KEYCLOAK_ADMIN_CLIENT_ID)` |
 | `Operation settings: written by release …` | `operation_catalog` | printed only when another release wrote the shared operation rows (#5019) |
 
@@ -1227,17 +1227,20 @@ versions:
 - The CLI reads `GET /version` on the backplane. The route needs no
   login. Only `chart_version` is used; `git_sha` cannot be compared
   with a CLI release.
-- Supported: the same major version, and the CLI minor version is the
-  same as the backplane's or one lower (N-1).
-- Outside that range the CLI prints one line on **stderr**, for
-  example `warning: CLI v0.12.0 vs backplane 0.35.12 — this CLI is too
-  old for this backplane. Upgrade: <release page for v0.35.12>`.
+- A CLI older than the backplane always gets a warning, even when it
+  is only one minor or one patch version behind (`0.49.3` against
+  `0.50.0`, or `0.35.11` against `0.35.12`). A newer CLI gets a
+  warning only when its major or minor version differs.
+- The warning is one line on **stderr**, for example `warning: CLI
+  v0.49.3 vs backplane 0.50.0 — this CLI is older than the backplane.
+  Upgrade the CLI: <release page for v0.50.0>`.
   The CLI and the backplane share release tags, so the backplane's
   version names the CLI release to install.
 - No warning when the comparison makes no sense: a `dev` CLI build, a
   backplane without `chart_version`, or any version that is not a plain
-  `X.Y.Z` release (a release candidate, or a main-branch build such as
-  `0.1.<YYYYMMDD>-<sha>` or `0.1.0-main-<sha>`).
+  `X.Y.Z` release (a release candidate, a main-branch build such as
+  `0.1.<YYYYMMDD>-<sha>` or `0.1.0-main-<sha>`, or a number too large
+  to read).
 - The check is best effort. A missing route, a timeout, or a bad body
   prints nothing and never changes the exit code. stdout is not
   touched, so `meho status --json` stays one JSON document.

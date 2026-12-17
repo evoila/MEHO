@@ -269,6 +269,7 @@ async def write_audit_rows(
                 AuditLog(
                     id=audit_ids[-1],
                     event_class=AuditEventClass.OPERATION_EXECUTION,
+                    audit_query=False,
                     occurred_at=occurred_at,
                     operator_sub=OPERATOR_SUB,
                     tenant_id=tenant_id,

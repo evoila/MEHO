@@ -1095,6 +1095,7 @@ def _build_replay_audit_row(
     return AuditLog(
         id=uuid.uuid4(),
         event_class=AuditEventClass.SECURITY_EVENT,
+        audit_query=False,
         occurred_at=now,
         operator_sub=operator_sub,
         tenant_id=tenant_id,

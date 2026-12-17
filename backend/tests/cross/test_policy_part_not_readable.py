@@ -518,6 +518,7 @@ _READER_CALLERS: dict[tuple[str, str], str] = {
     ("checks/runner.py", "_safe_tier_floor"): "no Sensor tick starts",
     ("gateway/assignment_service.py", "_stored_policy_not_readable"): "no runner work is issued",
     ("agent/invocation.py", "_stored_policy_not_readable"): "no scheduled run starts",
+    ("operations/run_approval_notes.py", "_policy_rule_note"): "a note: each call waits",
 }
 
 

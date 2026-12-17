@@ -79,7 +79,7 @@ async def _plain_read(session: AsyncSession, tenant_id: Any, connector_id: str, 
     from meho_backplane.operations.service_grants import credential_call_waits
     from meho_backplane.operations.write_steps import is_write_step, step_gate_row
 
-    if is_write_step(connector_id, op_id):
+    if await is_write_step(tenant_id, connector_id, op_id, session=session):
         return False
     row = step_gate_row(connector_id, op_id)
     stored = stored_row_of(await with_stored_facts(tenant_id, row, session=session))

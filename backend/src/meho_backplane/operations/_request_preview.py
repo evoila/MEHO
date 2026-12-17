@@ -695,7 +695,8 @@ async def _stop_of_the_call(
     return {
         **envelope,
         "safety_level": descriptor.safety_level,
-        "requires_approval": descriptor.requires_approval,
+        # Refused, so the call does not wait (#8170).
+        "requires_approval": False,
         "policy_verdict": PermissionVerdict.DENY.value,
         "policy_reason": reveal_refusal(operator)[1],
     }
@@ -786,8 +787,10 @@ async def governance_and_gate(
 ) -> tuple[dict[str, Any], PermissionVerdict]:
     """The risk level and the policy verdict for this caller and target (#4923).
 
-    ``safety_level`` and ``requires_approval`` come off the descriptor.
-    ``policy_verdict`` is what the dispatcher would do with the call —
+    ``safety_level`` comes off the descriptor. ``requires_approval`` is
+    true exactly when ``policy_verdict`` is ``needs-approval`` (#8170): the
+    stored setting alone does not say that a token call of a ``caution``
+    operation waits. ``policy_verdict`` is what the dispatcher would do with the call —
     ``auto-execute``, ``needs-approval`` or ``deny`` — from the same
     :func:`~meho_backplane.operations._validate.policy_gate` the dispatcher
     runs (Step 4), called with ``decide_only=True`` so it writes nothing: no
@@ -855,7 +858,8 @@ async def governance_and_gate(
     keep_preview_rule(final_rule(stamp, verdict, step_stamp))
     fields = {
         "safety_level": descriptor.safety_level,
-        "requires_approval": descriptor.requires_approval,
+        # The same answer as ``policy_verdict``, so the two never disagree (#8170).
+        "requires_approval": verdict is PermissionVerdict.NEEDS_APPROVAL,
         "policy_verdict": verdict.value,
         "policy_reason": reason,
     }

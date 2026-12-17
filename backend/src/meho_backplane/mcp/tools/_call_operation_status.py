@@ -284,6 +284,7 @@ async def _not_found(operator: Operator, op_id: str, request_id: uuid.UUID) -> d
         status_code=_NOT_FOUND_STATUS_CODE,
         duration_ms=0.0,
         payload={"outcome": _NOT_FOUND, "asked_request_id": str(request_id)},
+        audit_query=False,
     )
     return _denied(op_id, request_id, _NOT_FOUND, _NOT_FOUND_MESSAGE)
 

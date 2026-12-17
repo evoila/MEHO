@@ -186,6 +186,7 @@ from meho_backplane.operations.approval_queue import (
     ApprovalRequestExpiredError,
     ApprovalRoleFloorError,
     ApprovalSignInTooOldError,
+    ApprovalTouchRequiredError,
     ChainPosition,
     DelegatedDecisionForbiddenError,
     DelegatedReasonInvalidError,
@@ -209,6 +210,7 @@ from meho_backplane.operations.approval_rights import (
     ApproveRight,
     ApproveRightReason,
     approve_right,
+    cannot_run_on_list,
     refusal_when_change_cannot_run,
     right_when_card_cannot_be_read,
     self_approval_confirmation,
@@ -336,7 +338,13 @@ _MAX_REASON_LENGTH: Final[int] = MAX_REASON_LENGTH
 
 #: The known codes a refusal text can start with (``code: text``). Only
 #: these go to the ``error_code`` on the audit row of a refused click.
-REFUSAL_CODES: Final[frozenset[str]] = frozenset({"fresh_sign_in_required"})
+#: The text the console shows for that refusal.
+TOUCH_REQUIRED_TEXT: Final[str] = (
+    "This approval needs your passkey. Click Approve and touch your passkey when asked."
+)
+#: The code of an approve refused for want of a passkey touch (#6216).
+TOUCH_REQUIRED_CODE: Final[str] = "touch_required"
+REFUSAL_CODES: Final[frozenset[str]] = frozenset({"fresh_sign_in_required", TOUCH_REQUIRED_CODE})
 #: The ``error_code`` on the audit row of a refused click whose text does
 #: not start with a known code and a colon.
 REFUSED_CLICK_CODE: Final[str] = "approval_refused"
@@ -533,6 +541,25 @@ async def _list_pending_waiting_first(
                 break
             last = batch[-1]
     return pager.page()
+
+
+async def _cannot_run_on_page(
+    tenant_id: uuid.UUID, rows: list[ApprovalRequest]
+) -> dict[uuid.UUID, str]:
+    """Why nobody can approve each pending row of the page, by request id (#8034).
+
+    A policy import whose stored policy changed after it was asked for
+    cannot run, so the row says so and offers no approve. The stored
+    policy files are read once for the page, not once per row
+    (:func:`~meho_backplane.operations.approval_rights.cannot_run_on_list`).
+    The approve still runs the whole check at the click.
+    """
+    pending = [row for row in rows if row.status == ApprovalRequestStatus.PENDING.value]
+    if not pending:
+        return {}
+    policy = await load_approve_policy(tenant_id)
+    found = {row.id: cannot_run_on_list(row, tenant_id, policy) for row in pending}
+    return {request_id: reason for request_id, reason in found.items() if reason is not None}
 
 
 async def _get_request_or_404(session: UISessionContext, request_id: uuid.UUID) -> ApprovalRequest:
@@ -885,6 +912,7 @@ async def _build_history_context(
     operations = await operations_for(sessionmaker, tenant_id=session.tenant_id, rows=rows)
     # Where each approved run is now; a running row asks again (#5110).
     live = await live_runs_for(session.tenant_id, rows)
+    cannot_run = await _cannot_run_on_page(session.tenant_id, rows)
     return _history_view(
         tab=tab,
         order=resolved_order,
@@ -901,6 +929,7 @@ async def _build_history_context(
                 ),
                 "live": live.get(row.id),
                 "waiting_for_me": row.id in waiting,
+                "cannot_run": cannot_run.get(row.id),
             }
             for row in rows
         ],
@@ -1556,6 +1585,13 @@ async def _commit_decision(
         raise fresh_sign_in_challenge(
             f"fresh_sign_in_required: {WEB_FRESH_SIGN_IN_REMEDIATION}",
             max_age_seconds=exc.max_age_seconds,
+        ) from exc
+    except ApprovalTouchRequiredError as exc:
+        # APPROVAL_PRESENCE_TOUCH=required (#6216): the approve of a dangerous
+        # or destructive request needs the passkey touch of the touch card.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"{TOUCH_REQUIRED_CODE}: {TOUCH_REQUIRED_TEXT}",
         ) from exc
     except ApprovalRequestExpiredError as exc:
         # F12 / #274: the request's deadline lapsed — refuse the approval at

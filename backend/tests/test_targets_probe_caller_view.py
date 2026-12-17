@@ -488,6 +488,7 @@ async def test_a_probe_target_that_leaves_the_view_is_not_in_the_audit_row(by: s
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": TARGETS_PROBE_OP_ID},
+        audit_query=False,
     )
     async with get_sessionmaker()() as session:
         audit = await session.get_one(AuditLog, audit_id)

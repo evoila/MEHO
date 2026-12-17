@@ -127,6 +127,7 @@ def _bind_audit_for_cancel(*, session_ctx: UISessionContext, trigger_id: uuid.UU
         tenant_id=str(session_ctx.tenant_id),
         audit_op_id="scheduler.cancel",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_trigger_id=str(trigger_id),
     )
 

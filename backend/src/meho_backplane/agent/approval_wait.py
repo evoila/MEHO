@@ -555,6 +555,7 @@ async def _resume_approved_or_already_resumed(
     once at first-call time.
     """
     from meho_backplane.db.engine import get_sessionmaker
+    from meho_backplane.operations.approval_card_inputs import approved_card, stored_preview_differs
     from meho_backplane.operations.approval_handoff import discard as discard_handoff
     from meho_backplane.operations.approval_queue import (
         ApprovalNotFoundError,
@@ -700,6 +701,8 @@ async def _resume_approved_or_already_resumed(
     # A composite sub-op park whose row only names the parent consumes it,
     # because the parent's params live only in the encrypted copy. The
     # decrypted parent stays in a local and is never written to the ORM row.
+    # A park whose built preview is only in the encrypted copy consumes it too:
+    # the run reads that preview, not the one on the stored card.
     # The params the checks of the request read: the agent's own call has the
     # params of the call; a step has its own saved params, on the row or in
     # the one-time store.
@@ -709,19 +712,27 @@ async def _resume_approved_or_already_resumed(
         else dict(request.params or {})
     )
     resume_parent = request.resume_parent
-    parent_from_store = resume_parent is not None and request.execution_handle is not None
-    if parent_from_store:
+    parent_from_store = False
+    handoff: dict[str, Any] | None = None
+    if request.execution_handle is not None and (
+        resume_parent is not None or stored_preview_differs(request.proposed_effect)
+    ):
         from meho_backplane.operations.approval_queue import consume_run_input
 
         consumed = await consume_run_input(operator, request)
-        if not isinstance(consumed, tuple):
+        if not isinstance(consumed, dict):
             # MEHO cannot read or verify the stored input: the request is a failed run.
             return consumed.model_dump(mode="json")
-        own_params, resume_parent = consumed
+        handoff = consumed
+        if resume_parent is not None:
+            parent_from_store = True
+            resume_parent = cast("dict[str, Any] | None", handoff.get("resume_parent"))
+            own_params = dict(cast("dict[str, Any]", handoff["params"]))
     else:
         async with get_sessionmaker()() as session:
             await discard_handoff(session, approval_request_id, operator.tenant_id)
             await session.commit()
+    card = approved_card(request.proposed_effect, handoff)
 
     # The parent of a step must be the one stored with the request.
     parent_refusal = await refuse_resume_if_parent_changed(
@@ -731,7 +742,7 @@ async def _resume_approved_or_already_resumed(
         return parent_refusal.model_dump(mode="json")
 
     preview_refusal = await refuse_resume_if_preview_changed(
-        operator, request, targets.own, own_params
+        operator, request, targets.own, own_params, card=card
     )
     if preview_refusal is not None:
         return preview_refusal.model_dump(mode="json")
@@ -744,6 +755,7 @@ async def _resume_approved_or_already_resumed(
         call_arguments=call_arguments,
         resume_parent=resume_parent,
         resolved_target=targets.run,
+        card=card,
         saved_step=(own_params, targets.own),
     )
     # #3486: store the outcome, as the operator resume does, so the list and
@@ -765,9 +777,13 @@ async def _redispatch_approved(
     call_arguments: dict[str, Any],
     resume_parent: dict[str, Any] | None,
     resolved_target: Any,
+    card: dict[str, Any] | None,
     saved_step: tuple[dict[str, Any], Any] | None = None,
 ) -> dict[str, Any]:
     """Run the approved call once more on the agent's task and return its envelope.
+
+    *card* is the approval card the run reads its preview from: the card on
+    the row, with the preview as it was built when the encrypted copy kept it.
 
     Binds ``parent_audit_id`` off the parked row so the executed dispatch
     back-links to the ``approval.request`` audit row (#2323). #3421: same
@@ -807,7 +823,7 @@ async def _redispatch_approved(
                 subop_params_hash=request.params_hash,
                 resume_parent=resume_parent,
                 requester=requester_of(request),
-                proposed_effect=request.proposed_effect,
+                proposed_effect=card,
             ) as parent_call,
         ):
             if parent_call is None:

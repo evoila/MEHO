@@ -31,7 +31,7 @@ needs no cluster and no DNS name.
 | **A DNS name** | A hostname for MEHO, for example `meho.example.com`, that points to your ingress controller. It must resolve through real DNS, for every person who uses MEHO and inside the cluster. A name that is only in the `/etc/hosts` file of your workstation is not enough: the logins of other people and MEHO's own checks of its address then fail. |
 | **Cluster capacity** | With the default values, all parts together (MEHO, PostgreSQL, Keycloak, OpenBao and Valkey) ask for 0.77 CPU and 2.2 GiB of memory (requests). They may use up to 4.2 CPU and 5.1 GiB of memory (limits). They need 20 GiB of disk: 10 GiB for PostgreSQL and 10 GiB for OpenBao. Short setup jobs and the migration step run at install and upgrade. Each asks for 0.05 CPU and 256 MiB, so leave a little room. Bigger estates need more. See `values.yaml` to change each part. |
 | **A browser** | The web console is built with Tailwind CSS 4, which is made for Chrome 111, Safari 16.4 and Firefox 128 or newer. Use a browser at least that new. |
-| **A second platform admin** | Plan for a second platform admin. An admin makes most changes of rights alone in the web console. A few changes in MEHO's own login realm need a platform admin other than you, and MEHO refuses some changes there completely. The approvals guide lists them. See [who approves a change of rights](../guides/approvals-and-break-glass.md#changes-of-rights-need-another-admin). |
+| **A second platform admin** | Plan for a second platform admin. One platform admin is enough: as a platform admin you approve your own changes of rights, also in MEHO's own login realm. A second platform admin is good practice, in case the first one loses access, and for the one change only another person approves: a new password for your own login. MEHO refuses some changes in its own login realm completely. The approvals guide lists them. See [who approves a change of rights](../guides/approvals-and-break-glass.md#changes-of-rights-need-another-admin). |
 
 Everything else ships inside the Helm release: the activity-feed store
 (Valkey), the database migrations and the operations catalog.
@@ -567,7 +567,8 @@ Do not turn on the emergency switch for this.
   one and when they approve one, also with break-glass on.
 - In MEHO's own login realm, a change that can change the sign-in MEHO asks
   for before an approval never runs alone, also not for a platform admin
-  with a fresh sign-in. It waits, and a second platform admin approves it.
+  with a fresh sign-in. It waits, and a platform admin approves it; that
+  may be the platform admin who asked.
   This holds for a change that MEHO lets wait. MEHO refuses some of these
   changes at once, for example a change of the login flow of an approval
   client.
@@ -589,10 +590,9 @@ To add a second admin:
 2. Log in to the console as the console admin. Its steps are in
    [The console admin](keycloak-realm.md#the-console-admin).
 3. Create the person and join them to the group **MEHO-Admins**. The
-   steps are in [Local users](login/local-users.md). An admin alone
-   cannot approve a change of rights that someone sent with a token in MEHO's own login realm. Only a second
-   person who is a platform admin approves it. If this person should do
-   that, also join them to the group **MEHO-Platform-Admins**. The rule
+   steps are in [Local users](login/local-users.md). In MEHO's own login
+   realm only a platform admin approves a change of rights. If this person
+   should do that, also join them to the group **MEHO-Platform-Admins**. The rule
    is in
    [More rules for a change of one login or one group](../guides/approvals-and-break-glass.md#more-rules-for-a-change-of-one-login-or-one-group).
 4. Set the route back when you are done:

@@ -190,6 +190,155 @@ Admin approves your change of rights, a normal session is enough.
 Without a browser (for example over SSH), the command prints the sign-in
 link and stops. Approve in the console instead.
 
+## Approving with a passkey touch
+
+An admin can turn on a passkey touch for the approvals that matter most.
+You then touch your passkey (Face ID, Touch ID, a fingerprint, Windows
+Hello or a security key) right before you approve. The touch names the
+one request you approve. Keycloak checks the touch. MEHO stores no
+passkeys.
+
+!!! note "What the touch does today"
+
+    Today the touch is **recorded, not required**. The sign-in check
+    decides, as it does without the touch. A failed or skipped touch
+    never blocks the approval: the audit row says what happened. A
+    later release adds a mode where the touch decides. Then this
+    section will say so.
+
+### Which approvals ask for it
+
+- An approve of a `dangerous` or `destructive` request in the
+  approval window of the web console.
+- Only while an admin has set `APPROVAL_PRESENCE_TOUCH` to `observe`
+  (see [For admins: turn the touch on](#for-admins-turn-the-touch-on)).
+
+These approvals do not ask for a touch:
+
+- `safe` and `caution` approvals.
+- A reject, at any risk level.
+- The in-order approve of a change ticket (**Approve step k and go
+  on**). It approves with the sign-in check only.
+- An approve on the command line or over REST. These work as described
+  in [Approve on the command line](#approve-on-the-command-line).
+
+### Approve in the console
+
+1. Open the request on the approvals page and click **Approve**. The
+   confirm step says "You will confirm with your passkey. The next step
+   shows the match code." Type your reason and confirm.
+2. The touch card opens. It shows the request: operation, connector,
+   target, risk level and who asked. It also shows a 6-character
+   **match code**. The match code names this request. It is good for
+   120 seconds by default.
+3. Check that the card shows the request you mean. The card also says
+   what approving does: most requests run at once.
+4. Click **Touch to approve**. Keycloak's sign-in page opens and asks
+   for your passkey. Touch it on your device.
+5. You come back to a result page. It shows where the request is now,
+   and one sentence about the touch, for example "Keycloak confirmed
+   your passkey touch."
+
+If you cancel on the sign-in page, MEHO approves with the sign-in check,
+and the audit row says the touch did not finish. If the match code has
+run out when you click **Touch to approve**, the card comes back with a
+new match code. Check it and click again.
+
+**On your phone.** Open the console on the phone and approve there, as
+above: the phone's passkey does the touch. A tap on the notification
+of a waiting approval opens the approvals page
+(see [MEHO on your phone and laptop](phone-and-laptop.md)).
+
+**On the command line.** The command line runs no touch today. To
+approve with a touch, open the request in the console on any device
+where you are signed in: `https://<meho-host>/ui/approvals`. A phone
+works best.
+
+### Without a passkey
+
+The touch card has a part for this. Use **Approve without a passkey**:
+it is the normal approve, and the sign-in check decides. The audit row
+then has no touch.
+
+To add a passkey, open your account page,
+`https://<meho-host>/auth/realms/meho/account`, and follow
+[Add a passkey, once per device](phone-and-laptop.md#add-a-passkey-once-per-device).
+
+### What the touch proves, and what it does not
+
+The touch proves:
+
+- a person was at a device that holds a passkey of **your** login, in
+  the seconds before the approve;
+- the touch was made for **this** request: a touch for one request
+  does not count for another;
+- the touch is new: each touch counts once, and an older sign-in does
+  not count as a touch.
+
+The touch does not prove:
+
+- that you read the card. Check the request and the match code before
+  you touch;
+- that you are the only person with the device. Anyone who can unlock
+  your phone or laptop can touch your passkey;
+- that the change is safe. It records who approved, not whether the
+  change is right;
+- anything today about who may approve. The approve rule decides that,
+  as before (see [Who may approve](#who-may-approve)).
+
+On the audit ledger, the `approval.decision` row of a console approve
+with a touch has `presence_observe` in its `approval_auth` block:
+`result` is `ok`, or the reason the touch failed, and `challenge_id`
+names the touch. A touch that could not start (Keycloak did not answer,
+or the person was over the limit) has a `not_started_...` reason. So an
+auditor can tell an outage from a person who chose to approve without
+a passkey.
+
+### For admins: turn the touch on
+
+**1. Set up Keycloak.** The built-in Keycloak has the touch level and
+its login flow. On your own Keycloak (26.4 or newer),
+`meho admin keycloak bootstrap-clients` makes them, or you add them by
+hand. See [The passkey touch level](../install/keycloak-realm.md#the-passkey-touch-level)
+and [On your own Keycloak](../install/keycloak-realm.md#on-your-own-keycloak).
+People need a passkey on their devices too
+(see [Sign in with a passkey](phone-and-laptop.md#sign-in-with-a-passkey)).
+
+**2. Set the switch.** Set `APPROVAL_PRESENCE_TOUCH` with `extraEnv` in
+your chart values, then restart MEHO:
+
+```yaml
+extraEnv:
+  - name: APPROVAL_PRESENCE_TOUCH
+    value: observe
+```
+
+| Value | What happens |
+|---|---|
+| `off` (default) | No touch. Nothing changes for anyone. A touch that started before is not accepted. |
+| `observe` | A console approve of a `dangerous` or `destructive` request runs the touch. The touch is recorded; the sign-in check decides. |
+
+Any other value stops the start of MEHO with a message that names the
+setting. `required`, where the touch decides, is not in this release.
+`GET /ready` shows the value as `approval_queue.presence_touch`.
+
+`APPROVAL_PRESENCE_TOUCH_VALID_SECONDS` sets how long a match code is
+good: default 120, from 30 to 600.
+
+**3. Check the limits.** Every touch you start sends a prompt to a
+phone or laptop, so MEHO limits each person in each tenant. The limits
+count on every install, whatever the switch says.
+
+| What is counted | Setting (chart key) | Default |
+|---|---|---|
+| Started passkey touches | `APPROVAL_TOUCH_START_LIMIT` (`config.approvalTouchStartLimit`) | 10 per `APPROVAL_TOUCH_WINDOW_SECONDS` (default 60) |
+| Approve, reject and decide calls, over REST and in the console | `APPROVAL_DECIDE_LIMIT` (`config.approvalDecideLimit`) | 60 per minute |
+
+A step over a limit changes nothing and says "Too many approval steps
+in a short time. Wait a minute." A limit of `0` turns that one limit
+off. Two people never share a counter, and a person in two tenants has
+a counter in each.
+
 ## A second person is a second login
 
 MEHO tells two people apart by their login: the login ID in the token.
@@ -418,7 +567,7 @@ and for the approval of a waiting request:
   never approves it.
 - In MEHO's own login realm, MEHO first refuses some writes that would
   break its own sign-in, before any wait. No approval lets them run, also
-  not the approval of a second platform admin. Make them by hand in the
+  not the approval of another platform admin. Make them by hand in the
   Keycloak admin console (see
   [Keycloak realm setup](../install/keycloak-realm.md)). MEHO refuses:
   - a delete (`keycloak.client.delete`) of a client MEHO signs in with;
@@ -431,9 +580,9 @@ and for the approval of a waiting request:
     mail, events, languages, turning the realm on and setting the browser
     login flow back to `browser`.
 - In MEHO's own login realm, a write that MEHO lets through and that can
-  change the sign-in MEHO asks for before an approval waits, and a
-  second platform admin approves it: the login that asked never does, and
-  for a request of an agent no person behind the agent does. MEHO counts a
+  change the sign-in MEHO asks for before an approval always waits, also
+  for a platform admin in the web console. A platform admin approves it,
+  and that may be the platform admin who asked. MEHO counts a
   client as one of these clients unless it read that client from Keycloak.
   These clients are the clients of the approval sign-in, the client of the
   console login, and the client MEHO uses for the Keycloak admin API
@@ -447,15 +596,14 @@ and for the approval of a waiting request:
     of the sign-in level, on another client or on a client scope;
   - turning the realm on, and setting the browser login flow back to
     `browser`.
-- In MEHO's own login realm, a platform admin who asked for a change in
-  the web console may approve it there, after a fresh sign-in, when it
-  waits (for example because it reads, writes or makes a credential). A
-  change asked with a token (the command line, REST, MCP) or by an agent
-  is never approved by the login that asked, also not in the web
-  console: a second person who is a platform admin approves it. A change
-  asked by an agent, an add-on or a runner may be approved by a platform
-  admin who stands behind that login, in the web console, after a fresh
-  sign-in.
+- In MEHO's own login realm, in `master` and in the target's admin realm,
+  one platform admin is enough. The platform admin who asked for a change
+  may approve it in the web console, after a fresh sign-in. This holds
+  whatever way they asked: in the web console, with a token (the command
+  line, REST, MCP) or through their own agent. A change asked by an agent,
+  an add-on or a runner may be approved by any platform admin, also one
+  who stands behind that login. The decision record then shows
+  `self_approved: true` and `approver_platform_admin: true`.
 - A Keycloak write approved before this rule does not run: MEHO refuses it
   when the run starts, in every realm. Send the request again.
 
@@ -492,18 +640,15 @@ In MEHO's own login realm, MEHO refuses some writes that would break its
 own sign-in, before any wait (see [Changes of rights](#changes-of-rights)):
 a delete of a client MEHO signs in with, most changes of such a client, a
 new mapper on it, and most realm settings. No approval lets them run, also
-not the approval of a second platform admin: make them by hand in the
-Keycloak admin console. You always need a second platform admin for two
-kinds of changes there. One is a write that MEHO lets through and that
-can change the sign-in MEHO asks for before an approval: an allowed change
-of the approval clients, the console login client or the client of the
-Keycloak admin API, a new client or an update that sets the `clientId` of
-one of them, a sign-in claim mapper on another client or client scope,
-turning the realm on, or setting its browser login flow back to
-`browser`. The other is a change of rights that you asked for with a
-token, the command line, MCP or an agent. Your own approve is refused for
-both. An install with one platform admin adds a second one first, or
-makes the change by hand in the Keycloak admin console.
+not the approval of another platform admin: make them by hand in the
+Keycloak admin console. Every other change of rights there needs a
+platform admin, and one is enough. As a platform admin you approve your
+own change of rights in these realms, also one you asked for with a
+token, the command line, MCP or your own agent, and also a write that can
+change the sign-in MEHO asks for before an approval. Only a `secret.move`
+that sets the password of your own login needs another person: change
+your own password on the login page instead. A second platform admin is
+still good practice, in case the first one loses access.
 
 To ask for a higher role at a level, make it stricter in the policy
 file with an `approvals.levels` entry. A stricter role does not ask for

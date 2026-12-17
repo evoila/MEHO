@@ -104,7 +104,9 @@ copy with the caller's own tenant guard, so `ref.path` must lie under
 the caller's tenant subtree, `tenants/<tenant-id>/…`. Replace
 `<tenant-id>` with your tenant UUID before you draft the template. A
 path outside that subtree answers `same: false` with the Vault copy
-marked `forbidden`. The template needs
+marked `forbidden`. The `ref` names a secret that MEHO reads, so each
+`k8s.secret.compare_to_ref` check waits for a person: the step shows
+`awaiting_approval`, and you run it again after the approval. The template needs
 a `title` and a `description`. Every step needs an `id` (lower-case
 letters, digits and `-`, starting with a letter). Draft, then publish
 the version that `draft-template` printed:

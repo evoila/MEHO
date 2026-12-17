@@ -74,6 +74,9 @@ SMTP_PASSWORD_REF_PARAM = f"{SMTP_PASSWORD_PREFIX}_secret_ref"
 
 SMTP_PASSWORD_SECRET_PROPS: dict[str, Any] = {
     SMTP_PASSWORD_REF_PARAM: {
+        # The caller names the secret MEHO reads, so a call that sets
+        # it waits for a person (meho_backplane.operations.secret_ref).
+        "x-meho-secret-ref": True,
         "type": "string",
         "description": (
             "Reference to the realm's mail server (SMTP) password: a Vault KV-v2 "

@@ -265,7 +265,7 @@ def test_an_admin_refused_the_approve_of_a_grant_request_is_refused_the_reject(d
         )
     else:
         assert "You cannot reject this change" in rejected.text
-        assert "A second person who is a platform admin must approve it" in rejected.text
+        assert "A person who is a platform admin must approve it" in rejected.text
 
 
 @pytest.mark.usefixtures("env")
@@ -319,7 +319,7 @@ def test_the_rest_reject_names_the_role_the_operation_needs() -> None:
     detail = rejected.json()["detail"]
     assert detail.startswith("role_floor_required: ")
     assert "may not reject" in detail
-    assert "targets.register needs the tenant_admin role; your role is operator" in detail
+    assert "targets.register needs the Admin role; your role is Operator" in detail
     _assert_still_waits(request_id, "rest", "reject", ROLE_FLOOR_RULE)
 
 
@@ -345,8 +345,8 @@ def test_the_console_reject_names_the_role_the_operation_needs() -> None:
     rejected = Approver("Operator").reject("console", request_id)
 
     assert (
-        "You cannot reject this change: targets.register needs the tenant_admin role; "
-        "your role is operator." in rejected.text
+        "You cannot reject this change: targets.register needs the Admin role; "
+        "your role is Operator." in rejected.text
     )
     _assert_still_waits(request_id, "console", "reject", ROLE_FLOOR_RULE)
 
@@ -358,8 +358,8 @@ def test_the_console_approve_names_the_role_the_operation_needs() -> None:
     approved = Approver("Operator").approve("console", request_id)
 
     assert (
-        "You cannot approve this change: targets.register needs the tenant_admin role; "
-        "your role is operator." in approved.text
+        "You cannot approve this change: targets.register needs the Admin role; "
+        "your role is Operator." in approved.text
     )
     _assert_still_waits(request_id, "console", "approve", ROLE_FLOOR_RULE)
 

@@ -974,6 +974,10 @@ The error holds field names only. A target with no map skips this read. A
 failed secret read during the check is an error of MEHO's own secret
 path: a 500 `fingerprint_failed`, and the stored result does not change.
 
+The console's Re-probe has its own probe code (`ui/routes/connectors/probe.py`)
+and runs the same check first, so a missing source field shows a 422 alert
+and nothing is stored, also when the connector's own probe would fail.
+
 ### SSH `private_key` alias
 
 As a shortcut for the most common case, the SSH connector

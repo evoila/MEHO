@@ -355,7 +355,9 @@ class OperationRunService:
         dies, the sidecar dies with it, the lease lapses, and the reaper
         drives the row to ``failed``.
         """
-        structlog.contextvars.bind_contextvars(audit_op_id=op_id, audit_op_class="write")
+        structlog.contextvars.bind_contextvars(
+            audit_op_id=op_id, audit_op_class="write", row_is_audit_query=False
+        )
         heartbeat = asyncio.create_task(
             self._heartbeat_loop(run_id, owner),
             name=f"operation-run-heartbeat-{run_id}",

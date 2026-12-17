@@ -67,9 +67,9 @@ For each request, oldest first:
 -----------------------------------------------------------------
 
 The modal shows, for each pending step, whether this person may approve
-it and why not: the same answer the request window shows
-(:func:`~meho_backplane.operations.approval_rights.approve_right`, the
-service checks of ``approve_request``). When a step the run has not
+it and why not: the service checks of ``approve_request``
+(:func:`~meho_backplane.operations.approval_rights.approve_right_on_list`),
+with no approve for a step that cannot run any more. When a step the run has not
 reached yet says no, the modal says where the run will stop. This is not
 a new gate: each step's approval checks again. A step the run approved as
 a self-approval says so on its row, and the done banner counts them.
@@ -124,7 +124,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.approval_rights import (
     WEB_APPROVAL_HINT,
     ApproveRight,
-    approve_right,
+    approve_right_on_list,
     self_approval_confirmation,
 )
 from meho_backplane.operations.approved_reveal import (
@@ -196,6 +196,11 @@ _SIGN_IN_AGAIN: Final[str] = (
     "This step needs a new sign-in: approving your own change of rights, or an "
     "edit that turns approval off or lowers a risk level, needs a fresh sign-in. "
     "Sign in again, then start this run again. The steps that ran OK are skipped."
+)
+
+_TOUCH_NEEDED: Final[str] = (
+    "This step needs your passkey touch. Open the request, approve it there "
+    "with your passkey, then start this run again. The steps that ran OK are skipped."
 )
 
 #: The machine-readable prefix of a refusal that a new sign-in fixes.
@@ -471,7 +476,7 @@ def _right_if_pending(
 ) -> ApproveRight | None:
     if row.status != ApprovalRequestStatus.PENDING.value:
         return None
-    return approve_right(operator, row, policy=policy)
+    return approve_right_on_list(operator, row, policy=policy)
 
 
 def _next_refused(run: _Run) -> _Step | None:
@@ -664,6 +669,10 @@ async def _approve_step(
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
         if detail.startswith(_SIGN_IN_PREFIX):
             step.outcome, step.detail, step.sign_in_needed = "stopped", _SIGN_IN_AGAIN, True
+        elif _routes._refusal_code(detail) == _routes.TOUCH_REQUIRED_CODE:
+            # APPROVAL_PRESENCE_TOUCH=required (#6216): the list approves no
+            # dangerous or destructive step without the passkey touch.
+            step.outcome, step.detail = "stopped", _TOUCH_NEEDED
         else:
             step.outcome = "stopped"
             step.detail = f"The approval was refused: {detail} {WEB_APPROVAL_HINT}"

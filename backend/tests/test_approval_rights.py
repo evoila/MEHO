@@ -286,7 +286,7 @@ def test_a_role_too_low_for_the_operation_cannot_approve() -> None:
 
     assert operator.may_approve is False
     assert operator.reason == ApproveRightReason.ROLE_TOO_LOW
-    assert "tenant_admin" in operator.message
+    assert "needs the Admin role" in operator.message
     assert admin.may_approve is True
 
 

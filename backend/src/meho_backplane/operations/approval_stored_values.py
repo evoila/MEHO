@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
+from meho_backplane.operations.approval_card_inputs import stored_card_cleaned
 from meho_backplane.operations.approval_handoff import ApprovalExecutionPayload
 from meho_backplane.operations.approval_queue import (
     ApprovalExpiredReason,
@@ -207,18 +208,26 @@ async def _clean_batch(
     count.handoffs_removed += len(removed.all())
     ended: list[ApprovalRequest] = []
     for request in rows:
-        before = (request.params, request.resume_parent)
+        before = (request.params, request.resume_parent, request.proposed_effect)
         if request.status == ApprovalRequestStatus.APPROVED.value:
             await _end_approval(session, request, running_release=running_release)
             ended.append(request)
         else:
+            card = stored_card_cleaned(
+                request.proposed_effect,
+                op_id=request.op_id,
+                params=request.params,
+                resume_parent=request.resume_parent,
+            )
+            if card is not None:
+                request.proposed_effect = card
             hidden = params_with_secret_fields_hidden(request.params, op_id=request.op_id)
             if hidden is not None and hidden != request.params:
                 request.params = hidden
             parent = resume_parent_without_inputs(request.resume_parent)
             if parent is not None:
                 request.resume_parent = parent
-        if (request.params, request.resume_parent) != before:
+        if (request.params, request.resume_parent, request.proposed_effect) != before:
             count.params_hidden += 1
     count.approvals_ended += len(ended)
     count.requests_read += len(rows)

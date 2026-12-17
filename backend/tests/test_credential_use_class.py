@@ -88,7 +88,7 @@ from meho_backplane.operations.approval_queue import (
 from meho_backplane.operations.composite import enforce_subop_policy
 from meho_backplane.operations.composite_steps import STEP_DONE_NO_RESULT, StepJournal
 from meho_backplane.operations.jsonflux_reducer import _is_credential_class
-from meho_backplane.operations.run_approval_notes import _wait_reason
+from meho_backplane.operations.run_approval_notes import _credential_wait_note
 from meho_backplane.operations.service_grants import (
     CREDENTIAL_USE_CARD_LINE,
     credential_call_waits,
@@ -248,11 +248,15 @@ def test_the_approval_card_line_says_the_call_uses_a_credential() -> None:
 
 
 def test_the_run_approval_note_says_the_call_uses_a_credential() -> None:
-    assert _wait_reason(_SAFE_OP, None) == (
+    assert _credential_wait_note(_SAFE_OP, None) == (
         f"op {_SAFE_OP!r} uses a credential. A run approval never covers it: "
         "each call waits for a person"
     )
-    assert _wait_reason("vault.kv.put", None) == _OLD_RUN_NOTE
+    assert _credential_wait_note("vault.kv.put", None) == _OLD_RUN_NOTE
+
+
+def test_the_run_approval_note_is_empty_for_a_plain_read() -> None:
+    assert _credential_wait_note("creduse.plain.list", "read") is None
 
 
 # ---------------------------------------------------------------------------

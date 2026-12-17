@@ -206,6 +206,9 @@ _USER_REPRESENTATION_PROP = _representation_prop("username", "email", "firstName
 
 _PASSWORD_SECRET_PROPS: dict[str, Any] = {
     "password_secret_ref": {
+        # The caller names the secret MEHO reads, so a call that sets
+        # it waits for a person (meho_backplane.operations.secret_ref).
+        "x-meho-secret-ref": True,
         "type": "string",
         "description": (
             "Vault KV-v2 path the password is read from under the operator's "
