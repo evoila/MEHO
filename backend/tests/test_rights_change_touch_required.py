@@ -25,6 +25,7 @@ from meho_backplane.db.models import ApprovalRequest
 from meho_backplane.operations.approval_queue import (
     ApprovalNotFoundError,
     ApprovalTouchRequiredError,
+    RightsChangeApprovalError,
     touch_needed,
 )
 from tests.test_api_v1_approvals_fresh_sign_in import _approve, _token
@@ -141,10 +142,9 @@ async def test_an_operator_with_a_touch_still_may_not_approve_a_change_of_rights
         web_session=True,
     )
 
-    with pytest.raises(Exception, match="admin|Admin") as raised:
+    with pytest.raises(RightsChangeApprovalError):
         await _approve_with(request_id, _touch_auth(request_id), operator=operator)
 
-    assert not isinstance(raised.value, ApprovalTouchRequiredError)
     assert await _status(request_id) == _PENDING
 
 

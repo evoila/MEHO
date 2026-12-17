@@ -49,9 +49,9 @@ from tests.conftest import public_jwks
 from tests.test_ui_agent_grants import _future_iso, _register_principal, _seed_grant
 from tests.test_ui_approvals_touch import (
     _HX_HEADERS,
-    _audited_app,
     _TENANT_A,
     _TENANT_B,
+    _audited_app,
     _bff_env,
     _challenges,
     _finish_address,
