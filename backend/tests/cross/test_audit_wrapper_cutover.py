@@ -83,6 +83,7 @@ from meho_backplane.mcp.audit import write_mcp_audit_row
 from meho_backplane.mcp.auth import verify_mcp_jwt_and_bind
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpExecutionFailedError
+from meho_backplane.mcp.session_binding import issue_session_id
 from meho_backplane.mcp.tools import docs as docs_tools
 from meho_backplane.memory.audit import INTERNAL_METHOD, write_internal_audit_row
 from meho_backplane.memory.rbac import PermissionDeniedError
@@ -1285,7 +1286,7 @@ async def test_mcp_connector_edit_by_a_platform_admin_names_the_role_source() ->
     production_app.dependency_overrides[verify_mcp_jwt_and_bind] = _verify
     try:
         with TestClient(production_app) as client:
-            result = _edit_inventory_group(client, uuid.uuid4())
+            result = _edit_inventory_group(client, issue_session_id(op.sub))
             assert "error" not in result, result
     finally:
         production_app.dependency_overrides.pop(verify_mcp_jwt_and_bind, None)
@@ -1306,7 +1307,7 @@ async def test_mcp_connector_edit_keeps_the_session_and_actor_on_its_own_record(
     and the request's usage event must point at the same request.
     """
     op = build_operator(TenantRole.TENANT_ADMIN)
-    session_id = uuid.uuid4()
+    session_id = issue_session_id(op.sub)
     await _seed_inventory_group()
 
     async def _delegated_verify() -> Operator:
