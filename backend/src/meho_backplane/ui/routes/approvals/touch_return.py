@@ -34,6 +34,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from typing import Final
+from urllib.parse import quote
 
 import structlog
 from fastapi import HTTPException, Request, Response, status
@@ -54,6 +55,7 @@ from meho_backplane.operations.approval_queue import (
     ApprovalAskerBlockedError,
     ApprovalTouchRequiredError,
 )
+from meho_backplane.operations.run_approval_touch import run_touch_page
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.flow import (
     OAuthFlowError,
@@ -212,6 +214,20 @@ async def _started_by(
     )
 
 
+def _back_page(touch: TouchFlow) -> str:
+    """The console page the touch belongs to: the request, or the run approval (#6220)."""
+    if touch.run_approval:
+        return run_touch_page(touch.request_id)
+    return touch_page(touch.request_id)
+
+
+def _finish_path(touch: TouchFlow) -> str:
+    """The path of the next step, the one that saves the decision."""
+    if touch.run_approval:
+        return f"{run_touch_page(touch.request_id)}/touch/finish"
+    return f"/ui/approvals/{touch.request_id}/touch/finish"
+
+
 async def handle_touch_callback(request: Request, *, state: str, idp_error: str | None) -> Response:
     """The return from Keycloak: check the passkey touch, and save no decision.
 
@@ -234,7 +250,7 @@ async def handle_touch_callback(request: Request, *, state: str, idp_error: str 
     session = await _started_by(request, touch, session_id)
     if session is None:
         return RedirectResponse(
-            url=login_location(touch_page(touch.request_id)), status_code=status.HTTP_302_FOUND
+            url=login_location(_back_page(touch)), status_code=status.HTTP_302_FOUND
         )
     await require_ui_operator(request, session)
     operator = await _routes._resolve_operator(session)
@@ -260,7 +276,7 @@ async def handle_touch_callback(request: Request, *, state: str, idp_error: str 
     response = get_templates().TemplateResponse(
         request,
         "approvals/touch_return.html",
-        {"request_id": str(touch.request_id), "state": state},
+        {"finish_url": f"{_finish_path(touch)}?state={quote(state, safe='')}"},
     )
     response.headers["cache-control"] = "no-store"
     return response
@@ -293,7 +309,7 @@ async def finish_touch(
        sentence of the approve dialog: the request waits.
     """
     _pending, touch, session_id = await _flow_of(request, state, checked=True)
-    if touch.request_id != request_id:
+    if touch.run_approval or touch.request_id != request_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=AUTHORIZATION_STATE_EXPIRED_DETAIL
         )

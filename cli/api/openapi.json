@@ -14835,7 +14835,7 @@
           "service-principal-run-approvals"
         ],
         "summary": "Approve Run Approval",
-        "description": "A person approves the whole operation list of one run, once.",
+        "description": "A person approves the whole operation list of one run, once.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required``, a list that holds a\n``dangerous`` entry answers 401 ``touch_required``: such a list is\napproved only in the web console with a passkey touch (#6220). The\nbody's ``detail.touch_url`` is the console page; the challenge has\n``acr_values`` of the touch level and ``max_age=0``. The list stays\npending.",
         "operationId": "approve_run_approval_api_v1_service_principals_run_approvals__run_approval_id__approve_post",
         "parameters": [
           {
@@ -14866,6 +14866,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RunApprovalRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/service-principals/run-approvals/{run_approval_id}/touch-link": {
+      "post": {
+        "tags": [
+          "service-principal-run-approvals"
+        ],
+        "summary": "Make Run Approval Touch Link",
+        "description": "The console link of the passkey touch of one run approval (#6220).\n\nThe command line calls this route when a list needs a passkey touch,\nand shows the link, its match code and a QR code. The link approves\nnothing: the person opens it in a browser with a console session,\nchecks the match code and touches. MEHO makes the challenge here\n(channel ``cli_link``); only this person can use it, in this tenant,\nuntil it ends.\n\nHTTP status codes:\n\n* 200 \u2014 the link, the match code and how long the link can be used.\n* 403 \u2014 not a person, a role that may not decide approvals, or the\n  approve rule does not let this person approve the list.\n* 404 \u2014 not found (or another tenant's).\n* 409 \u2014 ``touch_not_required`` when the setting is not ``required`` or\n  the list holds no ``dangerous`` entry: approve it as before. Or the\n  list is no longer pending.",
+        "operationId": "make_run_approval_touch_link_api_v1_service_principals_run_approvals__run_approval_id__touch_link_post",
+        "parameters": [
+          {
+            "name": "run_approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Approval Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TouchLinkView"
                 }
               }
             }

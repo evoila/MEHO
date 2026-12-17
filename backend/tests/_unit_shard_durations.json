@@ -1476,6 +1476,8 @@
   "tests/test_well_known.py": 0.17,
   "tests/test_work_item_signing.py": 1.46,
   "tests/test_work_ref_doors.py": 6.67,
-  "tests/test_work_ref_rule.py": 2.69
+  "tests/test_work_ref_rule.py": 2.69,
+  "tests/test_run_approval_touch_required.py": 26.7,
+  "tests/test_ui_run_approvals_touch.py": 47.8
  }
 }
