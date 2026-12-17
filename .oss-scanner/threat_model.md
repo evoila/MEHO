@@ -419,6 +419,11 @@ cd /src/cli && go test ./...
   - Backend: a pytest test under `backend/tests/` that uses the
     in-process app and the helpers above.
   - CLI: a Go test under `cli/`.
+- Check backend reproducers offline before you send them:
+  `python .oss-scanner/hunt.py verify findings.json`. It keeps only the
+  findings whose reproducer fails on every run with no network.
+  `python .oss-scanner/hunt.py prompt --slice <path>` prints a hunting
+  brief for one part of the code.
 - Add a fix as a `git diff` against `main`, with a test that fails
   before the fix and passes after it.
 - Send it to security@meho.ai. We follow the coordinated disclosure
