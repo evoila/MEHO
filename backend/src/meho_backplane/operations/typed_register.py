@@ -158,7 +158,6 @@ from meho_backplane.operations._left_out import (
     publish_left_out_ops,
     without_written_keys,
 )
-from meho_backplane.operations._lookup import connector_key
 from meho_backplane.operations.attribute_rules import LEVELS, OperationFacts
 from meho_backplane.operations.built_in_check_upgrade import restore_built_in_check_defaults
 from meho_backplane.operations.caller_address import (
@@ -175,7 +174,6 @@ from meho_backplane.operations.connector_declaration_check import (
     note_code_safety_level,
 )
 from meho_backplane.operations.dead_handler_sweep import retire_dead_handler_rows
-from meho_backplane.operations.declared_effects import record_declared_effect
 from meho_backplane.operations.embed import (
     build_embedding_text,
     compute_embedding_text_hash,
@@ -1974,14 +1972,6 @@ async def register_typed_operation(
         marks=marks,
     ):
         return
-    record_declared_effect(
-        connector_key(product, version, impl_id),
-        op_id,
-        effect,
-        changes_rights=changes_rights,
-        credential=credential,
-    )
-
     if session is None:
         session = _CATALOG_SESSION.get()
     if session is not None:
@@ -2273,14 +2263,6 @@ async def register_composite_operation(
         marks=marks,
     ):
         return
-    record_declared_effect(
-        connector_key(product, version, impl_id),
-        op_id,
-        effect,
-        changes_rights=changes_rights,
-        credential=credential,
-    )
-
     if session is None:
         session = _CATALOG_SESSION.get()
     if session is not None:

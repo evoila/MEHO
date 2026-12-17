@@ -85,4 +85,6 @@ async def reader_call_refusal(operator: Operator, arguments: object) -> str | No
     raise_descriptor_for_reveal(descriptor, reveal_secret=reveal_secret)
     if params is not None:
         raise_descriptor_for_params(descriptor, params)
-    return reader_change_refusal(role, is_change=asks_for_change(descriptor, params))
+    return reader_change_refusal(
+        role, is_change=await asks_for_change(operator.tenant_id, descriptor, params)
+    )

@@ -65,6 +65,7 @@ from meho_backplane.db.models import (
 from meho_backplane.loop_schedule import FIRST_RUN_DELAY_SECONDS
 from meho_backplane.metrics import note_loop_tick
 from meho_backplane.operations.approval_queue import (
+    TOUCH_RISK_LEVELS,
     ApprovalNotFoundError,
     ApprovalRequestAlreadyDecidedError,
     _deadline_passed_clause,
@@ -118,9 +119,6 @@ _SERVER_RANDOM_BYTES: Final[int] = 32
 #: The advisory-lock scope of one challenge row
 #: (:func:`~meho_backplane.operations.approval_queue.take_approval_lock`).
 _LOCK_SCOPE: Final[str] = "approval-presence-touch"
-
-#: The risk levels whose approval can need a passkey touch.
-TOUCH_RISK_LEVELS: Final[frozenset[str]] = frozenset({"dangerous", "destructive"})
 
 TouchRefusal = Literal["not_found", "used", "expired", "nonce_mismatch", "request_changed"]
 

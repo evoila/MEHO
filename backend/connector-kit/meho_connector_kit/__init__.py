@@ -60,7 +60,11 @@ from meho_backplane.connectors.schemas import (
     ProbeResult,
 )
 from meho_backplane.connectors.target_form import CredentialField, CredentialWay, TargetField
-from meho_backplane.op_classes import declare_root_shell
+from meho_backplane.op_classes import (
+    declare_op_classes,
+    declare_per_call_approval,
+    declare_root_shell,
+)
 from meho_backplane.operations._preview import (
     PermissionPreflight,
     PreviewBuilder,
@@ -291,6 +295,8 @@ __all__ = [
     "build_http_client",
     "check_before_send",
     "compute_audit_digest_hash",
+    "declare_op_classes",
+    "declare_per_call_approval",
     "declare_root_shell",
     "is_acceptable_auth_model",
     "is_system_operator",

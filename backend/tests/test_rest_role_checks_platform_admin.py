@@ -191,7 +191,7 @@ def test_a_person_who_is_no_platform_admin_makes_no_grant_below_the_floor() -> N
 
     assert operator.status_code == 403, operator.text
     assert operator.json()["detail"].startswith("role_floor_required: ")
-    assert "needs the tenant_admin role; your role is operator" in operator.json()["detail"]
+    assert "needs the Admin role; your role is Operator" in operator.json()["detail"]
     assert reader.status_code == 403, reader.text
     assert reader.json() == {"detail": "insufficient_role", "message": READER_CHANGE_SENTENCE}
     assert _stored_grants() == []

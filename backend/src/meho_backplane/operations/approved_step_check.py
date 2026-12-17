@@ -84,7 +84,7 @@ async def approved_step_refusal(
         return None
     principal, act = requester
     if principal is None:
-        if not has_steps_to_check(descriptor):
+        if not await has_steps_to_check(operator.tenant_id, descriptor):
             return None
         return (
             f"{POLICY_DENIED}: the agent's grants for the steps of {descriptor.op_id!r} "
