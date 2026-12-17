@@ -266,7 +266,10 @@ its connector's mark always waits (`model:always_waits`).
   - `proxmox.api.get`: a path that reads inside a guest, opens a console
     or returns a stored secret
     (`connectors/proxmox/op_classes.py::path_reads_guest_or_secret`, see
-    [connectors-proxmox.md](connectors-proxmox.md)).
+    [connectors-proxmox.md](connectors-proxmox.md)). The operation refuses
+    such a path before the policy gate, so the check is a second line;
+    `proxmox.api.get_secret` reads these paths and declares the credential
+    read on its row.
   - `argocd.app.sync`: a sync that names its own `revision`
     (`connectors/argocd/op_classes.py::sync_sets_a_revision`, see
     [connectors-argocd.md](connectors-argocd.md)).

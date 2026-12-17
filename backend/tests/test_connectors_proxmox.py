@@ -159,10 +159,22 @@ def test_dual_registration_versioned_and_wildcard() -> None:
 
 def test_op_set_and_write_approval() -> None:
     read_ids = {op.op_id for op in PROXMOX_READ_OPS}
-    assert read_ids == {"proxmox.about", "proxmox.api.get", "proxmox.task.status"}
+    assert read_ids == {
+        "proxmox.about",
+        "proxmox.api.get",
+        "proxmox.api.get_secret",
+        "proxmox.task.status",
+    }
     for op in PROXMOX_READ_OPS:
-        assert op.safety_level == "safe"
-        assert op.requires_approval is False
+        assert op.effect == "read"
+        if op.op_id == "proxmox.api.get_secret":
+            assert op.safety_level == "dangerous"
+            assert op.requires_approval is True
+            assert op.credential == "read"
+        else:
+            assert op.safety_level == "safe"
+            assert op.requires_approval is False
+            assert op.credential == "none"
 
     assert {op.op_id for op in PROXMOX_WRITE_OPS} == {"proxmox.api.write"}
     write = PROXMOX_WRITE_OPS[0]

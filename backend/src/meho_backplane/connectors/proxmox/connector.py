@@ -69,11 +69,14 @@ from meho_backplane.connectors._shared.system_operator import (
 )
 from meho_backplane.connectors._shared.vault_creds import CredentialsReadError
 from meho_backplane.connectors.adapters.http import HttpConnector, follow_no_redirect
+from meho_backplane.connectors.proxmox.op_classes import path_reads_guest_or_secret
 from meho_backplane.connectors.proxmox.ops import (
+    PLAIN_READ_REFUSAL,
     PROXMOX_READ_OPS,
     READ_METHODS,
     ProxmoxPathError,
     join_api_path,
+    secret_read_refusal,
     state_changing_read,
     validate_api_path,
     validate_method,
@@ -470,11 +473,41 @@ class ProxmoxConnector(HttpConnector):
         payload (GET) or a ``{reachable, status_code}`` marker (HEAD).
         """
         rel_path = validate_api_path(str(params["path"]))
-        refusal = state_changing_read(rel_path)
+        refusal = state_changing_read(rel_path) or secret_read_refusal(rel_path)
         if refusal is not None:
             raise ProxmoxPathError(refusal)
         method = validate_method(str(params.get("method", "GET")), READ_METHODS)
-        query = params.get("query")
+        return await self._read_path(operator, target, rel_path, method, params.get("query"))
+
+    async def api_get_secret(
+        self,
+        operator: Operator,
+        target: ProxmoxTargetLike,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        """``proxmox.api.get_secret`` — GET of a path whose answer can hold a secret.
+
+        Reads only the paths ``proxmox.api.get`` refuses
+        (:func:`~meho_backplane.connectors.proxmox.op_classes.path_reads_guest_or_secret`),
+        and never a path whose GET changes something.
+        """
+        rel_path = validate_api_path(str(params["path"]))
+        refusal = state_changing_read(rel_path)
+        if refusal is None and not path_reads_guest_or_secret({"path": rel_path}):
+            refusal = PLAIN_READ_REFUSAL
+        if refusal is not None:
+            raise ProxmoxPathError(refusal)
+        return await self._read_path(operator, target, rel_path, "GET", params.get("query"))
+
+    async def _read_path(
+        self,
+        operator: Operator,
+        target: ProxmoxTargetLike,
+        rel_path: str,
+        method: str,
+        query: Any,
+    ) -> dict[str, Any]:
+        """Send one GET or HEAD of the checked *rel_path* and return its ``data``."""
         query = query if isinstance(query, dict) else None
         wire_path = join_api_path(rel_path)
         # The call reads only the path it was given: a redirect answer

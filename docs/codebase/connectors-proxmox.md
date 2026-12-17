@@ -17,7 +17,8 @@ passthrough plus a small identity/task surface:
 | op_id | group | safety | approval | endpoint |
 |---|---|---|---|---|
 | `proxmox.about` | `proxmox-identity` | safe | no | `GET /version` + `GET /nodes` |
-| `proxmox.api.get` | `proxmox-api-read` | safe | no; **yes** for a read inside a guest or of a secret (below) | `GET`/`HEAD <path>` (allowlisted) |
+| `proxmox.api.get` | `proxmox-api-read` | safe | no; refuses a path whose answer can hold a secret (below) | `GET`/`HEAD <path>` (allowlisted) |
+| `proxmox.api.get_secret` | `proxmox-api-read` | dangerous | **yes**, on every call | `GET <path>`, only a path whose answer can hold a secret |
 | `proxmox.task.status` | `proxmox-tasks` | safe | no | `GET /nodes/{node}/tasks/{upid}/status` |
 | `proxmox.api.write` | `proxmox-api-write` | dangerous | **yes** | `POST`/`PUT`/`DELETE <path>` (allowlisted) |
 
@@ -144,21 +145,31 @@ everywhere.
 `connectors/adapters/http.py`. Every other Proxmox operation keeps the
 shared rule: a read follows a redirect on the same origin.
 
-### Reads that wait for a person
+### Reads of a secret have their own operation
 
-Most `proxmox.api.get` calls run at once: nodes, VM lists, VM status and
-`config`, snapshots, storage, tasks. Some paths can return a secret, so
-such a call is a credential call: it counts at least as `dangerous`, so
-it waits for a person, also for a person's own call. Since release 0.50, a standing grant or a run approval covers it by its risk level in force, up to `dangerous` ([policy.md](policy.md), "The decision of a call"). `op_classes.py` of the connector tells them apart by
-the path (`path_reads_guest_or_secret`, registered with
-`declare_credential_check`):
+`proxmox.api.get` declares no credential read (`credential="none"`), so it
+reads no path whose answer can hold a secret. It refuses such a path with
+`invalid_params` before any request is sent, and the handler checks the path
+again. The plain reads run at once: nodes, VM lists, VM status and `config`,
+snapshots, storage, tasks.
+
+`proxmox.api.get_secret` reads only those paths, by `GET`. Its row declares
+the credential read (`credential="read"`, class `credential_read` in
+`op_classes.py`), so the rule table gives it `dangerous`, every call waits
+for a person, the broadcast shows only a count and the flight recorder
+keeps no body. Grant create and run approval create refuse it. It refuses
+every other path, and the three paths whose `GET` changes something (above).
+
+`path_reads_guest_or_secret` in `op_classes.py` decides which operation
+reads a path:
 
 - a read inside a guest: a guest agent read under
   `nodes/<node>/qemu/<vmid>/agent/`, except the reads in
   `PLAIN_AGENT_READS` (`get-osinfo`, `get-fsinfo`, `get-host-name`,
   `get-users`, `network-get-interfaces`, `info` and the other `get-*`
   reads of the system state). So `file-read` (a file in the guest) and any
-  read MEHO does not know wait. The list itself (`.../agent`) runs at once;
+  read MEHO does not know go to `proxmox.api.get_secret`. The list itself
+  (`.../agent`) is a plain read;
 - the cloud-init data of a VM: `nodes/<node>/qemu/<vmid>/cloudinit` and
   everything under it (`cloudinit/dump`);
 - a console or a tunnel: any path with a `vncwebsocket`,
@@ -169,10 +180,12 @@ the path (`path_reads_guest_or_secret`, registered with
   `access/domains/<realm>` and `nodes/<node>/subscription`, each with
   everything under it.
 
-MEHO compares the path in lower case. A path it cannot read (not text, an
-empty or a `.` segment) waits too. The `query` param does not change the
-answer: the path alone decides. A sensor never runs a call that waits, and
-the migration inventory reads only paths that run at once.
+MEHO compares the path in lower case. A path it cannot read (an empty or a
+`.` segment) counts as a secret path. The `query` param does not change the
+answer: the path alone decides. The check of `declare_credential_check`
+stays on `proxmox.api.get` as a second line, so a sensor of such a path is
+refused when it is made. A sensor never runs `proxmox.api.get_secret`
+(it is not `safe`), and the migration inventory reads only plain paths.
 
 ### Async writes → UPID → task poll
 

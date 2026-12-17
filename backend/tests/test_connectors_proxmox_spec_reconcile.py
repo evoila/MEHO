@@ -32,12 +32,13 @@ fixed read funnels through — and the two hand-coded read ops run against it:
   (captured with the injected placeholder values ``NODE``/``UPID``, matched
   against the served template segment-wise).
 
-The two generic passthrough ops (``proxmox.api.get`` / ``proxmox.api.write``)
-take an **agent-supplied** path at call time — no hand-coded vendor path to
-reconcile — and are excluded (a guard pins that the excluded set is exactly
-those two). The ticket-mint ``POST /api2/json/access/ticket`` does not flow
-through ``_get_json`` (it is issued inside ``_ticket_session``), so it is
-declared from the live ``_TICKET_PATH`` module constant.
+The three generic passthrough ops (``proxmox.api.get`` /
+``proxmox.api.get_secret`` / ``proxmox.api.write``) take an **agent-supplied**
+path at call time — no hand-coded vendor path to reconcile — and are excluded
+(a guard pins that the excluded set is exactly those three). The ticket-mint
+``POST /api2/json/access/ticket`` does not flow through ``_get_json`` (it is
+issued inside ``_ticket_session``), so it is declared from the live
+``_TICKET_PATH`` module constant.
 
 Encoding/template honesty: the captured paths are runtime **literals** while
 the schema documents **templates** (``/nodes/{node}/tasks/{upid}/status``).
@@ -81,7 +82,7 @@ _API_MOUNT = "/api2/json"
 #: so there is no hand-coded vendor path to reconcile. Excluded from the
 #: capture; the exact exclusion is pinned by
 #: :func:`test_passthrough_ops_are_the_only_uncaptured_ops`.
-_PASSTHROUGH_OP_IDS = frozenset({"proxmox.api.get", "proxmox.api.write"})
+_PASSTHROUGH_OP_IDS = frozenset({"proxmox.api.get", "proxmox.api.get_secret", "proxmox.api.write"})
 
 #: Per-op params for the capture. ``proxmox.about`` needs none; the task poll
 #: needs a node + upid, injected as visibly-placeholder literals that
@@ -114,7 +115,7 @@ class _RecordingProxmox(ProxmoxConnector):
 def _captured_paths_by_op() -> dict[str, set[str]]:
     """Run every hand-coded read op's handler against the recording seam.
 
-    The two passthrough ops are skipped (agent-supplied path); every other
+    The three passthrough ops are skipped (agent-supplied path); every other
     op runs with its :data:`_CAPTURE_PARAMS` (default empty). The captured
     strings are byte-for-byte the request paths dispatch puts on the wire.
     """
@@ -235,7 +236,7 @@ def test_captured_fingerprint_paths_match_the_module_constants() -> None:
 
 
 def test_passthrough_ops_are_the_only_uncaptured_ops() -> None:
-    """Guard: only the two agent-supplied passthroughs are excluded.
+    """Guard: only the three agent-supplied passthroughs are excluded.
 
     A new hand-coded op that forgets to register capture params (or a
     passthrough that gains a hand-coded path) changes this delta and fails

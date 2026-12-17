@@ -330,6 +330,7 @@ PARAMS: Final[Mapping[str, Mapping[str, Any]]] = {
     "loki.get": {"path": "/loki/api/v1/labels"},
     "net.http_probe": {"url": "https://example.com/"},
     "prometheus.get": {"path": "/api/v1/status/buildinfo"},
+    "proxmox.api.get_secret": {"path": "cluster/acme/plugins"},
     "tempo.get": {"path": "/api/echo"},
 }
 

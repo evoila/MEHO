@@ -9,12 +9,22 @@ See :mod:`meho_backplane.op_classes`.
 from collections.abc import Mapping
 from typing import Any, Final
 
-from meho_backplane.op_classes import declare_credential_capable, declare_credential_check
+from meho_backplane.op_classes import (
+    declare_credential_capable,
+    declare_credential_check,
+    declare_op_classes,
+)
 
 # The raw write can reach any path of the Proxmox API, also the ones that
 # set a password or make an API token. So every call waits for a person,
 # and no standing grant, agent grant or run approval covers it.
 declare_credential_capable(("proxmox.api.write",))
+
+# The read of the paths whose answer can hold a secret. Its row declares the
+# credential read, so every call waits for a person, the broadcast shows only
+# a count and the flight recorder keeps no body. proxmox.api.get refuses
+# these paths (check_api_get_path in ops.py).
+declare_op_classes(credential_read=("proxmox.api.get_secret",))
 
 #: The guest agent reads of a QEMU VM whose answer holds no file content, no
 #: command output and no secret: ``nodes/<node>/qemu/<vmid>/agent/<read>``.
@@ -99,7 +109,7 @@ def path_reads_guest_or_secret(params: Mapping[str, Any]) -> bool:
     return any(_starts_with(segments, prefix) for prefix in _SECRET_PATHS)
 
 
-# A read inside a guest or of a stored secret is a credential read: such a
-# call waits for a person on every call. The plain reads (nodes, VM status
-# and config, storage, tasks) keep the rules of proxmox.api.get.
+# proxmox.api.get refuses these paths before any request is sent. The check
+# stays as a second line: a sensor is checked against it when it is made, and
+# a call MEHO cannot read still waits for a person.
 declare_credential_check("proxmox.api.get", path_reads_guest_or_secret)

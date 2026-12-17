@@ -54,22 +54,27 @@ import re
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
+from meho_backplane.connectors.proxmox.op_classes import path_reads_guest_or_secret
 from meho_backplane.operations._validate import params_problem, register_params_check
 from meho_backplane.operations.attribute_rules import Credential
 
 __all__ = [
     "API_BASE",
     "API_PATH_PATTERN",
+    "PLAIN_READ_REFUSAL",
     "PROXMOX_READ_OPS",
     "PROXMOX_WHEN_TO_USE_BY_GROUP",
     "READ_METHODS",
+    "SECRET_READ_REFUSAL",
     "STATE_CHANGING_READS",
     "WRITE_METHODS",
     "ProxmoxMethodError",
     "ProxmoxOp",
     "ProxmoxPathError",
     "check_api_get_path",
+    "check_api_get_secret_path",
     "join_api_path",
+    "secret_read_refusal",
     "state_changing_read",
     "validate_api_path",
     "validate_method",
@@ -208,8 +213,34 @@ def state_changing_read(path: str) -> str | None:
     return None
 
 
+#: Why ``proxmox.api.get`` refuses a path that can return a secret.
+SECRET_READ_REFUSAL: Final[str] = (
+    "The answer of this path can hold a secret or data from inside a guest, so "
+    "proxmox.api.get does not send this read. Use proxmox.api.get_secret: a "
+    "person approves each call."
+)
+
+#: Why ``proxmox.api.get_secret`` refuses a path that returns no secret.
+PLAIN_READ_REFUSAL: Final[str] = (
+    "The answer of this path holds no secret. Use proxmox.api.get, which needs no approval."
+)
+
+
+def secret_read_refusal(path: str) -> str | None:
+    """Return why ``proxmox.api.get`` refuses *path*, or ``None`` when it may read it.
+
+    ``proxmox.api.get`` declares no credential read, so it refuses every path
+    whose answer can hold a secret
+    (:func:`~meho_backplane.connectors.proxmox.op_classes.path_reads_guest_or_secret`).
+    """
+    if path_reads_guest_or_secret({"path": path}):
+        return SECRET_READ_REFUSAL
+    return None
+
+
 def check_api_get_path(params: dict[str, Any]) -> dict[str, Any] | None:
-    """Params check of ``proxmox.api.get``: refuse a path whose GET changes something.
+    """Params check of ``proxmox.api.get``: refuse a path whose GET changes something
+    or whose answer can hold a secret.
 
     Runs before any request is sent, so the call ends as ``invalid_params``.
     """
@@ -217,12 +248,33 @@ def check_api_get_path(params: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(path, str):
         return None
     reason = state_changing_read(path)
-    if reason is None:
+    if reason is not None:
+        return params_problem("path", "a path whose GET changes nothing on the target", reason)
+    reason = secret_read_refusal(path)
+    if reason is not None:
+        return params_problem("path", "a path whose answer holds no secret", reason)
+    return None
+
+
+def check_api_get_secret_path(params: dict[str, Any]) -> dict[str, Any] | None:
+    """Params check of ``proxmox.api.get_secret``: refuse a path whose GET changes
+    something or whose answer holds no secret.
+
+    Runs before any request is sent, so the call ends as ``invalid_params``.
+    """
+    path = params.get("path")
+    if not isinstance(path, str):
         return None
-    return params_problem("path", "a path whose GET changes nothing on the target", reason)
+    reason = state_changing_read(path)
+    if reason is not None:
+        return params_problem("path", "a path whose GET changes nothing on the target", reason)
+    if not path_reads_guest_or_secret({"path": path}):
+        return params_problem("path", "a path whose answer can hold a secret", PLAIN_READ_REFUSAL)
+    return None
 
 
 register_params_check("proxmox.api.get", check_api_get_path)
+register_params_check("proxmox.api.get_secret", check_api_get_secret_path)
 
 
 @dataclass(frozen=True)
@@ -316,7 +368,10 @@ _WHEN_TO_USE_API_READ = (
     "proxmox.api.write for those). It refuses the three paths whose GET "
     "changes something: agent/exec-status, file-restore/list and "
     "file-restore/download. Pair with proxmox.task.status to follow a "
-    "UPID returned by a write."
+    "UPID returned by a write. A path whose answer can hold a secret (a "
+    "read inside a guest, cloud-init data, a console, or a stored login "
+    "such as an ACME plugin, a webhook or an auth realm) is refused here: "
+    "read it with proxmox.api.get_secret, where a person approves each call."
 )
 
 _WHEN_TO_USE_TASK = (
@@ -396,7 +451,11 @@ PROXMOX_READ_OPS: tuple[ProxmoxOp, ...] = (
             "storage, task lists, and the other GET resources. It refuses the "
             "three paths whose GET changes something: "
             "nodes/<node>/qemu/<vmid>/agent/exec-status and "
-            "nodes/<node>/storage/<storage>/file-restore/list and /download."
+            "nodes/<node>/storage/<storage>/file-restore/list and /download. "
+            "It refuses the paths whose answer can hold a secret (reads inside "
+            "a guest, cloud-init data, consoles, and the stored logins of ACME "
+            "plugins, webhooks, metric servers, IPAM and DNS servers, auth "
+            "realms and the subscription); proxmox.api.get_secret reads those."
         ),
         parameter_schema={
             "type": "object",
@@ -436,6 +495,70 @@ PROXMOX_READ_OPS: tuple[ProxmoxOp, ...] = (
         turns_off_safeguard=False,
         interrupts_service=False,
         credential="none",
+        changes_rights=False,
+        caller_address=False,
+    ),
+    ProxmoxOp(
+        op_id="proxmox.api.get_secret",
+        handler_attr="api_get_secret",
+        summary="Read a Proxmox API path whose answer can hold a secret (waits for a person).",
+        description=(
+            "GET of a relative Proxmox API path under /api2/json that proxmox.api.get "
+            "refuses because its answer can hold a secret: a read inside a guest, "
+            "cloud-init data, a console, or a stored login (ACME plugin, webhook, "
+            "auth realm, subscription). A person approves each call."
+        ),
+        parameter_schema={
+            "type": "object",
+            "properties": {
+                "path": _PATH_PROPERTY,
+                "query": _QUERY_PROPERTY,
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+            "examples": [
+                {"path": "cluster/acme/plugins"},
+                {"path": "cluster/notifications/endpoints/webhook"},
+            ],
+        },
+        response_schema={
+            "type": "object",
+            "properties": {
+                "data": {"description": "The 'data' payload of the endpoint, verbatim."},
+            },
+        },
+        group_key="proxmox-api-read",
+        tags=("read", "proxmox", "passthrough", "credential"),
+        safety_level="dangerous",
+        requires_approval=True,
+        llm_instructions={
+            "when_to_use": _WHEN_TO_USE_API_READ,
+            "when_to_call": (
+                "Only when proxmox.api.get refused the path because its answer can "
+                "hold a secret, and the task needs that answer."
+            ),
+            "preconditions": (
+                "A person approves each call; no standing grant, agent grant or run "
+                "approval covers it. The path must be one proxmox.api.get refuses "
+                "for a secret; every other path is refused here, and so are "
+                "agent/exec-status, file-restore/list and file-restore/download."
+            ),
+            "parameter_hints": {
+                "path": "Relative to /api2/json, e.g. 'cluster/acme/plugins'.",
+                "query": (
+                    "e.g. {'file': '/etc/hostname'} on nodes/<node>/qemu/<vmid>/agent/file-read."
+                ),
+            },
+            "output_shape": "{data}: the endpoint's 'data' payload verbatim (object or list).",
+            "next_step": "Use proxmox.api.get for every plain read that follows.",
+        },
+        effect="read",
+        deletes=False,
+        cannot_be_undone=False,
+        runs_caller_code=False,
+        turns_off_safeguard=False,
+        interrupts_service=False,
+        credential="read",
         changes_rights=False,
         caller_address=False,
     ),
