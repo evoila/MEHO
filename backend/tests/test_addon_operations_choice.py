@@ -369,13 +369,15 @@ async def test_a_person_reader_and_an_unpaired_service_reader_keep_their_answers
         {"Authorization": f"Bearer {service}"},
     ):
         targets, search, call = await _three_routes(ac, headers)
-        assert targets.status_code == search.status_code == call.status_code == 403
+        assert targets.status_code == search.status_code == 403
         assert targets.json() == {"detail": "insufficient_role"}
         assert search.json() == {"detail": "insufficient_role"}
-        assert call.json() == {"detail": "insufficient_role"}
+        # The call takes every role: the policy gate runs the safe read.
+        assert call.status_code == 200, call.text
+        assert call.json()["status"] == "ok", call.text
         memory = await ac.get("/api/v1/memory", headers=headers)
         assert memory.status_code == 200, memory.text
-    assert _RUNS == []
+    assert _RUNS == [_READ, _READ]
 
 
 async def _unpair(client: tuple[httpx.AsyncClient, Any], name: str) -> None:

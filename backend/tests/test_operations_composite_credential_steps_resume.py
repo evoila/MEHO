@@ -135,6 +135,20 @@ async def session() -> AsyncIterator[AsyncSession]:
 async def _setup(embedding: AsyncMock, session: AsyncSession, op_id: str, handler: str) -> None:
     await h.register_child(embedding)
     await c.register_credential_write_child(embedding)
+    # The direct steps' stored rows, as an install has them: without one the
+    # step gate counts a step at least ``dangerous`` (#7998).
+    await h.store_step_rows(
+        h.STEP_CONNECTOR_ID,
+        (
+            c.CHANGE_STEP,
+            c.SECOND_CHANGE_STEP,
+            c.WAIT_STEP,
+            c.SECOND_WAIT_STEP,
+            c.CREDENTIAL_READ_STEP,
+            c.STORING_READ_STEP,
+        ),
+        level="safe",
+    )
     await h.register_composite(session, op_id, handler, module=_MODULE)
 
 

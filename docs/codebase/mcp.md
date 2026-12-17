@@ -1326,7 +1326,7 @@ in `all_tools_for` (`mcp/registry.py`) and re-checked at `tools/call` in
    counts as an Admin in every tenant, whatever their role group there
    is. An agent login and a service login keep their own role, also with
    the platform admin claim. The resource lists and `resources/read`
-   check the same role, and so does the Reader answer of
+   check the same role, and so does the Reader change check of
    `call_operation` (`operations/reader_call.py`). The tools that ask
    "is the caller an Admin of the tenant" read it too: the runbook run
    tools (end or list the runs of other people), `meho_runbook_show_template`,
@@ -1737,7 +1737,7 @@ add-on-family gate.
 | `add_to_knowledge` | operator | — | Write a distilled entry to the tenant knowledge base. With `KB_SIMILAR_CHECK` on (off by default), a new slug with similar entries is not written; the answer lists them (`create_anyway` writes anyway, `dry_run` writes nothing). With it off, the tool has no text about this and no `create_anyway` input. On a tenant that keeps its lessons in its own wiki, `wiki` says if the lesson also goes there. |
 | `add_to_memory` | operator | — | Save a scoped memory entry (user / tenant / target). |
 | `ask_docs` | operator | `meho-docs` | Synthesized, cited answer over a vendor-document collection. |
-| `call_operation` | operator | — | Invoke a resolved connector operation against a target. |
+| `call_operation` | read_only | — | Invoke a resolved connector operation against a target. A Reader's change is refused before the policy gate; a Reader's read goes on to the gate. |
 | `list_doc_collections` | operator | `meho-docs` | List the documentation collections this session may search. |
 | `list_operation_groups` | operator | — | List a connector's enabled operation groups. |
 | `list_targets` | operator | — | List the tenant's accessible infrastructure targets. |
@@ -1752,7 +1752,7 @@ add-on-family gate.
 | `meho_runbook_show_template` | operator | — | Read a runbook template's full body. |
 | `meho_runbook_start` | operator | — | Start a new runbook run (self-assigned). |
 | `meho_status` | read_only | — | Return caller identity + backplane dependency status, plus `granted_scopes` and `surface_summary` (#3666); since #4830 also the database migration revision (`db.revision` / `db.head`), the `/ready` checks (`readiness`), the approval settings in force (`approvals`) and the gated features (`features`). Since #5239 also the person's tenants with the role in each (`operator.tenants`); it is the one tool a session without a current tenant may call. Since #5504 also the server's time now in UTC (`server_time`, ISO 8601 to the second, for example `2026-10-31T14:34:28Z`), so an agent with no shell can write down a correct time. |
-| `preview_operation` | operator | — | Preview an operation without running it. |
+| `preview_operation` | read_only | — | Preview an operation without running it. The policy gate decides, also for a Reader. |
 | `query_topology` | operator | — | Query the topology graph (dependents, blast radius, timeline). With `MCP_TOPOLOGY_OFF_DEFAULT_LIST=true` it moves to the operator surface (#5980). |
 | `read_docs` | operator | `meho-docs` | Read the text around a docs hit, its whole page or its section, through the hit's `read_handle` (#3948). |
 | `result_query` | operator | — | Read rows back from a JSONFlux result handle: page a window, or run a bounded structured query (filter / project / group / aggregate) server-side. |

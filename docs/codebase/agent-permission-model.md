@@ -479,24 +479,28 @@ Where MEHO checks it:
     `insufficient_role: <the sentence>`. A read tool keeps
     `forbidden: '<tool>' requires a higher role`.
   - The general call route `POST /api/v1/operations/call`
-    (`require_operator_for_call`) and the MCP tool `call_operation` look the
-    operation up first, the same way `dispatch` does
-    (`operations/reader_call.py`). An operation that asks for a change gets
-    the code and the sentence. A `safe` read that needs no approval, and an
-    operation that cannot be found, get the plain answer of the door:
-    `403 {"detail": "insufficient_role"}` on REST, and
-    `forbidden: 'call_operation' requires a higher role` on MCP.
+    (`require_call_role`) and the MCP tool `call_operation` take every
+    role. For a Reader they look the operation up first, the same way
+    `dispatch` does (`operations/reader_call.py`). An operation that asks
+    for a change gets the code and the sentence before the policy gate:
+    MEHO stores nothing and runs nothing. A read, and an operation that
+    cannot be found, go on to the call, and the policy gate decides: a
+    `safe` read runs, a read above `safe` waits for a person.
+  - The preview doors (REST `POST /api/v1/operations/preview`, MCP
+    `preview_operation`, console `POST /ui/operations/preview`) and
+    `POST /api/v1/policy/explain` with `me` take every role. The policy
+    gate decides; it refuses a Reader's change with the code and the
+    sentence (rule `gate:reader_change`).
   - The console `require_ui_operator`: on a route that does not only read,
     the answer is `403` with the same body as REST. A `POST` form that only
     reads (the preview, the knowledge search and the editor preview, the
     retrieval pages, the docs search and a docs text read) uses
     `require_ui_operator_read` and keeps `403 operator_required`.
   - The console call form `POST /ui/operations/call`
-    (`require_ui_operator_for_call`) looks the operation up first, the same
-    way the REST call route does. An operation that asks for a change gets
-    the code and the sentence. A `safe` read that needs no approval, an
-    operation that cannot be found and a form that names no operation get
-    `403 operator_required`.
+    (`require_ui_call_role`) looks the operation up first, the same way the
+    REST call route does. An operation that asks for a change gets the code
+    and the sentence. A read, an operation that cannot be found and a form
+    that names no operation go on to the call, and the policy gate decides.
   - A Reader who asks for a change gets the Reader sentence only when MEHO
     can read that it is a change; a body it cannot read gets the plain
     refusal of the door. The three call doors count a call as a change

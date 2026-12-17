@@ -278,7 +278,7 @@ def delete_grant_reason(
 
     One rule for every reader: a name pattern of *patterns*, a vendor delete
     action name (#4632), and, when a descriptor is given, the ``destructive``
-    safety level, the HTTP verb ``DELETE`` or the ``destructive`` tag.
+    safety level or the HTTP verb ``DELETE``.
     ``None`` when the op has no delete sign.
     """
     reason = delete_shaped_refusal_reason(op_id, patterns)
@@ -559,11 +559,8 @@ def _delete_shaped_reason_by_descriptor(descriptor: EndpointDescriptor) -> str |
     Best-effort second check (only when a descriptor resolves): the
     ``destructive`` safety tier (#3183) on the row or in the code
     (``code_safety_level``, so a lowered level is still a delete), the HTTP
-    ``DELETE`` verb, or a hand-authored ``destructive`` tag on a typed op. The three inputs
-    single-source the delete-shaped classification — ``DELETE:`` verbs and
-    ``destructive``-tagged typed ops are the shapes an operator resolves
-    into the ``destructive`` tier, so once the tier is set it is itself the
-    authoritative signal.
+    ``DELETE`` verb. The free-form ``tags`` of an op are for grouping and
+    display only: no tag counts here.
 
     The level counts on the row and in the code: an admin's edit that lowers
     the row's level keeps the delete sign of a ``destructive`` operation.
@@ -579,12 +576,6 @@ def _delete_shaped_reason_by_descriptor(descriptor: EndpointDescriptor) -> str |
         return (
             f"op {descriptor.op_id!r} is a DELETE operation; delete-shaped "
             "operations are never grantable"
-        )
-    tags = descriptor.tags or []
-    if "destructive" in tags:
-        return (
-            f"op {descriptor.op_id!r} carries the 'destructive' tag; "
-            "delete-shaped operations are never grantable"
         )
     return None
 

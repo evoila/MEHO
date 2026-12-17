@@ -575,6 +575,7 @@ meho approvals runs approve <run-approval-id> [flags]
 - `--backplane` — backplane URL (defaults to the URL from `meho login`)
 - `--confirm` — approve without showing the list and asking
 - `--json` — emit raw RunApprovalRead JSON
+- `--no-wait` — with a passkey touch: print the touch link and exit
 
 #### `meho approvals runs list`
 

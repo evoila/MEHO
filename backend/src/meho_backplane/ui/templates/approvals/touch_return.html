@@ -18,9 +18,9 @@
   session, so there is no sidebar, tenant or account to show.
 
   Context:
-    finish_path -- str: the path of the next step: of the approval
-                   request, or of a standing grant change (#6220)
-    state      -- str: the ``state`` of the touch flow
+    finish_url -- str: the path of the next step, with the ``state`` of
+                  the touch flow (the step of the request, of the run
+                  approval, or of a standing grant change, #6220)
 -#}
 <!doctype html>
 <html lang="en" data-theme="evoila-system" class="h-full">
@@ -29,7 +29,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <meta http-equiv="refresh" content="0;url={{ finish_path }}?state={{ state | urlencode }}" />
+    <meta http-equiv="refresh" content="0;url={{ finish_url }}" />
     <title>Passkey touch &middot; MEHO Operator Console</title>
     {% include "_head_assets.html" %}
   </head>
@@ -39,7 +39,7 @@
       <div class="card-body items-center text-center">
         <p data-testid="approval-touch-return">MEHO checked your passkey touch. One more step saves it.</p>
         <div class="card-actions mt-2">
-          <a class="btn btn-primary" href="{{ finish_path }}?state={{ state | urlencode }}" data-testid="approval-touch-continue">Continue</a>
+          <a class="btn btn-primary" href="{{ finish_url }}" data-testid="approval-touch-continue">Continue</a>
         </div>
       </div>
     </main>

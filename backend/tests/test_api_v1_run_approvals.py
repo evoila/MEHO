@@ -1092,3 +1092,163 @@ def test_policy_explain_with_a_file_asks_the_approve_rule_under_that_file(
     assert stored.json()["answer"] == "run", stored.json()
     assert with_file.status_code == 200, with_file.text
     assert with_file.json()["answer"] == "wait", with_file.json()
+
+
+# ---------------------------------------------------------------------------
+# APPROVAL_PRESENCE_TOUCH=required: a list with a dangerous entry needs a passkey touch (#6220)
+# ---------------------------------------------------------------------------
+
+_DANGEROUS_BODY: dict[str, Any] = {
+    **_BODY,
+    "entries": [
+        {"connector_id": "vmware-rest-9.0", "op_id": "POST:/vcenter/vm"},
+        {"connector_id": "vmware-rest-9.0", "op_id": _DANGEROUS_OP},
+    ],
+}
+
+
+@pytest.fixture
+def touch_required(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("APPROVAL_PRESENCE_TOUCH", "required")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def _request_dangerous(client: TestClient, key: Any, tenant: uuid.UUID = _TENANT_A) -> str:
+    response = client.post(_BASE, headers=_service(key, tenant=tenant), json=_DANGEROUS_BODY)
+    assert response.status_code == 201, response.text
+    return str(response.json()["id"])
+
+
+@pytest.mark.usefixtures("touch_required")
+def test_a_list_with_a_dangerous_entry_answers_401_with_the_touch_link(
+    client: TestClient, key: Any
+) -> None:
+    run_approval_id = _request_dangerous(client, key)
+
+    response = client.post(f"{_BASE}/{run_approval_id}/approve", headers=_person(key))
+
+    assert response.status_code == 401, response.text
+    detail = response.json()["detail"]
+    assert detail["detail"] == "touch_required"
+    assert detail["touch_url"] == f"/ui/run-approvals/{run_approval_id}"
+    challenge = response.headers["WWW-Authenticate"]
+    assert 'error="insufficient_user_authentication"' in challenge
+    assert "acr_values=" in challenge
+    assert "max_age=0" in challenge
+    assert _status(client, key, run_approval_id) == "pending"
+
+
+@pytest.mark.usefixtures("touch_required")
+def test_a_list_with_only_caution_entries_keeps_the_sign_in_and_has_no_touch_link(
+    client: TestClient, key: Any
+) -> None:
+    run_approval_id = _request(client, key)
+
+    link = client.post(f"{_BASE}/{run_approval_id}/touch-link", headers=_person(key, fresh=False))
+    approve = client.post(f"{_BASE}/{run_approval_id}/approve", headers=_person(key))
+
+    assert link.status_code == 409, link.text
+    assert link.json()["detail"] == "touch_not_required"
+    assert approve.status_code == 200, approve.text
+    assert approve.json()["status"] == "approved"
+
+
+@pytest.mark.usefixtures("touch_required")
+def test_the_touch_link_gives_the_console_page_the_match_code_and_the_lifetime(
+    client: TestClient, key: Any
+) -> None:
+    run_approval_id = _request_dangerous(client, key)
+
+    # The link needs only the stored login of a person, not an approval sign-in.
+    response = client.post(
+        f"{_BASE}/{run_approval_id}/touch-link", headers=_person(key, fresh=False)
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["touch_url"].startswith(f"/ui/run-approvals/{run_approval_id}?challenge=")
+    assert len(body["match_code"]) == 6
+    assert body["expires_in_seconds"] == get_settings().approval_presence_touch_valid_seconds
+    assert _status(client, key, run_approval_id) == "pending"
+
+
+def test_with_the_touch_off_the_link_is_not_needed_and_the_approve_works(
+    client: TestClient, key: Any
+) -> None:
+    run_approval_id = _request_dangerous(client, key)
+
+    link = client.post(f"{_BASE}/{run_approval_id}/touch-link", headers=_person(key))
+    approve = client.post(f"{_BASE}/{run_approval_id}/approve", headers=_person(key))
+
+    assert link.status_code == 409
+    assert link.json()["detail"] == "touch_not_required"
+    assert approve.status_code == 200, approve.text
+
+
+@pytest.mark.usefixtures("touch_required")
+@pytest.mark.parametrize("who", ["service", "agent"])
+def test_a_machine_gets_no_touch_link(client: TestClient, key: Any, who: str) -> None:
+    run_approval_id = _request_dangerous(client, key)
+    headers = _service(key) if who == "service" else _agent(key)
+
+    response = client.post(f"{_BASE}/{run_approval_id}/touch-link", headers=headers)
+
+    assert response.status_code == 403, response.text
+
+
+@pytest.mark.usefixtures("touch_required")
+def test_another_tenant_gets_no_touch_link_and_no_touch_answer(
+    client: TestClient, key: Any
+) -> None:
+    run_approval_id = _request_dangerous(client, key)
+    other = _person(key, tenant=_TENANT_B)
+
+    link = client.post(f"{_BASE}/{run_approval_id}/touch-link", headers=other)
+    approve = client.post(f"{_BASE}/{run_approval_id}/approve", headers=other)
+
+    assert link.status_code == 404, link.text
+    assert approve.status_code == 404, approve.text
+    assert _status(client, key, run_approval_id) == "pending"
+
+
+@pytest.mark.usefixtures("touch_required")
+def test_the_touch_link_of_a_list_that_is_not_pending_is_409(client: TestClient, key: Any) -> None:
+    run_approval_id = _request_dangerous(client, key)
+    revoked = client.post(f"{_BASE}/{run_approval_id}/revoke", headers=_person(key), json={})
+    assert revoked.status_code == 200, revoked.text
+
+    response = client.post(f"{_BASE}/{run_approval_id}/touch-link", headers=_person(key))
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] != "touch_not_required"
+
+
+async def _run_touch_challenges() -> int:
+    from meho_backplane.db.models import ApprovalPresenceChallenge
+
+    async with get_sessionmaker()() as session:
+        return len((await session.scalars(select(ApprovalPresenceChallenge))).all())
+
+
+@pytest.mark.usefixtures("touch_required")
+def test_the_touch_link_counts_against_the_touch_limit_of_the_person(
+    client: TestClient, key: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("APPROVAL_TOUCH_START_LIMIT", "1")
+    get_settings.cache_clear()
+    caution_only = _request(client, key)
+    # A list that needs no touch uses none of the limit.
+    assert (
+        client.post(f"{_BASE}/{caution_only}/touch-link", headers=_person(key)).status_code == 409
+    )
+    client.post(f"{_BASE}/{caution_only}/revoke", headers=_person(key), json={})
+    run_approval_id = _request_dangerous(client, key)
+
+    first = client.post(f"{_BASE}/{run_approval_id}/touch-link", headers=_person(key))
+    over = client.post(f"{_BASE}/{run_approval_id}/touch-link", headers=_person(key))
+
+    assert first.status_code == 200, first.text
+    assert over.status_code == 429, over.text
+    assert asyncio.run(_run_touch_challenges()) == 1

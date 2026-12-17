@@ -44,7 +44,7 @@ import hmac
 import json
 import secrets
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, NoReturn
 
@@ -97,6 +97,7 @@ __all__ = [
     "touch_applies",
     "touch_binding",
     "touch_link_page",
+    "use_challenge",
     "use_touch",
 ]
 
@@ -392,8 +393,15 @@ async def start_touch(
 
 
 async def _binding_still_holds(session: AsyncSession, challenge: ApprovalPresenceChallenge) -> bool:
-    """Whether the requests still give the binding hash of *challenge*."""
-    request_ids = [uuid.UUID(value) for value in challenge.request_ids]
+    """Whether the requests still give the binding hash of *challenge*.
+
+    A challenge of a run approval (:mod:`.run_approval_touch`) names no
+    approval request, so it never holds here.
+    """
+    try:
+        request_ids = [uuid.UUID(value) for value in challenge.request_ids]
+    except ValueError:
+        return False
     loaded = await _load_requests(session, challenge.tenant_id, request_ids)
     requests = [request for request in loaded if request is not None]
     if len(requests) != len(request_ids):
@@ -442,6 +450,31 @@ async def use_touch(
     IS NULL`` as well, so exactly one approve wins also without the lock.
     The caller commits; a rollback leaves the row unused.
     """
+    return await use_challenge(
+        session,
+        challenge_id,
+        operator=operator,
+        nonce=nonce,
+        still_holds=_binding_still_holds,
+        now=now,
+    )
+
+
+async def use_challenge(
+    session: AsyncSession,
+    challenge_id: uuid.UUID,
+    *,
+    operator: Operator,
+    nonce: str,
+    still_holds: Callable[[AsyncSession, ApprovalPresenceChallenge], Awaitable[bool]],
+    now: datetime | None = None,
+) -> ApprovalPresenceChallenge:
+    """The checks and the mark of :func:`use_touch`, with the binding check *still_holds*.
+
+    :func:`use_touch` passes the check of approval requests; the passkey
+    touch of a run approval passes the check of its entry list
+    (:func:`~meho_backplane.operations.run_approval_touch.use_run_touch`).
+    """
     await take_approval_lock(session, _LOCK_SCOPE, str(challenge_id))
     found = await session.execute(
         select(ApprovalPresenceChallenge)
@@ -462,7 +495,7 @@ async def use_touch(
         _refuse(challenge_id, operator, "expired")
     if not hmac.compare_digest(nonce.encode(), challenge.binding_hash.encode()):
         _refuse(challenge_id, operator, "nonce_mismatch")
-    if not await _binding_still_holds(session, challenge):
+    if not await still_holds(session, challenge):
         _refuse(challenge_id, operator, "request_changed")
 
     marked = await session.execute(

@@ -213,15 +213,20 @@ def test_an_ordinary_approval_shows_no_self_approval_line() -> None:
 
 
 def test_a_refused_reject_carries_no_web_hint() -> None:
-    """The hint is for approve refusals only, as on the command line."""
+    """The hint is for approve refusals only, as on the command line.
+
+    A Reader's reject gets the ``403 insufficient_role`` of REST, before any
+    dialog is built.
+    """
     _seed_tenant(_TENANT_A, "tenant-a")
     rid = _seed_request(tenant_id=_TENANT_A)
     read_only = _operator(tenant_id=_TENANT_A, role=TenantRole.READ_ONLY)
 
     response = _post_decision(read_only, rid, action="reject")
 
+    assert response.status_code == 403, response.text  # type: ignore[attr-defined]
+    assert response.json() == {"detail": "insufficient_role"}  # type: ignore[attr-defined]
     body = response.text  # type: ignore[attr-defined]
-    assert "Could not complete (403)" in body
     assert "approval-refusal-hint" not in body
     assert WEB_APPROVAL_HINT not in body
     assert _request_status(rid) == ApprovalRequestStatus.PENDING.value

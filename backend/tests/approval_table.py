@@ -62,6 +62,7 @@ from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
 from meho_backplane.operations._preview import has_blast_radius_preview
 from meho_backplane.operations._validate import gate_decision
 from meho_backplane.operations.attribute_rules import facts_of, lowest_level
+from meho_backplane.operations.card_reads import one_request
 from meho_backplane.operations.decide_call import CallFacts, PolicyDocuments
 from meho_backplane.operations.governed_subops import governed_subops_for
 from meho_backplane.operations.role_floors import has_requester_check, role_floor_for
@@ -232,7 +233,15 @@ async def _answers(descriptor: EndpointDescriptor) -> dict[str, dict[str, str]]:
 
 
 async def build_rows(descriptors: list[EndpointDescriptor]) -> list[Row]:
-    """One row for each built-in descriptor, sorted by operation id, then connector id."""
+    """One row for each built-in descriptor, sorted by operation id, then connector id.
+
+    The table is one request: the gate works out each level once per kind of caller.
+    """
+    with one_request():
+        return await _build_rows(descriptors)
+
+
+async def _build_rows(descriptors: list[EndpointDescriptor]) -> list[Row]:
     rows: list[Row] = []
     built_in = [descriptor for descriptor in descriptors if descriptor.tenant_id is None]
     by_key = {(connector_id_of(row), row.op_id): row for row in built_in}

@@ -11,6 +11,11 @@
     * ``done``        -- "approved" or "revoked" after a stored decision.
     * ``error``       -- str: why MEHO refused the decision; nothing was stored.
     * ``sign_in_url`` -- str: the link to a fresh sign-in, when approve needs one.
+    * ``touch``       -- dict | None: the passkey touch of a list with a
+                         dangerous entry (#6220): ``match_code``,
+                         ``challenge_id``, ``valid_seconds`` and
+                         ``account_url``. Then the card shows the match code
+                         and "Touch to approve" in place of Approve.
 -#}
 <div id="run-approval-card" class="space-y-4" data-run-approval="{{ ra.id }}" data-status="{{ ra.status }}">
   <header class="space-y-1">
@@ -57,9 +62,29 @@
     </p>
   {% endfor %}
 
+  {% if touch and ra.status == "pending" %}
+    <div class="rounded-box border border-base-300 bg-base-200/40 p-4 space-y-3" data-run-approval-touch>
+      <p class="text-sm font-semibold">This list has a dangerous operation. You will confirm with your passkey.</p>
+      <div class="text-center">
+        <p class="text-xs text-muted">Match code</p>
+        <p class="font-mono text-2xl font-semibold tracking-widest" data-run-approval-match-code>{{ touch.match_code }}</p>
+        <p class="mt-1 text-xs text-muted">This code names this list, as it is now. It is good for {{ touch.valid_seconds }} seconds.</p>
+      </div>
+      <p class="text-sm text-muted">The button opens the sign-in page, which asks for your passkey. Then you come back here. If you cancel there, or the list changes before you come back, MEHO does not approve.</p>
+      <form hx-post="/ui/run-approvals/{{ ra.id }}/touch/start" hx-target="#run-approval-card" hx-swap="outerHTML"
+            hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}' hx-disabled-elt="find button">
+        <input type="hidden" name="challenge_id" value="{{ touch.challenge_id }}">
+        <button type="submit" class="btn btn-sm btn-warning" data-run-approval-touch-start>Touch to approve</button>
+      </form>
+      <p class="text-sm text-muted">No passkey yet? Add one on
+        <a class="link" href="{{ touch.account_url }}" target="_blank" rel="noopener noreferrer">your account page</a>,
+        under the sign-in settings. This approval needs one.</p>
+    </div>
+  {% endif %}
+
   {% if ra.status in ("pending", "approved") %}
     <div class="flex flex-wrap items-end gap-3">
-      {% if ra.status == "pending" %}
+      {% if ra.status == "pending" and not touch %}
         <form hx-post="/ui/run-approvals/{{ ra.id }}/approve" hx-target="#run-approval-card" hx-swap="outerHTML"
               hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
               hx-confirm="Approve the whole list? The run then calls these operations without a wait.">

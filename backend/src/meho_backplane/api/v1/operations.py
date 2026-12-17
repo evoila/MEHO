@@ -54,7 +54,7 @@ from meho_backplane.api.v1._freetext_filter import (
     resolve_free_text_filter,
 )
 from meho_backplane.auth.operator import Operator, TenantRole
-from meho_backplane.auth.rbac import require_operator_for_call, require_role
+from meho_backplane.auth.rbac import require_call_role, require_role
 from meho_backplane.no_store import answer_scope, set_no_store
 from meho_backplane.operation_picks.recorder import (
     recorded_background_call,
@@ -145,7 +145,9 @@ _require_operator = Depends(require_role(TenantRole.OPERATOR))
 #: For the ``POST`` routes that only read (a preview, a result read).
 _require_operator_read = Depends(require_role(TenantRole.OPERATOR, reads_only=True))
 #: For the general call route: a Reader's answer depends on the operation.
-_require_operator_for_call = Depends(require_operator_for_call)
+_require_call_role = Depends(require_call_role)
+#: For the preview route: every role may ask; the policy gate decides.
+_require_any_role = Depends(require_role(TenantRole.READ_ONLY))
 _require_admin = Depends(require_role(TenantRole.TENANT_ADMIN))
 
 
@@ -415,7 +417,7 @@ async def post_call(
     body: CallOperationBody,
     request: Request,
     response: Response,
-    operator: Operator = _require_operator_for_call,
+    operator: Operator = _require_call_role,
 ) -> dict[str, Any]:
     """Invoke :func:`~meho_backplane.operations.dispatch` for an op id.
 
@@ -736,7 +738,7 @@ async def _run_result_query_body(
 @router.post("/preview", response_model_exclude_unset=True)
 async def post_preview(
     body: PreviewOperationBody,
-    operator: Operator = _require_operator_read,
+    operator: Operator = _require_any_role,
 ) -> PreviewOperationResponse:
     """Resolve an op + params to the literal would-be HTTP request, without sending.
 

@@ -1803,14 +1803,15 @@ def test_operations_ui_run_call_tenant_admin_can_run(
 def test_operations_ui_call_and_preview_read_only_forbidden_403_no_dispatch(
     monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
-    """A ``read_only`` session gets 403 on call + preview; nothing is dispatched.
+    """A ``read_only`` session's change is refused on call; nothing is dispatched on either.
 
-    The POST clears the CSRF gate (valid token) but the real JWT carries
-    ``read_only``, so ``require_ui_operator`` refuses it before the handler
-    body runs -- the same ``operator`` floor REST ``/api/v1/operations/call``
-    and the MCP ``call_operation`` tool have. The patched ``call_operation``
-    records no call, the stand-in transport records no vendor request, and no
-    audit row lands.
+    The POST clears the CSRF gate (valid token) and the real JWT carries
+    ``read_only``. The call form refuses a Reader's change before the handler
+    body runs, the same as REST ``/api/v1/operations/call`` and the MCP
+    ``call_operation`` tool. The preview takes every role and shows the
+    request without sending it. The patched ``call_operation`` records no
+    call, the stand-in transport records no vendor request, and no audit row
+    lands.
     """
     _seed_tenant(_TENANT_A, "tenant-a")
     connector = _register_recording_gh_connector()
@@ -1832,10 +1833,11 @@ def test_operations_ui_call_and_preview_read_only_forbidden_403_no_dispatch(
                 "params": '{"owner": "evoila", "repo": "meho", "body": {"title": "go"}}',
             },
         )
-    assert response.status_code == 403, response.text
     if path == "/ui/operations/preview":
-        assert response.json() == {"detail": "operator_required"}
+        assert response.status_code == 200, response.text
+        assert "data-preview-status" in response.text
     else:
+        assert response.status_code == 403, response.text
         # A Reader who asks for a change reads the plain sentence.
         assert response.json() == {
             "detail": "insufficient_role",

@@ -49,7 +49,6 @@ from tests._hard_to_undo_helpers import TENANT, add_connector
 from tests._oidc_jwt_helpers import mint_token
 from tests._policy_doors_helpers import (
     CALLER_KIND,
-    DOOR_ROLE_REFUSAL,
     Answer,
     Doors,
     audit_rows,
@@ -315,4 +314,7 @@ def test_a_platform_admin_in_the_readers_group_previews_over_mcp_like_an_admin(
 
     assert (admins.answer, admins.reason) == ("wait", ""), admins
     assert (got.answer, got.reason) == (admins.answer, admins.reason), got
-    assert (reader.answer, reader.reason) == ("refuse", DOOR_ROLE_REFUSAL["mcp_preview"]), reader
+    assert (reader.answer, reader.reason) == (
+        "refuse",
+        f"{READER_CHANGE_CODE}: {READER_CHANGE_SENTENCE}",
+    ), reader

@@ -613,8 +613,8 @@ delete-shaped ops:
   and
 - **by descriptor** (best-effort when a descriptor resolves via
   `lookup_descriptor`): the `destructive` safety tier (#3183), the HTTP
-  `DELETE` verb, or a hand-authored `destructive` tag on a typed op.
-  `hard_to_undo` is no delete sign.
+  `DELETE` verb. `hard_to_undo` is no delete sign, and no free-form tag
+  is one: tags are for grouping and display.
 
 The first two signs need only the op id (`delete_shaped_refusal_reason`),
 so they also work for an op with no stored row. All three signs are one

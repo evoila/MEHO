@@ -27,7 +27,6 @@ from meho_backplane.op_classes import declare_credential_check
 from tests.test_reader_change_by_params import PARAMS_READ, PARAMS_WRITE, secret_in_params
 from tests.test_reader_change_refused_console import (
     _BODY,
-    _PLAIN,
     _approval_requests,
     _nested,
     reader,  # noqa: F401 - pytest fixture
@@ -72,27 +71,29 @@ def _form(op_id: str, params: str) -> dict[str, str]:
     return {"connector_id": "vault-1.x", "op_id": op_id, "target": "", "params": params}
 
 
-#: (op_id, ``params`` text) -> True when a Reader gets the code and the
-#: sentence, False when the Reader gets the plain ``operator_required``.
-_READER_CASES: dict[str, tuple[str, str, bool]] = {
-    "read with secret": (PARAMS_READ, _SECRET, True),
-    "read with no params": (PARAMS_READ, "{}", False),
-    "read with a path": (PARAMS_READ, '{"path": "x"}', False),
-    "read with broken JSON": (PARAMS_READ, "{", False),
-    "read with a list": (PARAMS_READ, '["secret"]', False),
-    "read with a string": (PARAMS_READ, '"secret"', False),
-    "read with a number": (PARAMS_READ, "7", False),
-    "read nested 100,000 levels": (PARAMS_READ, _nested(100_000), False),
-    "write with broken JSON": (PARAMS_WRITE, "{", True),
-    "write with a list": (PARAMS_WRITE, '["secret"]', True),
-    "write with a string": (PARAMS_WRITE, '"secret"', True),
-    "write with a number": (PARAMS_WRITE, "7", True),
-    "write nested 100,000 levels": (PARAMS_WRITE, _nested(100_000), True),
+#: (op_id, ``params`` text) -> ``None`` when a Reader gets the code and the
+#: sentence; else the call goes on, and the answer is the same as an
+#: Operator's: (status, the answer holds "Cannot run", calls that reached
+#: the stand-in).
+_READER_CASES: dict[str, tuple[str, str, tuple[int, bool, int] | None]] = {
+    "read with secret": (PARAMS_READ, _SECRET, None),
+    "read with no params": (PARAMS_READ, "{}", (200, False, 1)),
+    "read with a path": (PARAMS_READ, '{"path": "x"}', (200, False, 1)),
+    "read with broken JSON": (PARAMS_READ, "{", (400, True, 0)),
+    "read with a list": (PARAMS_READ, '["secret"]', (400, True, 0)),
+    "read with a string": (PARAMS_READ, '"secret"', (400, True, 0)),
+    "read with a number": (PARAMS_READ, "7", (400, True, 0)),
+    "read nested 100,000 levels": (PARAMS_READ, _nested(100_000), (422, False, 0)),
+    "write with broken JSON": (PARAMS_WRITE, "{", None),
+    "write with a list": (PARAMS_WRITE, '["secret"]', None),
+    "write with a string": (PARAMS_WRITE, '"secret"', None),
+    "write with a number": (PARAMS_WRITE, "7", None),
+    "write nested 100,000 levels": (PARAMS_WRITE, _nested(100_000), None),
 }
 
 
 @pytest.mark.parametrize("case", list(_READER_CASES))
-@pytest.mark.usefixtures("stand_ins")
+@pytest.mark.usefixtures("_wait_for_the_answer", "stand_ins")
 def test_a_reader_console_call_is_a_change_by_its_params_as_at_the_gate(
     monkeypatch: pytest.MonkeyPatch,
     reader: tuple[TestClient, str],  # noqa: F811
@@ -100,14 +101,18 @@ def test_a_reader_console_call_is_a_change_by_its_params_as_at_the_gate(
 ) -> None:
     client, csrf = reader
     received = _patch_call_operation(monkeypatch, {"status": "ok", "result": {}, "extras": {}})
-    op_id, params, change = _READER_CASES[case]
+    op_id, params, expected = _READER_CASES[case]
 
     response = client.post(
         "/ui/operations/call", headers=_csrf_headers(csrf), data=_form(op_id, params)
     )
 
-    assert (response.status_code, response.json()) == (403, _BODY if change else _PLAIN)
-    assert received == []
+    if expected is None:
+        assert (response.status_code, response.json()) == (403, _BODY)
+        assert received == []
+    else:
+        answer = (response.status_code, "Cannot run" in response.text, len(received))
+        assert answer == expected, response.text[:300]
     assert _approval_requests() == 0
 
 

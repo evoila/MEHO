@@ -378,7 +378,8 @@ async def test_who_may_ask_what(client: TestClient, embedding: AsyncMock) -> Non
         agent = _token(key, sub="agent-a", tenant_role="operator", principal_kind="agent")
         assert _ask(client, operator, **me).status_code == 200
         assert _ask(client, agent, **me).json()["asker"]["kind"] == "agent"
-        assert _ask(client, reader, **me).status_code == 403
+        # A Reader asks the same gate as their call.
+        assert _ask(client, reader, **me).json()["asker"]["role"] == "read_only"
         # Asking for other groups or with a file needs a policy admin.
         assert _ask(client, operator, **_groups(_SAFE, "Operators")).status_code == 403
         # A machine login has no web session to ask about.

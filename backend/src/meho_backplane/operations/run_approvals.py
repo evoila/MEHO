@@ -82,6 +82,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -94,7 +95,12 @@ from meho_backplane.auth.operator import Operator, PrincipalKind
 from meho_backplane.auth.principal_block import PRINCIPAL_BLOCKED_MESSAGE, is_principal_blocked
 from meho_backplane.auth.sign_in_use import SIGN_IN_LOCK_SCOPE
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import EndpointDescriptor, RunApproval, Tenant
+from meho_backplane.db.models import (
+    ApprovalPresenceChallenge,
+    EndpointDescriptor,
+    RunApproval,
+    Tenant,
+)
 from meho_backplane.delete_names import STANDING_GRANT_DELETE_PATTERNS
 from meho_backplane.op_classes import is_root_shell, needs_per_call_approval
 from meho_backplane.operations._audit import resolve_audit_session_id
@@ -134,10 +140,13 @@ __all__ = [
     "RunApprovalNotFoundError",
     "RunApprovalRoleFloorError",
     "RunApprovalService",
+    "RunApprovalTouchRequiredError",
     "RunApprovalValidationError",
+    "RunTouchProof",
     "as_utc",
     "end_for_blocked_approver",
     "target_kinds_enabled",
+    "touch_needed",
 ]
 
 _log = structlog.get_logger(__name__)
@@ -206,6 +215,58 @@ class RunApprovalGroupError(RunApprovalError):
 
 class RunApprovalApproverBlockedError(RunApprovalError):
     """The person who approves is blocked in the tenant of the run approval (HTTP 403)."""
+
+
+class RunApprovalTouchRequiredError(RunApprovalError):
+    """The list needs a passkey touch made for it (HTTP 401 ``touch_required``, #6220).
+
+    With ``APPROVAL_PRESENCE_TOUCH=required``, a list that holds a
+    ``dangerous`` entry is approved only in the web console, with a passkey
+    touch whose binding names this list. ``touch_url`` is the console page
+    of the run approval. *message* says why a touch that was made does not
+    count (it ended, was used, or the list changed after it started).
+    """
+
+    def __init__(self, run_approval_id: uuid.UUID, message: str | None = None) -> None:
+        from meho_backplane.operations.run_approval_touch import run_touch_page
+
+        self.run_approval_id = run_approval_id
+        self.touch_url = run_touch_page(run_approval_id)
+        super().__init__(
+            message
+            or (
+                "This run approval lists a dangerous operation, so it needs a passkey touch. "
+                f"Approve it in the web console with your passkey: {self.touch_url}"
+            )
+        )
+
+
+@dataclass(frozen=True)
+class RunTouchProof:
+    """A checked passkey touch the console brings to an approve (#6220).
+
+    ``challenge_id`` is the challenge row of the touch, ``nonce`` the
+    ``nonce`` of the touch's ID token. The approve checks the row and marks
+    it used in its own transaction
+    (:func:`~meho_backplane.operations.run_approval_touch.use_run_touch`).
+    """
+
+    challenge_id: uuid.UUID
+    nonce: str
+
+
+def touch_needed(levels: frozenset[str]) -> bool:
+    """Whether a list with entries at *levels* needs a passkey touch now (#6220).
+
+    Only with ``APPROVAL_PRESENCE_TOUCH=required``, and only when a level is
+    ``dangerous`` or ``destructive`` (a list never covers ``destructive``,
+    but an entry whose level cannot be read counts as it). ``off`` and
+    ``observe`` never ask.
+    """
+    from meho_backplane.operations.approval_queue import TOUCH_RISK_LEVELS
+    from meho_backplane.settings import get_settings
+
+    return get_settings().approval_presence_touch == "required" and bool(levels & TOUCH_RISK_LEVELS)
 
 
 def as_utc(value: datetime) -> datetime:
@@ -421,7 +482,7 @@ async def _entry_target(
 
 async def _check_may_decide(
     session: AsyncSession, operator: Operator, row: RunApproval, *, decision: str
-) -> tuple[str, Relation]:
+) -> tuple[str, Relation, frozenset[str]]:
     """Refuse unless *operator* may decide every entry of the pending list *row*.
 
     The one function for the approve of a pending list and for its
@@ -446,7 +507,9 @@ async def _check_may_decide(
     strictest level ends such a list.
 
     Returns the role and the relation the approve rule read; the approve
-    stores them on the row, so a call asks the rule again with them.
+    stores them on the row, so a call asks the rule again with them. The
+    third value is the set of the entries' levels in force: the approve
+    reads it to see if the list needs a passkey touch.
     """
     _check_role_floors(operator, row)
     _check_rights_changes(row, decision=decision)
@@ -476,7 +539,7 @@ def _check_rights_changes(row: RunApproval, *, decision: str) -> None:
 
 async def _check_approve_rule(
     session: AsyncSession, operator: Operator, row: RunApproval, *, decision: str
-) -> tuple[str, Relation]:
+) -> tuple[str, Relation, frozenset[str]]:
     """Refuse unless the one approve rule lets *operator* decide every entry of *row*.
 
     The last part of :func:`_check_may_decide`. *decision* is ``approve``,
@@ -495,6 +558,7 @@ async def _check_approve_rule(
     relation = await _relation(session, operator, row)
     policy = await load_approve_policy(operator.tenant_id, session)
     role = approver_role(operator)
+    levels: set[str] = set()
     for index, raw in enumerate(row.entries):
         entry = RunApprovalEntry.model_validate(raw)
         try:
@@ -503,6 +567,7 @@ async def _check_approve_rule(
             if decision == "approve":
                 raise
             level = "destructive"
+        levels.add(level)
         stricter = policy.stricter(entry.op_id)
         answer = may_approve(role, level, relation=relation, stricter=stricter)
         if not answer.yes:
@@ -512,7 +577,42 @@ async def _check_approve_rule(
             raise RunApprovalGroupError(
                 f"approval_group_required: entries[{index}] ({entry.op_id!r}): {text}"
             )
-    return role, relation
+    return role, relation, frozenset(levels)
+
+
+async def _check_touch(
+    session: AsyncSession,
+    operator: Operator,
+    row: RunApproval,
+    *,
+    levels: frozenset[str],
+    touch: RunTouchProof | None,
+) -> None:
+    """Refuse the approve of *row* without the passkey touch it needs (#6220).
+
+    A given *touch* is checked and its challenge marked used in *session*,
+    so the mark commits with the approve and a rollback leaves it unused.
+    The check reads the entry list again: when it changed after the touch
+    started, the touch does not count (fail closed).
+    """
+    from meho_backplane.operations.approval_presence import TouchChallengeError
+    from meho_backplane.operations.run_approval_touch import use_run_touch
+
+    if touch is None:
+        if touch_needed(levels):
+            _log.warning(
+                "run_approval_touch_required",
+                run_approval_id=str(row.id),
+                operator_sub=operator.sub,
+            )
+            raise RunApprovalTouchRequiredError(row.id)
+        return
+    try:
+        await use_run_touch(
+            session, touch.challenge_id, operator=operator, nonce=touch.nonce, row=row
+        )
+    except TouchChallengeError as exc:
+        raise RunApprovalTouchRequiredError(row.id, message=str(exc)) from exc
 
 
 def _check_role_floors(operator: Operator, row: RunApproval) -> None:
@@ -527,13 +627,24 @@ def _check_role_floors(operator: Operator, row: RunApproval) -> None:
 
 
 async def _load(
-    session: AsyncSession, tenant_id: uuid.UUID, run_approval_id: uuid.UUID
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    run_approval_id: uuid.UUID,
+    *,
+    lock: bool = False,
 ) -> RunApproval:
-    row = await session.scalar(
-        select(RunApproval).where(
-            RunApproval.id == run_approval_id, RunApproval.tenant_id == tenant_id
-        )
+    """The run approval in *tenant_id*; :exc:`RunApprovalNotFoundError` else.
+
+    With *lock*, the row is locked (``FOR UPDATE``) until the transaction
+    ends and read again from the database, so a change that another
+    transaction commits while it waits is seen.
+    """
+    stmt = select(RunApproval).where(
+        RunApproval.id == run_approval_id, RunApproval.tenant_id == tenant_id
     )
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = await session.scalar(stmt)
     if row is None:
         raise RunApprovalNotFoundError("run_approval_not_found")
     return row
@@ -864,8 +975,16 @@ class RunApprovalService:
         *,
         sign_in_key: str | None = None,
         commit: Callable[[AsyncSession], Awaitable[None]] | None = None,
+        touch: RunTouchProof | None = None,
     ) -> RunApprovalRead:
         """A person approves a ``pending`` request; the whole list at once.
+
+        With ``APPROVAL_PRESENCE_TOUCH=required``, a list that holds a
+        ``dangerous`` entry needs *touch*, the proof of a passkey touch made
+        for this list (:func:`_check_touch`). Without it the approve raises
+        :exc:`RunApprovalTouchRequiredError` and stores nothing. A *touch*
+        that is given is always checked and used, also when the list needs
+        none.
 
         *sign_in_key* names the sign-in of the approve. The removal of a
         person's own block refuses a sign-in that already approved, and
@@ -882,19 +1001,28 @@ class RunApprovalService:
         The whole answer is built before the commit. Its notes are looked
         up before the approve is written, so a lookup that fails stores
         nothing: the request stays pending and the caller gets the error.
+
+        The row is locked first and read again, before the approve rule and
+        the touch check read its entry list, and the lock holds until the
+        commit. So an edit of the list that commits during the approve is
+        either waited for and checked, or waits for the approve: a list is
+        never approved under the entries of an older read.
         """
         from meho_backplane.operations.approval_queue import take_approval_lock
 
-        now = datetime.now(UTC)
         sessionmaker = get_sessionmaker()
         async with sessionmaker() as session:
-            row = await _load(session, operator.tenant_id, run_approval_id)
+            row = await _load(session, operator.tenant_id, run_approval_id, lock=True)
+            now = datetime.now(UTC)
             status = _status(row, now)
             if status != "pending":
                 raise RunApprovalConflictError(
                     f"run approval {row.id} is {status}; only a pending one can be approved"
                 )
-            role, relation = await _check_may_decide(session, operator, row, decision="approve")
+            role, relation, levels = await _check_may_decide(
+                session, operator, row, decision="approve"
+            )
+            await _check_touch(session, operator, row, levels=levels, touch=touch)
             notes = (await with_wait_notes(_read(row, now))).entries_that_wait
             if sign_in_key is not None:
                 await take_approval_lock(session, SIGN_IN_LOCK_SCOPE, sign_in_key)
@@ -913,6 +1041,50 @@ class RunApprovalService:
             approved_by_sub=operator.sub,
         )
         return read
+
+    async def start_touch(
+        self,
+        operator: Operator,
+        run_approval_id: uuid.UUID,
+        *,
+        channel: str,
+        session_kind: str,
+        before_start: Callable[[], Awaitable[None]] | None = None,
+    ) -> ApprovalPresenceChallenge | None:
+        """Make the passkey touch challenge of a pending list that needs one (#6220).
+
+        ``None`` when the list needs no touch (:func:`touch_needed`): approve
+        it as before. The same checks as :meth:`approve` run first, so only a
+        person who may approve the list gets a challenge:
+        :exc:`RunApprovalNotFoundError` across tenants,
+        :exc:`RunApprovalConflictError` when it is not pending, and the
+        refusals of the approve rule. *before_start* runs after these
+        checks and before the challenge is made: the touch link counts the
+        start there, and a refusal it raises makes no challenge. The
+        challenge is committed.
+        """
+        from meho_backplane.operations.run_approval_touch import start_run_touch
+
+        now = datetime.now(UTC)
+        async with get_sessionmaker()() as session:
+            row = await _load(session, operator.tenant_id, run_approval_id)
+            status = _status(row, now)
+            if status != "pending":
+                raise RunApprovalConflictError(
+                    f"run approval {row.id} is {status}; only a pending one can be approved"
+                )
+            _role, _relation, levels = await _check_may_decide(
+                session, operator, row, decision="approve"
+            )
+            if not touch_needed(levels):
+                return None
+            if before_start is not None:
+                await before_start()
+            challenge = await start_run_touch(
+                session, operator=operator, row=row, channel=channel, session_kind=session_kind
+            )
+            await session.commit()
+        return challenge
 
     async def revoke(
         self, operator: Operator, run_approval_id: uuid.UUID, reason: str | None

@@ -34,6 +34,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from typing import Final
+from urllib.parse import quote
 
 import structlog
 from fastapi import HTTPException, Request, Response, status
@@ -55,6 +56,7 @@ from meho_backplane.operations.approval_queue import (
     ApprovalTouchRequiredError,
 )
 from meho_backplane.operations.grant_touch import GRANT_TOUCH_URL
+from meho_backplane.operations.run_approval_touch import run_touch_page
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.flow import (
     OAuthFlowError,
@@ -213,6 +215,24 @@ async def _started_by(
     )
 
 
+def _back_page(touch: TouchFlow) -> str:
+    """The console page the touch belongs to: the request, the run approval or the grants page (#6220)."""
+    if touch.grant_card:
+        return GRANT_TOUCH_URL
+    if touch.run_approval:
+        return run_touch_page(touch.request_id)
+    return touch_page(touch.request_id)
+
+
+def _finish_path(touch: TouchFlow) -> str:
+    """The path of the next step, the one that saves the decision."""
+    if touch.grant_card:
+        return f"{GRANT_TOUCH_URL}/touch/finish"
+    if touch.run_approval:
+        return f"{run_touch_page(touch.request_id)}/touch/finish"
+    return f"/ui/approvals/{touch.request_id}/touch/finish"
+
+
 async def handle_touch_callback(request: Request, *, state: str, idp_error: str | None) -> Response:
     """The return from Keycloak: check the passkey touch, and save no decision.
 
@@ -233,11 +253,10 @@ async def handle_touch_callback(request: Request, *, state: str, idp_error: str 
     """
     pending, touch, session_id = await _flow_of(request, state, checked=False)
     session = await _started_by(request, touch, session_id)
-    # The touch of a standing grant change goes on to the grants page (#6220).
-    page = GRANT_TOUCH_URL if touch.grant_card else touch_page(touch.request_id)
-    finish_path = f"{GRANT_TOUCH_URL}/touch/finish" if touch.grant_card else f"{page}/finish"
     if session is None:
-        return RedirectResponse(url=login_location(page), status_code=status.HTTP_302_FOUND)
+        return RedirectResponse(
+            url=login_location(_back_page(touch)), status_code=status.HTTP_302_FOUND
+        )
     await require_ui_operator(request, session)
     operator = await _routes._resolve_operator(session)
     result, nonce, presence = await _touch_result(
@@ -262,7 +281,7 @@ async def handle_touch_callback(request: Request, *, state: str, idp_error: str 
     response = get_templates().TemplateResponse(
         request,
         "approvals/touch_return.html",
-        {"finish_path": finish_path, "state": state},
+        {"finish_url": f"{_finish_path(touch)}?state={quote(state, safe='')}"},
     )
     response.headers["cache-control"] = "no-store"
     return response
@@ -295,7 +314,7 @@ async def finish_touch(
        sentence of the approve dialog: the request waits.
     """
     _pending, touch, session_id = await _flow_of(request, state, checked=True)
-    if touch.grant_card or touch.request_id != request_id:
+    if touch.grant_card or touch.run_approval or touch.request_id != request_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=AUTHORIZATION_STATE_EXPIRED_DETAIL
         )

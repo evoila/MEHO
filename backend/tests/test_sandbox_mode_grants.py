@@ -74,9 +74,9 @@ _CONNECTOR = "vmware-rest-9.0"
 _CREATOR = "op-admin"
 _BASE = "/api/v1/service-principals/grants"
 
-#: One op id per delete sign. The level, verb and tag signs need a stored
+#: One op id per delete sign. The level and verb signs need a stored
 #: descriptor; the name, the vendor action name and the delete step need
-#: only the op id.
+#: only the op id. Free-form tags are no longer a delete sign.
 _DELETE_SIGNS: dict[str, tuple[str, dict[str, Any] | None]] = {
     "level": (
         "vmware.composite.vm.destroy",
@@ -85,15 +85,6 @@ _DELETE_SIGNS: dict[str, tuple[str, dict[str, Any] | None]] = {
     "verb": (
         "DELETE:/vcenter/vm/{vm}",
         {"source_kind": "ingested", "method": "DELETE", "safety_level": "dangerous"},
-    ),
-    "tag": (
-        "vault.sys.seal",
-        {
-            "source_kind": "typed",
-            "method": "POST",
-            "safety_level": "dangerous",
-            "tags": ["write", "destructive"],
-        },
     ),
     "name": ("vault.sys.policy.delete", None),
     "vendor_action_name": ("POST:/VirtualMachine/{moId}/Destroy_Task", None),

@@ -42,6 +42,7 @@ from tests.test_ui_operations import (
 )
 
 _CONNECTOR = "gh-rest-3"
+_READER = "reader-polls-own-run"
 _OP = "POST:/repos/{owner}/{repo}/issues"
 _FORM = {
     "connector_id": _CONNECTOR,
@@ -439,3 +440,41 @@ def test_every_page_loads_the_run_lock_script() -> None:
     with mock:
         body = client.get("/ui/operations").text
     assert '<script src="/ui/static/src/app/operation-run-lock.js" defer></script>' in body
+
+
+def test_a_reader_polls_its_own_run_and_no_other() -> None:
+    """A Reader's read that runs longer than a second: the dialog may ask for it.
+
+    The Reader sees its own run with its result. A run of another person
+    in the same tenant, a run of a second tenant and an unknown id stay
+    404, so a Reader reads no other result.
+    """
+    _seed_tenant(_TENANT_A, "tenant-a")
+    client, mock, _ = _client_with_role_and_csrf(
+        tenant_id=_TENANT_A, operator_sub=_READER, role=TenantRole.READ_ONLY
+    )
+    other_tenant = uuid.UUID("22222222-2222-2222-2222-222222222223")
+    _seed_tenant(other_tenant, "tenant-reader-b")
+    ok = {"status": "ok", "result": {"number": 7}, "extras": {}}
+    hidden = {"status": "ok", "result": {"secret": "made-up"}, "extras": {}}
+    mine = _seed_run(OperationRunStatus.SUCCEEDED, result=ok, identity_sub=_READER)
+    running = _seed_run(OperationRunStatus.RUNNING, identity_sub=_READER)
+    other_person = _seed_run(OperationRunStatus.SUCCEEDED, result=hidden)
+    other_tenant_run = _seed_run(
+        OperationRunStatus.SUCCEEDED, result=hidden, identity_sub=_READER, tenant_id=other_tenant
+    )
+    with mock:
+        own = client.get(f"/ui/operations/runs/{mine}")
+        still_running = client.get(f"/ui/operations/runs/{running}")
+        refused = [
+            client.get(f"/ui/operations/runs/{run_id}")
+            for run_id in (other_person, other_tenant_run, uuid.uuid4())
+        ]
+
+    assert own.status_code == 200, own.text
+    assert 'data-run-state="finished"' in own.text
+    assert still_running.status_code == 200, still_running.text
+    assert f'hx-get="/ui/operations/runs/{running}"' in still_running.text
+    for response in refused:
+        assert response.status_code == 404, response.text
+        assert "made-up" not in response.text

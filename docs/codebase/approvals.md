@@ -5300,9 +5300,12 @@ today's check.
   `TOUCH_CLOCK_LEEWAY_SECONDS` (1 second, `ui/auth/touch_token.py`)
   before the challenge was made, so a Keycloak clock a little behind
   MEHO does not fail a good touch.
-- **Not yet in this step.** The 24-hour wait for a new passkey (#6219),
-  and run approvals (#6220). Rights changes, standing grants and the
-  command line (#6217) follow below.
+- **Run approvals.** A run approval list with a `dangerous` entry needs
+  the touch too, bound to the run approval id and its ordered entry list
+  (#6220): see [run-approvals.md](run-approvals.md#a-list-with-a-dangerous-entry-needs-a-passkey-touch).
+- **Not yet in this step.** The 24-hour wait for a new passkey (#6219).
+  Rights changes, standing grants and the command line (#6217) follow
+  below.
 
 Tests: `tests/test_approval_touch_required.py` (console),
 `tests/test_api_v1_approvals_touch_required.py` (REST and the service
@@ -6443,10 +6446,21 @@ approval requests). A `read_only` principal
 with `approver=true` passes this first check only: the approve rule then
 refuses it, for an approve and for a reject, because a Reader decides
 nothing. MEHO keeps the flag in the code; no role gives
-it today, and roles that customers define come later. The read
-surfaces (badge / panel / history / detail) stay gated on the BFF session
-alone — any authenticated console session may glance the tenant-scoped
-queue, unchanged. Two invariants are preserved and pinned in
+it today, and roles that customers define come later. Every
+`/ui/approvals*` page and decision POST asks
+`require_ui_approvals_access` (`ui/routes/approvals/access.py`), which
+runs the REST check `require_approvals_access` on the session's login: a
+Reader without the flag gets `403 insufficient_role` on the console pages
+and on a decide click, the same answer as `/api/v1/approvals`. The click
+limit of a decide click (`CountedClickRoute` in `step_limit.py`) runs the
+same check before it counts, so a Reader over the limit still gets `403`
+and never the refused window. The audit row of that attempt still names
+`approve:reader_never` as `approval_rule`, as REST does. The bell badge is the one route that does
+not refuse a Reader: every console page loads it, so it shows a count
+only when `may_read_approvals` holds. When the login cannot be checked
+(the sign-in service does not answer), the badge is an error, never a
+count of 0 that looks like an empty queue. Pinned in
+`test_reader_approval_pages_parity.py`. Two invariants are preserved and pinned in
 `test_ui_approvals.py`: the `sub`-keyed self-approval refusal (#1401) is
 orthogonal to the capability (an approver still cannot decide a request it
 parked), and the capability grants **no other console surface** —

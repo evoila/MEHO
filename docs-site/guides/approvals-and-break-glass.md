@@ -222,6 +222,15 @@ approval sign-in. Only the person who ran the command can use the link,
 in their own tenant, while it lasts. Opening it starts nothing: the
 touch starts when you click **Touch to approve**.
 
+A run approval works the same way. When its operation list holds a
+`dangerous` operation, `meho approvals runs approve` prints the match
+code, a link to the run approval page of the console and the QR code,
+and waits until the list is approved or the link ends. In the console,
+**Approve** on such a list shows the match code and **Touch to approve**.
+The touch names the list as it is: when the list changes before you come
+back, MEHO does not approve. A list with only `safe` and `caution`
+operations keeps the sign-in.
+
 ## Approving with a passkey touch
 
 An admin can turn on a passkey touch for the approvals that matter most.

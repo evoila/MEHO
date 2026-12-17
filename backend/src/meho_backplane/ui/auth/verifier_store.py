@@ -98,12 +98,17 @@ class TouchFlow:
     (#6220): the canonical text of the change the person saw
     (:func:`~meho_backplane.operations.grant_touch.grant_card`). Such a
     flow approves no request; its ``request_id`` is the challenge id.
+
+    ``run_approval`` is true for the touch of a run approval list (#6220):
+    then ``request_id`` is the id of the run approval, and the next step is
+    the one of the run approval page.
     """
 
     challenge_id: uuid.UUID
     request_id: uuid.UUID
     tenant_id: uuid.UUID
     reason: str = ""
+    run_approval: bool = False
     result: str | None = None
     nonce: str = ""
     presence: TouchPresence | None = None
