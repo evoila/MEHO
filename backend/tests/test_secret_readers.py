@@ -350,3 +350,94 @@ def test_forget_drops_the_readers_of_every_secret_reference() -> None:
 
     assert not readers.has_read(first, alice)
     assert not readers.has_read(second, alice)
+
+
+class _Clock:
+    """A clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_a_read_counts_until_the_time_limit_and_not_after() -> None:
+    clock = _Clock()
+    readers = SecretReaders(ttl_seconds=60, clock=clock)
+    target, alice = _Target(), _person("alice")
+    readers.record(target, alice)
+
+    clock.now += 59.9
+    assert readers.has_read(target, alice)
+    clock.now += 0.1
+    assert not readers.has_read(target, alice)
+    assert readers.callers(target) == frozenset()
+
+
+def test_a_new_read_after_the_time_limit_counts_again() -> None:
+    clock = _Clock()
+    readers = SecretReaders(ttl_seconds=60, clock=clock)
+    target, alice = _Target(), _person("alice")
+    readers.record(target, alice)
+    clock.now += 61
+
+    readers.record(target, alice)
+
+    assert readers.has_read(target, alice)
+
+
+def test_record_drops_the_reads_that_are_too_old() -> None:
+    """The list of readers holds only the callers of the last ttl_seconds."""
+    clock = _Clock()
+    readers = SecretReaders(ttl_seconds=60, clock=clock)
+    target = _Target()
+    for n in range(50):
+        readers.record(target, _person(f"old-{n}"))
+    clock.now += 61
+
+    readers.record(target, _person("alice"))
+
+    assert readers.callers(target) == frozenset({("operator", "alice")})
+    assert sum(len(reads) for reads in readers._callers.values()) == 1
+
+
+@pytest.mark.asyncio
+async def test_ensure_read_reads_again_after_the_time_limit() -> None:
+    clock = _Clock()
+    readers = SecretReaders(ttl_seconds=60, clock=clock)
+    target, alice = _Target(), _person("alice")
+    reads: list[str] = []
+
+    async def _read() -> None:
+        reads.append("read")
+
+    await readers.ensure_read(target, alice, _read)
+    await readers.ensure_read(target, alice, _read)
+    clock.now += 60
+    await readers.ensure_read(target, alice, _read)
+
+    assert reads == ["read", "read"]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_read_after_the_time_limit_raises_and_is_not_recorded() -> None:
+    """A Vault right taken away reaches a warm cache: the next read fails closed."""
+    clock = _Clock()
+    readers = SecretReaders(ttl_seconds=60, clock=clock)
+    target, alice = _Target(), _person("alice")
+    readers.record(target, alice)
+    clock.now += 60
+
+    async def _refused() -> None:
+        raise VaultRoleDeniedError("permission denied")
+
+    with pytest.raises(VaultRoleDeniedError):
+        await readers.ensure_read(target, alice, _refused)
+    assert not readers.has_read(target, alice)
+
+
+@pytest.mark.parametrize("ttl", [0, -1.0, float("nan")])
+def test_a_time_limit_that_is_not_more_than_zero_is_refused(ttl: float) -> None:
+    with pytest.raises(ValueError, match="ttl_seconds"):
+        SecretReaders(ttl_seconds=ttl)

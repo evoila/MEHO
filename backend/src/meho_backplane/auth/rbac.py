@@ -53,12 +53,14 @@ from meho_backplane.middleware import verify_jwt_and_bind
 from meho_backplane.settings import get_settings
 
 __all__ = [
+    "HUMAN_ADMIN_REMEDIATION",
     "HUMAN_ONLY_REST_REMEDIATION",
     "authorize_tenant_scope",
     "ensure_human_principal",
     "may_read_approvals",
     "require_approvals_access",
     "require_call_role",
+    "require_human_admin",
     "require_human_principal",
     "require_role",
 ]
@@ -459,6 +461,38 @@ def ensure_human_principal(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=f"human_principal_required: {remediation}",
     )
+
+
+#: Text after ``human_principal_required:`` when a machine login asks for
+#: an admin change on a :func:`require_human_admin` route.
+HUMAN_ADMIN_REMEDIATION: Final[str] = (
+    "this admin change is made by a person: a machine login (agent, service "
+    "or runner) may not make it, also with the tenant_admin role. Sign in as "
+    "a person with the tenant_admin role in the operator console or the meho CLI."
+)
+
+#: The ``tenant_admin`` role check that :func:`require_human_admin` runs.
+_TENANT_ADMIN_CHECK: Final = require_role(TenantRole.TENANT_ADMIN)
+
+
+def require_human_admin(
+    operator: Operator = Depends(verify_jwt_and_bind),
+) -> Operator:
+    """FastAPI dependency: a person with the ``tenant_admin`` role.
+
+    The default check of an admin route that changes data. A machine login
+    (agent, service or runner) gets ``403 human_principal_required`` first,
+    also when its token holds ``tenant_admin``. A person below
+    ``tenant_admin`` gets ``403 insufficient_role``.
+
+    A route that machine logins must reach uses
+    ``require_role(TenantRole.TENANT_ADMIN)`` instead and is named, with
+    its reason, in ``backend/tests/cross/machine_admin_routes.txt``. The
+    test ``tests/cross/test_admin_routes_human_only.py`` fails for an admin
+    route that changes data and has neither.
+    """
+    ensure_human_principal(operator, remediation=HUMAN_ADMIN_REMEDIATION)
+    return _TENANT_ADMIN_CHECK(operator)
 
 
 def require_human_principal(

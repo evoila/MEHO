@@ -53,14 +53,20 @@ caller and target instead (see `docs/architecture/connector-auth.md`).
 - **`caller_id(operator) -> (kind, sub)`** — who the operator is for a
   secret read: `("check-runner", sub)` for the check runner, else
   `("operator", sub)`.
-- **`SecretReaders`** — the callers who have read a target's secret in
-  this process. Keyed on the tenant-unique target key
-  (`target_cache_key`), the target's `secret_ref` and `caller_id`.
+- **`SecretReaders(*, ttl_seconds=900, clock=time.monotonic)`** — the
+  callers who have read a target's secret in this process, in the last
+  `ttl_seconds` (`DEFAULT_READ_TTL_SECONDS`, 15 minutes). Keyed on the
+  tenant-unique target key (`target_cache_key`), the target's `secret_ref`
+  and `caller_id`. A `ttl_seconds` that is not more than `0` raises
+  `ValueError`.
   - `has_read(target, operator) -> bool` — whether the caller has read
-    the target's present secret reference. Always `False` for the system
-    operator.
+    the target's present secret reference in the last `ttl_seconds`. An
+    older read is dropped and counts as no read. Always `False` for the
+    system operator.
   - `record(target, operator)` — remember a passed read. Call it right
-    after the loader returned. The system operator is not recorded.
+    after the loader returned. The system operator is not recorded. It
+    drops the reads of the target that are too old, so the list holds only
+    the callers of the last `ttl_seconds`.
   - `ensure_read(target, operator, read)` — run `read` (the connector's
     credential loader, bound to the target and the operator) once for a
     caller who has not read yet, then record them. The result of `read`
@@ -75,6 +81,21 @@ caller and target instead (see `docs/architecture/connector-auth.md`).
 Every method is synchronous apart from `ensure_read`, and none of them
 awaits while it changes state, so a connector calls them under its own
 cache lock without a second lock.
+
+- **`BaseTokenCache[S, T]`** (`_shared/token_cache.py`, also in the
+  connector kit) — the token cache a connector uses instead of its own
+  dict, lock and `SecretReaders`. One entry per target and secret
+  reference (`target_secret_cache_key`).
+  - `get(target, operator, *, read_secret, login) -> T` — `read_secret`
+    reads the secret under the caller's own login, `login` makes a token
+    from it. A kept token is handed out after the caller's read passed in
+    the last `reader_ttl_seconds`. With none kept, both run and the token
+    is kept. An error of either raises, and nothing is kept for the caller.
+  - A probe (the system operator) runs `read_secret` and `login` every
+    time. Its token is never kept, and it never gets a caller's token, so
+    a probe and a caller never share a vendor login.
+  - `forget(target)` drops every token and read of the target (after the
+    vendor refused the token, or the target changed); `clear()` drops all.
 
 ## Control flow
 
@@ -184,10 +205,12 @@ login. `net.ssh_keyscan` only reads host keys and does not log in.
 
 ## Known issues
 
-- A caller stays recorded until the target changes, the connector closes
-  or the process restarts. A caller whose Vault access is taken away after
-  their read keeps using the cached entry until then. The cached entry
-  itself lives as long today, so this adds no new window.
+- A read counts for `ttl_seconds` (15 minutes by default). A caller whose
+  Vault access is taken away after their read keeps using the cached entry
+  for up to that time; then their next read is refused and they get
+  nothing.
+- The connectors in the table above keep their own caches. Moving them to
+  `BaseTokenCache` is follow-up work, one connector per change.
 - One list per connector instance and process. A deployment with several
   processes keeps one list per process, like the caches it guards.
 
@@ -198,4 +221,5 @@ login. `net.ssh_keyscan` only reads host keys and does not log in.
 - `docs/codebase/connectors-shared-vault-creds.md`, § "Connector cache
   keys" and § "Who may use a cached entry".
 - Tests: `backend/tests/test_secret_readers.py`,
+  `backend/tests/test_token_cache.py`,
   `backend/tests/test_connector_caches_read_per_caller.py`.

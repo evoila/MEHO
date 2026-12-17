@@ -1,5 +1,5 @@
 {
-  "kit_version": "1.18",
+  "kit_version": "1.19",
   "names": {
     "AUTH_REASON_MISSING_RIGHT": {
       "kind": "value",
@@ -7,6 +7,48 @@
     },
     "AuthModel": {
       "kind": "class"
+    },
+    "BaseTokenCache": {
+      "kind": "class",
+      "parts": {
+        "__init__": {
+          "inputs": [
+            "self",
+            "*",
+            "reader_ttl_seconds: float = 900.0",
+            "clock: Callable[[], float] = <built-in function monotonic>"
+          ],
+          "kind": "method",
+          "returns": "None"
+        },
+        "clear": {
+          "inputs": [
+            "self"
+          ],
+          "kind": "method",
+          "returns": "None"
+        },
+        "forget": {
+          "inputs": [
+            "self",
+            "target: TenantScopedTargetLike"
+          ],
+          "kind": "method",
+          "returns": "None"
+        },
+        "get": {
+          "inputs": [
+            "self",
+            "target: TenantScopedTargetLike",
+            "operator: Operator",
+            "*",
+            "read_secret: Callable[[], Awaitable[S]]",
+            "login: Callable[[S], Awaitable[T]]"
+          ],
+          "kind": "method",
+          "returns": "T"
+        }
+      }
     },
     "CALLER_ADDRESS_MARKER": {
       "kind": "value",

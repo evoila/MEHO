@@ -38,6 +38,7 @@ from meho_backplane.connectors._shared.system_operator import (
     is_system_operator,
     synthesise_system_operator,
 )
+from meho_backplane.connectors._shared.token_cache import BaseTokenCache
 from meho_backplane.connectors._shared.vault_creds import (
     OperatorTokenRequiredError,
     VaultCredentialsReadError,
@@ -269,6 +270,7 @@ __all__ = [
     "FILE_REF_PARAMS_SWITCH",
     "SWITCH_MARKER",
     "AuthModel",
+    "BaseTokenCache",
     "Connector",
     "ConnectorAuthError",
     "ConnectorOwnMessage",
@@ -319,6 +321,7 @@ __all__ = [
 #: The parts of a class that the kit promises. For any other class in
 #: ``__all__`` the kit promises only the name; its insides may change.
 _PROMISED_PARTS: dict[str, tuple[str, ...]] = {
+    "BaseTokenCache": ("__init__", "get", "forget", "clear"),
     "HttpConnector": (
         "__init__",
         "auth_headers",

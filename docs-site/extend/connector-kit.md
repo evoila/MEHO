@@ -66,7 +66,7 @@ Your package imports MEHO only through one module:
 import meho_connector_kit as kit
 ```
 
-The kit version this page describes: **1.18**.
+The kit version this page describes: **1.19**.
 
 The names below are the promise. Every other MEHO module is private. It
 can change in any MEHO release, without notice. A module whose path has a
@@ -110,6 +110,7 @@ part that starts with an underscore is private by its name too.
 | Secrets | `strip_credential_value` | Clean a secret value, for example remove a new line at the end. |
 | Secrets | `is_acceptable_auth_model` | Check that the target uses the shared service account login. |
 | Secrets | `target_cache_key` | A cache key for one target that keeps tenants apart. |
+| Secrets | `BaseTokenCache` | Keep one login token per target. Each caller reads the secret as themselves before they get it, again after 15 minutes. A check that runs without a person always logs in on its own. Needs kit 1.19 or higher. |
 | Approvals | `PreviewContext` | What a preview gets: the target, the caller, the inputs and the connector. |
 | Approvals | `PreviewBuilder` | The type of a preview: it shows a person what a change will do, while the change waits for approval. |
 | Approvals | `register_preview_builder` | Register a preview for one operation. |
@@ -224,8 +225,10 @@ operations you register, not `execute`.
   entries with
   `kit.TargetField`, `kit.CredentialWay` and `kit.CredentialField`
   (kit 1.6 or higher).
-- **Caches.** Key a cache you keep across calls, for example a login
-  token, with `kit.target_cache_key(target)`.
+- **Caches.** Keep a login token in a `kit.BaseTokenCache` (kit 1.19 or
+  higher): `await cache.get(target, operator, read_secret=..., login=...)`.
+  Key any other cache you keep across calls with
+  `kit.target_cache_key(target)`.
 - **Clients your package builds.** Every client your package builds itself
   checks the caller's block before each request. See
   [A client your package builds](#a-client-your-package-builds).

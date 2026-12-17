@@ -1,0 +1,69 @@
+# Admin routes that change data and that machine logins (agent, service,
+# runner) with the tenant_admin role may still call. One "METHOD path" per
+# line, under a "## reason" line that says why.
+#
+# The default for an admin route that changes data is
+# Depends(require_human_admin): a person only. Adding a route here is an
+# opt-out that the pull request review must accept.
+# tests/cross/test_admin_routes_human_only.py checks this list against the app.
+
+## Open to machine logins before the human-only default came in (December 2026). Some refuse them in the endpoint for some requests. Moving one to require_human_admin is its own reviewed change.
+DELETE /api/v1/addons/pairings/{name}
+DELETE /api/v1/agent-principals/{name}/revoke
+DELETE /api/v1/agents/grants/{grant_id}
+DELETE /api/v1/agents/{name}
+DELETE /api/v1/broadcast/overrides/{override_id}
+DELETE /api/v1/checks/dashboards/{dashboard_id}
+DELETE /api/v1/connectors/{connector_id}
+DELETE /api/v1/connectors/{connector_id}/operation-overrides/{op_id:path}
+DELETE /api/v1/conventions/{slug}
+DELETE /api/v1/doc_collections/{collection_key}
+DELETE /api/v1/event-sources/{slug}
+DELETE /api/v1/kb/{slug}
+DELETE /api/v1/runner-principals/{name}/revoke
+DELETE /api/v1/scheduler/triggers/{trigger_id}
+DELETE /api/v1/sensors/{sensor_id}
+PATCH /api/v1/agents/{name}
+PATCH /api/v1/checks/dashboards/{dashboard_id}
+PATCH /api/v1/connectors/{connector_id}/classification
+PATCH /api/v1/connectors/{connector_id}/groups/{group_key}
+PATCH /api/v1/connectors/{connector_id}/operations/{op_id:path}
+PATCH /api/v1/conventions/{slug}
+PATCH /api/v1/doc_collections/{collection_key}
+PATCH /api/v1/event-sources/{slug}
+PATCH /api/v1/runbooks/templates/{slug}
+PATCH /api/v1/sensors/{sensor_id}
+PATCH /api/v1/tenants/flight-recorder-policy
+PATCH /api/v1/tenants/mail-recipient-policy
+PATCH /api/v1/tenants/model-prices
+POST /api/v1/addons/pairings
+POST /api/v1/agents
+POST /api/v1/broadcast/overrides
+POST /api/v1/checks/dashboard-files/import
+POST /api/v1/checks/dashboards
+POST /api/v1/connectors/ingest
+POST /api/v1/connectors/{connector_id}/disable
+POST /api/v1/connectors/{connector_id}/enable
+POST /api/v1/connectors/{connector_id}/enable-reads
+POST /api/v1/conventions
+POST /api/v1/doc_collections
+POST /api/v1/doc_collections/{collection_key}/disable
+POST /api/v1/doc_collections/{collection_key}/enable
+POST /api/v1/doc_collections/{collection_key}/probe
+POST /api/v1/event-sources
+POST /api/v1/kb
+POST /api/v1/kb/ingest
+POST /api/v1/policy/classification
+POST /api/v1/policy/classification/preview
+POST /api/v1/runbooks/runs/{run_id}/reassign
+POST /api/v1/runbooks/templates
+POST /api/v1/runbooks/templates/{slug}/deprecate
+POST /api/v1/runbooks/templates/{slug}/discard
+POST /api/v1/runbooks/templates/{slug}/publish
+POST /api/v1/runner-principals/{name}/write-allowlist
+POST /api/v1/scheduler/triggers
+POST /api/v1/sensors
+POST /api/v1/sensors/{sensor_id}/run
+PUT /api/v1/checks/assignment/{runner}
+PUT /api/v1/connectors/{connector_id}/tenant-settings/groups/{group_key}
+PUT /api/v1/connectors/{connector_id}/tenant-settings/operations/{op_id:path}
