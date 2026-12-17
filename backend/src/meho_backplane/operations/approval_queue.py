@@ -2105,8 +2105,9 @@ async def _write_audit_row(
     # a "request" row, the reviewer on a "decision" row), when
     # AUDIT_CLIENT_IDENTITY is on.
     apply_client_block(payload, operator)
-    # The login client and tool of a personal agent who acted.
-    apply_caller_block(payload, operator)
+    # The login client and tool of a personal agent who acted. An approval
+    # row is never the row of an audit query, also when it is about one.
+    apply_caller_block(payload, operator, audit_query=False)
     # The group kinds and the routing entry that an older request stores.
     # MEHO stamps neither on a new request.
     if request.approver_rule is not None:
@@ -2185,6 +2186,7 @@ async def _write_audit_row(
         parent_audit_id = parent_audit_id_var.get()
     row = AuditLog(
         id=audit_id,
+        audit_query=False,
         occurred_at=_now(),
         operator_sub=operator.sub,
         tenant_id=operator.tenant_id,

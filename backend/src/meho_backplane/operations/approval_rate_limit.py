@@ -219,6 +219,7 @@ async def _write_audit_row(operator: Operator, error: ApprovalRateLimitError) ->
                     # of a command line session (``Meho-Session-Id``).
                     agent_session_id=resolve_audit_session_id(),
                     event_class=AuditEventClass.POLICY_DECISION,
+                    audit_query=False,
                     method="APPROVAL",
                     path=RATE_LIMITED_PATH,
                     status_code=429,

@@ -155,7 +155,7 @@ from meho_backplane.audit_cutover import (
     rest_request_is_routine,
     wrapper_row_class,
 )
-from meho_backplane.auth.caller_record import reset_request_caller
+from meho_backplane.auth.caller_record import bound_audit_query, reset_request_caller
 from meho_backplane.auth.client_identity import (
     CLIENT_PAYLOAD_KEY,
     request_client_block,
@@ -477,6 +477,8 @@ def _build_audit_row(
     return AuditLog(
         id=audit_id,
         event_class=event_class,
+        # The route says whether its row is the row of an audit query.
+        audit_query=bound_audit_query(),
         occurred_at=datetime.now(UTC),
         operator_sub=operator_sub,
         actor_sub=resolve_actor_sub(),

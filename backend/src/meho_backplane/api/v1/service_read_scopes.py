@@ -90,6 +90,7 @@ async def set_read_scope(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_READ_SCOPE_OP_IDS["set"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=principal_sub,
         audit_entries=stored_entries(payload),
     )
@@ -112,6 +113,7 @@ async def show_read_scope(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_READ_SCOPE_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = ServiceReadScopeService()
     entry = await service.get(operator.tenant_id, principal_sub)
@@ -140,6 +142,7 @@ async def clear_read_scope(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_READ_SCOPE_OP_IDS["clear"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=principal_sub,
     )
     service = ServiceReadScopeService()

@@ -178,6 +178,7 @@ async def list_doc_collections_endpoint(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_LIST_OP_ID,
         audit_op_class="read",
+        row_is_audit_query=False,
     )
 
     stmt = select(DocCollectionORM).where(

@@ -230,6 +230,7 @@ async def write_agent_tool_row(
             AuditLog(
                 id=audit_id,
                 event_class=_row_class(status_code),
+                audit_query=False,
                 occurred_at=datetime.now(UTC),
                 operator_sub=operator.sub,
                 actor_sub=resolve_actor_sub(),

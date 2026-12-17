@@ -190,6 +190,7 @@ async def write_internal_audit_row(
             actor_sub=actor_sub,
             tenant_id=tenant_id,
             event_class=event_class,
+            audit_query=False,
             method=method,
             path=path,
             status_code=status_code,

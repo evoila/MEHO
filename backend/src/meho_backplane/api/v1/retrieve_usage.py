@@ -114,6 +114,7 @@ def _bind_request_audit_context(
     structlog.contextvars.bind_contextvars(
         audit_op_id="meho.retrieval.usage",
         audit_op_class="audit_query",
+        row_is_audit_query=True,
         audit_surfaces=",".join(surfaces),
         audit_since=since,
         audit_tenant_scope=(

@@ -378,6 +378,7 @@ async def run_agent(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUN_OP_IDS["run"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=name,
     )
     invoker = get_agent_invoker()
@@ -460,6 +461,7 @@ async def list_runs(
     structlog.contextvars.bind_contextvars(
         audit_op_id="agent.list_runs",
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     invoker = get_agent_invoker()
     summaries = await invoker.list_runs(
@@ -486,6 +488,7 @@ async def get_run_status(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUN_OP_IDS["status"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     invoker = get_agent_invoker()
     try:
@@ -546,6 +549,7 @@ async def cancel_run(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUN_OP_IDS["cancel"],
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     invoker = get_agent_invoker()
     try:
@@ -629,6 +633,7 @@ async def run_agent_events(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUN_OP_IDS["events"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_agent_name=name,
     )
     invoker = get_agent_invoker()

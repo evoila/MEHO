@@ -216,6 +216,7 @@ def _stage_audit_row(
         AuditLog(
             id=uuid.uuid4(),
             event_class=AuditEventClass.OPERATION_EXECUTION,
+            audit_query=False,
             occurred_at=datetime.now(UTC),
             operator_sub=operator_sub,
             tenant_id=tenant_id,
