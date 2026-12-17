@@ -28,7 +28,13 @@ import pytest
 from sqlalchemy import select
 
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog, RunApproval, Target
+from meho_backplane.db.models import (
+    AuditLog,
+    EndpointDescriptor,
+    OperationPolicyOverride,
+    RunApproval,
+    Target,
+)
 from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._errors import READ_SCOPE_DENIED_CODE
 from meho_backplane.operations.composite import enforce_subop_policy
@@ -321,3 +327,160 @@ async def test_a_step_under_a_run_approval_that_reads_outside_the_scope_is_refus
     # The guard: the same step on a target inside the scope goes ahead.
     assert await _step(inside, op_id) is None
     assert len(await _covers_used()) == 1
+
+
+# --- One answer of the scope per call ------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cover", ["standing_grant", "run_approval"])
+@pytest.mark.parametrize(
+    ("answers", "status", "covers_used"),
+    [
+        # A person widens the scope while the call is decided: the first answer holds.
+        pytest.param(["outside the read scope", None], "denied", 0, id="widened"),
+        # A person narrows the scope while the call is decided: the first answer holds.
+        pytest.param([None, "outside the read scope"], "ok", 1, id="narrowed"),
+    ],
+)
+async def test_the_scope_is_read_once_and_that_answer_decides_the_cover_and_the_run(
+    inside: uuid.UUID,
+    monkeypatch: pytest.MonkeyPatch,
+    cover: str,
+    answers: list[str | None],
+    status: str,
+    covers_used: int,
+) -> None:
+    """Fails on the first version of this fix: the cover lookup and the run read it apart."""
+    from meho_backplane.operations import _validate
+
+    outside = await _scope(inside)
+    op_id = _CREDENTIAL_READ
+    extra = await _cover(cover, op_id, inside, outside)
+    asked: list[str | None] = []
+
+    async def changing_scope(*, operator: Any, target: Any) -> str | None:
+        del operator, target
+        asked.append(answers[len(asked)])
+        return asked[-1]
+
+    monkeypatch.setattr(_validate, "_service_read_scope_denial", changing_scope)
+
+    called = await _call("rest", op_id, _OUTSIDE, **extra)
+
+    assert called["status"] == status, called
+    assert len(asked) == 1
+    assert len(await _covers_used()) == covers_used
+
+
+# --- What counts as a read ------------------------------------------------------------------------
+
+
+async def _make_get(op_id: str, method: str) -> None:
+    """Give the stored row of *op_id* an HTTP method, as an imported read has."""
+    async with get_sessionmaker()() as session, session.begin():
+        row = await session.scalar(
+            select(EndpointDescriptor).where(EndpointDescriptor.op_id == op_id)
+        )
+        assert row is not None
+        row.method = method
+
+
+async def _raise_to(op_id: str, level: str) -> None:
+    """A tenant admin raises the risk level of *op_id* to *level*."""
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(
+            OperationPolicyOverride(
+                tenant_id=TENANT,
+                product=_PRODUCT["product"],
+                version=_PRODUCT["version"],
+                impl_id=_PRODUCT["impl_id"],
+                op_id=op_id,
+                safety_level=level,
+                set_by_sub="op-admin",
+            )
+        )
+
+
+_GET_READ = "cellbox.box.list"
+_RAISED_READ = "cellbox.box.show"
+
+
+async def _odd_read(kind: str) -> str:
+    """A read whose level says "change": a ``caution`` GET or HEAD, or a raised ``safe`` read."""
+    if kind == "raised_safe":
+        # An open row (it leaves out its facts) with no HTTP method, ``safe`` in code.
+        await _register(_RAISED_READ, "safe")
+        await _raise_to(_RAISED_READ, "caution")
+        return _RAISED_READ
+    await _register(_GET_READ, "caution")
+    await _make_get(_GET_READ, kind)
+    return _GET_READ
+
+
+_ODD_READS = pytest.mark.parametrize("kind", ["GET", "HEAD", "raised_safe"])
+
+
+@pytest.mark.asyncio
+@_ODD_READS
+@pytest.mark.parametrize("cover", ["standing_grant", "run_approval"])
+@pytest.mark.parametrize("in_scope", [False, True], ids=["outside", "inside"])
+async def test_a_read_with_a_change_level_is_refused_under_a_cover_outside_the_scope(
+    inside: uuid.UUID,
+    kind: str,
+    cover: str,
+    in_scope: bool,
+) -> None:
+    """Fails on the first version of this fix for the raised ``safe`` read, outside the scope.
+
+    Inside the scope the cover lets the same read run (the guard).
+    """
+    outside = await _scope(inside)
+    op_id = await _odd_read(kind)
+    extra = await _cover(cover, op_id, inside, outside)
+
+    called = await _call("rest", op_id, _TARGET if in_scope else _OUTSIDE, **extra)
+
+    if in_scope:
+        assert called["status"] == "ok", called
+        assert len(await _covers_used()) == 1
+    else:
+        _assert_refused_by_the_scope(called)
+        assert await _covers_used() == []
+
+
+@pytest.mark.asyncio
+@_ODD_READS
+async def test_a_step_that_reads_with_a_change_level_outside_the_scope_is_refused(
+    inside: uuid.UUID,
+    kind: str,
+) -> None:
+    """Fails on the first version of this fix: the step row in memory has no HTTP method."""
+    outside = await _scope(inside)
+    op_id = await _odd_read(kind)
+    await _run_approval(op_id, inside, outside)
+
+    refused = await _step(outside, op_id)
+    assert refused is not None
+    assert refused.status == "denied"
+    assert refused.extras["error_code"] == READ_SCOPE_DENIED_CODE
+    assert await _covers_used() == []
+
+    assert await _step(inside, op_id) is None
+    assert len(await _covers_used()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cover", ["standing_grant", "run_approval"])
+async def test_a_raised_read_with_a_scope_in_another_tenant_runs_under_the_cover(
+    inside: uuid.UUID,
+    cover: str,
+) -> None:
+    """The scope of the same login name in a second tenant limits nothing here."""
+    outside = await _scope(inside, tenant=_OTHER_TENANT)
+    op_id = await _odd_read("raised_safe")
+    extra = await _cover(cover, op_id, outside)
+
+    called = await _call("rest", op_id, _OUTSIDE, **extra)
+
+    assert called["status"] == "ok", called

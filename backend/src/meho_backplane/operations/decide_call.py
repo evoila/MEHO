@@ -108,7 +108,13 @@ from meho_backplane.auth.permissions import matched_grant, resolve_verdict
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import EndpointDescriptor, PermissionVerdict
 from meho_backplane.operations._preview import has_blast_radius_preview
-from meho_backplane.operations.call_level import call_level, is_open_row, with_stored_facts
+from meho_backplane.operations.call_level import (
+    as_registered,
+    call_level,
+    is_open_row,
+    stored_row_of,
+    with_stored_facts,
+)
 from meho_backplane.operations.card_reads import remembered
 from meho_backplane.operations.role_floors import asker_floor_denial, role_floor_denial
 from meho_backplane.policy.approvals_part import Role, operation_rule_for
@@ -342,6 +348,9 @@ class _Inputs:
     #: The wait reason's words for each run approval that lists the call but
     #: does not cover it; the cover lookup fills it, and the wait reason has the first.
     refused_run_approvals: list[str] = field(default_factory=list)
+    #: The answer of the read scope of a service login, asked once per call: the
+    #: cover lookup and the run read the same answer (:func:`_read_scope_refusal`).
+    read_scope: dict[str, str | None] = field(default_factory=dict)
 
 
 def _ask(inputs: _Inputs, column: str, cover: Cover | None = None) -> ModelAnswer:
@@ -539,7 +548,7 @@ async def _cover(facts: CallFacts, inputs: _Inputs) -> tuple[Cover, str] | None:
     ):
         return None
     # A read the scope refuses is refused at the run (:func:`_run`): the cover is not used.
-    scope_refuses = await _read_scope_refusal(facts, covered=True) is not None
+    scope_refuses = await _read_scope_refusal(facts, inputs, covered=True) is not None
     target_id_str = str(getattr(facts.target, "id", None)) if facts.target is not None else None
     cleared = await _grant_or_run_approval(
         operator=facts.operator,
@@ -640,30 +649,53 @@ async def _answer(
     return stricter(answer, own), cover_reason
 
 
-async def _read_scope_refusal(facts: CallFacts, *, covered: bool) -> str | None:
+def _is_read(descriptor: EndpointDescriptor) -> bool:
+    """True when the call of *descriptor* is a read, for the read scope under a cover.
+
+    A call is a read when its HTTP method is ``GET`` or ``HEAD`` (a ``safe``
+    call with no method), or when its row declares a read that changes
+    nothing. For a step of a multi-step operation the stored row of the
+    step's operation counts. The row as it was registered counts too: a
+    raised level or the level a multi-step operation gives a step never
+    turns a read into a change.
+    """
+    from meho_backplane.operations._validate import _is_mutating
+    from meho_backplane.operations.declared_effects import row_says_read
+
+    row = stored_row_of(descriptor) or descriptor
+    return (
+        not _is_mutating(as_registered(row)) or not _is_mutating(row) or row_says_read(descriptor)
+    )
+
+
+async def _read_scope_refusal(facts: CallFacts, inputs: _Inputs, *, covered: bool) -> str | None:
     """Why the read scope of a service login refuses this call, or ``None``.
 
     The scope is asked for every call of a service login that runs at once.
     Under a standing grant or a run approval (*covered*) it is asked for a
-    read: a cover never widens the targets the login may read. A change under
-    a cover keeps the rules of the cover. A call is a read when its HTTP
-    method is ``GET`` or ``HEAD`` (a ``safe`` call with no method), or when
-    its row declares a read that changes nothing.
+    read (:func:`_is_read`): a cover never widens the targets the login may
+    read. A change under a cover keeps the rules of the cover. The scope is
+    read once per call (:attr:`_Inputs.read_scope`), so the cover lookup and
+    the run never see two different answers.
     """
-    from meho_backplane.operations._validate import _is_mutating, _service_read_scope_denial
-    from meho_backplane.operations.declared_effects import row_says_read
+    from meho_backplane.operations._validate import _service_read_scope_denial
 
     if facts.operator.principal_kind is not PrincipalKind.SERVICE:
         return None
-    if covered and _is_mutating(facts.descriptor) and not row_says_read(facts.descriptor):
+    if covered and not _is_read(facts.descriptor):
         return None
-    return await _service_read_scope_denial(operator=facts.operator, target=facts.target)
+    if "denial" not in inputs.read_scope:
+        inputs.read_scope["denial"] = await _service_read_scope_denial(
+            operator=facts.operator, target=facts.target
+        )
+    return inputs.read_scope["denial"]
 
 
 async def _run(
-    facts: CallFacts, answer: ModelAnswer, cover_reason: str | None, level: LevelInForce
+    facts: CallFacts, answer: ModelAnswer, cover_reason: str | None, inputs: _Inputs
 ) -> CallDecision:
-    denial = await _read_scope_refusal(facts, covered=cover_reason is not None)
+    level = inputs.level
+    denial = await _read_scope_refusal(facts, inputs, covered=cover_reason is not None)
     if denial is not None:
         return _refuse("model:read_scope", denial, level)
     _stamp(answer.rule, "run", level)
@@ -793,5 +825,5 @@ async def decide_call(facts: CallFacts) -> CallDecision:
     if realm and answer.rule != POLICY_NOT_READABLE_WAITS:
         answer = ModelAnswer("wait", REALM_RULE)
     if answer.answer == "run":
-        return await _run(facts, answer, cover_reason, inputs.level)
+        return await _run(facts, answer, cover_reason, inputs)
     return await _wait(facts, answer, inputs, realm=realm)

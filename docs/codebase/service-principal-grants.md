@@ -696,8 +696,12 @@ on a call that would run at once: a `safe` operation, or a read-only
 standing grant or a run approval covers: a cover never widens the targets
 the principal may read (`decide_call._read_scope_refusal`). A read is a
 call with the HTTP method `GET` or `HEAD` (a `safe` call with no method),
-or a call whose row declares a read that changes nothing. The refused
-call does not use the cover: no `approval.decision` row is written. When
+or a call whose row declares a read that changes nothing. The row as it
+was registered counts, and for a step the stored row of the step's
+operation: a raised level or the level a multi-step operation gives a step
+never turns a read into a change (`decide_call._is_read`). The scope is read
+once per call, so the cover lookup and the run use the same answer. The
+refused call does not use the cover: no `approval.decision` row is written. When
 the principal has a scope and
 no entry covers the call's target, the verdict is `deny`. The result has
 `status=denied` and the stable error code `read_scope_denied`; the reason
