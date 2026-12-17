@@ -216,7 +216,7 @@ async def _started_by(
 
 
 def _back_page(touch: TouchFlow) -> str:
-    """The console page the touch belongs to: the request, the run approval or the grants page (#6220)."""
+    """The console page of the touch: the request, the run approval or the grants page (#6220)."""
     if touch.grant_card:
         return GRANT_TOUCH_URL
     if touch.run_approval:
