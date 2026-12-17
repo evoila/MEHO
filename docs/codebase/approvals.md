@@ -3298,6 +3298,13 @@ for the person who asked, not a run. The code is in
     step approved earlier that has not run stops the run with that call.
     Tests: `tests/test_ui_approvals_in_order.py`,
     `cli/internal/cmd/approvals/approve_in_order_test.go`, `reveal_test.go`.
+  - **What the approver reads in the request window.** The window's data
+    has `calls_again` (`render.project_request_to_view`). For such a
+    request the warning above Approve (`data-approval-gate-calls-again`),
+    the confirm of an early step, the confirm of a step after a refused
+    one and the last confirm say that approving runs nothing, in the same
+    words as the in-order window. None of them says "immediately". Tests:
+    `tests/test_approval_surfaces_reveal_secret.py`.
   - **Who runs it.** A hosted agent run that still waits for the approval
     runs it in that wait and gets the answer there. Else the person who
     asked runs it once with its own input, `run_approved_request` (the

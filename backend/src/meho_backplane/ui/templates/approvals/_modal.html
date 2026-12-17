@@ -48,7 +48,9 @@
     A pending row carries a consequence banner (``data-approval-gate="confirm"``)
     whose severity follows the envelope ``safety_level`` (#1855) -- error for
     ``dangerous``, warning otherwise -- naming what each decision does: Approve
-    dispatches the parked write immediately (no un-approve), Deny is terminal
+    dispatches the parked write immediately (no un-approve) -- except for a
+    request that waits for the one who asked (``reveal_secret`` or
+    ``calls_again``), where the approve runs nothing -- Deny is terminal
     (re-file). Both decisions are two-phase: the first click on an armer
     (``type="button"``, Alpine local ``armed`` state) only swaps in a Confirm
     pair; only the Confirm button posts. This mirrors the runbook lifecycle
@@ -99,7 +101,9 @@
 
   Context:
     request               -- dict: id / op_id / connector_id / principal_sub /
-                             principal_act / proposed_effect / reveal_secret / status /
+                             principal_act / proposed_effect / reveal_secret /
+                             calls_again (the answer has a field only the
+                             caller gets, so the approve runs nothing) / status /
                              reviewed_by / work_ref / created_at /
                              decided_at / expires_at / chain (#3596:
                              {work_ref, step, total} or None) /
@@ -1157,9 +1161,12 @@
     {% set blocked_steps = request.chain_blocked %}
     {% set approve_needs_care = out_of_order or blocked_steps %}
     {#- A reveal request does not run when it is approved: the operation
-        runs when the requester fetches the values. Saying "runs at once"
-        here would tell the approver the wrong consequence of the click. -#}
-    {% set runs_on_approve = not request.reveal_secret %}
+        runs when the requester fetches the values. A request whose answer
+        has a field only the caller gets (``calls_again``) does not run
+        either: the person who asked sends the call again. Saying "runs at
+        once" here would tell the approver the wrong consequence of the click. -#}
+    {% set runs_on_approve = not request.reveal_secret and not request.calls_again %}
+    {% set calls_again_step = "When a hosted agent run asked and still waits, it runs in that wait. Else it runs once, when the person who asked sends the call once more." %}
     <div
       role="alert"
       class="alert {{ 'alert-error' if safety in ('dangerous', 'destructive') else 'alert-warning' }} mt-5 items-start"
@@ -1184,11 +1191,17 @@
             does not run when you approve &mdash; there is no un-approve. Denying
             is terminal; the requester must re-file.
           </p>
+          {% if request.calls_again %}
+          <p class="mt-1 text-xs font-semibold [overflow-wrap:anywhere]" data-approval-gate-calls-again>
+            {{ calls_again_step }}
+          </p>
+          {% else %}
           <p class="mt-1 text-xs font-semibold [overflow-wrap:anywhere]" data-approval-gate-reveal-secret>
             Approving lets the requester see the hidden values once: the
             operation runs once, when the person who asked {{ show_value_step }},
             within a short time. The value shows in clear text to them only.
           </p>
+          {% endif %}
         {% endif %}
         {% if out_of_order %}
           <p class="mt-1 text-xs font-semibold [overflow-wrap:anywhere]" data-approval-out-of-order>
@@ -1202,6 +1215,8 @@
             {{ blocked.message }}
             {% if runs_on_approve %}
               If this step needs it, approving now runs this step without it.
+            {% elif request.calls_again %}
+              If this step needs it, it runs without it when the hosted agent run continues or the person who asked sends the call once more.
             {% else %}
               If this step needs it, it runs without it when the requester gets the values.
             {% endif %}
@@ -1334,6 +1349,7 @@
             You are approving step {{ request.chain.step }} of {{ request.chain.total }}
             before the earlier steps.
             {% if runs_on_approve %}This runs at once and cannot be un-approved.
+            {% elif request.calls_again %}This does not run now. {{ calls_again_step }} It cannot be un-approved.
             {% else %}This runs when the requester gets the values, and cannot be un-approved.
             {% endif %}
             If this step needs an earlier step, it may fail.
@@ -1344,6 +1360,9 @@
             {{ blocked.message }}
             {% if runs_on_approve %}
               Approving this step runs it at once and cannot be un-approved.
+            {% elif request.calls_again %}
+              Approving this step runs nothing now. {{ calls_again_step }} It
+              cannot be un-approved.
             {% else %}
               Approving lets the requester get the values; this step runs then, not
               now, and cannot be un-approved.
@@ -1374,7 +1393,9 @@
           Approving runs nothing. <span class="font-mono">{{ request.op_id }}</span>
           via <span class="font-mono">{{ request.connector_id }}</span>{% if safety %}
           at safety level <span class="font-semibold">{{ safety }}</span>{% endif %}
-          runs once, when the person who asked {{ show_value_step }}.
+          {% if request.calls_again %}does not run now. {{ calls_again_step }}
+          {% else %}runs once, when the person who asked {{ show_value_step }}.
+          {% endif %}
           {% endif %}
           There is no un-approve.
           {% if approve_right.self_approval %}
