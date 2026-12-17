@@ -243,6 +243,7 @@
   "tests/test_approval_object_check.py": 5.78,
   "tests/test_approval_outcome_check.py": 3.21,
   "tests/test_approval_params_secret_fields.py": 3.06,
+  "tests/test_approval_params_projection.py": 2.5,
   "tests/test_approval_presence_challenge.py": 3.4,
   "tests/test_approval_queue.py": 6.7,
   "tests/test_approval_rate_limit.py": 8.86,

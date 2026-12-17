@@ -1,5 +1,5 @@
 {
-  "kit_version": "1.18",
+  "kit_version": "1.19",
   "names": {
     "AUTH_REASON_MISSING_RIGHT": {
       "kind": "value",
@@ -364,6 +364,15 @@
       "inputs": [],
       "kind": "function",
       "returns": "Iterator[None]"
+    },
+    "project_approval_params": {
+      "inputs": [
+        "ctx: PreviewContext",
+        "*",
+        "secret_fields: Collection[str] = ()"
+      ],
+      "kind": "function",
+      "returns": "dict[str, Any]"
     },
     "register_connector_catalog": {
       "inputs": [

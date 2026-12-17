@@ -66,7 +66,7 @@ Your package imports MEHO only through one module:
 import meho_connector_kit as kit
 ```
 
-The kit version this page describes: **1.18**.
+The kit version this page describes: **1.19**.
 
 The names below are the promise. Every other MEHO module is private. It
 can change in any MEHO release, without notice. A module whose path has a
@@ -113,6 +113,7 @@ part that starts with an underscore is private by its name too.
 | Approvals | `PreviewContext` | What a preview gets: the target, the caller, the inputs and the connector. |
 | Approvals | `PreviewBuilder` | The type of a preview: it shows a person what a change will do, while the change waits for approval. |
 | Approvals | `register_preview_builder` | Register a preview for one operation. |
+| Approvals | `project_approval_params` | Every input of a call for its preview, with secret inputs hidden, certificates shown by fingerprint and fields, and a digest of what is shown. Needs kit 1.19 or higher. |
 | Approvals | `PermissionPreflight` | The type of a check that runs while a change waits: may the caller make it? |
 | Approvals | `register_permission_preflight` | Register such a check for one operation. |
 | Approvals | `declare_op_classes` | Declare the exact class of an operation whose op id does not tell it: a read whose answer holds a secret (`credential_read`), a change that makes a new credential (`credential_mint`), a change that sets a password, key, token or certificate (`credential_write`), a call that carries or sends a secret but writes none (`credential_use`), or a change whose op id ends in no write word (`write`). Call it at import. Needs kit 1.18 or higher. |
@@ -480,6 +481,18 @@ stops the operation from registering. This needs kit 1.5 or higher:
 **A preview for a change.** Register a preview with
 `kit.register_preview_builder`. It shows the person who approves what the
 change will do. Every `destructive` operation needs one.
+
+Build the preview from `kit.project_approval_params(ctx)`, not from a few
+inputs picked by hand: an input you leave out is still sent, and the person
+who approves never sees it. The helper keeps every input and hides only what
+must stay hidden. A secret-named input (`password`, `client_secret`, ...) and
+each key you name in `secret_fields=` shows `***REDACTED***`. A PEM
+certificate shows its SHA-256 fingerprint, subject, issuer, alternative
+names and validity dates; a private key shows `***REDACTED***`. PEM text it
+cannot read raises `ValueError`, so the approval shows "preview unavailable"
+and never a half view. The answer is `{"params": ..., "params_digest":
+"sha256:..."}`; the digest names exactly what the approver saw. It needs kit
+1.19 or higher.
 
 When your preview gives the "what else is affected" block (the
 `blast_radius` key with `object`, `children` and `irreversibility`), say so

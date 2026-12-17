@@ -4382,6 +4382,14 @@ The per-op preview is opt-in via a builder registry in
   `async (PreviewContext) -> dict | None` callable for an op-id.
   `PreviewContext` carries the resolved connector instance + descriptor +
   operator + target + params.
+  `project_approval_params(ctx, *, secret_fields=())`
+  (`operations/approval_params.py`, in the connector kit) gives a builder
+  every param instead of a hand-picked few: secret-named params and
+  `secret_fields` show `***REDACTED***`, PEM certificates show SHA-256,
+  subject, issuer, SANs and validity, private keys are hidden, and PEM it
+  cannot read raises (so the card says "preview unavailable"). It returns
+  `{"params", "params_digest"}`, the digest a plain SHA-256 of the
+  projection's canonical JSON (no secret in it; `params_hash` binds those).
   `register_preview_builder_switch(op_id, enabled)` (core only, not in
   the connector kit) puts the builder behind a switch for the caller's
   side only: with `enabled()` false, the preview the caller gets back
