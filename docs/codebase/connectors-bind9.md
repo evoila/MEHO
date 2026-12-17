@@ -268,9 +268,12 @@ Layout mirrors the record write ops:
   `argocd.ops_write_preview`) via a side-effect import in `bind9/__init__.py`.
   Builds the `blast_radius` block (object = the exact record; children = its
   current sibling values; `irreversibility="recreatable"` — a DNS record can
-  be re-added from the captured rdata). Declines (→ park refused
-  `blast_radius_required`) when the zone is unmanaged or the zonefile is
-  unreadable.
+  be re-added from the captured rdata). It reads the zone file the way the
+  delete does: with sudo, under the server lock. When the zone is unmanaged,
+  the zone file cannot be read or parsed, or the params are not a record the
+  delete accepts, it raises: the park is refused `blast_radius_required` and
+  the reason names the cause (`the preview builder failed: ...`). It returns
+  no block only when there is no connector or target to read.
 
 All refusal envelopes carry `status` / `deleted=False` / `guidance` — the
 `vm.destroy` structured-refusal shape. See the approvals-plane note in
@@ -315,8 +318,7 @@ orthogonal — `record.remove` stays `write` there, the same class as
   sharing the `_resolve_zone_and_read` preamble. Builds the whole-name
   `blast_radius` block (object = the `dns_name`; children = every current A and
   AAAA value; `irreversibility="recreatable"`; `match_count` = total values
-  that die). Declines (→ park refused `blast_radius_required`) when the zone is
-  unmanaged or the zonefile is unreadable.
+  that die). Reads and fails like the delete builder above.
 
 An agent wanting to retire a *single* record (one value, not the whole name)
 is directed to `record.delete` by the op's `llm_instructions`.
@@ -381,12 +383,13 @@ These reads run as the SSH login, without sudo:
 `bind9.config.show` (`realpath`, then `cat`); `bind9.zone.list`
 (`named-checkconf -p`); `bind9.zone.read` (`named-checkconf -p`, then
 `cat`); the zone lookup of `bind9.record.add`, `bind9.record.remove`
-and `bind9.record.delete` (`named-checkconf -p`); the preview of
-`bind9.record.delete` (`cat`); the topology read (`named-checkconf
+and `bind9.record.delete` (`named-checkconf -p`); the topology read (`named-checkconf
 -p`, then `cat` of each zone file); and the health check
 (`named-checkconf -p`). A file that MEHO creates has mode 640 and owner
 `root:bind`, so these reads need the SSH login to be in the group
-`bind`.
+`bind`. The previews of `bind9.record.delete` and `bind9.record.remove`
+read the zone file with sudo under the server lock, like the writes, so a
+delete can wait for approval even when the SSH login is not in `bind`.
 
 ### Two writes at the same time
 
