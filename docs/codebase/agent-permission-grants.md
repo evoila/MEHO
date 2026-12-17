@@ -104,7 +104,7 @@ api/v1/agent_grants.py → require_role(TENANT_ADMIN) + require_human_principal
          ▼
 AgentGrantService.grant()
   ├── _validate_op_pattern()
-  ├── _validate_target_scope()
+  ├── validate_target_scope()
   ├── _validate_expires_at()
   └── INSERT agent_permission row
          │
@@ -353,9 +353,11 @@ one step. When the row has another verdict it raises
 
 **Passkey touch (#6220).** With `APPROVAL_PRESENCE_TOUCH=required`, create,
 elevate and revoke answer `401` `touch_required` with `touch_url`
-`/ui/grants`, for every login: a REST call carries no passkey touch. The
-people-only check still runs first on create and elevate. With `off` or
-`observe` nothing changes. See "Console surface" for where the touch is
+`/ui/grants`, for every person: a REST call carries no passkey touch. The
+people-only check still runs first on create and elevate. On revoke a
+machine login gets `403` `human_principal_required` before the touch rule,
+for any verdict, because it cannot make a touch. With `off` or `observe`
+nothing changes. See "Console surface" for where the touch is
 made.
 
 ## MCP surface
@@ -412,8 +414,11 @@ say to use the Permission grants page.
 The start of the touch (`POST /ui/grants/touch/start`) checks the posted
 card first (`_check_card` in `ui/routes/grants.py`): it must be a grant
 change in MEHO's own form (kind `agent` or `service`, action `create` or
-`revoke`, no other keys, create fields the create form accepts, a UUID
-grant id), and a revoke must name a grant of the tenant. Else 422 or 404.
+`revoke`, no other keys, create fields the create form accepts, an agent
+target that is `*`, empty or a UUID, a UUID grant id), and a revoke must
+name a grant of the tenant. Else 422 or 404. The create form checks the
+agent target the same way before it makes the challenge row, so a target
+the grant service refuses gets the form back with 422 and no row.
 Every new card is counted with the touch start limit before its challenge
 row is made (`render_grant_touch_card`); over the limit the answer is 429
 (503 when MEHO cannot count) and no row is made. No answer of the start

@@ -156,10 +156,8 @@ def test_a_machine_login_is_still_refused_as_today(
     """The people-only rule runs first on the routes that have it; the touch rule after."""
     response = _call(method, path, body, sub="service:bot", principal_kind="service")
 
-    assert response.status_code in (401, 403), response.text
-    if method == "POST":
-        assert response.status_code == 403
-        assert response.json()["detail"].startswith("human_principal_required")
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"].startswith("human_principal_required")
     assert asyncio.run(_grant_rows()) == (0, 0)
 
 

@@ -31,7 +31,7 @@ from meho_backplane.agents.grant_schemas import (
     AgentGrantRead,
     GrantVerdict,
 )
-from meho_backplane.agents.grants import AgentGrantService
+from meho_backplane.agents.grants import AgentGrantService, validate_target_scope
 from meho_backplane.agents.grants import GrantValidationError as AgentGrantValidationError
 from meho_backplane.auth.operator import Operator, TenantRole, is_human_principal
 from meho_backplane.db.engine import get_sessionmaker
@@ -344,6 +344,8 @@ async def _create(
                     "expires_at": _iso(expires_at),
                 }
             )
+            # Before the touch card, so a target the grant service refuses makes no challenge row.
+            validate_target_scope(payload.target_scope)
         elif kind == "service":
             payload = ServiceGrantCreate.model_validate(
                 {
@@ -490,7 +492,8 @@ def _read_change(
 
     A create gives its checked create fields, a revoke its grant id. A
     change that MEHO does not make (another kind or action, other keys,
-    fields the create form refuses, a grant id that is no UUID) raises
+    fields the create form refuses, an agent target that is neither ``*``
+    nor a UUID, a grant id that is no UUID) raises
     :class:`GrantChangeError` 422.
     """
     kind = change.get("kind")
@@ -502,9 +505,12 @@ def _read_change(
     try:
         if action == "revoke":
             return grant_kind, UUID(str(change["grant_id"]))
-        schema = AgentGrantCreate if grant_kind == "agent" else ServiceGrantCreate
-        return grant_kind, schema.model_validate(change["grant"])
-    except (ValidationError, ValueError) as exc:
+        if grant_kind == "service":
+            return grant_kind, ServiceGrantCreate.model_validate(change["grant"])
+        agent_fields = AgentGrantCreate.model_validate(change["grant"])
+        validate_target_scope(agent_fields.target_scope)
+        return grant_kind, agent_fields
+    except (ValidationError, ValueError, AgentGrantValidationError) as exc:
         raise GrantChangeError(422, _CARD_INVALID) from exc
 
 

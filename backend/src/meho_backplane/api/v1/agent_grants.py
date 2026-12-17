@@ -82,7 +82,10 @@ from meho_backplane.agents.grants import (
 )
 from meho_backplane.auth.operator import Operator, TenantRole, is_human_principal
 from meho_backplane.auth.rbac import ensure_human_principal, require_human_principal, require_role
-from meho_backplane.operations.grant_touch import refuse_grant_change_without_touch
+from meho_backplane.operations.grant_touch import (
+    grant_touch_required,
+    refuse_grant_change_without_touch,
+)
 
 __all__ = ["router"]
 
@@ -107,6 +110,12 @@ _REVOKE_NEEDS_PERSON: Final[str] = (
     "Remove it as a person in the operator console, or with "
     "`meho agent grant revoke <grant-id>`. A machine login may remove an "
     "auto-execute grant."
+)
+
+#: The 403 text of a machine login's grant delete with the touch required.
+_REVOKE_NEEDS_TOUCH: Final[str] = (
+    "removing an agent grant needs a person's passkey touch. Remove it as a "
+    "person in the operator console."
 )
 
 _GRANT_OP_IDS: Final[dict[str, str]] = {
@@ -261,10 +270,15 @@ async def revoke_grant(
     grant gets 403 ``human_principal_required`` and stays. The
     revocation is audited via the audit middleware.
 
-    With ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401
-    ``touch_required`` (``detail.touch_url`` is the console page).
+    With ``APPROVAL_PRESENCE_TOUCH=required`` a person gets 401
+    ``touch_required`` (``detail.touch_url`` is the console page), and a
+    machine login gets 403 ``human_principal_required`` for any verdict:
+    it cannot make a passkey touch.
     """
     # After the sign-in and role checks, so a caller without them gets 401/403 first.
+    # A machine login gets its 403 before the touch rule, which names the console page.
+    if grant_touch_required():
+        ensure_human_principal(operator, remediation=_REVOKE_NEEDS_TOUCH)
     refuse_grant_change_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["revoke"],

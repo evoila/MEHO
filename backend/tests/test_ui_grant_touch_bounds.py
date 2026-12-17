@@ -15,6 +15,9 @@
 * Only a person who is a tenant admin starts or finishes a grant touch.
 * The flow of an approval touch is refused on the next step of a grant
   touch (400).
+* An agent grant whose target is neither ``*`` nor a UUID is refused
+  (422) before any challenge row is made, on the create form and on the
+  start of the touch, as the grant service refuses it.
 * ``_apply_change`` answers a change MEHO does not make with 422, not 500.
 """
 
@@ -31,7 +34,7 @@ import pytest
 import respx
 
 from meho_backplane.auth.operator import PrincipalKind, TenantRole
-from meho_backplane.db.models import ServicePrincipalGrant
+from meho_backplane.db.models import AgentPermission, ServicePrincipalGrant
 from meho_backplane.operations.grant_touch import grant_card
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.routes import SESSION_COOKIE_NAME
@@ -192,6 +195,72 @@ def test_a_revoke_card_for_an_unknown_grant_is_404_and_makes_no_row() -> None:
 
     assert response.status_code == 404, response.text
     assert len(_challenges()) == 1
+
+
+# ---------------------------------------------------------------------------
+# An agent grant target the grant service refuses
+# ---------------------------------------------------------------------------
+
+_AGENT_FORM = {
+    "kind": "agent",
+    "principal_sub": "agent:recon",
+    "op": "vault.kv.*",
+    "target_scope": "",
+    "verdict": "deny",
+    "expires_at": "",
+}
+
+#: The checked fields of the agent create form above, as a card carries them.
+_AGENT_FIELDS: dict[str, Any] = {
+    "principal_sub": "agent:recon",
+    "op_pattern": "vault.kv.*",
+    "target_scope": None,
+    "verdict": "deny",
+    "expires_at": None,
+}
+
+_BAD_TARGET_SCOPES = ["not-a-uuid", "all", " ", "*,*", "11111111-1111-1111-1111"]
+
+
+@pytest.mark.parametrize("target_scope", _BAD_TARGET_SCOPES)
+def test_an_agent_create_with_a_bad_target_is_422_and_makes_no_row(target_scope: str) -> None:
+    touch = _GrantTouch()
+
+    response = touch.post("/ui/grants/create", {**_AGENT_FORM, "target_scope": target_scope})
+
+    assert response.status_code == 422, response.text
+    assert "not a valid UUID" in response.text
+    assert "grant-touch-match-code" not in response.text
+    assert _challenges() == []
+    assert _count(AgentPermission) == 0
+
+
+@pytest.mark.parametrize("target_scope", ["", "*", str(uuid.uuid4())])
+def test_an_agent_create_with_a_good_target_opens_the_card(target_scope: str) -> None:
+    touch = _GrantTouch()
+
+    response = touch.post("/ui/grants/create", {**_AGENT_FORM, "target_scope": target_scope})
+
+    assert response.status_code == 200, response.text
+    assert "grant-touch-match-code" in response.text
+    assert len(_challenges()) == 1
+    assert _count(AgentPermission) == 0
+
+
+@pytest.mark.parametrize("target_scope", _BAD_TARGET_SCOPES)
+def test_a_card_with_a_bad_agent_target_is_422_at_the_start_and_makes_no_row(
+    target_scope: str,
+) -> None:
+    touch = _GrantTouch()
+    challenge_id, _card = _open_card(touch)
+    card = grant_card("agent", "create", fields={**_AGENT_FIELDS, "target_scope": target_scope})
+
+    response = touch.start_grant(challenge_id, card)
+
+    assert response.status_code == 422, response.text
+    assert "HX-Redirect" not in response.headers
+    assert len(_challenges()) == 1
+    assert _count(AgentPermission) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -410,6 +479,11 @@ def test_an_approval_touch_sent_to_the_grant_finish_is_400(
         {"kind": "agent", "action": "elevate", "grant": {}},
         {"kind": "service", "action": "create", "grant": "x"},
         {"kind": "service", "action": "create"},
+        {
+            "kind": "agent",
+            "action": "create",
+            "grant": {**_AGENT_FIELDS, "target_scope": "not-a-uuid"},
+        },
         {},
     ],
     ids=[
@@ -419,6 +493,7 @@ def test_an_approval_touch_sent_to_the_grant_finish_is_400(
         "other-action",
         "fields-not-an-object",
         "no-fields",
+        "agent-target-not-a-uuid",
         "empty",
     ],
 )
