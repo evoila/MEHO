@@ -1573,6 +1573,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#what-a-reader-can-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a Reader can do
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#more-than-one-tenant" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3839,6 +3850,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#what-a-reader-can-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a Reader can do
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#more-than-one-tenant" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5238,6 +5260,25 @@ design of the role groups is in the
 <a href="https://github.com/evoila/meho/blob/main/docs/decisions/login-role-groups.md">login groups decision record</a>.
 The rules are in the
 <a href="https://github.com/evoila/meho/blob/main/docs/decisions/approval-groups-and-self-approval.md">decision record on approval groups</a>.</p>
+<h3 id="what-a-reader-can-do">What a Reader can do<a class="headerlink" href="#what-a-reader-can-do" title="Permanent link">&para;</a></h3>
+<p>A person in <strong><code>MEHO-Readers</code></strong> reads. Over REST, MCP (<code>call_operation</code>,
+<code>preview_operation</code>) and the web console call form, a Reader may call an
+operation, and the policy decides as for every caller:</p>
+<ul>
+<li>a <code>safe</code> read runs at once;</li>
+<li>a read above <code>safe</code> waits for a person, for example a read of a stored
+  secret;</li>
+<li>a change is refused with <code>insufficient_role</code> and one plain sentence.
+  MEHO stores no approval request and runs nothing.</li>
+</ul>
+<p>A Reader's agent gets the same answers. <code>meho policy explain</code> gives a
+Reader the answer that the call would give.</p>
+<p>A Reader does not see approval requests, approves nothing, makes no
+grant and changes no setting. The approval pages of the web console and
+<code>/api/v1/approvals</code> both answer a Reader with <code>403 insufficient_role</code>;
+the bell shows a Reader no count. A Reader also does not search the
+operation list: to call, the Reader needs the operation id, for example
+from a person with the Operator role.</p>
 <h3 id="more-than-one-tenant">More than one tenant<a class="headerlink" href="#more-than-one-tenant" title="Permanent link">&para;</a></h3>
 <p>A person can be in role groups of several tenants, one group per
 tenant. Each extra tenant gets its own three groups,
