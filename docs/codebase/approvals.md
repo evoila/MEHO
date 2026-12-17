@@ -6277,6 +6277,13 @@ handle), says in plain words when there is no result yet, and shows the
 adds a `Run output:` line naming that command once the run is done, and
 the parked hint of every call that waits for approval names it too.
 
+Before any sign-in, a one-id `approve` reads the request
+(`beforeApprove` in `approve.go`). When the request is not pending
+(approved, rejected, withdrawn or expired), it names the status and
+stops with `unexpected_response` (exit 4, the same as the 409 that MEHO
+would send). No browser opens, no passkey link is made and no decision
+is sent. `reject` still sends its decision and shows MEHO's answer.
+
 `approve` uses the approval sign-in (#3979, #5515,
 `approval_signin.go`). The stored `meho login` token never approves, so
 the CLI does not try it. Before the first approve of a run it asks
