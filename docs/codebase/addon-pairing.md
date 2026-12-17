@@ -270,8 +270,8 @@ unit with pairing health. Key types:
 ## Control flow
 
 **Pair** (`POST /api/v1/addons/pairings`, `tenant_admin`, a person only — a
-service, agent or runner login gets 403 `human_principal_required` before
-anything is made):
+service or agent login gets 403 `human_principal_required`, and a runner
+login gets 403 `runner_scope_violation`, before anything is made):
 
 1. Validate the add-on name; `negotiate()` (cheap, side-effect-free — a skew
    rejection never provisions Keycloak).

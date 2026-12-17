@@ -4,10 +4,11 @@
 """Pair and unpair an add-on are for a person only.
 
 Pairing makes a lasting Keycloak login with its own secret, and unpairing
-removes one. A service, agent or runner login that holds ``tenant_admin``
-must get 403 ``human_principal_required`` on both, before Keycloak or the
-database is touched, the same as runner and agent registration. A person
-with ``tenant_admin`` still pairs and unpairs, and the paired add-on's own
+removes one. A service or agent login that holds ``tenant_admin`` must get
+403 ``human_principal_required`` on both (a runner login gets 403
+``runner_scope_violation``), before Keycloak or the database is touched,
+the same as runner and agent registration. A person with ``tenant_admin``
+still pairs and unpairs, and the paired add-on's own
 machine calls (heartbeat, capability list) keep working.
 
 Keycloak admin is monkey-patched so tests need no live Keycloak.
@@ -170,17 +171,18 @@ async def test_machine_tenant_admin_cannot_pair(client: TestClient, kind: str) -
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["service", "agent"])
 @pytest.mark.parametrize("body", [{}, {"name": None}, {"name": 7}, "not-an-object"])
-async def test_machine_pair_with_bad_body_is_still_403(client: TestClient, body: object) -> None:
+async def test_machine_pair_with_bad_body_is_still_403(
+    client: TestClient, body: object, kind: str
+) -> None:
     """A bad body does not turn the refusal into a 422 that hints at the shape."""
     await _seed_tenants()
-    key = make_rsa_keypair("kid-pair-badbody")
+    key = make_rsa_keypair(f"kid-pair-badbody-{kind}")
     with patch(_PATCH_TARGET, _mock_kc_ok()), respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
-        resp = client.post(
-            "/api/v1/addons/pairings", json=body, headers=_machine_admin(key, "agent")
-        )
-    _assert_person_only(resp)
+        resp = client.post("/api/v1/addons/pairings", json=body, headers=_machine_admin(key, kind))
+    _assert_person_only(resp, kind)
 
 
 @pytest.mark.asyncio
