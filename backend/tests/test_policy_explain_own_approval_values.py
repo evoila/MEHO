@@ -192,7 +192,10 @@ async def test_case_b_a_change_of_the_rights_of_one_login(
             for caller in callers
         }
     expected = dict.fromkeys((caller.name for caller in callers), (False, False))
+    # A platform admin may approve their own change of rights in the login
+    # realm, whatever way they asked; the approve itself is web-only.
     expected[PLATFORM_WEB.name] = (True, False)
+    expected[PLATFORM_TOKEN.name] = (True, False)
     assert found == expected
 
 
