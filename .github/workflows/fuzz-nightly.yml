@@ -11,9 +11,8 @@
 #      planted bug run too, so a check that can no longer fail is found.
 #   2. api: Schemathesis sends made-up requests to every route of the
 #      in-process app (backend/tests/fuzz/api_fuzz.py). A 500 is a crash.
-#      Schemathesis is in the `fuzz` dependency group, so this job has its
-#      own install, and the parsers job checks API files with the same
-#      validator the image uses.
+#      Schemathesis is in the `fuzz` dependency group, so only this job
+#      installs it.
 #
 # A crash input must not be public before its fix, and the job log of this
 # public repository is public. So the log shows only how many tests ran and

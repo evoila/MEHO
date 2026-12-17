@@ -2689,6 +2689,24 @@ def test_spec_with_an_unquoted_response_code_is_refused_with_the_fix() -> None:
     assert [proto.op_id for proto in parse_openapi("fuzz.yaml", content=quoted)]
 
 
+def test_metaschema_refusal_keeps_its_shape_when_jsonschema_rs_is_picked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """openapi-spec-validator can switch to jsonschema-rs; MEHO's check does not.
+
+    jsonschema-rs comes with the ``fuzz`` dependency group. Its errors have no
+    ``json_path``, and a number key raises ``ValueError``: both were a 500.
+    """
+    monkeypatch.setenv("OPENAPI_SPEC_VALIDATOR_SCHEMA_VALIDATOR_BACKEND", "jsonschema-rs")
+    with pytest.raises(InvalidSpecError, match="metaschema") as excinfo:
+        parse_openapi("docs:widgets/spec.yaml", content=METASCHEMA_INVALID_RESPONSES_30.read_text())
+    assert "$.paths['/widgets'].get.responses" in str(excinfo.value)
+    content = _SPEC_HEAD + "paths:\n  /a:\n    get:\n      responses:\n"
+    content += "        200: {description: ok}\n"
+    with pytest.raises(InvalidSpecError, match="Put the key in quotes"):
+        parse_openapi("fuzz.yaml", content=content)
+
+
 def test_yaml_spec_with_a_shared_anchor_is_not_recursive() -> None:
     """An anchor used in several places, but not inside itself, still loads."""
     parsed = _decode_spec(

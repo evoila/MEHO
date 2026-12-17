@@ -6,7 +6,7 @@
 Each test plants a known malformed-input bug and runs the same check and
 inputs the real fuzz tests use. The check must fail. A fuzz test that can
 never fail would pass every night and prove nothing. The planted bug for the
-API check is in ``api_fuzz.py``: Schemathesis is in the nightly group only.
+API check is in ``api_fuzz.py``, which only the nightly run collects.
 """
 
 from __future__ import annotations

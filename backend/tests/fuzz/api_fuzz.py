@@ -11,10 +11,10 @@ parsing in front of each route. A 500 fails the run (``no_server_crash``),
 and so does an error the app does not handle: the in-process client raises
 it. Every other status, also a deliberate 503, is an answer.
 
-Nightly only: Schemathesis is in the ``fuzz`` dependency group, which the
-pull request run does not install. The file name has no ``test_`` prefix, so
-the unit sweep does not collect it; pytest collects a file that is named on
-the command line::
+Nightly only: a run of all routes takes minutes. The file name has no
+``test_`` prefix, so the unit sweep does not collect it; pytest collects a
+file that is named on the command line. Schemathesis is in the ``fuzz``
+dependency group::
 
     uv sync --locked --group fuzz
     uv run pytest tests/fuzz/api_fuzz.py

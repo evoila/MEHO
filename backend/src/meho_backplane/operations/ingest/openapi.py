@@ -64,6 +64,7 @@ collision; T1 produces what the spec literally says.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import ipaddress
@@ -79,12 +80,10 @@ import httpx
 import yaml
 from jsonschema.exceptions import ValidationError as _JsonSchemaValidationError
 from jsonschema.exceptions import best_match as _best_schema_error
-from openapi_spec_validator.schemas import (
-    openapi_v30_schema_validator as _oas30_schema_validator,
-)
-from openapi_spec_validator.schemas import (
-    openapi_v31_schema_validator as _oas31_schema_validator,
-)
+from jsonschema.protocols import Validator as _JsonSchemaValidator
+from jsonschema.validators import validator_for as _validator_for
+from openapi_spec_validator.schemas import schema_v30 as _oas30_schema
+from openapi_spec_validator.schemas import schema_v31 as _oas31_schema
 
 from meho_backplane.connectors._shared.pinned_transport import build_pinned_sync_transport
 from meho_backplane.delete_names import (
@@ -1150,6 +1149,18 @@ def _validate_openapi_version(spec: dict[str, Any]) -> None:
         )
 
 
+@functools.cache
+def _metaschema_validator(version: str) -> _JsonSchemaValidator:
+    """The ``jsonschema`` validator of the OpenAPI *version* metaschema.
+
+    Built here, not taken from ``openapi_spec_validator``: that package
+    switches to ``jsonschema-rs`` when it is installed, and its errors have
+    another shape (no ``json_path``, a ``ValueError`` on a number key).
+    """
+    schema = _oas31_schema if version == "3.1" else _oas30_schema
+    return _validator_for(schema)(schema)
+
+
 def _validate_openapi_structure(spec: dict[str, Any]) -> None:
     """Refuse a 3.x document that violates the official OpenAPI metaschema.
 
@@ -1182,11 +1193,7 @@ def _validate_openapi_structure(spec: dict[str, Any]) -> None:
     violations (``paths`` as a list, a non-object ``responses``, a missing
     required field) are refused here.
     """
-    validator = (
-        _oas31_schema_validator
-        if spec.get("openapi", "").startswith("3.1")
-        else _oas30_schema_validator
-    )
+    validator = _metaschema_validator("3.1" if spec.get("openapi", "").startswith("3.1") else "3.0")
     try:
         error: _JsonSchemaValidationError | None = _best_schema_error(validator.iter_errors(spec))
     except TypeError as exc:

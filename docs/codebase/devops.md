@@ -4003,10 +4003,15 @@ Every night the workflow sends made-up input to the parsers and the API of
   `ci` (40 fixed inputs per test). The nightly run uses `nightly` (3000
   random inputs). `api_fuzz.py` has no `test_` prefix, so only the nightly
   run collects it.
-- **Schemathesis is in the `fuzz` dependency group**, not `dev`. It brings
-  `jsonschema-rs`, and `openapi-spec-validator` then checks API files with
-  it instead of `jsonschema`, which the image uses. So only the nightly
-  `api` job installs it (`uv sync --locked --group fuzz`).
+- **Schemathesis is in the `fuzz` dependency group**, not `dev`. The
+  nightly `api` job installs it with `uv sync --locked --group fuzz`; the
+  pull request jobs get it through `--all-groups`. It brings `jsonschema-rs`,
+  which `openapi-spec-validator` then picks. The OpenAPI import builds its
+  own `jsonschema` validator (`_metaschema_validator`), so its refusals keep
+  the same text with or without `jsonschema-rs`.
+- The security fuzz tests of `backend/tests/test_fuzz_*.py` (quoting, path
+  parameters, the address guard, redaction) are separate: they run on every
+  pull request with one fixed setting (`tests/_fuzz_settings.py`).
 - **Crash reports stay private.** The job log shows only the counts. The
   pytest output and the failing inputs are encrypted with the repository
   secret `FUZZ_REPORT_KEY` and kept as a 14-day artifact. Decrypt with
