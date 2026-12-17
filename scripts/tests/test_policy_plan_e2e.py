@@ -700,6 +700,17 @@ class RunnerTest(_RunsTheRunner, unittest.TestCase):
             self.assertIn(f"for {level} has the level safe here", line["note"])
         self.assertFalse([x for x in lines if "for safe has the level" in x["note"]])
 
+    def test_a_stand_in_preview_with_no_registered_level_fails_never_not_covered(self) -> None:
+        for value in (None, "", 7, ["caution"], "extreme"):
+            with self.subTest(value=value):
+                self.install.override = {"preview": {"registered_level": value}}
+                code, _, _, lines = self.run_runner()
+                self.assertEqual(code, 1)
+                line = next(x for x in lines if x["cell"] == "approve:Admin:caution:any_agent")
+                self.assertEqual(line["result"], "fail")
+                self.assertIn("for caution: the preview gave no registered level (", line["note"])
+                self.assertFalse([x for x in lines if "has the level" in x["note"]])
+
     def test_a_missing_stand_in_is_not_covered_never_passed(self) -> None:
         def drop(data: dict[str, Any]) -> None:
             del data["levels"]["caution"]
@@ -2500,6 +2511,30 @@ class MissingAttributeTest(_RunsTheRunner, unittest.TestCase):
                     "registered level (registered_level): expected caution, got (", line["note"]
                 )
                 self.assertNotEqual(line["got"]["registered"], "caution")
+                # A preview line that does not compare the registered level fails too.
+                previews = {cell: x for (cell, way), x in lines.items() if way == "mcp_preview"}
+                self.assertTrue(previews)
+                for cell, x in previews.items():
+                    self.assertEqual(x["result"], "fail", cell)
+                    self.assertIn("registered_level", x["note"], cell)
+                line = lines[("import_no_preview:service_agent", "mcp_preview")]
+                self.assertIn(
+                    "the preview gave no registered level (registered_level): got ", line["note"]
+                )
+                self.assertNotIn("registered", line["got"])
+
+    def test_a_level_in_force_below_the_registered_level_fails_a_line_without_one(self) -> None:
+        # The plan names no registered level for an imported row; MEHO still shows no less in force.
+        self.install.missing = {"import_no_preview": {"shown": "destructive"}}
+        code, _, _, lines = self.run_cases()
+        self.assertEqual(code, 1)
+        note = "level in force (safety_level) dangerous is below the registered level destructive"
+        for caller in ("personal_agent", "service_agent"):
+            line = lines[(f"import_no_preview:{caller}", "mcp_preview")]
+            self.assertEqual((line["result"], line["note"]), ("fail", note))
+            self.assertNotIn("registered", line["got"])
+        failed = [key for key, line in lines.items() if line["result"] == "fail"]
+        self.assertEqual(len(failed), 2)
 
     def test_a_preview_with_no_level_in_force_fails(self) -> None:
         for value in (None, "", 7, ["dangerous"], "extreme"):

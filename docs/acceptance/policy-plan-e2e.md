@@ -206,8 +206,11 @@ carries them, in its reason text (`policy_reason` of a preview,
 `rule model:waits_for_person`. The runner reads only the level word and
 the rule id, and compares each with the plan's row. A right level with
 another rule is a failed line. A waiting answer that names no level in
-force, or no rule, is a failed line too. An answer that runs, and a
-call, carry no level in force in any field. A call line compares the
+force, or no rule, is a failed line too. An answer that runs names no
+level in force in its reason text, and that is all it leaves out: its
+preview still shows `safety_level` and `registered_level`, and the
+checks above still apply.
+A call carries no level in force in any field. A call line compares the
 answer, and the rule on its audit row. A preview or explain line of an
 answer that runs compares the answer.
 

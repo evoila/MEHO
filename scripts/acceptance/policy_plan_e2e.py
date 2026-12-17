@@ -77,9 +77,10 @@ the rule: only the reason text of an answer that waits names them. A
 preview line of a package row also compares ``registered_level`` with the
 level the package registered. A preview shows the level in force as
 ``safety_level``: a preview line fails when it is missing, below
-``registered_level``, or not the level that the reason text names. An answer that runs, and a call, carry no level in
-force: there the line compares the answer, and a call line the rule of its
-audit row.
+``registered_level``, or not the level that the reason text names, and
+when ``registered_level`` is missing. The reason text of an answer that
+runs names no level in force, and a call carries none: there the line
+compares the answer, and a call line the rule of its audit row.
 
 A "who approves" case whose request can never wait (the cases say so) is
 "proven by test": no run can cover it, and its note names the tests in the
@@ -232,7 +233,7 @@ _LEVEL_IN_FORCE = re.compile(r"\(level in force: ([a-z]+); ")
 _REASONS_IN_REASON = re.compile(r"\(level in force: [a-z]+; (?P<reasons>[^;()]*); rule ")
 _RULE_IN_REASON = re.compile(r"; rule ([a-z]+:[a-z_]{1,60})\)(?:$|; )")
 _LEVELS = ("safe", "caution", "dangerous", "destructive")
-#: The ways in whose answer is a preview: it shows ``safety_level`` and ``registered_level``.
+#: The ways whose answer is a preview: it shows ``safety_level`` and ``registered_level``.
 _PREVIEW_WAYS = ("rest_preview", "mcp_preview")
 _SOURCE_KINDS = ("typed", "ingested", "composite")
 _EXTERNAL_RAISES = frozenset(
@@ -731,6 +732,11 @@ class Runner:
             got = reply.body.get("registered_level") if problem is None else None
             if problem is not None:
                 self._level_problem[level] = _Failed(f"{op.op_id} for {level}: {problem}")
+            elif got not in self.levels:
+                self._level_problem[level] = _Failed(
+                    f"{op.op_id} for {level}: the preview gave no registered level "
+                    f"({shape(got, self.levels)})"
+                )
             elif got != level:
                 self._level_problem[level] = (
                     f"the stand-in operation {op.op_id} for {level} has the level "
@@ -2073,10 +2079,14 @@ def _level_reasons(reason: Any) -> tuple[str, ...] | None:
 def _shown_level(line: Line, body: Mapping[str, Any]) -> str:
     """The level in force a preview shows (``safety_level``); a missing or low one fails *line*.
 
-    MEHO never shows a level in force below the registered level.
+    MEHO never shows a level in force below the registered level. Every
+    preview shows ``registered_level``: a line that does not compare it still
+    fails when it is missing.
     """
     shown = shape(body.get("safety_level"), _LEVELS)
-    registered = line.got.get("registered")
+    registered = shape(body.get("registered_level"), _LEVELS)
+    if "registered" not in line.expected and registered not in _LEVELS:
+        line.fail(f"the preview gave no registered level (registered_level): got {registered}")
     if shown not in _LEVELS:
         line.fail(f"the preview gave no level in force (safety_level): got {shown}")
     elif registered in _LEVELS and _LEVELS.index(shown) < _LEVELS.index(registered):
