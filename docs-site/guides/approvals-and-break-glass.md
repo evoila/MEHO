@@ -190,6 +190,38 @@ Admin approves your change of rights, a normal session is enough.
 Without a browser (for example over SSH), the command prints the sign-in
 link and stops. Approve in the console instead.
 
+### When the approve needs your passkey
+
+When the server setting `APPROVAL_PRESENCE_TOUCH` is `required`, a
+`dangerous` or `destructive` request is approved only with a passkey
+touch in the web console. `meho approvals approve` then opens **no**
+sign-in for that request. It hands the approve over to the console:
+
+1. It shows the request, a 6-character **match code** in large letters,
+   a link to the touch page, and the same link as a QR code.
+2. It opens the link in your browser when it can. You can also scan the
+   QR code with your phone. Any device where you are signed in to the
+   console works.
+3. On the touch page, check that it shows the same match code. Type a
+   reason there if you want one (`--reason` is not sent with the link),
+   then click **Touch to approve** and touch your passkey.
+4. The command asks MEHO every 3 seconds and prints how the request
+   ended, the same way as any approve. It waits at most until the link
+   has ended (`APPROVAL_PRESENCE_TOUCH_VALID_SECONDS`, 120 seconds by
+   default) plus one minute.
+
+The command exits non-zero when the request was not approved: someone
+rejected it, it ended, or the link ended before the touch. Run it again
+for a new link and a new match code. With `--no-wait` (one id only) it
+prints the link and exits at once; check the request later with
+`meho approvals show <id>`.
+
+With several ids or `--in-order`, each such request gets its own link,
+in order. `safe` and `caution` requests in the same run keep the
+approval sign-in. Only the person who ran the command can use the link,
+in their own tenant, while it lasts. Opening it starts nothing: the
+touch starts when you click **Touch to approve**.
+
 ## Approving with a passkey touch
 
 An admin can turn on a passkey touch for the approvals that matter most.
@@ -198,29 +230,31 @@ Hello or a security key) right before you approve. The touch names the
 one request you approve. Keycloak checks the touch. MEHO stores no
 passkeys.
 
-!!! note "What the touch does today"
+!!! note "Recorded or required"
 
-    Today the touch is **recorded, not required**. The sign-in check
-    decides, as it does without the touch. A failed or skipped touch
-    never blocks the approval: the audit row says what happened. A
-    later release adds a mode where the touch decides. Then this
-    section will say so.
+    With `observe` the touch is **recorded, not required**. The sign-in
+    check decides, as it does without the touch. A failed or skipped
+    touch never blocks the approval: the audit row says what happened.
+    With `required` the touch decides: a `dangerous` or `destructive`
+    request is approved only with a good touch that names it.
 
 ### Which approvals ask for it
 
 - An approve of a `dangerous` or `destructive` request in the
   approval window of the web console.
-- Only while an admin has set `APPROVAL_PRESENCE_TOUCH` to `observe`
-  (see [For admins: turn the touch on](#for-admins-turn-the-touch-on)).
+- Only while an admin has set `APPROVAL_PRESENCE_TOUCH` to `observe` or
+  `required` (see [For admins: turn the touch on](#for-admins-turn-the-touch-on)).
 
 These approvals do not ask for a touch:
 
 - `safe` and `caution` approvals.
 - A reject, at any risk level.
-- The in-order approve of a change ticket (**Approve step k and go
-  on**). It approves with the sign-in check only.
-- An approve on the command line or over REST. These work as described
-  in [Approve on the command line](#approve-on-the-command-line).
+- With `observe`: the in-order approve of a change ticket (**Approve
+  step k and go on**), and an approve on the command line or over REST.
+  These approve with the sign-in check only. With `required`, the
+  in-order list stops at a `dangerous` or `destructive` step, and the
+  command line hands the approve over to a touch link (see
+  [When the approve needs your passkey](#when-the-approve-needs-your-passkey)).
 
 ### Approve in the console
 
@@ -240,7 +274,8 @@ These approvals do not ask for a touch:
    your passkey touch."
 
 If you cancel on the sign-in page, MEHO approves with the sign-in check,
-and the audit row says the touch did not finish. If the match code has
+and the audit row says the touch did not finish. With `required`, a
+cancel or a failed touch approves nothing: click **Approve** again. If the match code has
 run out when you click **Touch to approve**, the card comes back with a
 new match code. Check it and click again.
 
@@ -249,16 +284,19 @@ above: the phone's passkey does the touch. A tap on the notification
 of a waiting approval opens the approvals page
 (see [MEHO on your phone and laptop](phone-and-laptop.md)).
 
-**On the command line.** The command line runs no touch today. To
-approve with a touch, open the request in the console on any device
-where you are signed in: `https://<meho-host>/ui/approvals`. A phone
-works best.
+**On the command line.** With `required`, `meho approvals approve`
+prints a link to the touch page and a QR code for it (see
+[When the approve needs your passkey](#when-the-approve-needs-your-passkey)).
+With `observe` the command line runs no touch. To approve with a touch,
+open the request in the console on any device where you are signed in:
+`https://<meho-host>/ui/approvals`. A phone works best.
 
 ### Without a passkey
 
-The touch card has a part for this. Use **Approve without a passkey**:
-it is the normal approve, and the sign-in check decides. The audit row
-then has no touch.
+With `observe`, the touch card has a part for this. Use **Approve
+without a passkey**: it is the normal approve, and the sign-in check
+decides. The audit row then has no touch. With `required` the card has
+no such button: add a passkey first, or ask another person to approve.
 
 To add a passkey, open your account page,
 `https://<meho-host>/auth/realms/meho/account`, and follow
@@ -317,9 +355,10 @@ extraEnv:
 |---|---|
 | `off` (default) | No touch. Nothing changes for anyone. A touch that started before is not accepted. |
 | `observe` | A console approve of a `dangerous` or `destructive` request runs the touch. The touch is recorded; the sign-in check decides. |
+| `required` | A `dangerous` or `destructive` request is approved only with a good touch that names it, in the console, over REST and on the command line. REST answers `401` with the link of the touch page. |
 
 Any other value stops the start of MEHO with a message that names the
-setting. `required`, where the touch decides, is not in this release.
+setting.
 `GET /ready` shows the value as `approval_queue.presence_touch`.
 
 `APPROVAL_PRESENCE_TOUCH_VALID_SECONDS` sets how long a match code is

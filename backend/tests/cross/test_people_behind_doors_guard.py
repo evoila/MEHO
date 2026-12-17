@@ -143,15 +143,18 @@ def test_the_single_request_doors_reach_the_shared_check() -> None:
     assert "_right" in _calls(approval_rights.approve_right)
     assert "_right" in _calls(approval_rights.approve_right_any_status)
     assert "check_may_decide" in _calls(approval_rights._right)
-    shared = _calls(approval_queue.check_may_decide)
+    # The door turns the login into values and asks the one function.
+    assert {"deciding_person", "may_decide"} <= _calls(approval_queue.check_may_decide)
+    assert "approval_relation" in _calls(approval_queue.deciding_person)
+    shared = _calls(approval_queue.may_decide)
     assert {
-        "_check_reviewer_role",
+        "_check_person_may_decide",
         "check_rights_change_approval",
         "check_grant_approval",
         "_check_approve_rule",
         "_check_approver_role_floor",
     } <= shared
-    assert {"approval_relation", "may_approve"} <= _calls(approval_queue._check_approve_rule)
+    assert "may_approve" in _calls(approval_queue._check_approve_rule)
     relation = _calls(approval_queue.approval_relation)
     assert {"is_person_behind", "people_behind_unknown"} <= relation
 
@@ -164,6 +167,8 @@ def test_the_reject_asks_the_function_of_the_approve_and_no_check_of_its_own() -
     assert "_load_pending" in _calls(approval_queue._load_pending_for_approval)
     own_checks = {
         "_check_reviewer_role",
+        "_check_person_may_decide",
+        "may_decide",
         "check_rights_change_approval",
         "check_grant_approval",
         "_check_approve_rule",

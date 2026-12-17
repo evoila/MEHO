@@ -15,8 +15,10 @@ are stand-ins that count their runs, one per kind of change:
   the rule does not lean on the risk level;
 * a multi-step operation.
 
-A walk over every REST route that does not only read, and over every MCP
-tool, checks that a Reader stores nothing and runs nothing on any of them.
+A Reader's preview goes on to the policy gate, which refuses the change
+with the same sentence. A walk over every REST route that does not only
+read, and over every MCP tool, checks that a Reader stores nothing and runs
+nothing on any of them.
 The console doors are in ``test_reader_change_refused_console.py``.
 """
 
@@ -39,7 +41,7 @@ from sqlalchemy import func, select
 
 from meho_backplane.auth.delegation import ACTOR_SUB_KEY
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
-from meho_backplane.auth.rbac import require_operator_for_call
+from meho_backplane.auth.rbac import require_call_role
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
@@ -91,7 +93,8 @@ _READ_OP = "vault.reader.plain_read"
 _RUNS: list[str] = []
 
 _ANSWER = f"{READER_CHANGE_CODE}: {READER_CHANGE_SENTENCE}"
-_PLAIN_MCP = "forbidden: 'call_operation' requires a higher role"
+#: How MCP ``call_operation`` answers a call with no arguments: the role passes, the arguments fail.
+_NO_ARGUMENTS = "tools/call 'call_operation': arguments failed input"
 _REST_BODY = {"detail": READER_CHANGE_CODE, "message": READER_CHANGE_SENTENCE}
 
 
@@ -556,9 +559,10 @@ async def test_a_reader_rest_call_of_each_kind_gets_the_code_and_the_sentence(
 
 
 @pytest.mark.usefixtures("kinds")
-async def test_a_reader_rest_preview_keeps_its_answer(
+async def test_a_reader_rest_preview_of_a_change_shows_the_refusal(
     client: tuple[httpx.AsyncClient, Any],
 ) -> None:
+    """The preview door lets a Reader in; the policy gate refuses the change."""
     ac, key = client
 
     response = await ac.post(
@@ -567,8 +571,11 @@ async def test_a_reader_rest_preview_keeps_its_answer(
         headers=_reader_tokens(key)["person"],
     )
 
-    assert response.status_code == 403, response.text
-    assert response.json() == {"detail": "insufficient_role"}
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["policy_verdict"], body["policy_reason"]) == ("deny", _ANSWER), body
+    assert not body.get("preview_hash"), body
+    await _assert_nothing_stored_or_run()
 
 
 @pytest.fixture
@@ -624,7 +631,8 @@ async def test_a_reader_mcp_call_of_each_kind_gets_the_code_and_the_sentence(
     preview = await _mcp_call(
         ac, "preview_operation", {"connector_id": _CONNECTOR, "op_id": _KINDS["write_caution"][0]}
     )
-    assert preview["error"]["message"] == "forbidden: 'preview_operation' requires a higher role"
+    content = preview["result"]["structuredContent"]
+    assert (content["policy_verdict"], content["policy_reason"]) == ("deny", _ANSWER), preview
     await _assert_nothing_stored_or_run()
 
 
@@ -727,8 +735,8 @@ async def test_the_walk_finds_a_route_that_runs_a_change_for_a_reader(
 def _change_tool(name: str) -> bool:
     """A write tool that needs the ``operator`` role.
 
-    ``call_operation`` looks the operation up first: its answer to a call
-    that names no operation is the plain one.
+    ``call_operation`` takes every role and looks the operation up first: a
+    call that names no operation fails the check of its arguments.
     """
     entry = get_tool(name)
     assert entry is not None
@@ -757,7 +765,7 @@ async def test_the_walk_over_every_mcp_tool(
             problems.append(f"{name}: a Reader stored or ran something")
         if _change_tool(name) and body.get("error", {}).get("message") != _ANSWER:
             problems.append(f"{name}: {str(body)[:120]}")
-        if name == "call_operation" and body["error"]["message"] != _PLAIN_MCP:
+        if name == "call_operation" and not body["error"]["message"].startswith(_NO_ARGUMENTS):
             problems.append(f"{name}: {str(body)[:120]}")
 
     assert problems == []
@@ -765,7 +773,6 @@ async def test_the_walk_over_every_mcp_tool(
 
 #: The ``POST`` routes that only read: their ``operator`` door is ``reads_only``.
 _READ_ROUTES = (
-    "/api/v1/operations/preview",
     "/api/v1/search_docs",
     "/api/v1/ask_docs",
     "/api/v1/read_docs",
@@ -779,6 +786,7 @@ def test_the_rest_walk_reads_the_role_door_of_each_route() -> None:
     """The walk reads the ``operator`` door of each route, so its check can fail.
 
     The general call route has its own door, which looks the operation up.
+    The preview route lets every role in; the policy gate decides.
     """
     routes = {route.path: route for _method, _path, route in _change_routes()}
     doors = {path: _role_checks(route) for path, route in routes.items()}
@@ -786,8 +794,9 @@ def test_the_rest_walk_reads_the_role_door_of_each_route() -> None:
     for path in _READ_ROUTES:
         assert doors[path] == [(TenantRole.OPERATOR, True)], path
     call_doors = [d.call for d in routes["/api/v1/operations/call"].dependant.dependencies]
-    assert require_operator_for_call in call_doors
+    assert require_call_role in call_doors
     assert doors["/api/v1/operations/call"] == []
+    assert doors["/api/v1/operations/preview"] == [(TenantRole.READ_ONLY, False)]
 
 
 @pytest.mark.parametrize("path", _READ_ROUTES)

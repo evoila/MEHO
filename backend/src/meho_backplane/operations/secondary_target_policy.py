@@ -68,6 +68,7 @@ __all__ = [
     "SecondaryTargetWrite",
     "act_binding",
     "approved_agent_requester",
+    "approved_requester",
     "approved_requester_sub",
     "approved_requester_subject",
     "bind_approved_requester",
@@ -507,6 +508,18 @@ def approved_agent_requester() -> tuple[Operator | None, str | None] | None:
     if requester is None:
         return None
     if requester.kind != PrincipalKind.AGENT.value and requester.act is None:
+        return None
+    return approved_requester()
+
+
+def approved_requester() -> tuple[Operator | None, str | None] | None:
+    """The bound requester of any kind (a person, a service login, an agent), else ``None``.
+
+    Returns ``(principal, act)`` as :func:`approved_agent_requester` does:
+    *principal* is ``None`` when the card has no readable record.
+    """
+    requester = _approved_requester_var.get()
+    if requester is None:
         return None
     return _rebuilt_asker(requester), requester.act
 

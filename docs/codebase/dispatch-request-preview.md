@@ -236,13 +236,15 @@ preview_dispatch(operator, connector_id, op_id, target, params)
         ▼
 {status: ok, op_id, connector_id, source_kind, method,
  resolved_path, query, redacted_body, preview_hash,
- safety_level, requires_approval, policy_verdict, policy_reason   ◄── #3973 / #4923
+ safety_level, registered_level, requires_approval,
+ policy_verdict, policy_reason   ◄── #3973 / #4923 / #8077
  [, proposed_effect | plan_shown, plan_note]}
 ```
 
 After the descriptor lookup, every envelope — `ok`, `unavailable`, and the
-`error` statuses after the lookup — gets four more fields (#4923):
-`safety_level` and `requires_approval` from the descriptor, and
+`error` statuses after the lookup — gets the governance fields (#4923):
+`safety_level` (the level in force), `registered_level` (#8077) and
+`requires_approval`, and
 `policy_verdict` / `policy_reason` from the same `policy_gate` the
 dispatcher runs at Step 4, called with `decide_only=True`. The verdict is
 what MEHO would do with this call for this caller and this target:
@@ -314,7 +316,14 @@ the step gate's step check (`stricter_step_check` in
 step's operation stands in for what its handler declares. A declared read step
 whose class writes or makes a credential is checked too
 (`writes_a_credential`), because the step gate makes it wait
-(`apply_step_policy`). A denied step makes the verdict `deny`; a step that
+(`apply_step_policy`). For an agent's call the declared read steps are
+checked too (`declared_read_steps` in `operations/write_steps.py`), each
+at its own level, because an agent grant can ask approval for a read alone
+or refuse it (#8027). A read step counts like a write step: a read step
+that a `deny` grant meets, or that no grant covers, makes the preview
+`deny`, as the step gate refuses it. A step is a read only when
+the connector of its list and the connector of the call both declare it
+one. A denied step makes the verdict `deny`; a step that
 would wait makes it `needs-approval`, and the reason names those steps.
 A step that is itself a multi-step operation with its own list is
 checked the same way, at every level, and each operation only once, so
@@ -442,10 +451,21 @@ ingested preview has no digest and its hash is unchanged. See Redaction.
 
 **Governance fields (#3973 / #4923).** Every envelope whose op resolved
 carries, unhashed: `safety_level` (`safe` / `caution` / `dangerous` /
-`destructive`) and `requires_approval` from the descriptor, `policy_verdict`
+`destructive`), `registered_level` and `requires_approval`, `policy_verdict`
 (`auto-execute` / `needs-approval` / `deny`) from the dispatcher's own
 policy gate for this caller and target, and `policy_reason` (the gate's
 reason, or `null` when it gives none — a person's call that runs at once).
+`safety_level` is the level in force the policy gate decided with, and
+`registered_level` the level of the operation's own row, as the approval
+card holds them: `_level_fields` in `operations/_request_preview.py` fills
+both with the card's own `stamp_card_levels`, so `safety_level` is never
+below `registered_level` (#8077). This holds for every answer: a call that
+runs at once, waits, or is refused. When a refusal comes before the policy
+model and the gate keeps no level (an agent's `deny` grant, for example),
+the preview works out the level with `call_level`, as the gate does; it
+decides nothing. A multi-step operation registered at `caution` with a
+write step previews `safety_level: "dangerous"`, `registered_level:
+"caution"`.
 
 `requires_approval` in the preview is not the stored setting: it is true
 exactly when `policy_verdict` is `needs-approval`, and false for
@@ -453,12 +473,11 @@ exactly when `policy_verdict` is `needs-approval`, and false for
 never disagree. Before evoila/meho#8170 a `caution` operation that a token
 call made wait still showed `requires_approval: false`.
 The CLI prints them as one plain line, for example
-"Risk level: dangerous. This call waits for approval." The level in the
-line is the level in force of the call, which the approval card shows too.
-The CLI reads it from `policy_reason` ("level in force: dangerous"). When
-it differs from `safety_level`, the line names both: "Risk level: dangerous
-(registered at caution)." With no level in force in the reason, the line
-shows `safety_level`. The line names no
+"Risk level: dangerous. This call waits for approval." When the two levels
+differ, the line names both: "Risk level: dangerous (registered at
+caution)." The web console's preview shows the same. An older backplane
+sends no `registered_level`; the CLI then reads the level in force from
+`policy_reason` ("level in force: dangerous"). The line names no
 approver: who may approve depends on the caller's role and the approve
 rule (an admin may approve the own call, an Operator may not), and the
 preview answer does not carry that. `meho policy explain` and

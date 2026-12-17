@@ -41,9 +41,12 @@
     account_url   -- str: the person's account page in Keycloak
     touch_required -- bool: ``APPROVAL_PRESENCE_TOUCH`` is ``required``
     csrf_token    -- str: double-submit token for the two POSTs
+    as_page       -- bool: the page of a link from the command line
+                     (#6217): the card is open, and the person types the
+                     reason on it
 -#}
 {% from "_icons.html" import icon %}
-<dialog id="meho-approvals-modal" class="modal modal-bottom sm:modal-middle" aria-label="Confirm with your passkey">
+<dialog id="meho-approvals-modal" class="modal modal-bottom sm:modal-middle" aria-label="Confirm with your passkey"{% if as_page %} open{% endif %}>
   <div class="modal-box max-w-md" data-testid="approval-touch-card">
     <h3 class="flex items-center gap-2 text-lg font-semibold">
       {{ icon("key-round", class="size-5") }}
@@ -130,7 +133,14 @@
         hx-disabled-elt="find button"
       >
         <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
+        {% if as_page %}
+        <label class="mb-2 block w-full text-sm">
+          <span class="text-subtle">Reason (optional)</span>
+          <textarea name="reason" class="textarea textarea-bordered mt-1 w-full" rows="2" maxlength="2000" data-testid="approval-touch-reason"></textarea>
+        </label>
+        {% else %}
         <input type="hidden" name="reason" value="{{ reason }}">
+        {% endif %}
         <button type="submit" class="btn btn-sm btn-primary gap-1" data-action="touch-to-approve">
           {{ icon("key-round", class="size-4") }}
           Touch to approve

@@ -316,6 +316,14 @@ of `docs-site/guides/policy-file.md`.
   not work out the run lists
   (`build_plan(..., runs_at_once=False)`); its mistakes and warnings are
   the same (`backend/tests/test_policy_agent_rules_plan_perf.py`).
+- A request that decides many operations without the card's loads opens
+  `one_request()` (`operations/card_reads.py`; the card opens it too). In
+  it the gate reads the stored policy files once per tenant
+  (`_policy_documents` in `operations/decide_call.py`) and works out the
+  level once per operation and kind of caller, for a call with no target,
+  no params, and no in-memory raise (`_level`). Nothing is kept after the
+  block, so the next request sees a changed policy or level. The approval
+  table and the small-team parity test ask in one request each.
 - The command line (`printAgents` in `cli/internal/cmd/policy/file.go`):
   `meho policy diff` and the import output print `+ agents: <name>`,
   `~ agents: <name>` and `- agents: <name>` (a rule without a readable
@@ -806,7 +814,11 @@ The level of the check is the highest of these (`checked_level` in
 handler will declare for it. Then the stored row of the step's operation
 stands in: its level, its approval flag and its parameter schema. A write
 step, and a step with no stored row, counts at least at `dangerous`. So
-where MEHO cannot tell, the card gets the higher level. A stored step whose
+where MEHO cannot tell, the card gets the higher level. When the step
+runs, the stored row still counts next to what the handler declares: the
+higher level and either approval flag, and a step with no stored row
+counts at least at `dangerous` (#7998). So the step gate never checks a
+step below the level the preview and the card show. A stored step whose
 open row a call raises names `step_raised_when_called` on the operation.
 When the row of the step is above its level in force, the answer of the
 check names `stored_step_level`.

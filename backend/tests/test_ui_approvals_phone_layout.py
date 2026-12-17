@@ -5,8 +5,8 @@
 
 * The Pending tab lists the requests this person may approve first, each
   with a "Waiting for you" badge. The check is the same one the approve
-  uses. When the person cannot be checked, the list keeps its plain order
-  and marks nothing.
+  uses. When the person cannot be checked, the list is refused and shows
+  no request, as on REST.
 * The decision window opens from the bottom on a phone, and its decision
   bar (Deny / Approve) sticks to the bottom of the window, so the buttons
   are in reach without scrolling.
@@ -26,15 +26,19 @@ from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import pytest
 import respx
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import update
 
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.db.models import ApprovalRequest, ApprovalRequestStatus
 from meho_backplane.operations.approval_queue import ApprovePolicy
+from meho_backplane.ui.auth import SESSION_COOKIE_NAME
 from meho_backplane.ui.routes.approvals import routes
 from meho_backplane.ui.routes.approvals.waiting import WaitingFirstPager
+from tests._console_app import console_app
 from tests.test_ui_approvals import (
     _HX_HEADERS,
     _RESOLVE_OPERATOR,
@@ -42,6 +46,7 @@ from tests.test_ui_approvals import (
     _TENANT_A,
     _authenticated_client,
     _bff_env,  # noqa: F401 -- autouse fixture: pins the BFF env for these tests
+    _checked_operator,  # noqa: F401 -- autouse fixture: a checked operator login by default
     _operator,
     _seed_request,
     _seed_session_sync,
@@ -176,21 +181,32 @@ def test_pending_tab_lists_requests_waiting_for_me_first() -> None:
     assert body.count(_WAITING_BADGE) == 2
 
 
-def test_pending_tab_without_a_checked_person_shows_the_plain_order() -> None:
+@pytest.mark.parametrize(
+    ("failure", "status_code"),
+    [
+        (HTTPException(status_code=401, detail="ui_session_required"), 401),
+        (OSError("down"), 500),
+    ],
+)
+def test_pending_tab_is_refused_when_the_person_cannot_be_checked(
+    failure: Exception, status_code: int
+) -> None:
+    """A session whose login cannot be checked gets an error, never the list of requests."""
     _seed_tenant(_TENANT_A, "tenant-a")
-    _seed_request(
-        tenant_id=_TENANT_A, op_id="older", created_at=datetime(2026, 6, 15, 10, 0, tzinfo=UTC)
-    )
-    _seed_request(
-        tenant_id=_TENANT_A, op_id="newer", created_at=datetime(2026, 6, 15, 11, 0, tzinfo=UTC)
-    )
+    _seed_request(tenant_id=_TENANT_A, op_id="vsphere.vm.create")
+    session_id = _seed_session_sync(tenant_id=_TENANT_A)
+    client = TestClient(console_app(), follow_redirects=False, raise_server_exceptions=False)
+    client.cookies.set(SESSION_COOKIE_NAME, str(session_id))
 
-    for failure in (HTTPException(status_code=401, detail="ui_session_required"), OSError("down")):
-        body = _get_list("/ui/approvals/list?tab=pending", AsyncMock(side_effect=failure))
+    with (
+        respx.mock(assert_all_called=False),
+        patch(_RESOLVE_OPERATOR, new=AsyncMock(side_effect=failure)),
+    ):
+        response = client.get("/ui/approvals/list?tab=pending", headers=_HX_HEADERS)
 
-        assert _row_ops(body) == ["newer", "older"]
-        assert _WAITING_BADGE not in body
-        assert "data-waiting-for-me" not in body
+    assert response.status_code == status_code, response.text
+    assert "vsphere.vm.create" not in response.text
+    assert "approvals-history-rows" not in response.text
 
 
 def test_other_tabs_do_not_mark_waiting_rows() -> None:
@@ -202,7 +218,8 @@ def test_other_tabs_do_not_mark_waiting_rows() -> None:
 
     assert _row_ops(body) == ["pending.one"]
     assert _WAITING_BADGE not in body
-    operator.assert_not_awaited()
+    # Once, for the role check of the page; the waiting-first order asks no second time.
+    operator.assert_awaited_once()
 
 
 def _seed_newer_others_and_one_older_waiting() -> None:

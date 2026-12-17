@@ -43,6 +43,7 @@ from meho_backplane.operations.service_read_scope_schemas import (
 )
 from meho_backplane.operations.service_read_scopes import ServiceReadScopeService
 from meho_backplane.settings import get_settings
+from tests._composite_wait_audit_helpers import store_step_rows
 from tests._confirmed_facts import confirmed_facts
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000049f2")
@@ -221,6 +222,9 @@ async def test_scope_allows_a_and_refuses_b_with_one_audit_row() -> None:
 
     # Through the same gate the composite path runs: the result carries the
     # stable error code, and exactly one ``denied`` audit row is written.
+    # The step's stored row, as an install has one: without it the step gate
+    # counts the step at least ``dangerous`` (#7998).
+    await store_step_rows(_CONNECTOR, (_READ_OP,), level="safe")
     result = await enforce_subop_policy(
         operator=_operator(),
         connector_id=_CONNECTOR,

@@ -171,6 +171,24 @@ def _bff_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     reset_engine_for_testing()
 
 
+@pytest.fixture(autouse=True)
+def _checked_operator() -> Iterator[None]:
+    """Give every session a checked ``operator`` login of the session's own tenant.
+
+    Every ``/ui/approvals*`` route checks the login of the session (the
+    badge too), and these tests have no sign-in service. A test that needs
+    another login patches :data:`_RESOLVE_OPERATOR` itself, inside this
+    one. A Reader's refusal and a login that cannot be checked are covered
+    in ``tests/test_reader_approval_pages_parity.py``.
+    """
+    with patch(
+        _RESOLVE_OPERATOR,
+        new_callable=AsyncMock,
+        side_effect=lambda session: _operator(tenant_id=session.tenant_id),
+    ):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -1430,12 +1448,10 @@ def test_approver_read_only_cannot_reject_via_bff() -> None:
 def test_console_decide_refuses_read_only_without_approver(action: str) -> None:
     """A ``read_only`` principal WITHOUT ``approver`` cannot decide on the console.
 
-    The service ``_check_reviewer_role`` raises ``UnauthorizedApprovalError``,
-    which the BFF maps to a 403 re-rendered in the modal banner. The banner
-    says only that the role is too low: the approver flag lets no Reader
-    decide, so the text does not name it. The row stays pending
-    and nothing re-dispatches — fail-closed, unchanged by #3243. Covers both
-    decision verbs since each runs the gate on its own service call.
+    The role check of the REST approvals plane runs before the click is
+    counted and before the dialog is built, so the answer is ``403
+    insufficient_role``, as on REST, and shows no part of the request. The
+    row stays pending and nothing re-dispatches. Covers both decision verbs.
     """
     _seed_tenant(_TENANT_A, "tenant-a")
     rid = _seed_request(tenant_id=_TENANT_A, principal_sub=_REQUESTER_SUB)
@@ -1458,13 +1474,9 @@ def test_console_decide_refuses_read_only_without_approver(action: str) -> None:
                 headers={CSRF_HEADER_NAME: csrf},
             )
 
-    assert response.status_code == 200, response.text
-    body = response.text
-    assert "403" in body
-    assert "Your role is too low to decide approval requests." in body
-    assert "approver capability" not in body
-    assert "Request approved" not in body
-    assert "Request denied" not in body
+    assert response.status_code == 403, response.text
+    assert response.json() == {"detail": "insufficient_role"}
+    assert "vsphere.vm.create" not in response.text
     assert _request_status(rid) == ApprovalRequestStatus.PENDING.value
     resume_mock.assert_not_awaited()
 
@@ -1508,18 +1520,23 @@ def test_approver_read_only_cannot_self_approve_via_bff() -> None:
 def test_approver_read_only_sees_badge_and_history() -> None:
     """A ``read_only`` + ``approver`` session reaches the read surfaces (AC1).
 
-    The read surfaces (badge / panel / history / detail) gate on the BFF
-    session alone, so an approver-provisioned principal reaches the same
-    tenant-scoped queue the REST list/show routes return. This also pins that
-    the read surfaces stay session-open — a future over-tightening to an
-    operator-role gate would regress here (and would wrongly hide the queue
-    from an approver whose role is ``read_only``).
+    The read surfaces (badge / panel / history / detail) ask the check of
+    the REST approvals plane, which lets in a login with the ``approver``
+    capability, so an approver-provisioned principal reaches the same
+    tenant-scoped queue the REST list/show routes return and the badge
+    shows its count. A check that asked for the ``operator`` role alone
+    would regress here (and would wrongly hide the queue from an approver
+    whose role is ``read_only``).
     """
     _seed_tenant(_TENANT_A, "tenant-a")
     _seed_request(tenant_id=_TENANT_A, op_id="vsphere.vm.create")
     session_id = _seed_session_sync(tenant_id=_TENANT_A)
 
-    with respx.mock(assert_all_called=False):
+    operator = _operator(tenant_id=_TENANT_A, role=TenantRole.READ_ONLY, approver=True)
+    with (
+        respx.mock(assert_all_called=False),
+        patch(_RESOLVE_OPERATOR, new_callable=AsyncMock, return_value=operator),
+    ):
         client = _authenticated_client(session_id)
         badge = client.get("/ui/approvals/badge")
         history = client.get("/ui/approvals/list", headers=_HX_HEADERS)

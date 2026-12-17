@@ -10,7 +10,8 @@ connector. With 10,000 operations a check of a 20-line file took minutes.
 
 * A preview of a file reads the database the same number of times for 500
   operations and for twice as many, also under a change ticket
-  (``Meho-Work-Ref``). The tests count reads, not seconds.
+  (``Meho-Work-Ref``). The tests count reads, not seconds. The stored
+  policy files are read at most twice, for any number of operations.
 * The answers are the same as with one read per question, for two tenants
   with their own overrides, their own copy of a connector and a read scope.
 * ``POST /api/v1/policy/validate`` and ``POST /api/v1/policy/explain`` with
@@ -287,6 +288,24 @@ async def test_a_preview_reads_the_same_number_of_times_for_twice_the_operations
         bigger = await _preview(TENANT)
     assert len(bigger.diff["runs_at_once"]["Admin"]) > 500
     assert len(more) == len(with_step)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("catalog")
+async def test_a_preview_reads_each_policy_file_once(embedding: AsyncMock) -> None:
+    await _seed(embedding)
+    async with get_sessionmaker()() as session, session.begin():
+        session.add(TenantPolicy(tenant_id=TENANT, document={}, set_by_sub="fixture"))
+    with _count_reads() as reads:
+        plan = await _preview(TENANT)
+    await _ops(250, 250)
+    with _count_reads() as more:
+        bigger = await _preview(TENANT)
+    assert plan.mistakes == [] and bigger.mistakes == []
+    policy_reads = [r for r in reads if "FROM tenant_policy" in r]
+    # The card's own read of the two files, and the read of the gate's approve rule.
+    assert len(policy_reads) <= 2, "\n".join(r[:150] for r in policy_reads)
+    assert len([r for r in more if "FROM tenant_policy" in r]) == len(policy_reads)
 
 
 @pytest.mark.asyncio

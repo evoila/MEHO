@@ -20,8 +20,9 @@ import (
 
 // Outcomes of one request of a several-ids approve.
 const (
-	manyApproved = "approved"
-	manySkipped  = "skipped"
+	manyApproved    = "approved"
+	manySkipped     = "skipped"
+	manyNotApproved = "not_approved"
 )
 
 // manyResult is one request of a several-ids approve, for --json.
@@ -129,7 +130,27 @@ func runApproveMany(cmd *cobra.Command, idArgs []string, reason string, jsonOut 
 				res.Outcome, res.Detail = manySkipped, "you did not type yes"
 				break
 			}
-			resp, err := sendDecide(ctx, client, id, body, signIn)
+			// A request that needs a passkey touch gets its own touch link
+			// and is never approved with the sign-in (#6217).
+			out, handled, terr := touchFirst(ctx, cmd, client, backplaneURL, detail, false, reason)
+			var resp *api.DecideApprovalRequestApiV1ApprovalsRequestIdDecidePostResponse
+			if !handled {
+				resp, err = sendDecide(ctx, client, id, body, signIn)
+				if isTouchRequired(err) {
+					out, handled, terr = touchAfter(ctx, cmd, client, backplaneURL, detail, false, reason, true)
+				}
+			}
+			if handled {
+				if terr != nil {
+					printManySummary(cmd, results, jsonOut)
+					return routeTouchError(cmd, backplaneURL, terr, jsonOut)
+				}
+				res.Outcome, res.Request = manyApproved, out.detail
+				if out.notApproved != "" {
+					res.Outcome, res.Detail = manyNotApproved, out.notApproved
+				}
+				break
+			}
 			if err != nil {
 				printManySummary(cmd, results, jsonOut)
 				var noBrowser *auth.NoBrowserError
@@ -156,7 +177,24 @@ func runApproveMany(cmd *cobra.Command, idArgs []string, reason string, jsonOut 
 		}
 	}
 	printManySummary(cmd, results, jsonOut)
+	if n := countOutcome(results, manyNotApproved); n > 0 {
+		// A request handed over to its touch link that was rejected,
+		// expired or whose link ended is a failure, not a skip.
+		return output.RenderError(cmd.ErrOrStderr(), output.Unexpected(fmt.Sprintf(
+			"%d request(s) were not approved after the passkey touch link. The lines above say why.", n)), jsonOut)
+	}
 	return nil
+}
+
+// countOutcome is the number of results with outcome.
+func countOutcome(results []manyResult, outcome string) int {
+	n := 0
+	for _, r := range results {
+		if r.Outcome == outcome {
+			n++
+		}
+	}
+	return n
 }
 
 // manyPipeStop is the result of a request that is not asked about (skip
@@ -184,6 +222,10 @@ func printManyResult(w io.Writer, res manyResult) {
 		fmt.Fprintf(w, "approval_request %s approved\n", res.ID)
 		return
 	}
+	if res.Outcome == manyNotApproved {
+		fmt.Fprintf(w, "approval_request %s not approved: %s\n", res.ID, res.Detail)
+		return
+	}
 	fmt.Fprintf(w, "approval_request %s skipped: %s\n", res.ID, res.Detail)
 }
 
@@ -194,11 +236,9 @@ func printManySummary(cmd *cobra.Command, results []manyResult, jsonOut bool) {
 		_ = output.PrintJSON(cmd.OutOrStdout(), results)
 		return
 	}
-	approved := 0
-	for _, r := range results {
-		if r.Outcome == manyApproved {
-			approved++
-		}
+	fmt.Fprintf(cmd.OutOrStdout(), "\nApproved %d of %d request(s).", countOutcome(results, manyApproved), len(results))
+	if n := countOutcome(results, manyNotApproved); n > 0 {
+		fmt.Fprintf(cmd.OutOrStdout(), " %d not approved.", n)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "\nApproved %d of %d request(s).\n", approved, len(results))
+	fmt.Fprintln(cmd.OutOrStdout())
 }

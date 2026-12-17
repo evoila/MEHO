@@ -181,8 +181,8 @@ def test_a_person_who_is_no_platform_admin_lists_the_tools_of_their_group() -> N
     reader = _McpLogin("Readers").tool_names()
     operator = _McpLogin("Operators").tool_names()
 
-    assert "meho_status" in reader
-    assert not {"call_operation", _ADMIN_TOOL} & reader
+    assert {"meho_status", "call_operation", "preview_operation"} <= reader
+    assert _ADMIN_TOOL not in reader
     assert "call_operation" in operator
     assert _ADMIN_TOOL not in operator
 
@@ -208,7 +208,7 @@ def test_a_machine_login_with_the_platform_admin_claim_lists_the_tools_of_its_gr
     got = _McpLogin("Readers", column=column, platform_admin=True).tool_names()
 
     assert got == plain
-    assert not {"call_operation", _ADMIN_TOOL} & got
+    assert _ADMIN_TOOL not in got
 
 
 # -- tools/call: the role of the tool ------------------------------------------

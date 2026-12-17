@@ -441,9 +441,6 @@ def _asker(operator: Operator, body: PolicyExplainBody) -> Operator:
         )
     if body.principal != "person":
         raise _unprocessable("principal works only with groups.")
-    if operator.effective_tenant_role == TenantRole.READ_ONLY:
-        # The same role the preview and the call need.
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
     if body.via is None:
         return operator
     if not is_human_principal(operator):

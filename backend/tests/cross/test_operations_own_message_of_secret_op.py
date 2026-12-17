@@ -253,8 +253,6 @@ _MARKED_TYPES = {
     "VaultRedirectError",
     # wsfc.witness.set: a fixed sentence with a reason code; no cluster text.
     "WitnessChangeRefusedError",
-    # targets.(un)mark_high_risk: MEHO's refusal of an approved call and its reason code.
-    "ApprovedCallRefusedError",
 }
 
 

@@ -17,6 +17,12 @@ While :func:`card_reads` is open, those reads answer from what it loaded once:
 * the operations the tenant can use: the rows the card asks about;
 * each other answer, kept the first time it is read (:func:`remembered`).
 
+A request that decides many single calls without the card's loads opens
+:func:`one_request`: only the answers of :func:`remembered` are kept, for
+example the stored policy files and the level in force of each operation
+(:mod:`~meho_backplane.operations.decide_call`). Nothing is kept after the
+block, so the next request reads a changed policy or level.
+
 The gate itself does not change: it asks the same questions and gets the
 same answers. Only the place the answers come from changes. Where the
 loaded data cannot answer exactly (another tenant, a key with two rows),
@@ -25,17 +31,18 @@ another tenant is never kept: its operation is read from the database too.
 Nothing is written while it is
 open, so nothing loaded goes stale.
 
-Only the card opens it. Every other call reads the database as before.
+Only the card and the askers that decide many operations open them. Every
+other call reads the database as before.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Hashable, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Hashable, Iterable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Final
 
 from sqlalchemy import or_, select
@@ -49,6 +56,7 @@ __all__ = [
     "card_reads",
     "card_reads_open",
     "card_usable_row",
+    "one_request",
     "remembered",
 ]
 
@@ -65,10 +73,11 @@ class _Reads:
     usable: dict[_Key, EndpointDescriptor]
     #: Keys with more than one row: the database answers them, as before.
     ask_database: set[_Key]
-    kept: dict[Hashable, Any] = field(default_factory=dict)
 
 
 _CURRENT: ContextVar[_Reads | None] = ContextVar("card_reads", default=None)
+#: The answers of :func:`remembered` in the open request, or ``None``.
+_KEPT: ContextVar[dict[Hashable, Any] | None] = ContextVar("card_reads_kept", default=None)
 
 
 def _key(row: EndpointDescriptor | OperationPolicyOverride) -> _Key:
@@ -118,9 +127,27 @@ async def card_reads(
     )
     token = _CURRENT.set(reads)
     try:
-        yield
+        with one_request():
+            yield
     finally:
         _CURRENT.reset(token)
+
+
+@contextmanager
+def one_request() -> Iterator[None]:
+    """Keep the answers of :func:`remembered` while the block runs, for one request.
+
+    Open it around a request that decides many operations and writes
+    nothing. Inside an open request the answers stay the ones kept there.
+    """
+    if _KEPT.get() is not None:
+        yield
+        return
+    token = _KEPT.set({})
+    try:
+        yield
+    finally:
+        _KEPT.reset(token)
 
 
 def card_reads_open() -> bool:
@@ -159,14 +186,14 @@ def card_usable_row(tenant_id: Any, product: str, version: str, impl_id: str, op
 
 
 async def remembered(key: Hashable, load: Callable[[], Awaitable[Any]]) -> Any:
-    """The answer of *load*, read once while :func:`card_reads` is open.
+    """The answer of *load*, read once while :func:`one_request` or :func:`card_reads` is open.
 
-    *key* names the read with all its inputs, the tenant too. With no card
+    *key* names the read with all its inputs, the tenant too. With neither
     open, *load* runs every time.
     """
-    reads = _CURRENT.get()
-    if reads is None:
+    kept = _KEPT.get()
+    if kept is None:
         return await load()
-    if key not in reads.kept:
-        reads.kept[key] = await load()
-    return reads.kept[key]
+    if key not in kept:
+        kept[key] = await load()
+    return kept[key]

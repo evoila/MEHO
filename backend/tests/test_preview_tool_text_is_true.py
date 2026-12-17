@@ -41,6 +41,10 @@ import pytest
 import respx
 
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.connectors.targets.high_risk_ops import (
+    TARGETS_MARK_HIGH_RISK_OP_ID,
+    TARGETS_UNMARK_HIGH_RISK_OP_ID,
+)
 from meho_backplane.connectors.targets.ops import TARGETS_REGISTER_OP_ID
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.mcp import registry as mcp_registry
@@ -53,10 +57,13 @@ from meho_backplane.operations.ingest import ReviewService
 from meho_backplane.operations.level_fit import is_built_in
 from meho_backplane.operations.op_class_of import descriptor_op_class
 from meho_backplane.operations.preview_needs_switch import preview_needs_switch
+from meho_backplane.operations.target_param import declared_target_param
 from meho_backplane.operations.typed_register import clear_typed_op_snapshot
 from meho_backplane.policy.store import connector_id_of
 from meho_backplane.settings import get_settings
+from meho_backplane.targets.caller_view import caller_view
 from tests._agent_grants import give_read_everything
+from tests._targets_helpers import _insert_target
 from tests.approval_table import register_all_descriptors
 from tests.mcp_test_fixtures import build_operator
 from tests.test_effect_sentences import _CASES as _EFFECT_CASES
@@ -195,10 +202,26 @@ def _agent() -> Operator:
 
 
 async def _preview(row: EndpointDescriptor, params: dict[str, Any]) -> dict[str, Any]:
-    target = _FakeTarget(product=row.product, version=row.version, name="t1", host="t1.test")
-    with respx.mock(assert_all_called=False) as router:
+    """The agent preview of *row* with *params*, in the agent's view of the targets.
+
+    An operation that names its target in a param (#8039) gets a stored
+    target of the tenant in that param and no target of its own, as an
+    agent sends it: such an operation finds its target only in the
+    tenant's stored rows.
+    """
+    target: Any = _FakeTarget(product=row.product, version=row.version, name="t1", host="t1.test")
+    declared = declared_target_param(row.op_id)
+    if declared is not None:
+        name = f"t-{uuid.uuid4().hex[:8]}"
+        stored = await _insert_target(
+            tenant_id=_TENANT, name=name, product="vcenter", host=f"{name}.test"
+        )
+        params = {**params, declared.param: str(stored.id) if declared.ids_only else name}
+        target = None
+    operator = _agent()
+    with respx.mock(assert_all_called=False) as router, caller_view(operator):
         answer = await preview_dispatch(
-            operator=_agent(),
+            operator=operator,
             connector_id=connector_id_of(row),
             op_id=row.op_id,
             target=target,
@@ -277,6 +300,8 @@ async def test_an_operation_the_text_promises_a_preview_for_previews_its_valid_i
         assert answer.get("preview_hash"), row.op_id
         checked.append(row.op_id)
     assert set(_EFFECT_CASES) <= set(checked)
+    # Two that name their target in a param: each previews a stored target.
+    assert {TARGETS_MARK_HIGH_RISK_OP_ID, TARGETS_UNMARK_HIGH_RISK_OP_ID} <= set(checked)
     assert len(checked) >= 100
 
 
