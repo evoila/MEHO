@@ -204,11 +204,15 @@ class _RecordingBind9Connector(Bind9Connector):
         checkconf: str = _CHECKCONF,
         zonefile: str = _ZONEFILE,
         sudo_output: str = _SUDO_SUCCESS,
+        plain_cat_denied: bool = False,
+        locked_read_exit: int = 0,
     ) -> None:
         super().__init__()
         self._checkconf = checkconf
         self._zonefile = zonefile
         self._sudo_output = sudo_output
+        self._plain_cat_denied = plain_cat_denied
+        self._locked_read_exit = locked_read_exit
         self.run_calls: list[str] = []
         self.sudo_calls: list[str] = []
         self.read_calls: list[str] = []
@@ -225,6 +229,8 @@ class _RecordingBind9Connector(Bind9Connector):
         if cmd.startswith("named-checkconf"):
             return _proc(self._checkconf)
         if cmd.startswith("cat "):
+            if self._plain_cat_denied:
+                return _proc(stderr=f"{cmd}: Permission denied", exit_status=1)
             return _proc(self._zonefile)
         raise AssertionError(f"unexpected _run_command {cmd!r}")
 
@@ -241,6 +247,8 @@ class _RecordingBind9Connector(Bind9Connector):
         # ``flock``) before the apply; answer that read with the zonefile.
         if "flock -s" in script:
             self.read_calls.append(script)
+            if self._locked_read_exit:
+                return _proc(stderr="cat: No such file or directory", exit_status=1)
             return _proc(self._zonefile)
         self.sudo_calls.append(script)
         return _proc(self._sudo_output)
@@ -670,6 +678,143 @@ async def test_park_refused_without_blast_radius_unmanaged_zone() -> None:
     assert call["status"] == "denied", call
     assert call["extras"]["error_code"] == "blast_radius_required"
     assert recorder.sudo_calls == []
+    assert await _pending_count() == 0
+
+
+async def test_park_refusal_for_unmanaged_zone_names_the_cause() -> None:
+    """The refusal says that no zone on the server owns the name, not only "absent"."""
+    recorder = _RecordingBind9Connector(checkconf=_CHECKCONF_OTHER)
+    await _bootstrap(recorder)
+    await _seed_target()
+
+    requester = _make_operator(sub="op-requester")
+    args = _args()
+    preview = await preview_operation(requester, args)
+    call = await call_operation(requester, {**args, "preview_hash": preview["preview_hash"]})
+
+    assert call["extras"]["error_code"] == "blast_radius_required"
+    assert "no writable bind9 zone resolves for 'web.example.test'" in call["extras"]["reason"]
+    assert "block is absent" not in call["extras"]["reason"]
+
+
+async def test_park_works_when_only_sudo_can_read_the_zonefile() -> None:
+    """B-017: the zone file is not readable by the sign-in user, as on many servers.
+
+    The delete reads the file with sudo under the server lock. The preview
+    used a plain ``cat`` and gave up without a word, so every park was
+    refused ``blast_radius_required``. It now reads the file the same way
+    the delete does, and the call waits for approval with the block.
+    """
+    recorder = _RecordingBind9Connector(plain_cat_denied=True)
+    await _bootstrap(recorder)
+    await _seed_target()
+
+    requester = _make_operator(sub="op-requester")
+    args = _args(params={"fqdn": "api.example.test", "type": "A", "rdata": "192.0.2.11"})
+    preview = await preview_operation(requester, args)
+    assert preview["status"] == "ok", preview
+    call = await call_operation(requester, {**args, "preview_hash": preview["preview_hash"]})
+
+    assert call["status"] == "awaiting_approval", call
+    assert recorder.sudo_calls == []  # nothing written before approval
+    assert recorder.read_calls, "the preview must read the zone file under the lock"
+    async with get_sessionmaker()() as s:
+        row = await s.get(ApprovalRequest, UUID(call["extras"]["approval_request_id"]))
+        assert row is not None
+        blast = dict(row.proposed_effect)["blast_radius"]
+    assert blast["object"] == {
+        "kind": "dns_record",
+        "zone": _ZONE,
+        "name": "api.example.test.",
+        "type": "A",
+        "view": None,
+        "rdata": "192.0.2.11",
+    }
+    assert blast["children"] == [
+        {"kind": "record_value", "type": "A", "rdata": "192.0.2.10"},
+        {"kind": "record_value", "type": "A", "rdata": "192.0.2.11"},
+    ]
+    assert blast["match_count"] == 1
+
+
+async def test_park_refused_with_the_cause_when_the_zonefile_cannot_be_read() -> None:
+    """A failed read refuses the park and says why; the sudo password is never shown."""
+    recorder = _RecordingBind9Connector(locked_read_exit=1)
+    await _bootstrap(recorder)
+    await _seed_target()
+
+    requester = _make_operator(sub="op-requester")
+    args = _args()
+    preview = await preview_operation(requester, args)
+    call = await call_operation(requester, {**args, "preview_hash": preview["preview_hash"]})
+
+    assert call["status"] == "denied", call
+    assert call["extras"]["error_code"] == "blast_radius_required"
+    reason = call["extras"]["reason"]
+    assert reason.startswith("the preview builder failed: RemoteCommandError:")
+    assert "No such file or directory" in reason
+    assert "test-sudo-pwd" not in repr(call)
+    assert recorder.sudo_calls == []
+    assert await _pending_count() == 0
+
+
+@pytest.mark.parametrize(
+    ("params", "error"),
+    [
+        pytest.param({"fqdn": "web.example.test", "type": "CNAME"}, "only supports A / AAAA"),
+        pytest.param({"fqdn": "web.example.test", "type": None}, "only supports A / AAAA"),
+        pytest.param({"fqdn": "web.example.test"}, "only supports A / AAAA"),
+        pytest.param({"fqdn": "", "type": "A"}, "fqdn must be a DNS name"),
+        pytest.param({"fqdn": None, "type": "A"}, "fqdn must be a DNS name"),
+        pytest.param({"fqdn": "web;id.example.test", "type": "A"}, "fqdn must be a DNS name"),
+    ],
+)
+async def test_preview_raises_on_params_the_delete_refuses(
+    params: dict[str, Any], error: str
+) -> None:
+    """Params the delete would refuse give a clear preview error and no remote read."""
+    recorder = _RecordingBind9Connector()
+    with pytest.raises(ValueError, match=error):
+        await _bind9_record_delete_preview(_preview_ctx(recorder, params=params))
+    assert recorder.run_calls == [] and recorder.read_calls == []
+
+
+async def test_preview_raises_on_a_zonefile_that_does_not_parse() -> None:
+    recorder = _RecordingBind9Connector(zonefile="this is not a zone file\n")
+    with pytest.raises(ValueError, match=r"failed to parse zonefile for zone 'example\.test'"):
+        await _bind9_record_delete_preview(
+            _preview_ctx(recorder, params={"fqdn": "web.example.test", "type": "A"})
+        )
+
+
+async def test_preview_without_a_connector_still_declines() -> None:
+    """No connector (a preview that may not read the target): no block, no error."""
+    ctx = PreviewContext(
+        descriptor=MagicMock(op_id=_OP_ID),
+        connector_instance=None,
+        operator=_make_operator(),
+        target=_FakeBind9Target(),
+        params={"fqdn": "web.example.test", "type": "A"},
+        connector_id=_CONNECTOR_ID,
+    )
+    assert await _bind9_record_delete_preview(ctx) is None
+
+
+async def test_second_tenant_cannot_park_a_delete_on_the_first_tenants_target() -> None:
+    """The target name resolves in the caller's tenant only; nothing is read or parked."""
+    recorder = _RecordingBind9Connector()
+    await _bootstrap(recorder)
+    await _seed_target()
+
+    other = _make_operator(sub="op-other-tenant").model_copy(
+        update={"tenant_id": UUID("00000000-0000-0000-0000-000000008017")}
+    )
+    args = _args()
+    preview = await preview_operation(other, args)
+    assert preview["status"] != "ok", preview
+    call = await call_operation(other, {**args, "preview_hash": "0" * 64})
+    assert call["status"] not in {"ok", "awaiting_approval"}, call
+    assert recorder.run_calls == [] and recorder.read_calls == []
     assert await _pending_count() == 0
 
 
