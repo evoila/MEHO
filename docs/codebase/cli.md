@@ -2021,13 +2021,15 @@ narrow-waist contract.
   plain line with the risk level and what MEHO would do with this call
   for this caller and target (#3973 / #4923) — for example "Risk level:
   dangerous. This call waits for approval." The level is the level in
-  force of the call, read from `policy_reason`; when the operation is
-  registered at another level, the line names it too ("Risk level:
-  dangerous (registered at caution)."). The line names no approver:
+  force of the call, from `safety_level`; when the operation is
+  registered at another level (`registered_level`, #8077), the line
+  names it too ("Risk level: dangerous (registered at caution)."). An
+  older backplane sends no `registered_level`; the line then reads the
+  level in force from `policy_reason`. The line names no approver:
   an admin may approve the own call and an Operator may not, and the
   preview answer does not say which. `--json` carries
-  `safety_level`, `requires_approval`, `policy_verdict` and
-  `policy_reason`. The verb exits 1 on a non-ok
+  `safety_level`, `registered_level`, `requires_approval`,
+  `policy_verdict` and `policy_reason`. The verb exits 1 on a non-ok
   envelope (`status="error"` for input faults, `status="unavailable"` for
   a typed/composite op with no literal HTTP request to preview).
 - `meho operation result-query <handle_id> [--offset N] [--limit N] | [--where ...] [--select ...] [--group-by ...] [--aggregate ...] [--order-by ...] [--query-limit N] | [--path <pointer>]`

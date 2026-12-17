@@ -31,7 +31,13 @@ from meho_backplane.api.v1 import operations as operations_api
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.middleware import verify_jwt_and_bind
 
-_GOVERNANCE_FIELDS = ("safety_level", "requires_approval", "policy_verdict", "policy_reason")
+_GOVERNANCE_FIELDS = (
+    "safety_level",
+    "registered_level",
+    "requires_approval",
+    "policy_verdict",
+    "policy_reason",
+)
 _VERDICTS = ["auto-execute", "needs-approval", "deny"]
 _SNAPSHOT = Path(__file__).resolve().parents[2] / "cli" / "api" / "openapi.json"
 

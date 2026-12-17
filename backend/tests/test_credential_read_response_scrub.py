@@ -575,7 +575,9 @@ async def test_preview_of_a_reveal_reports_the_wait_of_the_real_call(
     revealed = await preview_dispatch(
         **call, params={"path": "app/db", "reveal_secret": True}, console_value_page=True
     )
-    assert (revealed["safety_level"], revealed["requires_approval"]) == ("caution", True)
+    # The level in force, as the card of the real call holds it, and the row's own level (#8077).
+    assert (revealed["safety_level"], revealed["requires_approval"]) == ("dangerous", True)
+    assert revealed["registered_level"] == "caution"
     assert revealed["policy_verdict"] == "needs-approval"
     assert revealed["status"] != "error", revealed
 

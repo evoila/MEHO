@@ -4297,6 +4297,9 @@
             ]
           },
           "redacted_body": {},
+          "registered_level": {
+            "type": "string"
+          },
           "requires_approval": {
             "type": "boolean"
           },

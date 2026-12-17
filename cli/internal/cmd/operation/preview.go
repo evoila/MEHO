@@ -56,7 +56,10 @@ type PreviewResult struct {
 	// SafetyLevel / RequiresApproval / PolicyVerdict / PolicyReason are
 	// absent when the op did not resolve and on older backplanes, so all
 	// four stay optional.
-	SafetyLevel      string  `json:"safety_level,omitempty"`
+	SafetyLevel string `json:"safety_level,omitempty"`
+	// RegisteredLevel is the level of the operation's own row; SafetyLevel
+	// is then the level in force (#8077). Absent on older backplanes.
+	RegisteredLevel  string  `json:"registered_level,omitempty"`
 	RequiresApproval *bool   `json:"requires_approval,omitempty"`
 	PolicyVerdict    string  `json:"policy_verdict,omitempty"`
 	PolicyReason     *string `json:"policy_reason,omitempty"`
@@ -160,7 +163,8 @@ func newPreviewCmd() *cobra.Command {
 			"MEHO would do with this call for you and this target: run it at " +
 			"once, wait for approval, or refuse it. The " +
 			"decision is made the same way `meho operation call` makes it, but " +
-			"nothing is written. With --json the fields are `safety_level`, " +
+			"nothing is written. With --json the fields are `safety_level` " +
+			"(the level in force), `registered_level`, " +
 			"`requires_approval`, `policy_verdict` and `policy_reason`.",
 		Args:          cobra.ExactArgs(2),
 		SilenceUsage:  true,
@@ -362,19 +366,25 @@ func printPreviewResult(w io.Writer, connectorID, opID string, r *PreviewResult)
 // backplane). Without a policy_verdict (an older backplane that only sent
 // requires_approval, #3973) the line falls back to the approval flag.
 //
-// The level in the line is the level in force of this call, when the
-// reason of the policy gate names one. An operation can be registered at
-// one level and count at a higher one for this call, for example a
-// multi-step operation with a write step. The approval card shows the
-// level in force, so the line shows it too, and names the registered
-// level next to it when the two differ.
+// The level in the line is the level in force of this call. An operation
+// can be registered at one level and count at a higher one for this call,
+// for example a multi-step operation with a write step. The approval card
+// shows the level in force, so the line shows it too, and names the
+// registered level next to it when the two differ. The backplane sends
+// the level in force in safety_level and the registered level in
+// registered_level (#8077). An older backplane sends only the registered
+// level, and the level in force only in the reason of the policy gate.
 func policyLine(r *PreviewResult) string {
 	if r.SafetyLevel == "" {
 		return ""
 	}
-	line := "Risk level: " + r.SafetyLevel + "."
-	if inForce := levelInForce(r.PolicyReason); inForce != "" && inForce != r.SafetyLevel {
-		line = "Risk level: " + inForce + " (registered at " + r.SafetyLevel + ")."
+	inForce, registered := r.SafetyLevel, r.RegisteredLevel
+	if registered == "" {
+		inForce, registered = levelInForce(r.PolicyReason), r.SafetyLevel
+	}
+	line := "Risk level: " + registered + "."
+	if inForce != "" && inForce != registered {
+		line = "Risk level: " + inForce + " (registered at " + registered + ")."
 	}
 	switch r.PolicyVerdict {
 	case "auto-execute":

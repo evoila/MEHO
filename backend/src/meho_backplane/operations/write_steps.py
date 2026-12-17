@@ -40,6 +40,7 @@ from meho_backplane.operations.governed_subops import governed_subops_for
 __all__ = [
     "WRITE_STEP_LEVEL",
     "WriteStep",
+    "declared_read_steps",
     "declared_write_steps",
     "is_step_row",
     "is_write_step",
@@ -118,10 +119,8 @@ async def is_write_step(
     return not await is_declared_read(tenant_id, connector_id, op_id, session=session)
 
 
-async def declared_write_steps(
-    tenant_id: Any, op_id: str, call_connector_id: str | None = None
-) -> list[WriteStep]:
-    """Every listed write step of *op_id* for *tenant_id*, at every level, each once per list.
+def _declared_steps(op_id: str) -> list[WriteStep]:
+    """Every listed step of *op_id*, at every level, each once per list, reads too.
 
     Every list declared for *op_id* counts
     (:mod:`~meho_backplane.operations.governed_subops`).
@@ -129,10 +128,7 @@ async def declared_write_steps(
     multi-step operation with its own lists (for example a host evacuation
     runs a VM migration, which runs a relocate step). Their steps are listed
     too. Each operation is expanded once, so a list that loops back cannot
-    run forever. Only a write step (:func:`is_write_step`) is on the answer:
-    a step that the connector of its list or *call_connector_id*, the
-    connector of the call, says is a write
-    (:mod:`~meho_backplane.operations.governed_subops`).
+    run forever.
     """
     steps: list[WriteStep] = []
     seen: set[str] = {op_id}
@@ -144,8 +140,7 @@ async def declared_write_steps(
                     # A list that loops back to the operation itself.
                     continue
                 step = WriteStep(surface.connector_id, step_op_id)
-                checked_on = (surface.connector_id, call_connector_id or surface.connector_id)
-                if step not in steps and await _write_on_any(tenant_id, checked_on, step_op_id):
+                if step not in steps:
                     steps.append(step)
                 if step_op_id not in seen:
                     # A step with its own lists: check their steps too.
@@ -154,12 +149,52 @@ async def declared_write_steps(
     return steps
 
 
-async def _write_on_any(tenant_id: Any, connector_ids: tuple[str, str], op_id: str) -> bool:
-    """True when *op_id* is a write step on one of *connector_ids* (:func:`is_write_step`)."""
-    for connector_id in dict.fromkeys(connector_ids):
-        if await is_write_step(tenant_id, connector_id, op_id):
+async def _is_write_for_call(
+    tenant_id: Any, step: WriteStep, call_connector_id: str | None
+) -> bool:
+    """True when the connector of *step*'s list or of the call says the step is a write.
+
+    Each connector is asked for *tenant_id* (:func:`is_write_step`).
+    """
+    for connector_id in dict.fromkeys((step.connector_id, call_connector_id or step.connector_id)):
+        if await is_write_step(tenant_id, connector_id, step.op_id):
             return True
     return False
+
+
+async def declared_write_steps(
+    tenant_id: Any, op_id: str, call_connector_id: str | None = None
+) -> list[WriteStep]:
+    """Every listed write step of *op_id* for *tenant_id*, at every level, each once per list.
+
+    The steps of :func:`_declared_steps`. Only a write step
+    (:func:`is_write_step`) is on the answer: a step that the connector of
+    its list or *call_connector_id*, the connector of the call, says is a
+    write (:mod:`~meho_backplane.operations.governed_subops`).
+    """
+    return [
+        step
+        for step in _declared_steps(op_id)
+        if await _is_write_for_call(tenant_id, step, call_connector_id)
+    ]
+
+
+async def declared_read_steps(
+    tenant_id: Any, op_id: str, call_connector_id: str
+) -> list[WriteStep]:
+    """Every listed step of *op_id* that is no write step for *tenant_id*, in list order.
+
+    The order is the one of :func:`_declared_steps`. A step is a read here
+    only when the connector of its list and *call_connector_id*, the
+    connector of the call, both say so. A read declaration of another
+    version of the connector does not count for the call. These are the
+    steps :func:`declared_write_steps` leaves out.
+    """
+    return [
+        step
+        for step in _declared_steps(op_id)
+        if not await _is_write_for_call(tenant_id, step, call_connector_id)
+    ]
 
 
 async def write_steps(tenant_id: Any, op_id: str) -> list[str]:

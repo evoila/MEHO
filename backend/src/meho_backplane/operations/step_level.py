@@ -33,7 +33,9 @@ the stored row of the step's operation stands in (:func:`_stand_in`): its
 level, its approval flag and its parameter schema. A write step counts at
 least at :data:`~meho_backplane.operations.write_steps.WRITE_STEP_LEVEL`,
 and so does a step with no stored row. So where MEHO cannot tell, the step
-counts at the higher level.
+counts at the higher level. When the step runs, the stored row still
+counts next to what the handler declares: the higher level and either
+approval flag (#7998). So the step gate never checks below the preview.
 """
 
 from __future__ import annotations
@@ -109,21 +111,39 @@ class StepCheck(NamedTuple):
         return LevelInForce(self.level, reasons, self.in_force.always_waits)
 
 
-def _stand_in(row: EndpointDescriptor, stored: EndpointDescriptor | None, *, write: bool) -> None:
-    """Give *row* the values that stand in for what the step's handler declares.
+def _stand_in(
+    row: EndpointDescriptor,
+    stored: EndpointDescriptor | None,
+    *,
+    write: bool,
+    declared: tuple[str, bool] | None = None,
+) -> None:
+    """Give *row* the values of the step's stored row, merged with what its handler declares.
 
     The level, the approval flag and the parameter schema of *stored*, the
-    stored row of the step's operation. A write step and a step with no
-    stored row count at least at
+    stored row of the step's operation. A step with no stored row, and
+    before the step runs a write step, count at least at
     :data:`~meho_backplane.operations.write_steps.WRITE_STEP_LEVEL`. A
-    stored level that is not one of the four counts as ``destructive``.
+    level that is not one of the four counts as ``destructive``.
+
+    *declared* is the level and the approval flag the handler declares when
+    the step runs. Then the higher level counts and either flag makes the
+    step wait, so the live step gate never checks below the preview (#7998).
+    The handler's parameter schema stays.
     """
     levels: list[str] = [WRITE_STEP_LEVEL] if write or stored is None else []
+    approval = False
+    if declared is not None:
+        levels.append(declared[0])
+        approval = bool(declared[1])
     if stored is not None:
-        levels.append(stored.safety_level if stored.safety_level in LEVELS else "destructive")
-        row.requires_approval = bool(stored.requires_approval)
-        row.parameter_schema = stored.parameter_schema or {}
-    row.safety_level = max(levels, key=LEVELS.index)
+        levels.append(stored.safety_level)
+        approval = approval or bool(stored.requires_approval)
+        if declared is None:
+            row.parameter_schema = stored.parameter_schema or {}
+    row.requires_approval = approval
+    known = [level if level in LEVELS else "destructive" for level in levels]
+    row.safety_level = max(known, key=LEVELS.index)
 
 
 def _rules(
@@ -161,9 +181,10 @@ async def step_check(
     """Check the step *op_id* of *connector_id* on *target*; see the module text.
 
     *declared* is the level and the approval flag the handler declares for
-    the step. The step gate passes them, with the step's *params*. With
-    ``None`` the step has not run yet, and the stored row of its operation
-    stands in. *machine* is true for an agent, a service login and a hosted
+    the step. The step gate passes them, with the step's *params*; the
+    stored row of the step's operation still counts, and the higher level
+    wins (#7998). With ``None`` the step has not run yet, and the stored
+    row stands in. *machine* is true for an agent, a service login and a hosted
     agent run. *session* is a database session to read with; without one
     each read opens its own. *seen* holds the operations on the way to the
     step, for a walk over declared steps.
@@ -176,6 +197,8 @@ async def step_check(
         write = await is_write_step(tenant_id, connector_id, op_id, session=session)
         _stand_in(row, stored, write=write)
         rules = _rules(resolved, stored, write=write)
+    else:
+        _stand_in(row, stored, write=False, declared=declared)
     await apply_step_policy(tenant_id=tenant_id, step=row, session=session)
     if params is not None:
         # Some params make a step wait for a person, as for a called operation.

@@ -9874,13 +9874,16 @@ type PreviewOperationResponse struct {
 	// RedactedBody The would-be request body after the connector-boundary redaction pipeline; null when the op declares no body (status=ok).
 	RedactedBody interface{} `json:"redacted_body,omitempty"`
 
+	// RegisteredLevel The risk level of the operation's own registered row. Present whenever `safety_level` is.
+	RegisteredLevel *string `json:"registered_level"`
+
 	// RequiresApproval True when the op is marked as needing a human approval before it runs. Present whenever `safety_level` is.
 	RequiresApproval *bool `json:"requires_approval"`
 
 	// ResolvedPath Fully resolved request path, placeholders substituted and mount prefix applied (status=ok); the op id for a synthetic preview.
 	ResolvedPath *string `json:"resolved_path"`
 
-	// SafetyLevel The op's risk level: safe, caution, dangerous or destructive. Present on every preview whose op resolved (every status except unknown_op / unknown_connector).
+	// SafetyLevel The risk level MEHO decides this call at: safe, caution, dangerous or destructive. It is the level in force, never below `registered_level` (a multi-step operation with a write step counts at least dangerous), also when the call runs at once. Present on every preview whose op resolved (every status except unknown_op / unknown_connector).
 	SafetyLevel *string `json:"safety_level"`
 
 	// SourceKind `ingested`, `typed` or `composite`; absent when the op is unknown.
@@ -16951,6 +16954,14 @@ func (a *PreviewOperationResponse) UnmarshalJSON(b []byte) error {
 		delete(object, "redacted_body")
 	}
 
+	if raw, found := object["registered_level"]; found {
+		err = json.Unmarshal(raw, &a.RegisteredLevel)
+		if err != nil {
+			return fmt.Errorf("error reading 'registered_level': %w", err)
+		}
+		delete(object, "registered_level")
+	}
+
 	if raw, found := object["requires_approval"]; found {
 		err = json.Unmarshal(raw, &a.RequiresApproval)
 		if err != nil {
@@ -17111,6 +17122,13 @@ func (a PreviewOperationResponse) MarshalJSON() ([]byte, error) {
 	object["redacted_body"], err = json.Marshal(a.RedactedBody)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'redacted_body': %w", err)
+	}
+
+	if a.RegisteredLevel != nil {
+		object["registered_level"], err = json.Marshal(a.RegisteredLevel)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'registered_level': %w", err)
+		}
 	}
 
 	if a.RequiresApproval != nil {

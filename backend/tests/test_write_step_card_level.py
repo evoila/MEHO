@@ -558,8 +558,8 @@ async def test_the_preview_of_a_run_with_a_write_step_names_the_level_of_the_car
         "a person approves this call (level in force: dangerous; code_level, "
         f"highest_step:{_WRITES[0]}, declared_write_step; rule model:waits_for_person)"
     )
-    # ``safety_level`` is the level the operation was registered with. The level
-    # in force is in the reason, and ``meho operation preview`` prints it from
-    # there: "Risk level: dangerous (registered at caution)."
-    # (``TestPrintPreviewResultShowsTheLevelInForce`` in the CLI, with this reason).
-    assert preview["safety_level"] == "caution"
+    # ``safety_level`` is the level in force, as on the card, and
+    # ``registered_level`` the level the operation was registered with (#8077).
+    # ``meho operation preview`` prints "Risk level: dangerous (registered at
+    # caution)." (``TestPolicyLine`` in the CLI).
+    assert (preview["safety_level"], preview["registered_level"]) == ("dangerous", "caution")
