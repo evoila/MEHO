@@ -5399,6 +5399,11 @@ Rows of the next release are in this table at once.</p>
 <td>A call that waits for approval and whose inputs hold an address with a secret part (a user name and a password before the host, or a query value under a secret name such as <code>token</code> or <code>sig</code>) keeps its inputs only in the encrypted one-time store, and the stored request and its card show <code>[REDACTED:url_secret]</code> in place of the secret part. Without <code>APPROVAL_HANDOFF_ENCRYPTION_KEY</code> MEHO refuses such a call instead of letting it wait. See https://github.com/evoila/meho/blob/main/docs/codebase/approvals.md.</td>
 <td>Set <code>APPROVAL_HANDOFF_ENCRYPTION_KEY</code> (Helm chart: <code>approvalHandoff</code>) if it is not set. A re-run of a failed run of such a call needs the params sent again. When the approval card repeats such an input, a failed run needs a new request: the re-run answers <code>approved_preview_used</code>.</td>
 </tr>
+<tr>
+<td><strong>v0.51.0</strong></td>
+<td><code>targets.probe</code>, <code>targets.mark_high_risk</code> and <code>targets.unmark_high_risk</code> are now checked by MEHO's policy on the target their params name, so a rule for that one target counts; a request of these three operations that waited before the upgrade does not run after its approval.</td>
+<td>After the upgrade, ask again for a waiting <code>targets.probe</code>, <code>targets.mark_high_risk</code> or <code>targets.unmark_high_risk</code> request.</td>
+</tr>
 </tbody>
 </table>
 <p>New rows come from one small file per row in

@@ -2291,6 +2291,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Approve on the command line">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-approve-needs-your-passkey" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the approve needs your passkey
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3535,6 +3552,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Approve on the command line">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-approve-needs-your-passkey" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the approve needs your passkey
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3981,6 +4015,35 @@ click it, sign in, then open the request again and approve. When another
 Admin approves your change of rights, a normal session is enough.</p>
 <p>Without a browser (for example over SSH), the command prints the sign-in
 link and stops. Approve in the console instead.</p>
+<h3 id="when-the-approve-needs-your-passkey">When the approve needs your passkey<a class="headerlink" href="#when-the-approve-needs-your-passkey" title="Permanent link">&para;</a></h3>
+<p>When the server setting <code>APPROVAL_PRESENCE_TOUCH</code> is <code>required</code>, a
+<code>dangerous</code> or <code>destructive</code> request is approved only with a passkey
+touch in the web console. <code>meho approvals approve</code> then opens <strong>no</strong>
+sign-in for that request. It hands the approve over to the console:</p>
+<ol>
+<li>It shows the request, a 6-character <strong>match code</strong> in large letters,
+   a link to the touch page, and the same link as a QR code.</li>
+<li>It opens the link in your browser when it can. You can also scan the
+   QR code with your phone. Any device where you are signed in to the
+   console works.</li>
+<li>On the touch page, check that it shows the same match code. Type a
+   reason there if you want one (<code>--reason</code> is not sent with the link),
+   then click <strong>Touch to approve</strong> and touch your passkey.</li>
+<li>The command asks MEHO every 3 seconds and prints how the request
+   ended, the same way as any approve. It waits at most until the link
+   has ended (<code>APPROVAL_PRESENCE_TOUCH_VALID_SECONDS</code>, 120 seconds by
+   default) plus one minute.</li>
+</ol>
+<p>The command exits non-zero when the request was not approved: someone
+rejected it, it ended, or the link ended before the touch. Run it again
+for a new link and a new match code. With <code>--no-wait</code> (one id only) it
+prints the link and exits at once; check the request later with
+<code>meho approvals show &lt;id&gt;</code>.</p>
+<p>With several ids or <code>--in-order</code>, each such request gets its own link,
+in order. <code>safe</code> and <code>caution</code> requests in the same run keep the
+approval sign-in. Only the person who ran the command can use the link,
+in their own tenant, while it lasts. Opening it starts nothing: the
+touch starts when you click <strong>Touch to approve</strong>.</p>
 <h2 id="approving-with-a-passkey-touch">Approving with a passkey touch<a class="headerlink" href="#approving-with-a-passkey-touch" title="Permanent link">&para;</a></h2>
 <p>An admin can turn on a passkey touch for the approvals that matter most.
 You then touch your passkey (Face ID, Touch ID, a fingerprint, Windows
@@ -3988,28 +4051,30 @@ Hello or a security key) right before you approve. The touch names the
 one request you approve. Keycloak checks the touch. MEHO stores no
 passkeys.</p>
 <div class="admonition note">
-<p class="admonition-title">What the touch does today</p>
-<p>Today the touch is <strong>recorded, not required</strong>. The sign-in check
-decides, as it does without the touch. A failed or skipped touch
-never blocks the approval: the audit row says what happened. A
-later release adds a mode where the touch decides. Then this
-section will say so.</p>
+<p class="admonition-title">Recorded or required</p>
+<p>With <code>observe</code> the touch is <strong>recorded, not required</strong>. The sign-in
+check decides, as it does without the touch. A failed or skipped
+touch never blocks the approval: the audit row says what happened.
+With <code>required</code> the touch decides: a <code>dangerous</code> or <code>destructive</code>
+request is approved only with a good touch that names it.</p>
 </div>
 <h3 id="which-approvals-ask-for-it">Which approvals ask for it<a class="headerlink" href="#which-approvals-ask-for-it" title="Permanent link">&para;</a></h3>
 <ul>
 <li>An approve of a <code>dangerous</code> or <code>destructive</code> request in the
   approval window of the web console.</li>
-<li>Only while an admin has set <code>APPROVAL_PRESENCE_TOUCH</code> to <code>observe</code>
-  (see <a href="#for-admins-turn-the-touch-on">For admins: turn the touch on</a>).</li>
+<li>Only while an admin has set <code>APPROVAL_PRESENCE_TOUCH</code> to <code>observe</code> or
+  <code>required</code> (see <a href="#for-admins-turn-the-touch-on">For admins: turn the touch on</a>).</li>
 </ul>
 <p>These approvals do not ask for a touch:</p>
 <ul>
 <li><code>safe</code> and <code>caution</code> approvals.</li>
 <li>A reject, at any risk level.</li>
-<li>The in-order approve of a change ticket (<strong>Approve step k and go
-  on</strong>). It approves with the sign-in check only.</li>
-<li>An approve on the command line or over REST. These work as described
-  in <a href="#approve-on-the-command-line">Approve on the command line</a>.</li>
+<li>With <code>observe</code>: the in-order approve of a change ticket (<strong>Approve
+  step k and go on</strong>), and an approve on the command line or over REST.
+  These approve with the sign-in check only. With <code>required</code>, the
+  in-order list stops at a <code>dangerous</code> or <code>destructive</code> step, and the
+  command line hands the approve over to a touch link (see
+  <a href="#when-the-approve-needs-your-passkey">When the approve needs your passkey</a>).</li>
 </ul>
 <h3 id="approve-in-the-console">Approve in the console<a class="headerlink" href="#approve-in-the-console" title="Permanent link">&para;</a></h3>
 <ol>
@@ -4029,21 +4094,25 @@ section will say so.</p>
    your passkey touch."</li>
 </ol>
 <p>If you cancel on the sign-in page, MEHO approves with the sign-in check,
-and the audit row says the touch did not finish. If the match code has
+and the audit row says the touch did not finish. With <code>required</code>, a
+cancel or a failed touch approves nothing: click <strong>Approve</strong> again. If the match code has
 run out when you click <strong>Touch to approve</strong>, the card comes back with a
 new match code. Check it and click again.</p>
 <p><strong>On your phone.</strong> Open the console on the phone and approve there, as
 above: the phone's passkey does the touch. A tap on the notification
 of a waiting approval opens the approvals page
 (see <a href="../phone-and-laptop/">MEHO on your phone and laptop</a>).</p>
-<p><strong>On the command line.</strong> The command line runs no touch today. To
-approve with a touch, open the request in the console on any device
-where you are signed in: <code>https://&lt;meho-host&gt;/ui/approvals</code>. A phone
-works best.</p>
+<p><strong>On the command line.</strong> With <code>required</code>, <code>meho approvals approve</code>
+prints a link to the touch page and a QR code for it (see
+<a href="#when-the-approve-needs-your-passkey">When the approve needs your passkey</a>).
+With <code>observe</code> the command line runs no touch. To approve with a touch,
+open the request in the console on any device where you are signed in:
+<code>https://&lt;meho-host&gt;/ui/approvals</code>. A phone works best.</p>
 <h3 id="without-a-passkey">Without a passkey<a class="headerlink" href="#without-a-passkey" title="Permanent link">&para;</a></h3>
-<p>The touch card has a part for this. Use <strong>Approve without a passkey</strong>:
-it is the normal approve, and the sign-in check decides. The audit row
-then has no touch.</p>
+<p>With <code>observe</code>, the touch card has a part for this. Use <strong>Approve
+without a passkey</strong>: it is the normal approve, and the sign-in check
+decides. The audit row then has no touch. With <code>required</code> the card has
+no such button: add a passkey first, or ask another person to approve.</p>
 <p>To add a passkey, open your account page,
 <code>https://&lt;meho-host&gt;/auth/realms/meho/account</code>, and follow
 <a href="../phone-and-laptop/#add-a-passkey-once-per-device">Add a passkey, once per device</a>.</p>
@@ -4105,10 +4174,14 @@ your chart values, then restart MEHO:</p>
 <td><code>observe</code></td>
 <td>A console approve of a <code>dangerous</code> or <code>destructive</code> request runs the touch. The touch is recorded; the sign-in check decides.</td>
 </tr>
+<tr>
+<td><code>required</code></td>
+<td>A <code>dangerous</code> or <code>destructive</code> request is approved only with a good touch that names it, in the console, over REST and on the command line. REST answers <code>401</code> with the link of the touch page.</td>
+</tr>
 </tbody>
 </table>
 <p>Any other value stops the start of MEHO with a message that names the
-setting. <code>required</code>, where the touch decides, is not in this release.
+setting.
 <code>GET /ready</code> shows the value as <code>approval_queue.presence_touch</code>.</p>
 <p><code>APPROVAL_PRESENCE_TOUCH_VALID_SECONDS</code> sets how long a match code is
 good: default 120, from 30 to 600.</p>

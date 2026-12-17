@@ -3651,7 +3651,9 @@ in as a realm user. No browser opens on the machine where the CLI runs,
 and nothing comes back to it. The CLI waits, then stores the resulting
 token in your OS keyring (Keychain / Secret Service / Wincred).</p>
 <p><code>meho approvals approve</code> is different. It opens a browser sign-in on
-the same machine, for the approval only.</p>
+the same machine, for the approval only. When a request needs a passkey
+touch, it prints a touch link and a QR code instead and waits
+(<a href="../../guides/approvals-and-break-glass/#when-the-approve-needs-your-passkey">details</a>).</p>
 <p>The CLI also writes the backplane URL to <code>~/.config/meho/config.json</code>
 (<code>$XDG_CONFIG_HOME/meho/config.json</code> when set) so later subcommands do
 not need the URL re-typed. That file holds <strong>only</strong> the backplane URL —
