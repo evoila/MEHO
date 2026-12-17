@@ -31,6 +31,8 @@ type runTouchServer struct {
 	approves  int
 	linkCalls int
 	opened    []string
+	// readHT, when set, is the answer of every read of the run approval.
+	readHT int
 }
 
 func (s *runTouchServer) routes(t *testing.T) map[string]mockHandler {
@@ -42,6 +44,10 @@ func (s *runTouchServer) routes(t *testing.T) map[string]mockHandler {
 			s.nReads++
 			status := s.statuses[n]
 			s.mu.Unlock()
+			if s.readHT != 0 {
+				writeJSON(t, w, s.readHT, map[string]string{"detail": "made-up failure"})
+				return
+			}
 			writeJSON(t, w, http.StatusOK, newRunApproval(t, status))
 		},
 		"POST " + base + "/touch-link": func(w http.ResponseWriter, _ *http.Request) {
@@ -257,5 +263,32 @@ func TestRunTouchLinkRefusalsApproveNothing(t *testing.T) {
 				t.Errorf("approves %d, sign-ins %d, opened %v; want none", s.approves, run.signIns, s.opened)
 			}
 		})
+	}
+}
+
+func TestRunTouchWaitWhoseReadsFailSaysItDoesNotKnow(t *testing.T) {
+	s := &runTouchServer{
+		linkHT: http.StatusOK, linkBody: goodRunLink(),
+		statuses: []string{"pending"}, readHT: http.StatusServiceUnavailable,
+	}
+	run := runRunsApprove(t, s)
+	if run.err == nil {
+		t.Fatalf("want a non-zero exit when no read works\nstderr:\n%s", run.stderr)
+	}
+	if strings.Contains(run.stdout, "→ approved") || s.approves != 0 {
+		t.Errorf("stdout %q, approves %d; want no approve", run.stdout, s.approves)
+	}
+}
+
+func TestRunTouchLinkOverTheLimitApprovesNothing(t *testing.T) {
+	s := &runTouchServer{
+		linkHT:   http.StatusTooManyRequests,
+		linkBody: map[string]string{"detail": "too many approval steps; try again in 40 seconds"},
+		statuses: []string{"pending"},
+	}
+	run := runRunsApprove(t, s)
+	if run.err == nil || s.approves != 0 || run.signIns != 0 {
+		t.Fatalf("err %v, approves %d, sign-ins %d; want an error and nothing sent\nstderr:\n%s",
+			run.err, s.approves, run.signIns, run.stderr)
 	}
 }

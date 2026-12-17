@@ -91,40 +91,65 @@ func runTouchFirst(
 
 // waitForRunTouch reads the run approval every touchPollInterval until it
 // is no longer pending or deadline has passed. A failed read is tried
-// again, up to maxWaitFailures in a row.
+// again, up to maxWaitFailures in a row. The deadline holds for the whole
+// wait, also for a read that hangs.
 func waitForRunTouch(ctx context.Context, client *api.AuthedClient, id uuid.UUID, deadline time.Time) (*runTouchOutcome, error) {
+	pollCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	failures := 0
+	// pending is the last read when it worked and showed the list still
+	// waiting; nil when the last read failed.
+	var pending *api.RunApprovalRead
 	for {
 		timer := time.NewTimer(touchPollInterval)
 		select {
-		case <-ctx.Done():
+		case <-pollCtx.Done():
 			timer.Stop()
-			return nil, ctx.Err()
+			return runTouchWaitEnded(ctx, id, pending)
 		case <-timer.C:
 		}
-		run, err := fetchRunApproval(ctx, client, id)
+		run, err := fetchRunApproval(pollCtx, client, id)
+		if pollCtx.Err() != nil {
+			return runTouchWaitEnded(ctx, id, pending)
+		}
 		if err != nil || run.Id != id || run.Status == "" {
+			pending = nil
 			failures++
 			if failures >= maxWaitFailures {
 				if err == nil {
-					err = touchError("MEHO sent a run approval the CLI cannot read. Check it with `meho approvals runs show`")
+					err = touchError("MEHO sent a run approval the CLI cannot read. Check it with " +
+						"`meho approvals runs show " + id.String() + "`")
 				}
 				return nil, err
 			}
 			continue
 		}
 		failures = 0
-		switch {
-		case run.Status == api.RunApprovalReadStatusApproved:
+		switch run.Status {
+		case api.RunApprovalReadStatusApproved:
 			return &runTouchOutcome{run: run}, nil
-		case run.Status != api.RunApprovalReadStatusPending:
+		case api.RunApprovalReadStatusPending:
+			pending = run
+		default:
 			return &runTouchOutcome{run: run, notApproved: fmt.Sprintf(
 				"the run approval is %s, not approved", output.SafeText(string(run.Status)))}, nil
-		case time.Now().After(deadline):
-			return &runTouchOutcome{run: run, notApproved: "the touch link ended and the run approval " +
-				"still waits. Nothing was approved. Run the command again for a new link"}, nil
 		}
 	}
+}
+
+// runTouchWaitEnded is how the wait ends at its deadline or on Ctrl-C.
+// When the last read did not work, the CLI does not know how the list
+// ended, so it is an error.
+func runTouchWaitEnded(ctx context.Context, id uuid.UUID, pending *api.RunApprovalRead) (*runTouchOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if pending == nil {
+		return nil, touchError("the touch link ended and MEHO did not answer with the run approval, so the " +
+			"CLI does not know if it was approved. Check it with `meho approvals runs show " + id.String() + "`")
+	}
+	return &runTouchOutcome{run: pending, notApproved: "the touch link ended and the run approval " +
+		"still waits. Nothing was approved. Run the command again for a new link"}, nil
 }
 
 // finishRunTouch prints how the hand-over ended. A list that was not

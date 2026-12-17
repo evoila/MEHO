@@ -1223,3 +1223,32 @@ def test_the_touch_link_of_a_list_that_is_not_pending_is_409(client: TestClient,
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] != "touch_not_required"
+
+
+async def _run_touch_challenges() -> int:
+    from meho_backplane.db.models import ApprovalPresenceChallenge
+
+    async with get_sessionmaker()() as session:
+        return len((await session.scalars(select(ApprovalPresenceChallenge))).all())
+
+
+@pytest.mark.usefixtures("touch_required")
+def test_the_touch_link_counts_against_the_touch_limit_of_the_person(
+    client: TestClient, key: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("APPROVAL_TOUCH_START_LIMIT", "1")
+    get_settings.cache_clear()
+    caution_only = _request(client, key)
+    # A list that needs no touch uses none of the limit.
+    assert (
+        client.post(f"{_BASE}/{caution_only}/touch-link", headers=_person(key)).status_code == 409
+    )
+    client.post(f"{_BASE}/{caution_only}/revoke", headers=_person(key), json={})
+    run_approval_id = _request_dangerous(client, key)
+
+    first = client.post(f"{_BASE}/{run_approval_id}/touch-link", headers=_person(key))
+    over = client.post(f"{_BASE}/{run_approval_id}/touch-link", headers=_person(key))
+
+    assert first.status_code == 200, first.text
+    assert over.status_code == 429, over.text
+    assert asyncio.run(_run_touch_challenges()) == 1

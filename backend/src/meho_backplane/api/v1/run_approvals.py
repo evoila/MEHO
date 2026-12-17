@@ -56,6 +56,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi import status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from meho_backplane.api.v1._approval_step_limit import limit_touch_link
 from meho_backplane.api.v1.approvals import TouchLinkView
 from meho_backplane.audit import commit_with_request_audit_row
 from meho_backplane.auth.addon_routes import is_paired_addon
@@ -277,11 +278,20 @@ async def make_run_approval_touch_link(
     * 409 — ``touch_not_required`` when the setting is not ``required`` or
       the list holds no ``dangerous`` entry: approve it as before. Or the
       list is no longer pending.
+    * 429 — the person made too many touch links and started touches in a
+      short time (``APPROVAL_TOUCH_START_LIMIT``, per person and tenant),
+      as for the link of one request. ``Retry-After`` says how long to
+      wait. No link is made.
+    * 503 — MEHO could not count the link, so it made none.
     """
     _bind("touch_link", "write", run_approval_id)
     try:
         challenge = await RunApprovalService().start_touch(
-            operator, run_approval_id, channel="cli_link", session_kind="cli"
+            operator,
+            run_approval_id,
+            channel="cli_link",
+            session_kind="cli",
+            before_start=lambda: limit_touch_link(operator),
         )
     except RunApprovalError as exc:
         _raise(exc)

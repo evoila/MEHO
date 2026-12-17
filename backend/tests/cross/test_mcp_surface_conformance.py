@@ -194,6 +194,8 @@ _RUN_APPROVALS_CLI_VERBS: dict[tuple[str, str], str] = {
     ("GET", _RUN_APPROVALS_PREFIX + "/{run_approval_id}"): "meho approvals runs show",
     ("POST", _RUN_APPROVALS_PREFIX + "/{run_approval_id}/approve"): "meho approvals runs approve",
     ("POST", _RUN_APPROVALS_PREFIX + "/{run_approval_id}/revoke"): "meho approvals runs revoke",
+    # The passkey touch link of a list with a dangerous entry (#6220).
+    ("POST", _RUN_APPROVALS_PREFIX + "/{run_approval_id}/touch-link"): "meho approvals runs approve",
 }
 _RUN_APPROVALS_ADDON_ONLY: frozenset[tuple[str, str]] = frozenset(
     {

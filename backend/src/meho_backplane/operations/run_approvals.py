@@ -1032,6 +1032,7 @@ class RunApprovalService:
         *,
         channel: str,
         session_kind: str,
+        before_start: Callable[[], Awaitable[None]] | None = None,
     ) -> ApprovalPresenceChallenge | None:
         """Make the passkey touch challenge of a pending list that needs one (#6220).
 
@@ -1040,7 +1041,10 @@ class RunApprovalService:
         person who may approve the list gets a challenge:
         :exc:`RunApprovalNotFoundError` across tenants,
         :exc:`RunApprovalConflictError` when it is not pending, and the
-        refusals of the approve rule. The challenge is committed.
+        refusals of the approve rule. *before_start* runs after these
+        checks and before the challenge is made: the touch link counts the
+        start there, and a refusal it raises makes no challenge. The
+        challenge is committed.
         """
         from meho_backplane.operations.run_approval_touch import start_run_touch
 
@@ -1057,6 +1061,8 @@ class RunApprovalService:
             )
             if not touch_needed(levels):
                 return None
+            if before_start is not None:
+                await before_start()
             challenge = await start_run_touch(
                 session, operator=operator, row=row, channel=channel, session_kind=session_kind
             )
