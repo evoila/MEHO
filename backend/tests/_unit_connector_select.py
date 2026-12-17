@@ -183,6 +183,12 @@ CONTRACT_TESTS: tuple[str, ...] = (
     "tests/cross/test_role_checks_read_the_helper.py",
     # Writers of audit rows and their audit query statement, read from every module in the package.
     "tests/cross/test_audit_query_statement.py",
+    # Every route of the app declares its sign-in, rights and human-only checks.
+    "tests/cross/test_route_rights_declared.py",
+    # Plain fields and no-secret marks of every connector, against a reviewed list.
+    "tests/cross/test_redaction_exceptions_reviewed.py",
+    # Cache keys of every connector class name the tenant.
+    "tests/cross/test_connector_cache_keys_tenant_scoped.py",
 )
 
 _DOTTED = re.compile(r"\bmeho_backplane(?:\.[A-Za-z0-9_]+)+")
