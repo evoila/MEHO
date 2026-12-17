@@ -24,6 +24,7 @@ from meho_backplane.op_classes import (
     waits_when_set,
 )
 from meho_backplane.operations.credential_read import raise_descriptor_for_reveal
+from meho_backplane.operations.secret_ref import call_sets_secret_ref
 
 if TYPE_CHECKING:
     from meho_backplane.db.models import EndpointDescriptor
@@ -64,7 +65,7 @@ def raise_descriptor_for_params(descriptor: EndpointDescriptor, params: dict[str
     ):
         descriptor.requires_approval = True
         descriptor.credential_call = True
-    if not waits_when_set(descriptor.op_id, params):
+    if not (waits_when_set(descriptor.op_id, params) or call_sets_secret_ref(descriptor, params)):
         return
     descriptor.requires_approval = True
     descriptor.policy_always_wait = True
