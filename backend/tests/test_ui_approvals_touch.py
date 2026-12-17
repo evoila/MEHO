@@ -1862,6 +1862,7 @@ def test_every_result_has_a_sentence() -> None:
         "used",
         "expired",
         "request_changed",
+        "grant_changed",
     }
     assert reasons == set(TOUCH_RESULT_TEXT)
 
