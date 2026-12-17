@@ -16,7 +16,10 @@ It fails when:
 * the number of ``### Security`` headings is not the number of ledger rows;
 * a ledger row has the wrong number of columns, a repeated row number, or a
   disposition that is not one of the admitted forms;
-* a *vuln* row names none of the three vuln outcomes (Owed, Published,
+* a disposition says "owed" in any other spelling (for example with an ASCII
+  hyphen), so a typo cannot hide an Owed row from the GA rule;
+* a row whose class names *vuln* (also in a mixed class like
+  ``hardening (+ vuln)``) names none of the three vuln outcomes (Owed, Published,
   Exempt), so relabelling a vuln row as "N/A" cannot hide it;
 * ``--tag`` names a GA tag and a row still reads "Owed — decision pending".
 
@@ -46,6 +49,8 @@ PUBLISHED = re.compile(r"Published — GHSA(-[23456789cfghjmpqrvwx]{4}){3}\b")
 EXEMPT = "Exempt — predates the policy"
 NOT_APPLICABLE = "N/A — "
 
+_OWED_WORD = re.compile(r"\bowed\b", re.IGNORECASE)
+_VULN_WORD = re.compile(r"\bvuln\b")
 _HEADING = re.compile(r"^### Security(\s|$)")
 _ROW = re.compile(r"^\| [0-9]+ \|")
 _CLASSES = ("vuln", "dep", "hardening", "docs")
@@ -56,6 +61,19 @@ _TAG = re.compile(
 
 class LedgerError(Exception):
     """The ledger or the CHANGELOG cannot be read as expected."""
+
+
+def _read(path: pathlib.Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) else "not UTF-8 text"
+        raise LedgerError(f"cannot read {path}: {reason}") from exc
+
+
+def is_owed(disposition: str) -> bool:
+    """True when the disposition says "owed" in any spelling."""
+    return _OWED_WORD.search(disposition) is not None
 
 
 def count_headings(changelog_text: str) -> int:
@@ -106,7 +124,14 @@ def check_row(number: int, row_class: str, disposition: str) -> list[str]:
                 f"({OWED!r}, 'Published — GHSA-xxxx-xxxx-xxxx', {EXEMPT!r}, or 'N/A — ...')"
             )
         ]
-    if row_class.startswith("vuln") and not (
+    if is_owed(disposition) and OWED not in disposition:
+        return [
+            (
+                f"row {number}: the disposition {disposition[:60]!r} says owed but not "
+                f"in the exact form {OWED!r}"
+            )
+        ]
+    if _VULN_WORD.search(row_class) and not (
         OWED in disposition or EXEMPT in disposition or PUBLISHED.search(disposition)
     ):
         return [
@@ -131,11 +156,8 @@ def is_ga_tag(tag: str) -> bool:
 
 def check(root: pathlib.Path, tag: str | None) -> list[str]:
     """Every problem found; an empty list means the ledger passes."""
-    try:
-        changelog_text = (root / CHANGELOG).read_text(encoding="utf-8")
-        ledger_text = (root / LEDGER).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise LedgerError(f"cannot read {exc.filename}: {exc.strerror}") from exc
+    changelog_text = _read(root / CHANGELOG)
+    ledger_text = _read(root / LEDGER)
     ga = is_ga_tag(tag) if tag is not None else False
     rows = parse_rows(ledger_text)
     headings = count_headings(changelog_text)
@@ -152,7 +174,7 @@ def check(root: pathlib.Path, tag: str | None) -> list[str]:
     for number, row_class, disposition in rows:
         problems.extend(check_row(number, row_class, disposition))
 
-    owed = sorted(number for number, _, disposition in rows if OWED in disposition)
+    owed = sorted(number for number, _, disposition in rows if is_owed(disposition))
     if ga and owed:
         problems.append(
             f"{tag} is a GA tag, and {len(owed)} ledger rows still read {OWED!r}: "
@@ -174,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         problems = check(args.root, args.tag)
+        rows = parse_rows(_read(args.root / LEDGER))
     except LedgerError as exc:
         print(f"advisory ledger check failed: {exc}", file=sys.stderr)
         return 1
@@ -183,9 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {problem}", file=sys.stderr)
         return 1
 
-    ledger_text = (args.root / LEDGER).read_text(encoding="utf-8")
-    rows = parse_rows(ledger_text)
-    owed = sum(1 for _, _, disposition in rows if OWED in disposition)
+    owed = sum(1 for _, _, disposition in rows if is_owed(disposition))
     print(f"advisory ledger OK: {len(rows)} rows match the '### Security' headings.")
     if owed:
         print(

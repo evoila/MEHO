@@ -137,6 +137,14 @@ def test_missing_file_fails(tmp_path: Path, missing: str) -> None:
     assert "cannot read" in result.stderr
 
 
+def test_ledger_that_is_not_utf8_fails(tmp_path: Path) -> None:
+    _write(tmp_path, _DEP, headings=1)
+    (tmp_path / "docs/security/advisory-ledger.md").write_bytes(b"| 1 | \xff\xfe |\n")
+    result = _run(tmp_path, "--tag", "v1.0.0")
+    assert result.returncode == 1
+    assert "not UTF-8 text" in result.stderr
+
+
 @pytest.mark.parametrize(
     ("row", "message"),
     [
@@ -151,6 +159,18 @@ def test_missing_file_fails(tmp_path: Path, missing: str) -> None:
         (
             "| 1 | 0.1.0 | 9 | Fix. | vuln | N/A — hardening |\n",
             "does not close a MEHO-code vulnerability",
+        ),
+        (
+            "| 1 | 0.1.0 | 9 | Fix. | hardening (+ vuln) | N/A — hardening |\n",
+            "does not close a MEHO-code vulnerability",
+        ),
+        (
+            "| 1 | 0.1.0 | 9 | Fix. | vuln | N/A — upstream; Owed - decision pending |\n",
+            "says owed but not in the exact form",
+        ),
+        (
+            "| 1 | 0.1.0 | 9 | Fix. | dep | N/A — upstream; OWED, see later |\n",
+            "says owed but not in the exact form",
         ),
     ],
 )
