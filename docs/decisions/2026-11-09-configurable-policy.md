@@ -63,9 +63,10 @@
 These rules live in the code, not in the policy file. The import refuses a file that goes below one. At run time, MEHO checks the floors first.
 
 1. **Agents, services and runners never approve.** A runner is the program that runs checks in a remote network. Only a person approves.
-2. **How a person approves:** with a click in the web interface, or on the command line with a fresh sign-in or a one-time code. Never with a plain token.
+2. **How a person approves:** with a click in the web interface, or on the command line with the person's approval sign-in. For `dangerous` and `destructive`, with a passkey touch that names the request when the touch switch is on. Never with a plain token.
+   - **Changed on 17 December 2026 ([#6222](https://github.com/evoila/meho/issues/6222), [#6223](https://github.com/evoila/meho/issues/6223)):** since release 0.50 an approval needs no fresh sign-in ([the policy model, decision 7](2026-11-29-policy-model.md#7-sign-in-and-signature)). The one-time code is an optional step of the same approval sign-in; MEHO records it as a code only when `APPROVAL_ONE_TIME_CODE_ACR_VALUES` is set (empty by default). The touch switch is `APPROVAL_PRESENCE_TOUCH=required`; see [How a person approves](approval-groups-and-self-approval.md#how-a-person-approves).
 3. **Token calls and agents run only `safe` operations at once.** This holds for MCP, the command line and REST, also for a person's own token. Everything else waits for approval.
-4. **A `destructive` operation always waits for a click.** No grant clears this wait. For admins and SA-Operators the click may be their own (decision 4).
+4. **A `destructive` operation always waits for a person's approval**, in the web interface or on the command line. With the touch switch on, that approval is a passkey touch that names the request. No grant clears this wait. For admins and SA-Operators the approval may be their own (decision 4).
 5. **Minimum levels stay.** An operation that reads a secret, or that connects to an address the caller gives, is at least `caution` and always waits.
 6. **Rights changes need a second admin.** Nobody approves their own rights change. The only way around it is the break-glass switch on a site with one admin (decision 8).
    - **Changed on 2 December 2026:** a platform admin may approve their own change of rights in MEHO's own login realm. See [the policy model, decision 4](2026-11-29-policy-model.md#4-who-approves). Not built yet for a request made with a token, the command line or MCP.

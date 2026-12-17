@@ -18,7 +18,7 @@
 - **AI tools and agents never approve.** Not their own changes, and not anyone else's.
 - **Only the web interface counts as a person.** Every call made with a token follows the agent rule: only safe operations run at once.
 - **People in the MEHO-SA-Operators group may approve their own changes**, on purpose. Since 8 Nov 2026 people in MEHO-Admins may too.
-- **Approval needs proof that a person is present:** a click in the web interface, or on the command line a fresh sign-in or a one-time code. A plain API token never approves.
+- **Approval needs proof that a person is present:** a click in the web interface, or on the command line the person's approval sign-in. With the touch switch on, a `dangerous` or `destructive` approval needs a passkey touch that names the request (see "How a person approves"). A plain API token never approves.
 
 The rest of this record says this in detail. The full table of who may approve what is in [#3325](https://github.com/evoila/meho/issues/3325) ("Who can do what"). This record does not copy every cell of it.
 
@@ -79,16 +79,34 @@ The groups come from the login ([login-role-groups.md](login-role-groups.md)).
 
 ## How a person approves
 
-- **In the web interface:** a click.
-- **On the command line or REST:** one of these two:
-  - a fresh browser sign-in, at most 5 minutes old. The 5 minutes is a setting. One sign-in allows exactly one approval.
-    **Changed on 31 Oct 2026 ([#5515](https://github.com/evoila/meho/issues/5515)):** the sign-in must come from the approval client (`meho-cli-approve`). One such sign-in covers approvals for 15 minutes (a setting). An operation marked `destructive` still needs a sign-in of its own, at most 5 minutes old.
-  - a one-time code from the person's authenticator app (a Keycloak one-time password).
-- **A passkey tap counts as a fresh sign-in.** Added on 8 Nov 2026 ([#6006](https://github.com/evoila/meho/issues/6006)): a sign-in with a passkey (Face ID, Touch ID, a fingerprint or Windows Hello) is a fresh sign-in, in the web interface and on the command line, with the same time limits. Who may approve does not change.
+**Changed on 17 December 2026 ([#6222](https://github.com/evoila/meho/issues/6222), [#6223](https://github.com/evoila/meho/issues/6223)):** this section says what the code does since release 0.51. The sign-in rules follow [the policy model, decision 7](2026-11-29-policy-model.md#7-sign-in-and-signature).
+
+- **In the web interface:** a click in a signed-in session, also for a `destructive` operation. The console asks for no new sign-in (`session_auth` in `backend/src/meho_backplane/auth/approval_sign_in.py`).
+- **On the command line or REST:** a person's token from the approval sign-in (the client `meho-cli-approve`). MEHO asks nothing more about that sign-in: not its age and not its level (`approval_sign_in_auth`, same file). `meho approvals approve` opens one browser sign-in per run, and it approves every request of that run.
+  - **Replaced in release 0.50:** the 15-minute window of [#5515](https://github.com/evoila/meho/issues/5515) and the own 5-minute sign-in for a `destructive` operation. Both settings were removed ([#8112](https://github.com/evoila/meho/pull/8112)).
+  - **The one-time code** from the person's authenticator app is an optional step of the same approval sign-in, when the realm asks for it. MEHO records the approval as a one-time code approval only when the token's `acr` is one of `APPROVAL_ONE_TIME_CODE_ACR_VALUES` (empty by default, `_is_one_time_code` in the same file).
+- **A passkey tap counts as a sign-in.** Added on 8 Nov 2026 ([#6006](https://github.com/evoila/meho/issues/6006)): a sign-in with a passkey (Face ID, Touch ID, a fingerprint or Windows Hello) counts as a sign-in, in the web interface and on the command line. Who may approve does not change.
+- **Three steps keep a fresh sign-in**, at most `PER_ACTION_SIGN_IN_MAX_AGE_SECONDS` old (default 5 minutes): removing a block on your own login, approving your own change of rights, and approving an edit that turns approval off or lowers a risk level.
 - **A plain API token never approves.** MEHO refuses such an approval with a clear message.
 - **Reject needs no fresh sign-in.** A reject never runs anything.
 - **Approve and reject have no MCP path.** They stay human-only (v0.1-spec §7, `backend/src/meho_backplane/mcp/human_only.py`).
-- **Every approval records who approved and how** (web click, command line with a fresh sign-in, or authenticator code), and whether it was a self-approval.
+- **Every approval records who approved and how** (web click, command line sign-in, one-time code or passkey touch), and whether it was a self-approval.
+
+### The passkey touch for high-risk approvals
+
+A **passkey** is a sign-in key kept on a person's phone, laptop or security key (Face ID, Touch ID, Windows Hello or a hardware key). A **passkey touch** is one use of it, with user verification (a fingerprint, a face or a PIN), made for one approval. Keycloak checks the touch; MEHO stores no passkeys.
+
+The switch is `APPROVAL_PRESENCE_TOUCH` (`off` by default, `observe`, `required`). With `off` and `observe` the rules above decide. With `required`:
+
+- **A `dangerous` or `destructive` approval needs a passkey touch that names the request.** MEHO binds the touch to the request with a hash of what will run: the parameters, the preview, the target, the release and the approval card (`compute_binding_hash` in `backend/src/meho_backplane/operations/approval_presence.py`). A request with an unknown risk level counts as `destructive`. One touch approves one request. Later, one touch may approve a shown list of one change ([#6205](https://github.com/evoila/meho/issues/6205), not built yet).
+- **The touch is also needed** to create, raise or delete a standing grant, to approve a run list that holds a `dangerous` entry, and to approve a change of rights at any risk level (`touch_needed` in `backend/src/meho_backplane/operations/approval_queue.py`, `operations/grant_touch.py`, `operations/run_approval_touch.py`).
+- **`safe` and `caution` approvals keep the sign-in rules above.** One exception is decided and not built yet: a person who approves their own `caution` change that came with a token confirms it with a passkey touch. Other `caution` approvals, and `caution` work started in the web console, keep today's rule.
+- **The command line and REST start the approval and hand over to a touch link.** They do not carry the proof. REST answers `401` with the link of the touch page; `meho approvals approve` prints the match code, the link and a QR code, and waits for the result ([#6217](https://github.com/evoila/meho/issues/6217)).
+- **What the touch proves:** a person was present and touched a passkey of their own login for the request MEHO showed, in the seconds before the approve. It does not prove which device held the passkey, that the person read the card, or that the change is right. The approval row records the touch and its **session kind**: what kind of session started the touch. Today that is `console` (the web console in a browser) or `cli` (a touch link from the command line).
+- **A list with `destructive` lines** may be approved with one touch only on the phone, with a summary of the effect, and with at most 50 lines per touch (a setting). A longer list is split by the person. A single `destructive` approval is recommended on the phone. Not built yet ([#6228](https://github.com/evoila/meho/issues/6228)).
+- **A lost passkey has no emergency switch.** A Keycloak admin removes the person's passkeys; the person adds a new one. Decided and not built yet: a `--passkeys` option for `meho-host reset-second-factor`, and a waiting time before a new passkey may approve ([#6219](https://github.com/evoila/meho/issues/6219)).
+- **Defaults, all settings:** a started touch is valid for 120 seconds (`APPROVAL_PRESENCE_TOUCH_VALID_SECONDS`). Decided and not built yet: a new passkey may approve after 24 hours, and a list with `destructive` lines holds at most 50 lines.
+- With `required`, the passkey tap above still counts as a sign-in for `safe` and `caution`. For `dangerous` and `destructive` only the touch that names the request counts.
 
 ## No exceptions
 
