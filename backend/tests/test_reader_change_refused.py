@@ -258,8 +258,8 @@ def test_the_reader_sentence_is_the_exact_text() -> None:
 @pytest.mark.usefixtures("kinds")
 async def test_every_kind_asks_for_a_change_and_a_plain_read_does_not() -> None:
     for op_id, _level in _KINDS.values():
-        assert asks_for_change(await _descriptor(op_id), _PARAMS), op_id
-    assert not asks_for_change(await _descriptor(_READ_OP), _PARAMS)
+        assert await asks_for_change(_TENANT, await _descriptor(op_id), _PARAMS), op_id
+    assert not await asks_for_change(_TENANT, await _descriptor(_READ_OP), _PARAMS)
 
 
 @pytest.mark.usefixtures("kinds")
@@ -267,10 +267,10 @@ async def test_the_rule_counts_only_the_reader_role() -> None:
     descriptor = await _descriptor(_KINDS["write_caution"][0])
     for role in (TenantRole.OPERATOR, TenantRole.TENANT_ADMIN):
         caller = _person("person-1", role)
-        assert reader_change_denial(caller, descriptor, _PARAMS) is None
+        assert await reader_change_denial(caller, descriptor, _PARAMS) is None
     reader = _READERS["person_token"]
-    assert reader_change_denial(reader, descriptor, _PARAMS) == _ANSWER
-    assert reader_change_denial(reader, await _descriptor(_READ_OP), _PARAMS) is None
+    assert await reader_change_denial(reader, descriptor, _PARAMS) == _ANSWER
+    assert await reader_change_denial(reader, await _descriptor(_READ_OP), _PARAMS) is None
 
 
 # --- A new call through the real dispatch --------------------------------------------

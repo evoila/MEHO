@@ -225,7 +225,7 @@ async def test_every_built_in_write_counts_as_a_change(monkeypatch: pytest.Monke
     for row in writes:
         # The level of the row does not matter: a write is a change also at ``safe``.
         row.safety_level, row.requires_approval = "safe", False
-        if not asks_for_change(row, {}):
+        if not await asks_for_change(None, row, {}):
             missed.append(row.op_id)
     assert missed == []
 

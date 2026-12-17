@@ -5285,7 +5285,7 @@ async def _dispatch_now(
             # change again: its own run is refused with the Reader sentence.
             requester_runs = _requester_runs_approved_call(operator)
             role_denial, role_code = (
-                (reader_change_denial(operator, descriptor, params), INSUFFICIENT_ROLE)
+                (await reader_change_denial(operator, descriptor, params), INSUFFICIENT_ROLE)
                 if requester_runs
                 else (role_floor_denial(op_id, operator.effective_tenant_role), ROLE_INSUFFICIENT)
             )
