@@ -905,7 +905,7 @@ async def test_null_target_only_park_hint_fires_for_target_scoped_dispatch(
         target_id=uuid.uuid4(),
     )
     assert hint is not None
-    assert "null-target" in hint
+    assert "standing grant with no target" in hint
 
     # A targetless dispatch has no mismatch to name.
     assert (
