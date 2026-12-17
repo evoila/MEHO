@@ -693,13 +693,16 @@ async def test_definition_pick_from_a_machine_login_is_refused(
 
 
 @pytest.mark.asyncio
-async def test_definition_with_set_none_from_a_service_login_works(
+async def test_definition_with_set_none_from_a_service_login_is_refused(
     client: TestClient,
 ) -> None:
+    """Only a person makes agent definitions, even with set='none'."""
     await _seed_tenants()
     sub = await _seed_principal("triage-bot")
     resp = _post(client, "/api/v1/agents", _definition(sub, {"set": "none"}), kind="service")
-    assert resp.status_code == 201, resp.text
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"].startswith("human_principal_required:")
+    assert await _definitions() == []
     assert await _grants(sub) == []
 
 

@@ -30,7 +30,8 @@ to drive interactively.
 RBAC enforcement happens at two layers: the registry filter
 (``required_role`` hides write tools from ``tools/list`` for non-admins)
 and the dispatcher's call-time re-check. Reads require ``operator``;
-writes require ``tenant_admin``.
+writes require ``tenant_admin`` and a person login: an agent, service or
+runner login gets ``human_principal_required``, the same as on REST.
 
 In-process call into the service
 ================================
@@ -63,9 +64,11 @@ import structlog
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from meho_backplane.agents.grant_sets import AGENT_SETUP_PERSON_ONLY
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import authorize_tenant_scope
 from meho_backplane.input_refusal import refusal_text
+from meho_backplane.mcp.human_only import ensure_human_mcp_caller
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
 from meho_backplane.mcp.tools._work_ref_argument import work_ref_argument
@@ -261,6 +264,7 @@ async def _create_handler(
         audit_trigger_kind=payload.kind.value,
         audit_tenant_scope=("other" if target_tenant != operator.tenant_id else "self"),
     )
+    ensure_human_mcp_caller(operator, "meho_scheduler_create", AGENT_SETUP_PERSON_ONLY)
     service = SchedulerAdminService()
     try:
         entry = await service.create(
@@ -330,7 +334,7 @@ register_mcp_tool(
         surface=ToolSurface.OPERATOR,
         description=(
             "Create one scheduled trigger under the operator's tenant. "
-            "Tenant_admin only. Args: kind "
+            "Tenant_admin only, person login only. Args: kind "
             "('cron'|'one_off'|'event'), agent_definition_id (UUID of an "
             "agent definition in the operator's tenant), and exactly one "
             "of cron_expr (for kind=cron), fire_at (ISO 8601 string for "
@@ -462,6 +466,7 @@ async def _cancel_handler(
         audit_op_class="write",
         audit_trigger_id=str(trigger_id),
     )
+    ensure_human_mcp_caller(operator, "meho_scheduler_cancel", AGENT_SETUP_PERSON_ONLY)
     service = SchedulerAdminService()
     # Same look-up-then-act shape the REST route uses so we can
     # distinguish 404 (absent / cross-tenant) from 409 (already
@@ -482,7 +487,7 @@ register_mcp_tool(
         surface=ToolSurface.OPERATOR,
         description=(
             "Cancel one scheduled trigger by id. "
-            "Tenant_admin only. Transitions status='cancelled'; the row "
+            "Tenant_admin only, person login only. Transitions status='cancelled'; the row "
             "is retained for audit but never fires again. Idempotent on "
             "an already-cancelled trigger. Cross-tenant / absent id -> "
             "'trigger_not_found' (existence not leaked across tenants). "
