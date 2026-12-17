@@ -118,7 +118,9 @@ records the launcher's contract and invariants.
    (`<lock>.takeover.<pid>.<random>`), checks that the file has exactly two
    names (so no other copy is taking it over at the same time), checks that
    the file still holds the stale content it read, writes its own pid into
-   it, and checks that the lock path shows that pid. Other copies then read
+   it through one open file of that second name (so the file it counted
+   and checked is the file it writes), and checks that the lock path shows
+   that pid. Other copies then read
    a live lock and wait. The second name is removed afterwards. A copy
    removes a second name left behind by another copy only when the pid in
    the name is not running; no other process can have made that exact name,
@@ -147,6 +149,13 @@ records the launcher's contract and invariants.
      lock. The guard drops that save (it knows the access token it handed
      out), so a late save never writes over a newer login that another
      copy saved in between.
+   - It reads at most 64 KB of the login server's answer. A larger answer
+     is not a login: `mcp-remote` gets a `temporarily_unavailable` answer
+     and the login is kept. From a renewed login it saves, and hands on,
+     only the OAuth token fields (`access_token`, `token_type`,
+     `expires_in`, `refresh_token`, `scope`, `id_token`), each with its
+     right type. Other fields are dropped; a known field with a wrong type
+     is not saved.
    - A network error or HTTP 5xx is tried again after 1, 2, 4 and 8
      seconds (about 30 seconds in total). A connection that drops while
      the answer is read counts as a network error. If it still fails,
