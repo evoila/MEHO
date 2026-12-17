@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -145,23 +146,38 @@ func requestTouchLink(ctx context.Context, client *api.AuthedClient, backplaneUR
 	return nil, &httpResponseError{statusCode: resp.StatusCode(), body: resp.Body}
 }
 
-// newTouchLink checks the answer: the link must be a path of the console
-// on the same server, and the match code and the lifetime must be there.
+// maxTouchLinkSeconds is the longest link lifetime the CLI accepts: one
+// day. A longer one is not a MEHO answer.
+const maxTouchLinkSeconds = 86400
+
+// errBadTouchLink is the error when the answer has no usable link.
+const errBadTouchLink = touchError("MEHO sent a touch link the CLI cannot use. Nothing was approved. " +
+	"Approve it in the web console")
+
+// newTouchLink checks the answer: the link must be a page of the console
+// (a path under /ui/) on the same server, and the match code and the
+// lifetime must be there.
 func newTouchLink(backplaneURL string, v *api.TouchLinkView) (*touchLink, error) {
-	if !strings.HasPrefix(v.TouchUrl, "/ui/") || v.MatchCode == "" || v.ExpiresInSeconds <= 0 {
-		return nil, touchError("MEHO sent a touch link the CLI cannot use. Nothing was approved. " +
-			"Approve it in the web console")
+	if v.MatchCode == "" || v.ExpiresInSeconds <= 0 || v.ExpiresInSeconds > maxTouchLinkSeconds {
+		return nil, errBadTouchLink
 	}
 	base, err := url.Parse(backplaneURL)
 	if err != nil {
 		return nil, err
 	}
 	ref, err := url.Parse(v.TouchUrl)
-	if err != nil {
-		return nil, err
+	if err != nil || ref.Scheme != "" || ref.Host != "" || ref.User != nil {
+		return nil, errBadTouchLink
+	}
+	resolved := base.ResolveReference(ref)
+	// path.Clean catches dot segments that ResolveReference keeps, such
+	// as an encoded "%2e%2e" that a browser would still follow.
+	if resolved.Scheme != base.Scheme || resolved.Host != base.Host ||
+		!strings.HasPrefix(resolved.Path, "/ui/") || path.Clean(resolved.Path) != resolved.Path {
+		return nil, errBadTouchLink
 	}
 	return &touchLink{
-		URL:       base.ResolveReference(ref).String(),
+		URL:       resolved.String(),
 		MatchCode: v.MatchCode,
 		Lifetime:  time.Duration(v.ExpiresInSeconds) * time.Second,
 	}, nil
@@ -220,19 +236,29 @@ func printTouchLink(w io.Writer, link *touchLink) {
 
 // waitForTouch reads the request every touchPollInterval until it is no
 // longer pending or deadline has passed. A failed read is tried again, up
-// to maxWaitFailures in a row.
+// to maxWaitFailures in a row. The deadline holds for the whole wait,
+// also for a read that hangs.
 func waitForTouch(ctx context.Context, client *api.AuthedClient, id uuid.UUID, deadline time.Time) (*touchOutcome, error) {
+	pollCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	failures := 0
+	// pending is the last read when it worked and showed the request
+	// still waiting; nil when the last read failed.
+	var pending *api.ApprovalRequestView
 	for {
 		timer := time.NewTimer(touchPollInterval)
 		select {
-		case <-ctx.Done():
+		case <-pollCtx.Done():
 			timer.Stop()
-			return nil, ctx.Err()
+			return touchWaitEnded(ctx, id, pending)
 		case <-timer.C:
 		}
-		detail, err := fetchDetail(ctx, client, id)
+		detail, err := fetchDetail(pollCtx, client, id)
+		if pollCtx.Err() != nil {
+			return touchWaitEnded(ctx, id, pending)
+		}
 		if err != nil || detail == nil || detail.Id != id || !knownStatus(detail.Status) {
+			pending = nil
 			failures++
 			if failures >= maxWaitFailures {
 				if err == nil {
@@ -246,11 +272,23 @@ func waitForTouch(ctx context.Context, client *api.AuthedClient, id uuid.UUID, d
 		if detail.Status != api.ApprovalRequestStatusPending {
 			return &touchOutcome{detail: detail, notApproved: notApprovedText(detail)}, nil
 		}
-		if time.Now().After(deadline) {
-			return &touchOutcome{detail: detail, notApproved: "the touch link ended and the request still " +
-				"waits. Nothing was approved. Run the command again for a new link"}, nil
-		}
+		pending = detail
 	}
+}
+
+// touchWaitEnded is how the wait ends at its deadline or on Ctrl-C. When
+// the last read did not work, the CLI does not know how the request
+// ended, so it is an error.
+func touchWaitEnded(ctx context.Context, id uuid.UUID, pending *api.ApprovalRequestView) (*touchOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if pending == nil {
+		return nil, touchError("the touch link ended and MEHO did not answer with the request, so the CLI " +
+			"does not know if it was approved. Check it with `meho approvals show " + id.String() + "`")
+	}
+	return &touchOutcome{detail: pending, notApproved: "the touch link ended and the request still " +
+		"waits. Nothing was approved. Run the command again for a new link"}, nil
 }
 
 // notApprovedText says why a decided request is not approved; "" when it
