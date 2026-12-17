@@ -513,7 +513,7 @@ async def safe_reads_without_input(operator: Operator, connector_id: str) -> lis
                 row.safety_level = policy.safety_level
                 row.requires_approval = policy.requires_approval
                 row.policy_always_wait = policy.always_wait
-                if asks_for_change(row, {}):
+                if await asks_for_change(operator.tenant_id, row, {}):
                     continue
                 if _empty_call_problems(row.op_id, row.parameter_schema, row.source_kind):
                     continue
@@ -583,7 +583,7 @@ async def _declared_read(operator: Operator, cls: type[Connector], connector_id:
         return None
     if getattr(row, "policy_always_wait", False):
         return None
-    if asks_for_change(row, {}):
+    if await asks_for_change(operator.tenant_id, row, {}):
         return None
     return op_id
 

@@ -126,6 +126,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ASKED_IN_WEB_CONSOLE",
+    "CALL_FACTS",
     "FOR_LOGIN",
     "GRANT_REASON_CHANGED",
     "GRANT_REASON_OLD_CARD",
@@ -146,21 +147,25 @@ __all__ = [
     "approve_reads_call_facts",
     "asked_in_web_console",
     "asker_never_approves",
+    "call_facts",
     "check_grant_approval",
     "check_rights_change_approval",
     "deciders_read_call_facts",
     "grant_audit_fields",
     "grant_changed_since_request",
     "grant_facts",
+    "has_cannot_run_check",
     "is_rights_change",
     "is_rights_change_op",
     "login_realm_role",
     "may_make_alone",
+    "nobody_approves_on_policy",
     "nobody_approves_reason",
     "platform_admin_reason",
     "register_grant_op",
     "register_harmless_keys_rule",
     "register_nobody_approves",
+    "register_nobody_approves_on_policy",
     "register_platform_admin_approves",
     "register_rights_change_check",
     "register_rights_change_op",
@@ -243,6 +248,11 @@ HARMLESS_KEYS_ONLY: Final[str] = "harmless_keys_only"
 #: ``secret.move`` that sets a user's password). Then that login never
 #: approves the request, and an unknown login cannot be approved.
 FOR_LOGIN: Final[str] = "for_login"
+
+#: The key of ``proposed_effect`` with what the approve checks read from the
+#: params of the call (:func:`call_facts`). The approval queue sets it when
+#: the row does not keep the params as the caller sent them.
+CALL_FACTS: Final[str] = "call_facts"
 
 #: The key of ``proposed_effect`` that is ``True`` when a person asked for
 #: this change of rights with a click in the web console. The approval
@@ -379,6 +389,14 @@ def register_nobody_approves(op_id: str, check: CannotRunCheck) -> None:
     _NOBODY_APPROVES[op_id] = check
 
 
+def has_cannot_run_check(op_id: str) -> bool:
+    """True when *op_id* has a check of whether its call can run.
+
+    The check of :func:`register_nobody_approves`.
+    """
+    return op_id in _NOBODY_APPROVES
+
+
 async def nobody_approves_reason(
     op_id: str,
     proposed_effect: dict[str, Any] | None,
@@ -395,6 +413,39 @@ async def nobody_approves_reason(
     return await check(card if isinstance(card, dict) else {}, params or {}, tenant_id, stored)
 
 
+#: The part of a :data:`CannotRunCheck` that reads only the stored policy files:
+#: (approval card, params, the install's policy, the tenant's policy) -> why the
+#: call cannot run, or ``None``.
+CannotRunOnPolicyCheck = Callable[[dict[str, Any], dict[str, Any], Any, Any], str | None]
+
+#: Operations with such a part: op_id -> the check.
+_NOBODY_APPROVES_ON_POLICY: dict[str, CannotRunOnPolicyCheck] = {}
+
+
+def register_nobody_approves_on_policy(op_id: str, check: CannotRunOnPolicyCheck) -> None:
+    """Record *check*: the part of the :func:`register_nobody_approves` check of *op_id*
+    that reads only the stored policy files.
+
+    A list reads the files once and asks it for every row
+    (:func:`nobody_approves_on_policy`). The click asks the whole check.
+    """
+    _NOBODY_APPROVES_ON_POLICY[op_id] = check
+
+
+def nobody_approves_on_policy(request: ApprovalRequest, install: Any, tenant: Any) -> str | None:
+    """Why *request* cannot run, from the stored policy files *install* and *tenant*.
+
+    ``None`` when its operation has no such check, or the check finds
+    nothing. Reads nothing.
+    """
+    check = _NOBODY_APPROVES_ON_POLICY.get(request.op_id)
+    if check is None:
+        return None
+    card = (request.proposed_effect or {}).get("preview")
+    params = request.params if isinstance(request.params, dict) else {}
+    return check(card if isinstance(card, dict) else {}, params, install, tenant)
+
+
 def _card_check(
     checks: dict[str, Callable[[dict[str, Any]], str | None]], request: ApprovalRequest
 ) -> str | None:
@@ -405,9 +456,44 @@ def _card_check(
     return check(card if isinstance(card, dict) else {})
 
 
+def call_facts(op_id: str, params: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the approve checks read from the *params* of a call of *op_id*.
+
+    ``None`` when no check of *op_id* reads its params. The queue stores the
+    answer on the card (:data:`CALL_FACTS`) when the row does not keep the
+    params as the caller sent them, so every check still decides on the
+    call as it was sent.
+    """
+    check = _RIGHTS_CHANGE_CHECKS.get(op_id)
+    op = _GRANT_OPS.get(op_id)
+    if check is None and op is None:
+        return None
+    sent = params if isinstance(params, dict) else {}
+    facts: dict[str, Any] = {}
+    if check is not None:
+        facts["rights_change"] = bool(check(sent))
+    if op is not None:
+        facts["applies"] = op.applies is None or bool(op.applies(sent))
+        facts["user_id"] = _first_text(sent, op.user_id_params)
+        facts["group_id"] = _first_text(sent, op.group_id_params)
+    return facts
+
+
+def _call_facts_of(request: ApprovalRequest) -> dict[str, Any]:
+    """What the approve checks read from the params of *request*.
+
+    The answer stored on the card when the request was made wins. A request
+    without one is read from the params on its row.
+    """
+    stored = (request.proposed_effect or {}).get(CALL_FACTS)
+    if isinstance(stored, dict):
+        return stored
+    params = request.params if isinstance(request.params, dict) else None
+    return call_facts(request.op_id, params) or {}
+
+
 def _params_are_rights_change(request: ApprovalRequest) -> bool:
-    check = _RIGHTS_CHANGE_CHECKS.get(request.op_id)
-    return check is not None and isinstance(request.params, dict) and check(request.params)
+    return _call_facts_of(request).get("rights_change") is True
 
 
 @dataclass(frozen=True)
@@ -443,15 +529,15 @@ def grant_facts(request: ApprovalRequest) -> GrantFacts | None:
     op = _GRANT_OPS.get(request.op_id)
     if op is None:
         return None
-    params = request.params if isinstance(request.params, dict) else {}
-    if op.applies is not None and not op.applies(params):
+    sent = _call_facts_of(request)
+    if sent.get("applies") is not True:
         return None
     stamp = _stamp(request)
     return GrantFacts(
         for_login=bool(op.user_id_params) or stamp.get(FOR_LOGIN) is True,
         for_group=bool(op.group_id_params),
-        user_id=_first_text(params, op.user_id_params) or _text(stamp.get("user_id")),
-        group_id=_first_text(params, op.group_id_params) or _text(stamp.get("group_id")),
+        user_id=_text(sent.get("user_id")) or _text(stamp.get("user_id")),
+        group_id=_text(sent.get("group_id")) or _text(stamp.get("group_id")),
         login_realm=stamp.get("login_realm") is not False,
         platform_admin=stamp.get("platform_admin") is not False,
     )

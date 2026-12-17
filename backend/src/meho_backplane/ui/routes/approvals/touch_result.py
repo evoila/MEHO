@@ -41,7 +41,7 @@ from meho_backplane.ui.routes.approvals.touch_attempts import (
 )
 from meho_backplane.ui.templating import get_templates
 
-__all__ = ["TOUCH_RESULT_TEXT", "render_touch_page", "touch_page"]
+__all__ = ["TOUCH_NOT_APPROVED_TEXT", "TOUCH_RESULT_TEXT", "render_touch_page", "touch_page"]
 
 #: One plain sentence for each result of a touch, for the result page.
 TOUCH_RESULT_TEXT: Final[dict[str, str]] = {
@@ -78,6 +78,11 @@ _REFUSED_TEXT: Final[dict[int, str]] = {
     409: "MEHO did not approve the request: it was already decided, or its time has passed.",
 }
 _REFUSED_DEFAULT_TEXT: Final[str] = "MEHO did not approve the request."
+#: The sentence of an approve refused for want of a good passkey touch (#6216).
+TOUCH_NOT_APPROVED_TEXT: Final[str] = (
+    "MEHO did not approve the request: it needs a good passkey touch. "
+    "Click Approve again to start a new one."
+)
 
 #: The sentence of a good touch for a person who did not make the approve.
 _OTHER_PERSON_OK_TEXT: Final[str] = "Keycloak confirmed the passkey touch of the approver."
@@ -107,6 +112,9 @@ async def _recorded_touch(approval: ApprovalRequest) -> str | None:
     async with get_sessionmaker()() as db_session:
         for payload in (await db_session.execute(rows)).scalars():
             auth = payload.get("approval_auth") if isinstance(payload, dict) else None
+            if isinstance(auth, dict) and auth.get("method") == "passkey_touch":
+                # APPROVAL_PRESENCE_TOUCH=required: only a good touch approves.
+                return TOUCH_OK
             observe = auth.get("presence_observe") if isinstance(auth, dict) else None
             result = observe.get("result") if isinstance(observe, dict) else None
             if isinstance(result, str):

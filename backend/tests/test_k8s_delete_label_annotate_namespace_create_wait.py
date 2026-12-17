@@ -358,7 +358,8 @@ async def test_a_standing_grant_still_covers_the_daily_writes(
     await _seed_standing_grant(row)
     verdict, reason = await _gate(_service(), row, params)
     assert verdict is PermissionVerdict.AUTO_EXECUTE, reason
-    assert reason.startswith("auto-granted by standing grant "), reason
+    assert reason.startswith("standing grant "), reason
+    assert reason.endswith(" covers this call"), reason
 
 
 @pytest.mark.asyncio
@@ -370,7 +371,8 @@ async def test_a_run_approval_still_covers_the_daily_writes(
     await _seed_run_approval(row)
     verdict, reason = await _gate(_service(), row, params)
     assert verdict is PermissionVerdict.AUTO_EXECUTE, reason
-    assert reason.startswith("auto-approved by run approval "), reason
+    assert reason.startswith("run approval "), reason
+    assert reason.endswith(" covers this call"), reason
 
 
 @pytest.mark.asyncio

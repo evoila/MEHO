@@ -96,6 +96,7 @@ __all__ = [
     "builtin_install_document",
     "export_policy",
     "install_limits_sha256",
+    "limits_sha256_of",
     "list_history",
     "stored_policy_sha256",
 ]
@@ -197,7 +198,12 @@ async def stored_policy_sha256(
 
 async def install_limits_sha256(session: AsyncSession) -> str:
     """The hash of the ``limits`` and ``classifications`` of the install's stored policy."""
-    document = await _stored_document(session, "install", None) or {}
+    return limits_sha256_of(await _stored_document(session, "install", None))
+
+
+def limits_sha256_of(install: dict[str, Any] | None) -> str:
+    """The hash of the ``limits`` and ``classifications`` of the install's policy *install*."""
+    document = install or {}
     return canonical_sha256({key: document.get(key) for key in ("limits", "classifications")})
 
 

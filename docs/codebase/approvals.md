@@ -571,12 +571,62 @@ Two kinds of rows carry a keyed hash of a call's params:
       secret-named field hidden. The check and the card read a text in a
       worker thread, as the answer path does, so a large text does not
       hold up other requests.
+    - a call whose params, or whose parent (its params, saved state and
+      saved steps), hold a secret part of an address, in a value or in a
+      key at any depth (`holds_address_secret` in
+      `redaction/address_secret.py`). The secret parts are: the user
+      part before the host of an address with a scheme or that starts
+      with two slashes; a user name and a password before the host, also
+      in an address that has no scheme; and the value of a query parameter
+      with a secret name (`token`, `sig`, `signature`, `password`,
+      `api_key`, ...), with `&` or `;` between the parameters. A text
+      with a list of addresses (`,`, `;` or `|` between them) is read
+      address by address. An operation that takes a secret in any other
+      part of an address declares that param with
+      `declare_hidden_stored_param`. This check also runs in a worker
+      thread.
 
     The row keeps no params (`params` is NULL), and the parent of a step
     keeps only `op_id` and `request_sent`, also when the request is
-    approved and never runs. The approved run reads the params from the
+    approved and never runs. The stored card (`proposed_effect`) shows
+    no such input either (`card_without_secret_inputs` in
+    `operations/approval_card_inputs.py`): its params echo shows each
+    secret part of an address as `[REDACTED:url_secret]` and a declared
+    param as `[REDACTED:param_name]`, and a card text that repeats an
+    input text with such a part, or only the address inside it, shows it
+    with the secret part replaced. Every other card text is read for a
+    secret part of an address too, so an address that the preview parsed
+    out of quotes or escapes (YAML in single quotes, JSON with `\/`) shows
+    it replaced. This holds for every form in the list
+    above. Two map keys that read the same after the replacement stay
+    two entries: the later one gets ` (2)` at its end. What MEHO itself
+    writes on the card keeps its value: who asked and through which
+    tool, and the `grant` block of the preview.
+    When this changes the `preview` of the card, the stored card says so
+    (`stored_preview_differs: true`), and the handoff also keeps the
+    `preview` as it was built. The approved run reads that one
+    (`approved_card`), on the operator's run and on the agent's own run,
+    so it acts on the values of the call as the caller sent them. A run
+    that does not find it does not start.
+    The approve checks still decide on the call as it was sent. When the
+    row keeps no params, the card holds what the checks of a change of
+    rights read from them (`call_facts`: whether the operation's params
+    check passed, and the login and the group the params name;
+    `call_facts` in `operations/grant_approval.py`). The check of whether
+    the call can still run (`register_nobody_approves`, the policy
+    import) reads the params and the built preview from the handoff and
+    leaves them there (`stored_call_cannot_run` in
+    `operations/approval_stored_call.py`). When it cannot read them, or
+    when the card shows another preview and the built one is not in the
+    handoff, it answers that the call cannot run, on its own, before the
+    check runs: no one may approve it, and a new request is needed. It
+    reads the handoff for an operation with no such check too. The REST and MCP approval tools leave the two
+    card keys `stored_preview_differs` and `call_facts` out.
+    The approved run reads the params from the
     handoff once and checks them against `params_hash`. A re-run of a
-    failed run needs the params sent again. Without a valid
+    failed run needs the params sent again, and a request with
+    `stored_preview_differs` needs a new approval
+    (`approved_preview_used`). Without a valid
     `APPROVAL_HANDOFF_ENCRYPTION_KEY` MEHO refuses such a call instead of
     letting it wait, with the text "MEHO cannot keep this call while it
     waits: the encrypted one-time store has no valid key
@@ -591,6 +641,11 @@ Two kinds of rows carry a keyed hash of a call's params:
     started in time), each secret-named value in that column (a
     password or a licence key inside a deployment spec; the name rule of
     the broadcast scrub) is replaced by the marker `[REDACTED:param_name]`.
+    Each secret part of an address in that column is replaced by
+    `[REDACTED:url_secret]` in the same step. The stored card gets the
+    same replacement then (`stored_card_cleaned`), so a request made by
+    an older release ends with no such part on its row. The clean-up at
+    start-up of requests that cannot run does both too.
     The other fields keep their value. A row without such a field is not
     rewritten. Migration `0132` did the same, once, for every row that was
     already decided. A re-run of a failed run
@@ -2147,6 +2202,19 @@ after the plan of a tenant import. A changed stored policy depends on the
 moment, so it can still turn up at the run. An admin's run at once in the web console has no card; there the
 import plans the file itself and its own checks refuse it.
 
+The named checks read only the stored policy files, so they also have a
+form that reads nothing (`import_refusal_with`, registered with
+`register_nobody_approves_on_policy`). The approvals list asks it for each
+pending row with the policy files it read once for the page
+(`approval_rights.cannot_run_on_list`), so a stale import shows no
+"Waiting for you", is not put first, and its row says why nobody can
+approve it (`data-approval-cannot-run`). The "approve in order" window
+counts such a step as one the person may not approve
+(`approve_right_on_list`, reason `cannot_run`). The list does not make the
+plan again: an import the compare below would refuse can still look
+approvable there, and the click refuses it. The request window keeps
+`approve_right`, so an admin can still deny a stale import there (#8034).
+
 At the click the compare is the last check inside `import_refusal`, after
 the named checks (`import_named_refusal`); it runs only on a stored card
 (the hook's `stored` flag): at the approve click, and when same-call reuse
@@ -2993,6 +3061,7 @@ There is no MCP tool for it; the agent working surface is unchanged.
 | The request has a readable record of who asked, with the MCP profile of the session that asked. | same (`requester_record_missing`) |
 | The one who asked still sees the saved target with that MCP profile. | same (`target_gone`) |
 | MEHO finds the operation of the request. | same (`operation_not_found`) |
+| The stored card holds the preview as it was built (no `stored_preview_differs`). MEHO keeps a built preview that differs for one run only. | same (`approved_preview_used`) |
 
 The operation, connector and target always come from the request, so the
 caller cannot change them. A refused re-run runs nothing. The `detail` of a 409 names the code in brackets, for example
@@ -3477,6 +3546,50 @@ It uses `read_approval_result` too, so the owner check and the
 unknown id both answer `approval_request_not_found`
 ([mcp.md](mcp.md#reading-the-state-of-your-own-approval-request-mcp_own_request_status-off-by-default)).
 
+### How the one who asked reads the outcome of an approved run (#7623)
+
+The one who asked, a person or an agent, reads the outcome of the run after
+the approval. This holds also when the operation itself ended with a refusal,
+for example a step that could not read a file because the login lacks a
+right. The answer is the same one a direct call gets: the status, the error
+code, the operation's own answer and `extras.remediation`, with secrets
+hidden as in a direct call.
+
+| Front | How to read it |
+|---|---|
+| REST | `GET /api/v1/approvals/{id}/result` (`result` is the stored answer) |
+| Command line | `meho approvals result <id>` |
+| MCP | `call_operation(connector_id, op_id, approval_request_id)`, with `MCP_OWN_REQUEST_STATUS` on |
+| Web console | the request's page shows the summary (`resume_outcome`) |
+
+An agent on MCP that sends the request id as `run_id` gets a `-32602` error
+with `data.reason="run_id_is_approval_request"` and a text that names the
+way to read it: `approval_request_id` with `MCP_OWN_REQUEST_STATUS` on, the
+command line and REST with it off. Only the caller's own request in its
+tenant gets this text. A request of another person or another tenant gets the
+usual `unknown_run` (`_unknown_run_for` in `mcp/tools/_call_operation_async.py`).
+
+**The next step of a multi-step operation's own refusal.** A multi-step
+operation that ends with its own refusal returns an answer with an `error`
+issue and a `guidance` text (#3809). The dispatcher copies that `guidance`
+into `extras.remediation` (`_composite_error_guidance` in
+`operations/dispatcher.py`), the key a raised error with its own next step
+sets. So the caller reads it also when the answer is behind a result handle,
+and the audit row of the run keeps it in `payload.error`. An operation that
+sends or handles a secret gets no copy: an older connector could put vendor
+text in `guidance`, and the dispatcher never hides a `remediation` (#4854).
+
+**An error event.** When MEHO stores a run result with `status="error"`
+(`persist_resume_result`), it logs one `approval_run_failed` event at the
+`error` level. The event holds the request id, the op id, the error code,
+`execution_outcome`, whether there is a `remediation`, and the audit id of the
+run. It holds no error text and no answer.
+
+Tests: `tests/test_approval_result_surface.py` (a waiting call is approved and
+ends with a structured refusal, read on REST and MCP, with a made-up secret and
+a 2nd tenant), `tests/test_operations_dispatcher.py` and
+`tests/test_mcp_call_operation_async.py`.
+
 ## The audit row of an approved run (#3864)
 
 When a person approves a request, MEHO runs the operation. The run writes its
@@ -3488,7 +3601,8 @@ What the run row holds:
 - `method='DISPATCH'`, `path` and `payload.op_id` set to the real op (for
   example `keycloak.user.create`).
 - `payload.result_status` is `ok` or `error`. A failed run also has
-  `payload.error` with the `error_code` and the safe details (#2680).
+  `payload.error` with the `error_code` and the safe details (#2680),
+  with `remediation` when the operation named a next step (#7623).
 - `payload.approval_request_id` names the request it ran for.
 - `parent_audit_id` points at the request's `approval.request` row, next to
   the decision row (#2086). The agent-run resume sets `parent_audit_id` the
@@ -3937,11 +4051,15 @@ without a second read.
 **Restart recovery.** At start-up (`main.py`, after the release check),
 `recover_interrupted_approvals` gives every `approved` request that has
 `resumed_at` set and no result a stored `uncertain` result and one audit row
-(`path` `approval.recovery`). It runs nothing. It is safe on a one-machine
-install because the old pod is stopped first and its running work drained,
-so a request that is `started` with no result cannot still be running. An
-install with several pods needs a lease (a time-limited claim that shows a
-run is alive) before it may use this step.
+(`path` `approval.recovery`). In the same transaction it deletes the
+request's encrypted stored run input (the `approval_execution_payload` row)
+if one is left. A run deletes that row in its own step just after the request
+is marked started, so a restart in between can leave it behind. The audit
+row says whether a row was deleted (`run_input_removed`). It runs
+nothing. It is safe on a one-machine install because the old pod is stopped
+first and its running work drained, so a request that is `started` with no
+result cannot still be running. An install with several pods needs a lease
+(a time-limited claim that shows a run is alive) before it may use this step.
 
 **What the approver can check.** The approver gets the request itself (the
 operation, the target and the params the approval named), the audit row of
@@ -4896,13 +5014,13 @@ With `APPROVAL_PRESENCE_TOUCH=observe`, an approve of a `dangerous` or
 `destructive` request in the approval window of the console also runs a
 passkey touch. The in-order approve of a change ticket ("Approve step k
 and go on") runs no touch in this step: it approves with the sign-in
-check only, and its audit row has no `presence_observe`. Task #6216
-builds the touch on that path. The sign-in check decides. The touch is
-only recorded: a
+check only, and its audit row has no `presence_observe`. The sign-in
+check decides. The touch is only recorded: a
 failed touch never blocks the approval, and the audit row says why it
 failed. `safe` and `caution` approvals do not change. With the setting
-`off` (the default) nothing changes for anyone. Any other value stops
-the start. `/ready` shows the value as `approval_queue.presence_touch`.
+`off` (the default) nothing changes for anyone. `required` is the next
+section. Any other value stops the start. `/ready` shows the value as
+`approval_queue.presence_touch`.
 
 With the setting `off`, no touch starts and no touch that started before
 is accepted. The card step and the start give the normal approval
@@ -5109,6 +5227,53 @@ PostgreSQL that a failed start and an approve take turns.
 runs the migration forward and back on PostgreSQL with rows.
 `tests/integration/test_migration_0210_touch_limit_not_started_reasons_pg.py`
 does the same for the two reasons of the limit on started touches.
+
+## Passkey touch required (`APPROVAL_PRESENCE_TOUCH=required`, #6216)
+
+With `APPROVAL_PRESENCE_TOUCH=required`, a `dangerous` or `destructive`
+request is approved only with a good passkey touch that names it. A
+request with no stored level, or one MEHO does not know, counts as
+`destructive`. `safe` and `caution` approvals, and every reject, keep
+today's check.
+
+- **One check for every channel.** `approve_request` asks
+  `touch_missing` (`operations/approval_queue.py`). The proof must be a
+  passkey touch: method `passkey_touch`, the `presence` Keycloak gave,
+  and a `binding` whose `request_ids` hold this request. No proof, a
+  sign-in only, or a touch for another request raises
+  `ApprovalTouchRequiredError`. Nothing is stored. The robot login of
+  test mode cannot touch, so it is refused too.
+- **Console.** The touch card works as with `observe`, with two changes:
+  it has no "Approve without a passkey" button, and it says that a
+  cancel on the sign-in page approves nothing. The step that saves the
+  decision (`finish_touch`) records the touch as the proof: method
+  `passkey_touch`, `presence` (`acr`, `amr`, `auth_time` of the ID token)
+  and `binding` (the binding hash, the request ids, the card hash and the
+  challenge id). A failed touch, or one that took longer than
+  `APPROVAL_PRESENCE_TOUCH_VALID_SECONDS`, approves nothing: the result
+  page answers `401` and names the reason, and the person clicks Approve
+  again for a new match code. The plain approve route answers with the
+  banner "This approval needs your passkey." The in-order list stops at
+  such a step with one sentence; the steps before it stay approved and
+  the steps after it stay pending.
+- **REST.** `/approve` and `/decide` with `approved` answer `401` with
+  `WWW-Authenticate: Bearer error="insufficient_user_authentication",
+  acr_values="meho-touch", max_age=0` and the body
+  `{"detail": {"detail": "touch_required", "message": ..., "touch_url":
+  "/ui/approvals/{id}/touch"}}`. The approval sign-in is still checked
+  first. There is no other REST way to approve these two levels. The
+  command line hand-over to the touch link is #6217.
+- **Clock.** The ID token's `auth_time` may be up to
+  `TOUCH_CLOCK_LEEWAY_SECONDS` (1 second, `ui/auth/touch_token.py`)
+  before the challenge was made, so a Keycloak clock a little behind
+  MEHO does not fail a good touch.
+- **Not yet in this step.** The 24-hour wait for a new passkey (#6219),
+  standing grants, run approvals and rights changes (#6220), and the
+  command line (#6217).
+
+Tests: `tests/test_approval_touch_required.py` (console),
+`tests/test_api_v1_approvals_touch_required.py` (REST and the service
+check), and one case in `tests/test_ui_approvals_in_order.py`.
 
 ## Limits on approval steps per person (#6218)
 
@@ -5823,6 +5988,12 @@ on `require_approvals_access` alone — so a `service` principal (for
 example an add-on's approval bridge) still lists the tenant queue. The gate removes
 only machine kinds: the `approver` capability model (#3243) and the seniority
 self-approval rules are preserved unchanged for **human** principals.
+
+**A passkey touch for dangerous and destructive approvals (#6216).** With
+`APPROVAL_PRESENCE_TOUCH=required`, REST approves no `dangerous` or
+`destructive` request: `/approve` and `/decide` answer `401`
+`touch_required` with the console link of the touch in `touch_url`. See
+"Passkey touch required" above.
 
 **Approve needs a person's token of the approval client (#3979, #5515).**
 An approval is a person's decision. A normal session is enough for it. On
@@ -6553,8 +6724,9 @@ the `sm:` width (640 px) as the switch point.
 - **Waiting for you first.** On the Pending tab, the requests the
   signed-in person may approve come first, each with a "Waiting for you"
   badge (`data-waiting-for-me` on the row). The check is
-  `approval_rights.approve_right`, the same one the modal and the approve
-  use. `ui/routes/approvals/waiting.py` (`WaitingFirstPager`) does the
+  `approval_rights.approve_right_on_list`: the one the modal and the
+  approve use, and no approve for a request that cannot run any more (a
+  stale policy import, see "`policy.apply`" above). `ui/routes/approvals/waiting.py` (`WaitingFirstPager`) does the
   split; each group keeps the order the database returned (a change
   ticket's steps stay oldest first). The split runs over all pending
   requests before the page is cut (`routes._list_pending_waiting_first`),

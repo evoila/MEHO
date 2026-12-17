@@ -302,7 +302,7 @@ async def test_listed_call_runs_and_audit_row_names_the_approval(run_ref: str) -
     verdict, reason = await _verdict(target)
 
     assert verdict is PermissionVerdict.AUTO_EXECUTE
-    assert reason == f"auto-approved by run approval {approval_id}"
+    assert reason == f"run approval {approval_id} covers this call"
     (row,) = await _use_rows(approval_id)
     assert row.payload["decision"] == "auto-approved"
     assert row.payload["reviewed_by"] == f"run_approval:{approval_id}"
@@ -809,7 +809,7 @@ async def test_standing_grant_still_covers_a_safe_root_command(snapshot_op: str)
     )
 
     assert verdict is PermissionVerdict.AUTO_EXECUTE
-    assert reason == f"auto-granted by standing grant {grant_id}"
+    assert reason == f"standing grant {grant_id} covers this call"
 
 
 @pytest.mark.asyncio
@@ -1362,7 +1362,7 @@ async def test_an_admins_run_approval_covers_a_call_raised_to_dangerous(run_ref:
     verdict, reason = await _verdict(target, descriptor=_descriptor(safety_level="dangerous"))
 
     assert verdict is PermissionVerdict.AUTO_EXECUTE
-    assert reason == f"auto-approved by run approval {approval_id}"
+    assert reason == f"run approval {approval_id} covers this call"
 
 
 @pytest.mark.asyncio

@@ -1347,6 +1347,70 @@ async def test_direct_park_resume_redispatches_original_call_on_stored_catalog(
     assert seen[0][0] is not call_arguments, "the agent's own dict must stay untouched"
 
 
+async def test_direct_park_resume_reads_the_preview_as_built_from_the_encrypted_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stored card shows an input address with its secret part replaced.
+
+    The run of the agent's own call still reads the preview as it was
+    built, and the encrypted copy is gone after it.
+    """
+    from meho_backplane.agent.approval_wait import _resume_approved_or_already_resumed
+    from meho_backplane.operations._preview import approved_preview
+    from meho_backplane.operations._validate import compute_params_hash
+    from meho_backplane.operations.approval_card_inputs import STORED_PREVIEW_DIFFERS
+    from meho_backplane.operations.approval_queue import create_pending_request
+
+    from . import _approval_address_helpers as address
+
+    requester = _make_operator(sub="agent-direct-park-address")
+    params = {"source_address": address.with_login()}
+    built = {"from": address.with_login(), "item_id": "item-7"}
+    async with get_sessionmaker()() as s:
+        request = await create_pending_request(
+            s,
+            operator=requester,
+            connector_id="apprestest-1.x",
+            op_id="apprestest.op",
+            target=None,
+            params=params,
+            params_hash=compute_params_hash(params),
+            run_id=uuid.uuid4(),
+            proposed_effect={"op_id": "apprestest.op", "preview": dict(built)},
+        )
+        request.status = ApprovalRequestStatus.APPROVED.value
+        request.decided_at = datetime.now(UTC)
+        await s.commit()
+    assert request.proposed_effect[STORED_PREVIEW_DIFFERS] is True
+    assert address.VALUE not in repr(request.proposed_effect)
+    assert request.execution_handle is not None
+    seen: list[Any] = []
+
+    async def _spy(
+        _operator: Operator, _arguments: dict[str, Any], *, resolved_target: Any = None
+    ) -> dict[str, Any]:
+        seen.append(approved_preview("apprestest.op"))
+        return {"status": "ok"}
+
+    monkeypatch.setattr("meho_backplane.operations.meta_tools.call_operation_with_approval", _spy)
+    resumed = await _resume_approved_or_already_resumed(
+        operator=requester,
+        call_arguments={
+            "connector_id": "apprestest-1.x",
+            "op_id": "apprestest.op",
+            "params": params,
+            "target": None,
+        },
+        awaiting_envelope={"op_id": "apprestest.op", "extras": {}},
+        approval_request_id=request.id,
+    )
+
+    assert resumed == {"status": "ok"}
+    assert seen == [built]
+    async with get_sessionmaker()() as fresh:
+        assert await fresh.get(ApprovalExecutionPayload, request.execution_handle) is None
+
+
 @pytest.mark.parametrize(
     ("target_arg", "expected_fqdn"),
     [

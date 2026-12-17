@@ -60,11 +60,11 @@ from meho_backplane.operations.approval_queue import (
     second_person_relation,
     tenant_role_of,
 )
+from meho_backplane.operations.approval_stored_call import stored_call_cannot_run
 from meho_backplane.operations.grant_approval import (
     RIGHTS_CHANGE_RULE,
     RIGHTS_OF_A_LOGIN_RULE,
     login_realm_role,
-    nobody_approves_reason,
     rights_change_needs,
     unknown_login_or_group,
 )
@@ -189,9 +189,7 @@ async def who_may_decide(request: ApprovalRequest, policy: ApprovePolicy) -> Dec
         if _deadline_has_passed(request, _now(), _resolve_default_ttl()):
             expired = EXPIRED_REASON_MESSAGES[ApprovalExpiredReason.DEADLINE_PASSED]
             return Deciders((), None, expired)
-        cannot_run = await nobody_approves_reason(
-            request.op_id, request.proposed_effect, request.params, request.tenant_id, stored=True
-        )
+        cannot_run = await stored_call_cannot_run(request)
     except Exception:
         _log.warning("who_may_decide_cannot_tell", op_id=request.op_id, exc_info=True)
         return Deciders((), None, CANNOT_TELL)

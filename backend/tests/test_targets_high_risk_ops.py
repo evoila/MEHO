@@ -328,7 +328,7 @@ async def test_an_operator_who_asks_to_set_the_mark_is_refused(web_session: bool
     call = await _ask(_operator_person(web_session=web_session), _MARK, row.id)
 
     assert call["status"] == "denied", call
-    assert "tenant_admin" in str(call.get("error"))
+    assert "needs the Admin role" in str(call.get("error"))
     assert await _approval_rows() == []
     assert await _mark_of(row.id) == (False, None)
 
