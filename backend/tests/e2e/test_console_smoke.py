@@ -78,9 +78,12 @@ def test_every_surface_the_menu_offers_opens(console: Any, signed_in: Any) -> No
     for label, href in links:
         response = signed_in.goto(console.url(href))
         settle(signed_in)
-        status = response.status if response is not None else 0
-        if status >= _BAD_STATUS:
-            broken.append(f"{label or '(no label)'} ({href}) answered {status}")
+        if response is None:
+            # No response at all is not a pass. Reading it as status 0
+            # would put it below the threshold and hide a dead surface.
+            broken.append(f"{label or '(no label)'} ({href}) answered nothing")
+        elif response.status >= _BAD_STATUS:
+            broken.append(f"{label or '(no label)'} ({href}) answered {response.status}")
 
     assert not broken, "the side menu offers pages that do not open:\n" + "\n".join(broken)
 
