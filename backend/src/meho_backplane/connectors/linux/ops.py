@@ -472,7 +472,10 @@ def _linux_ops() -> tuple[LinuxOp, ...]:
     (``tool.which`` / ``identity.show`` / ``http.head``) -- plus the T2
     governed ``WRITE_OPS`` (``file.write`` / ``service.control`` /
     ``script.run`` / ``sysctl.write`` / ``firewall.load``) and
-    ``FIREWALL_ROLLBACK_OPS`` (``firewall.confirm``). Implemented as a
+    ``FIREWALL_ROLLBACK_OPS`` (``firewall.confirm``), and the OS patching
+    ops: ``PACKAGE_READ_OPS`` (``packages.installed`` / ``packages.updates``),
+    ``PACKAGE_WRITE_OPS`` (``packages.upgrade``) and ``POWER_OPS``
+    (``power.reboot``). Implemented as a
     function call rather than a module-level literal so the import order
     stays linear (this module defines :class:`LinuxOp` + the shared helpers
     first, then imports the per-domain op tuples from their siblings; the
@@ -486,6 +489,9 @@ def _linux_ops() -> tuple[LinuxOp, ...]:
     from meho_backplane.connectors.linux.ops_host import HOST_OPS
     from meho_backplane.connectors.linux.ops_inspect_ops import INSPECT_OPS
     from meho_backplane.connectors.linux.ops_logs_read import LOGS_OPS
+    from meho_backplane.connectors.linux.ops_packages import PACKAGE_READ_OPS
+    from meho_backplane.connectors.linux.ops_packages_write import PACKAGE_WRITE_OPS
+    from meho_backplane.connectors.linux.ops_power import POWER_OPS
     from meho_backplane.connectors.linux.ops_storage import STORAGE_OPS
     from meho_backplane.connectors.linux.ops_user import USER_OPS
     from meho_backplane.connectors.linux.ops_write import WRITE_OPS
@@ -502,6 +508,9 @@ def _linux_ops() -> tuple[LinuxOp, ...]:
         *USER_OPS,
         *WRITE_OPS,
         *FIREWALL_ROLLBACK_OPS,
+        *PACKAGE_READ_OPS,
+        *PACKAGE_WRITE_OPS,
+        *POWER_OPS,
     )
 
 
@@ -514,7 +523,7 @@ def _linux_ops() -> tuple[LinuxOp, ...]:
 #: group the T2 write verb ``script.run`` adds; ``system`` carries the
 #: identity canary + ``sysctl.read`` + ``sysctl.write``, and ``file`` /
 #: ``service`` / ``firewall`` each carry a read verb beside their governed
-#: write verb.
+#: write verb. ``packages`` and ``power`` carry the OS patching ops.
 LINUX_WHEN_TO_USE_BY_GROUP: dict[str, str] = {
     "system": (
         "Use for host identity and kernel-parameter reads plus the "
@@ -627,6 +636,22 @@ LINUX_WHEN_TO_USE_BY_GROUP: dict[str, str] = {
         "to check the host can reach a mirror or registry; it takes an address, "
         "so it waits for one approval. ``linux.dns.lookup`` is safe, so a "
         "sensor can run it on a schedule. " + SSH_TRANSPORT_NOTE
+    ),
+    "packages": (
+        "Use to read and patch the OS packages of a Linux host with its own package "
+        "manager (``apt``, ``dnf`` or ``zypper``): ``linux.packages.installed`` lists the "
+        "installed packages, ``linux.packages.updates`` lists the pending updates (with "
+        "security updates and advisories where the host reports them) and whether the "
+        "host needs a reboot. ``linux.packages.upgrade`` installs pending updates -- all, "
+        "security only, or named packages -- and waits for a person, who sees every "
+        "package and version first. The upgrade never reboots the host; use "
+        "``linux.power.reboot`` for that. Large lists spill to a result handle paged "
+        "with ``result_query(handle_id, offset, limit)``. " + SSH_TRANSPORT_NOTE
+    ),
+    "power": (
+        "Use to reboot a Linux host: ``linux.power.reboot`` schedules ``shutdown -r`` in "
+        "1 to 60 minutes under sudo and waits for a person first. Call it after "
+        "``linux.packages.upgrade`` reports ``reboot_required``. " + SSH_TRANSPORT_NOTE
     ),
 }
 

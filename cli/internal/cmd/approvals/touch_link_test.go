@@ -133,6 +133,20 @@ func fastTouch(t *testing.T, s *touchServer) {
 	t.Cleanup(func() { touchPollInterval, touchWaitExtra, openTouchBrowser = oldPoll, oldExtra, oldOpen })
 }
 
+// readOnceThenWait lets the wait for a touch make one read and then only
+// wait, so a short link always ends between two reads, never during one.
+func readOnceThenWait(t *testing.T) {
+	t.Helper()
+	old := touchPollDelay
+	touchPollDelay = func(n int) time.Duration {
+		if n == 1 {
+			return 5 * time.Millisecond
+		}
+		return time.Hour
+	}
+	t.Cleanup(func() { touchPollDelay = old })
+}
+
 // storeToken stores a login for srvURL in a fresh config dir.
 func storeToken(t *testing.T, srvURL string) {
 	t.Helper()
@@ -227,9 +241,10 @@ func TestTouchRequiredAnswerOfTheApproveHandsOver(t *testing.T) {
 func TestTouchLinkThatEndsApprovesNothing(t *testing.T) {
 	link := goodLink()
 	link.ExpiresInSeconds = 1
-	// Reads at about 400 and 800 ms: no read is running at the 1 s
-	// deadline, so the last read (pending) says how the request stands.
-	s := &touchServer{linkHT: http.StatusOK, linkBody: link, poll: 400 * time.Millisecond,
+	// One read, then no read is running at the 1 s deadline, so the last
+	// read (pending) says how the request stands.
+	readOnceThenWait(t)
+	s := &touchServer{linkHT: http.StatusOK, linkBody: link,
 		reads: []api.ApprovalRequestView{view(t, "destructive", "pending", "")}}
 	run := runTouchApprove(t, s, decisionOpts{}, "")
 	if run.err == nil {
@@ -612,20 +627,23 @@ func TestSeveralIDsATouchRequestNotApprovedFailsTheRun(t *testing.T) {
 		link  api.TouchLinkView
 		reads []api.ApprovalRequestView
 		want  string
-		// poll keeps reads clear of the 1 s deadline of the ended link.
-		poll time.Duration
+		// readOnce keeps reads clear of the 1 s deadline of the ended link.
+		readOnce bool
 	}{
 		{"rejected", goodLink(), []api.ApprovalRequestView{
 			view(t, "destructive", "pending", ""), view(t, "destructive", "rejected", "bob@example.com"),
-		}, "is rejected, not approved", 0},
+		}, "is rejected, not approved", false},
 		{"expired", goodLink(), []api.ApprovalRequestView{
 			view(t, "destructive", "pending", ""), view(t, "destructive", "expired", ""),
-		}, "is expired, not approved", 0},
-		{"link ended", ended, []api.ApprovalRequestView{view(t, "destructive", "pending", "")}, "touch link ended",
-			400 * time.Millisecond},
+		}, "is expired, not approved", false},
+		{"link ended", ended, []api.ApprovalRequestView{view(t, "destructive", "pending", "")},
+			"the touch link ended and the request still waits", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			touch := &touchServer{linkHT: http.StatusOK, linkBody: tc.link, reads: tc.reads, poll: tc.poll}
+			if tc.readOnce {
+				readOnceThenWait(t)
+			}
+			touch := &touchServer{linkHT: http.StatusOK, linkBody: tc.link, reads: tc.reads}
 
 			stdout, stderr, sign, err := runTwoIDs(t, touch, false)
 

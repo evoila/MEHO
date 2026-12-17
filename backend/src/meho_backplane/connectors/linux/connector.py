@@ -696,6 +696,50 @@ class LinuxSshConnector(SshConnector):
 
         return await linux_firewall_load(self, target, params, operator)
 
+    async def packages_installed(
+        self,
+        target: Target,
+        params: dict[str, Any],
+        operator: Operator | None = None,
+    ) -> dict[str, Any]:
+        """Bound-method shim for ``linux.packages.installed`` (group ``packages``, safe)."""
+        from meho_backplane.connectors.linux.ops_packages import linux_packages_installed
+
+        return await linux_packages_installed(self, target, params, operator)
+
+    async def packages_updates(
+        self,
+        target: Target,
+        params: dict[str, Any],
+        operator: Operator | None = None,
+    ) -> dict[str, Any]:
+        """Bound-method shim for ``linux.packages.updates`` (group ``packages``, safe)."""
+        from meho_backplane.connectors.linux.ops_packages import linux_packages_updates
+
+        return await linux_packages_updates(self, target, params, operator)
+
+    async def packages_upgrade(
+        self,
+        target: Target,
+        params: dict[str, Any],
+        operator: Operator | None = None,
+    ) -> dict[str, Any]:
+        """Bound-method shim for ``linux.packages.upgrade`` (group ``packages``, destructive)."""
+        from meho_backplane.connectors.linux.ops_packages_write import linux_packages_upgrade
+
+        return await linux_packages_upgrade(self, target, params, operator)
+
+    async def power_reboot(
+        self,
+        target: Target,
+        params: dict[str, Any],
+        operator: Operator | None = None,
+    ) -> dict[str, Any]:
+        """Bound-method shim for ``linux.power.reboot`` (group ``power``, dangerous)."""
+        from meho_backplane.connectors.linux.ops_power import linux_power_reboot
+
+        return await linux_power_reboot(self, target, params, operator)
+
     async def firewall_confirm(
         self,
         target: Target,
