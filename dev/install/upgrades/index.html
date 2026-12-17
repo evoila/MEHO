@@ -5384,6 +5384,11 @@ Rows of the next release are in this table at once.</p>
 <td>An operation imported from an API file that declares "changes rights" now has the risk level <code>destructive</code> on every target, also when it has no preview. Before, it was <code>dangerous</code>, and a standing grant or a run approval could cover it. Now a person approves each call, and the approval card says "Raised: the operation changes rights". A new standing grant or run approval list that names such an operation is refused, and one made before the upgrade covers no call of it. Operations in MEHO's own code and in connector packages keep their level. See https://github.com/evoila/meho/blob/main/docs/codebase/policy.md.</td>
 <td>An agent or a service login that ran such an operation under a grant or a run approval now waits for a person on each call. Approve those calls in the web console, or confirm the facts of the operation again if it does not change rights. No schema action.</td>
 </tr>
+<tr>
+<td><strong>v0.51.0</strong></td>
+<td>A call that waits for approval and whose inputs hold an address with a secret part (a user name and a password before the host, or a query value under a secret name such as <code>token</code> or <code>sig</code>) keeps its inputs only in the encrypted one-time store, and the stored request and its card show <code>[REDACTED:url_secret]</code> in place of the secret part. Without <code>APPROVAL_HANDOFF_ENCRYPTION_KEY</code> MEHO refuses such a call instead of letting it wait. See https://github.com/evoila/meho/blob/main/docs/codebase/approvals.md.</td>
+<td>Set <code>APPROVAL_HANDOFF_ENCRYPTION_KEY</code> (Helm chart: <code>approvalHandoff</code>) if it is not set. A re-run of a failed run of such a call needs the params sent again. When the approval card repeats such an input, a failed run needs a new request: the re-run answers <code>approved_preview_used</code>.</td>
+</tr>
 </tbody>
 </table>
 <p>New rows come from one small file per row in
