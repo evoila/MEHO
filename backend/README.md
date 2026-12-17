@@ -178,6 +178,43 @@ cd backend/
 How to write console pages is in
 [CONTRIBUTING.md](../CONTRIBUTING.md#working-on-the-web-console).
 
+## Browser tests of the console
+
+`make e2e`, from the repository root. It walks the console the way a
+person opens it for the first time: sign in, open every surface the side
+menu offers, open the user menu, open a dialog, sign out.
+
+```bash
+make e2e
+```
+
+### What you need
+
+- **Nothing set up by hand.** The tests make their own database in a
+  temporary directory, migrate it, start the console on a free port and
+  stop it afterwards. Your own `dev/meho-dev.db` is never opened, and no
+  Keycloak, Redis or Docker has to be running.
+- **A browser.** `make e2e` runs `playwright install chromium` first,
+  which downloads it once into a per-user cache. On a bare Linux machine
+  Chromium also needs system libraries it does not bring: if it refuses
+  to start, `uv run playwright install --with-deps chromium` installs
+  those too and needs root.
+- **The first run takes a few minutes.** The console writes every
+  connector's operations into the fresh database before it answers, and
+  that is most of the wall-clock. The database is made once per run, not
+  once per test.
+
+### What they are, and are not
+
+- They are a breadth test: they catch a page that fails to open, or that
+  throws in the browser. What each page *says* is checked by the route
+  tests in `tests/test_ui_*.py`, which are quicker and more exact.
+- They do not run in the normal test sweep. The tests carry the `e2e`
+  marker and the default options leave that marker out, so `uv run
+  pytest` never tries to start a browser. `make e2e` is what runs them.
+- The surfaces are read from the side menu as rendered, not from a list
+  in the test, so a new surface is walked the day it appears.
+
 ## Build and run the container
 
 ```bash

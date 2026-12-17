@@ -8,11 +8,12 @@
 # subproject's native build system. Don't expand it into a
 # meta-orchestrator — let each surface evolve on its own cadence.
 
-.PHONY: help pre-pr cli cli-build cli-test cli-lint
+.PHONY: help pre-pr e2e cli cli-build cli-test cli-lint
 
 help:
 	@echo "Repo-level shortcuts (delegates to per-surface tooling):"
 	@echo "  make pre-pr      # run local pre-PR checks (scripts/pre-pr.sh)"
+	@echo "  make e2e         # browser tests of the console (backend/tests/e2e)"
 	@echo "  make cli         # build the meho CLI (cli/Makefile build)"
 	@echo "  make cli-build   # alias for `make cli`"
 	@echo "  make cli-test    # run cli/ tests"
@@ -32,3 +33,10 @@ cli-lint:
 
 pre-pr:
 	./scripts/pre-pr.sh
+
+# The browser tests. One command: it installs the browser the first time
+# and then runs the suite. The marker is excluded by the default pytest
+# options, so this target is the only thing that runs these.
+e2e:
+	cd backend && uv run playwright install chromium
+	cd backend && uv run pytest -m e2e tests/e2e

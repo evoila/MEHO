@@ -154,7 +154,7 @@ dependencies = [
     # this repository still builds with no credentials. Its own
     # repository stays private; only the wheel is public -- the reasoning
     # is decision #13 in ``docs/decisions/locked-decisions.md``.
-    "meho-ui>=0.11.0",
+    "meho-ui>=0.13.0",
 ]
 
 [dependency-groups]
@@ -174,6 +174,13 @@ dev = [
     # in a checkout import ``meho_connector_kit``. The image builds its
     # wheel next to MEHO's own (Dockerfile, wheelbuilder stage).
     "meho-connector-kit",
+    # The browser-test kit of the shared UI package: starting an app,
+    # the sign-in shortcut, the htmx wait and the top-bar helpers that
+    # tests/e2e/ uses. An extra, and only in this group, so the image
+    # (`--no-dev`) still installs no browser driver. It brings
+    # Playwright; the browser itself is a separate download, which is
+    # why `make e2e` is the documented way in.
+    "meho-ui[testkit]>=0.13.0",
 ]
 # Docs-site toolchain (#2670). Lives here — not in a separate docs
 # project — so the pins ride the existing uv.lock + Dependabot `uv`
@@ -623,7 +630,7 @@ pythonpath = ["."]
 # wins. The load suite also self-skips when ``MEHO_RUN_LOAD_TESTS``
 # is unset, so a bare ``pytest -m load`` reports the gating contract
 # instead of running the timing loop.
-addopts = ["-m", "not load and not long_form"]
+addopts = ["-m", "not load and not long_form and not e2e"]
 # Custom markers — registered so ``pytest --strict-markers`` (when CI
 # flips it on) does not warn. Currently:
 # * ``slow`` — opt-in only via ``MEHO_RUN_SLOW_TESTS=1``. Used by
@@ -639,6 +646,7 @@ markers = [
     "load: opt-in resolver/cache microbenchmarks; gate via MEHO_RUN_LOAD_TESTS=1.",
     "long_form: the long form of a test (many rounds); the default options leave it out, the non-required 'Python timing tests' job runs it.",
     "fresh_console: the test gets its own console app build instead of the shared one (tests/_console_app.py).",
+    "e2e: drives the real console in a real browser (tests/e2e/); the default options leave it out, `make e2e` runs it.",
     "slow_runner_tolerant: compares real elapsed time with a wide fixed limit (tests/_time_limits.py); required CI jobs turn the limit off, the non-required 'Python timing tests' job checks it.",
 ]
 # Note: ``authlib.deprecate`` calls ``warnings.simplefilter("always",
