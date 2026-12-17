@@ -1732,7 +1732,10 @@ the operation.
   checks this for the single step and for the bulk step, with the same
   text (`refuse_hidden_rows`), as the first check. In the bulk table
   such a group has no tick box, and its row gives this text first, also
-  when another operation of the group has no delete answer.
+  when another operation of the group has no delete answer. The group body
+  shows its "Confirm as suggested" turned off with the same text
+  (`GroupAttributes.not_confirmable`, from `not_confirmable_reason`), so
+  the table and the group never disagree.
 - **Who.** The role is checked against the group's scope after MEHO finds
   the group: an Admin of the tenant for a tenant import, a platform admin
   for an install import, and only a person: a machine login gets
@@ -1803,9 +1806,10 @@ the operation.
   implementation, operation id), in the tenant or for the whole install.
   The tenant's import and the install-wide import share that name, so the
   override holds for both. When the id has a tenant copy and an
-  install-wide copy, each operation row shows these two values read-only,
-  with one sentence that they hold for this tenant's import and the
-  install-wide import and are not changed in this view. A console request
+  install-wide copy, each operation row shows these two values read-only;
+  one sentence at the top of the group body says that they hold for this
+  tenant's import and the install-wide import and are not changed in this
+  view. A console request
   that changes them anyway is refused with `400
   policy_holds_for_every_copy` and stores nothing. A copy under a former
   product name has a product name of its own, so its override is its own:
@@ -1902,10 +1906,11 @@ the operation.
   credential, address from the caller. Groups with a delete, a credential
   or an address from the caller come first. A group with an operation
   whose suggestion has no delete answer, or with an imported operation of
-  a connector package that is not installed, has no tick box: its row says
-  why (a new import of the API file or the person's own answers; or the
-  package that is not installed), and a line above the table says how many
-  such groups there are. An Admin
+  a connector package that is not installed, has no tick box: its row has
+  a short badge ("needs a new import" or "from a missing package"), with the
+  full reason as its tooltip, and one banner above the table says how many
+  such groups there are and what each badge means. With no row to tick,
+  the table shows no confirm button. An Admin
   ticks the other groups (or "select all"); the button names the totals
   (`static/src/app/review-bulk-confirm.js`). The click
   (`POST .../review/confirm-groups`) needs a web session, the CSRF token

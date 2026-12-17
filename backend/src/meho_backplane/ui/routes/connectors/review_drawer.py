@@ -446,6 +446,7 @@ async def render_review_drawer(
         "version": payload.version,
         "impl_id": payload.impl_id,
         "total_op_count": payload.total_op_count,
+        "ungrouped_op_count": payload.ungrouped_op_count,
         "groups": [_group_summary_context(group) for group in payload.groups],
         "kind": payload.kind,
         "dispatchable": payload.dispatchable,
