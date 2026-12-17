@@ -7,7 +7,11 @@ See :mod:`meho_backplane.op_classes`. The broadcast classifier reads these
 before its pattern rules.
 """
 
-from meho_backplane.op_classes import declare_op_classes, declare_per_call_approval
+from meho_backplane.op_classes import (
+    declare_card_reads_no_secret_ref,
+    declare_op_classes,
+    declare_per_call_approval,
+)
 
 declare_op_classes(
     # Takes the realm's SMTP password as a reference
@@ -39,3 +43,15 @@ declare_op_classes(
 # changes of rights get this mark when they are registered
 # (:mod:`.rights_changes`), so they are not listed here.
 declare_per_call_approval(("keycloak.role_mapping.client.remove",))
+
+# A call that sets the ref input waits for a person (x-meho-secret-ref). The
+# card hooks of these ops show the ref or read the target, never the named
+# secret, so the card keeps them (meho_backplane.operations.secret_ref).
+declare_card_reads_no_secret_ref(
+    (
+        "keycloak.realm.update",
+        "keycloak.user.check_login",
+        "keycloak.user.create",
+        "keycloak.user.reset_password",
+    )
+)

@@ -231,6 +231,7 @@ def _end(
             operator_sub=ACK_SYSTEM_SUB,
             tenant_id=sensor.tenant_id,
             event_class=AuditEventClass.OPERATION_EXECUTION,
+            audit_query=False,
             method="INTERNAL",
             path=ACK_EXPIRE_PATH if end_reason == "expired" else ACK_END_PATH,
             status_code=200,

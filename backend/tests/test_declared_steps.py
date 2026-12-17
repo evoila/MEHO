@@ -48,7 +48,7 @@ from meho_backplane.operations import _left_out, dispatch, reset_dispatcher_cach
 from meho_backplane.operations._handler_resolve import _CONNECTOR_INSTANCE_CACHE, import_handler
 from meho_backplane.operations._lookup import CODE_MISSING
 from meho_backplane.operations._validate import policy_gate
-from meho_backplane.operations.declared_effects import is_declared_read, record_declared_effect
+from meho_backplane.operations.declared_effects import is_declared_read
 from meho_backplane.operations.governed_subops import (
     GovernedSubopSurface,
     governed_subops_for,
@@ -66,6 +66,7 @@ from meho_backplane.operations.typed_register import (
 from meho_backplane.policy.stamp import take_rule
 from meho_backplane.settings import get_settings
 from tests._agent_grants import give_read_everything
+from tests._declared_rows import store_step_row
 
 _TENANT = uuid.UUID("77777777-6980-4000-8000-000000000001")
 
@@ -138,7 +139,7 @@ def _named_op_ids(row: EndpointDescriptor) -> set[str]:
     }
 
 
-def step_rule_problems(rows: list[EndpointDescriptor]) -> list[str]:
+async def step_rule_problems(rows: list[EndpointDescriptor]) -> list[str]:
     """One message per break of the step rule, read from the registry."""
     known = {(_connector_id(row), row.op_id): row for row in rows}
     messages = [
@@ -161,7 +162,9 @@ def step_rule_problems(rows: list[EndpointDescriptor]) -> list[str]:
                     messages.append(
                         f"{row.op_id} declares {step}, which is no registered operation"
                     )
-                elif row.effect == "read" and not is_declared_read(surface.connector_id, step):
+                elif row.effect == "read" and not await is_declared_read(
+                    None, surface.connector_id, step
+                ):
                     messages.append(f"{row.op_id} is a declared read but declares the step {step}")
     return messages
 
@@ -170,7 +173,7 @@ def step_rule_problems(rows: list[EndpointDescriptor]) -> list[str]:
 async def test_every_operation_that_calls_steps_declares_them() -> None:
     rows = await _built_in_rows()
     assert any(_takes_dispatch_child(row) for row in rows)
-    assert step_rule_problems(rows) == []
+    assert await step_rule_problems(rows) == []
 
 
 @pytest.mark.asyncio
@@ -191,7 +194,7 @@ async def test_the_rule_fails_when_one_declaration_is_taken_out() -> None:
                 sub_op_ids=surface.sub_op_ids,
             )
 
-    assert step_rule_problems(rows) == [
+    assert await step_rule_problems(rows) == [
         f"{adapter.op_id} calls other operations but declares no steps"
     ]
 
@@ -207,7 +210,9 @@ async def test_the_rule_fails_when_one_step_is_taken_out() -> None:
         sub_op_ids=tuple(s for s in adapter.steps if s != step),
     )
 
-    assert step_rule_problems(rows) == [f"{adapter.op_id} names {step} but does not declare it"]
+    assert await step_rule_problems(rows) == [
+        f"{adapter.op_id} names {step} but does not declare it"
+    ]
 
 
 def _composite_read(op_id: str, *, credential: str = "none") -> EndpointDescriptor:
@@ -226,47 +231,46 @@ def _composite_read(op_id: str, *, credential: str = "none") -> EndpointDescript
     )
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("step_effect", "asks"),
     [("read", False), ("change", True), (None, True), ("unregistered", True)],
 )
-def test_a_multi_step_read_asks_for_a_change_only_by_its_steps(
+async def test_a_multi_step_read_asks_for_a_change_only_by_its_steps(
     step_effect: str | None, asks: bool
 ) -> None:
     """A read whose steps are all declared reads asks for no change; any other step makes it one."""
     op_id = f"stepbox.read.{step_effect}"
     step = f"stepbox.step.{step_effect}"
     if step_effect != "unregistered":
-        record_declared_effect(
-            "stepbox-1.x", step, step_effect, changes_rights=False, credential="none"
-        )
+        await store_step_row("stepbox-1.x", step, step_effect)
     register_governed_subops(composite_op_id=op_id, connector_id="stepbox-1.x", sub_op_ids=(step,))
 
-    assert asks_for_change(_composite_read(op_id), {}) is asks
+    assert await asks_for_change(_TENANT, _composite_read(op_id), {}) is asks
     assert governed_subops_for(op_id) == (GovernedSubopSurface("stepbox-1.x", (step,)),)
 
 
-def test_a_step_list_of_another_connector_makes_a_read_a_change() -> None:
+@pytest.mark.asyncio
+async def test_a_step_list_of_another_connector_makes_a_read_a_change() -> None:
     """A list registered under another connector than the operation's own counts as a change."""
     op_id, step = "stepbox.read.elsewhere", "stepbox.step.elsewhere"
-    record_declared_effect("otherbox-1.x", step, "read", changes_rights=False, credential="none")
+    await store_step_row("otherbox-1.x", step, "read")
     register_governed_subops(composite_op_id=op_id, connector_id="otherbox-1.x", sub_op_ids=(step,))
 
-    assert asks_for_change(_composite_read(op_id), {}) is True
+    assert await asks_for_change(_TENANT, _composite_read(op_id), {}) is True
 
 
-def _declare_read(op_id: str) -> None:
-    record_declared_effect("stepbox-1.x", op_id, "read", changes_rights=False, credential="none")
+async def _declare_read(op_id: str) -> None:
+    await store_step_row("stepbox-1.x", op_id, "read")
 
 
-def test_the_reader_check_walks_every_level_of_steps() -> None:
+@pytest.mark.asyncio
+async def test_the_reader_check_walks_every_level_of_steps() -> None:
     """A change step one level down makes a read a change; a list that leads back ends."""
     outer, middle, back = "stepbox.read.outer", "stepbox.read.middle", "stepbox.read.back"
     for op_id in (outer, middle, back):
-        _declare_read(op_id)
-    record_declared_effect(
-        "stepbox-1.x", "stepbox.step.write", "change", changes_rights=False, credential="none"
-    )
+        await _declare_read(op_id)
+    await store_step_row("stepbox-1.x", "stepbox.step.write", "change")
     register_governed_subops(
         composite_op_id=outer, connector_id="stepbox-1.x", sub_op_ids=(middle,)
     )
@@ -275,12 +279,12 @@ def test_the_reader_check_walks_every_level_of_steps() -> None:
     )
     register_governed_subops(composite_op_id=back, connector_id="stepbox-1.x", sub_op_ids=(outer,))
 
-    assert asks_for_change(_composite_read(outer), {}) is True
+    assert await asks_for_change(_TENANT, _composite_read(outer), {}) is True
     # Without the change step, the lists only lead back: every step is a read.
     register_governed_subops(
         composite_op_id=middle, connector_id="stepbox-1.x", sub_op_ids=(outer,)
     )
-    assert asks_for_change(_composite_read(back), {}) is False
+    assert await asks_for_change(_TENANT, _composite_read(back), {}) is False
 
 
 @pytest.mark.asyncio
@@ -304,7 +308,6 @@ async def test_a_reader_is_refused_a_read_whose_step_changes_rights() -> None:
                 credential="none",
             )
         )
-    record_declared_effect("stepbox-1.x", step_id, "read", changes_rights=True, credential="none")
     register_governed_subops(
         composite_op_id=parent_id, connector_id="stepbox-1.x", sub_op_ids=(step_id,)
     )
@@ -333,13 +336,13 @@ async def test_a_reader_is_refused_a_read_whose_step_changes_rights() -> None:
 async def test_a_reader_is_refused_a_multi_step_read_whose_own_facts_store_a_credential() -> None:
     """A multi-step operation is a read only when its own facts say no change, as a step's do."""
     parent_id, step = "stepbox.composite.store_key", "stepbox.step.key_list"
-    record_declared_effect("stepbox-1.x", step, "read", changes_rights=False, credential="none")
+    await store_step_row("stepbox-1.x", step, "read")
     register_governed_subops(
         composite_op_id=parent_id, connector_id="stepbox-1.x", sub_op_ids=(step,)
     )
     parent = _composite_read(parent_id, credential="write")
 
-    assert asks_for_change(parent, {}) is True
+    assert await asks_for_change(_TENANT, parent, {}) is True
     answer, reason = await policy_gate(
         operator=_reader(PrincipalKind.USER),
         descriptor=parent,
@@ -397,7 +400,7 @@ async def test_a_read_left_out_at_registration_is_no_declared_read(
         )
 
     assert stored is None
-    assert is_declared_read("stepbox-1.x", op_id) is False
+    assert await is_declared_read(_TENANT, "stepbox-1.x", op_id) is False
 
 
 def _reader(kind: PrincipalKind) -> Operator:
@@ -669,7 +672,7 @@ async def test_a_declared_read_is_a_read_only_when_its_stored_facts_agree(
     descriptor = _imported_read(changes_rights)
     reader = _reader(PrincipalKind.USER)
 
-    assert asks_for_change(descriptor, {}) is changes_rights
+    assert await asks_for_change(_TENANT, descriptor, {}) is changes_rights
     answer, reason = await policy_gate(
         operator=reader,
         descriptor=descriptor,

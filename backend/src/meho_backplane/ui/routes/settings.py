@@ -466,7 +466,9 @@ async def _preview_handler(
     db_session: AsyncSession = _get_session_dep,
 ) -> HTMLResponse:
     """``POST /ui/settings/preview``: the mistakes and the diff. Writes nothing."""
-    structlog.contextvars.bind_contextvars(audit_op_id=_OP_ID_PREVIEW, audit_op_class="read")
+    structlog.contextvars.bind_contextvars(
+        audit_op_id=_OP_ID_PREVIEW, audit_op_class="read", row_is_audit_query=False
+    )
     note_preview()
     content = await _read_file(request)
     if content is None:
@@ -550,7 +552,9 @@ async def _apply_handler(
     """
     # "read" until the service is about to write (it binds "write" there), so
     # a refused or unchanged file leaves no write in the audit log.
-    structlog.contextvars.bind_contextvars(audit_op_id=_OP_ID_IMPORT, audit_op_class="read")
+    structlog.contextvars.bind_contextvars(
+        audit_op_id=_OP_ID_IMPORT, audit_op_class="read", row_is_audit_query=False
+    )
     content = await _read_file(request)
     if content is None:
         return _refused(request, session_ctx, _NO_FILE)

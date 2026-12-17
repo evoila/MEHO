@@ -158,7 +158,6 @@ from meho_backplane.operations._left_out import (
     publish_left_out_ops,
     without_written_keys,
 )
-from meho_backplane.operations._lookup import connector_key
 from meho_backplane.operations.attribute_rules import LEVELS, OperationFacts
 from meho_backplane.operations.built_in_check_upgrade import restore_built_in_check_defaults
 from meho_backplane.operations.caller_address import (
@@ -175,7 +174,6 @@ from meho_backplane.operations.connector_declaration_check import (
     note_code_safety_level,
 )
 from meho_backplane.operations.dead_handler_sweep import retire_dead_handler_rows
-from meho_backplane.operations.declared_effects import record_declared_effect
 from meho_backplane.operations.embed import (
     build_embedding_text,
     compute_embedding_text_hash,
@@ -191,6 +189,7 @@ from meho_backplane.operations.level_fit import (
     registration_facts,
     validate_level_reason,
 )
+from meho_backplane.operations.secret_ref import declare_secret_ref_inputs
 from meho_backplane.operations.switch_registration import check_switch_names
 from meho_backplane.retrieval.embedding import EmbeddingService
 from meho_backplane.settings import get_settings
@@ -1415,6 +1414,9 @@ def _check_registration(
     # A parameter switch name that MEHO does not know stops the op from
     # registering, so a typo never shows a parameter.
     check_switch_names(parameter_schema, op_id=op_id)
+    # An input that names a secret in Vault makes a call that sets it wait
+    # for a person, and its approval card reads nothing.
+    declare_secret_ref_inputs(op_id, parameter_schema)
     return level, approval
 
 
@@ -1974,14 +1976,6 @@ async def register_typed_operation(
         marks=marks,
     ):
         return
-    record_declared_effect(
-        connector_key(product, version, impl_id),
-        op_id,
-        effect,
-        changes_rights=changes_rights,
-        credential=credential,
-    )
-
     if session is None:
         session = _CATALOG_SESSION.get()
     if session is not None:
@@ -2273,14 +2267,6 @@ async def register_composite_operation(
         marks=marks,
     ):
         return
-    record_declared_effect(
-        connector_key(product, version, impl_id),
-        op_id,
-        effect,
-        changes_rights=changes_rights,
-        credential=credential,
-    )
-
     if session is None:
         session = _CATALOG_SESSION.get()
     if session is not None:

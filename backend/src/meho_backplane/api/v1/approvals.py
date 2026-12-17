@@ -1222,6 +1222,7 @@ async def list_approvals(
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.list",
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     if outcome_unknown:
         async with get_sessionmaker()() as session:
@@ -1403,6 +1404,7 @@ async def get_approval_result(
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.result",
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_approval_request_id=str(request_id),
     )
     sessionmaker = get_sessionmaker()
@@ -1591,6 +1593,7 @@ async def approve_approval_request(
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.approve",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_approval_request_id=str(request_id),
     )
     request = await _record_approval_decision(
@@ -1678,6 +1681,7 @@ async def reject_approval_request(
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.reject",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_approval_request_id=str(request_id),
     )
     sessionmaker = get_sessionmaker()
@@ -1759,6 +1763,7 @@ async def withdraw_approval_request(
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.withdraw",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_approval_request_id=str(request_id),
     )
     sessionmaker = get_sessionmaker()
@@ -1824,6 +1829,7 @@ async def mark_approval_outcome_checked(
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.outcome_check",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_approval_request_id=str(request_id),
     )
     try:
@@ -1924,6 +1930,7 @@ async def make_approval_touch_link(
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.touch_link",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_approval_request_id=str(request_id),
     )
     settings = get_settings()
@@ -2049,6 +2056,7 @@ async def rerun_approval_request(
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.rerun",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_approval_request_id=str(request_id),
     )
     try:
@@ -2308,6 +2316,7 @@ async def decide_approval_request(
     structlog.contextvars.bind_contextvars(
         audit_op_id="approval.decide",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_approval_request_id=str(request_id),
     )
     decision = body.decision.strip().lower()

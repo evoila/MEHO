@@ -122,7 +122,9 @@ class BroadcastAnnounceResponse(BaseModel):
 
 def _bind_audit(*, op_id: str, op_class: str) -> None:
     """Declare the REST action for the chassis audit middleware."""
-    structlog.contextvars.bind_contextvars(audit_op_id=op_id, audit_op_class=op_class)
+    structlog.contextvars.bind_contextvars(
+        audit_op_id=op_id, audit_op_class=op_class, row_is_audit_query=False
+    )
 
 
 @router.get("/recent")

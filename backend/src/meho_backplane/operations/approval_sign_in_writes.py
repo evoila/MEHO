@@ -12,14 +12,15 @@ connector registers a check for such an op with
 :func:`register_approval_sign_in_check`.
 
 In MEHO's own login realm, a request for which the check passes
-(:func:`approval_sign_in_check`) waits like every other change of rights,
-and it is never approved by the login that asked, also not in the web
-console. A second platform admin approves it
+(:func:`approval_sign_in_check`) always waits, also for a platform admin in
+the web console
+(:func:`~meho_backplane.operations.grant_approval.may_make_alone`). A
+platform admin approves it like every other change of rights in that realm;
+that may be the platform admin who asked
 (:func:`~meho_backplane.operations.grant_approval.check_grant_approval`).
 
-So one person alone cannot change the sign-in that guards the changes of
-rights. The check reads the params and the approval card only (no I/O).
-When the card does not hold what the check needs, the check passes.
+The check reads the params and the approval card only (no I/O). When the
+card does not hold what the check needs, the check passes.
 """
 
 from __future__ import annotations

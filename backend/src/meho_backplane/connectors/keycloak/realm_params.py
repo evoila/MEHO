@@ -118,7 +118,7 @@ def realm_fence_problem(
 def realm_fence_park_check(op_id: str, inner: ParkCheck | None = None) -> ParkCheck:
     """The check before the wait for approval: the fence first, then *inner* when given."""
 
-    async def check(ctx: PreviewContext) -> str | None:
+    async def check(ctx: PreviewContext) -> str | ValueError | None:
         problem = realm_fence_problem(op_id, ctx.params, ctx.target)
         if problem is not None:
             return problem

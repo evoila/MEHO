@@ -31,7 +31,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
-from meho_backplane.broadcast.events import resolve_op_class, resolve_operation_op_class
+from meho_backplane.broadcast.events import (
+    classify_op,
+    resolve_op_class,
+    resolve_operation_op_class,
+)
 from meho_backplane.broadcast.history import WRITE_OP_CLASSES
 from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES
 
@@ -39,9 +43,11 @@ if TYPE_CHECKING:
     from meho_backplane.db.models import EndpointDescriptor
 
 __all__ = [
+    "AUDIT_QUERY_OP_CLASS",
     "SECRET_CLASSES",
     "RanOpClass",
     "descriptor_op_class",
+    "is_audit_query_op",
     "lookup_secret_op_class",
     "lookup_secret_op_class_any_version",
     "note_ran_op_class",
@@ -54,6 +60,9 @@ __all__ = [
 #: The classes whose parameters or answer can hold a secret value: the
 #: credential classes of :mod:`meho_backplane.op_classes`.
 SECRET_CLASSES: Final[frozenset[str]] = CREDENTIAL_OP_CLASSES
+
+#: The class of an audit query: a read of MEHO's own records of past calls.
+AUDIT_QUERY_OP_CLASS: Final[str] = "audit_query"
 
 
 @dataclass
@@ -100,6 +109,18 @@ def descriptor_op_class(descriptor: EndpointDescriptor) -> str:
         safety_level=getattr(descriptor, "safety_level", None),
         stored_op_class=getattr(descriptor, "op_class", None),
     )
+
+
+def is_audit_query_op(op_id: str) -> bool:
+    """True when a call of *op_id* is an audit query, so its row says so.
+
+    Only the op id gives this class: no connector may store it on a row
+    (``CONNECTOR_OP_CLASSES``), and a declared class never replaces it
+    (:func:`~meho_backplane.broadcast.events.resolve_op_class`). So a writer
+    that has only the op id (a call MEHO stops at shutdown) and one that has
+    the row give the same answer.
+    """
+    return classify_op(op_id) == AUDIT_QUERY_OP_CLASS
 
 
 def write_note_op_class(descriptor: EndpointDescriptor) -> str:

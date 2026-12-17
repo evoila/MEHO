@@ -24,6 +24,7 @@ from meho_backplane.connectors.kubernetes.manifest_yaml import (
     load_manifest_documents,
 )
 from meho_backplane.op_classes import (
+    declare_card_reads_no_secret_ref,
     declare_credential_capable,
     declare_hidden_stored_param,
     declare_no_secret_value,
@@ -68,8 +69,10 @@ declare_op_classes(
     ),
 )
 
-# The compare read returns only "same" or "different", never a value. So it
-# runs without waiting for approval (meho_backplane.operations.credential_read).
+# The compare read returns only "same" or "different", never a value. So the
+# credential read floor does not raise it (meho_backplane.operations.credential_read).
+# Its ``ref`` input names the Vault secret it reads, so every call still waits
+# for a person (meho_backplane.operations.secret_ref).
 declare_no_secret_value(("k8s.secret.compare_to_ref",))
 
 # Every call of these operations waits for a person, and no standing grant,
@@ -489,3 +492,8 @@ HANDOFF_KEY_REFUSAL: Final[str] = (
 declare_hidden_stored_param(
     "k8s.apply", "manifest", manifest_holds_credential, refusal=HANDOFF_KEY_REFUSAL
 )
+
+# A call that sets the ref input waits for a person (x-meho-secret-ref). The
+# card hooks of these ops show the ref or read the target, never the named
+# secret, so the card keeps them (meho_backplane.operations.secret_ref).
+declare_card_reads_no_secret_ref(("k8s.secret.create", "k8s.secret.update"))

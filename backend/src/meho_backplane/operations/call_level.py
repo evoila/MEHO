@@ -68,6 +68,7 @@ from meho_backplane.operations.attribute_rules import LEVELS, leaves_out_a_fact
 from meho_backplane.operations.caller_address import has_caller_address
 from meho_backplane.operations.card_reads import NOT_LOADED, card_usable_row, remembered
 from meho_backplane.operations.governed_subops import governed_subops_for
+from meho_backplane.operations.secret_ref import call_sets_secret_ref
 from meho_backplane.operations.write_steps import WRITE_STEP_LEVEL, step_gate_row
 from meho_backplane.policy.level import LevelInForce, Step, level_in_force, of_a_package
 from meho_backplane.targets.high_risk import is_high_risk
@@ -516,7 +517,10 @@ async def call_level(
     if _credential_call(descriptor, params):
         level = answer.level if answer.level == "destructive" else "dangerous"
         answer = LevelInForce(level, (*answer.reasons, "credential_call"), True)
-    if params and waits_when_set(descriptor.op_id, params):
+    # A broken mark makes every call wait, also one with no params.
+    if (params and waits_when_set(descriptor.op_id, params)) or call_sets_secret_ref(
+        descriptor, params
+    ):
         answer = LevelInForce(answer.level, (*answer.reasons, "wait_when_set"), True)
     if needs_per_call_approval(descriptor.op_id, descriptor.product, descriptor.impl_id):
         answer = LevelInForce(answer.level, (*answer.reasons, "per_call_approval"), True)

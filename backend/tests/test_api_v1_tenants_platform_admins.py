@@ -182,46 +182,20 @@ async def test_the_health_answer_has_no_platform_admin_number(
 # --- the note and the count -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("behind", "sign_in_write", "shows"),
-    [
-        ([_PLATFORM_P], True, True),
-        ([_PLATFORM_P.upper()], True, True),
-        ([_PLATFORM_P], False, False),
-        ([_ADMIN_B], True, False),
-    ],
-    ids=[
-        "the only platform admin is the person behind the agent",
-        "the person behind in upper case",
-        "a change that cannot change the sign-in",
-        "another platform admin",
-    ],
-)
-async def test_the_person_behind_an_agent_counts_like_the_asker(
-    monkeypatch: pytest.MonkeyPatch, behind: list[str], sign_in_write: bool, shows: bool
+@pytest.mark.parametrize("sign_in_write", [True, False], ids=["sign-in-change", "other-change"])
+async def test_the_only_platform_admin_behind_an_agent_gets_no_note(
+    monkeypatch: pytest.MonkeyPatch, sign_in_write: bool
 ) -> None:
+    """A platform admin behind the agent may approve its change, also of the sign-in (#7651)."""
     _grant_op(monkeypatch)
     monkeypatch.setitem(approval_sign_in_writes._CHECKS, _RIGHTS_OP, lambda _r: sign_in_write)
     request = _request(_RIGHTS_OP, {"login_realm": True})
     request.principal_sub = _AGENT
-    request.people_behind = [{"sub": sub, "why": "grant"} for sub in behind]
-    platform = [_PLATFORM_P, _ADMIN_B] if _ADMIN_B in behind else [_PLATFORM_P]
-    with respx.mock(assert_all_called=False) as mock:
-        _mount_realm(mock, [_ADMIN_A], platform)
-        note = await rights_change_note(request)
-    if shows:
-        assert note is not None
-        assert "MEHO found no other platform admin in this tenant." in note
-        assert "approve it yourself" not in note
-    else:
-        assert note is None
-
-
-async def test_only_admin_note_skips_the_people_also_refused() -> None:
+    request.people_behind = [{"sub": _PLATFORM_P, "why": "grant"}]
     with respx.mock(assert_all_called=False) as mock:
         _mount_realm(mock, [_ADMIN_A], [_PLATFORM_P])
-        assert await only_admin_note(_TENANT, _AGENT) is None
-        assert await only_admin_note(_TENANT, _AGENT, also_refused=[_PLATFORM_P]) is not None
+        note = await rights_change_note(request)
+    assert note is None
 
 
 @pytest.mark.parametrize("blank", [" ", "\t "])

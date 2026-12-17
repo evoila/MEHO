@@ -86,8 +86,8 @@ _GUIDE = (
 _NOTE = (
     "A platform admin must approve this change. It is in MEHO's own login realm, in "
     "`master` or in the target's admin realm, or MEHO could not make sure that it is not. "
-    "You can approve it yourself only if you are a platform admin and asked for it in the "
-    f"web console. MEHO found no other platform admin in this tenant. See {_GUIDE}"
+    "A platform admin who asked for it may approve it themselves. "
+    f"MEHO found no platform admin in this tenant. See {_GUIDE}"
 )
 #: The note for a change the person who asked is always refused to approve.
 _NOTE_ASKER_REFUSED = (
@@ -97,7 +97,6 @@ _NOTE_ASKER_REFUSED = (
 )
 #: The kinds whose asker is always refused as the approver.
 _ASKER_REFUSED = {
-    "approval-sign-in-flow-change-platform-admin-web",
     "secret-move-into-own-password-login-realm-platform-admin-web",
 }
 
@@ -105,9 +104,7 @@ _ASKER_REFUSED = {
 _CONSOLE_ONLY = "Approve this change of rights in the web console."
 _ONLY_AN_ADMIN = "Only an admin may approve it."
 _ONLY_A_PLATFORM_ADMIN = "Only a Platform Admin may approve it."
-_PLATFORM_ADMIN = "A second person who is a platform admin must approve it"
-_WITH_A_TOKEN = "you asked for it with a token"
-_SIGN_IN = "it can change the sign-in that MEHO asks for before an approval"
+_PLATFORM_ADMIN = "A person who is a platform admin must approve it"
 _OWN_PASSWORD = "this change sets the password of your own login"
 
 
@@ -312,9 +309,11 @@ _ASKER_GETS: dict[str, str] = {
     "member-add-other-realm-agent-with-admin-behind": _APPROVED,
     "member-add-other-realm-agent-with-nobody-behind": _APPROVED,
     "member-add-login-realm-tenant-admin-web": _PLATFORM_ADMIN,
-    "member-add-login-realm-platform-admin-token": _WITH_A_TOKEN,
+    # One platform admin is enough (#7651): also asked with a token, and also
+    # a change of the approval sign-in.
+    "member-add-login-realm-platform-admin-token": _APPROVED,
     "member-add-login-realm-platform-admin-web": _APPROVED,
-    "approval-sign-in-flow-change-platform-admin-web": _SIGN_IN,
+    "approval-sign-in-flow-change-platform-admin-web": _APPROVED,
     "policy-apply-tenant-admin-token": _APPROVED,
     "own-password-reset-other-realm-tenant-admin-token": _APPROVED,
     "secret-move-into-own-password-login-realm-platform-admin-web": _OWN_PASSWORD,
@@ -374,9 +373,11 @@ def admins(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Set the admins MEHO reads from Keycloak; a fresh cache for every case."""
     monkeypatch.setattr(tenant_admins, "_kept", {})
 
-    def _set(ids: frozenset[str] | None) -> None:
+    def _set(ids: frozenset[str] | None, *, platform: bool = True) -> None:
         async def _read(*_args: object) -> tenant_admins._Admins | None:
-            return None if ids is None else tenant_admins._Admins(ids, ids)
+            if ids is None:
+                return None
+            return tenant_admins._Admins(ids, ids if platform else frozenset())
 
         monkeypatch.setattr(tenant_admins, "_read", _read)
 
@@ -384,29 +385,36 @@ def admins(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("count", ["one-admin", "two-admins", "not-known"])
+@pytest.mark.parametrize("count", ["one-admin", "no-platform-admin", "two-admins", "not-known"])
 @pytest.mark.parametrize("kind", _KINDS, ids=[k.name for k in _KINDS])
 async def test_the_note_of_the_waiting_request(kind: _Kind, count: str, admins: Any) -> None:
+    """A platform admin who asked may approve: only a refused asker or no platform admin warns."""
     one = kind.asker.sub if kind.asker_is_the_admin else _UNLINKED_ADMIN
     if kind.agent_with_admin_behind:
         one = _SETTER_UP
     admins(
         {
             "one-admin": frozenset({one}),
+            "no-platform-admin": frozenset({one}),
             "two-admins": frozenset({one, _OTHER_PLATFORM_ADMIN}),
             "not-known": None,
-        }[count]
+        }[count],
+        platform=count != "no-platform-admin",
     )
     request_id = await _park(kind)
 
     note = await rights_change_note(await _load(request_id))
 
-    expected = _NOTE_ASKER_REFUSED if kind.name in _ASKER_REFUSED else _NOTE
-    assert note == (expected if kind.note and count == "one-admin" else None)
-    if note is not None and kind.name in _ASKER_REFUSED:
-        assert "approve it yourself" not in note
-    if note is not None and kind.name not in _ASKER_REFUSED:
-        assert "You can approve it yourself only if you are a platform admin" in note
+    refused = kind.name in _ASKER_REFUSED
+    if count == "no-platform-admin" and kind.note:
+        assert note == (_NOTE_ASKER_REFUSED if refused else _NOTE)
+    elif count == "one-admin" and kind.note and refused:
+        assert note == _NOTE_ASKER_REFUSED
+    else:
+        assert note is None
+    if note is not None:
+        assert "web console" not in note
+        assert ("approve it themselves" in note) is not refused
 
 
 def test_the_note_shows_for_five_kinds() -> None:

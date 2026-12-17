@@ -14,12 +14,12 @@ REST route in :mod:`tests.test_api_v1_topology`):
 * ``tools/call meho_topology_delete_node {node_id}`` on a manually-
   seeded (``source='curated'``) node hard-deletes the row and returns
   ``{node_id, kind, name}``. The call waits for approval (the operation
-  has the approval mark); the tests approve it, then check the run. A
-  second approved delete ends with "no graph_node matched".
-* An approved delete of a probe-owned (``source='auto'``) node is refused
-  (``probe-owned``) — the schema-grounded guard.
-* A malformed ``node_id`` waits for approval, and the approved run refuses
-  it. A smuggled ``tenant_id`` surfaces as -32602 at the boundary.
+  has the approval mark); the tests approve it, then check the run.
+* A delete that cannot succeed is refused at once with -32602 and the
+  error the run would give, and no approval request is made: a second
+  delete of the same id ("no graph_node matched"), a probe-owned
+  (``source='auto'``) node (``probe-owned``), and a malformed
+  ``node_id``. A smuggled ``tenant_id`` surfaces as -32602 at the boundary.
 """
 
 from __future__ import annotations
@@ -33,10 +33,11 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import GraphNode, Tenant
+from meho_backplane.db.models import ApprovalRequest, GraphNode, Tenant
 from meho_backplane.mcp.registry import get_tool
 from meho_backplane.mcp.schemas import INVALID_PARAMS
 from tests.mcp_test_fixtures import (
@@ -87,6 +88,18 @@ async def _approved(response: Any) -> Any:
     body = response.json()
     assert body["result"]["isError"] is False, body
     return await approve_and_run(json.loads(body["result"]["content"][0]["text"]))
+
+
+async def _refused_at_once(response: Any, text: str, *, requests: int = 0) -> None:
+    """Check that the delete is refused with -32602 and *text*, and makes no approval request.
+
+    *requests* is the number of approval requests made before the call.
+    """
+    error = response.json()["error"]
+    assert error["code"] == INVALID_PARAMS, error
+    assert text in error["message"]
+    async with get_sessionmaker()() as session:
+        assert await session.scalar(select(func.count()).select_from(ApprovalRequest)) == requests
 
 
 def _delete_node_call(client: TestClient, call_id: int, arguments: dict[str, Any]) -> Any:
@@ -182,16 +195,15 @@ async def test_delete_node_second_call_returns_not_found(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
     _seeded_tenant: None,
 ) -> None:
-    """A second approved delete of the same id ends with "no graph_node matched"."""
+    """A second delete of the same id is refused at once: "no graph_node matched"."""
     client, _op = client_with_operator
     node_id = await _seed_node(kind="vault-role", name="once", source="curated")
 
     first = await _approved(_delete_node_call(client, 20, {"node_id": str(node_id)}))
-    second = await _approved(_delete_node_call(client, 21, {"node_id": str(node_id)}))
-
     assert first.status == "ok", first
-    assert second.status == "error", second
-    assert "no graph_node matched" in second.extras["exception_message"]
+
+    second = _delete_node_call(client, 21, {"node_id": str(node_id)})
+    await _refused_at_once(second, "no graph_node matched", requests=1)
 
 
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)
@@ -199,14 +211,11 @@ async def test_delete_node_refuses_probe_owned(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
     _seeded_tenant: None,
 ) -> None:
-    """An approved delete of a probe-derived (``source='auto'``) node is refused."""
+    """A delete of a probe-derived (``source='auto'``) node is refused at once."""
     client, _op = client_with_operator
     node_id = await _seed_node(kind="vm", name="probe-vm", source="auto")
 
-    result = await _approved(_delete_node_call(client, 30, {"node_id": str(node_id)}))
-
-    assert result.status == "error", result
-    assert "probe-owned" in result.extras["exception_message"]
+    await _refused_at_once(_delete_node_call(client, 30, {"node_id": str(node_id)}), "probe-owned")
 
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
@@ -217,11 +226,10 @@ async def test_delete_node_refuses_probe_owned(
 async def test_delete_node_rejects_malformed_uuid(
     client_with_operator: tuple[TestClient, Operator],  # noqa: F811
 ) -> None:
-    """A non-UUID ``node_id`` waits for approval, and the approved run refuses it."""
+    """A non-UUID ``node_id`` is refused at once, with no approval request."""
     client, _op = client_with_operator
-    result = await _approved(_delete_node_call(client, 40, {"node_id": "not-a-uuid"}))
-    assert result.status == "error", result
-    assert "not a valid UUID" in result.extras["exception_message"]
+    response = _delete_node_call(client, 40, {"node_id": "not-a-uuid"})
+    await _refused_at_once(response, "not a valid UUID")
 
 
 @pytest.mark.parametrize("client_with_operator", [TenantRole.TENANT_ADMIN], indirect=True)

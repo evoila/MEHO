@@ -1427,22 +1427,23 @@ _GUIDE_LINK = (
 _FULL_NOTE = (
     "A platform admin must approve this change. It is in MEHO's own login realm, in "
     "`master` or in the target's admin realm, or MEHO could not make sure that it is not. "
-    "You can approve it yourself only if you are a platform admin and asked for it in the "
-    f"web console. MEHO found no other platform admin in this tenant. See {_GUIDE_LINK}"
+    "A platform admin who asked for it may approve it themselves. "
+    f"MEHO found no platform admin in this tenant. See {_GUIDE_LINK}"
 )
 _WAITING_ERROR = f"awaiting_approval: {_OP_ID!r} requires approval before execution. {_FULL_NOTE}"
 
 
-def _only_admin_is_requester(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_platform_admin(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the test op a change of rights in MEHO's own login realm.
 
-    The tenant's only admin is the requester. The op is registered like a
-    Keycloak write; its card has no realm fact, which counts as the login realm.
+    The tenant's only admin is the requester, and the tenant has no platform
+    admin. The op is registered like a Keycloak write; its card has no realm
+    fact, which counts as the login realm.
     """
     from meho_backplane.auth import tenant_admins
 
     async def _read(*_args: object) -> tenant_admins._Admins | None:
-        return tenant_admins._Admins(frozenset({"op-requester"}), frozenset({"op-requester"}))
+        return tenant_admins._Admins(frozenset({"op-requester"}), frozenset())
 
     monkeypatch.setattr(grant_approval, "_RIGHTS_CHANGE_OPS", {_OP_ID})
     monkeypatch.setattr(grant_approval, "_GRANT_OPS", {_OP_ID: grant_approval._GrantOp((), ())})
@@ -1453,8 +1454,8 @@ def _only_admin_is_requester(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_retry_of_an_approved_rights_change_keeps_only_the_true_part_of_the_note(
     monkeypatch: pytest.MonkeyPatch, embedding: list[float]
 ) -> None:
-    """One admin, change of rights: waiting has the full note, approved only its true part."""
-    _only_admin_is_requester(monkeypatch)
+    """No platform admin, change of rights: waiting has the full note, approved its true part."""
+    _no_platform_admin(monkeypatch)
     _register_recording_connector()
     register_preview_builder(_OP_ID, _blast_radius_builder)
     await _seed_target(name="gh-prod")
@@ -1480,10 +1481,10 @@ async def test_retry_of_an_approved_rights_change_keeps_only_the_true_part_of_th
     assert retry["status"] == "awaiting_approval", retry
     assert retry["extras"]["approval_request_id"] == request_id
     note = retry["extras"]["approval_note"]
-    assert note == f"MEHO found no other platform admin in this tenant. See {_GUIDE_LINK}"
+    assert note == f"MEHO found no platform admin in this tenant. See {_GUIDE_LINK}"
     assert retry["error"] == (
         f"awaiting_approval: the approval request {request_id} is already approved. "
-        f"MEHO found no other platform admin in this tenant. See {_GUIDE_LINK}"
+        f"MEHO found no platform admin in this tenant. See {_GUIDE_LINK}"
     )
 
 
@@ -1537,7 +1538,7 @@ async def test_retry_of_an_approved_request_whose_run_failed_says_it_is_approved
 async def test_retry_of_a_waiting_rights_change_keeps_the_login_realm_note(
     monkeypatch: pytest.MonkeyPatch, embedding: list[float]
 ) -> None:
-    _only_admin_is_requester(monkeypatch)
+    _no_platform_admin(monkeypatch)
     _register_recording_connector()
     register_preview_builder(_OP_ID, _blast_radius_builder)
     await _seed_target(name="gh-prod")

@@ -763,7 +763,11 @@ dispatcher:
 
 An unknown run, a run of another tenant, or a run of a different
 `connector_id` / `op_id` gives the same `-32602` error with
-`data.reason="unknown_run"`. Sending `async: true` and `run_id` together
+`data.reason="unknown_run"`. The caller's own approval request id sent as
+`run_id` gives `data.reason="run_id_is_approval_request"` and names the way
+to read that request (#7623, see
+[approvals.md](approvals.md#how-the-one-who-asked-reads-the-outcome-of-an-approved-run-7623)).
+Sending `async: true` and `run_id` together
 gives `data.reason="async_with_run_id"`. No tool is added: the working
 surface stays at 26 tools, and the `outputSchema` status enum gains
 `pending` and `running`. Code: `mcp/tools/_call_operation_async.py`. Tests:

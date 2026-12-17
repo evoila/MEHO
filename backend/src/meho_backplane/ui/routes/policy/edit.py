@@ -79,7 +79,9 @@ async def resolve_policy_admin(request: Request, session_ctx: UISessionContext) 
 
 
 def _bind(op_id: str, op_class: str) -> None:
-    structlog.contextvars.bind_contextvars(audit_op_id=op_id, audit_op_class=op_class)
+    structlog.contextvars.bind_contextvars(
+        audit_op_id=op_id, audit_op_class=op_class, row_is_audit_query=False
+    )
 
 
 async def _read_file(request: Request) -> bytes | str:

@@ -511,11 +511,12 @@ For such a write:
   call, with a click in the web console; the admin may be the requester,
   or a person behind the agent that asked. An Operator cannot. In MEHO's
   own login realm only a platform admin makes such a write alone in the
-  web console, or approves it; a tenant admin's call waits. There the
-  login that asked approves the request only when it asked in the web
-  console. A write that can change the approval sign-in
-  (`approval_sign_in_writes.py`) never runs alone there, and the
-  login that asked never approves it, nor a person behind it. In the
+  web console, or approves it; a tenant admin's call waits. One platform
+  admin is enough there: the platform admin who asked may approve the
+  request, whatever way they asked (#7651). A write that can change the
+  approval sign-in (`approval_sign_in_writes.py`) never runs alone there;
+  it waits, and a platform admin approves it, also the one who asked or a
+  person behind the login that asked. In the
   login realm the guard of `ops_meho_own_login_guard.py` refuses many of
   these writes first, before any wait, and no approval lets them run; the
   rule here holds for the writes the guard lets through. A card names
@@ -1482,8 +1483,8 @@ check is `ops_user_meho_access_guard.py` for user writes and
   refused and why, names no user, and gives no advice to change rights:
   an agent reads it. Nothing is written.
 - **Who approves.** With a second platform admin the write waits for
-  approval as any other write in the login realm: an operator cannot
-  approve it, another admin can.
+  approval as any other write in the login realm: an operator or a tenant
+  admin cannot approve it, a platform admin can, also the one who asked.
 - **Other realms.** The check reads nothing and refuses nothing.
 
 ### Writes that could break MEHO's own sign-in clients or login realm

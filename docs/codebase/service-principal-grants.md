@@ -316,6 +316,24 @@ of `targets.register`) waits for a person too: the dispatcher marks that
 call as always waiting (`operations/wait_when_set.py`), so no grant and
 no run approval clears it. A call without these params keeps the rules of
 the op.
+An input that names a secret in Vault for MEHO to read carries the schema
+mark `x-meho-secret-ref: true` (`operations/secret_ref.py`; for example the
+`ref` of `k8s.secret.compare_to_ref`, the `paths` of `vault.kv.compare`,
+the `password_secret_ref` of the Keycloak and Vault userpass writes and the
+`secret_env` of `linux.script.run`). Registration hands the marked inputs to
+`declare_secret_ref_params`, which gives them the same "wait when set"
+rule. Each call also reads the mark from the schema of the looked-up row
+(`call_sets_secret_ref`), so a row loaded without its registration waits
+too; a mark that is not `true` or `false` makes every call wait. On top,
+the approval card of such a call runs no preview, permission
+check or warning of the connector (`operations/_preview.py`), so MEHO
+reads the named secret only in the call a person approved. The card of a
+credential-class call then shows the marked inputs only, copied from the
+params. A connector whose hooks show the ref or read the target, never the
+named secret, keeps them with `declare_card_reads_no_secret_ref` (the
+built-in Keycloak, Kubernetes Secret, Linux script, AD password and Vault
+userpass writes); their calls still wait. A mark that is not a bool, or a mark that
+sits outside a top-level input stops the registration.
 Parking is not refusal: a service principal can still propose a
 destructive op and read its result after a human approves. The steps are in
 [`approvals.md`](approvals.md#an-add-on-proposes-a-governed-destroy-3478).

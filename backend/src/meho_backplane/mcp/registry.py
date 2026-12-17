@@ -844,6 +844,9 @@ class ToolDefinition(BaseModel):
     outputSchema: dict[str, Any] | None = None  # noqa: N815
     required_role: TenantRole = TenantRole.OPERATOR
     op_class: str = "read"
+    #: The tool reads MEHO's own records of past calls: its row is the row
+    #: of an audit query and gets no ``caller`` block (#8031). Internal.
+    audit_query: bool = False
     required_capability: str | None = None
     required_addon_family: str | None = None
     visible_for_settings: Callable[[], bool] | None = None

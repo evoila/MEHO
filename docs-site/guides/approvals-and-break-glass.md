@@ -615,7 +615,7 @@ and for the approval of a waiting request:
   never approves it.
 - In MEHO's own login realm, MEHO first refuses some writes that would
   break its own sign-in, before any wait. No approval lets them run, also
-  not the approval of a second platform admin. Make them by hand in the
+  not the approval of another platform admin. Make them by hand in the
   Keycloak admin console (see
   [Keycloak realm setup](../install/keycloak-realm.md)). MEHO refuses:
   - a delete (`keycloak.client.delete`) of a client MEHO signs in with;
@@ -628,9 +628,9 @@ and for the approval of a waiting request:
     mail, events, languages, turning the realm on and setting the browser
     login flow back to `browser`.
 - In MEHO's own login realm, a write that MEHO lets through and that can
-  change the sign-in MEHO asks for before an approval waits, and a
-  second platform admin approves it: the login that asked never does, and
-  for a request of an agent no person behind the agent does. MEHO counts a
+  change the sign-in MEHO asks for before an approval always waits, also
+  for a platform admin in the web console. A platform admin approves it,
+  and that may be the platform admin who asked. MEHO counts a
   client as one of these clients unless it read that client from Keycloak.
   These clients are the clients of the approval sign-in, the client of the
   console login, and the client MEHO uses for the Keycloak admin API
@@ -644,15 +644,14 @@ and for the approval of a waiting request:
     of the sign-in level, on another client or on a client scope;
   - turning the realm on, and setting the browser login flow back to
     `browser`.
-- In MEHO's own login realm, a platform admin who asked for a change in
-  the web console may approve it there, after a fresh sign-in, when it
-  waits (for example because it reads, writes or makes a credential). A
-  change asked with a token (the command line, REST, MCP) or by an agent
-  is never approved by the login that asked, also not in the web
-  console: a second person who is a platform admin approves it. A change
-  asked by an agent, an add-on or a runner may be approved by a platform
-  admin who stands behind that login, in the web console, after a fresh
-  sign-in.
+- In MEHO's own login realm, in `master` and in the target's admin realm,
+  one platform admin is enough. The platform admin who asked for a change
+  may approve it in the web console, after a fresh sign-in. This holds
+  whatever way they asked: in the web console, with a token (the command
+  line, REST, MCP) or through their own agent. A change asked by an agent,
+  an add-on or a runner may be approved by any platform admin, also one
+  who stands behind that login. The decision record then shows
+  `self_approved: true` and `approver_platform_admin: true`.
 - A Keycloak write approved before this rule does not run: MEHO refuses it
   when the run starts, in every realm. Send the request again.
 
@@ -689,18 +688,15 @@ In MEHO's own login realm, MEHO refuses some writes that would break its
 own sign-in, before any wait (see [Changes of rights](#changes-of-rights)):
 a delete of a client MEHO signs in with, most changes of such a client, a
 new mapper on it, and most realm settings. No approval lets them run, also
-not the approval of a second platform admin: make them by hand in the
-Keycloak admin console. You always need a second platform admin for two
-kinds of changes there. One is a write that MEHO lets through and that
-can change the sign-in MEHO asks for before an approval: an allowed change
-of the approval clients, the console login client or the client of the
-Keycloak admin API, a new client or an update that sets the `clientId` of
-one of them, a sign-in claim mapper on another client or client scope,
-turning the realm on, or setting its browser login flow back to
-`browser`. The other is a change of rights that you asked for with a
-token, the command line, MCP or an agent. Your own approve is refused for
-both. An install with one platform admin adds a second one first, or
-makes the change by hand in the Keycloak admin console.
+not the approval of another platform admin: make them by hand in the
+Keycloak admin console. Every other change of rights there needs a
+platform admin, and one is enough. As a platform admin you approve your
+own change of rights in these realms, also one you asked for with a
+token, the command line, MCP or your own agent, and also a write that can
+change the sign-in MEHO asks for before an approval. Only a `secret.move`
+that sets the password of your own login needs another person: change
+your own password on the login page instead. A second platform admin is
+still good practice, in case the first one loses access.
 
 To ask for a higher role at a level, make it stricter in the policy
 file with an `approvals.levels` entry. A stricter role does not ask for

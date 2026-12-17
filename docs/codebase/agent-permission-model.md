@@ -417,12 +417,16 @@ with the platform admin claim keeps its own role.
   the operation's own stored facts say no change and every step on its
   list is a declared read. Both use the same three facts (`says_no_change`):
   the effect `read`, `changes_rights=False` and a `credential` that is
-  declared and is not `write` or `mint`; for a step, its own registered
-  row holds them (`is_declared_read`). A step with its own list is checked the same way,
+  declared and is not `write` or `mint`. For a step they come from the
+  stored row a call of the step would use, found as the dispatcher finds it:
+  the tenant's own row first, then the built-in row (`is_declared_read`). So
+  a confirmed read of an imported API counts as a read step, and a tenant's
+  own row that declares a change counts for that tenant only. A step with its own list is checked the same way,
   at every level, and each operation once. A step with no row or no
   declared effect counts as a change, and so does a step list registered
-  under another connector than the operation's own. MEHO records a declared effect only for an
-  operation that is not left out at registration. MEHO takes no class of a step from its op id. A multi-step
+  under another connector than the operation's own. An operation that is
+  left out at registration, or whose registration was rolled back, has no
+  stored row and so is no declared read. MEHO takes no class of a step from its op id. A multi-step
   operation with no step list counts by its own class, as a single call
   does. The migration inventories of `connectors/inventory/` declare
   their read steps, so a Reader runs them.
@@ -736,6 +740,34 @@ records who called.
   its session, same tenant and same login
   (`mcp/caller_tool.py::bind_tool_name`). MEHO never decides anything on
   the tool name.
+- **The row of an audit query has no `caller` block.** Its `caller_kind`
+  is still written. An audit query is a read of MEHO's own records of
+  past calls: the audit log (query, counts, session replay, loose rows),
+  the policy shadow results, the retrieval usage and picks, the reflex
+  counts, and the topology timeline, history and diff. Its row keeps only
+  aggregate keys. Every other row of a personal agent keeps its block:
+  also an approval row about an audit-query operation, a settings change,
+  and the reveal of a secret.
+- **The writer of each row says whether it is an audit query**, and
+  nothing else decides it. No code guesses it from a payload field, a
+  class or a path:
+  - every `AuditLog(...)` passes `audit_query=` (an attribute, not a
+    column);
+  - `apply_caller_block` takes `audit_query`. An operation row and the row
+    of a call MEHO stopped at shutdown say it with `is_audit_query_op`
+    (`operations/op_class_of.py`). Only the op id gives the audit-query
+    class, and no connector may store it. An approval row always says
+    `False`;
+  - a REST route binds `row_is_audit_query=` next to its `audit_op_id`;
+    the request row (`audit.py::_build_audit_row`) reads it with
+    `bound_audit_query`. A route that binds no op id is never an audit
+    query;
+  - an MCP tool says it in its registration (`ToolDefinition.audit_query`):
+    `query_audit` and `meho_audit_replay`. Also a refused call of such a
+    tool has no block.
+
+  `tests/cross/test_audit_query_statement.py` fails when an `AuditLog(...)`
+  or a REST `audit_op_id` binding does not say it.
 - **A call that runs after an approval** writes the kind of the login that
   runs it, the same login as the row's `operator_sub`: the approver when a
   person approves on a console, CLI or REST surface, the agent when MEHO's

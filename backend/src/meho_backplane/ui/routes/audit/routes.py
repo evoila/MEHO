@@ -457,6 +457,7 @@ def _row_summary_line(row: AuditEntry) -> tuple[str | None, bool]:
         path=row.path,
         payload=payload,
         event_class=AuditEventClass(row.event_class),
+        audit_query=False,
     )
     if is_aggregate_only(as_stored, resolve_row_op_class(as_stored, resolve_op_id(as_stored))):
         return None, False
