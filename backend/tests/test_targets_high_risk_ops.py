@@ -10,8 +10,14 @@
 * **Take off** -- an Admin who is no Platform Admin is refused; an Admin's
   agent waits, an Admin cannot approve, a Platform Admin's approve in the
   web console takes the mark off.
-* **Refused for everyone** -- a take-off on MEHO's own secret store and on
-  a Keycloak target, before the call waits and again when it runs.
+* **Refused for everyone** -- a take-off on MEHO's own secret store,
+  before the call waits and again when it runs.
+* **A Keycloak target** -- a take-off reads the target's login keys when it
+  runs. MEHO's own keys: refused, and MEHO stores its own mark. Keys MEHO
+  cannot read, or a key list that proves nothing: refused. Other keys: the
+  target is lowered. An address change during the read: refused. The
+  preview and the audit row name the answer. The key lists are answered at
+  the HTTP level.
 * **Grants** -- no standing grant covers a take-off.
 * **Bad input** -- a target of another tenant, a missing target, a missing
   reason and a reason that looks like a secret.
@@ -36,26 +42,32 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 import pytest_asyncio
+import respx
 from sqlalchemy import select
 
+from meho_backplane.api.v1.targets import apply_target_update
 from meho_backplane.auth.jwt import clear_jwks_cache
 from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
+from meho_backplane.auth.principal_block import PrincipalBlockedStepError
 from meho_backplane.connectors.base import Connector
 from meho_backplane.connectors.registry import deregister_connector_v2, register_connector_v2
 from meho_backplane.connectors.schemas import FingerprintResult, OperationResult, ProbeResult
 from meho_backplane.connectors.targets.high_risk_ops import (
     MARK_CAN_BE_TAKEN_OFF,
     MARK_CHANGE,
-    MARK_STAYS_ON_KEYCLOAK,
+    MARK_OFF_KEYCLOAK_AFTER_KEY_CHECK,
     MARK_STAYS_ON_MEHO_OWN,
     ONLY_PLATFORM_ADMIN_APPROVES,
     TARGETS_MARK_HIGH_RISK_OP_ID,
@@ -100,13 +112,19 @@ from meho_backplane.operations.role_floors import has_requester_check, role_floo
 from meho_backplane.operations.service_grants import cover_refusal_by_level
 from meho_backplane.settings import get_settings
 from meho_backplane.targets.high_risk import is_high_risk
+from meho_backplane.targets.schemas import TargetUpdate
 from tests._fresh_sign_in_proof import fresh_proof
 from tests._grant_rows import seed_grant_row
 from tests._people_behind_helpers import give_known_person
 from tests._secret_reason import assert_no_trace, made_up_key
 
 from ._oidc_jwt_helpers import AUDIENCE as _AUDIENCE
-from ._oidc_jwt_helpers import DEFAULT_TENANT_ID
+from ._oidc_jwt_helpers import (
+    DEFAULT_TENANT_ID,
+    make_rsa_keypair,
+    mock_discovery_and_jwks,
+    public_jwks,
+)
 from ._oidc_jwt_helpers import ISSUER as _ISSUER
 from ._targets_helpers import _insert_target
 
@@ -506,26 +524,327 @@ async def test_an_approved_take_off_is_refused_when_meho_marked_the_target_meanw
     assert await _mark_of(row.id) == (True, "meho")
 
 
-@pytest.mark.parametrize(
+# ---------------------------------------------------------------------------
+# A Keycloak target: the take-off reads its login keys
+# ---------------------------------------------------------------------------
+
+#: A Keycloak target at a second name: it does not match MEHO's login address.
+_KC_HOST = "kc-alias.test"
+#: MEHO's own login key (served at MEHO's login address), and another key.
+_MEHO_KEYS = public_jwks(make_rsa_keypair("meho-login-kid"))
+_OTHER_KEYS = public_jwks(make_rsa_keypair("other-kid"))
+#: The cloud metadata address: the address check of a target always refuses it.
+_REFUSED_HOST = "169.254.169.254"
+
+KeyAnswer = Callable[[httpx.Request], Any]
+
+
+def _json(status: int, body: Any) -> KeyAnswer:
+    return lambda _request: httpx.Response(status, json=body)
+
+
+_SERVES_MEHO_KEYS = _json(200, _MEHO_KEYS)
+_SERVES_OTHER_KEYS = _json(200, _OTHER_KEYS)
+_NO_REALM = _json(404, {"error": "Realm does not exist"})
+_NO_ROUTE = _json(404, {"error": "Unable to find matching target resource method"})
+
+
+def _unreachable(_request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("connection refused")
+
+
+def _blocked(_request: httpx.Request) -> httpx.Response:
+    raise PrincipalBlockedStepError(unavailable=False)
+
+
+def _certs_url(path: str) -> str:
+    return f"https://{_KC_HOST}{path}/realms/meho/protocol/openid-connect/certs"
+
+
+@contextmanager
+def _login_keys(root: KeyAnswer, auth: KeyAnswer = _NO_REALM) -> Iterator[list[httpx.Request]]:
+    """Answer MEHO's own key list, and the target's list at the root and at ``/auth``.
+
+    Yields the requests the target got. Any other request fails the test.
+    """
+    sent: list[httpx.Request] = []
+
+    def keep(answer: KeyAnswer) -> Callable[[httpx.Request], Any]:
+        async def side_effect(request: httpx.Request) -> Any:
+            sent.append(request)
+            result = answer(request)
+            return await result if inspect.isawaitable(result) else result
+
+        return side_effect
+
+    with respx.mock(assert_all_called=False) as router:
+        mock_discovery_and_jwks(router, _MEHO_KEYS)
+        router.get(_certs_url("")).mock(side_effect=keep(root))
+        router.get(_certs_url("/auth")).mock(side_effect=keep(auth))
+        yield sent
+
+
+async def _keycloak(name: str, **fields: Any) -> TargetORM:
+    values = {"host": _KC_HOST, "extras": {"managed_realm": "apps"}, **fields}
+    return await _seed(name, product="keycloak", **values)
+
+
+def _error_text(result: Any) -> str:
+    return str(result.extras.get("exception_message") or result.error)
+
+
+async def _take_off_audit(target_id: uuid.UUID) -> AuditLog:
+    (audit,) = [
+        row
+        for row in await _audit_rows()
+        if (row.payload or {}).get("op_id") == _UNMARK and row.target_id == target_id
+    ]
+    return audit
+
+
+#: A Keycloak target as an Admin may leave it: high risk by default, marked
+#: by an Admin, and lowered earlier.
+_KEYCLOAK_STATES = pytest.mark.parametrize(
     "fields",
-    [{}, {"high_risk": True, "high_risk_source": "admin"}],
-    ids=["high_risk_by_default", "marked_by_an_admin"],
+    [
+        {},
+        {"high_risk": True, "high_risk_source": "admin"},
+        {"high_risk": False, "high_risk_source": "admin"},
+    ],
+    ids=["high_risk_by_default", "marked_by_an_admin", "lowered_before"],
 )
-async def test_a_take_off_on_a_keycloak_target_is_refused_and_it_stays_high_risk(
+
+
+@_KEYCLOAK_STATES
+async def test_a_take_off_on_a_target_with_mehos_login_key_stores_mehos_mark_and_is_refused(
     fields: dict[str, Any],
 ) -> None:
-    row = await _seed(f"kc-{len(fields)}", product="keycloak", **fields)
-    before = await _mark_of(row.id)
+    row = await _keycloak(f"kc-same-{len(fields)}-{fields.get('high_risk')}", **fields)
     platform_admin = _platform_admin()
 
-    call = await _ask(platform_admin, _UNMARK, row.id, reason=_REASON)
-    ran = await _run_approved(platform_admin, _UNMARK, row.id, reason=_REASON)
+    with _login_keys(_SERVES_MEHO_KEYS):
+        ran = await _run_approved(platform_admin, _UNMARK, row.id, reason=_REASON)
+    with _login_keys(_SERVES_OTHER_KEYS) as sent:
+        again = await _run_approved(platform_admin, _UNMARK, row.id, reason=_REASON)
 
-    assert call["extras"]["error_code"] == "refused_before_approval", call
-    assert "login keys" in str(call.get("error"))
     assert ran.status == "error", ran
+    assert "MEHO's own login" in _error_text(ran)
+    assert await _mark_of(row.id) == (True, "meho")
+    # MEHO's mark stays: a later take-off is refused without a key read.
+    assert again.status == "error", again
+    assert "MEHO's own components" in _error_text(again)
+    assert sent == []
+    assert await _mark_of(row.id) == (True, "meho")
+
+
+async def test_meho_mark_stays_when_the_address_changes_later() -> None:
+    row = await _keycloak("kc-same-then-moved")
+    with _login_keys(_SERVES_MEHO_KEYS):
+        await _run_approved(_platform_admin(), _UNMARK, row.id, reason=_REASON)
+
+    async with get_sessionmaker()() as session, session.begin():
+        stored = await session.get(TargetORM, row.id)
+        assert stored is not None
+        await apply_target_update(stored, TargetUpdate(host="kc-other.test"), _admin(), session)
+
+    assert await _mark_of(row.id) == (True, "meho")
+
+
+async def test_a_platform_admin_lowers_a_target_with_other_keys_and_a_move_undoes_it() -> None:
+    row = await _keycloak("kc-other")
+    platform_admin = _platform_admin()
+
+    with _login_keys(_SERVES_OTHER_KEYS, _NO_ROUTE):
+        request_id = await _park(_agent(TenantRole.TENANT_ADMIN), _UNMARK, row.id, reason=_REASON)
+        result = await _approve(request_id, platform_admin)
+
+    assert result.status == "ok", result
+    assert result.result["changed"] is True
+    assert await _mark_of(row.id) == (False, "admin")
+    assert is_high_risk(await _row(row.id)) is False
+
+    async with get_sessionmaker()() as session, session.begin():
+        stored = await session.get(TargetORM, row.id)
+        assert stored is not None
+        await apply_target_update(stored, TargetUpdate(host="kc-moved.test"), _admin(), session)
+
+    assert is_high_risk(await _row(row.id)) is True
+
+
+#: Key reads that prove nothing. The take-off is refused for each.
+_NOT_CHECKED_READS: dict[str, tuple[KeyAnswer, KeyAnswer]] = {
+    "realm-missing-at-both-paths": (_NO_REALM, _NO_REALM),
+    "route-404-at-both-paths": (_NO_ROUTE, _NO_ROUTE),
+    "unreachable": (_unreachable, _unreachable),
+    "server-error": (_json(503, {}), _NO_REALM),
+    "not-json": (lambda _r: httpx.Response(200, text="<html></html>"), _NO_REALM),
+    "no-key-list": (_json(200, {"items": []}), _NO_REALM),
+    "empty-key-list": (_json(200, {"keys": []}), _NO_REALM),
+    "malformed-entry": (_json(200, {"keys": [{"kty": "RSA", "kid": "x", "n": "!!"}]}), _NO_REALM),
+    "other-keys-and-an-unreachable-path": (_SERVES_OTHER_KEYS, _unreachable),
+    "block-list-refusal": (_blocked, _blocked),
+}
+
+
+@pytest.mark.parametrize(
+    ("root", "auth"), list(_NOT_CHECKED_READS.values()), ids=list(_NOT_CHECKED_READS)
+)
+async def test_a_take_off_whose_key_read_proves_nothing_is_refused(
+    root: KeyAnswer, auth: KeyAnswer
+) -> None:
+    row = await _keycloak(f"kc-unproven-{uuid.uuid4().hex[:8]}")
+
+    with _login_keys(root, auth) as sent:
+        ran = await _run_approved(_platform_admin(), _UNMARK, row.id, reason=_REASON)
+
+    assert len(sent) == 2
+    assert ran.status == "error", ran
+    assert "could not prove" in _error_text(ran)
+    assert await _mark_of(row.id) == (False, None)
+    assert is_high_risk(await _row(row.id)) is True
+
+
+async def test_a_take_off_whose_key_read_the_address_check_refuses_is_refused() -> None:
+    row = await _keycloak("kc-refused-address", host=_REFUSED_HOST)
+
+    with _login_keys(_SERVES_OTHER_KEYS) as sent:
+        ran = await _run_approved(_platform_admin(), _UNMARK, row.id, reason=_REASON)
+
+    assert sent == []
+    assert ran.status == "error", ran
+    assert "could not prove" in _error_text(ran)
+    assert is_high_risk(await _row(row.id)) is True
+
+
+@pytest.mark.parametrize("field", ["host", "port", "tls_server_name"])
+async def test_an_address_edit_during_the_key_read_refuses_the_take_off(field: str) -> None:
+    row = await _keycloak(f"kc-edited-{field}")
+    new_value = 8443 if field == "port" else "kc-elsewhere.test"
+
+    async def edit_then_answer(request: httpx.Request) -> httpx.Response:
+        # No lock is held during the read, so this edit commits at once.
+        await _set(row.id, field, new_value)
+        return _SERVES_OTHER_KEYS(request)
+
+    with _login_keys(edit_then_answer):
+        ran = await _run_approved(_platform_admin(), _UNMARK, row.id, reason=_REASON)
+
+    assert ran.status == "error", ran
+    assert "run it again" in _error_text(ran)
+    assert await _mark_of(row.id) == (False, None)
+    assert is_high_risk(await _row(row.id)) is True
+
+
+@pytest.mark.parametrize(
+    ("root", "answer", "result_if_run"),
+    [
+        (_SERVES_MEHO_KEYS, "same_login_keys", "refused"),
+        (_SERVES_OTHER_KEYS, "other_login_keys", "mark taken off"),
+        (_unreachable, "not_checked", "refused"),
+    ],
+    ids=["same", "other", "not_checked"],
+)
+async def test_the_preview_and_the_audit_row_name_the_key_answer(
+    root: KeyAnswer, answer: str, result_if_run: str
+) -> None:
+    row = await _keycloak(f"kc-named-{answer}", high_risk=True, high_risk_source="admin")
+    platform_admin = _platform_admin()
+
+    with _login_keys(root):
+        preview = await preview_operation(platform_admin, _args(_UNMARK, row.id, reason=_REASON))
+        ran = await _run_approved(platform_admin, _UNMARK, row.id, reason=_REASON)
+
+    body = _shown(preview)
+    assert body["login_keys"] == answer
+    assert body["result_if_run"] == result_if_run
+    assert (ran.status == "ok") is (answer == "other_login_keys"), ran
+    assert (await _take_off_audit(row.id)).payload["login_keys"] == answer
+
+
+@pytest.mark.parametrize(
+    ("fields", "result_if_run"),
+    [
+        ({}, "mark taken off"),
+        ({"high_risk": False, "high_risk_source": "admin"}, "no mark to take off"),
+    ],
+    ids=["high_risk_by_default", "lowered_before"],
+)
+async def test_the_preview_of_a_keycloak_take_off_names_the_mark_in_force(
+    fields: dict[str, Any], result_if_run: str
+) -> None:
+    row = await _keycloak(f"kc-preview-{len(fields)}", **fields)
+
+    with _login_keys(_SERVES_OTHER_KEYS):
+        preview = await preview_operation(_platform_admin(), _args(_UNMARK, row.id, reason=_REASON))
+
+    body = _shown(preview)
+    assert body["high_risk_now"] is (not fields)
+    assert body["result_if_run"] == result_if_run
+    assert body["login_keys"] == "other_login_keys"
+
+
+async def test_the_preview_of_a_read_only_agent_sends_no_key_read() -> None:
+    row = await _keycloak("kc-read-only-agent")
+    agent = _agent(TenantRole.READ_ONLY)
+    await give_known_person(agent)
+
+    with _login_keys(_SERVES_OTHER_KEYS) as sent:
+        preview = await preview_operation(agent, _args(_UNMARK, row.id, reason=_REASON))
+
+    assert sent == []
+    assert "login_keys" not in str(preview)
+
+
+async def test_the_preview_of_an_agent_the_policy_refuses_sends_no_key_read() -> None:
+    row = await _keycloak("kc-refused-agent")
+    agent = _agent(TenantRole.TENANT_ADMIN)
+    await give_known_person(agent)
+    await _refuse_agent_on(agent, _UNMARK, row.id)
+
+    with _login_keys(_SERVES_OTHER_KEYS) as sent:
+        preview = await preview_operation(agent, _args(_UNMARK, row.id, reason=_REASON))
+
+    assert sent == []
+    assert "login_keys" not in str(preview)
+    assert await _mark_of(row.id) == (False, None)
+
+
+async def test_the_key_read_of_one_take_off_is_not_named_in_the_next_audit_row() -> None:
+    keycloak = await _keycloak("kc-first")
+    plain = await _marked("plain-next")
+
+    with _login_keys(_SERVES_OTHER_KEYS):
+        await _run_approved(_platform_admin(), _UNMARK, keycloak.id, reason=_REASON)
+    await _run_approved(_platform_admin(), _UNMARK, plain.id, reason=_REASON)
+
+    assert "login_keys" not in (await _take_off_audit(plain.id)).payload
+
+
+async def test_a_keycloak_take_off_asked_by_an_admin_is_refused_before_any_key_read() -> None:
+    row = await _keycloak("kc-admin-asks")
+
+    with _login_keys(_SERVES_OTHER_KEYS) as sent:
+        call = await _ask(_admin(), _UNMARK, row.id, reason=_REASON)
+
+    assert call["status"] == "denied", call
+    assert "Platform Admin" in str(call.get("error"))
     assert await _approval_rows() == []
-    assert await _mark_of(row.id) == before
+    assert await _mark_of(row.id) == (False, None)
+    assert sent == []
+
+
+async def test_a_keycloak_target_of_another_tenant_is_not_read_or_lowered() -> None:
+    row = await _keycloak("kc-other-tenant", tenant_id=_OTHER_TENANT_ID)
+    platform_admin = _platform_admin()
+
+    with _login_keys(_SERVES_OTHER_KEYS) as sent:
+        preview = await preview_operation(platform_admin, _args(_UNMARK, row.id, reason=_REASON))
+        ran = await _run_approved(platform_admin, _UNMARK, row.id, reason=_REASON)
+
+    _assert_no_target_shown(preview, row)
+    _assert_no_target_shown(ran, row)
+    assert sent == []
+    assert await _mark_of(row.id) == (False, None)
     assert is_high_risk(await _row(row.id)) is True
 
 
@@ -898,10 +1217,10 @@ async def test_the_handler_runs_on_the_target_of_the_approval_card(op_id: str) -
         ({}, MARK_CAN_BE_TAKEN_OFF, "reversible"),
         (
             {"product": "keycloak", "high_risk": False, "high_risk_source": "admin"},
-            MARK_STAYS_ON_KEYCLOAK,
-            "permanent",
+            MARK_OFF_KEYCLOAK_AFTER_KEY_CHECK,
+            "reversible",
         ),
-        ({"product": "keycloak"}, MARK_STAYS_ON_KEYCLOAK, "permanent"),
+        ({"product": "keycloak"}, MARK_OFF_KEYCLOAK_AFTER_KEY_CHECK, "reversible"),
         ({"product": "vault"}, MARK_STAYS_ON_MEHO_OWN, "permanent"),
     ],
     ids=["plain", "keycloak_lowered", "keycloak", "mehos_own"],

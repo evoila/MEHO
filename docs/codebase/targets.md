@@ -565,16 +565,39 @@ everything of the two operations by itself when it is imported.
   `invalid_params`. A target the caller may not see gets exactly the
   answers of an id with no target.
 - **Refused for everyone** (`take_off_refusal`): a take-off of a mark with
-  the source `meho`, of a target that is one of MEHO's own components now
-  (`meho_own_reason`, also when MEHO cannot read its settings), and of
-  every Keycloak target. A take-off on a Keycloak target needs a check of
-  the target's login keys, and no code reads them at a take-off yet, so
-  the target stays high risk. The refusal comes before the call waits
-  (`register_park_check`, also in `preview_operation`) and again on the
-  locked row when an approved call runs.
+  the source `meho`, and of a target that is one of MEHO's own components
+  now (`meho_own_reason`, also when MEHO cannot read its settings). The
+  refusal comes before the call waits (`register_park_check`, also in
+  `preview_operation`) and again on the locked row when an approved call
+  runs.
+- **A Keycloak target is lowered only by a key read of the run.** When the
+  approved call runs, the handler reads the row with no lock, takes
+  `login_address(row)`, and reads the target's login keys with
+  `same_login_keys`. No transaction is open and no lock is held during the
+  read. A refusal of the block list or of the address check, and every
+  other error of the read, counts as `not_checked`. Then the handler locks
+  the row (`_login_keys_refusal`):
+  - the address is not the one that was read: refused, "the target
+    changed ... run it again". Nothing changes.
+  - `same_login_keys`: the target is MEHO's own login system. MEHO stores
+    `high_risk=true` with the source `meho`, commits it, and refuses. That
+    mark never goes away, also when the address changes later.
+  - `not_checked`: refused. The target stays high risk. A target whose
+    server is not a Keycloak cannot be lowered.
+  - `other_login_keys`: lowered (`high_risk=false`, source `admin`). A
+    later change of the address takes the lowering away.
+
+  The key answer is used once and is not stored, except as the `meho`
+  mark. The audit row of the run names it in `login_keys`. The preview
+  reads the keys too and names the answer in `login_keys` (with
+  `result_if_run: refused` unless it is `other_login_keys`), but only for
+  a caller who may ask for a take-off. The preview's answer decides
+  nothing: the run reads again. No probe, register, address change or
+  call decision reads the keys.
 - A set on a target that is one of MEHO's own components stores the
   source `meho` (`mark_meho_own`). A set on a marked target keeps who set
-  the mark. A set on a lowered Keycloak target marks it again.
+  the mark. A set on a lowered Keycloak target marks it again; its preview
+  says that the mark comes off only after a key read.
 - A take-off needs a `reason`. A missing reason and a reason that looks
   like a secret (`reason_refusal`) are refused before the call waits.
 - **The preview** names the target (id, name, product, `host`, `fqdn`),
@@ -633,7 +656,8 @@ the public keys a Keycloak uses to sign its logins. The same login keys
 mean the same login system. `same_login_keys(target)` answers
 `same_login_keys`, `other_login_keys` or `not_checked`.
 `login_address(target)` gives the address it reads (base address and TLS
-server name). No product path calls them yet.
+server name). Only the take-off `targets.unmark_high_risk` calls them
+(see "Setting the mark and taking it off").
 
 - MEHO reads its own key list fresh from its own login address, with no
   cache. Its login realm is the one in `keycloak_issuer_url`, else the
@@ -669,8 +693,7 @@ server name). No product path calls them yet.
 - **Three 404 answers.** A real Keycloak answers 404 in three ways: its
   own answer `{"error": "Realm does not exist"}`, a JSON answer that it
   has no route for the path, and an HTML page for a path outside its
-  base path. Only the first says the realm is missing. The other two
-  prove nothing.
+  base path. None of them proves other keys.
 - Every entry of a list is read first. An entry counts as read only when
   it is well formed: `kty`, `use`, `alg`, `kid` and `crv` are strings,
   `key_ops` is a list of strings, it holds no private field (`d`, `p`,
@@ -688,9 +711,9 @@ server name). No product path calls them yet.
   `alg: "RSA-OAEP"`, and an X25519 or X448 key (they only agree on a
   shared secret) are left out.
 - On the target, every read entry counts, whatever its `use`, `key_ops`
-  or `alg` says. An entry of the target with the key id and the public
-  parts of one of MEHO's signing keys is a match.
-- Keys are compared by key id and by their public parts only. MEHO's own
+  or `alg` says. An entry of the target with the public parts of one of
+  MEHO's signing keys is a match, whatever its key id.
+- Keys are compared by their public parts only, not by key id. MEHO's own
   code reads them from the entry: the modulus and the exponent of an RSA
   key, the curve and the public value of an EC or OKP key. The numbers
   of an RSA or EC key are compared as numbers, so the same key in
@@ -701,15 +724,15 @@ server name). No product path calls them yet.
   RSA modulus is odd and has at least 1024 bits (a modulus that is even or
   shorter is not a usable RSA key, and the answer is `not_checked`), and
   the public value of an Ed25519 or Ed448 key decodes to a point of its
-  curve. The same key under another key id is another key.
+  curve. The same key under another key id is the same key: a key id is
+  only a name, so a target cannot hide MEHO's key under a new one.
 - A match at one path is enough, also when MEHO could not read every
   entry of its own list.
 - `other_login_keys` needs three things: every entry of MEHO's own list
-  is readable; every path gives other keys (every entry readable),
-  "realm does not exist", or a 404 that proves nothing; and at least
-  one path gives other keys or "realm does not exist". So "realm does
-  not exist" at one path and a 404 with no route at the other is
-  `other_login_keys`. Anything else is `not_checked`.
+  is readable; every path gives other keys (every entry readable) or a
+  404; and at least one path gives other keys. So a 404 at both paths,
+  also "realm does not exist", is `not_checked`. Anything else is
+  `not_checked` too.
 - A refusal is raised to the caller, on the read of the target and on
   the read of MEHO's own keys: the block list (`PrincipalBlockedStepError`)
   and the address check of the target (a connect error that carries the

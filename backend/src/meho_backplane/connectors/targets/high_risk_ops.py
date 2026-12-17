@@ -36,16 +36,26 @@ Who may ask, and who approves:
 * A person below the role is refused. An agent login or a service login
   waits for a person, as for every operation.
 
-What a take-off refuses, for everyone (:func:`take_off_refusal`):
-
-* a mark that MEHO set (source ``meho``), and a target that is one of
-  MEHO's own components now
-  (:func:`~meho_backplane.targets.high_risk.meho_own_reason`);
-* every Keycloak target. A take-off there needs a check of the target's
-  login keys, and MEHO cannot read them yet.
-
+What a take-off refuses, for everyone (:func:`take_off_refusal`): a mark
+that MEHO set (source ``meho``), and a target that is one of MEHO's own
+components now (:func:`~meho_backplane.targets.high_risk.meho_own_reason`).
 The refusal comes before the call waits (the park check), and again when
 an approved call runs: the target can change while the call waits.
+
+A take-off on a Keycloak target first reads the target's login keys at
+that moment (:func:`~meho_backplane.targets.keycloak_same_login.same_login_keys`),
+with no database session open. Then it locks the row
+(:func:`_login_keys_refusal`):
+
+* the address changed since the read: refused, "run it again";
+* ``same_login_keys``: the target is MEHO's own login system. MEHO stores
+  its own mark (source ``meho``) and refuses;
+* ``not_checked`` (also a refusal of the block list or of the address
+  check during the read): refused, the target stays high risk;
+* ``other_login_keys``: the target is lowered (no mark, source ``admin``).
+
+The preview and the audit row (``login_keys``) name the answer. Nothing
+else stores it.
 
 The target is named by its id, never by name. It is found only when the
 caller may see it: a target of another tenant, for a hosted agent a target
@@ -94,6 +104,7 @@ from meho_backplane.connectors.targets.ops import (
     _parse_target_id,
 )
 from meho_backplane.db.engine import get_sessionmaker
+from meho_backplane.db.models import PermissionVerdict
 from meho_backplane.operations._park_check import register_park_check
 from meho_backplane.operations._preview import (
     BLAST_RADIUS_KEY,
@@ -102,6 +113,7 @@ from meho_backplane.operations._preview import (
 )
 from meho_backplane.operations._validate import (
     params_problem,
+    policy_gate,
     register_params_check,
 )
 from meho_backplane.operations.approval_state_pin import register_state_pin
@@ -126,9 +138,15 @@ from meho_backplane.targets.high_risk import (
     SOURCE_MEHO,
     high_risk_view,
     is_keycloak_target,
+    is_lowered,
     mark_meho_own,
     meho_own_reason,
     read_settings,
+)
+from meho_backplane.targets.keycloak_same_login import (
+    LoginKeysAnswer,
+    login_address,
+    same_login_keys,
 )
 from meho_backplane.targets.resolver import resolve_target_by_id
 
@@ -158,6 +176,8 @@ __all__ = [
     "unmark_requester_refusal",
 ]
 
+_log = structlog.get_logger(__name__)
+
 TARGETS_MARK_HIGH_RISK_OP_ID: Final[str] = "targets.mark_high_risk"
 TARGETS_UNMARK_HIGH_RISK_OP_ID: Final[str] = "targets.unmark_high_risk"
 
@@ -173,9 +193,9 @@ UNMARK_CHANGE: Final[str] = (
 
 #: What the preview says about bringing the earlier state back.
 MARK_CAN_BE_TAKEN_OFF: Final[str] = "A Platform Admin can take the mark off again."
-MARK_STAYS_ON_KEYCLOAK: Final[str] = (
-    "This cannot be undone: MEHO refuses to take the high risk mark off a Keycloak "
-    "target, so this target stays high risk after the call."
+MARK_OFF_KEYCLOAK_AFTER_KEY_CHECK: Final[str] = (
+    "A Platform Admin can take the mark off again only when MEHO reads the target's "
+    "login keys at that moment and they are not the keys of MEHO's own login."
 )
 MARK_STAYS_ON_MEHO_OWN: Final[str] = (
     "This cannot be undone: the target is one of MEHO's own components, so MEHO stores "
@@ -200,10 +220,24 @@ _MEHO_OWN: Final[str] = (
     "this target is one of MEHO's own components, so MEHO keeps its high risk mark. "
     "Nobody can take this mark off; nothing was changed"
 )
-_KEYCLOAK_KEYS_UNREADABLE: Final[str] = (
-    "MEHO cannot read the login keys of a Keycloak target yet, so it cannot check that "
-    "this target is not MEHO's own login system. The target stays high risk; nothing was changed"
+_KEYS_NOT_CHECKED: Final[str] = (
+    "MEHO could not prove just now that this Keycloak target is not MEHO's own login "
+    "system: it could not read the target's login keys, or what it read proves nothing. "
+    "The target stays high risk; nothing was changed"
 )
+_KEYS_ARE_MEHOS: Final[str] = (
+    "this Keycloak target serves a login key of MEHO's own login, so it is MEHO's own "
+    "login system. MEHO stores its own high risk mark, and nobody can take that mark off"
+)
+_MOVED_DURING_KEY_READ: Final[str] = (
+    "the target changed while MEHO read its login keys: its address is not the one MEHO "
+    "read. Nothing was changed; run it again"
+)
+#: Why a take-off on a Keycloak target is refused, per answer of the key check.
+_KEYS_REFUSALS: Final[dict[str, str]] = {
+    "same_login_keys": _KEYS_ARE_MEHOS,
+    "not_checked": _KEYS_NOT_CHECKED,
+}
 _CHANGED_SINCE_APPROVAL: Final[str] = (
     "the target changed after the approval: its name, product, address or stored mark "
     "is not the one on the approval card. Nothing was changed; send a new request"
@@ -311,7 +345,9 @@ _UNMARK_LLM_INSTRUCTIONS: Final[dict[str, Any]] = {
         "A person needs to be a Platform Admin; anyone else is refused. Call "
         "preview_operation first and send its `preview_hash`. Each call waits "
         "until a Platform Admin approves it in the web console. MEHO refuses "
-        "the call for one of its own components and for a Keycloak target."
+        "the call for one of its own components. On a Keycloak target, MEHO "
+        "reads the target's login keys when the call runs, and refuses unless "
+        "they prove that it is not MEHO's own login system."
     ),
     "parameter_hints": {
         "target_id": "Required. The target's UUID from list_targets.",
@@ -338,15 +374,61 @@ def unmark_requester_refusal(operator: Operator, params: dict[str, Any]) -> str 
 def take_off_refusal(row: Any) -> str | None:
     """Why the mark of the target *row* cannot be taken off, or ``None``.
 
-    Refused for a mark that MEHO set, for a target that is one of MEHO's
-    own components now (also when MEHO cannot read its settings), and for
-    every Keycloak target.
+    Refused for a mark that MEHO set, and for a target that is one of
+    MEHO's own components now (also when MEHO cannot read its settings). A
+    Keycloak target is checked by its login keys too (:func:`_login_keys_refusal`).
     """
     if row.high_risk_source == SOURCE_MEHO or meho_own_reason(row, read_settings()) is not None:
         return _MEHO_OWN
-    if is_keycloak_target(row):
-        return _KEYCLOAK_KEYS_UNREADABLE
     return None
+
+
+async def _login_keys_now(row: Any) -> LoginKeysAnswer:
+    """The answer of the login key check for the Keycloak target *row*, read now.
+
+    A refusal of the block list or of the address check during the read,
+    and every other error, is ``not_checked``: it proves nothing.
+    """
+    try:
+        return await same_login_keys(row)
+    except Exception as exc:  # a read that failed proves nothing
+        _log.info("take_off_login_keys_not_checked", error=type(exc).__name__)
+        return "not_checked"
+
+
+async def _read_login_keys(
+    operator: Operator, target_id: uuid.UUID
+) -> tuple[str | None, LoginKeysAnswer] | None:
+    """The address read and the key answer of the Keycloak target *target_id*.
+
+    ``None`` when there is nothing to read: no such target, a target of
+    another product, and a take-off that :func:`take_off_refusal` refuses
+    anyway. The row is read and the session closed before the read, so no
+    transaction is open and no lock is held while MEHO waits for the target.
+    """
+    async with get_sessionmaker()() as session:
+        row = await _find(session, operator, target_id)
+    if row is None or not is_keycloak_target(row) or take_off_refusal(row) is not None:
+        return None
+    address = login_address(row)
+    return address, await _login_keys_now(row)
+
+
+def _login_keys_refusal(row: Any, keys: tuple[str | None, LoginKeysAnswer] | None) -> str | None:
+    """Why the locked Keycloak *row* is not lowered by the key read *keys*; ``None`` lowers it.
+
+    *keys* is the result of :func:`_read_login_keys`, read before the lock.
+    A row whose address is not the one that was read is refused, and so is
+    a row that was not a Keycloak target then. On ``same_login_keys`` MEHO
+    stores its own mark on *row*; the caller commits it and then refuses.
+    """
+    if keys is None or login_address(row) != keys[0]:
+        return _MOVED_DURING_KEY_READ
+    answer = keys[1]
+    if answer == "same_login_keys":
+        row.high_risk = True
+        row.high_risk_source = SOURCE_MEHO
+    return _KEYS_REFUSALS.get(answer)
 
 
 def _unmark_params_problem(params: dict[str, Any]) -> dict[str, Any] | None:
@@ -485,27 +567,46 @@ async def targets_unmark_high_risk(
 
     Op-id: ``targets.unmark_high_risk``. The row is found by id, among the
     targets the operator may see, and locked until the change commits. The
-    checks of :func:`take_off_refusal` run again on the locked row; a
-    refusal, a missing reason, a missing or deleted target, a target that
-    is not the one on the approval card, a second target in *target* and a
-    refusal of the policy for who asked are a :class:`ValueError`, and
-    nothing is changed then.
+    checks of :func:`take_off_refusal` run again on the locked row. A
+    Keycloak target is lowered only by a key read of this call that proves
+    other login keys (:func:`_login_keys_refusal`); the audit row names the
+    answer. A refusal, a missing reason, a missing or deleted target, a
+    target that is not the one on the approval card, a second target in
+    *target* and a refusal of the policy for who asked are a
+    :class:`ValueError`. Nothing is changed then, except MEHO's own mark
+    on a target that serves MEHO's login keys.
     """
     op_id = TARGETS_UNMARK_HIGH_RISK_OP_ID
     target_id = _parse_target_id(params)
     problem = _unmark_params_problem(params)
     if problem is not None:
         raise ValueError(f"reason: {problem['remediation']}")
+    keys = await _read_login_keys(operator, target_id)
+    if keys is not None:
+        structlog.contextvars.bind_contextvars(audit_login_keys=keys[1])
     async with get_sessionmaker()() as session, session.begin():
         row = await _locked_target(session, operator, op_id, target, target_id)
         refusal = take_off_refusal(row)
-        if refusal is not None:
-            raise ValueError(refusal)
-        changed = bool(row.high_risk)
-        if changed:
-            row.high_risk = False
-            row.high_risk_source = None
+        if refusal is None and (keys is not None or is_keycloak_target(row)):
+            refusal = _login_keys_refusal(row, keys)
+        if refusal is None:
+            return _lowered(row)
+    # Raised after the commit: MEHO's own mark of a same-keys answer stays.
+    raise ValueError(refusal)
+
+
+def _lowered(row: Any) -> dict[str, Any]:
+    """Take the stored mark off *row*. A Keycloak target is stored as lowered."""
+    if is_keycloak_target(row):
+        changed = not is_lowered(row)
+        row.high_risk = False
+        row.high_risk_source = SOURCE_ADMIN
         return _answer(row, changed=changed)
+    changed = bool(row.high_risk)
+    if changed:
+        row.high_risk = False
+        row.high_risk_source = None
+    return _answer(row, changed=changed)
 
 
 async def _load(ctx: PreviewContext) -> Any:
@@ -529,6 +630,21 @@ async def _before_wait_check(ctx: PreviewContext) -> str | None:
     """
     row = await _load(ctx)
     return None if row is None else take_off_refusal(row)
+
+
+async def _policy_refusal(ctx: PreviewContext, row: Any) -> str | None:
+    """Why MEHO's policy refuses the call on the target *row*, or ``None``. Writes nothing."""
+    verdict, reason = await policy_gate(
+        operator=ctx.operator,
+        descriptor=ctx.descriptor,
+        target=row,
+        connector_id=ctx.connector_id,
+        params=ctx.params,
+        decide_only=True,
+    )
+    if verdict is PermissionVerdict.DENY:
+        return f"MEHO's policy refuses this call on this target ({reason}). Nothing was changed"
+    return None
 
 
 def _preview(
@@ -570,13 +686,14 @@ def _preview(
 def _mark_undo(row: Any) -> str:
     """What the preview of a set says about taking the mark of *row* off again.
 
-    MEHO never takes the mark off one of its own components or off a
-    Keycloak target (:func:`take_off_refusal`), so a set there stays.
+    MEHO never takes the mark off one of its own components
+    (:func:`take_off_refusal`), so a set there stays. A Keycloak target is
+    lowered only after a key check.
     """
     if row.high_risk_source == SOURCE_MEHO or meho_own_reason(row, read_settings()) is not None:
         return MARK_STAYS_ON_MEHO_OWN
     if is_keycloak_target(row):
-        return MARK_STAYS_ON_KEYCLOAK
+        return MARK_OFF_KEYCLOAK_AFTER_KEY_CHECK
     return MARK_CAN_BE_TAKEN_OFF
 
 
@@ -601,12 +718,18 @@ async def build_mark_high_risk_preview(ctx: PreviewContext) -> dict[str, Any] | 
         change=MARK_CHANGE,
         result_if_run="already marked" if row.high_risk else "marked",
         undo=undo,
-        permanent=undo != MARK_CAN_BE_TAKEN_OFF,
+        permanent=undo == MARK_STAYS_ON_MEHO_OWN,
     )
 
 
 async def build_unmark_high_risk_preview(ctx: PreviewContext) -> dict[str, Any] | None:
-    """Name the target ``targets.unmark_high_risk`` would change, and what changes. Reads only."""
+    """Name the target ``targets.unmark_high_risk`` would change, and what changes. Reads only.
+
+    On a Keycloak target it reads the target's login keys now and names the
+    answer in ``login_keys``, unless the caller may not ask for a take-off
+    or MEHO's policy refuses the call on this target: then nothing is sent.
+    The run reads them again; this answer decides nothing.
+    """
     row = await _load(ctx)
     if row is None:
         return _missing_target_preview(TARGETS_UNMARK_HIGH_RISK_OP_ID)
@@ -614,13 +737,19 @@ async def build_unmark_high_risk_preview(ctx: PreviewContext) -> dict[str, Any] 
         TARGETS_UNMARK_HIGH_RISK_OP_ID,
         row,
         change=UNMARK_CHANGE,
-        result_if_run="mark taken off" if row.high_risk else "no mark to take off",
+        result_if_run="mark taken off" if high_risk_view(row)[0] else "no mark to take off",
         undo=UNMARK_CAN_BE_SET_AGAIN,
         permanent=False,
     )
     preview["reason"] = ctx.params.get("reason")
     preview["approver"] = ONLY_PLATFORM_ADMIN_APPROVES
-    refusal = take_off_refusal(row)
+    refusal = take_off_refusal(row) or unmark_requester_refusal(ctx.operator, ctx.params)
+    if refusal is None and is_keycloak_target(row):
+        refusal = await _policy_refusal(ctx, row)
+        if refusal is None:
+            answer = await _login_keys_now(row)
+            preview["login_keys"] = answer
+            refusal = _KEYS_REFUSALS.get(answer)
     if refusal is not None:
         preview["result_if_run"] = "refused"
         preview["note"] = refusal
@@ -702,7 +831,8 @@ async def register_targets_high_risk_operations(
             "Take the high risk mark off one target of your tenant, named by its "
             "UUID, with a written reason. Only a Platform Admin may ask, and only "
             "a Platform Admin approves. MEHO refuses it for one of its own "
-            "components and for a Keycloak target."
+            "components, and for a Keycloak target whose login keys MEHO cannot "
+            "prove to be other than its own."
         ),
         llm_instructions=_UNMARK_LLM_INSTRUCTIONS,
         turns_off_safeguard=True,

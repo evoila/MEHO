@@ -61,6 +61,10 @@ _CELL_OF: dict[str, tuple[str, str]] = {
         "test_policy_switch_cells_callers.py",
         "test_the_azure_subscription_set_cell",
     ),
+    "connectors/targets/high_risk_ops.py": (
+        "test_targets_high_risk_ops.py",
+        "test_the_preview_of_an_agent_the_policy_refuses_sends_no_key_read",
+    ),
     "operations/_composite_preview.py": (
         "test_composite_preview_safe_view.py",
         "test_preview_hides_free_form_map_values_and_keeps_keys",

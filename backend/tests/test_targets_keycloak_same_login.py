@@ -194,7 +194,7 @@ def _broken(jwk: dict[str, Any]) -> dict[str, Any]:
 
 #: The three 404 answers of a real Keycloak: a realm it does not have (its own
 #: answer), a path it has no route for, and the HTML page of a path outside
-#: ``KC_HTTP_RELATIVE_PATH``. Only the first says the realm is missing.
+#: ``KC_HTTP_RELATIVE_PATH``. None of them proves other keys.
 _NO_REALM = _body(404, json={"error": "Realm does not exist"})
 _NO_ROUTE = _body(404, json={"error": "Unable to find matching target resource method"})
 _HTML_404 = _body(404, html="<html><body><h1>Resource not found</h1></body></html>")
@@ -229,7 +229,7 @@ _ROWS: dict[str, tuple[Answer, Answer, dict[str, Any], dict[str, Any], Any]] = {
         _NO_REALM,
         _OWN,
         {},
-        "other_login_keys",
+        "same_login_keys",
     ),
     "only-a-shared-encryption-key": (
         _keys(_OTHER_JWK, _SHARED_ENC_JWK),
@@ -287,12 +287,19 @@ _ROWS: dict[str, tuple[Answer, Answer, dict[str, Any], dict[str, Any], Any]] = {
         {},
         "same_login_keys",
     ),
-    "no-realm-at-both-paths": (_NO_REALM, _NO_REALM, _OWN, {}, "other_login_keys"),
-    "no-realm-and-no-route": (_NO_REALM, _NO_ROUTE, _OWN, {}, "other_login_keys"),
+    "no-realm-at-both-paths": (_NO_REALM, _NO_REALM, _OWN, {}, "not_checked"),
+    "no-realm-and-no-route": (_NO_REALM, _NO_ROUTE, _OWN, {}, "not_checked"),
     "no-route-at-both-paths": (_NO_ROUTE, _NO_ROUTE, _OWN, {}, "not_checked"),
     "html-404-and-no-route": (_HTML_404, _NO_ROUTE, _OWN, {}, "not_checked"),
     "same-key-with-a-leading-zero-byte": (
         _keys(_with_leading_zero(_LOGIN_JWK)),
+        _NO_REALM,
+        _OWN,
+        {},
+        "same_login_keys",
+    ),
+    "meho-login-key-next-to-an-unreadable-entry-on-the-target": (
+        _keys(_LOGIN_JWK, _broken(_OTHER_JWK)),
         _NO_REALM,
         _OWN,
         {},
