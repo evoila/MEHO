@@ -77,47 +77,63 @@ var (
 	semverRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)$`)
 )
 
-// majorMinor returns the major and minor numbers of a release version.
-// ok is false for anything that is not a plain release version ("dev",
-// "unknown", a release candidate, a main-branch build).
-func majorMinor(v string) (major, minor int, ok bool) {
-	v = strings.TrimSpace(v)
-	m := semverRe.FindStringSubmatch(v)
+// release returns the major, minor and patch numbers of a release
+// version. ok is false for anything that is not a plain release
+// version ("dev", "unknown", a release candidate, a main-branch build).
+func release(v string) (nums [3]int, ok bool) {
+	m := semverRe.FindStringSubmatch(strings.TrimSpace(v))
 	if m == nil {
-		return 0, 0, false
+		return nums, false
 	}
-	major, _ = strconv.Atoi(m[1])
-	minor, _ = strconv.Atoi(m[2])
-	return major, minor, true
+	for i := range nums {
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return nums, false
+		}
+		nums[i] = n
+	}
+	return nums, true
+}
+
+// olderThan reports whether release a comes before release b.
+func olderThan(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
 }
 
 // SkewWarning returns a one-line warning when the CLI and the backplane
 // are too far apart, or "" when they are in the supported range or
 // cannot be compared.
 //
-// Supported: same major version, and the CLI minor version is equal to
-// the backplane's or one lower (N-1). Dev builds, pre-release
-// versions and main-branch backplane builds are never compared.
+// A CLI older than the backplane always gets a warning, even when it
+// is only one minor or one patch version behind. A newer CLI gets a
+// warning when its major or minor version differs. Dev builds,
+// pre-release versions and main-branch backplane builds are never
+// compared.
 func SkewWarning(cliVersion string, bp Backplane) string {
 	if bp.ChartVersion == nil {
 		return ""
 	}
 	bpVersion := strings.TrimSpace(*bp.ChartVersion)
-	cliMajor, cliMinor, ok := majorMinor(cliVersion)
+	cli, ok := release(cliVersion)
 	if !ok {
 		return ""
 	}
-	bpMajor, bpMinor, ok := majorMinor(bpVersion)
+	server, ok := release(bpVersion)
 	if !ok {
-		return ""
-	}
-	if cliMajor == bpMajor && (cliMinor == bpMinor || cliMinor == bpMinor-1) {
 		return ""
 	}
 	url := ReleaseURLBase + "v" + strings.TrimPrefix(bpVersion, "v")
-	if cliMajor < bpMajor || (cliMajor == bpMajor && cliMinor < bpMinor) {
-		return fmt.Sprintf("warning: CLI %s vs backplane %s — this CLI is too old for this backplane. Upgrade: %s",
+	if olderThan(cli, server) {
+		return fmt.Sprintf("warning: CLI %s vs backplane %s — this CLI is older than the backplane. Upgrade the CLI: %s",
 			cliVersion, bpVersion, url)
+	}
+	if cli[0] == server[0] && cli[1] == server[1] {
+		return ""
 	}
 	return fmt.Sprintf("warning: CLI %s vs backplane %s — this CLI is newer than the backplane. Install the matching CLI: %s",
 		cliVersion, bpVersion, url)
