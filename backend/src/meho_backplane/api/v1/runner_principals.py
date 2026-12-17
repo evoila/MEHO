@@ -112,9 +112,23 @@ _REGISTER_NEEDS_PERSON: Final[str] = (
 )
 
 
+_WRITE_GRANT_NEEDS_PERSON: Final[str] = (
+    "only a person can let a runner change systems. A person with the "
+    "tenant_admin role sends this request with their own sign-in."
+)
+
+
 def _require_person(operator: Operator = Depends(verify_jwt_and_bind)) -> Operator:
     """Refuse a service, agent or runner login before the route runs."""
     ensure_human_principal(operator, remediation=_REGISTER_NEEDS_PERSON)
+    return operator
+
+
+def _require_person_for_write_grant(
+    operator: Operator = Depends(verify_jwt_and_bind),
+) -> Operator:
+    """Refuse a service, agent or runner login before a write grant runs."""
+    ensure_human_principal(operator, remediation=_WRITE_GRANT_NEEDS_PERSON)
     return operator
 
 
@@ -361,6 +375,7 @@ async def list_runner_write_allowlist(
     "/{name}/write-allowlist",
     response_model=RunnerWriteAllowlistEntryRead,
     status_code=http_status.HTTP_201_CREATED,
+    dependencies=[Depends(_require_person_for_write_grant)],
 )
 async def grant_runner_write_capability(
     name: Annotated[str, Path(max_length=NAME_MAX_LENGTH)],
@@ -370,7 +385,8 @@ async def grant_runner_write_capability(
     """Grant one ``remote-write`` capability to a runner (#3190).
 
     The **separate human step** a write capability requires after enrollment:
-    ``tenant_admin`` only, and never reachable by a runner's own read-only,
+    a person with ``tenant_admin`` only (a service or agent login gets 403
+    ``human_principal_required``), and never reachable by a runner's own read-only,
     route-caged token — so a runner cannot widen its own allowlist (threat T7,
     decision recommendation 2). Programmatic enrollment grants no write
     capability at birth; this route is the only path that adds one. The grant

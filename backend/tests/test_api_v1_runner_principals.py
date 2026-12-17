@@ -45,7 +45,7 @@ from meho_backplane.auth.keycloak_admin import (
 from meho_backplane.auth.operator import TenantRole
 from meho_backplane.auth.runner_principals import NAME_MAX_LENGTH
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog, RunnerPrincipal, Tenant
+from meho_backplane.db.models import AuditLog, RunnerPrincipal, RunnerWriteAllowlistEntry, Tenant
 from meho_backplane.main import app
 from meho_backplane.settings import get_settings
 
@@ -937,6 +937,98 @@ async def test_runner_cannot_widen_its_own_allowlist(client: TestClient) -> None
         )
     assert resp.status_code == 403
     assert resp.json()["detail"] == "runner_scope_violation"
+
+
+async def _allowlist_rows(tenant_id: uuid.UUID) -> list[RunnerWriteAllowlistEntry]:
+    sessionmaker = get_sessionmaker()
+    async with sessionmaker() as session:
+        result = await session.execute(
+            select(RunnerWriteAllowlistEntry).where(RunnerWriteAllowlistEntry.tenant_id == tenant_id)
+        )
+        return list(result.scalars().all())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["service", "agent"])
+async def test_machine_tenant_admin_cannot_grant_a_runner_write(
+    client: TestClient, kind: str
+) -> None:
+    """A service or agent login with tenant_admin gets 403 and no write is granted.
+
+    A write grant is the person's step after enrollment. Without this check an
+    AI login (minted ``tenant_admin``) could let a runner change systems.
+    """
+    await _seed_tenants()
+    await _seed_runner_row("edge-runner")
+    key = make_rsa_keypair(f"kid-machine-wa-{kind}")
+    tok = mint_token(
+        key,
+        sub=f"machine-{kind}",
+        tenant_role=TenantRole.TENANT_ADMIN.value,
+        tenant_id=str(_TENANT_A),
+        principal_kind=kind,
+    )
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        resp = client.post(
+            "/api/v1/runner-principals/edge-runner/write-allowlist",
+            json={"op_pattern": "vmware.vm.tag_set", "target_scope": "*"},
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+        # Reading the list stays open to a machine login with the role.
+        listed = client.get(
+            "/api/v1/runner-principals/edge-runner/write-allowlist",
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+    assert resp.status_code == 403, resp.text
+    detail = resp.json()["detail"]
+    assert detail.startswith("human_principal_required")
+    assert "their own sign-in" in detail
+    assert listed.status_code == 200, listed.text
+    assert await _allowlist_rows(_TENANT_A) == []
+
+
+@pytest.mark.asyncio
+async def test_machine_grant_of_an_unknown_runner_is_403_not_404(client: TestClient) -> None:
+    """A machine login learns nothing about runner names: 403 comes before the lookup."""
+    await _seed_tenants()
+    key = make_rsa_keypair("kid-machine-wa-ghost")
+    tok = mint_token(
+        key,
+        sub="machine-agent",
+        tenant_role=TenantRole.TENANT_ADMIN.value,
+        tenant_id=str(_TENANT_A),
+        principal_kind="agent",
+    )
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        resp = client.post(
+            "/api/v1/runner-principals/ghost/write-allowlist",
+            json={"op_pattern": "vmware.vm.tag_set"},
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"].startswith("human_principal_required")
+
+
+@pytest.mark.asyncio
+async def test_person_of_another_tenant_cannot_grant_a_runner_write(client: TestClient) -> None:
+    """A tenant B admin who is a person gets 404 for tenant A's runner, and no row is made."""
+    await _seed_tenants()
+    await _seed_runner_row("edge-runner", tenant_id=_TENANT_A)
+    key = make_rsa_keypair("kid-wa-cross-tenant")
+    tok = _token(key, sub="admin-b", tenant_id=_TENANT_B)
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        resp = client.post(
+            "/api/v1/runner-principals/edge-runner/write-allowlist",
+            json={"op_pattern": "vmware.vm.tag_set"},
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"] == "runner_principal_not_found"
+    assert await _allowlist_rows(_TENANT_A) == []
+    assert await _allowlist_rows(_TENANT_B) == []
 
 
 # ---------------------------------------------------------------------------
