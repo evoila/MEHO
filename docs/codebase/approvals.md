@@ -571,12 +571,62 @@ Two kinds of rows carry a keyed hash of a call's params:
       secret-named field hidden. The check and the card read a text in a
       worker thread, as the answer path does, so a large text does not
       hold up other requests.
+    - a call whose params, or whose parent (its params, saved state and
+      saved steps), hold a secret part of an address, in a value or in a
+      key at any depth (`holds_address_secret` in
+      `redaction/address_secret.py`). The secret parts are: the user
+      part before the host of an address with a scheme or that starts
+      with two slashes; a user name and a password before the host, also
+      in an address that has no scheme; and the value of a query parameter
+      with a secret name (`token`, `sig`, `signature`, `password`,
+      `api_key`, ...), with `&` or `;` between the parameters. A text
+      with a list of addresses (`,`, `;` or `|` between them) is read
+      address by address. An operation that takes a secret in any other
+      part of an address declares that param with
+      `declare_hidden_stored_param`. This check also runs in a worker
+      thread.
 
     The row keeps no params (`params` is NULL), and the parent of a step
     keeps only `op_id` and `request_sent`, also when the request is
-    approved and never runs. The approved run reads the params from the
+    approved and never runs. The stored card (`proposed_effect`) shows
+    no such input either (`card_without_secret_inputs` in
+    `operations/approval_card_inputs.py`): its params echo shows each
+    secret part of an address as `[REDACTED:url_secret]` and a declared
+    param as `[REDACTED:param_name]`, and a card text that repeats an
+    input text with such a part, or only the address inside it, shows it
+    with the secret part replaced. Every other card text is read for a
+    secret part of an address too, so an address that the preview parsed
+    out of quotes or escapes (YAML in single quotes, JSON with `\/`) shows
+    it replaced. This holds for every form in the list
+    above. Two map keys that read the same after the replacement stay
+    two entries: the later one gets ` (2)` at its end. What MEHO itself
+    writes on the card keeps its value: who asked and through which
+    tool, and the `grant` block of the preview.
+    When this changes the `preview` of the card, the stored card says so
+    (`stored_preview_differs: true`), and the handoff also keeps the
+    `preview` as it was built. The approved run reads that one
+    (`approved_card`), on the operator's run and on the agent's own run,
+    so it acts on the values of the call as the caller sent them. A run
+    that does not find it does not start.
+    The approve checks still decide on the call as it was sent. When the
+    row keeps no params, the card holds what the checks of a change of
+    rights read from them (`call_facts`: whether the operation's params
+    check passed, and the login and the group the params name;
+    `call_facts` in `operations/grant_approval.py`). The check of whether
+    the call can still run (`register_nobody_approves`, the policy
+    import) reads the params and the built preview from the handoff and
+    leaves them there (`stored_call_cannot_run` in
+    `operations/approval_stored_call.py`). When it cannot read them, or
+    when the card shows another preview and the built one is not in the
+    handoff, it answers that the call cannot run, on its own, before the
+    check runs: no one may approve it, and a new request is needed. It
+    reads the handoff for an operation with no such check too. The REST and MCP approval tools leave the two
+    card keys `stored_preview_differs` and `call_facts` out.
+    The approved run reads the params from the
     handoff once and checks them against `params_hash`. A re-run of a
-    failed run needs the params sent again. Without a valid
+    failed run needs the params sent again, and a request with
+    `stored_preview_differs` needs a new approval
+    (`approved_preview_used`). Without a valid
     `APPROVAL_HANDOFF_ENCRYPTION_KEY` MEHO refuses such a call instead of
     letting it wait, with the text "MEHO cannot keep this call while it
     waits: the encrypted one-time store has no valid key
@@ -591,6 +641,11 @@ Two kinds of rows carry a keyed hash of a call's params:
     started in time), each secret-named value in that column (a
     password or a licence key inside a deployment spec; the name rule of
     the broadcast scrub) is replaced by the marker `[REDACTED:param_name]`.
+    Each secret part of an address in that column is replaced by
+    `[REDACTED:url_secret]` in the same step. The stored card gets the
+    same replacement then (`stored_card_cleaned`), so a request made by
+    an older release ends with no such part on its row. The clean-up at
+    start-up of requests that cannot run does both too.
     The other fields keep their value. A row without such a field is not
     rewritten. Migration `0132` did the same, once, for every row that was
     already decided. A re-run of a failed run
@@ -3006,6 +3061,7 @@ There is no MCP tool for it; the agent working surface is unchanged.
 | The request has a readable record of who asked, with the MCP profile of the session that asked. | same (`requester_record_missing`) |
 | The one who asked still sees the saved target with that MCP profile. | same (`target_gone`) |
 | MEHO finds the operation of the request. | same (`operation_not_found`) |
+| The stored card holds the preview as it was built (no `stored_preview_differs`). MEHO keeps a built preview that differs for one run only. | same (`approved_preview_used`) |
 
 The operation, connector and target always come from the request, so the
 caller cannot change them. A refused re-run runs nothing. The `detail` of a 409 names the code in brackets, for example

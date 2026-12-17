@@ -752,10 +752,20 @@ REQUESTER_RECORD_KEY: Final[str] = "requester_record"
 #: Top-level keys of a stored ``proposed_effect`` that MEHO keeps for its own
 #: checks: where a change of rights was asked
 #: (:data:`~meho_backplane.operations.grant_approval.ASKED_IN_WEB_CONSOLE`),
+#: what the approve checks read from the params of the call
+#: (:data:`~meho_backplane.operations.grant_approval.CALL_FACTS`), whether
+#: the stored preview is the one MEHO built
+#: (:data:`~meho_backplane.operations.approval_card_inputs.STORED_PREVIEW_DIFFERS`),
 #: and the record of the caller that asked. The REST and MCP approval tools
 #: leave them out.
 INTERNAL_EFFECT_KEYS: Final[frozenset[str]] = frozenset(
-    {"asked_in_web_console", AGENT_REQUESTER_RECORD_KEY, REQUESTER_RECORD_KEY}
+    {
+        "asked_in_web_console",
+        "call_facts",
+        "stored_preview_differs",
+        AGENT_REQUESTER_RECORD_KEY,
+        REQUESTER_RECORD_KEY,
+    }
 )
 
 
