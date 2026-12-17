@@ -126,6 +126,22 @@ Rules that CI checks:
 - When you move a test file, also change its path in
   `backend/tests/_unit_shard_durations.json`, so the CI shards stay even.
 
+Three tests in `backend/tests/cross/` fail CI when new code skips a safety
+rule. Each one names what to fix:
+
+- `test_route_rights_declared.py`: every route signs the caller in and
+  runs a rights check, or is on a reviewed list with the reason. A REST
+  route that approves, rejects, decides or raises rights also refuses an
+  agent login.
+- `test_redaction_exceptions_reviewed.py`: every field a connector shows
+  in full although its name looks like a secret
+  (`register_plain_fields`), and every credential read that runs at once
+  without approval (`declare_no_secret_value`), is on a reviewed list.
+- `test_connector_cache_keys_tenant_scoped.py`: every dict a connector
+  class keeps is keyed with the tenant (`target_cache_key`,
+  `target_secret_cache_key` or `credential_cache_key`), or is on a list
+  with the reason.
+
 ## Examples in this repo
 
 - **Kubernetes typed operations.** Each `ops_<feature>.py` module in
