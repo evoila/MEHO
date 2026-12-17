@@ -4,14 +4,18 @@
 # Semgrep static analysis.
 #
 # Runs on every push and PR. Uses Semgrep's curated registry packs
-# (p/python, p/typescript, p/security-audit, p/owasp-top-ten) rather
-# than vendored rules. The registry-packs trade-off — registry-side
-# changes can silently move suppression behavior — does not bite yet
-# because the codebase has no suppressions to break. When suppressions
-# accumulate, vendor a curated rule set under .semgrep/rules/ and
-# switch the --config flag.
+# (p/python, p/typescript, p/security-audit, p/owasp-top-ten) and MEHO's
+# own rules in .semgrep/rules/. The MEHO rules check what the packs
+# cannot know: command and PowerShell text built from operation params,
+# SQL built from strings, connector HTTP clients without the checked or
+# pinned transport, TLS checks turned off, direct Vault calls outside the
+# reviewed files, unsafe YAML and XML parsing, and routes that take no
+# login. Every MEHO rule is error level. Each rule has a fixture file in
+# .semgrep/rules/tests/: "ruleid" lines it must report, "ok" lines it must
+# not. The step "Test the MEHO rules" runs them with semgrep --test.
 #
-# The job runs Semgrep twice, with the same four packs:
+# The job runs Semgrep twice, with the same four packs and the MEHO
+# rules:
 #
 # 1. "Report all findings" runs every rule (error, warning and info)
 #    and writes a SARIF file (the standard file format for scan
@@ -114,6 +118,13 @@ jobs:
           SEMGREP_IMAGE: PROXY/semgrep/semgrep:1.160.0
           IMAGES
 
+      - name: Test the MEHO rules
+        # Each rule must report every "ruleid" line of its fixture file and
+        # no "ok" line. A rule that stops matching fails here, not silently.
+        run: >
+          docker run --rm -v "${GITHUB_WORKSPACE}:/src" -w /src "${SEMGREP_IMAGE}"
+          semgrep --test --config .semgrep/rules .semgrep/rules/tests
+
       - name: Report all findings
         # All rules and all severities. No --error, so findings do not
         # fail this step. A scan error (for example a rule pack that
@@ -125,6 +136,7 @@ jobs:
           --config p/typescript
           --config p/security-audit
           --config p/owasp-top-ten
+          --config .semgrep/rules
           --sarif
           -o semgrep-results.sarif
 
@@ -154,6 +166,7 @@ jobs:
           --config p/typescript
           --config p/security-audit
           --config p/owasp-top-ten
+          --config .semgrep/rules
           --error
           --severity ERROR
 

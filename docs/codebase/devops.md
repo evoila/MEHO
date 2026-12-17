@@ -3928,9 +3928,47 @@ path. Migration backward-compat (`migration-compat.yml`), dependency
 license scan (`dependency-license-check.yml`), secret scan
 (`secret-scan.yml`), and the SAST stack (`security-scan.yml`) all stay
 in their dedicated workflows. There, the `Semgrep SAST` job sends every
-finding of its four rule packs (error, warning and info) to the GitHub
-Security tab and shows new ones as annotations on pull requests, but it
-fails only on a finding from an error-level rule.
+finding of its four rule packs and the MEHO rules (error, warning and
+info) to the GitHub Security tab and shows new ones as annotations on
+pull requests, but it fails only on a finding from an error-level rule.
+
+### MEHO Semgrep rules (`.semgrep/rules/`)
+
+The `Semgrep SAST` job also runs MEHO's own rules. They check the rules of
+this codebase that the registry packs cannot know. Every rule is error
+level, so a finding fails the required check.
+
+| Rule | Reports |
+|---|---|
+| `meho-shell-command` | `shell=True`, `os.system`, `os.popen`, `asyncio.create_subprocess_shell` |
+| `meho-ssh-command-from-params` | a value from the operation's `params` in an SSH command (`_run_command`) without `shlex.quote`, `int(...)` or a check against a fixed list |
+| `meho-powershell-script-from-params` | a value from `params` in a `pwsh_run` or `encode_pwsh_command` script without `ps_single_quote`, `int(...)` or a check against a fixed list |
+| `meho-sql-string-built` | SQL text built with an f-string, `+`, `%` or `.format` in `text(...)`, `.execute(...)` and the like |
+| `meho-httpx-client-unpinned` | a connector `httpx` client with no `transport=` (use `build_http_client` or a pinned transport) |
+| `meho-tls-verify-off` | `verify=False` or `ssl=False` |
+| `meho-vault-direct-call` | `hvac.Client(...)` or a KV call outside the reviewed Vault files |
+| `meho-yaml-unsafe-load` | a YAML load that is not safe (`yaml.load` without `SafeLoader`, `unsafe_load`, `full_load`) |
+| `meho-xml-stdlib-parse` | XML parsed with the standard library or `lxml` (use `defusedxml`) |
+| `meho-route-without-login` | a route with no signed-in caller or login check in its parameters and no `dependencies=` |
+
+The taint rules (`params` into a command or script) treat a call to a
+helper as safe, so a helper that builds and quotes the text is trusted.
+Only string building (f-string, `+`, `.format`, `.join`) carries a value
+through.
+
+Each rule has a fixture file in `.semgrep/rules/tests/` with the same
+name: `# ruleid:` marks a line the rule must report, `# ok:` a line it
+must not. The step "Test the MEHO rules" runs
+`semgrep --test --config .semgrep/rules .semgrep/rules/tests`. Run the same
+command, and `semgrep scan --config .semgrep/rules --error .`, before you
+change a rule. Default Semgrep scans skip folders named `tests`, so the
+registry packs never read the fixtures.
+
+A reviewed exception goes in the rule, with the reason in a comment: a
+file in `paths.exclude` (the SQL, HTTP client and Vault rules) or a
+handler name and route path in the public-route list of
+`meho-route-without-login`. Do not use `# nosemgrep`: the reason then
+sits far from the rule, and some registry rules do not honour it.
 
 ### Secret scan (`secret-scan.yml`)
 
