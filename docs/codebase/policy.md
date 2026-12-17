@@ -44,6 +44,10 @@ The start step `check_removed_variables` in
   value, also `false`, only gets the warning. A start that stops first
   writes the warning of every variable that is set, also of the one that
   stops it.
+- The migration runner (`python -m meho_backplane.db.migrate`, the chart's
+  migration Job and init container) runs the same step before it opens
+  the database. A variable that stops the start also stops the migration,
+  so the database of such an install is not migrated first.
 
 `removed_variables.py` is the only file under `meho_backplane` that names
 these variables. The Helm chart has no keys for them.
