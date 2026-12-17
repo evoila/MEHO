@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# Kyverno policy: a pod may start the MEHO image only when the image has
+# the cosign signature of a MEHO release.
+#
+# The release workflow signs the image keyless (no key to keep). The
+# signature is good only when its certificate names:
+#   * the issuer  https://token.actions.githubusercontent.com
+#   * the signer  https://github.com/evoila/meho/.github/workflows/image.yml@refs/tags/<tag>
+# These are the same values the security sheet of each release gives for
+# `cosign verify` (.github/workflows/security-sheet.yml). A build of the
+# main branch is signed too, but as refs/heads/main, so this policy turns
+# it away: only release tags pass.
+#
+# Every container counts: containers, init containers (the database
+# migration runs in one) and debug containers. Images of other projects
+# in the same pod are left to the cluster's own rules.
+#
+# Kyverno also changes each MEHO image to its digest (mutateDigest), so
+# the node runs exactly the image that was checked.
+#
+# Needs Kyverno 1.17 or later (policies.kyverno.io/v1). Kyverno 1.20
+# no longer runs the older kyverno.io/v1 ClusterPolicy. See ../README.md
+# before you apply it.
+
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: meho-verify-image-signature
+  annotations:
+    policies.kyverno.io/title: MEHO image signature
+    policies.kyverno.io/category: Supply chain
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Lets a pod run ghcr.io/evoila/meho only when the image has the
+      keyless cosign signature of the MEHO release workflow.
+spec:
+  # When Kyverno cannot answer (down, timeout), the API server refuses the
+  # pod instead of letting it through unchecked.
+  failurePolicy: Fail
+  validationActions:
+    - Deny
+  webhookConfiguration:
+    timeoutSeconds: 30
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  # The MEHO image, also when written without a tag, with port 443 or in
+  # capital letters. Keep this pattern the same as in mehoImages below.
+  matchImageReferences:
+    - expression: ref.lowerAscii().matches(r'^ghcr\.io(:443)?/evoila/meho([:@].*)?$')
+  validationConfigurations:
+    mutateDigest: true
+    verifyDigest: true
+    required: true
+  attestors:
+    - name: mehoRelease
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: ^https://github\.com/evoila/meho/\.github/workflows/image\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$
+        ctlog:
+          url: https://rekor.sigstore.dev
+  variables:
+    - name: mehoImages
+      expression: >-
+        (images.containers + images.initContainers + images.ephemeralContainers)
+        .filter(i, i.lowerAscii().matches(r'^ghcr\.io(:443)?/evoila/meho([:@].*)?$'))
+  validations:
+    - expression: >-
+        variables.mehoImages.all(i, verifyImageSignatures(i, [attestors.mehoRelease]) > 0)
+      message: >-
+        The MEHO image has no cosign signature of a MEHO release. Use a
+        release tag of ghcr.io/evoila/meho, as given on the security sheet
+        of the release.

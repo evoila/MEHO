@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 evoila Group
+
+# Tetragon policy for MEHO pods: the same three alerts as
+# ../falco/meho-rules.yaml, for clusters that run Tetragon instead of
+# Falco.
+#
+#   * a shell starts (MEHO runs Python only, never a shell);
+#   * a program reads a secret file: a password or SSH key file, or, for
+#     any program other than MEHO's own Python, a mounted token;
+#   * MEHO opens a TCP connection to an address outside the private
+#     networks. Add the public addresses MEHO must reach to the NotDAddr
+#     list below.
+#
+# The policy only reports events (action Post); it blocks nothing. It
+# holds for pods with the label app.kubernetes.io/name=meho in every
+# namespace: the backplane and its jobs. If you set nameOverride in the
+# chart values, change the label below to match. See ../README.md.
+
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: meho-runtime-alerts
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: meho
+  kprobes:
+    # A program starts. Reports it when the program is a shell.
+    - call: security_bprm_creds_for_exec
+      syscall: false
+      message: Shell started in a MEHO container
+      tags: [meho, shell]
+      args:
+        - index: 0
+          type: linux_binprm
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Postfix
+              values:
+                - /sh
+                - /bash
+                - /dash
+                - /ash
+                - /zsh
+                - /ksh
+                - /mksh
+                - /csh
+                - /tcsh
+                - /fish
+                - /busybox
+          matchActions:
+            - action: Post
+
+    # A file is read (mask 4 is MAY_READ).
+    - call: security_file_permission
+      syscall: false
+      message: Secret file read in a MEHO container
+      tags: [meho, secret-file]
+      args:
+        - index: 0
+          type: file
+        - index: 1
+          type: int
+      selectors:
+        # Password and SSH key files: any program.
+        - matchArgs:
+            - index: 0
+              operator: Prefix
+              values:
+                - /etc/shadow
+                - /etc/gshadow
+                - /etc/sudoers
+                - /root/.ssh/
+            - index: 1
+              operator: Equal
+              values: ["4"]
+          matchActions:
+            - action: Post
+        # Mounted tokens: any program other than MEHO's own Python.
+        # /var/run is a link to /run in the image, so both forms are listed.
+        - matchArgs:
+            - index: 0
+              operator: Prefix
+              values:
+                - /var/run/secrets/
+                - /run/secrets/
+                - /var/run/meho/
+                - /run/meho/
+            - index: 1
+              operator: Equal
+              values: ["4"]
+          matchBinaries:
+            - operator: NotPrefix
+              values:
+                - /usr/local/bin/python3
+                - /app/.venv/bin/
+          matchActions:
+            - action: Post
+
+    # A TCP connection starts to an address outside the allowed networks.
+    - call: tcp_connect
+      syscall: false
+      message: Unexpected outbound connection from a MEHO container
+      tags: [meho, egress]
+      args:
+        - index: 0
+          type: sock
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: NotDAddr
+              values:
+                - 127.0.0.0/8
+                - 10.0.0.0/8
+                - 172.16.0.0/12
+                - 192.168.0.0/16
+                - 100.64.0.0/10
+                - ::1/128
+                - fc00::/7
+          matchActions:
+            - action: Post
