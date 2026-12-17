@@ -41,7 +41,8 @@ PACKAGE_FIX = "use the OS-package file of the MEHO appliance release as it was p
 # The stub keeps what apt-get saw: the sources list, the files of the
 # repository, and DEBIAN_FRONTEND. "update" writes a package list into the
 # list folder, as apt does for an InRelease that names Packages, under the
-# name in apt_package_list. "-s dist-upgrade" prints apt_simulation.
+# name in apt_package_list. "-s dist-upgrade" prints apt_simulation and,
+# like apt 2.7, writes eipp.log.xz again with 0644.
 APT_GET_STUB = textwrap.dedent("""\
     list=""
     lists=""
@@ -63,6 +64,8 @@ APT_GET_STUB = textwrap.dedent("""\
         fi
         exit 0 ;;
       *" dist-upgrade "*)
+        eipp="${MEHO_TEST_ROOT:-}/var/log/apt/eipp.log.xz"
+        if [ -f "$eipp" ]; then chmod 0644 "$eipp"; fi
         cat "$MEHO_FAKE/apt_simulation"
         exit "$(cat "$MEHO_FAKE/apt_simulation_rc")" ;;
       *" upgrade "*)
@@ -294,7 +297,8 @@ class OsPackagesTests(UpdateTestCase):
         self.assertIn("[note] the new OS packages need a restart of this machine.", result.stdout)
 
     def test_apt_logs_are_at_most_0640_after_the_update(self) -> None:
-        # CIS 6.1.4.1; every real apt run sets these two back to 0644 (#8254).
+        # CIS 6.1.4.1; real apt sets these two back to 0644, eipp.log.xz even
+        # on the dry run after the upgrade (#8254).
         logs = ["/var/log/apt/history.log", "/var/log/apt/eipp.log.xz", "/var/log/apt/term.log"]
         for log in logs:
             self.machine.host_file(log, "apt log\n")
