@@ -392,6 +392,20 @@ answer is left out at registration.
 and `cannot_be_undone=True`; `overwrites` means `cannot_be_undone=True`;
 `stops` gives no first answer. The coder checks each.
 
+The policy reads `cannot_be_undone`, never `hard_to_undo`. Registration
+still accepts `hard_to_undo` and stores it, so a connector package that
+passes it keeps working, but it does not turn the old mark into a fact:
+
+- `cannot_be_undone=True` gives the same level in force with
+  `hard_to_undo` and without it.
+- `hard_to_undo` alone (with `cannot_be_undone` not declared or `False`)
+  gives the level of the same operation with no mark. A connector package
+  operation with a missing fact keeps its registered level. To make such a
+  call `destructive`, the package declares `cannot_be_undone=True`.
+- `backend/tests/test_cannot_be_undone_not_hard_to_undo.py` checks this,
+  also through a standing grant in the caller's tenant and in a second
+  tenant.
+
 All nine facts are optional for a connector package. A built-in operation
 must declare all nine; registration leaves it out otherwise (see
 "Registration checks the level" below). What a missing fact gives depends

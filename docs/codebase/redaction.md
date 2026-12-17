@@ -155,6 +155,7 @@ All types are Pydantic v2 frozen models, defined in
 | `SecretFinder` | `patterns.py` | A named pattern written as code: `secret_spans(text)` returns the spans to replace. `patterns.secret_spans(pattern, text)` gives the spans of any named pattern, regex or finder |
 | `BindKeySecretFinder` | `bind_secret.py` | The `bind_key_secret` finder: reads BIND comments and quoted strings the way BIND does |
 | `UrlSecretFinder` | `url_secret.py` | The `url_secret` finder: reports the user part and the secret query values of each URL in a text |
+| `hide_address_secrets`, `holds_address_secret`, `address_texts` | `address_secret.py` | Find and replace the secret parts of an address in the inputs of a call, in values and keys at any depth: what `UrlSecretFinder` reports, a user name and a password before the host of an address with two slashes or with no scheme, a user part alone after two slashes, also for each address of a list, and a secret query value after `;`. A map keeps every entry when two keys read the same after the replacement. The approval queue uses them for the stored request and its card (see [approvals.md](approvals.md)) |
 | `COMMAND_SECRET` | `command_secret.py` | The `command_line_secret` finder: reports a password that stands as one plain word on a command line (see "A password on a command line" below) |
 | `SHELL_TOKEN` / `takes_password_after_p` | `shell_words.py` | The one shell word reader, and the list of programs that take a password after `-p`. `command_line.py` and `command_secret.py` both use it |
 | `read_programs` | `command_program.py` | The one answer to "which word is the program of this command?", for a shell command string and for a container command list. The command preview and the Kubernetes command line use it for the SNMP community after `-c` |
@@ -1075,6 +1076,17 @@ redaction (`dispatcher._protect_secret_values`), for **every** operation:
   text that is not the one the route has now. And it fails when a text
   names another person than the one who asked at "Show value", or when
   one of these refusals says that the approval is still usable.
+- **Whole-path test.** `tests/integration/test_secret_value_whole_path_pg.py`
+  proves the rule through the running backplane. It starts the app under
+  uvicorn, a dev Vault and PostgreSQL, and puts one made-up value into
+  Vault. It sends real requests with signed logins: `vault.kv.read` over
+  REST and MCP by a person, an agent and a service login, with and without
+  `reveal_secret`; `meho operation call` with the CLI built from the
+  checkout; the removed REST fetch route; and the console value page with
+  an old and a fresh second sign-in, and from a person of a second tenant.
+  After each test the value must be in no answer body or header, no CLI
+  output, no log line and no row of any table. Only the one value page
+  answer of the person who asked may hold it.
 - **Audit stamp.** `reveal_secret_var` (bound with the same token/finally
   discipline as `policy_decision_var`) lands as `payload['reveal_secret']`
   on the audit row of every secret read (`True` = values asked for,

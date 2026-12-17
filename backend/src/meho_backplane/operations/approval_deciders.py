@@ -59,9 +59,9 @@ from meho_backplane.operations.approval_queue import (
     may_decide,
     second_person,
 )
+from meho_backplane.operations.approval_stored_call import stored_call_cannot_run
 from meho_backplane.operations.grant_approval import (
     RIGHTS_OF_A_LOGIN_RULE,
-    nobody_approves_reason,
     unknown_login_or_group,
 )
 from meho_backplane.policy.approvals_part import ROLES, Role
@@ -198,9 +198,7 @@ async def who_may_decide(request: ApprovalRequest, policy: ApprovePolicy) -> Dec
         # As the approve: a card that is not an object never reaches the op's check.
         if not isinstance(request.proposed_effect, dict):
             return Deciders((), None, CANNOT_TELL)
-        cannot_run = await nobody_approves_reason(
-            request.op_id, request.proposed_effect, request.params, request.tenant_id, stored=True
-        )
+        cannot_run = await stored_call_cannot_run(request)
     except Exception:
         _log.warning("who_may_decide_cannot_tell", op_id=request.op_id, exc_info=True)
         return Deciders((), None, CANNOT_TELL)

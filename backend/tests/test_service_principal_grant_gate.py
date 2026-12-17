@@ -540,7 +540,7 @@ async def test_null_target_grant_parks_target_scoped_dispatch_with_hint() -> Non
     )
     assert verdict is PermissionVerdict.NEEDS_APPROVAL
     assert reason is not None
-    assert "null-target" in reason
+    assert "standing grant with no target" in reason
     assert not await _grant_use_rows()
 
 

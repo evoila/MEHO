@@ -156,7 +156,7 @@ async def preview_step_verdict(
     waiting: list[str] = []
     realm_not_known: list[str] = []
     waiting_rule = None
-    for step in declared_write_steps(op_id, connector_id):
+    for step in await declared_write_steps(operator.tenant_id, op_id, connector_id):
         step_op_id = step.op_id
         verdict, reason = await _step_verdict(
             operator=operator,
@@ -218,14 +218,14 @@ def _undeclared_write_composite(descriptor: EndpointDescriptor) -> bool:
     )
 
 
-def has_steps_to_check(descriptor: EndpointDescriptor) -> bool:
-    """True when :func:`agent_step_refusal` has something to check for this operation.
+async def has_steps_to_check(tenant_id: Any, descriptor: EndpointDescriptor) -> bool:
+    """True when :func:`agent_step_refusal` has something to check for this operation and tenant.
 
     That is a listed write step, or a multi-step write that lists no steps.
     """
     connector_id = connector_key(descriptor.product, descriptor.version, descriptor.impl_id)
     return bool(
-        declared_write_steps(descriptor.op_id, connector_id)
+        await declared_write_steps(tenant_id, descriptor.op_id, connector_id)
     ) or _undeclared_write_composite(descriptor)
 
 
@@ -271,7 +271,7 @@ async def agent_step_refusal(
     op_id = descriptor.op_id
     if agent_acts(operator) and _undeclared_write_composite(descriptor):
         return _steps_not_declared_refusal(operator, descriptor)
-    for step in declared_write_steps(op_id, connector_id):
+    for step in await declared_write_steps(operator.tenant_id, op_id, connector_id):
         step_op_id = step.op_id
         verdict, reason = await _step_verdict(
             operator=operator, step=step, target=target, connector_id=connector_id

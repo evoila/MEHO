@@ -701,7 +701,7 @@ def test_an_in_order_approve_of_a_dangerous_step_runs_no_passkey_touch(
     """With the touch setting ``observe``, the in-order yes approves with the sign-in check only.
 
     It shows no touch card, makes no touch challenge, and its audit row has
-    no ``presence_observe``. Task #6216 builds the touch on this path.
+    no ``presence_observe``. With ``required`` the run stops at such a step (next test).
     """
     monkeypatch.setenv("APPROVAL_PRESENCE_TOUCH", "observe")
     get_settings.cache_clear()
@@ -725,6 +725,30 @@ def test_an_in_order_approve_of_a_dangerous_step_runs_no_passkey_touch(
             return len(list(await session.scalars(select(ApprovalPresenceChallenge))))
 
     assert asyncio.run(_count_challenges()) == 0
+
+
+def test_with_the_touch_required_the_in_order_list_stops_at_a_dangerous_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With ``required`` (#6216) the in-order yes approves no dangerous step without a touch.
+
+    The caution step before it is approved as today; the run stops at the
+    dangerous step with one sentence, and the steps after it stay pending.
+    """
+    monkeypatch.setenv("APPROVAL_PRESENCE_TOUCH", "required")
+    get_settings.cache_clear()
+    session_id = _session()
+    s1 = _seed(1, "caution")
+    s2 = _seed(2, "dangerous")
+    s3 = _seed(3, "caution")
+    resume = _fake_resume(failing_ops=set())
+
+    response = _post(session_id, resume, confirm_id=str(s2))
+
+    assert response.status_code == 200, response.text
+    assert "This step needs your passkey touch." in html.unescape(response.text)
+    assert [_request_status(r) for r in (s1, s2, s3)] == ["approved", "pending", "pending"]
+    assert resume.await_count == 1
 
 
 def test_a_yes_for_another_request_does_not_approve_the_risky_step() -> None:

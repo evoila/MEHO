@@ -316,6 +316,24 @@ of `targets.register`) waits for a person too: the dispatcher marks that
 call as always waiting (`operations/wait_when_set.py`), so no grant and
 no run approval clears it. A call without these params keeps the rules of
 the op.
+An input that names a secret in Vault for MEHO to read carries the schema
+mark `x-meho-secret-ref: true` (`operations/secret_ref.py`; for example the
+`ref` of `k8s.secret.compare_to_ref`, the `paths` of `vault.kv.compare`,
+the `password_secret_ref` of the Keycloak and Vault userpass writes and the
+`secret_env` of `linux.script.run`). Registration hands the marked inputs to
+`declare_secret_ref_params`, which gives them the same "wait when set"
+rule. Each call also reads the mark from the schema of the looked-up row
+(`call_sets_secret_ref`), so a row loaded without its registration waits
+too; a mark that is not `true` or `false` makes every call wait. On top,
+the approval card of such a call runs no preview, permission
+check or warning of the connector (`operations/_preview.py`), so MEHO
+reads the named secret only in the call a person approved. The card of a
+credential-class call then shows the marked inputs only, copied from the
+params. A connector whose hooks show the ref or read the target, never the
+named secret, keeps them with `declare_card_reads_no_secret_ref` (the
+built-in Keycloak, Kubernetes Secret, Linux script, AD password and Vault
+userpass writes); their calls still wait. A mark that is not a bool, or a mark that
+sits outside a top-level input stops the registration.
 Parking is not refusal: a service principal can still propose a
 destructive op and read its result after a human approves. The steps are in
 [`approvals.md`](approvals.md#an-add-on-proposes-a-governed-destroy-3478).
@@ -371,10 +389,10 @@ passes `_review`: `create`. It takes
 `creator_role`, the role of the person. Its default is `operator`, the
 lowest role that makes grants, so a caller that does not pass it is held to
 the floor. REST answers 403 `role_floor_required: <op> needs the
-tenant_admin role; your role is operator`. REST and the console both pass
-the role from the helper (`Operator.effective_tenant_role`), so a platform
-admin is not refused below the floor, whatever their role group in the
-tenant is. The grant writes of the console need `tenant_admin` anyway.
+Admin role; your role is Operator`: the text names roles as people see
+them. REST and the console both pass the role from the helper
+(`Operator.effective_tenant_role`), so a platform admin is not refused
+below the floor, whatever their role group in the tenant is. The grant writes of the console need `tenant_admin` anyway.
 
 **The approve rule.** A grant approves the service principal's calls ahead
 of time, so its maker must be a person who may approve such a call. After
@@ -435,8 +453,9 @@ service-principal-park reason and no signal the null was matched literally
 dispatch would park and the **only** live candidate grant for the same
 `(principal_sub, op_id, connector_id)` is a **pure null-target** grant (no
 selector), the gate appends a hint to the park reason naming the mismatch —
-"a null-target standing grant does not match a target-scoped dispatch … scope
-the grant to this target, or use a target selector". The hint lookup
+"this service login has a standing grant with no target, and such a grant
+covers only calls with no target … Give the grant this target, or a product or
+a name pattern of targets". The hint lookup
 (`service_grants.null_target_only_park_hint`) runs only on the park path (the
 slow path), never on the auto-execute hot path.
 

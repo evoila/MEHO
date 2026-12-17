@@ -685,7 +685,9 @@ What `decide_call` reads, in this order:
 1. **Refusals.** A person below the operation's role floor is refused, in
    the web console and with a token (`model:role_floor`). The role is
    `Operator.effective_tenant_role`: a Platform Admin counts as an Admin
-   in every tenant, so no floor refuses them. An agent login,
+   in every tenant, so no floor refuses them. The refusal names the
+   roles as people see them: `targets.register needs the Admin role;
+   your role is Operator (rule model:role_floor)`. An agent login,
    a service login and a hosted agent run below that role are not refused:
    for them no rule lets the call run (no agent rule, no standing grant,
    no run approval, and not the rule that runs a `safe` call), so the call
@@ -990,6 +992,11 @@ registers) and read that.
 The guard reads only the listed modules, and only a read that stands in
 the module itself. When you add a module that decides, add it to
 `DECISION_MODULES`.
+
+`operations/op_policy.py` (the check of an edit of a risk level or an
+approval flag) still reads the class guess and a list of names. It is on a
+short list of its own, `HARD_TO_UNDO_ONLY_MODULES`: the guard checks only
+the `hard_to_undo` rule there.
 
 ## The shipped "small team" file
 

@@ -92,7 +92,7 @@ _SUPPORTED_BROADCAST_URL_SCHEMES: Final[tuple[str, ...]] = (
 AGENT_MODEL_BACKENDS: Final[tuple[str, ...]] = ("anthropic", "openai", "bedrock", "vcf-paif")
 
 #: The values of ``APPROVAL_PRESENCE_TOUCH``.
-APPROVAL_PRESENCE_TOUCH_MODES: Final[tuple[str, ...]] = ("off", "observe")
+APPROVAL_PRESENCE_TOUCH_MODES: Final[tuple[str, ...]] = ("off", "observe", "required")
 
 #: Truthy spellings accepted by :func:`_parse_bool`. Anything else
 #: (including the empty string and "disabled") is treated as ``False``
@@ -1326,8 +1326,10 @@ class Settings(BaseModel):
         console shows the request with a match code, sends the person to
         Keycloak for the touch, and writes the result of the touch on the
         approval's audit row. The touch only records: a failed touch never
-        blocks the approval. Any other value stops the
-        start. Set via ``APPROVAL_PRESENCE_TOUCH``.
+        blocks the approval. ``required`` (#6216): such an approve runs
+        only with a good touch that names the request, in the console and
+        over REST; REST answers 401 with the link of the touch. Any other
+        value stops the start. Set via ``APPROVAL_PRESENCE_TOUCH``.
     approval_touch_start_limit:
         How many passkey touches one person may start in one tenant in
         ``approval_touch_window_seconds`` (#6218). Over the limit the
@@ -2974,7 +2976,7 @@ class Settings(BaseModel):
     @field_validator("approval_presence_touch")
     @classmethod
     def _approval_presence_touch_must_be_known(cls, value: str) -> str:
-        """Stop the start when ``APPROVAL_PRESENCE_TOUCH`` is not off or observe.
+        """Stop the start when ``APPROVAL_PRESENCE_TOUCH`` is not off, observe or required.
 
         A typo must not turn the passkey touch off without a word, so an
         unknown value fails at startup.

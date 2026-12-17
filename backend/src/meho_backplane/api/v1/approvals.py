@@ -101,6 +101,7 @@ from meho_backplane.auth.approval_sign_in import (
     ApprovalAuth,
     approval_sign_in_auth,
     fresh_sign_in_required,
+    touch_required,
 )
 from meho_backplane.auth.operator import Operator, is_human_principal
 from meho_backplane.auth.rbac import (
@@ -151,6 +152,7 @@ from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
     ApprovalRoleFloorError,
     ApprovalSignInTooOldError,
+    ApprovalTouchRequiredError,
     DelegatedDecisionForbiddenError,
     DelegatedReasonInvalidError,
     Delegation,
@@ -1129,6 +1131,10 @@ async def _capture_operator_decision(
         raise fresh_sign_in_required(
             reason="fresh_sign_in_required", max_age_seconds=exc.max_age_seconds
         ) from exc
+    except ApprovalTouchRequiredError as exc:
+        # APPROVAL_PRESENCE_TOUCH=required (#6216): a dangerous or destructive
+        # approve needs a passkey touch, which only the web console makes.
+        raise touch_required(message=str(exc), touch_url=exc.touch_url) from exc
     except DelegatedReasonInvalidError as exc:
         raise _delegated_reason_http_error(exc) from exc
     except DelegatedDecisionForbiddenError as exc:
@@ -1513,6 +1519,10 @@ async def _record_approval_decision(
         raise fresh_sign_in_required(
             reason="fresh_sign_in_required", max_age_seconds=exc.max_age_seconds
         ) from exc
+    except ApprovalTouchRequiredError as exc:
+        # APPROVAL_PRESENCE_TOUCH=required (#6216): a dangerous or destructive
+        # approve needs a passkey touch, which only the web console makes.
+        raise touch_required(message=str(exc), touch_url=exc.touch_url) from exc
     except DelegatedReasonInvalidError as exc:
         raise _delegated_reason_http_error(exc) from exc
     except DelegatedDecisionForbiddenError as exc:
@@ -1556,6 +1566,12 @@ async def approve_approval_request(
       answer carries
       ``WWW-Authenticate: Bearer error="insufficient_user_authentication"``
       with ``max_age`` (RFC 9470). The request stays pending.
+    * 401 — ``touch_required`` (``APPROVAL_PRESENCE_TOUCH=required``,
+      #6216): the request is ``dangerous`` or ``destructive`` and needs a
+      passkey touch, which only the web console makes. The body's
+      ``detail.touch_url`` is the console page of the touch; the challenge
+      has ``acr_values`` of the touch level and ``max_age=0``. The request
+      stays pending.
     * 403 — caller lacks approvals-plane access (neither ``operator`` role
       nor the ``approver`` capability, #3243), **or** the one approve rule
       does not let the approver's role approve the request at its level.
@@ -2155,7 +2171,10 @@ async def decide_approval_request(
     ``approval_sign_in_required`` with
     ``WWW-Authenticate: Bearer error="insufficient_user_authentication"``
     and ``max_age`` (RFC 9470), and the request stays pending. A rejection
-    needs no approval sign-in.
+    needs no approval sign-in. With ``APPROVAL_PRESENCE_TOUCH=required`` an
+    approval of a ``dangerous`` or ``destructive`` request answers 401
+    ``touch_required`` with the console link of the passkey touch, as
+    ``/approve`` does (#6216).
 
     With ``async: true`` an approval answers at once (#5110): the decision
     is saved and audited as above, the operation starts in the background
