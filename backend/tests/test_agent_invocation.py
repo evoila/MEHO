@@ -462,13 +462,15 @@ def test_agent_own_run_output_is_for_people_and_the_agent_itself(
     assert run_output_visible_to(row, operator, root_trigger=root_trigger.value) is visible
 
 
-@pytest.mark.parametrize(
-    ("actor_sub", "visible"), [("agent:sibling", False), ("agent:runner", True)]
-)
-def test_agent_own_run_output_for_a_hosted_run_that_acts_for_a_person(
-    actor_sub: str, visible: bool
+@pytest.mark.parametrize("actor_sub", ["agent:sibling", "agent:runner"])
+def test_agent_own_run_output_is_hidden_from_a_hosted_run_that_acts_for_a_person(
+    actor_sub: str,
 ) -> None:
-    """A person's hosted agent run reads an agent's own run only when it is that agent."""
+    """A person's hosted agent run never reads an agent's own run, even as that agent.
+
+    The hosted run's agent ID is the sign-in client name, which is not the
+    same kind of ID as the run's login ID, so a match cannot be trusted.
+    """
     row = AgentRunRow(
         tenant_id=_TENANT_A,
         identity_sub="agent:runner",
@@ -478,7 +480,18 @@ def test_agent_own_run_output_for_a_hosted_run_that_acts_for_a_person(
         result = run_output_visible_to(
             row, _make_operator(sub="op-human"), root_trigger=AgentRunTrigger.SCHEDULED.value
         )
-    assert result is visible
+    assert result is False
+
+
+@pytest.mark.parametrize("root_trigger", list(AgentRunTrigger))
+def test_run_output_of_another_tenant_is_never_visible(root_trigger: AgentRunTrigger) -> None:
+    """The same login in a second tenant never reads the run, whatever its trigger."""
+    row = AgentRunRow(tenant_id=_TENANT_A, identity_sub="agent:runner", trigger=root_trigger.value)
+    for reader in (
+        _make_operator(tenant_id=_TENANT_B, sub="agent:runner", principal_kind=PrincipalKind.AGENT),
+        _make_operator(tenant_id=_TENANT_B, sub="op-human"),
+    ):
+        assert run_output_visible_to(row, reader, root_trigger=root_trigger.value) is False
 
 
 def test_direct_run_output_stays_with_the_starter_for_a_hosted_run() -> None:
@@ -611,6 +624,28 @@ async def test_poll_child_of_agent_own_run_shows_output_to_a_person(
     view = await AgentInvoker().poll(_make_operator(sub="op-human"), child_run_id)
     assert view.status is AgentRunStatus.SUCCEEDED
     assert view.output == {"text": "child answer"}
+
+
+@pytest.mark.parametrize("parent_trigger", [AgentRunTrigger.SCHEDULED, AgentRunTrigger.EVENT])
+@pytest.mark.parametrize("sibling_kind", [PrincipalKind.AGENT, PrincipalKind.SERVICE])
+async def test_poll_child_of_agent_own_run_hides_output_from_a_sibling_login(
+    parent_trigger: AgentRunTrigger, sibling_kind: PrincipalKind
+) -> None:
+    """A nested child run under a scheduled or event run hides its output from a sibling login."""
+    agent = _make_operator(sub="agent:child", principal_kind=PrincipalKind.AGENT)
+    child_run_id = await _record_parent_and_child(
+        parent_trigger=parent_trigger, starter=agent, depth=2
+    )
+
+    invoker = AgentInvoker()
+    sibling = await invoker.poll(
+        _make_operator(sub="agent:low", principal_kind=sibling_kind), child_run_id
+    )
+    assert sibling.status is AgentRunStatus.SUCCEEDED
+    assert sibling.output is None
+    assert sibling.error is None
+    own = await invoker.poll(agent, child_run_id)
+    assert own.output == {"text": "child answer"}
 
 
 async def test_poll_child_of_direct_run_shows_output_only_to_the_starter() -> None:

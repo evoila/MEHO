@@ -750,9 +750,12 @@ persisted definition (T2 `AgentDefinitionService`), and the durable run row
   started it, so only that person reads them; other people in the tenant
   see the state and token usage. A scheduled or event run (and each child
   run under it) acts as the agent's own login. The people in the tenant
-  and that login itself read it. Another agent or service login, and a
-  hosted agent run that acts for a person, see only the state and token
-  usage: the run can hold rights the reader lacks. For a child run, `poll` follows `parent_run_id` up to the first run
+  and that login itself read it. Another agent or service login, and
+  every hosted agent run that acts for a person (even one of the same
+  agent: its agent ID is not the same kind of ID as the login ID), see
+  only the state and token usage: the run can hold rights the reader
+  lacks. A run of another tenant is never visible. For a child run,
+  `poll` follows `parent_run_id` up to the first run
   to find which case applies. The REST poll, the MCP
   `meho_agents_run_status` tool and the console run page all use `poll`.
 - **`stream_events(operator, name, inputs)`** — drives the seam's

@@ -2185,17 +2185,21 @@ def run_output_visible_to(row: AgentRunRow, operator: Operator, *, root_trigger:
     people in the tenant see its state and token usage. A scheduled or
     event run, and each child run under it, acts as the agent's own
     login. Its output and error are for the people in the tenant and for
-    that login itself. Another agent or service login, and a hosted agent
-    run that acts for a person, see only its state: such a run can hold
-    rights the reader lacks.
+    that login itself. Another agent or service login, and every hosted
+    agent run that acts for a person, see only its state: such a run can
+    hold rights the reader lacks. A hosted run is refused even for the
+    same agent, because its agent ID (the sign-in client name) is not the
+    same kind of ID as the run's login ID, so the two cannot be matched.
+    A run of another tenant is never visible.
     """
+    if row.tenant_id != operator.tenant_id:
+        return False
     if row.identity_sub == operator.sub:
         return True
     if root_trigger not in _AGENT_OWN_LOGIN_TRIGGERS:
         return False
-    actor_sub = resolve_actor_sub()
-    if actor_sub is not None:
-        return row.identity_sub == actor_sub
+    if resolve_actor_sub() is not None:
+        return False
     return is_human_principal(operator)
 
 
