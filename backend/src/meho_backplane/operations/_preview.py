@@ -126,6 +126,7 @@ __all__ = [
     "PreviewContext",
     "approved_preview",
     "approved_preview_var",
+    "blast_radius_hidden_for_agent",
     "blast_radius_missing_reason",
     "build_card_warnings",
     "build_permission_preflight",
@@ -848,6 +849,21 @@ def without_person_only_effect_keys(effect: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in effect.items() if key not in hidden}
 
 
+def blast_radius_hidden_for_agent(op_id: str) -> bool:
+    """True when a caller that is not a person reads no :data:`BLAST_RADIUS_KEY` block of *op_id*.
+
+    That is while the op's builder switch is off
+    (:func:`register_preview_builder_switch`), or while its person-only
+    keys are off and :data:`BLAST_RADIUS_KEY` is one of them
+    (:func:`register_person_only_preview_keys`).
+    """
+    switch = _PREVIEW_BUILDER_SWITCHES.get(op_id)
+    if switch is not None and not switch():
+        return True
+    person_only = _PERSON_ONLY_PREVIEW_KEYS.get(op_id)
+    return person_only is not None and BLAST_RADIUS_KEY in person_only[1] and not person_only[0]()
+
+
 def proposed_effect_for_agent(
     op_id: str,
     effect: dict[str, Any] | None,
@@ -890,7 +906,11 @@ def proposed_effect_for_agent(
             key: value for key, value in effect.items() if key not in PREVIEW_FAILURE_ECHO_KEYS
         }
     switch = _PREVIEW_BUILDER_SWITCHES.get(op_id)
-    if switch is not None and not switch() and any(key in effect for key in _BUILDER_RESULT_KEYS):
+    if (
+        switch is not None
+        and not switch()
+        and any(key in effect for key in (*_BUILDER_RESULT_KEYS, BLAST_RADIUS_KEY))
+    ):
         shown = {key: value for key, value in effect.items() if key not in _BUILDER_RESULT_KEYS}
         shown.pop(BLAST_RADIUS_KEY, None)
         shown.pop("preview_reason", None)
@@ -907,17 +927,20 @@ def proposed_effect_for_agent(
         if reason is not None:
             shown["preview_reason"] = reason
         return shown
+    person_only = _PERSON_ONLY_PREVIEW_KEYS.get(op_id)
+    hidden_keys = (
+        person_only[1] if person_only is not None and not person_only[0]() else frozenset()
+    )
+    if BLAST_RADIUS_KEY in hidden_keys and BLAST_RADIUS_KEY in effect:
+        effect = {key: value for key, value in effect.items() if key != BLAST_RADIUS_KEY}
     preview = effect.get("preview")
     if not isinstance(preview, dict):
         return effect
-    person_only = _PERSON_ONLY_PREVIEW_KEYS.get(op_id)
     preview_filter = _AGENT_PREVIEW_FILTERS.get(op_id)
-    if person_only is None and preview_filter is None:
+    if not hidden_keys and preview_filter is None:
         return effect
-    if person_only is not None and not person_only[0]():
-        preview = {key: value for key, value in preview.items() if key not in person_only[1]}
-        if BLAST_RADIUS_KEY in person_only[1]:
-            effect = {key: value for key, value in effect.items() if key != BLAST_RADIUS_KEY}
+    if hidden_keys:
+        preview = {key: value for key, value in preview.items() if key not in hidden_keys}
     if preview_filter is not None:
         preview = preview_filter(preview)
     return {**effect, "preview": preview}

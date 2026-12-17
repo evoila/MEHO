@@ -4397,8 +4397,15 @@ The per-op preview is opt-in via a builder registry in
   and an op with person-only keys shows its preview without them. The
   top-level copy of the card's `blast_radius` block (what else the call
   touches) goes too: always for an op behind a builder switch, and for an
-  op with person-only keys when `blast_radius` is one of them. With the
-  switch on, the agent session reads the whole card.
+  op with person-only keys when `blast_radius` is one of them. That holds
+  for a card with no full preview next to the block, too. The REST reads
+  (`GET /api/v1/approvals`, `GET /api/v1/approvals/{id}` and
+  `POST /api/v1/approvals/{id}/withdraw`) give an agent, service or
+  runner login the card without its `blast_radius` block, at the top and
+  in the preview, while `blast_radius_hidden_for_agent` is true; the
+  single read also leaves `reviewer_context.blast_radius` empty. With the
+  switch on, the agent session reads the whole card. A person reads the
+  whole card in every case.
   `register_agent_preview_filter(op_id, filter)` gives a caller the
   stored preview as the filter returns it, for fields deeper than the
   top-level keys; it runs after the person-only keys are gone, so an op
