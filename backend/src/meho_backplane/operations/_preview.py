@@ -84,6 +84,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 import structlog
+from kubernetes_asyncio.client.exceptions import ApiException
 
 from meho_backplane.auth.store_errors import log_store_error, text_without_store_detail
 from meho_backplane.broadcast.events import (
@@ -94,6 +95,7 @@ from meho_backplane.broadcast.events import (
     number_name_is_secret,
     resolve_op_class,
 )
+from meho_backplane.connectors._shared.k8s_api_error import kubernetes_api_error_text
 from meho_backplane.op_classes import CREDENTIAL_OP_CLASSES, card_reads_no_secret_ref
 from meho_backplane.operations.op_class_of import descriptor_op_class
 from meho_backplane.operations.secret_ref import (
@@ -248,9 +250,14 @@ def preview_failure_reason(exc: Exception) -> str:
     longer match. If the redactor fails, the message is withheld. A null
     character becomes the two characters ``\\0``, as PostgreSQL cannot
     store it in the row. A secret store error shows a sentence MEHO wrote,
-    without the store's address.
+    without the store's address. A Kubernetes API error shows its status
+    and the ``Status`` message, never the response headers (#8240).
     """
-    message = text_without_store_detail(exc)
+    message = (
+        kubernetes_api_error_text(exc)
+        if isinstance(exc, ApiException)
+        else text_without_store_detail(exc)
+    )
     if message:
         message = _redact_preview_message(message).replace("\x00", "\\0")
     reason = f"{type(exc).__name__}: {message}" if message else type(exc).__name__

@@ -1161,7 +1161,10 @@ message, and the headers can hold a cookie or a token. The error builder
 else its `reason`, else the body text. The headers are never part of it.
 For an answer with a status, the result also has `extras.http_status` and
 the message in `extras.upstream_message`, like an httpx error. The
-`k8s.ls` count row and the `k8s.apply` dry-run note use the same text.
+`k8s.ls` count row and the `k8s.apply` dry-run note use the same text,
+and so does the reason of any preview builder that raises an
+`ApiException` (`preview_failure_reason` in `operations/_preview.py`), which
+a refused park shows as `the preview builder failed: ...`.
 
 **`k8s.apply` API-server warnings (#3842).** The API server can accept
 an apply and still send `Warning` response headers, for example when the
