@@ -22,8 +22,11 @@ rules:
     patterns:
       # A "def" pattern also matches "async def". The handler has no
       # parameters, or none of its parameters is the signed-in caller or a
-      # login check, by type (also Annotated[Operator, ...]) or by default
-      # (Depends(...) or a module-level Depends such as _require_operator).
+      # login check. A login check counts only in one of three places: the
+      # type (Operator, also Annotated[Operator, ...]), a Depends(...) or
+      # Security(...) call, or a module-level name such as _require_operator
+      # used as the default or inside Annotated[...]. A plain parameter such
+      # as verify_tls: bool = True or is_admin: bool = False does not count.
       - pattern-either:
           - pattern: |
               @$ROUTER.$VERB(...)
@@ -34,7 +37,7 @@ rules:
                   def $HANDLER($...PARAMS): ...
               - metavariable-regex:
                   metavariable: $...PARAMS
-                  regex: ^(?![\s\S]*(\b(Operator|UISessionContext|OperatorRoleProbe)\b|(?i:require|verify|_right\b|admin|role_probe|run_reader|_jwt)))
+                  regex: ^(?![\s\S]*(\b(Operator|UISessionContext|OperatorRoleProbe)\b|\b(Depends|Security)\(\s*[\w.]*(?i:require|verify|_right\b|admin|role_probe|run_reader|_jwt)|[=,]\s*_\w*(?i:require|verify|_right|admin)\w*\s*(?:[,)\]]|$)))
       - metavariable-regex:
           metavariable: $VERB
           regex: ^(get|post|put|patch|delete|head|options|api_route|websocket)$

@@ -29,9 +29,9 @@ async def pinned_clients(url, resolver, verify):
     return client
 
 
-def tls_checks(url, ca_file, session):
+def tls_checks(url, ca_file, session, client):
     # ruleid: meho-tls-verify-off
-    httpx.get(url, verify=False)
+    client.get(url, verify=False)
     # ruleid: meho-tls-verify-off
     build_http_client(base_url=url, verify=False)
     # ruleid: meho-tls-verify-off

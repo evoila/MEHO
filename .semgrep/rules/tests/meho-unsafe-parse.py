@@ -28,9 +28,18 @@ def yaml_loads(text, kwargs):
     yaml.safe_load("")
 
 
+def yaml_load_with_unsafe_default(text, **kwargs):
+    # ruleid: meho-yaml-unsafe-load
+    kwargs.setdefault("Loader", yaml.UnsafeLoader)
+    # ruleid: meho-yaml-unsafe-load
+    return yaml.load(text, **kwargs)
+
+
 def yaml_load_with_safe_default(text, **kwargs):
+    # A loader set with setdefault is not checked, so this is reported too.
+    # The one reviewed handler that does this is excluded by path.
     kwargs.setdefault("Loader", yaml.SafeLoader)
-    # ok: meho-yaml-unsafe-load
+    # ruleid: meho-yaml-unsafe-load
     return yaml.load(text, **kwargs)
 
 

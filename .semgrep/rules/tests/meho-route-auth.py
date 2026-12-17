@@ -22,6 +22,18 @@ def delete_target(name: str, body: TargetBody):
 
 
 # ruleid: meho-route-without-login
+@router.get("/api/v1/targets/{name}/probe")
+async def probe_target(name: str, verify_tls: bool = True, is_admin: bool = False):
+    return None
+
+
+# ruleid: meho-route-without-login
+@router.get("/api/v1/require-nothing")
+async def require_nothing(require_fresh: bool = False, admin_note: str = ""):
+    return None
+
+
+# ruleid: meho-route-without-login
 @router.get("/api/v1/empty")
 async def no_params():
     return {}

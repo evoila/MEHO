@@ -3949,7 +3949,7 @@ level, so a finding fails the required check.
 | `meho-vault-direct-call` | `hvac.Client(...)` or a KV call outside the reviewed Vault files |
 | `meho-yaml-unsafe-load` | a YAML load that is not safe (`yaml.load` without `SafeLoader`, `unsafe_load`, `full_load`) |
 | `meho-xml-stdlib-parse` | XML parsed with the standard library or `lxml` (use `defusedxml`) |
-| `meho-route-without-login` | a route with no signed-in caller or login check in its parameters and no `dependencies=` |
+| `meho-route-without-login` | a route with no signed-in caller or login check in its parameters and no `dependencies=`. A login check counts only as the type (`Operator`), inside `Depends(...)`/`Security(...)`, or as a module-level name such as `_require_operator`; a plain `verify_tls: bool` or `is_admin: bool` does not |
 
 The taint rules (`params` into a command or script) treat a call to a
 helper as safe, so a helper that builds and quotes the text is trusted.
@@ -3965,7 +3965,7 @@ change a rule. Default Semgrep scans skip folders named `tests`, so the
 registry packs never read the fixtures.
 
 A reviewed exception goes in the rule, with the reason in a comment: a
-file in `paths.exclude` (the SQL, HTTP client and Vault rules) or a
+file in `paths.exclude` (the SQL, HTTP client, Vault and YAML rules) or a
 handler name and route path in the public-route list of
 `meho-route-without-login`. Do not use `# nosemgrep`: the reason then
 sits far from the rule, and some registry rules do not honour it.

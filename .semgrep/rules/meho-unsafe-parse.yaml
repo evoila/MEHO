@@ -14,6 +14,11 @@ rules:
     paths:
       include:
         - "/backend/src/**"
+      exclude:
+        # Reviewed: the front-matter handler sets Loader to a SafeLoader
+        # subclass (_HeaderYamlLoader) with setdefault before it calls
+        # yaml.load(...).
+        - "/backend/src/meho_backplane/kb/file_walker.py"
     patterns:
       - pattern-either:
           - pattern: yaml.load(...)
@@ -29,11 +34,6 @@ rules:
       - pattern-not: yaml.load($TEXT, Loader=yaml.CSafeLoader)
       - pattern-not: yaml.load_all($TEXT, Loader=yaml.SafeLoader)
       - pattern-not: yaml.load_all($TEXT, Loader=yaml.CSafeLoader)
-      # The loader is set with setdefault to a SafeLoader subclass first
-      # (kb/file_walker.py).
-      - pattern-not-inside: |
-          $KWARGS.setdefault("Loader", $SAFE_LOADER)
-          ...
   - id: meho-xml-stdlib-parse
     languages: [python]
     severity: ERROR
