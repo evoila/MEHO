@@ -475,13 +475,22 @@ os_packages_left_behind() {
 # file that the hardening changed keeps its version (dpkg --force-confold).
 # apt's own output is in /var/log/apt/term.log.
 upgrade_os_packages() {
-    local work=$1 options left left_names
+    local work=$1 options left left_names log
     mapfile -t options < <(os_packages_apt_options "$work")
     DEBIAN_FRONTEND=noninteractive apt-get "${options[@]}" -y -q \
         -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
         upgrade --with-new-pkgs >/dev/null ||
         fail "apt could not install the OS packages. apt's message is above, and its log is /var/log/apt/term.log." \
             "revert the VM snapshot, then run 'meho-host support-bundle' and send the file to support."
+    # CIS 6.1.4.1 wants files in /var/log at 0640 or less, but every apt run
+    # sets history.log and eipp.log.xz back to 0644. The first start set them
+    # to 0640 once (at_most_0640 in firststart.sh), so the update does it
+    # again. Links stay as they are, so chmod never follows one.
+    for log in "${HOST_ROOT}"/var/log/apt/*; do
+        if [[ -f $log && ! -L $log ]]; then
+            chmod u-x,g-wx,o-rwx "$log"
+        fi
+    done
     if ! left=$(os_packages_left_behind "$work"); then
         warn "apt could not check whether every package of the OS-package file is installed. The update goes on. Run 'meho-host support-bundle' after the update and send the file to support."
     elif [[ -n $left ]]; then

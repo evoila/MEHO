@@ -293,6 +293,24 @@ class OsPackagesTests(UpdateTestCase):
         self.assert_succeeds(result)
         self.assertIn("[note] the new OS packages need a restart of this machine.", result.stdout)
 
+    def test_apt_logs_are_at_most_0640_after_the_update(self) -> None:
+        # CIS 6.1.4.1; every real apt run sets these two back to 0644 (#8254).
+        logs = ["/var/log/apt/history.log", "/var/log/apt/eipp.log.xz", "/var/log/apt/term.log"]
+        for log in logs:
+            self.machine.host_file(log, "apt log\n")
+            self.machine.host_path(log).chmod(0o644)
+        self.machine.host_path("/var/log/apt/term.log").chmod(0o600)
+        self.machine.host_file("/etc/outside", "not a log\n")
+        outside = self.machine.host_path("/etc/outside")
+        outside.chmod(0o644)
+        self.machine.host_path("/var/log/apt/link.log").symlink_to(outside)
+
+        self.assert_succeeds(self.run_update())
+
+        modes = [self.machine.host_path(log).stat().st_mode & 0o777 for log in logs]
+        self.assertEqual([0o640, 0o640, 0o600], modes)
+        self.assertEqual(0o644, outside.stat().st_mode & 0o777)
+
     def test_without_the_option_apt_does_not_run(self) -> None:
         result = self.machine.run("--confirm-backup")
 
