@@ -59,6 +59,7 @@ import ssl
 import subprocess
 import sys
 import urllib.parse
+import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -176,8 +177,11 @@ class LiveProbe:
                 ssl.TLSVersion.TLSv1 if variant == "tls1.0" else ssl.TLSVersion.TLSv1_1
             )
             ctx.set_ciphers("ALL:@SECLEVEL=0")
-            ctx.minimum_version = version
-            ctx.maximum_version = version
+            # Python warns that these versions are old: offering them is the point.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                ctx.minimum_version = version
+                ctx.maximum_version = version
         else:
             ctx.maximum_version = ssl.TLSVersion.TLSv1_2
             ctx.set_ciphers(variant.removeprefix("weak:") + ":@SECLEVEL=0")
@@ -523,7 +527,12 @@ class Suite:
                 path,
                 answer.get("status") == 404,
                 _said(answer)
-                + ("" if answer.get("status") == 404 else ": it must not be there"),
+                + (
+                    ": it must not be there"
+                    if answer.get("status") in range(200, 500)
+                    and answer.get("status") != 404
+                    else ""
+                ),
             )
         for key, extra in (
             ("metrics", {}),
