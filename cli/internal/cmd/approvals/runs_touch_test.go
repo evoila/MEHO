@@ -300,8 +300,13 @@ func TestRunTouchReadThatHangsPastTheEndSaysItDoesNotKnow(t *testing.T) {
 	if strings.Contains(run.stderr, "still waits") || strings.Contains(run.stdout, "→") {
 		t.Errorf("an old pending read was reported after a hung read\nstdout:\n%s\nstderr:\n%s", run.stdout, run.stderr)
 	}
-	if s.nReads < 2 || s.approves != 0 || run.signIns != 0 {
-		t.Errorf("reads %d, approves %d, sign-ins %d; want 2+ reads and nothing sent", s.nReads, s.approves, run.signIns)
+	// The hung read's handler may still hold the counters: read them
+	// under the lock.
+	s.mu.Lock()
+	reads, approves := s.nReads, s.approves
+	s.mu.Unlock()
+	if reads < 2 || approves != 0 || run.signIns != 0 {
+		t.Errorf("reads %d, approves %d, sign-ins %d; want 2+ reads and nothing sent", reads, approves, run.signIns)
 	}
 }
 
