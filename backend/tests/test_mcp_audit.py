@@ -465,7 +465,7 @@ async def test_session_header_propagates_to_agent_session_id(
 ) -> None:
     """AC: a ``Mcp-Session-Id`` header lands on ``audit_log.agent_session_id``."""
     client, op = client_with_operator
-    session_id = issue_session_id(op.sub)
+    session_id = issue_session_id(op)
 
     response = post_mcp(
         client,
@@ -588,7 +588,7 @@ async def test_require_session_id_accepts_when_header_present(
     client, op = client_with_operator
     monkeypatch.setenv("MCP_REQUIRE_SESSION_ID", "true")
     get_settings.cache_clear()
-    session_id = issue_session_id(op.sub)
+    session_id = issue_session_id(op)
 
     response = post_mcp(
         client,

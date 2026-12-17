@@ -223,7 +223,7 @@ async def test_operation_row_carries_the_mcp_session_id(
 ) -> None:
     """A call that ran: the operation row has the tool row's session id, column and payload."""
     client, holder = mcp_client
-    session_id = issue_session_id(holder["op"].sub)
+    session_id = issue_session_id(holder["op"])
 
     body = _call_operation(client, _OK_OP, session_id=session_id)
     assert body["result"]["isError"] is False, body
@@ -243,7 +243,7 @@ async def test_failed_operation_row_carries_the_mcp_session_id(
 ) -> None:
     """A call whose handler raised: the ``error`` row has the session id too."""
     client, holder = mcp_client
-    session_id = issue_session_id(holder["op"].sub)
+    session_id = issue_session_id(holder["op"])
 
     _call_operation(client, _FAILING_OP, session_id=session_id)
 
@@ -262,7 +262,7 @@ async def test_refused_operation_row_carries_the_mcp_session_id(
     client, holder = mcp_client
     holder["op"] = _agent_operator()
     await _seed_deny_grant(_AGENT_CLIENT_ID)
-    session_id = issue_session_id(holder["op"].sub)
+    session_id = issue_session_id(holder["op"])
 
     body = _call_operation(client, _OK_OP, session_id=session_id)
     assert "denied" in str(body), body
@@ -280,7 +280,7 @@ async def test_operation_an_mcp_tool_runs_inside_carries_the_mcp_session_id(
 ) -> None:
     """``meho_status`` reads from Vault through the dispatcher; that row has the session id."""
     client, holder = mcp_client
-    session_id = issue_session_id(holder["op"].sub)
+    session_id = issue_session_id(holder["op"])
 
     _call_tool(client, "meho_status", {}, session_id=session_id)
 
@@ -322,7 +322,7 @@ async def test_tool_row_and_operation_row_share_the_request_id(
 ) -> None:
     client, holder = mcp_client
 
-    _call_operation(client, _OK_OP, session_id=issue_session_id(holder["op"].sub))
+    _call_operation(client, _OK_OP, session_id=issue_session_id(holder["op"]))
 
     rows = await _audit_rows()
     tool_row = _one(rows, method="MCP", path=_TOOL_ROW_PATH)
@@ -342,7 +342,7 @@ async def test_session_replay_returns_the_operation_rows(
 ) -> None:
     """``meho audit replay <session-id>`` builds on ``replay_session``; it now sees both rows."""
     client, holder = mcp_client
-    session_id = issue_session_id(holder["op"].sub)
+    session_id = issue_session_id(holder["op"])
 
     _call_operation(client, _OK_OP, session_id=session_id)
     _call_operation(client, _FAILING_OP, session_id=session_id)

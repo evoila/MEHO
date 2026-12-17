@@ -348,7 +348,7 @@ def test_query_audit_tree_shape_conforms(
     against a real self-session replay.
     """
     client, op = client_with_operator
-    session_id = str(issue_session_id(op.sub))
+    session_id = str(issue_session_id(op))
     response = _call(
         client,
         "query_audit",

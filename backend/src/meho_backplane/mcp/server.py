@@ -1043,7 +1043,7 @@ def mcp_session_id_capture_mode(settings: Settings | None = None) -> str:
 _MCP_SESSION_HEADER: Final[str] = "mcp-session-id"
 
 
-def _issue_mcp_session_id(response: Response, sub: str) -> uuid.UUID:
+def _issue_mcp_session_id(response: Response, operator: Operator) -> uuid.UUID:
     """Stamp a fresh ``Mcp-Session-Id`` response header on an ``initialize`` reply.
 
     Per MCP 2025-06-18 Streamable HTTP §"Session Management" rule 1, a
@@ -1068,8 +1068,9 @@ def _issue_mcp_session_id(response: Response, sub: str) -> uuid.UUID:
     shared :func:`mcp_session_id_capture_mode` helper — #2700 retired
     the misleading ``"always"`` label that read as a guarantee.)
 
-    The issued value is a UUID signed for the login *sub*
-    (:func:`~meho_backplane.mcp.session_binding.issue_session_id`, B-031),
+    The issued value is a UUID signed for the login and tenant of
+    *operator* (:func:`~meho_backplane.mcp.session_binding.issue_session_id`,
+    B-031),
     rendered as the canonical UUID string (the same shape
     :func:`_bind_mcp_session_id` parses on subsequent requests, so the
     round-trip lands cleanly on ``audit_log.agent_session_id``). MEHO
@@ -1077,7 +1078,8 @@ def _issue_mcp_session_id(response: Response, sub: str) -> uuid.UUID:
     correlation, so no registry-side allocation is needed: the server
     assigns + emits + forgets, and the audit-log linkage is the only
     persistence. The signature lets :func:`_bind_mcp_session_id` refuse
-    an id that was not given to the calling login (rule 3, HTTP 404)
+    an id that was not given to the calling login in its tenant (rule 3,
+    HTTP 404)
     without a session table. The spec's optional terminate-via-DELETE
     flow (rule 5) is out of scope.
 
@@ -1088,7 +1090,7 @@ def _issue_mcp_session_id(response: Response, sub: str) -> uuid.UUID:
     correlation key the subsequent ``tools/call`` audit rows will
     carry).
     """
-    issued = issue_session_id(sub)
+    issued = issue_session_id(operator)
     response.headers[_MCP_SESSION_HEADER] = str(issued)
     return issued
 
@@ -1132,7 +1134,7 @@ def _response_is_jsonrpc_error(response: Response) -> bool:
 def _bind_mcp_session_id(
     request: Request,
     payload: dict[str, Any],
-    sub: str,
+    operator: Operator,
 ) -> JSONResponse | None:
     """Capture the ``Mcp-Session-Id`` header into a structlog contextvar.
 
@@ -1162,10 +1164,10 @@ def _bind_mcp_session_id(
 
     Resolution rules:
 
-    * Present and a parseable UUID that the server gave to this login
-      (*sub*) → bind that id.
+    * Present and a parseable UUID that the server gave to this login in
+      this tenant (*operator*) → bind that id.
     * Present and a parseable UUID that the server did not give to this
-      login (B-031) → HTTP 404 with a JSON-RPC ``-32600`` body, before
+      login in this tenant (B-031) → HTTP 404 with a JSON-RPC ``-32600`` body, before
       dispatch, per MCP 2025-06-18 §"Session Management" rule 3: the
       client starts a new session with ``initialize``. Without this a
       caller could send the session id of another person and its calls
@@ -1219,13 +1221,13 @@ def _bind_mcp_session_id(
         _log.warning("mcp_malformed_session_id", header="malformed")
         return None
 
-    if not session_id_belongs_to(session_id, sub):
+    if not session_id_belongs_to(session_id, operator):
         _log.warning("mcp_session_id_not_issued_to_caller")
         return _error_response(
             _coerce_request_id(payload),
             INVALID_REQUEST,
-            "unknown session: this Mcp-Session-Id was not given to your login; "
-            "start a new session with initialize",
+            "unknown session: this Mcp-Session-Id was not given to your login "
+            "in this tenant; start a new session with initialize",
             status_code=404,
         )
 
@@ -1559,7 +1561,7 @@ async def _dispatch_mcp_request(
     # Bound before the watcher starts: its task copies the log context
     # then, so its log line carries the session id.
     session_error = (
-        _bind_mcp_session_id(request, payload, operator.sub) if protocol_error is None else None
+        _bind_mcp_session_id(request, payload, operator) if protocol_error is None else None
     )
 
     # #3696: the body is fully read here, so the watcher can notice a
@@ -1604,7 +1606,7 @@ async def _dispatch_parsed(
     note_request_route(f"method:{jrpc.method}")
     response = await _dispatch_no_store(jrpc, is_notification, operator)
     issued = _maybe_issue_initialize_session_id(
-        request, jrpc.method, is_notification, response, operator.sub
+        request, jrpc.method, is_notification, response, operator
     )
     return await _audit_session_open(request, jrpc, operator, response, issued=issued)
 
@@ -1699,7 +1701,7 @@ def _maybe_issue_initialize_session_id(
     method: str,
     is_notification: bool,
     response: Response,
-    sub: str,
+    operator: Operator,
 ) -> uuid.UUID | None:
     """Stamp an ``Mcp-Session-Id`` response header on a successful initialize.
 
@@ -1743,6 +1745,6 @@ def _maybe_issue_initialize_session_id(
         return None
     if request.headers.get(_MCP_SESSION_HEADER) not in (None, ""):
         return None
-    issued = _issue_mcp_session_id(response, sub)
+    issued = _issue_mcp_session_id(response, operator)
     structlog.contextvars.bind_contextvars(mcp_session_id=str(issued))
     return issued

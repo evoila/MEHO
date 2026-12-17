@@ -318,7 +318,7 @@ def test_initialize_does_not_overwrite_client_supplied_session_id(
     correlation key across a re-initialize handshake on the same
     logical session.
     """
-    client_session = str(issue_session_id(_DISPATCH_TEST_OPERATOR.sub))
+    client_session = str(issue_session_id(_DISPATCH_TEST_OPERATOR))
     response = client.post(
         "/mcp",
         json={

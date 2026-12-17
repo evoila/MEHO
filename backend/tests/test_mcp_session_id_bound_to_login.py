@@ -5,10 +5,12 @@
 
 The server signs each ``Mcp-Session-Id`` it gives out on ``initialize`` for
 the calling login (:mod:`meho_backplane.mcp.session_binding`). A caller that
-sends the session id of another login — same tenant or another tenant — or
-an id the server never gave out gets HTTP 404 before the call runs, so no
-audit row of that caller lands in the other person's session, and the audit
-replay of that session holds only the owner's rows.
+sends the session id of another login — same tenant or another tenant — the
+id of its own login from another tenant, or an id the server never gave out
+gets HTTP 404 before the call runs, so no audit row of that caller lands in
+the other person's session, and the audit replay of that session holds only
+the owner's rows. The unsigned ``Meho-Session-Id`` header of the CLI cannot
+put rows in an MCP session either.
 """
 
 from __future__ import annotations
@@ -62,6 +64,10 @@ def _operator(
 _OWNER = _operator("session-owner", role=TenantRole.TENANT_ADMIN)
 _SAME_TENANT_CALLER = _operator("same-tenant-caller")
 _OTHER_TENANT_CALLER = _operator("other-tenant-caller", tenant_id=_OTHER_TENANT_ID)
+_OWNER_IN_OTHER_TENANT = _operator(
+    _OWNER.sub, role=TenantRole.TENANT_ADMIN, tenant_id=_OTHER_TENANT_ID
+)
+_ALICE = _operator("alice")
 
 
 @pytest.fixture
@@ -77,14 +83,17 @@ def _post(
     method: str,
     params: dict[str, Any],
     session_id: str | None = None,
+    headers: dict[str, str] | None = None,
 ) -> Any:
     async def _fake_verify() -> Operator:
         return operator
 
     app.dependency_overrides[verify_mcp_jwt_and_bind] = _fake_verify
-    headers = {"Mcp-Session-Id": session_id} if session_id is not None else None
+    headers = dict(headers or {})
+    if session_id is not None:
+        headers["Mcp-Session-Id"] = session_id
     body = {"jsonrpc": "2.0", "id": 7, "method": method, "params": params}
-    return post_mcp(client, body, headers=headers)
+    return post_mcp(client, body, headers=headers or None)
 
 
 def _initialize(client: TestClient, operator: Operator, session_id: str | None = None) -> Any:
@@ -119,16 +128,33 @@ async def _session_rows(session_id: str) -> list[AuditLog]:
 
 
 def test_issued_id_belongs_only_to_its_login() -> None:
-    session_id = issue_session_id("alice")
+    session_id = issue_session_id(_ALICE)
     assert session_id.version == 8
-    assert session_id_belongs_to(session_id, "alice")
-    assert not session_id_belongs_to(session_id, "bob")
-    assert not session_id_belongs_to(session_id, "")
-    assert not session_id_belongs_to(session_id, "alice ")
+    assert session_id_belongs_to(session_id, _ALICE)
+    assert not session_id_belongs_to(session_id, _operator("bob"))
+    assert not session_id_belongs_to(session_id, _operator(""))
+    assert not session_id_belongs_to(session_id, _operator("alice "))
+
+
+def test_issued_id_belongs_only_to_its_tenant() -> None:
+    session_id = issue_session_id(_ALICE)
+    assert not session_id_belongs_to(session_id, _operator("alice", tenant_id=_OTHER_TENANT_ID))
+
+
+def test_id_of_a_login_with_no_chosen_tenant_works_in_no_tenant() -> None:
+    """A status answer with no chosen tenant signs with no tenant.
+
+    Its id does not work once a tenant is chosen, and the other way round.
+    """
+    no_tenant = _ALICE.model_copy(update={"tenant_chosen": False})
+    session_id = issue_session_id(no_tenant)
+    assert session_id_belongs_to(session_id, no_tenant)
+    assert not session_id_belongs_to(session_id, _ALICE)
+    assert not session_id_belongs_to(issue_session_id(_ALICE), no_tenant)
 
 
 def test_two_ids_of_one_login_differ() -> None:
-    assert issue_session_id("alice") != issue_session_id("alice")
+    assert issue_session_id(_ALICE) != issue_session_id(_ALICE)
 
 
 @pytest.mark.parametrize(
@@ -137,21 +163,22 @@ def test_two_ids_of_one_login_differ() -> None:
     ids=["random", "all-zero", "all-ones"],
 )
 def test_made_up_id_belongs_to_nobody(made_up: uuid.UUID) -> None:
-    assert not session_id_belongs_to(made_up, "alice")
+    assert not session_id_belongs_to(made_up, _ALICE)
 
 
 def test_changed_byte_breaks_the_id() -> None:
-    session_id = issue_session_id("alice")
+    session_id = issue_session_id(_ALICE)
     for index in range(16):
         raw = bytearray(session_id.bytes)
         raw[index] ^= 0x01
-        assert not session_id_belongs_to(uuid.UUID(bytes=bytes(raw)), "alice"), index
+        assert not session_id_belongs_to(uuid.UUID(bytes=bytes(raw)), _ALICE), index
 
 
 def test_empty_login_gets_an_id_no_other_login_can_use() -> None:
-    session_id = issue_session_id("")
-    assert session_id_belongs_to(session_id, "")
-    assert not session_id_belongs_to(session_id, "alice")
+    empty = _operator("")
+    session_id = issue_session_id(empty)
+    assert session_id_belongs_to(session_id, empty)
+    assert not session_id_belongs_to(session_id, _ALICE)
 
 
 # --- The MCP endpoint ----------------------------------------------------------
@@ -196,6 +223,59 @@ async def test_other_tenant_caller_cannot_use_the_session_id(client: TestClient)
     assert all(row.tenant_id == OPERATOR_TENANT_ID for row in rows)
 
 
+async def test_same_login_in_another_tenant_cannot_use_the_session_id(
+    client: TestClient,
+) -> None:
+    """The id of a login works only in the tenant it was given out in."""
+    owner_session = _initialize(client, _OWNER).headers["mcp-session-id"]
+
+    _assert_refused(_call(client, _OWNER_IN_OTHER_TENANT, "meho_status", {}, owner_session))
+    _assert_refused(_initialize(client, _OWNER_IN_OTHER_TENANT, owner_session))
+
+    rows = await _session_rows(owner_session)
+    assert all(row.tenant_id == OPERATOR_TENANT_ID for row in rows)
+
+
+async def test_cli_session_header_cannot_put_mcp_rows_in_another_session(
+    client: TestClient,
+) -> None:
+    """``Meho-Session-Id`` is not signed, so ``/mcp`` does not read it.
+
+    A same-tenant caller that sends the owner's MCP session id in that header
+    (and no ``Mcp-Session-Id``) runs its call, but no row of it lands in the
+    owner's session.
+    """
+    owner_session = _initialize(client, _OWNER).headers["mcp-session-id"]
+
+    response = _post(
+        client,
+        _SAME_TENANT_CALLER,
+        "tools/call",
+        {"name": "meho_status", "arguments": {}},
+        headers={"Meho-Session-Id": owner_session},
+    )
+
+    assert response.status_code == 200
+    rows = await _session_rows(owner_session)
+    assert {row.operator_sub for row in rows} <= {_OWNER.sub}
+
+
+async def test_cli_session_header_of_version_4_is_not_used_on_mcp(client: TestClient) -> None:
+    """A CLI-shaped (version-4) ``Meho-Session-Id`` on ``/mcp`` labels nothing."""
+    cli_session = str(uuid.uuid4())
+
+    response = _post(
+        client,
+        _SAME_TENANT_CALLER,
+        "tools/call",
+        {"name": "meho_status", "arguments": {}},
+        headers={"Meho-Session-Id": cli_session},
+    )
+
+    assert response.status_code == 200
+    assert await _session_rows(cli_session) == []
+
+
 async def test_made_up_session_id_is_refused_and_writes_nothing(client: TestClient) -> None:
     made_up = str(uuid.uuid4())
 
@@ -234,7 +314,7 @@ async def test_server_key_never_shows_in_the_refusal(
     get_settings.cache_clear()
     try:
         owner_session = _initialize(client, _OWNER).headers["mcp-session-id"]
-        assert session_id_belongs_to(uuid.UUID(owner_session), _OWNER.sub)
+        assert session_id_belongs_to(uuid.UUID(owner_session), _OWNER)
         with capture_logs() as logs:
             response = _call(client, _SAME_TENANT_CALLER, "meho_status", {}, owner_session)
     finally:
@@ -249,11 +329,11 @@ async def test_server_key_never_shows_in_the_refusal(
 def test_new_server_key_refuses_the_old_ids(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PARAMS_HASH_KEY", "made-up-key-one")
     get_settings.cache_clear()
-    old = issue_session_id("alice")
+    old = issue_session_id(_ALICE)
     monkeypatch.setenv("PARAMS_HASH_KEY", "made-up-key-two")
     get_settings.cache_clear()
     try:
-        assert not session_id_belongs_to(old, "alice")
-        assert session_id_belongs_to(issue_session_id("alice"), "alice")
+        assert not session_id_belongs_to(old, _ALICE)
+        assert session_id_belongs_to(issue_session_id(_ALICE), _ALICE)
     finally:
         get_settings.cache_clear()

@@ -1286,7 +1286,7 @@ async def test_mcp_connector_edit_by_a_platform_admin_names_the_role_source() ->
     production_app.dependency_overrides[verify_mcp_jwt_and_bind] = _verify
     try:
         with TestClient(production_app) as client:
-            result = _edit_inventory_group(client, issue_session_id(op.sub))
+            result = _edit_inventory_group(client, issue_session_id(op))
             assert "error" not in result, result
     finally:
         production_app.dependency_overrides.pop(verify_mcp_jwt_and_bind, None)
@@ -1307,7 +1307,7 @@ async def test_mcp_connector_edit_keeps_the_session_and_actor_on_its_own_record(
     and the request's usage event must point at the same request.
     """
     op = build_operator(TenantRole.TENANT_ADMIN)
-    session_id = issue_session_id(op.sub)
+    session_id = issue_session_id(op)
     await _seed_inventory_group()
 
     async def _delegated_verify() -> Operator:

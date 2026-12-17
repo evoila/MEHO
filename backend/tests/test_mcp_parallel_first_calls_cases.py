@@ -366,7 +366,7 @@ async def test_cancelled_call_writes_the_log_line_and_the_cancel_goes_up(
     """A cancel in the handler, after it, or during the send: one line, and it goes up."""
     started, _release = session_open_row
     body = tool_call("list_targets")
-    session_id: str | None = str(issue_session_id(build_operator(TenantRole.OPERATOR).sub))
+    session_id: str | None = str(issue_session_id(build_operator(TenantRole.OPERATOR)))
 
     async def _hangs(*_args: Any) -> dict[str, Any]:
         started.set()
@@ -520,7 +520,7 @@ async def test_caller_gone_line_keeps_the_session_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The line the watcher writes when the client leaves carries the session id."""
-    session_id = str(issue_session_id(build_operator(TenantRole.OPERATOR).sub))
+    session_id = str(issue_session_id(build_operator(TenantRole.OPERATOR)))
     started, gone = asyncio.Event(), asyncio.Event()
 
     async def _slow(*_args: Any) -> dict[str, Any]:

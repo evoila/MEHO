@@ -364,7 +364,7 @@ async def test_resumed_session_writes_no_row(
     response = post_mcp(
         client,
         _initialize({"name": "claude-code", "version": "2.1.0"}),
-        headers={"Mcp-Session-Id": str(issue_session_id(op.sub))},
+        headers={"Mcp-Session-Id": str(issue_session_id(op))},
     )
 
     assert response.status_code == 200

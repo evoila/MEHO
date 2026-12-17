@@ -565,7 +565,7 @@ def test_query_audit_tree_own_session_returns_tree(
     through the substrate.
     """
     client, op = client_with_operator
-    session_id = str(issue_session_id(op.sub))
+    session_id = str(issue_session_id(op))
     _seed_own_session_row(op, session_id)
     mock_replay = AsyncMock(return_value=_two_level_tree())
     mock_count = AsyncMock(return_value=2)
