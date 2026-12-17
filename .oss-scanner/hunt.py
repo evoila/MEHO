@@ -59,10 +59,9 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from xml.etree.ElementTree import ParseError
 
 from defusedxml import DefusedXmlException
-from defusedxml.ElementTree import fromstring
+from defusedxml.ElementTree import ParseError, fromstring
 
 _HERE = Path(__file__).resolve().parent
 _THREAT_MODEL = _HERE / "threat_model.md"
