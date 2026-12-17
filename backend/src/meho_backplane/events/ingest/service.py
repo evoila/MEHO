@@ -335,6 +335,7 @@ def _build_audit_row(
     return AuditLog(
         id=audit_id,
         event_class=AuditEventClass.OPERATION_EXECUTION,
+        audit_query=False,
         occurred_at=now,
         operator_sub=INGEST_OPERATOR_SUB,
         tenant_id=source.tenant_id,

@@ -43,6 +43,7 @@ async def class_counts(
     structlog.contextvars.bind_contextvars(
         audit_op_id="meho.audit.query",
         audit_op_class="audit_query",
+        row_is_audit_query=True,
     )
     try:
         filters = body.to_filters()

@@ -62,6 +62,7 @@ async def operation_picks_endpoint(
     structlog.contextvars.bind_contextvars(
         audit_op_id="meho.retrieval.operation_picks",
         audit_op_class="audit_query",
+        row_is_audit_query=True,
         audit_since=since,
         audit_tenant_scope="other" if target_tenant != operator.tenant_id else "self",
     )

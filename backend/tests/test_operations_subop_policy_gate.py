@@ -59,6 +59,7 @@ from meho_backplane.operations.composite import (
 )
 from meho_backplane.settings import get_settings
 from tests._agent_grants import give_read_everything
+from tests._composite_wait_audit_helpers import store_step_rows
 from tests._run_after_approval_helpers import as_the_asker
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000024a4")
@@ -103,6 +104,14 @@ def _operator(
         tenant_role=role,
         principal_kind=principal_kind,
     )
+
+
+async def _store_safe_read() -> None:
+    """Store the ``safe`` row of the read step, as an install has one.
+
+    The step gate counts a step with no stored row at least ``dangerous`` (#7998).
+    """
+    await store_step_rows(_CONNECTOR_ID, ("GET:/vcenter/vm",), level="safe")
 
 
 @pytest.mark.asyncio
@@ -153,6 +162,7 @@ async def test_gated_subop_queues_for_approval(session: AsyncSession) -> None:
 @pytest.mark.asyncio
 async def test_safe_subop_auto_executes(session: AsyncSession) -> None:
     """A ``safe`` non-approval sub-op clears the gate (returns ``None``)."""
+    await _store_safe_read()
     result = await as_the_asker(
         enforce_subop_policy,
         operator=_operator(),
@@ -230,6 +240,7 @@ async def test_needs_approval_grant_parks_agent_but_not_user(session: AsyncSessi
     dogfood report, held as a contract.
     """
     op_id = "GET:/vcenter/vm"
+    await _store_safe_read()
     await _seed_needs_approval_grant(op_pattern="GET:/vcenter/*")
 
     # Agent-kind principal: the grant is consulted → the dispatch parks.

@@ -34,19 +34,29 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from typing import Final
+from urllib.parse import quote
 
 import structlog
 from fastapi import HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from meho_backplane.auth.approval_sign_in import ApprovalAuth
+from meho_backplane.auth.approval_sign_in import ApprovalAuth, TouchPresence
 from meho_backplane.auth.operator import Operator
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalPresenceChallenge, ApprovalRequest
 from meho_backplane.db.timestamps import as_utc
-from meho_backplane.operations.approval_presence import TouchChallengeError, use_touch
-from meho_backplane.operations.approval_queue import ApprovalAskerBlockedError
+from meho_backplane.operations.approval_presence import (
+    TouchChallengeError,
+    touch_binding,
+    use_touch,
+)
+from meho_backplane.operations.approval_queue import (
+    ApprovalAskerBlockedError,
+    ApprovalTouchRequiredError,
+)
+from meho_backplane.operations.grant_touch import GRANT_TOUCH_URL
+from meho_backplane.operations.run_approval_touch import run_touch_page
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.flow import (
     OAuthFlowError,
@@ -74,7 +84,11 @@ from meho_backplane.ui.auth.touch_token import (
 from meho_backplane.ui.auth.verifier_store import PendingFlow, TouchFlow
 from meho_backplane.ui.routes.approvals import routes as _routes
 from meho_backplane.ui.routes.approvals.run_watch import start_approved_run
-from meho_backplane.ui.routes.approvals.touch_result import render_touch_page, touch_page
+from meho_backplane.ui.routes.approvals.touch_result import (
+    TOUCH_NOT_APPROVED_TEXT,
+    render_touch_page,
+    touch_page,
+)
 from meho_backplane.ui.templating import get_templates
 
 __all__ = ["BINDING_COOKIE_PATH", "finish_touch", "handle_touch_callback"]
@@ -101,16 +115,18 @@ async def _load_challenge(challenge_id: uuid.UUID) -> ApprovalPresenceChallenge 
 
 async def _touch_result(
     request: Request, *, pending: PendingFlow, state: str, idp_error: str | None, operator: Operator
-) -> tuple[str, str]:
-    """Check the touch: ``(the result, the nonce of the ID token)``.
+) -> tuple[str, str, TouchPresence | None]:
+    """Check the touch: ``(the result, the nonce of the ID token, the presence)``.
 
-    The result is ``ok`` or the reason the touch fails. Nothing here
-    raises: in ``observe`` a failed touch is only recorded.
+    The result is ``ok`` or the reason the touch fails. The presence is
+    what the ID token says about a good touch, ``None`` otherwise. Nothing
+    here raises: in ``observe`` a failed touch is only recorded, and in
+    ``required`` the approve refuses it.
     """
     touch = pending.touch
     assert touch is not None
     if idp_error:
-        return "keycloak_refused", ""
+        return "keycloak_refused", "", None
     try:
         id_token = await fetch_touch_id_token(
             pending=pending,
@@ -120,10 +136,10 @@ async def _touch_result(
         )
         claims = await read_touch_id_token(id_token)
     except TouchTokenError as exc:
-        return exc.reason, ""
+        return exc.reason, "", None
     challenge = await _load_challenge(touch.challenge_id)
     if challenge is None:
-        return "not_found", ""
+        return "not_found", "", None
     result = check_touch_claims(
         claims,
         sub=operator.sub,
@@ -131,7 +147,16 @@ async def _touch_result(
         challenge_created_at=as_utc(challenge.created_at),
     )
     nonce = claims.get("nonce")
-    return result, nonce if isinstance(nonce, str) else ""
+    presence = None
+    if result == TOUCH_OK:
+        # check_touch_claims passed: acr is the touch level, amr is a list
+        # and auth_time a whole number.
+        presence = TouchPresence(
+            acr=str(claims["acr"]),
+            amr=tuple(str(item) for item in claims["amr"]),
+            auth_time=int(claims["auth_time"]),
+        )
+    return result, nonce if isinstance(nonce, str) else "", presence
 
 
 async def _flow_of(
@@ -190,6 +215,24 @@ async def _started_by(
     )
 
 
+def _back_page(touch: TouchFlow) -> str:
+    """The console page of the touch: the request, the run approval or the grants page (#6220)."""
+    if touch.grant_card:
+        return GRANT_TOUCH_URL
+    if touch.run_approval:
+        return run_touch_page(touch.request_id)
+    return touch_page(touch.request_id)
+
+
+def _finish_path(touch: TouchFlow) -> str:
+    """The path of the next step, the one that saves the decision."""
+    if touch.grant_card:
+        return f"{GRANT_TOUCH_URL}/touch/finish"
+    if touch.run_approval:
+        return f"{run_touch_page(touch.request_id)}/touch/finish"
+    return f"/ui/approvals/{touch.request_id}/touch/finish"
+
+
 async def handle_touch_callback(request: Request, *, state: str, idp_error: str | None) -> Response:
     """The return from Keycloak: check the passkey touch, and save no decision.
 
@@ -212,17 +255,21 @@ async def handle_touch_callback(request: Request, *, state: str, idp_error: str 
     session = await _started_by(request, touch, session_id)
     if session is None:
         return RedirectResponse(
-            url=login_location(touch_page(touch.request_id)), status_code=status.HTTP_302_FOUND
+            url=login_location(_back_page(touch)), status_code=status.HTTP_302_FOUND
         )
     await require_ui_operator(request, session)
     operator = await _routes._resolve_operator(session)
-    result, nonce = await _touch_result(
+    result, nonce, presence = await _touch_result(
         request, pending=pending, state=state, idp_error=idp_error, operator=operator
     )
     # The code is used up, so its verifier is not kept.
     await get_verifier_store().put_back(
         state,
-        replace(pending, code_verifier="", touch=replace(touch, result=result, nonce=nonce)),
+        replace(
+            pending,
+            code_verifier="",
+            touch=replace(touch, result=result, nonce=nonce, presence=presence),
+        ),
     )
     log.info(
         "ui_approval_touch_checked",
@@ -234,7 +281,7 @@ async def handle_touch_callback(request: Request, *, state: str, idp_error: str 
     response = get_templates().TemplateResponse(
         request,
         "approvals/touch_return.html",
-        {"request_id": str(touch.request_id), "state": state},
+        {"finish_url": f"{_finish_path(touch)}?state={quote(state, safe='')}"},
     )
     response.headers["cache-control"] = "no-store"
     return response
@@ -253,9 +300,13 @@ async def finish_touch(
        ``400``. The flow is gone after this step in every case.
     2. Compare the sessions. A session that did not start the touch is a
        ``403``: nothing is saved and nothing is approved.
-    3. Approve with the sign-in check of today, in one transaction with
-       the mark on the challenge. The result of the touch goes on the
-       audit row. A failed touch does not stop the approve.
+    3. Approve in one transaction with the mark on the challenge. With
+       ``observe`` the sign-in check of today decides: the result of the
+       touch goes on the audit row, and a failed touch does not stop the
+       approve. With ``required`` (#6216) the approve records the touch
+       as its proof (method ``passkey_touch``, presence and binding), and
+       ``approve_request`` refuses it without a good touch for this
+       request.
     4. Approved: send the browser to the result page. Not approved: show
        the result page at once, with the reason and the HTTP status of the
        refusal (``401``, ``403`` or ``409``). When the login that asked is
@@ -263,7 +314,7 @@ async def finish_touch(
        sentence of the approve dialog: the request waits.
     """
     _pending, touch, session_id = await _flow_of(request, state, checked=True)
-    if touch.request_id != request_id:
+    if touch.grant_card or touch.run_approval or touch.request_id != request_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=AUTHORIZATION_STATE_EXPIRED_DETAIL
         )
@@ -275,13 +326,24 @@ async def finish_touch(
     recorded = [touch.result]
 
     async def _record(db_session: AsyncSession, auth: ApprovalAuth) -> ApprovalAuth:
+        challenge = None
         if recorded[0] == TOUCH_OK:
             try:
-                await use_touch(
+                challenge = await use_touch(
                     db_session, touch.challenge_id, operator=operator, nonce=touch.nonce
                 )
             except TouchChallengeError as exc:
                 recorded[0] = exc.reason
+        if get_settings().approval_presence_touch == "required":
+            if challenge is None or touch.presence is None:
+                # No proof of a touch: approve_request refuses the approve.
+                return auth
+            return replace(
+                auth,
+                method="passkey_touch",
+                presence=touch.presence,
+                binding=touch_binding(challenge),
+            )
         return replace(
             auth,
             presence_observe={"result": recorded[0], "challenge_id": str(touch.challenge_id)},
@@ -311,6 +373,8 @@ async def finish_touch(
         refused = exc.status_code
         if isinstance(exc.__cause__, ApprovalAskerBlockedError):
             refused_text = str(exc.detail)
+        elif isinstance(exc.__cause__, ApprovalTouchRequiredError):
+            refused_text = TOUCH_NOT_APPROVED_TEXT
     log.info(
         "ui_approval_touch_done",
         approval_request_id=str(request_id),

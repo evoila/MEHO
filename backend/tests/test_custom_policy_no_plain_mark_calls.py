@@ -485,4 +485,5 @@ async def test_contract_search_and_preview_show_the_level_the_gate_uses() -> Non
     )
     assert (preview["status"], preview["policy_verdict"]) == ("ok", "needs-approval"), preview
     assert preview["preview_hash"], preview
-    assert preview["safety_level"] == level, preview
+    # The preview shows the level in force, as the card holds it, and the row's own level (#8077).
+    assert (preview["safety_level"], preview["registered_level"]) == ("dangerous", level), preview

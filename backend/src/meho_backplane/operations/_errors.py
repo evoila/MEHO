@@ -1783,6 +1783,7 @@ def result_composite_terminal_error(
     duration_ms: float,
     handle: ResultHandle | None = None,
     delivery: Literal["complete", "partial", "unavailable"] | None = None,
+    remediation: str | None = None,
 ) -> OperationResult:
     """A composite handler's terminal-error envelope mapped to a dispatch error (#3809).
 
@@ -1811,7 +1812,16 @@ def result_composite_terminal_error(
     success payload gets. ``None`` + ``delivery="unavailable"`` when the
     reducer failed — the operation stays an error and the unbounded envelope
     is not shipped inline.
+
+    *remediation* is the ``guidance`` the envelope names, what to do next
+    (#7623). It goes into ``extras["remediation"]``, the same key a raised
+    error with its own next step sets (:func:`result_connector_error`). So
+    the audit row of the run keeps it, and the caller reads it also when
+    the envelope is behind *handle*.
     """
+    extras: dict[str, Any] = {"error_code": error_code}
+    if remediation:
+        extras["remediation"] = _sanitize_free_text(remediation, cap=_UPSTREAM_MESSAGE_CAP)
     return OperationResult(
         status="error",
         op_id=op_id,
@@ -1820,7 +1830,7 @@ def result_composite_terminal_error(
         duration_ms=duration_ms,
         handle=handle,
         delivery=delivery,
-        extras={"error_code": error_code},
+        extras=extras,
     )
 
 

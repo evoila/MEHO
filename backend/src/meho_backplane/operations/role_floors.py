@@ -116,6 +116,13 @@ _ROLE_ORDER: tuple[TenantRole, ...] = (
     TenantRole.TENANT_ADMIN,
 )
 
+#: The name of each role as people see it in MEHO.
+_ROLE_NAMES: Final[dict[TenantRole, str]] = {
+    TenantRole.READ_ONLY: "Reader",
+    TenantRole.OPERATOR: "Operator",
+    TenantRole.TENANT_ADMIN: "Admin",
+}
+
 
 def register_role_floor(op_id: str, role: TenantRole) -> None:
     """Record that a person needs at least *role* to run *op_id*."""
@@ -131,12 +138,12 @@ def role_floor_denial(op_id: str, role: TenantRole) -> str | None:
     """Why *role* may not run *op_id*, or ``None`` when it may.
 
     The text names the operation, the role it needs and the caller's role,
-    so the caller can tell whom to ask.
+    as people see the roles, so the caller can tell whom to ask.
     """
     floor = _FLOORS.get(op_id)
     if floor is None or _ROLE_ORDER.index(role) >= _ROLE_ORDER.index(floor):
         return None
-    return f"{op_id} needs the {floor.value} role; your role is {role.value}"
+    return f"{op_id} needs the {_ROLE_NAMES[floor]} role; your role is {_ROLE_NAMES[role]}"
 
 
 def asker_floor_denial(op_id: str, operator: Operator) -> str | None:
@@ -178,8 +185,10 @@ def reader_change_refusal(role: TenantRole, *, is_change: bool) -> str | None:
     return None
 
 
-def asks_for_change(descriptor: EndpointDescriptor, params: dict[str, Any] | None) -> bool:
-    """True when a call of *descriptor* would not run at once as a plain read.
+async def asks_for_change(
+    tenant_id: Any, descriptor: EndpointDescriptor, params: dict[str, Any] | None
+) -> bool:
+    """True when a call of *descriptor* by *tenant_id* would not run at once as a plain read.
 
     That is a call at any risk level above ``safe`` (a write, a delete, a
     multi-step operation that changes something), an operation that always
@@ -217,7 +226,7 @@ def asks_for_change(descriptor: EndpointDescriptor, params: dict[str, Any] | Non
                 is_rights_change_op(op_id)
                 or params_write_credential(op_id, params)
                 or _stored_facts_change(descriptor)
-                or _steps_ask_for_change(descriptor)
+                or await _steps_ask_for_change(tenant_id, descriptor)
             )
         return True
     if getattr(descriptor, "policy_always_wait", False):
@@ -230,7 +239,7 @@ def asks_for_change(descriptor: EndpointDescriptor, params: dict[str, Any] | Non
         return True
     if is_rights_change_op(op_id) or params_write_credential(op_id, params):
         return True
-    return _stored_facts_change(descriptor) or _steps_ask_for_change(descriptor)
+    return _stored_facts_change(descriptor) or await _steps_ask_for_change(tenant_id, descriptor)
 
 
 #: The stored credential facts of a row that stores or makes a credential.
@@ -252,7 +261,7 @@ def _stored_facts_change(descriptor: EndpointDescriptor) -> bool:
     return facts.changes_rights is True or facts.credential in _CREDENTIAL_CHANGES
 
 
-def _steps_ask_for_change(descriptor: EndpointDescriptor) -> bool:
+async def _steps_ask_for_change(tenant_id: Any, descriptor: EndpointDescriptor) -> bool:
     """True for a multi-step operation with a step list that is not all declared reads.
 
     The operation's own stored facts must say no change
@@ -293,7 +302,7 @@ def _steps_ask_for_change(descriptor: EndpointDescriptor) -> bool:
         if surface.connector_id != connector_id:
             return True
         for step in surface.sub_op_ids:
-            if not is_declared_read(connector_id, step):
+            if not await is_declared_read(tenant_id, connector_id, step):
                 return True
             if step in seen:
                 continue
@@ -302,7 +311,7 @@ def _steps_ask_for_change(descriptor: EndpointDescriptor) -> bool:
     return False
 
 
-def reader_change_denial(
+async def reader_change_denial(
     operator: Operator, descriptor: EndpointDescriptor, params: dict[str, Any] | None
 ) -> str | None:
     """The deny reason when a Reader asks for a change, or ``None``.
@@ -316,11 +325,13 @@ def reader_change_denial(
     role = operator.effective_tenant_role
     if role is not TenantRole.READ_ONLY:
         return None
-    sentence = reader_change_refusal(role, is_change=asks_for_change(descriptor, params))
+    sentence = reader_change_refusal(
+        role, is_change=await asks_for_change(operator.tenant_id, descriptor, params)
+    )
     return None if sentence is None else f"{READER_CHANGE_CODE}: {sentence}"
 
 
-def requester_change_denial(
+async def requester_change_denial(
     descriptor: EndpointDescriptor, params: dict[str, Any] | None
 ) -> str | None:
     """The deny reason for a step that the Reader who asked may not run, or ``None``.
@@ -340,7 +351,7 @@ def requester_change_denial(
     requester = approved_agent_requester()
     if requester is None or requester[0] is None:
         return None
-    return reader_change_denial(requester[0], descriptor, params)
+    return await reader_change_denial(requester[0], descriptor, params)
 
 
 #: The op classes that change something (a read is not one).

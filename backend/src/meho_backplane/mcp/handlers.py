@@ -119,7 +119,6 @@ from meho_backplane.mcp.registry import (
     get_resource_for_uri,
     get_tool,
     has_addon_gated_tools,
-    plain_role_refusal,
     redacted_audit_uri,
     role_at_least,
     surface_visible,
@@ -441,6 +440,8 @@ async def handle_tools_call(
     # The dispatcher notes the class of the row it runs (``call_operation``).
     ran_class = RanOpClass()
     ran_class_token = ran_op_class_var.set(ran_class)
+    # The tool says whether its row is the row of an audit query.
+    audit_query = False
 
     try:
         if not isinstance(name, str) or not name:
@@ -448,6 +449,9 @@ async def handle_tools_call(
             raise McpInvalidParamsError("tools/call: missing or empty 'name'")
         if not isinstance(arguments, dict):
             status_code = 400
+            # A refused call of an audit query tool is still the row of an
+            # audit query, so read the tool's flag before refusing.
+            audit_query = _visible_tool_audit_query(name, operator)
             raise McpInvalidParamsError("tools/call: 'arguments' must be an object")
 
         audit_payload["params_hash"] = compute_audit_params_hash(arguments)
@@ -474,6 +478,7 @@ async def handle_tools_call(
         # The tool as tools/list shows it to this session under the current
         # settings, so the input check below uses the listed schema.
         defn = tool_for_settings(defn, operator)
+        audit_query = defn.audit_query
         # Request usage (#3734): label the request with the registered tool.
         note_request_route(f"tool:{name}")
         audit_payload["op_class"] = resolve_op_class(name, defn.op_class)
@@ -490,9 +495,11 @@ async def handle_tools_call(
                 actual=operator.effective_tenant_role,
             )
             status_code = 403
-            raise McpInvalidParamsError(
-                await _role_refusal_message(name, defn, operator, arguments)
-            )
+            raise McpInvalidParamsError(tool_role_refusal(name, defn, operator))
+        reader_change = await _reader_call_refusal(name, operator, arguments)
+        if reader_change is not None:
+            status_code = 403
+            raise McpInvalidParamsError(reader_change)
 
         # Capability gate (G4.5-T1): the tool's required_capability gates
         # invocation too, not just listing. all_tools_for already hides a
@@ -720,6 +727,7 @@ async def handle_tools_call(
                     status_code=status_code,
                     duration_ms=(time.monotonic() - start) * 1000,
                     ran_op_class=ran_class.op_class,
+                    audit_query=audit_query,
                 )
         finally:
             close_classified_record_scope(record_scope)
@@ -769,12 +777,15 @@ async def _write_tool_call_row(
     request_override: Literal["full"] | None,
     status_code: int,
     duration_ms: float,
+    audit_query: bool,
     ran_op_class: str | None = None,
 ) -> None:
     """Write the ``tools/call`` wrapper row.
 
     *ran_op_class* is the class of the row the dispatcher ran for a
     ``call_operation`` (it can be another version than the one named).
+    *audit_query* is what the tool's registration says
+    (``ToolDefinition.audit_query``).
 
     No Broadcast event is published: the feed carries deliberate agent
     announcements only (#3758). The audit row is the record.
@@ -920,6 +931,7 @@ async def _write_tool_call_row(
             status_code=status_code,
             duration_ms=duration_ms,
             payload=audit_payload,
+            audit_query=audit_query,
             # #4672: the tool row and the operation rows the tool wrote
             # share one request id, like the REST wrapper row does.
             request_id=current_request_id(),
@@ -955,27 +967,38 @@ def _decision_status(status_code: int, *, handler_rejected: bool) -> int:
     return 400 if handler_rejected else status_code
 
 
-async def _role_refusal_message(
-    name: str, defn: ToolDefinition, operator: Operator, arguments: dict[str, Any]
-) -> str:
-    """The error text when *operator*'s role is below the tool's role.
+async def _reader_call_refusal(
+    name: str, operator: Operator, arguments: dict[str, Any]
+) -> str | None:
+    """The error text when a Reader's ``call_operation`` asks for a change, or ``None``.
 
-    A Reader who calls a write tool gets the code and the plain sentence
-    (:func:`~meho_backplane.mcp.registry.tool_role_refusal`). For
-    ``call_operation`` the answer depends on the operation, so it is looked
-    up first (:func:`~meho_backplane.operations.reader_call.reader_call_refusal`):
-    a change gets the sentence; a plain read or an operation that cannot be
-    found gets ``forbidden: 'call_operation' requires a higher role``.
+    Every role may call ``call_operation``; the policy gate then decides. A
+    Reader's change is refused here already, the same way as on the REST
+    call route (:func:`~meho_backplane.operations.reader_call.reader_call_refusal`),
+    so MEHO stores nothing and runs nothing. A read, and an operation that
+    cannot be found, go on to the call.
     """
     if name != "call_operation":
-        return tool_role_refusal(name, defn, operator)
+        return None
     from meho_backplane.operations.reader_call import reader_call_refusal
     from meho_backplane.operations.role_floors import READER_CHANGE_CODE
 
     sentence = await reader_call_refusal(operator, arguments)
-    if sentence is not None:
-        return f"{READER_CHANGE_CODE}: {sentence}"
-    return plain_role_refusal(name)
+    return None if sentence is None else f"{READER_CHANGE_CODE}: {sentence}"
+
+
+def _visible_tool_audit_query(name: str, operator: Operator) -> bool:
+    """Return the ``audit_query`` flag of the tool *name* as this session sees it.
+
+    The same lookup as the ``tools/call`` path: a human-only, unknown or
+    hidden tool says ``False``.
+    """
+    if human_only_remediation(name) is not None:
+        return False
+    entry = get_tool(name)
+    if entry is None or not tool_visible_for_settings(entry[0]):
+        return False
+    return tool_for_settings(entry[0], operator).audit_query
 
 
 def _operator_meets_required_role(
@@ -1244,6 +1267,7 @@ async def _write_resource_read_row(
             status_code=status_code,
             duration_ms=duration_ms,
             payload=audit_payload,
+            audit_query=False,
         )
     except Exception:
         _log.exception(

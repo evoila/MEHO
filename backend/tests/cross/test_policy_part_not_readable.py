@@ -49,7 +49,7 @@ from meho_backplane.operations.approval_queue import (
     resume_dispatch_after_approval,
 )
 from meho_backplane.operations.approved_run_rights import (
-    approved_call_refusal_on,
+    approved_run_refusal,
     bind_approved_run,
 )
 from meho_backplane.operations.dispatcher import dispatch
@@ -332,7 +332,7 @@ def test_explain_says_that_the_stored_policy_cannot_be_read_and_who_repairs_it()
 
 
 def _check_on_the_target(request_id: uuid.UUID) -> Any:
-    """The check of an approved call on the object it changes, as a handler runs it."""
+    """The check of an approved call, as the dispatcher runs it before the handler."""
 
     async def _do() -> Any:
         async with get_sessionmaker()() as session:
@@ -344,13 +344,14 @@ def _check_on_the_target(request_id: uuid.UUID) -> Any:
             ).scalar_one()
         assert request is not None
         with bind_approved_run(request):
-            return await approved_call_refusal_on(
+            return await approved_run_refusal(
                 operator=_operator(),
                 requester_runs=True,
                 descriptor=descriptor,
                 connector_id=CONNECTOR,
                 target=None,
                 params=PARAMS,
+                preview_hash=None,
             )
 
     return asyncio.run(_do())
@@ -518,6 +519,7 @@ _READER_CALLERS: dict[tuple[str, str], str] = {
     ("checks/runner.py", "_safe_tier_floor"): "no Sensor tick starts",
     ("gateway/assignment_service.py", "_stored_policy_not_readable"): "no runner work is issued",
     ("agent/invocation.py", "_stored_policy_not_readable"): "no scheduled run starts",
+    ("operations/run_approval_notes.py", "_policy_rule_note"): "a note: each call waits",
 }
 
 

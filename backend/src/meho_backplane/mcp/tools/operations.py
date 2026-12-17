@@ -13,10 +13,12 @@ the G0.5 tool registry:
   ``endpoint_descriptor`` rows. The agent's primary discovery tool.
   ``required_role=OPERATOR``.
 * ``call_operation`` -- invoke the dispatcher for a resolved op_id.
-  ``required_role=OPERATOR``.
+  ``required_role=READ_ONLY``: every role may call, and the policy gate
+  decides. A Reader's change is refused before the gate.
 * ``preview_operation`` -- resolve the same op + target + params a
   ``call_operation`` would, and return the literal would-be HTTP
-  request (for ingested HTTP operations) without dispatching it. ``required_role=OPERATOR``.
+  request (for ingested HTTP operations) without dispatching it.
+  ``required_role=READ_ONLY``: the policy gate decides, as for a call.
 
 Tool descriptions are load-bearing
 ==================================
@@ -1015,7 +1017,7 @@ register_mcp_tool(
             },
             "required": ["status", "op_id", "duration_ms"],
         },
-        required_role=TenantRole.OPERATOR,
+        required_role=TenantRole.READ_ONLY,
         # G0.15-T3 #1212 — finding 1: ``call_operation`` is a tool-call
         # envelope, not a domain operation. The actual mutation /
         # read-class of the inner op lives on the DISPATCH row the
@@ -1185,18 +1187,28 @@ register_mcp_tool(
                 "safety_level": {
                     "type": "string",
                     "description": (
-                        "The op's risk level: safe, caution, dangerous, or "
-                        "destructive. Present on every preview whose op "
-                        "resolved (every status except unknown_op / "
-                        "unknown_connector)."
+                        "The risk level MEHO decides this call at: safe, "
+                        "caution, dangerous, or destructive. It is the level "
+                        "in force, never below `registered_level` (a "
+                        "multi-step operation with a write step counts at "
+                        "least dangerous), also when the call runs at once. "
+                        "Present on every preview whose op resolved (every "
+                        "status except unknown_op / unknown_connector)."
+                    ),
+                },
+                "registered_level": {
+                    "type": "string",
+                    "description": (
+                        "The risk level of the operation's own registered "
+                        "row. Present whenever `safety_level` is."
                     ),
                 },
                 "requires_approval": {
                     "type": "boolean",
                     "description": (
-                        "True when the op is marked as needing a human "
-                        "approval before it runs. Present whenever "
-                        "`safety_level` is."
+                        "True when this call waits for approval: the same "
+                        "answer as `policy_verdict` needs-approval. Present "
+                        "whenever `safety_level` is."
                     ),
                 },
                 "policy_verdict": {
@@ -1245,7 +1257,7 @@ register_mcp_tool(
             },
             "required": ["status", "op_id", "connector_id"],
         },
-        required_role=TenantRole.OPERATOR,
+        required_role=TenantRole.READ_ONLY,
         # A read-only request-shape inspection. No dispatch, no audit row
         # for the operation, no mutation (the tool call itself gets the
         # usual MCP request row) -- ``"read"`` matches the actual op-class (unlike

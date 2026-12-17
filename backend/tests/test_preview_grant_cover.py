@@ -41,13 +41,13 @@ from meho_backplane.db.models import (
 from meho_backplane.operations import _preview_steps, reset_dispatcher_caches
 from meho_backplane.operations._preview import PreviewContext, register_preview_builder
 from meho_backplane.operations._preview_steps import preview_step_verdict
-from meho_backplane.operations.declared_effects import record_declared_effect
 from meho_backplane.operations.governed_subops import (
     register_governed_subops,
 )
 from meho_backplane.operations.meta_tools import preview_operation
 from meho_backplane.operations.typed_register import register_composite_operation
 from meho_backplane.settings import get_settings
+from tests._declared_rows import store_step_row
 from tests._grant_rows import grant_use_rows, seed_grant_row, soon
 from tests._oidc_jwt_helpers import DEFAULT_TENANT_ID
 from tests._step_lists import own_step_lists
@@ -281,9 +281,7 @@ async def test_step_check_skips_reads_and_reports_waiting_and_denied_steps(
     )
     # The two read steps declare the effect "read" and no change; the write step declares none.
     for read_step in ("GET:/things/{id}", "head:/things/{id}"):
-        record_declared_effect(
-            _STEP_CONNECTOR, read_step, "read", changes_rights=False, credential="none"
-        )
+        await store_step_row(_STEP_CONNECTOR, read_step, "read")
     seen: list[str] = []
     answer = {"verdict": PermissionVerdict.NEEDS_APPROVAL}
 

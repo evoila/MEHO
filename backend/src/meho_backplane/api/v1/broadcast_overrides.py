@@ -221,6 +221,7 @@ def _bind_list_audit() -> None:
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_ID_LIST,
         audit_op_class="read",
+        row_is_audit_query=False,
     )
 
 
@@ -236,6 +237,7 @@ def _bind_set_audit(*, override_id: uuid.UUID, pattern: str, detail: str) -> Non
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_ID_SET,
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_override_op="set",
         audit_override_id=str(override_id),
         audit_override_pattern=pattern,
@@ -248,6 +250,7 @@ def _bind_remove_audit(*, override_id: uuid.UUID) -> None:
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_ID_REMOVE,
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_override_op="remove",
         audit_override_id=str(override_id),
     )

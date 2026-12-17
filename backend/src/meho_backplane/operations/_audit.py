@@ -60,7 +60,7 @@ from meho_backplane.operations.audit_row_safe import (
     storable_and_changed,
 )
 from meho_backplane.operations.caller_gone import caller_gone_at
-from meho_backplane.operations.op_class_of import descriptor_op_class
+from meho_backplane.operations.op_class_of import descriptor_op_class, is_audit_query_op
 from meho_backplane.policy.stamp import RuleStamp, refused_rule
 from meho_backplane.request_usage.collector import current_request_id
 from meho_backplane.work_ref import normalize_work_ref
@@ -947,6 +947,7 @@ async def write_audit_row(
             raw_payload=raw_payload,
             redaction_manifest=redaction_manifest,
             error_extras=error_extras,
+            audit_query=is_audit_query_op(descriptor.op_id),
         ),
         audit_id=audit_id,
     )
@@ -987,23 +988,30 @@ async def _store_row(
     raw_payload: Any | None,
     redaction_manifest: list[dict[str, Any]] | None,
     error_extras: dict[str, Any] | None,
+    audit_query: bool,
 ) -> None:
-    """Store the full row; store the short row when the database refuses it (#6452)."""
+    """Store the full row; store the short row when the database refuses it (#6452).
+
+    *audit_query* says whether the row is the row of an audit query: then it
+    gets no ``caller`` block (:mod:`meho_backplane.auth.caller_record`).
+    """
     try:
         async with get_sessionmaker()() as session:
             await _apply_principal_name(session, operator, core, payload)
             apply_client_block(core, operator)
             apply_client_block(payload, operator)
-            apply_caller_block(core, operator)
-            apply_caller_block(payload, operator)
+            apply_caller_block(core, operator, audit_query=audit_query)
+            apply_caller_block(payload, operator, audit_query=audit_query)
             columns, changed = _storable_columns(payload, raw_payload, redaction_manifest)
-            session.add(AuditLog(**row_fields, event_class=event_class, **columns))
+            session.add(
+                AuditLog(**row_fields, event_class=event_class, audit_query=audit_query, **columns)
+            )
             await session.commit()
     except Exception as exc:
         if is_database_unreachable(exc):
             raise
         short = short_row_payload(exc, core, error_extras=error_extras, payload=payload)
-        await _write_short_row(row_fields, event_class, short, exc)
+        await _write_short_row(row_fields, event_class, short, exc, audit_query=audit_query)
         return
     if changed:
         AUDIT_TEXT_CHANGED_TOTAL.inc()
@@ -1041,6 +1049,8 @@ async def _write_short_row(
     event_class: AuditEventClass,
     short_payload: dict[str, Any],
     cause: BaseException,
+    *,
+    audit_query: bool,
 ) -> None:
     """Store the short row when the full row of a call could not be stored (#6452).
 
@@ -1065,7 +1075,14 @@ async def _write_short_row(
     columns, changed = _storable_columns(short_payload, None, None)
     columns["payload"][FULL_ROW_LOST] = {"error_class": error_class}
     async with get_sessionmaker()() as session:
-        session.add(AuditLog(**row_fields, event_class=event_class, payload=columns["payload"]))
+        session.add(
+            AuditLog(
+                **row_fields,
+                event_class=event_class,
+                audit_query=audit_query,
+                payload=columns["payload"],
+            )
+        )
         await session.commit()
     if changed:
         AUDIT_TEXT_CHANGED_TOTAL.inc()

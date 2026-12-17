@@ -305,7 +305,7 @@ def test_a_login_with_the_role_of_a_reader_approves_no_target_operation(
     # The role check inside targets.remove and targets.probe is not reached
     # here: no door that asks for an operation brings a login with the Reader
     # role to it. POST /api/v1/operations/call refuses the Reader first
-    # (require_operator_for_call), call_operation over MCP refuses it by the
+    # (require_call_role), call_operation over MCP refuses it by the
     # tool's role, the console call answers operator_required, and the
     # approve step refuses it (this test). So this test checks the approve
     # step, and the target stays as it is.

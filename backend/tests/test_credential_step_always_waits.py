@@ -236,6 +236,9 @@ _CALLERS = ["token", "web-console", "agent", "service", "hosted"]
 
 
 async def _run_as(caller: str, level: str) -> OperationResult:
+    # The plain step's stored row, as an install has one: without it the
+    # step gate counts the step at least ``dangerous`` (#7998).
+    await h.store_step_rows(s.CONNECTOR_ID, (s.PLAIN_STEP,), level=level)
     if caller == "hosted":
         return await _run(_login(), s.PLAIN_STEP, level, hosted=True)
     if caller in _NOT_A_PERSON:

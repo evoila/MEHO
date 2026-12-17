@@ -51,7 +51,7 @@ from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
 from meho_backplane.op_classes import _DECLARED, declare_op_classes
-from meho_backplane.operations import declared_effects, dispatch, governed_subops
+from meho_backplane.operations import dispatch, governed_subops
 from meho_backplane.operations.governed_subops import (
     governed_subops_for,
     register_governed_subops,
@@ -66,6 +66,7 @@ from tests import _composite_wait_audit_helpers as h
 from tests import _credential_step_always_waits_helpers as s
 from tests._agent_grants import give_read_everything
 from tests._composite_wait_audit_helpers import NoOpVaultConnector
+from tests._declared_rows import store_step_row
 from tests.test_agent_grant_required import _AGENT, _TENANT, _reset_state, stub_embedding_service
 from tests.test_approved_run_rights import _required_settings_env, _token
 from tests.test_reader_change_refused import _ANSWER, _REST_BODY, _mcp_call, client, mcp_as
@@ -82,7 +83,6 @@ _READ_STEPS["plain_name"] = "vault.standin.step.config"
 _LISTED_STEPS = {**_CHANGE_STEPS, **_READ_STEPS}
 _LEVELS = ["safe", "caution"]
 _LOGINS = ["agent", "hosted"]
-_PLAIN_FORBIDDEN = "forbidden: 'call_operation' requires a higher role"
 
 
 @pytest.fixture(autouse=True)
@@ -239,8 +239,8 @@ async def test_an_operator_run_with_a_listed_read_step_runs_at_once(
 ) -> None:
     step = _READ_STEPS["list_name"]
     # A declared read, as a real read step is: the operation has no write step.
-    monkeypatch.setitem(declared_effects._READS, (s.CONNECTOR_ID, step), True)
     await _list(step)
+    await store_step_row(s.CONNECTOR_ID, step, "read")
 
     result = await _run(login, TenantRole.OPERATOR, step, "safe")
 
@@ -313,21 +313,28 @@ async def test_a_reader_agent_rest_call_gets_the_code_and_the_sentence(
     assert s.sent == []
 
 
-async def test_a_reader_agent_rest_call_with_no_step_list_keeps_its_answer(
+async def test_a_reader_agent_rest_call_with_no_step_list_refuses_the_change_step(
     client: tuple[httpx.AsyncClient, Any],
 ) -> None:
+    """The ``safe`` operation passes the door; the call refuses its change step."""
     ac, key = client
     headers = _token(key, "reader-agent", role=TenantRole.READ_ONLY, kind="agent", client_id=_AGENT)
 
     response = await ac.post(
         "/api/v1/operations/call",
-        json={"connector_id": s.CONNECTOR_ID, "op_id": s.COMPOSITE_OP_ID, "params": {}},
+        json={
+            "connector_id": s.CONNECTOR_ID,
+            "op_id": s.COMPOSITE_OP_ID,
+            "params": {"step": _CLASS_STEP, "level": "safe"},
+        },
         headers=headers,
     )
 
-    assert response.status_code == 403, response.text
-    assert response.json() != _REST_BODY
-    assert response.json()["detail"] == READER_CHANGE_CODE
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] != "ok", response.text
+    assert _ANSWER in str(response.json()["error"]), response.text
+    assert await _requests() == []
+    assert s.sent == []
 
 
 def _reader_agent() -> Operator:
@@ -357,19 +364,28 @@ async def test_a_reader_agent_mcp_call_gets_the_code_and_the_sentence(
     assert s.sent == []
 
 
-async def test_a_reader_agent_mcp_call_with_no_step_list_keeps_its_answer(
+async def test_a_reader_agent_mcp_call_with_no_step_list_refuses_the_change_step(
     client: tuple[httpx.AsyncClient, Any], mcp_as: Callable[[Operator], None]
 ) -> None:
+    """The ``safe`` operation passes the door; the call refuses its change step."""
     ac, _ = client
     mcp_as(_reader_agent())
 
     body = await _mcp_call(
         ac,
         "call_operation",
-        {"connector_id": s.CONNECTOR_ID, "op_id": s.COMPOSITE_OP_ID, "params": {}},
+        {
+            "connector_id": s.CONNECTOR_ID,
+            "op_id": s.COMPOSITE_OP_ID,
+            "params": {"step": _CLASS_STEP, "level": "safe"},
+        },
     )
 
-    assert body["error"]["message"] == _PLAIN_FORBIDDEN, body
+    content = body["result"]["structuredContent"]
+    assert content["status"] != "ok", body
+    assert _ANSWER in str(content["error"]), body
+    assert await _requests() == []
+    assert s.sent == []
 
 
 # --- The guard over the operations the core registers -------------------------------------
@@ -395,14 +411,15 @@ async def _reads_lost_to_a_step_list() -> list[str]:
         rows = (await session.execute(stmt)).scalars().all()
     assert rows, "the core registered no operation"
     listed = [row for row in rows if governed_subops_for(row.op_id)]
-    return sorted(
+    lost = [
         row.op_id
         for row in listed
-        if not _asks_for_change_without_its_list(row) and asks_for_change(row, {})
-    )
+        if not await _asks_for_change_without_its_list(row) and await asks_for_change(None, row, {})
+    ]
+    return sorted(lost)
 
 
-def _asks_for_change_without_its_list(row: EndpointDescriptor) -> bool:
+async def _asks_for_change_without_its_list(row: EndpointDescriptor) -> bool:
     """Judge *row* by its own class and level, as if it had no step list.
 
     With a step list, a multi-step row counts as a change unless the row
@@ -411,7 +428,7 @@ def _asks_for_change_without_its_list(row: EndpointDescriptor) -> bool:
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(governed_subops, "governed_subops_for", lambda _op_id: ())
-        return asks_for_change(row, {})
+        return await asks_for_change(None, row, {})
 
 
 @pytest.mark.usefixtures("_own_catalog_snapshot")
@@ -430,7 +447,7 @@ async def test_the_guard_names_a_read_with_a_step_list(stub_embedding_service: A
         stmt = select(EndpointDescriptor).where(EndpointDescriptor.tenant_id.is_(None))
         rows = (await session.execute(stmt)).scalars().all()
     reads = [row for row in rows if not governed_subops_for(row.op_id)]
-    reads = [row for row in reads if not asks_for_change(row, {})]
+    reads = [row for row in reads if not await asks_for_change(None, row, {})]
     single = next(row for row in reads if row.source_kind != "composite")
     multi_step = next(row for row in reads if row.source_kind == "composite")
 

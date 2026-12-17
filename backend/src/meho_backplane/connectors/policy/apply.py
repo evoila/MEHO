@@ -51,18 +51,19 @@ from meho_backplane.auth.operator import PrincipalKind, is_human_principal
 from meho_backplane.connectors.policy.apply_card import PLANNED_WITH_INSTALL_KEY, with_short_lists
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.operations._preview import approved_preview
+from meho_backplane.operations.approval_queue import load_approve_policy
 from meho_backplane.operations.secondary_target_policy import (
     approved_requester_sub,
     approved_requester_subject,
 )
 from meho_backplane.operations.typed_register import register_typed_operation
-from meho_backplane.policy.document import MAX_POLICY_BYTES
+from meho_backplane.policy.document import MAX_POLICY_BYTES, canonical_sha256
 from meho_backplane.policy.service import (
     POLICY_CHANGED,
     apply_policy,
     build_plan,
     install_limits_sha256,
-    stored_policy_sha256,
+    limits_sha256_of,
 )
 
 if TYPE_CHECKING:
@@ -79,6 +80,7 @@ __all__ = [
     "build_policy_apply_preview",
     "import_named_refusal",
     "import_refusal",
+    "import_refusal_with",
     "install_import_approver_refusal",
     "policy_apply",
     "policy_apply_requester_refusal",
@@ -309,22 +311,36 @@ async def import_named_refusal(
     card: dict[str, Any], params: dict[str, Any], tenant_id: uuid.UUID
 ) -> str | None:
     """The named checks of :func:`import_refusal`, without the compare of the plan."""
+    policy = await load_approve_policy(tenant_id)
+    return import_refusal_with(card, params, policy.install, policy.tenant)
+
+
+def import_refusal_with(
+    card: dict[str, Any], params: dict[str, Any], install: Any, tenant: Any
+) -> str | None:
+    """The named checks of :func:`import_refusal`, with stored policies the caller read.
+
+    *install* and *tenant* are the stored policy files of the install and of
+    the request's tenant, as
+    :func:`~meho_backplane.operations.approval_queue.load_approve_policy`
+    reads them. The approvals list reads them once for the whole page, so
+    it says which imports are out of date without a read per row. Reads
+    nothing.
+    """
     if "scope" not in card:
         return NO_PLAN_NOBODY_APPROVES
     if card.get("mistakes"):
         return f"{PLAN_HAS_MISTAKES} {' '.join(map(str, card['mistakes']))}"
     if card.get("file_sha256") != params.get("file_sha256"):
         return FILE_HASH_DIFFERS
-    scope = card["scope"]
-    async with get_sessionmaker()() as session:
-        now = await stored_policy_sha256(session, scope, tenant_id if scope == "tenant" else None)
-        if params.get("based_on") != now:
-            return POLICY_CHANGED
-        # The key decides, not its value: an empty hash differs from the install's.
-        if PLANNED_WITH_INSTALL_KEY in card and card[
-            PLANNED_WITH_INSTALL_KEY
-        ] != await install_limits_sha256(session):
-            return INSTALL_POLICY_CHANGED
+    stored = install if card["scope"] == "install" else tenant
+    if params.get("based_on") != canonical_sha256(stored):
+        return POLICY_CHANGED
+    # The key decides, not its value: an empty hash differs from the install's.
+    if PLANNED_WITH_INSTALL_KEY in card and card[PLANNED_WITH_INSTALL_KEY] != limits_sha256_of(
+        install
+    ):
+        return INSTALL_POLICY_CHANGED
     return None
 
 

@@ -129,6 +129,9 @@ class RunningOperation:
     #: The payload block ``caller`` of a ``personal_agent`` call, saved when
     #: the call starts (:func:`~meho_backplane.auth.caller_record.apply_caller_block`).
     caller_payload: dict[str, Any] = field(default_factory=dict)
+    #: Whether the call is an audit query, said when the call starts; its
+    #: row then has no ``caller`` block.
+    audit_query: bool = False
 
 
 @dataclass
@@ -212,6 +215,7 @@ async def track_operation(
     approved_run: bool,
     caller: dict[str, Any] | None = None,
     caller_payload: dict[str, Any] | None = None,
+    audit_query: bool = False,
 ) -> AsyncIterator[None]:
     """Keep one top-level operation call in the list of running calls.
 
@@ -236,6 +240,7 @@ async def track_operation(
         work_ref=work_ref_var.get(),
         caller=dict(caller or {}),
         caller_payload=dict(caller_payload or {}),
+        audit_query=audit_query,
     )
     state = _state
     state.running[key] = entry
@@ -340,6 +345,7 @@ def _audit_row(entry: RunningOperation, stopped_at: datetime) -> AuditLog:
         request_id=entry.request_id,
         duration_ms=Decimal(str(round(duration_ms, 2))),
         payload=payload,
+        audit_query=entry.audit_query,
         **entry.caller,
     )
 

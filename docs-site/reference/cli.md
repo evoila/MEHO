@@ -499,6 +499,7 @@ meho approvals approve <id> [<id>...] | --filter-work-ref REF --in-order [flags]
 - `--filter-work-ref` — with --in-order: the change ticket whose pending requests to approve, oldest first
 - `--in-order` — approve every pending request of --filter-work-ref oldest first; stop at the first failure
 - `--json` — emit raw JSON response instead of summary
+- `--no-wait` — for a request that needs a passkey touch: print the touch link and exit, do not wait (one id only)
 - `--reason` — optional rationale for the approval; the command help explains the Instructed-by: layout
 - `--wait` — wait until the approved operation has ended, then print how it ended (asks again every few seconds)
 
@@ -574,6 +575,7 @@ meho approvals runs approve <run-approval-id> [flags]
 - `--backplane` — backplane URL (defaults to the URL from `meho login`)
 - `--confirm` — approve without showing the list and asking
 - `--json` — emit raw RunApprovalRead JSON
+- `--no-wait` — with a passkey touch: print the touch link and exit
 
 #### `meho approvals runs list`
 

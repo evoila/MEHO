@@ -51,6 +51,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Final
 
+from meho_backplane.auth.approval_sign_in import TouchPresence
+
 __all__ = [
     "AUTHORIZATION_FLOW_TTL_SECONDS",
     "MAX_PENDING_FLOWS",
@@ -88,15 +90,29 @@ class TouchFlow:
     ``result`` is ``None`` until Keycloak sent the browser back. Then the
     console checks the touch and keeps the flow with the result: ``ok`` or
     the reason the touch failed. ``nonce`` is the ``nonce`` of the checked
-    ID token. The next step of the console saves the decision with both.
+    ID token. ``presence`` is what the ID token says about a good touch
+    (``acr``, ``amr``, ``auth_time``), ``None`` otherwise. The next step of
+    the console saves the decision with them.
+
+    ``grant_card`` is set only for the touch of a standing grant change
+    (#6220): the canonical text of the change the person saw
+    (:func:`~meho_backplane.operations.grant_touch.grant_card`). Such a
+    flow approves no request; its ``request_id`` is the challenge id.
+
+    ``run_approval`` is true for the touch of a run approval list (#6220):
+    then ``request_id`` is the id of the run approval, and the next step is
+    the one of the run approval page.
     """
 
     challenge_id: uuid.UUID
     request_id: uuid.UUID
     tenant_id: uuid.UUID
     reason: str = ""
+    run_approval: bool = False
     result: str | None = None
     nonce: str = ""
+    presence: TouchPresence | None = None
+    grant_card: str = ""
 
 
 @dataclass(frozen=True)

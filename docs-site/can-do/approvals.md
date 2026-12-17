@@ -49,11 +49,10 @@ More rules:
   by an admin, who may be the person who asked. An admin's own change of
   rights in the web console waits like every other call; the admin then
   approves it there. Stricter rules hold in two cases:
-    - In MEHO's own login realm only a Platform Admin approves a change
-      of rights. The Platform Admin who asked may approve it only when
-      they asked in the web console. When the change can change the
-      sign-in that MEHO asks for before an approval, another Platform
-      Admin must approve it.
+    - In MEHO's own login realm, in `master` and in the target's admin
+      realm only a Platform Admin approves a change of rights. One is
+      enough: the Platform Admin who asked may approve it, also when they
+      asked with a token, the command line, MCP or their own agent.
     - Nobody approves a change that sets the password of their own
       login. Another person must approve it.
   See [Approvals and break-glass](../guides/approvals-and-break-glass.md#changes-of-rights).

@@ -424,7 +424,14 @@ def test_the_policy_change_ops_are_the_policy_operations() -> None:
 
 #: Operations a person approves on each call for a reason that is not a
 #: fixed rule (the connector's per-call mark). They keep that rule as it is.
-_PER_CALL_ONLY = frozenset({"secret.move", "msad.group.add-member", "msad.group.remove-member"})
+_PER_CALL_ONLY = frozenset(
+    {
+        "secret.move",
+        "msad.group.add-member",
+        "msad.group.remove-member",
+        "vault.token.revoke_accessor",
+    }
+)
 
 
 @pytest.mark.asyncio

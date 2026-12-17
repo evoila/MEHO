@@ -218,6 +218,7 @@ async def test_work_ref_var_stamped(
             status_code=200,
             duration_ms=1.0,
             payload={"op_id": "stub.op_call"},
+            audit_query=False,
         )
     finally:
         work_ref_var.reset(token)
@@ -274,6 +275,7 @@ async def test_work_ref_null_when_unset(
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "stub.op_call"},
+        audit_query=False,
     )
 
     chassis_row = await _read_row(db_session, chassis_id)

@@ -185,6 +185,7 @@ async def _write_mcp_row(operator: Operator) -> uuid.UUID:
         status_code=200,
         duration_ms=1.0,
         payload={"op_id": "meho_status", "op_class": "read"},
+        audit_query=False,
     )
 
 
@@ -341,6 +342,7 @@ async def test_a_bound_payload_cannot_set_the_block(switch_on: None) -> None:
             status_code=200,
             duration_ms=1.0,
             payload={"op_id": "meho_status", "client": {"azp": "made-up"}},
+            audit_query=False,
         )
     )
     assert row.payload["client"]["azp"] == "meho-mcp"

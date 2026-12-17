@@ -726,7 +726,7 @@ def test_a_sensor_of_a_read_inside_a_guest_is_refused() -> None:
         op_id="proxmox.api.get",
         params={"path": "nodes/pve1/qemu/100/agent/file-read"},
     )
-    descriptor = SimpleNamespace(safety_level="safe")
+    descriptor = SimpleNamespace(safety_level="safe", op_id="proxmox.api.get")
     with pytest.raises(SensorRequiresNoPersonError) as refused:
         _require_read(payload, descriptor)  # type: ignore[arg-type]
     assert refused.value.error_code == "sensor_requires_safe_operation"
@@ -740,7 +740,7 @@ async def test_a_sensor_of_a_read_inside_a_guest_reads_unknown_and_runs_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def _lookup(**_kwargs: Any) -> Any:
-        return SimpleNamespace(safety_level="safe")
+        return SimpleNamespace(safety_level="safe", op_id="proxmox.api.get")
 
     monkeypatch.setattr(sensor_runner, "lookup_descriptor", _lookup)
     guest = SimpleNamespace(

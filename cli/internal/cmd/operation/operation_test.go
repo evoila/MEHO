@@ -365,6 +365,24 @@ func TestPolicyLine(t *testing.T) {
 			"Risk level: dangerous (registered at caution). This call is refused: " + raised},
 		{"a level word that is not a level", PreviewResult{SafetyLevel: "caution", PolicyVerdict: "needs-approval", PolicyReason: &notALevel},
 			"Risk level: caution. This call waits for approval."},
+		// A backplane that sends the level in force in safety_level and the
+		// row's own level in registered_level (#8077): one case per answer.
+		{"level in force, runs at once",
+			PreviewResult{SafetyLevel: "dangerous", RegisteredLevel: "caution", PolicyVerdict: "auto-execute"},
+			"Risk level: dangerous (registered at caution). This call runs at once."},
+		{"level in force, waits",
+			PreviewResult{SafetyLevel: "dangerous", RegisteredLevel: "caution", PolicyVerdict: "needs-approval", PolicyReason: &raised},
+			"Risk level: dangerous (registered at caution). This call waits for approval."},
+		{"level in force, refused",
+			PreviewResult{SafetyLevel: "dangerous", RegisteredLevel: "caution", PolicyVerdict: "deny", PolicyReason: &reason},
+			"Risk level: dangerous (registered at caution). This call is refused: agent has no grant for this op"},
+		{"level in force is the registered level, no reason",
+			PreviewResult{SafetyLevel: "safe", RegisteredLevel: "safe", PolicyVerdict: "auto-execute"},
+			"Risk level: safe. This call runs at once."},
+		// The new fields win over a level named in the reason text.
+		{"registered level sent, reason names another level",
+			PreviewResult{SafetyLevel: "caution", RegisteredLevel: "caution", PolicyVerdict: "deny", PolicyReason: &raised},
+			"Risk level: caution. This call is refused: " + raised},
 		{"op did not resolve", PreviewResult{Status: "error"}, ""},
 	}
 	for _, tc := range cases {

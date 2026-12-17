@@ -316,6 +316,14 @@ of `docs-site/guides/policy-file.md`.
   not work out the run lists
   (`build_plan(..., runs_at_once=False)`); its mistakes and warnings are
   the same (`backend/tests/test_policy_agent_rules_plan_perf.py`).
+- A request that decides many operations without the card's loads opens
+  `one_request()` (`operations/card_reads.py`; the card opens it too). In
+  it the gate reads the stored policy files once per tenant
+  (`_policy_documents` in `operations/decide_call.py`) and works out the
+  level once per operation and kind of caller, for a call with no target,
+  no params, and no in-memory raise (`_level`). Nothing is kept after the
+  block, so the next request sees a changed policy or level. The approval
+  table and the small-team parity test ask in one request each.
 - The command line (`printAgents` in `cli/internal/cmd/policy/file.go`):
   `meho policy diff` and the import output print `+ agents: <name>`,
   `~ agents: <name>` and `- agents: <name>` (a rule without a readable
@@ -514,6 +522,14 @@ mark of the call's target (`is_high_risk`).
    `inventory` (without its inventory sources of vendor systems), `policy`,
    `secret`, `spaces`, `targets`, `tools` and `topology`. A new package of
    MEHO itself must be added to the package list of that test too.
+6. The raise of an imported change of rights. An operation imported from
+   an API file that declares `changes_rights=True` is `destructive` on
+   every target (`imported_changes_rights`), also when it has no preview,
+   as for the high-risk raise. So no standing grant and no run approval
+   covers it, and a person approves each call. The rule table keeps
+   `dangerous` for a change of rights, so a typed or multi-step operation
+   that declares it keeps its level. The reason is added only when the
+   raise changes the level.
 
 The step reasons in `policy/fixed_rules.py` read `changes_rights` too.
 The decision of a call reads it only through `level_in_force`, with
@@ -677,7 +693,9 @@ What `decide_call` reads, in this order:
 1. **Refusals.** A person below the operation's role floor is refused, in
    the web console and with a token (`model:role_floor`). The role is
    `Operator.effective_tenant_role`: a Platform Admin counts as an Admin
-   in every tenant, so no floor refuses them. An agent login,
+   in every tenant, so no floor refuses them. The refusal names the
+   roles as people see them: `targets.register needs the Admin role;
+   your role is Operator (rule model:role_floor)`. An agent login,
    a service login and a hosted agent run below that role are not refused:
    for them no rule lets the call run (no agent rule, no standing grant,
    no run approval, and not the rule that runs a `safe` call), so the call
@@ -796,7 +814,11 @@ The level of the check is the highest of these (`checked_level` in
 handler will declare for it. Then the stored row of the step's operation
 stands in: its level, its approval flag and its parameter schema. A write
 step, and a step with no stored row, counts at least at `dangerous`. So
-where MEHO cannot tell, the card gets the higher level. A stored step whose
+where MEHO cannot tell, the card gets the higher level. When the step
+runs, the stored row still counts next to what the handler declares: the
+higher level and either approval flag, and a step with no stored row
+counts at least at `dangerous` (#7998). So the step gate never checks a
+step below the level the preview and the card show. A stored step whose
 open row a call raises names `step_raised_when_called` on the operation.
 When the row of the step is above its level in force, the answer of the
 check names `stored_step_level`.
@@ -982,6 +1004,11 @@ registers) and read that.
 The guard reads only the listed modules, and only a read that stands in
 the module itself. When you add a module that decides, add it to
 `DECISION_MODULES`.
+
+`operations/op_policy.py` (the check of an edit of a risk level or an
+approval flag) still reads the class guess and a list of names. It is on a
+short list of its own, `HARD_TO_UNDO_ONLY_MODULES`: the guard checks only
+the `hard_to_undo` rule there.
 
 ## The shipped "small team" file
 

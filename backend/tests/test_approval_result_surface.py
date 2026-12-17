@@ -47,6 +47,7 @@ from meho_backplane.operations._validate import compute_params_hash
 from meho_backplane.operations.approval_queue import (
     ApprovalNotFoundError,
     ResultAccessForbiddenError,
+    approve_request,
     create_pending_request,
     get_request,
     read_approval_result,
@@ -436,3 +437,297 @@ async def test_result_endpoint_non_owner_is_forbidden() -> None:
 
     assert response.status_code == 403, response.text
     assert response.json() == {"detail": "not_request_owner"}
+
+
+# ---------------------------------------------------------------------------
+# An approved run that ends with the operation's own refusal (#7623)
+# ---------------------------------------------------------------------------
+#
+# A multi-step operation waits for approval, a person approves, and its last
+# step is refused: the login lacks a right. The operation answers with a
+# structured refusal (an ``error`` issue, the missing right, and what to do).
+# The one who asked must read the same answer a direct call gets, on REST and
+# on MCP; the audit row of the run keeps the error code and the next step;
+# no made-up secret reaches any of them.
+
+_REFUSAL_OP = "vault.composite.file.read"
+_REFUSAL_CONNECTOR = "vault-1.x"
+_REFUSAL_TARGET = "vault-refusal-7623"
+_MADE_UP_PASSWORD = "made-up-db-password-7623"
+_MADE_UP_TOKEN = "madeUpBearerToken7623abcdef0123456789"
+_GUIDANCE_7623 = (
+    "Give the login the right 'read' on /srv/app/conf, then run the operation "
+    f"again. Nothing was changed. (Authorization: Bearer {_MADE_UP_TOKEN})"
+)
+_APPROVER = Operator(
+    sub="person:approver",
+    name="Approver",
+    email=None,
+    raw_jwt="<test-raw-jwt>",
+    tenant_id=_TENANT_ID,
+    tenant_role=TenantRole.TENANT_ADMIN,
+    principal_kind=PrincipalKind.USER,
+)
+
+
+async def _module_composite_read_refused(
+    operator: Operator, target: Any, params: dict[str, Any]
+) -> dict[str, Any]:
+    """The last step could not read a file: the operation's own structured refusal."""
+    return {
+        "status": "read_refused",
+        "path": "/srv/app/conf",
+        "missing_right": "read on /srv/app/conf",
+        "dbPassword": _MADE_UP_PASSWORD,
+        "issues": [
+            {
+                "category": "permission",
+                "severity": "error",
+                "message": "the login may not read /srv/app/conf",
+            }
+        ],
+        "guidance": _GUIDANCE_7623,
+    }
+
+
+@pytest.fixture
+async def refusal_op() -> AsyncIterator[Any]:
+    """Register the multi-step operation (``caution``: a service caller waits) and its target.
+
+    The shipped Vault connector is registered already; the operation's
+    handler takes no connector, so it is never called.
+    """
+    from datetime import UTC, datetime
+
+    from meho_backplane.db.models import EndpointDescriptor
+    from meho_backplane.db.models import Target as TargetORM
+    from meho_backplane.operations import reset_dispatcher_caches
+    from meho_backplane.retrieval.embedding import EMBEDDING_DIMENSION
+    from meho_backplane.targets.caller_view import WHOLE_TENANT, bound_target_view
+    from meho_backplane.targets.resolver import resolve_target
+
+    reset_dispatcher_caches()
+    now = datetime.now(UTC)
+    async with get_sessionmaker()() as s:
+        s.add(
+            EndpointDescriptor(
+                id=uuid.uuid4(),
+                tenant_id=None,
+                product="vault",
+                version="1.x",
+                impl_id="vault",
+                op_id=_REFUSAL_OP,
+                source_kind="composite",
+                method=None,
+                path=None,
+                handler_ref="tests.test_approval_result_surface._module_composite_read_refused",
+                summary="Read a file in several steps.",
+                description="Multi-step read whose last step is refused.",
+                tags=[],
+                parameter_schema={"type": "object"},
+                response_schema=None,
+                llm_instructions=None,
+                safety_level="caution",
+                requires_approval=False,
+                is_enabled=True,
+                embedding=[0.1] * EMBEDDING_DIMENSION,
+                custom_description=None,
+                custom_notes=None,
+                created_at=now,
+                updated_at=now,
+                changes_rights=False,
+            )
+        )
+        for tenant_id in (_TENANT_ID, _OTHER_TENANT_ID):
+            s.add(
+                TargetORM(
+                    tenant_id=tenant_id,
+                    name=_REFUSAL_TARGET,
+                    aliases=[],
+                    product="vault",
+                    host="vault-refusal.test.invalid",
+                    port=8200,
+                    fqdn=None,
+                    secret_ref="tenants/team-a/vault",
+                    auth_model="shared_service_account",
+                    vpn_required=False,
+                    extras={},
+                    fingerprint={"version": "1.18.0"},
+                    notes="seeded by test_approval_result_surface",
+                )
+            )
+        await s.commit()
+        with bound_target_view(WHOLE_TENANT):
+            target = await resolve_target(s, _TENANT_ID, _REFUSAL_TARGET)
+    yield target
+    reset_dispatcher_caches()
+
+
+async def _park_and_run_refusal(target: Any) -> tuple[uuid.UUID, OperationResult]:
+    """A service caller's call waits; a person approves; MEHO runs it."""
+    from meho_backplane.operations import dispatch
+
+    parked = await dispatch(
+        operator=_make_operator(),
+        connector_id=_REFUSAL_CONNECTOR,
+        op_id=_REFUSAL_OP,
+        target=target,
+        params={"path": "/srv/app/conf"},
+    )
+    assert parked.status == "awaiting_approval", parked
+    request_id = uuid.UUID(parked.extras["approval_request_id"])
+    async with get_sessionmaker()() as s:
+        row = await approve_request(s, request_id, operator=_APPROVER)
+        await s.commit()
+    ran = await resume_dispatch_after_approval(operator=_APPROVER, request=row)
+    return request_id, ran
+
+
+def _assert_refusal(result: dict[str, Any]) -> None:
+    """The structured refusal, with the next step, and no made-up secret."""
+    assert result["status"] == "error"
+    assert result["extras"]["error_code"] == "read_refused"
+    assert result["extras"]["remediation"].startswith("Give the login the right 'read'")
+    assert result["result"]["missing_right"] == "read on /srv/app/conf"
+    assert result["result"]["issues"][0]["message"] == "the login may not read /srv/app/conf"
+    text = str(result)
+    assert _MADE_UP_PASSWORD not in text
+    assert _MADE_UP_TOKEN not in text
+
+
+async def _rest_result(request_id: uuid.UUID, *, sub: str, tenant_id: uuid.UUID) -> httpx.Response:
+    key = make_rsa_keypair(f"kid-7623-{sub}")
+    token = mint_token(
+        key, sub=sub, tenant_role=TenantRole.READ_ONLY.value, tenant_id=str(tenant_id)
+    )
+    with respx.mock as r:
+        mock_discovery_and_jwks(r, public_jwks(key))
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://testserver"
+        ) as ac:
+            return await ac.get(
+                f"/api/v1/approvals/{request_id}/result",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+
+@pytest.mark.asyncio
+async def test_approved_refusal_reads_the_same_as_a_direct_call(
+    refusal_op: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one who asked reads the direct call's answer on REST and on MCP."""
+    from meho_backplane.mcp.tools._call_operation_status import read_own_request_over_mcp
+    from meho_backplane.operations import dispatch
+
+    # The same call with no wait: what a caller that may run it at once gets.
+    direct = await dispatch(
+        operator=_APPROVER,
+        connector_id=_REFUSAL_CONNECTOR,
+        op_id=_REFUSAL_OP,
+        target=refusal_op,
+        params={"path": "/srv/app/conf"},
+        _approved=True,
+    )
+    _assert_refusal(direct.model_dump(mode="json"))
+
+    request_id, ran = await _park_and_run_refusal(refusal_op)
+    _assert_refusal(ran.model_dump(mode="json"))
+
+    response = await _rest_result(request_id, sub=_OWNER_SUB, tenant_id=_TENANT_ID)
+    assert response.status_code == 200, response.text
+    over_rest = response.json()["result"]
+    _assert_refusal(over_rest)
+    assert over_rest["extras"]["remediation"] == direct.extras["remediation"]
+    assert over_rest["result"] == direct.result
+
+    monkeypatch.setenv("MCP_OWN_REQUEST_STATUS", "true")
+    get_settings.cache_clear()
+    over_mcp = await read_own_request_over_mcp(
+        _make_operator(),
+        {
+            "connector_id": _REFUSAL_CONNECTOR,
+            "op_id": _REFUSAL_OP,
+            "approval_request_id": str(request_id),
+        },
+    )
+    _assert_refusal(over_mcp)
+    assert over_mcp["extras"]["result_state"] == "failed"
+    assert over_mcp["extras"]["remediation"] == direct.extras["remediation"]
+
+
+@pytest.mark.asyncio
+async def test_approved_refusal_audit_row_keeps_code_and_next_step(refusal_op: Any) -> None:
+    """The run's audit row holds the status, the error code and the next step, no secret."""
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        request_id, ran = await _park_and_run_refusal(refusal_op)
+    async with get_sessionmaker()() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(AuditLog).where(
+                        AuditLog.method == "DISPATCH", AuditLog.id == ran.audit_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        every_row = (await s.execute(select(AuditLog))).scalars().all()
+    assert len(rows) == 1
+    run_row = rows[0]
+    assert run_row.status_code == 500
+    assert run_row.payload["result_status"] == "error"
+    assert run_row.payload["approval_request_id"] == str(request_id)
+    assert run_row.payload["error"]["error_code"] == "read_refused"
+    assert run_row.payload["error"]["remediation"].startswith("Give the login the right 'read'")
+    for row in every_row:
+        stored = f"{row.payload} {row.raw_payload}"
+        assert _MADE_UP_PASSWORD not in stored
+        assert _MADE_UP_TOKEN not in stored
+
+    failed = [entry for entry in logs if entry["event"] == "approval_run_failed"]
+    assert len(failed) == 1
+    assert failed[0]["approval_request_id"] == str(request_id)
+    assert failed[0]["error_code"] == "read_refused"
+    assert failed[0]["has_remediation"] is True
+    assert failed[0]["log_level"] == "error"
+    assert _MADE_UP_PASSWORD not in str(logs)
+    assert _MADE_UP_TOKEN not in str(logs)
+
+
+@pytest.mark.asyncio
+async def test_approved_refusal_is_not_read_by_another_tenant_or_person(
+    refusal_op: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second tenant with the same login name, and another person, read nothing."""
+    from meho_backplane.mcp.tools._call_operation_status import read_own_request_over_mcp
+
+    request_id, _ = await _park_and_run_refusal(refusal_op)
+
+    other_tenant = await _rest_result(request_id, sub=_OWNER_SUB, tenant_id=_OTHER_TENANT_ID)
+    assert other_tenant.status_code == 404, other_tenant.text
+    other_person = await _rest_result(request_id, sub="addon:someone-else", tenant_id=_TENANT_ID)
+    assert other_person.status_code == 403, other_person.text
+    for response in (other_tenant, other_person):
+        assert "read_refused" not in response.text
+        assert "Give the login" not in response.text
+        assert _MADE_UP_PASSWORD not in response.text
+
+    monkeypatch.setenv("MCP_OWN_REQUEST_STATUS", "true")
+    get_settings.cache_clear()
+    arguments = {
+        "connector_id": _REFUSAL_CONNECTOR,
+        "op_id": _REFUSAL_OP,
+        "approval_request_id": str(request_id),
+    }
+    for caller in (
+        _make_operator(tenant_id=_OTHER_TENANT_ID),
+        _make_operator(sub="addon:someone-else"),
+    ):
+        answer = await read_own_request_over_mcp(caller, arguments)
+        assert answer["status"] == "denied"
+        assert answer["extras"]["error_code"] == "approval_request_not_found"
+        assert "read_refused" not in str(answer)
+        assert "Give the login" not in str(answer)

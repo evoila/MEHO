@@ -52,6 +52,7 @@ from meho_backplane.operations.service_grants import (
     ServicePrincipalGrantService,
 )
 from meho_backplane.settings import get_settings
+from tests._composite_wait_audit_helpers import store_step_rows
 
 _TENANT_ID = uuid.UUID("00000000-0000-0000-0000-0000000032a4")
 _CONNECTOR = "vmware-rest-9.0"
@@ -170,6 +171,9 @@ async def test_service_principal_parks_without_grant(
 @pytest.mark.asyncio
 async def test_service_principal_safe_read_auto_executes() -> None:
     """A ``safe`` read still auto-executes for a service principal (unchanged)."""
+    # The step's stored row, as an install has one: without it the step gate
+    # counts the step at least ``dangerous`` (#7998).
+    await store_step_rows(_CONNECTOR, ("GET:/vcenter/vm",), level="safe")
     result = await enforce_subop_policy(
         operator=_operator(principal_kind=PrincipalKind.SERVICE),
         connector_id=_CONNECTOR,
@@ -345,6 +349,8 @@ async def test_grant_target_scope_is_exact() -> None:
 @pytest.mark.asyncio
 async def test_user_principal_caution_mutation_auto_executes_in_web_interface() -> None:
     """A person in the web interface runs a ``caution`` op at once (#3980)."""
+    # The step's stored row, as an install has one (#7998).
+    await store_step_rows(_CONNECTOR, (_OP,), level="caution")
     operator = _operator(principal_kind=PrincipalKind.USER, sub="human-op").model_copy(
         update={"web_session": True}
     )
@@ -540,7 +546,7 @@ async def test_null_target_grant_parks_target_scoped_dispatch_with_hint() -> Non
     )
     assert verdict is PermissionVerdict.NEEDS_APPROVAL
     assert reason is not None
-    assert "null-target" in reason
+    assert "standing grant with no target" in reason
     assert not await _grant_use_rows()
 
 

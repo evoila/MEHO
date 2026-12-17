@@ -535,6 +535,7 @@ async def handle_editor_submit(
     structlog.contextvars.bind_contextvars(
         audit_op_id="runbook.draft_template" if mode == "new" else "runbook.edit_template",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=slug,
     )
     raw_steps: object = []

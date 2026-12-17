@@ -71,9 +71,8 @@ the end, then return to the trail.
     the old and the new value, and changes nothing.
 
     In MEHO's own login realm, a `keycloak.client.update` of a sign-in
-    client always needs a second platform admin, also from the web
-    console, and your own approve is refused. With one platform admin,
-    change the client by hand in the admin console.
+    client always waits, also from the web console. A platform admin
+    approves it, and that may be the platform admin who asked.
 
 ## Step 1 — Trust the deployment's CA on your workstation
 
@@ -203,9 +202,9 @@ flow; you can delete the older flow after that.
 
 **On an existing realm.** Create `meho-cli-approve` by hand as above,
 or with the operation `keycloak.client.create`. In MEHO's own login
-realm, `keycloak.client.create` always needs a second platform admin,
-also from the web console, and your own approve is refused. With one
-platform admin, create the client by hand as above. Set the two token
+realm, `keycloak.client.create` always waits, also from the web console.
+A platform admin approves it, and that may be the platform admin who
+asked. Set the two token
 settings on an existing `meho-cli-approve` in the Keycloak admin console.
 In MEHO's own login realm, MEHO refuses this change through
 `keycloak.client.update`: both settings are in the client's `attributes`
@@ -357,8 +356,8 @@ With the built-in Keycloak, `helm upgrade` adds the flow without this call.
 
 In MEHO's own login realm, a platform admin makes this change alone only
 from the web console. The command below asks from the command line, so
-there the request waits for a second platform admin, and your own
-approve is refused.
+there the request waits, and you approve it yourself in the web console
+as a platform admin.
 
 ```bash
 meho operation call keycloak-admin-26.x keycloak.authflow.ensure_approval_flow \
@@ -537,8 +536,8 @@ it with a click in the web console, and may be the person who asked
 
 In MEHO's own login realm, a platform admin makes this change alone only
 from the web console. The command below asks from the command line, so
-there the request waits for a second platform admin, and your own
-approve is refused.
+there the request waits, and you approve it yourself in the web console
+as a platform admin.
 
 ```bash
 meho operation call keycloak-admin-26.x keycloak.authflow.ensure_approval_touch \
@@ -595,9 +594,9 @@ meho operation call keycloak-admin-26.x keycloak.authflow.ensure_approval_touch 
 The way back: `keycloak.client.update` on `meho-web` with
 `{"authenticationFlowBindingOverrides": {"browser": ""}}`. The console
 then uses the realm's browser flow again.
-In MEHO's own login realm this client update always needs a second
-platform admin, also from the web console, and your own approve is
-refused. With one platform admin, clear the browser flow override of
+In MEHO's own login realm this client update always waits, also from the
+web console. A platform admin approves it, and that may be the platform
+admin who asked. You can also clear the browser flow override of
 `meho-web` by hand in the admin console (**Clients → `meho-web` →
 Advanced → Authentication flow overrides**).
 
@@ -728,6 +727,28 @@ design of the role groups is in the
 [login groups decision record](https://github.com/evoila/meho/blob/main/docs/decisions/login-role-groups.md).
 The rules are in the
 [decision record on approval groups](https://github.com/evoila/meho/blob/main/docs/decisions/approval-groups-and-self-approval.md).
+
+### What a Reader can do
+
+A person in **`MEHO-Readers`** reads. Over REST, MCP (`call_operation`,
+`preview_operation`) and the web console call form, a Reader may call an
+operation, and the policy decides as for every caller:
+
+- a `safe` read runs at once;
+- a read above `safe` waits for a person, for example a read of a stored
+  secret;
+- a change is refused with `insufficient_role` and one plain sentence.
+  MEHO stores no approval request and runs nothing.
+
+A Reader's agent gets the same answers. `meho policy explain` gives a
+Reader the answer that the call would give.
+
+A Reader does not see approval requests, approves nothing, makes no
+grant and changes no setting. The approval pages of the web console and
+`/api/v1/approvals` both answer a Reader with `403 insufficient_role`;
+the bell shows a Reader no count. A Reader also does not search the
+operation list: to call, the Reader needs the operation id, for example
+from a person with the Operator role.
 
 ### More than one tenant
 
@@ -1393,7 +1414,7 @@ In MEHO's own login realm, MEHO refuses this change through the operation
 `keycloak.realm.update` (the keys `rememberMe`,
 `ssoSessionIdleTimeoutRememberMe`, `ssoSessionMaxLifespanRememberMe` and
 the passkey policy keys `webAuthnPolicyPasswordless...`). No approval lets
-it run, also not the approval of a second platform admin. Make it by hand
+it run, also not the approval of another platform admin. Make it by hand
 in the Keycloak admin console, with the table above.
 
 **A realm made before Keycloak 26.4.** Keycloak 26.4 added a step to the
@@ -1409,8 +1430,8 @@ because it changes how every person of the realm logs in:
 
 In MEHO's own login realm, a platform admin makes this change alone only
 from the web console. The command below asks from the command line, so
-there the request waits for a second platform admin, and your own
-approve is refused.
+there the request waits, and you approve it yourself in the web console
+as a platform admin.
 
 ```bash
 meho operation call keycloak-admin-26.x keycloak.authflow.ensure_passkey_code_skip \
@@ -1446,11 +1467,10 @@ meho operation call keycloak-admin-26.x keycloak.realm.update \
   --target <keycloak-target> --params '{"representation": {"browserFlow": "browser"}}'
 ```
 
-In MEHO's own login realm this realm change always needs a second
-platform admin, also from the web console, and your own approve is
-refused. With one platform admin, bind the flow `browser` as the
-browser flow by hand in the Keycloak admin console, under
-**Authentication**.
+In MEHO's own login realm this realm change always waits, also from the
+web console. A platform admin approves it, and that may be the platform
+admin who asked. You can also bind the flow `browser` as the browser flow
+by hand in the Keycloak admin console, under **Authentication**.
 
 The copy then has no effect, and you can delete it.
 

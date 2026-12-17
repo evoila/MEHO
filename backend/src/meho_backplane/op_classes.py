@@ -55,7 +55,9 @@ __all__ = [
     "GENERIC_OP_METHODS",
     "SECRET_REQUEST_OP_CLASSES",
     "call_always_waits",
+    "card_reads_no_secret_ref",
     "connector_op_class_marks",
+    "declare_card_reads_no_secret_ref",
     "declare_credential_capable",
     "declare_credential_capable_match",
     "declare_credential_check",
@@ -66,6 +68,7 @@ __all__ = [
     "declare_per_call_approval",
     "declare_root_shell",
     "declare_safe_writes",
+    "declare_secret_ref_params",
     "declare_wait_when_set",
     "declared_connector_op_class",
     "declared_op_class",
@@ -82,6 +85,9 @@ __all__ = [
     "needs_per_call_approval",
     "params_make_credential_call",
     "returns_no_secret_value",
+    "secret_ref_params",
+    "sets_one_of",
+    "sets_secret_ref",
     "unscoped_generic_marks",
     "waits_when_set",
 ]
@@ -145,6 +151,8 @@ _ROOT_SHELL: set[str] = set()
 _PER_CALL_APPROVAL: set[str] = set()
 _NO_SECRET_VALUE: set[str] = set()
 _WAIT_WHEN_SET: dict[str, frozenset[str]] = {}
+_SECRET_REF_PARAMS: dict[str, frozenset[str]] = {}
+_CARD_READS_NO_SECRET_REF: set[str] = set()
 _CREDENTIAL_CAPABLE: set[str] = set()
 _CREDENTIAL_CAPABLE_MATCHES: list[Callable[[str], bool]] = []
 _CREDENTIAL_CHECKS: dict[str, Callable[[Mapping[str, Any]], bool]] = {}
@@ -433,12 +441,60 @@ def declare_wait_when_set(op_id: str, param_names: Iterable[str]) -> None:
     _WAIT_WHEN_SET[op_id] = _WAIT_WHEN_SET.get(op_id, frozenset()) | frozenset(param_names)
 
 
+def sets_one_of(params: object, names: Iterable[str]) -> bool:
+    """True when *params* set one of *names* to a value that is not null, ``{}`` or ``[]``.
+
+    Params that are not a map set nothing.
+    """
+    if not isinstance(params, Mapping):
+        return False
+    return any(params.get(name) is not None and params.get(name) not in ({}, []) for name in names)
+
+
 def waits_when_set(op_id: str, params: Mapping[str, Any]) -> bool:
     """Return ``True`` when *params* set a param marked with :func:`declare_wait_when_set`."""
-    return any(
-        params.get(name) is not None and params.get(name) not in ({}, [])
-        for name in _WAIT_WHEN_SET.get(op_id, ())
-    )
+    return sets_one_of(params, _WAIT_WHEN_SET.get(op_id, ()))
+
+
+def declare_secret_ref_params(op_id: str, param_names: Iterable[str]) -> None:
+    """Mark params of *op_id* that name a secret in Vault for MEHO to read.
+
+    The params also get the rule of :func:`declare_wait_when_set`: a call
+    that sets one waits for a person, and no standing grant and no run
+    approval covers it. On top, the approval card of such a call runs no
+    preview, check or warning of the connector, so MEHO reads the named
+    secret only in the call a person approved. Safe to call twice; the
+    names add up.
+    """
+    names = frozenset(param_names)
+    _SECRET_REF_PARAMS[op_id] = _SECRET_REF_PARAMS.get(op_id, frozenset()) | names
+    declare_wait_when_set(op_id, names)
+
+
+def sets_secret_ref(op_id: str, params: Mapping[str, Any]) -> bool:
+    """Return ``True`` when *params* set a param marked with :func:`declare_secret_ref_params`."""
+    return sets_one_of(params, _SECRET_REF_PARAMS.get(op_id, ()))
+
+
+def declare_card_reads_no_secret_ref(op_ids: Iterable[str]) -> None:
+    """Keep the card hooks of *op_ids* for a call that names its own secret.
+
+    A connector declares this only when no preview, check or warning of
+    the op reads the secret the call names: the hooks show the name, or
+    read the target system, never the secret. The call still waits for a
+    person on every call (:func:`declare_secret_ref_params`).
+    """
+    _CARD_READS_NO_SECRET_REF.update(op_ids)
+
+
+def card_reads_no_secret_ref(op_id: str) -> bool:
+    """True when *op_id* is declared with :func:`declare_card_reads_no_secret_ref`."""
+    return op_id in _CARD_READS_NO_SECRET_REF
+
+
+def secret_ref_params(op_id: str) -> frozenset[str]:
+    """The params of *op_id* marked with :func:`declare_secret_ref_params`."""
+    return _SECRET_REF_PARAMS.get(op_id, frozenset())
 
 
 def declare_credential_capable(op_ids: Iterable[str]) -> None:
@@ -625,6 +681,8 @@ def _reset_declared_op_classes_for_testing() -> None:
     _PER_CALL_APPROVAL.clear()
     _NO_SECRET_VALUE.clear()
     _WAIT_WHEN_SET.clear()
+    _SECRET_REF_PARAMS.clear()
+    _CARD_READS_NO_SECRET_REF.clear()
     _CREDENTIAL_CAPABLE.clear()
     _CREDENTIAL_CAPABLE_MATCHES.clear()
     _CREDENTIAL_CHECKS.clear()

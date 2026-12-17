@@ -14,7 +14,8 @@ step gate or as a child call.
 * in the run after the approval, a step that the step rule covers waits
   for its own approval also when its policy answer lets it run at once:
   a root-shell step and a delete name, both ``safe``. A plain ``safe``
-  step runs at once.
+  step with its stored row runs at once; with no stored row it waits, as
+  the step gate counts it at least ``dangerous`` (#7998).
 
 Each waiting step's own
 ``approval.request`` audit row names the step and its request, and the
@@ -92,9 +93,13 @@ async def _approved_with_token(
     step: Step,
     *,
     child: bool,
+    stored: bool = False,
 ) -> str:
-    """Start the run, approve its first step on the token route; give back the run's status."""
-    await c.register(session, stub, step, child=child)
+    """Start the run, approve its first step on the token route; give back the run's status.
+
+    *stored* stores the step's row also for a step-gate step, as an install has one.
+    """
+    await c.register(session, stub, step, child=child, stored=stored)
     request_id = await c.start_run(c.run_op(child=child))
     response = await c.approve_with_token(client[0], client[1], request_id)
     status: str = response.json()["dispatch_status"]
@@ -178,8 +183,24 @@ async def test_a_safe_step_after_an_approval_with_a_token(
     child: bool,
 ) -> None:
     waits = _expected_wait("token", step, child=child, expected=expected)
-    status = await _approved_with_token(client, session, stub_embedding_service, step, child=child)
+    status = await _approved_with_token(
+        client, session, stub_embedding_service, step, child=child, stored=True
+    )
     assert status == ("awaiting_approval" if waits else "ok")
     # The step's own ``approval.request`` row names the step rule as the reason of the wait.
     reason = _rule_reason(rule) if rule is not None else None
     await _assert(step, child=child, waits=waits, wait_reason=reason)
+
+
+async def test_a_plain_step_with_no_stored_row_waits_after_an_approval_with_a_token(
+    client: tuple[httpx.AsyncClient, Any],
+    stub_embedding_service: AsyncMock,
+    session: AsyncSession,
+) -> None:
+    """A step-gate step with no stored row waits for its own approval (#7998).
+
+    Its handler passes ``safe``, but the step gate does not trust that alone.
+    """
+    status = await _approved_with_token(client, session, stub_embedding_service, _VIEW, child=False)
+    assert status == "awaiting_approval"
+    await _assert(_VIEW, child=False, waits=True)

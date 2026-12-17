@@ -232,6 +232,46 @@ tenant. Every other test gets no view, so a missing binding at an entrance
 fails its test. `tests/cross/test_target_view_test_default.py` keeps that list
 short. Tests: `tests/test_target_view_answers.py`.
 
+## An operation names the param that holds its target
+
+Some operations change one target but take it as a param, not as the
+call's own target: `targets.probe` (`name`: a name, an alias or an id) and
+`targets.mark_high_risk` / `targets.unmark_high_risk` (`target_id`: an id
+only). Each declares that param once, in its own module:
+`register_target_param(op_id, param, ids_only=...)` in
+`operations/target_param.py`.
+
+The dispatcher and `preview_operation` then find that target
+(`declared_target`) right before the checks ahead of the policy gate, and
+use it as the target of the call:
+
+- It is looked up in the caller's tenant only, and only when the caller
+  may see it (`seen_by_caller`): a hosted agent's connector list counts,
+  and in the run of an approved request the MCP profile of the session
+  that asked, whoever runs it.
+- A param that names no such target gets the answer of a missing target,
+  `no_target`, with the resolver's near-miss names, as for a call's own
+  target; a hidden target and an id get none. A name that fits two
+  targets is `ambiguous_target`. A param that is not a text, or
+  for an id-only param a text that is not a UUID, is `invalid_params`.
+- A call that also carries another target of its own is `invalid_params`.
+  The same target in both places is fine: the run of an approved request
+  carries the target the request recorded.
+- The policy gate sees the target, so a rule for that one target counts,
+  for example an agent grant that names it (both a grant that refuses it
+  and one that lets the call wait). The MCP profile check of the gate
+  covers the target's connector.
+- The preview, the approval request (its `target_id`), the approved run
+  and the audit row all use the target. The approved run checks who asked
+  again on it (`approved_run_refusal`), with the MCP profile of the session
+  that asked: a person, a service login or an agent alike. A profile made
+  read-only while the request waited refuses the run, and nothing is
+  probed or stored.
+- The checks of a connector-bound op (the connector list, the connector
+  match, the version range, the catalog choice) do not apply: such an
+  operation runs in MEHO's own registry, and the dispatcher builds no
+  connector for the target.
+
 ## Key types
 
 | Symbol | Where | Role |
@@ -499,45 +539,65 @@ everything of the two operations by itself when it is imported.
   command line and REST). That is the one place of the check; every
   approve path runs it (`_check_approver_group` in
   `operations/approval_queue.py`).
-- The target is named by its id, never by its name. It is found only when
-  the caller may see it (`_find`): a target of another tenant, for a
-  hosted agent with a list of connectors a target of a connector outside
-  the list (`targets_within_limit`), and for an MCP session a target of a
-  connector outside its profile (`profile_target_denial`, as in
-  `list_targets`), counts as not there. That holds in the preview, before
-  the call waits and when it runs.
+- The target is named by its id, never by its name. Both operations
+  declare `target_id` as the param that holds their target (see
+  [An operation names the param that holds its target](#an-operation-names-the-param-that-holds-its-target)).
+  So the dispatcher finds the target before its one policy check, only
+  when the caller may see it: a target of another tenant, for a hosted
+  agent with a list of connectors a target of a connector outside the list
+  (`targets_within_limit`), and for an MCP session a target of a connector
+  outside its profile (`profile_target_denial`, as in `list_targets`),
+  counts as not there. The handler finds it again the same way (`_find`).
 - **A call that names two targets.** A call can carry a target of its own
   (`target` of `call_operation`). It must be the target that `target_id`
-  names. Else the call is refused before it waits (also in
-  `preview_operation`) and again when it runs, and nothing changes.
-- **MEHO's policy for the target.** The dispatcher asks the policy gate
-  with the target of the call, and that is empty here. So the check before
-  the wait (`_before_wait_check`) asks the gate again with the found
-  target, and refuses the call when the gate refuses it. The one check of
-  the approved call runs in the dispatcher, once, on the call as it was
-  approved. The approved run then checks the call again on the found target
-  (`_refuse_if_asker_may_not_now`, with `approved_call_refusal_on`): the
-  rights of the login that asked on that target, and the level of the call
-  on that target against the approval. It does not take a second use of the
-  approval. So a rule for one target counts, for example an agent grant that
-  refuses the operation on it, also when the grant was made while the call
-  waited.
-- **An id that names no target the caller may see.** The preview answers
-  `ok`, shows no target, and says "no live target with this id in your
-  tenant". It holds no "what else is affected" block, so a call with its
-  hash does not wait: MEHO refuses it. A run fails with "no live target".
-  A target the caller may not see gets exactly these answers.
+  names. Else the call is refused with `invalid_params` in the preview,
+  before it waits and when it runs, and nothing changes.
+- **MEHO's policy for the target.** The one policy check of the dispatcher
+  sees the found target. So a rule for one target counts, for example an
+  agent grant that refuses the operation on it: the call is refused before
+  it waits. The check of the approved run (`approved_run_refusal`) runs on
+  that target too: the rights of the login that asked on it, and the level
+  of the call on it against the approval, also when a grant was made while
+  the call waited.
+- **An id that names no target the caller may see.** The preview, the call
+  and the run answer `no_target`, with no near-miss names, as for a call
+  whose own target is not there. An id that is not a UUID is
+  `invalid_params`. A target the caller may not see gets exactly the
+  answers of an id with no target.
 - **Refused for everyone** (`take_off_refusal`): a take-off of a mark with
-  the source `meho`, of a target that is one of MEHO's own components now
-  (`meho_own_reason`, also when MEHO cannot read its settings), and of
-  every Keycloak target. A take-off on a Keycloak target needs a check of
-  the target's login keys, and no code reads them at a take-off yet, so
-  the target stays high risk. The refusal comes before the call waits
-  (`register_park_check`, also in `preview_operation`) and again on the
-  locked row when an approved call runs.
+  the source `meho`, and of a target that is one of MEHO's own components
+  now (`meho_own_reason`, also when MEHO cannot read its settings). The
+  refusal comes before the call waits (`register_park_check`, also in
+  `preview_operation`) and again on the locked row when an approved call
+  runs.
+- **A Keycloak target is lowered only by a key read of the run.** When the
+  approved call runs, the handler reads the row with no lock, takes
+  `login_address(row)`, and reads the target's login keys with
+  `same_login_keys`. No transaction is open and no lock is held during the
+  read. A refusal of the block list or of the address check, and every
+  other error of the read, counts as `not_checked`. Then the handler locks
+  the row (`_login_keys_refusal`):
+  - the address is not the one that was read: refused, "the target
+    changed ... run it again". Nothing changes.
+  - `same_login_keys`: the target is MEHO's own login system. MEHO stores
+    `high_risk=true` with the source `meho`, commits it, and refuses. That
+    mark never goes away, also when the address changes later.
+  - `not_checked`: refused. The target stays high risk. A target whose
+    server is not a Keycloak cannot be lowered.
+  - `other_login_keys`: lowered (`high_risk=false`, source `admin`). A
+    later change of the address takes the lowering away.
+
+  The key answer is used once and is not stored, except as the `meho`
+  mark. The audit row of the run names it in `login_keys`. The preview
+  reads the keys too and names the answer in `login_keys` (with
+  `result_if_run: refused` unless it is `other_login_keys`), but only for
+  a caller who may ask for a take-off. The preview's answer decides
+  nothing: the run reads again. No probe, register, address change or
+  call decision reads the keys.
 - A set on a target that is one of MEHO's own components stores the
   source `meho` (`mark_meho_own`). A set on a marked target keeps who set
-  the mark. A set on a lowered Keycloak target marks it again.
+  the mark. A set on a lowered Keycloak target marks it again; its preview
+  says that the mark comes off only after a key read.
 - A take-off needs a `reason`. A missing reason and a reason that looks
   like a secret (`reason_refusal`) are refused before the call waits.
 - **The preview** names the target (id, name, product, `host`, `fqdn`),
@@ -596,7 +656,8 @@ the public keys a Keycloak uses to sign its logins. The same login keys
 mean the same login system. `same_login_keys(target)` answers
 `same_login_keys`, `other_login_keys` or `not_checked`.
 `login_address(target)` gives the address it reads (base address and TLS
-server name). No product path calls them yet.
+server name). Only the take-off `targets.unmark_high_risk` calls them
+(see "Setting the mark and taking it off").
 
 - MEHO reads its own key list fresh from its own login address, with no
   cache. Its login realm is the one in `keycloak_issuer_url`, else the
@@ -632,8 +693,7 @@ server name). No product path calls them yet.
 - **Three 404 answers.** A real Keycloak answers 404 in three ways: its
   own answer `{"error": "Realm does not exist"}`, a JSON answer that it
   has no route for the path, and an HTML page for a path outside its
-  base path. Only the first says the realm is missing. The other two
-  prove nothing.
+  base path. None of them proves other keys.
 - Every entry of a list is read first. An entry counts as read only when
   it is well formed: `kty`, `use`, `alg`, `kid` and `crv` are strings,
   `key_ops` is a list of strings, it holds no private field (`d`, `p`,
@@ -651,9 +711,9 @@ server name). No product path calls them yet.
   `alg: "RSA-OAEP"`, and an X25519 or X448 key (they only agree on a
   shared secret) are left out.
 - On the target, every read entry counts, whatever its `use`, `key_ops`
-  or `alg` says. An entry of the target with the key id and the public
-  parts of one of MEHO's signing keys is a match.
-- Keys are compared by key id and by their public parts only. MEHO's own
+  or `alg` says. An entry of the target with the public parts of one of
+  MEHO's signing keys is a match, whatever its key id.
+- Keys are compared by their public parts only, not by key id. MEHO's own
   code reads them from the entry: the modulus and the exponent of an RSA
   key, the curve and the public value of an EC or OKP key. The numbers
   of an RSA or EC key are compared as numbers, so the same key in
@@ -664,15 +724,15 @@ server name). No product path calls them yet.
   RSA modulus is odd and has at least 1024 bits (a modulus that is even or
   shorter is not a usable RSA key, and the answer is `not_checked`), and
   the public value of an Ed25519 or Ed448 key decodes to a point of its
-  curve. The same key under another key id is another key.
+  curve. The same key under another key id is the same key: a key id is
+  only a name, so a target cannot hide MEHO's key under a new one.
 - A match at one path is enough, also when MEHO could not read every
   entry of its own list.
 - `other_login_keys` needs three things: every entry of MEHO's own list
-  is readable; every path gives other keys (every entry readable),
-  "realm does not exist", or a 404 that proves nothing; and at least
-  one path gives other keys or "realm does not exist". So "realm does
-  not exist" at one path and a 404 with no route at the other is
-  `other_login_keys`. Anything else is `not_checked`.
+  is readable; every path gives other keys (every entry readable) or a
+  404; and at least one path gives other keys. So a 404 at both paths,
+  also "realm does not exist", is `not_checked`. Anything else is
+  `not_checked` too.
 - A refusal is raised to the caller, on the read of the target and on
   the read of MEHO's own keys: the block list (`PrincipalBlockedStepError`)
   and the address check of the target (a connect error that carries the
@@ -974,6 +1034,10 @@ The error holds field names only. A target with no map skips this read. A
 failed secret read during the check is an error of MEHO's own secret
 path: a 500 `fingerprint_failed`, and the stored result does not change.
 
+The console's Re-probe has its own probe code (`ui/routes/connectors/probe.py`)
+and runs the same check first, so a missing source field shows a 422 alert
+and nothing is stored, also when the connector's own probe would fail.
+
 ### SSH `private_key` alias
 
 As a shortcut for the most common case, the SSH connector
@@ -1093,26 +1157,26 @@ and each register path says so and names the probe:
   fails, or whose target is gone or outside the view, checks the view
   first: a target the caller cannot see gets the answer of a new lookup
   of the name, alias or id the caller typed.
-- **Policy on the named target.** The op is targetless: the dispatcher's
-  policy gate runs with no target, so a grant that names one target does
-  not match there. The handler checks MEHO's policy for `targets.probe` on
-  the found target (`secondary_target_refusal`) before the system is
-  contacted. A deny grant for that target refuses the call, and nothing is
-  stored. Another target of the same agent is still probed. The REST route
-  runs the same check (`probe_policy_refusal`) for an agent, service or
-  runner login and answers 403 `{"error": "denied", ...}` on a refusal. For
-  a person these rules are the role gate the route already has.
+- **Policy on the named target.** The op declares `name` as the param that
+  holds its target (see
+  [An operation names the param that holds its target](#an-operation-names-the-param-that-holds-its-target)).
+  So the dispatcher's one policy check sees the found target, and a grant
+  that names that one target counts. A deny grant for it refuses the call,
+  and nothing is stored. Another target of the same agent is still probed.
+  The REST route checks MEHO's policy for `targets.probe` on the found
+  target (`probe_policy_refusal`, through `secondary_target_refusal`) for
+  an agent, service or runner login and answers 403
+  `{"error": "denied", ...}` on a refusal. For a person these rules are the
+  role gate the route already has.
 - **A call that waits for approval.** An agent with a `needs-approval`
-  grant parks the call; a reviewer runs the approved call as the reviewer.
-  So the park records who asked and the requester's policy on the named
-  target (`targets_probe_preflight`, through `requester_policy_preflight`),
-  and the approved run checks the requester again. A deny for the target
-  added while the request waited still stops it; nothing is stored then.
-  The approved run reads the saved record of who asked also when that
-  person approves the own request.
-- **The view of the caller.** The handler and the check when the call
-  starts to wait find the target as the caller may see it (`_seen_target`,
-  through `seen_by_caller`). A hosted agent with a connector list sees only
+  grant parks the call; the request records the found target. The approved
+  run checks who asked again on that target, from the saved record of who
+  asked, with the MCP profile of that session, whoever runs it. A deny for
+  the target added while the request waited still stops it; nothing is
+  stored then.
+- **The view of the caller.** The dispatcher, and the handler by the id the
+  dispatcher found, find the target as the caller may see it (through
+  `seen_by_caller`). A hosted agent with a connector list sees only
   the targets of those connectors, and an MCP session with a profile only
   the targets of the profile's connectors. In the run of an approved
   request the profile is the one of the session that asked, whoever runs

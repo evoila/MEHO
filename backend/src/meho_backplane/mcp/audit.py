@@ -164,6 +164,7 @@ async def write_mcp_audit_row(
     status_code: int,
     duration_ms: float,
     payload: dict[str, Any],
+    audit_query: bool,
     request_id: uuid.UUID | None = None,
     audit_id: uuid.UUID | None = None,
     with_email: bool = True,
@@ -249,8 +250,9 @@ async def write_mcp_audit_row(
     # The login client, channel and sign-in of the caller, when
     # AUDIT_CLIENT_IDENTITY is on (:mod:`meho_backplane.auth.client_identity`).
     apply_client_block(payload, operator)
-    # The login client and MCP client name of a personal agent.
-    apply_caller_block(payload, operator)
+    # The login client and MCP client name of a personal agent, unless the
+    # caller says the row is the row of an audit query (*audit_query*).
+    apply_caller_block(payload, operator, audit_query=audit_query)
 
     # G0.15-T3 #1212 — finding 5: hoist ``target_name`` from the
     # contextvar the targets resolver binds at its single exit point.
@@ -300,6 +302,7 @@ async def write_mcp_audit_row(
             payload.setdefault("principal_name", principal_name)
         row = AuditLog(
             id=audit_id,
+            audit_query=audit_query,
             event_class=event_class,
             occurred_at=datetime.now(UTC),
             operator_sub=operator.sub,
@@ -383,6 +386,7 @@ async def write_mcp_session_open_row(
         status_code=200,
         duration_ms=0.0,
         payload=payload,
+        audit_query=False,
         request_id=current_request_id(),
         with_email=identity,
     )

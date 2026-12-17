@@ -47,6 +47,7 @@ from meho_backplane.operations._audit import work_ref_var
 from meho_backplane.operations._lookup import lookup_descriptor
 from meho_backplane.operations._validate import policy_gate
 from meho_backplane.operations.approval_queue import load_approve_policy
+from meho_backplane.operations.card_reads import one_request
 from meho_backplane.operations.typed_register import run_typed_op_registrars
 from meho_backplane.policy import service
 from meho_backplane.policy.approve_rule import roles_that_may_approve
@@ -236,7 +237,18 @@ async def _gate(caller: _Caller, descriptor: EndpointDescriptor) -> tuple[str, s
 
 
 async def _answers(rows: list[EndpointDescriptor]) -> dict[tuple[str, str], dict[str, Any]]:
-    """Per operation, everything the policy decides, as a real call loads it."""
+    """Per operation, everything the policy decides, as a real call loads it.
+
+    One request: the gate reads the policy files and each level once, as an
+    asker of many operations does. The next request reads them again.
+    """
+    with one_request():
+        return await _answers_in_request(rows)
+
+
+async def _answers_in_request(
+    rows: list[EndpointDescriptor],
+) -> dict[tuple[str, str], dict[str, Any]]:
     answers: dict[tuple[str, str], dict[str, Any]] = {}
     approve_policy = await load_approve_policy(_TENANT)
     for row in rows:

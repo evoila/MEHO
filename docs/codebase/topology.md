@@ -221,6 +221,24 @@ so does every person's call of these operations, with a token or in the
 web interface. The console graph pages do not call these operations; they
 call the topology services directly (see below).
 
+**A write that cannot succeed does not wait.** Before a call of
+`topology.delete_node`, `topology.unannotate`, `topology.annotate` or
+`topology.bulk_import` waits for approval, the operation runs the same
+read-only guard its handler runs (`connectors/topology/ops_checks.py`,
+turned on with `register_park_check`). A malformed id, a node or edge that
+is missing in the caller's tenant (a row of another tenant counts as
+missing), a probe-owned node, a node with live edges, an unknown endpoint
+and a bad bulk row are refused at once. The answer is the same
+`connector_error` the approved run would give (the MCP tools answer
+-32602 with the same text), no approval request is made, and one `denied`
+audit row is written. The checks read MEHO's database only and change
+nothing; `preview_operation` gives the same answer. `topology.create_node`
+has no check: it takes no id and makes a missing node
+(`tests/test_topology_writes_checked_before_wait.py`). The bulk check
+(`validate_bulk_import_rows`) checks only the kind and both endpoints of
+each row; it reads no edge, and it looks up each `(name, kind)` endpoint
+once per batch.
+
 `topology.delete_node` carries `hard_to_undo: deletes`. A node made again
 with the same kind and name gets a new id, and the edges of the old node do
 not come back (`tests/test_topology_delete_node_hard_to_undo.py`). Since release
@@ -1918,6 +1936,11 @@ shell loop.
 
 **Service entry point (async, write half):**
 
+- `validate_bulk_import_rows(session, tenant_id, rows) -> None` — raises
+  the `BulkImportValidationError` pass 1 would raise (bad kind, missing
+  or ambiguous endpoint), without the edge reads. Each `(name, kind)`
+  endpoint is looked up once per batch. The `topology.bulk_import` check
+  before approval uses it.
 - `bulk_import_edges(session, operator, rows, *, dry_run=False) -> BulkImportResult`
   — runs a two-pass batch annotation. Pass 1 (validation) resolves
   every row's endpoints + kind inside one `session.begin()` block;

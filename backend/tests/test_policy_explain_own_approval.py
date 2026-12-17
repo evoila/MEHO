@@ -41,6 +41,7 @@ from meho_backplane.operations.approval_queue import ApprovePolicy, NonHumanAppr
 from meho_backplane.operations.approval_rights import approve_right
 from meho_backplane.operations.caller_address import CALLER_ADDRESS_MARKER
 from meho_backplane.operations.grant_approval import register_rights_change_op
+from meho_backplane.operations.role_floors import READER_CHANGE_SENTENCE
 from meho_backplane.operations.typed_register import register_typed_operation
 from meho_backplane.policy.document import document_of, parse_policy_file
 from meho_backplane.policy.explain import CallQuestion, explain_call
@@ -270,8 +271,13 @@ async def test_the_preview_of_a_waiting_call_names_no_approver(
         assert done.accepted is True, (web, done.reason)
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("approver", [False, True])
-def test_a_reader_cannot_ask_for_themselves(client: TestClient, approver: bool) -> None:
+async def test_a_reader_asks_for_a_change_and_reads_the_refusal(
+    client: TestClient, embedding: AsyncMock, approver: bool
+) -> None:
+    """Explain gives a Reader the call's answer: a change is refused, also for an approver."""
+    await register_levels(embedding)
     reader = Caller(
         "Reader", "reader-a", PrincipalKind.USER, TenantRole.READ_ONLY, approver=approver
     )
@@ -279,8 +285,9 @@ def test_a_reader_cannot_ask_for_themselves(client: TestClient, approver: bool) 
     with respx.mock as r:
         mock_discovery_and_jwks(r, public_jwks(key))
         resp = reader.post(client, key, op("caution"))
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["detail"] == "insufficient_role"
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["answer"] == "deny", resp.text
+    assert READER_CHANGE_SENTENCE in resp.json()["today"]["reason"], resp.text
 
 
 async def _no_op(target: Any, params: dict[str, Any]) -> dict[str, Any]:

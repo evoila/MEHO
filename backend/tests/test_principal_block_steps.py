@@ -363,6 +363,9 @@ async def _register(session: AsyncSession, embedding: AsyncMock, op_id: str, han
         safety_level="safe",
         embedding_service=embedding,
     )
+    # The direct step's stored row, as an install has one: without it the
+    # step gate counts the step at least ``dangerous`` (#7998).
+    await h.store_step_rows(h.STEP_CONNECTOR_ID, (_DIRECT_STEP,), level="safe")
     await h.register_composite(session, op_id, handler, module=_MODULE)
 
 

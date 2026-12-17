@@ -100,6 +100,7 @@ from meho_backplane.operations._lookup import (
     parse_connector_id,
     visible_scope_clause,
 )
+from meho_backplane.operations.secret_ref import call_sets_secret_ref
 from meho_backplane.targets.never_answered import NEVER_ANSWERED_TEXT
 
 __all__ = [
@@ -485,7 +486,9 @@ def _require_read(payload: SensorCreate, descriptor: EndpointDescriptor) -> None
         raise SensorRequiresReadOperationError(
             payload.connector_id, payload.op_id, descriptor.safety_level
         )
-    if call_always_waits(payload.op_id, payload.params):
+    if call_always_waits(payload.op_id, payload.params) or call_sets_secret_ref(
+        descriptor, payload.params
+    ):
         raise SensorRequiresNoPersonError(
             payload.connector_id, payload.op_id, descriptor.safety_level
         )

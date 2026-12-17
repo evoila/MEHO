@@ -255,7 +255,7 @@ def refuse_other_user_check(
             return None
         return other_user_reason(op_id, id_key)
 
-    async def _check(ctx: PreviewContext) -> str | None:
+    async def _check(ctx: PreviewContext) -> str | ValueError | None:
         reason = await _same_user(ctx)
         if reason is not None:
             return reason

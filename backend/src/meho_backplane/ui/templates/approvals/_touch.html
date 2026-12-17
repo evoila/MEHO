@@ -10,9 +10,10 @@
   match code of the touch challenge, and the "Touch to approve" button,
   which sends the person to Keycloak for the passkey touch.
 
-  A person with no passkey reads how to add one and approves as before:
-  the second form posts the normal approve. The sign-in check decides
-  either way.
+  A person with no passkey reads how to add one. With ``observe`` they
+  approve as before: the second form posts the normal approve, and the
+  sign-in check decides either way. With ``required`` (#6216) there is no
+  second form: only a good touch approves.
 
   The card says what approving does. Most requests run at once. A request
   that waits for the one who asked runs nothing on the approve. A secret
@@ -38,10 +39,14 @@
     calls_again   -- bool: the requester runs it by sending the call again
                      with the approval id, not by fetching the value
     account_url   -- str: the person's account page in Keycloak
+    touch_required -- bool: ``APPROVAL_PRESENCE_TOUCH`` is ``required``
     csrf_token    -- str: double-submit token for the two POSTs
+    as_page       -- bool: the page of a link from the command line
+                     (#6217): the card is open, and the person types the
+                     reason on it
 -#}
 {% from "_icons.html" import icon %}
-<dialog id="meho-approvals-modal" class="modal modal-bottom sm:modal-middle" aria-label="Confirm with your passkey">
+<dialog id="meho-approvals-modal" class="modal modal-bottom sm:modal-middle" aria-label="Confirm with your passkey"{% if as_page %} open{% endif %}>
   <div class="modal-box max-w-md" data-testid="approval-touch-card">
     <h3 class="flex items-center gap-2 text-lg font-semibold">
       {{ icon("key-round", class="size-5") }}
@@ -89,7 +94,11 @@
     <p class="mt-3 text-sm text-muted">
       The button opens the sign-in page, which asks for your passkey: Face ID,
       Touch ID, Windows Hello or a security key. Then you come back here.
+      {% if touch_required %}
+      <span data-testid="approval-touch-cancel">If you cancel on the sign-in page, MEHO does not approve.</span>
+      {% else %}
       <span data-testid="approval-touch-cancel">If you cancel on the sign-in page, MEHO approves with the sign-in check.</span>
+      {% endif %}
       {% if waits_for_requester %}
         <span data-testid="approval-touch-waits-for-requester">
           {% if calls_again %}
@@ -124,7 +133,14 @@
         hx-disabled-elt="find button"
       >
         <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
+        {% if as_page %}
+        <label class="mb-2 block w-full text-sm">
+          <span class="text-subtle">Reason (optional)</span>
+          <textarea name="reason" class="textarea textarea-bordered mt-1 w-full" rows="2" maxlength="2000" data-testid="approval-touch-reason"></textarea>
+        </label>
+        {% else %}
         <input type="hidden" name="reason" value="{{ reason }}">
+        {% endif %}
         <button type="submit" class="btn btn-sm btn-primary gap-1" data-action="touch-to-approve">
           {{ icon("key-round", class="size-4") }}
           Touch to approve
@@ -135,8 +151,10 @@
       <p class="text-muted">
         No passkey yet? Add one on
         <a class="link" href="{{ account_url }}" target="_blank" rel="noopener noreferrer">your account page</a>,
-        under the sign-in settings. Until then you can approve as before.
+        under the sign-in settings.
+        {% if touch_required %}This approval needs one.{% else %}Until then you can approve as before.{% endif %}
       </p>
+      {% if not touch_required %}
       <form
         class="mt-2 flex justify-end"
         method="post"
@@ -152,6 +170,7 @@
           Approve without a passkey
         </button>
       </form>
+      {% endif %}
     </div>
   </div>
   <form method="dialog" class="modal-backdrop">

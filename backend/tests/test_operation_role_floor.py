@@ -262,9 +262,9 @@ def test_an_op_without_a_floor_has_no_denial() -> None:
 def test_the_registry_writes_need_tenant_admin(op_id: str) -> None:
     assert role_floor_for(op_id) is TenantRole.TENANT_ADMIN
     assert role_floor_denial(op_id, TenantRole.TENANT_ADMIN) is None
-    for role in (TenantRole.OPERATOR, TenantRole.READ_ONLY):
+    for role, name in ((TenantRole.OPERATOR, "Operator"), (TenantRole.READ_ONLY, "Reader")):
         denial = role_floor_denial(op_id, role)
-        assert denial == f"{op_id} needs the tenant_admin role; your role is {role.value}"
+        assert denial == f"{op_id} needs the Admin role; your role is {name}"
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +279,7 @@ async def test_a_person_below_the_floor_is_denied(_registered_ops: None, role: T
     assert result.status == "denied", result
     assert result.error is not None
     # A Reader who asks for a change is refused first, with the plain sentence.
-    expected = "tenant_admin" if role is TenantRole.OPERATOR else READER_CHANGE_SENTENCE
+    expected = "needs the Admin role" if role is TenantRole.OPERATOR else READER_CHANGE_SENTENCE
     assert expected in result.error
     assert await _target_rows() == []
     assert await _approval_rows() == []
@@ -301,7 +301,7 @@ async def test_the_preview_says_denied_for_a_person_below_the_floor(
     )
 
     assert preview["policy_verdict"] == "deny", preview
-    assert "tenant_admin" in str(preview["policy_reason"])
+    assert "needs the Admin role" in str(preview["policy_reason"])
     assert await _target_rows() == []
 
 
@@ -406,7 +406,7 @@ async def test_an_approver_below_the_floor_is_refused(
     result = await _register(_person(role, sub="approver"), approved=True)
 
     assert result.status == "denied", result
-    assert "tenant_admin" in str(result.error)
+    assert "needs the Admin role" in str(result.error)
     assert await _target_rows() == []
     (audit,) = await _audit_rows(TARGETS_REGISTER_OP_ID)
     assert audit.payload["result_status"] == "denied"
@@ -468,7 +468,7 @@ async def test_another_person_below_the_floor_is_refused_on_a_service_login_call
         result = await _register(_person(TenantRole.OPERATOR, sub="reviewer"), approved=True)
 
     assert result.status == "denied", result
-    assert "tenant_admin" in str(result.error)
+    assert "needs the Admin role" in str(result.error)
     assert await _target_rows() == []
 
 
@@ -490,7 +490,7 @@ async def test_a_person_below_the_floor_is_denied_on_every_topology_write(
     )
 
     assert result.status == "denied", result
-    assert "tenant_admin" in str(result.error)
+    assert "needs the Admin role" in str(result.error)
     (audit,) = await _audit_rows(op_id)
     assert audit.payload["result_status"] == "denied"
 

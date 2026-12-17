@@ -317,9 +317,13 @@ async def _call(
     return str(answer["result"]["structuredContent"]["status"])
 
 
-def _expected(policy: str, lowered: bool, protected: bool, caller: str) -> str:
+def _expected(op_id: str, policy: str, lowered: bool, protected: bool, caller: str) -> str:
     """``run`` or ``wait`` for one cell."""
     if protected or not lowered or policy == _DEFAULT:
+        return "wait"
+    if op_id == "keycloak.user.check_login":
+        # Its password_secret_ref names a secret MEHO reads, so every call
+        # waits (meho_backplane.operations.secret_ref).
         return "wait"
     # A person waits at ``dangerous``; an agent login gets the role limit of an agent.
     return "wait" if caller in ("person_console", "agent_login") else "run"
@@ -371,7 +375,7 @@ async def test_a_keycloak_write_in_a_protected_realm_waits_for_a_person(
             if call.request.method != "GET" and not call.request.url.path.endswith("/token")
         ]
     expected = {
-        f"{caller}/{door}": _expected(policy, lowered, protected, caller)
+        f"{caller}/{door}": _expected(op_id, policy, lowered, protected, caller)
         for caller, door in _CALLERS
     }
     assert got == expected

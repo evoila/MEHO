@@ -266,8 +266,7 @@ def has_plain_mark(descriptor: EndpointDescriptor) -> bool:
     and the operation has none of these reasons to wait: a credential
     call, a field with an address the caller gives, a change of rights,
     "approve each call", or a delete sign (the ``destructive`` level of
-    the code, the HTTP verb ``DELETE``, the ``destructive`` tag, a delete
-    name). It reads the
+    the code, the HTTP verb ``DELETE``, a delete name). It reads the
     code's own values (``code_requires_approval``, ``code_safety_level``,
     ``code_parameter_schema``), so an admin's edit
     or a switch that hides a field never looks like the code's mark.
@@ -292,7 +291,6 @@ def has_plain_mark(descriptor: EndpointDescriptor) -> bool:
     delete_sign = (
         code_safety == "destructive"
         or (descriptor.method or "").upper() == "DELETE"
-        or "destructive" in (descriptor.tags or [])
         or delete_grant_reason(op_id, STANDING_GRANT_DELETE_PATTERNS) is not None
     )
     return bool(code_approval) and not (

@@ -132,6 +132,7 @@ async def list_dashboards(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_DASHBOARD_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     _bind_tenant_scope_contextvar(
         operator_tenant_id=operator.tenant_id,
@@ -170,6 +171,7 @@ async def create_dashboard(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_DASHBOARD_OP_IDS["create"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_dashboard_member_count=len(set(body.sensor_ids)),
     )
     _bind_tenant_scope_contextvar(
@@ -215,6 +217,7 @@ async def get_dashboard(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_DASHBOARD_OP_IDS["get"],
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_dashboard_id=str(dashboard_id),
     )
     _bind_tenant_scope_contextvar(
@@ -250,6 +253,7 @@ async def delete_dashboard(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_DASHBOARD_OP_IDS["delete"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_dashboard_id=str(dashboard_id),
     )
     _bind_tenant_scope_contextvar(
@@ -286,6 +290,7 @@ async def edit_dashboard(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_DASHBOARD_OP_IDS["edit"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_dashboard_id=str(dashboard_id),
     )
     _bind_tenant_scope_contextvar(

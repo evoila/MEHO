@@ -121,6 +121,7 @@ func newApproveCmd() *cobra.Command {
 		workRef           string
 		inOrder           bool
 		wait              bool
+		noWait            bool
 		jsonOut           bool
 		backplaneOverride string
 	)
@@ -134,12 +135,21 @@ func newApproveCmd() *cobra.Command {
 			"Only pending requests can be approved; any other status " +
 			"returns 409. --reason attaches a human-readable " +
 			"rationale to the decision row.\n\n" + approveWaitHelp + "\n\n" + severalIDsHelp + "\n\n" + scriptStepHelp +
-			"\n\n" + approveRightsHelp + "\n\n" + inOrderHelp + "\n\n" + approveSignInHelp +
+			"\n\n" + approveRightsHelp + "\n\n" + inOrderHelp + "\n\n" + approveSignInHelp + "\n\n" + touchHelp +
 			"\n\n" + delegatedReasonHelp("approve"),
 		Args:          approveArgs(&workRef, &inOrder),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// The flag checks come first, so a wrong mix sends nothing.
+			if wait && noWait {
+				return output.RenderError(cmd.ErrOrStderr(),
+					output.Usage("--wait and --no-wait cannot be used together. Nothing was approved."), jsonOut)
+			}
+			if noWait && (inOrder || len(args) > 1) {
+				return output.RenderError(cmd.ErrOrStderr(),
+					output.Usage("--no-wait works with one id only. Nothing was approved."), jsonOut)
+			}
 			if inOrder {
 				return runInOrder(cmd, inOrderOpts{
 					WorkRef:           workRef,
@@ -151,12 +161,16 @@ func newApproveCmd() *cobra.Command {
 			if len(args) > 1 {
 				return runApproveMany(cmd, args, reason, jsonOut, backplaneOverride)
 			}
-			return runDecision(cmd, args[0], "approve", reason, decisionOpts{Wait: wait, JSONOut: jsonOut, BackplaneOverride: backplaneOverride})
+			return runDecision(cmd, args[0], "approve", reason, decisionOpts{
+				Wait: wait, NoWait: noWait, JSONOut: jsonOut, BackplaneOverride: backplaneOverride,
+			})
 		},
 	}
 	cmd.Flags().StringVar(&reason, "reason", "", "optional rationale for the approval; the command help explains the Instructed-by: layout")
 	cmd.Flags().BoolVar(&wait, "wait", false,
 		"wait until the approved operation has ended, then print how it ended (asks again every few seconds)")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false,
+		"for a request that needs a passkey touch: print the touch link and exit, do not wait (one id only)")
 	cmd.Flags().StringVar(&workRef, workref.FilterFlag, "",
 		"with --in-order: the change ticket whose pending requests to approve, oldest first")
 	cmd.Flags().BoolVar(&inOrder, "in-order", false,
@@ -236,10 +250,12 @@ func runDecision(
 	if cerr != nil {
 		return cerr
 	}
+	var before *api.ApprovalRequestView
 	if verb == "approve" {
 		// A request that runs a script is shown, and the person is asked,
 		// before the decision goes out (#6630).
-		before, ferr := fetchDetail(cmd.Context(), client, requestID)
+		var ferr error
+		before, ferr = fetchDetail(cmd.Context(), client, requestID)
 		if ferr != nil {
 			return routeRequestError(cmd, backplaneURL, ferr, jsonOut)
 		}
@@ -253,9 +269,19 @@ func runDecision(
 			if why := confirmScript(cmd, idArg, before); why != "" {
 				return output.RenderError(cmd.ErrOrStderr(), output.Usage(why), jsonOut)
 			}
+			// A passkey touch is made in the web console; the approval
+			// sign-in is never opened for such a request (#6217).
+			out, handled, terr := touchFirst(cmd.Context(), cmd, client, backplaneURL, before, opts.NoWait, reason)
+			if handled {
+				return finishTouch(cmd, client, backplaneURL, idArg, out, terr, opts)
+			}
 		}
 	}
 	detail, answer, err := postDecision(cmd.Context(), client, requestID, verb, reason)
+	if verb == "approve" && isTouchRequired(err) {
+		out, _, terr := touchAfter(cmd.Context(), cmd, client, backplaneURL, before, opts.NoWait, reason, true)
+		return finishTouch(cmd, client, backplaneURL, idArg, out, terr, opts)
+	}
 	var noBrowser *auth.NoBrowserError
 	if errors.As(err, &noBrowser) {
 		return output.RenderError(cmd.ErrOrStderr(), noBrowserError(noBrowser.URL), jsonOut)
@@ -450,7 +476,9 @@ func sendApprove(
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode() == 401 && needsFreshSignIn(resp.HTTPResponse) {
+	// A touch_required 401 carries the same challenge header, but a new
+	// sign-in cannot help: the approve needs a passkey touch (#6217).
+	if resp.StatusCode() == 401 && needsFreshSignIn(resp.HTTPResponse) && !touchRequiredBody(resp.Body) {
 		signIn.forget()
 		if resp, err = post(); err != nil {
 			return nil, err

@@ -145,6 +145,7 @@ async def list_triggers(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SCHEDULER_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     _bind_tenant_scope_contextvar(
         operator_tenant_id=operator.tenant_id,
@@ -185,6 +186,7 @@ async def create_trigger(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SCHEDULER_OP_IDS["create"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_trigger_kind=body.kind.value,
     )
     _bind_tenant_scope_contextvar(
@@ -244,6 +246,7 @@ async def cancel_trigger(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_SCHEDULER_OP_IDS["cancel"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_trigger_id=str(trigger_id),
     )
     _bind_tenant_scope_contextvar(

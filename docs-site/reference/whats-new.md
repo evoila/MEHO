@@ -9,6 +9,52 @@ for each breaking one.
 MEHO is under active development. Each release below links to its full
 notes.
 
+## [v0.51.0](https://github.com/evoila/meho/releases/tag/v0.51.0) — 2026-12-17
+
+- **Passkey touch can be required.** Set `APPROVAL_PRESENCE_TOUCH` to
+  `required`, and a person approves a `dangerous` or `destructive` request,
+  a change of rights, a run approval list with a `dangerous` entry, and
+  every change of a standing grant only with a passkey touch made for that
+  one change. The default stays `off`. A passkey added just now can still
+  approve at once (the 24-hour wait for a new passkey comes later), so read
+  the known limit in the CHANGELOG first.
+- **Approve from the command line with a phone.** With `required`,
+  `meho approvals approve` and `meho approvals runs approve` print a match
+  code, a link and a QR code, and wait while you finish the touch in the
+  web console. The approvals guide shows each step.
+- **Harder-to-get-around approvals.** An imported change of rights is
+  `destructive`, so no grant or run approval list covers it. A call that
+  names its own secret in Vault waits for a person on every call. Who may
+  make a standing grant follows the one approve rule. One platform admin may
+  approve their own change of rights in MEHO's login realm.
+- **Clearer answers.** A preview gives the level in force in `safety_level`
+  and the row's level in `registered_level`, `requires_approval` says
+  whether your call waits, a refusal after an approval names its rule, and
+  policy reasons name roles in plain words.
+- **Readers can read.** A Reader's `safe` read runs, and a read above
+  `safe` waits for a person. A Reader's change is still refused.
+- **Connector kit 1.18.** A connector package declares operation classes
+  and per-call approval marks with kit names only.
+- **Before the upgrade.** No new database migration since `v0.50.3`
+  (schema head stays `0211`). Set `APPROVAL_HANDOFF_ENCRYPTION_KEY` if it is
+  not set, update the `meho` command line together with the server, and ask
+  again for any waiting `targets.probe`, `targets.mark_high_risk` or
+  `targets.unmark_high_risk` request. The upgrade table has 12 rows for this
+  release.
+
+## [v0.50.3](https://github.com/evoila/meho/releases/tag/v0.50.3) — 2026-12-16
+
+- **Container image security fix (`CVE-2026-150246`).** Upgrades Debian
+  `login.defs` and `passwd` (`shadow >= 1:4.17.5-0+deb13u1`) in the runtime
+  container image to address the Trivy security finding and allow the container
+  image to publish with all `v0.50.2` improvements.
+- **Policy decision record aligned with `0.50`.** Updates the policy model
+  decision record to match shipped `0.50` behavior for connector package
+  operations with missing attributes and declared steps without stored rows.
+- **Before the upgrade.** No new database migration since `v0.50.2` (schema
+  head stays `0211`). If you are upgrading from `v0.50.1` or earlier, back up
+  the database first and follow the `v0.50.2` upgrade steps below.
+
 ## [v0.50.2](https://github.com/evoila/meho/releases/tag/v0.50.2) — 2026-12-16
 
 - **Policy and run-approvals pages in the web console.** View, diff, import,

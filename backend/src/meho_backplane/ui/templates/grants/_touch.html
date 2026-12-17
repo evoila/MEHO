@@ -1,0 +1,87 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  The passkey touch card of a standing grant change (#6220).
+
+  With ``APPROVAL_PRESENCE_TOUCH=required`` issuing or revoking a grant on
+  the Permission grants page shows this card first, in
+  ``#grants-modal-container``. It shows the grant change as it will be
+  made, and the match code of the touch challenge. "Touch to confirm"
+  posts the challenge and the grant change to ``/ui/grants/touch/start``,
+  which sends the person to Keycloak for the passkey touch. MEHO checks
+  that the posted grant change is the one of the challenge. There is no
+  way to make the change without the touch.
+
+  Context:
+    revoke        -- bool: the change revokes a grant (else it issues one)
+    rows          -- list of (label, value): the grant change, field by field
+    card          -- str: the canonical text of the grant change
+    match_code    -- str: 6 characters that name this grant change
+    challenge_id  -- str: the id of the touch challenge row
+    valid_seconds -- int: how long the challenge can be used
+    account_url   -- str: the person's account page in Keycloak
+    notice        -- str | None: one sentence, for example a new match code
+    csrf_token    -- str: double-submit token for the POST
+-#}
+{% from "_icons.html" import icon %}
+<dialog id="grants-touch-modal" class="modal modal-bottom sm:modal-middle" aria-label="Confirm with your passkey">
+  <div class="modal-box max-w-md" data-testid="grant-touch-card">
+    <h3 class="flex items-center gap-2 text-lg font-semibold">
+      {{ icon("key-round", class="size-5") }}
+      {% if revoke %}Revoke this grant with your passkey{% else %}Issue this grant with your passkey{% endif %}
+    </h3>
+    {% if notice %}
+      <div class="alert alert-warning mt-3 text-sm" role="status" data-testid="grant-touch-notice">{{ notice }}</div>
+    {% endif %}
+    <dl class="mt-4 space-y-1 text-sm">
+      {% for label, value in rows %}
+      <div class="flex items-baseline justify-between gap-4">
+        <dt class="shrink-0 text-subtle">{{ label }}</dt>
+        <dd class="font-mono text-right [overflow-wrap:anywhere]">{{ value }}</dd>
+      </div>
+      {% endfor %}
+    </dl>
+    <div class="mt-4 rounded-box border border-base-300 bg-base-200/40 p-3 text-center">
+      <p class="text-xs text-muted">Match code</p>
+      <p class="font-mono text-2xl font-semibold tracking-widest" data-testid="grant-touch-match-code">{{ match_code }}</p>
+      <p class="mt-1 text-xs text-muted">
+        This code names this grant change. It is good for {{ valid_seconds }} seconds.
+      </p>
+    </div>
+    <p class="mt-3 text-sm text-muted">
+      A standing grant lets a service or an agent run operations with no
+      approval per call, so it needs your passkey. The button opens the
+      sign-in page, which asks for your passkey: Face ID, Touch ID, Windows
+      Hello or a security key. If you cancel there, MEHO changes nothing.
+    </p>
+    <div class="mt-4 flex flex-wrap items-center justify-end gap-2">
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog>
+        Cancel
+      </button>
+      <form
+        method="post"
+        hx-post="/ui/grants/touch/start"
+        hx-target="#grants-modal-container"
+        hx-swap="innerHTML"
+        hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'
+        hx-disabled-elt="find button"
+      >
+        <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
+        <input type="hidden" name="card" value="{{ card }}">
+        <button type="submit" class="btn btn-sm btn-primary gap-1" data-action="touch-to-confirm">
+          {{ icon("key-round", class="size-4") }}
+          Touch to confirm
+        </button>
+      </form>
+    </div>
+    <p class="mt-4 border-t border-base-300 pt-3 text-sm text-muted" data-testid="grant-touch-no-passkey">
+      No passkey yet? Add one on
+      <a class="link" href="{{ account_url }}" target="_blank" rel="noopener noreferrer">your account page</a>,
+      under the sign-in settings. This change needs one.
+    </p>
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button aria-label="Close">close</button>
+  </form>
+</dialog>

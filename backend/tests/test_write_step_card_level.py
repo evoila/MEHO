@@ -45,7 +45,7 @@ from meho_backplane.auth.operator import Operator, PrincipalKind, TenantRole
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
 from meho_backplane.op_classes import _DECLARED, declare_op_classes
-from meho_backplane.operations import declared_effects, dispatch
+from meho_backplane.operations import dispatch
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.approval_queue import (
     ApprovalGroupForbiddenError,
@@ -146,8 +146,16 @@ def stub() -> AsyncMock:
 async def _declare_read(
     stub: AsyncMock, op_id: str, credential: Literal["none", "read"] = "none"
 ) -> None:
-    """A registered read: its row declares the effect ``read``."""
+    """A registered read: its stored row declares the effect ``read``."""
+    async with get_sessionmaker()() as s, s.begin():
+        await _register_read(s, stub, op_id, credential)
+
+
+async def _register_read(
+    s: AsyncSession, stub: AsyncMock, op_id: str, credential: Literal["none", "read"]
+) -> None:
     await register_typed_operation(
+        session=s,
         product="vault",
         version="1.x",
         impl_id="vault",
@@ -343,7 +351,7 @@ async def test_a_run_with_only_read_steps_keeps_its_level(
     monkeypatch: pytest.MonkeyPatch, session: AsyncSession, stub: AsyncMock, registered: str
 ) -> None:
     await _register_read_run(monkeypatch, session, stub, registered)
-    assert write_steps(_READ_RUN) == []
+    assert await write_steps(h.TENANT_ID, _READ_RUN) == []
 
     level = await call_level(h.TENANT_ID, await _stored(_READ_RUN), None)
 
@@ -396,18 +404,23 @@ async def test_a_write_step_of_a_step_counts(
     declare_steps(monkeypatch, _OUTER_RUN, _CONNECTOR, (_READ_RUN,))
     outer = await _stored(_OUTER_RUN)
     # The read run declares no effect of its own, so it counts as a write step.
-    assert write_steps(_OUTER_RUN) == [_READ_RUN]
+    assert await write_steps(h.TENANT_ID, _OUTER_RUN) == [_READ_RUN]
     assert (await call_level(h.TENANT_ID, outer, None)).level == "dangerous"
 
     # As a declared read with only read steps, it raises nothing.
-    monkeypatch.setitem(declared_effects._READS, (_CONNECTOR, _READ_RUN), True)
-    assert write_steps(_OUTER_RUN) == []
+    async with get_sessionmaker()() as s, s.begin():
+        read_run = await s.scalar(
+            select(EndpointDescriptor).where(EndpointDescriptor.op_id == _READ_RUN)
+        )
+        assert read_run is not None
+        read_run.effect, read_run.changes_rights, read_run.credential = "read", False, "none"
+    assert await write_steps(h.TENANT_ID, _OUTER_RUN) == []
     assert (await call_level(h.TENANT_ID, outer, None)).level == "safe"
 
     # A write step of the read run counts for the outer run too.
     declare_steps(monkeypatch, _READ_RUN, _CONNECTOR, (*_READS, _WRITES[0]))
     await h.store_step_rows(_CONNECTOR, _WRITES[:1], level="caution")
-    assert write_steps(_OUTER_RUN) == [_WRITES[0]]
+    assert await write_steps(h.TENANT_ID, _OUTER_RUN) == [_WRITES[0]]
     level = await call_level(h.TENANT_ID, outer, None)
     assert level.level == "dangerous"
     assert level.reasons[-1] == "declared_write_step"
@@ -433,7 +446,7 @@ async def test_a_credential_step_does_not_raise_the_operation(
 
     for step, listed in ((_SECRET_READ, []), (_SECRET_WRITE, [_SECRET_WRITE])):
         declare_steps(monkeypatch, _CREDENTIAL_RUN, _CONNECTOR, (step,))
-        assert write_steps(_CREDENTIAL_RUN) == listed
+        assert await write_steps(h.TENANT_ID, _CREDENTIAL_RUN) == listed
         level = await call_level(h.TENANT_ID, run, None)
         assert level.level == "safe", step
         assert "declared_write_step" not in level.reasons
@@ -545,8 +558,8 @@ async def test_the_preview_of_a_run_with_a_write_step_names_the_level_of_the_car
         "a person approves this call (level in force: dangerous; code_level, "
         f"highest_step:{_WRITES[0]}, declared_write_step; rule model:waits_for_person)"
     )
-    # ``safety_level`` is the level the operation was registered with. The level
-    # in force is in the reason, and ``meho operation preview`` prints it from
-    # there: "Risk level: dangerous (registered at caution)."
-    # (``TestPrintPreviewResultShowsTheLevelInForce`` in the CLI, with this reason).
-    assert preview["safety_level"] == "caution"
+    # ``safety_level`` is the level in force, as on the card, and
+    # ``registered_level`` the level the operation was registered with (#8077).
+    # ``meho operation preview`` prints "Risk level: dangerous (registered at
+    # caution)." (``TestPolicyLine`` in the CLI).
+    assert (preview["safety_level"], preview["registered_level"]) == ("dangerous", "caution")

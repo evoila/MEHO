@@ -9,10 +9,11 @@ IP that :func:`~meho_backplane.targets.high_risk.meho_own_reason` does not
 match. :func:`same_login_keys` answers:
 
 * ``same_login_keys`` -- one of MEHO's signing keys is in the target's list
-  (the same key id and the same public parts; they are compared as
+  (the same public parts, whatever the key id; they are compared as
   numbers, so another encoding of the same key is the same key);
 * ``other_login_keys`` -- MEHO proved other keys, with every entry of both
-  lists read;
+  lists read. At least one path must serve a key list: a 404 proves no
+  other keys, also Keycloak's own answer that the realm does not exist;
 * ``not_checked`` -- anything else. The check fails closed.
 
 MEHO reads its own key list fresh from its own login address (no cache),
@@ -32,8 +33,8 @@ real key, and a signature algorithm in ``alg`` fits the key type and curve.
 On MEHO's own side, a key that cannot sign a login (by its key type and
 curve, or because its ``use``, ``key_ops`` or ``alg`` says so) is left out.
 On the target, every read entry counts, whatever its ``use``, ``key_ops``
-or ``alg`` says: an entry with the key id and the key of one of MEHO's
-signing keys gives ``same_login_keys``. An entry of the target that is not
+or ``alg`` says: an entry with the key of one of MEHO's signing keys gives
+``same_login_keys``, also under another key id. An entry of the target that is not
 well formed gives ``not_checked``, also when it holds one of MEHO's own keys.
 
 Both lists are public, so no credential is sent: the read of the target
@@ -71,9 +72,9 @@ _PathVerdict = Literal["same", "other", "absent", "unknown"]
 #: The public parts of a key: the key type, then the modulus and the exponent
 #: (RSA), or the curve and the public value (EC, OKP).
 _PublicParts = tuple[str | int | bytes, ...]
-#: The readable keys of a list (key id, public parts), and whether every
-#: entry was readable.
-_KeySet = tuple[set[tuple[str, _PublicParts]], bool]
+#: The readable keys of a list (their public parts), and whether every entry
+#: was readable.
+_KeySet = tuple[set[_PublicParts], bool]
 
 #: The paths a realm's key list is read from: the root, and ``/auth``, where
 #: MEHO's chart serves Keycloak (``KC_HTTP_RELATIVE_PATH``).
@@ -125,10 +126,6 @@ _ADMIN_ADDRESS: Final = re.compile(
 #: One part of a host name: 1 to 63 letters, digits and ``-``, with no ``-`` at
 #: the start or the end.
 _HOST_PART: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
-
-#: Keycloak's own answer (with a 404) for a realm it does not have. Its other
-#: 404 answers (a path it has no route for) prove nothing.
-_NO_SUCH_REALM: Final = {"error": "Realm does not exist"}
 
 #: The fields of an entry that are strings when present (RFC 7517 section 4,
 #: RFC 7518 section 6.2.1.1).
@@ -334,21 +331,22 @@ def _key_set(jwks: object, *, signing_only: bool) -> _KeySet | None:
 
     Every entry is read first: an entry that is not well formed, holds a
     private field, or holds no real public key makes the list incomplete,
-    whatever its ``use`` says. A key is its key id and its public parts. With
+    whatever its ``use`` says. A key is its public parts only: the key id is a
+    name, and the same key under another name is the same key. With
     *signing_only*, a key that cannot sign a login is left out. ``None``
     unless the list has at least one entry.
     """
     keys = jwks.get("keys") if isinstance(jwks, dict) else None
     if not isinstance(keys, list) or not keys:
         return None
-    found: set[tuple[str, _PublicParts]] = set()
+    found: set[_PublicParts] = set()
     complete = True
     for key in keys:
         public = _read_key(key)
         if public is None:
             complete = False
         elif isinstance(key, dict) and (not signing_only or _can_sign(key)):
-            found.add((key["kid"], public))
+            found.add(public)
     return found, complete
 
 
@@ -498,7 +496,7 @@ async def _path_verdict(target: Any, realm: str, path: str, own: _KeySet) -> _Pa
         _log.info("login_keys_path_unknown", path=path or "/", error=type(exc).__name__)
         return "unknown"
     if status == _NOT_FOUND:
-        return "other" if body == _NO_SUCH_REALM else "absent"
+        return "absent"
     found = _key_set(body, signing_only=False) if status == _OK else None
     if found is None:
         return "unknown"
@@ -510,8 +508,8 @@ async def _path_verdict(target: Any, realm: str, path: str, own: _KeySet) -> _Pa
 def _combined(verdicts: list[_PathVerdict], own_complete: bool) -> LoginKeysAnswer:
     """Any ``same`` wins.
 
-    ``other`` needs MEHO's whole own list, and every path to be ``other``
-    or ``absent``.
+    ``other`` needs MEHO's whole own list, every path to be ``other`` or
+    ``absent`` (a 404), and at least one path to be ``other``.
     """
     if "same" in verdicts:
         return "same_login_keys"
