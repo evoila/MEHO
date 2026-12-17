@@ -22,6 +22,7 @@
 #
 # The Policy Controller checks only namespaces that have the label
 #   policy.sigstore.dev/include=true
+# Keep its no-match-policy setting at deny (the default).
 # See ../README.md before you apply it.
 
 apiVersion: policy.sigstore.dev/v1beta1
@@ -30,9 +31,14 @@ metadata:
   name: meho-verify-image-signature
 spec:
   mode: enforce
+  # The patterns are case-sensitive and see the port, so the image written
+  # with port 443 is listed too. Other spellings (capital letters) match no
+  # policy and are refused while no-match-policy stays at deny.
   images:
     - glob: "ghcr.io/evoila/meho:*"
     - glob: "ghcr.io/evoila/meho@*"
+    - glob: "ghcr.io:443/evoila/meho:*"
+    - glob: "ghcr.io:443/evoila/meho@*"
   authorities:
     - name: meho-release-workflow
       signatureFormat: bundle

@@ -17,8 +17,8 @@ The customer guide is `deploy/k8s-policies/README.md`.
 
 | File | What it holds |
 | --- | --- |
-| `deploy/k8s-policies/kyverno/verify-meho-image.yaml` | Kyverno `ImageValidatingPolicy` (`policies.kyverno.io/v1`). Checks every container, init container and debug container whose image is the MEHO image, also written in capital letters or with port 443. Fails closed (`failurePolicy: Fail`, `required`, digest needed). |
-| `deploy/k8s-policies/policy-controller/verify-meho-image.yaml` | Sigstore Policy Controller `ClusterImagePolicy`. Checks the SBOM attestation, because Policy Controller v0.15 cannot read an image signature in cosign 3's bundle format; the attestation has the same signer. |
+| `deploy/k8s-policies/kyverno/verify-meho-image.yaml` | Kyverno `ImageValidatingPolicy` (`policies.kyverno.io/v1`). Checks every container, init container and debug container whose image is the MEHO image, also written in capital letters or with port 443, also when `kubectl debug` adds it (`pods/ephemeralcontainers`). Fails closed (`failurePolicy: Fail`, `required`, digest needed). |
+| `deploy/k8s-policies/policy-controller/verify-meho-image.yaml` | Sigstore Policy Controller `ClusterImagePolicy`. Checks the SBOM attestation, because Policy Controller v0.15 cannot read an image signature in cosign 3's bundle format; the attestation has the same signer. Lists the image also with port 443; its patterns are case-sensitive, so `no-match-policy` must stay at `deny`. |
 | `deploy/k8s-policies/falco/meho-rules.yaml` | Falco rules. Finds MEHO containers by image. Needs nothing from Falco's default rules. |
 | `deploy/k8s-policies/tetragon/meho-tracing-policy.yaml` | Tetragon `TracingPolicy` with the same three alerts. Finds MEHO pods by the label `app.kubernetes.io/name=meho`. |
 | `deploy/k8s-policies/tests/` | Test pods and the `kyverno test` file: a release passes; a main build, a main build in an init container, the registry in capital letters, a missing image and an image without a digest fail. |

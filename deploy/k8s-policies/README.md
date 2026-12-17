@@ -63,10 +63,11 @@ kubectl label namespace meho policy.sigstore.dev/include=true
   attestation that the same release step signs for the same image, with
   the same issuer and signer.
 - In a labelled namespace the Policy Controller refuses images that no
-  policy covers (its `no-match-policy` setting, `deny` by default). With
-  the built-in database, sign-in and secret store, the namespace runs
-  other images too: add policies for them, or set `no-match-policy` to
-  `warn` in the `config-policy-controller` ConfigMap.
+  policy covers (its `no-match-policy` setting, `deny` by default). Keep
+  it at `deny`. Its image patterns are case-sensitive, so with `warn` a
+  pod could start the MEHO image written as `GHCR.IO/evoila/meho`
+  unchecked. With the built-in database, sign-in and secret store, the
+  namespace runs other images too: add policies for them.
 
 ### Your own registry
 
@@ -84,7 +85,9 @@ MEHO runs Python only. The rules alert when a MEHO container:
 2. **reads a secret file**: `/etc/shadow`, `/etc/gshadow`, `/etc/sudoers`
    or an SSH key, by any program; or a mounted token
    (`/var/run/secrets/...`, `/var/run/meho/...`) by a program other than
-   MEHO's own Python.
+   MEHO's own Python. Falco watches every `.ssh` folder. Tetragon matches
+   the start of the path only, so it watches `/root/.ssh/`; the MEHO user
+   has no home folder.
 3. **connects to an address outside the private networks** (10.0.0.0/8,
    172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, and their IPv6 forms).
 
@@ -140,8 +143,11 @@ selector's action from `Post` to `Sigkill`.
 - kubeconform checks the Kyverno, Policy Controller and Tetragon files
   against the schemas of the pinned versions, and refuses unknown fields;
 - `kyverno test` runs `tests/kyverno-test.yaml`: a release passes; a main
-  build, a missing image and an image without a digest fail;
-- the Policy Controller's tester checks the same cases;
+  build, a missing image and an image without a digest fail. The test does
+  not run Kyverno's change of a tag to its digest, so a tag alone fails;
+- the Policy Controller's tester looks up the digest of a tag itself. A
+  release passes, also written with port 443; a main build (also with the
+  registry in capitals or with port 443) and a missing image fail;
 - `falco -V` checks the Falco rules.
 
 `backend/tests/test_k8s_policy_bundle.py` checks that the issuer and

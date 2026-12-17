@@ -191,6 +191,11 @@ def test_kyverno_policy_refuses_when_it_cannot_check() -> None:
 
 def test_kyverno_policy_checks_every_kind_of_container() -> None:
     spec = _load(_KYVERNO)["spec"]
+    # kubectl debug adds a container through the pods/ephemeralcontainers
+    # subresource; without it a debug container skips the check.
+    (rule,) = spec["matchConstraints"]["resourceRules"]
+    assert rule["resources"] == ["pods", "pods/ephemeralcontainers"]
+    assert rule["operations"] == ["CREATE", "UPDATE"]
     (variable,) = [v for v in spec["variables"] if v["name"] == "mehoImages"]
     for field in ("images.containers", "images.initContainers", "images.ephemeralContainers"):
         assert field in variable["expression"]
@@ -240,7 +245,24 @@ def test_kyverno_image_pattern_leaves_other_images_alone(image: str) -> None:
 def test_policy_controller_policy_enforces_tag_and_digest_references() -> None:
     spec = _load(_POLICY_CONTROLLER)["spec"]
     assert spec["mode"] == "enforce"
-    assert spec["images"] == [{"glob": f"{_IMAGE}:*"}, {"glob": f"{_IMAGE}@*"}]
+    assert spec["images"] == [
+        {"glob": f"{_IMAGE}:*"},
+        {"glob": f"{_IMAGE}@*"},
+        {"glob": f"ghcr.io:443/{_REPOSITORY}:*"},
+        {"glob": f"ghcr.io:443/{_REPOSITORY}@*"},
+    ]
+
+
+def test_policy_controller_check_covers_port_443() -> None:
+    script = _CHECK_SCRIPT.read_text(encoding="utf-8")
+    assert '"ghcr.io:443/evoila/meho:${RELEASE##*:} pass"' in script
+    assert '"ghcr.io:443/evoila/meho@${MAIN_BUILD#*@} fail"' in script
+
+
+def test_readme_keeps_policy_controller_no_match_at_deny() -> None:
+    readme = " ".join((_BUNDLE / "README.md").read_text(encoding="utf-8").split())
+    assert "Keep it at `deny`." in readme
+    assert "`no-match-policy` to `warn`" not in readme
 
 
 # --- The test cases of the CI check ---------------------------------------

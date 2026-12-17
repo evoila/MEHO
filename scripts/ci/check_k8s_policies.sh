@@ -40,6 +40,8 @@ TESTER_CASES=(
   "${RELEASE} pass"
   "${MAIN_BUILD} fail"
   "GHCR.IO/evoila/meho@${MAIN_BUILD#*@} fail"
+  "ghcr.io:443/evoila/meho:${RELEASE##*:} pass"
+  "ghcr.io:443/evoila/meho@${MAIN_BUILD#*@} fail"
   "${MISSING} fail"
 )
 

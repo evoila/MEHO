@@ -64,7 +64,9 @@ spec:
         - index: 1
           type: int
       selectors:
-        # Password and SSH key files: any program.
+        # Password and SSH key files: any program. Prefix matches the start
+        # of the path only, so only /root/.ssh/ is watched (the MEHO user
+        # has no home folder). Falco watches every .ssh folder.
         - matchArgs:
             - index: 0
               operator: Prefix
