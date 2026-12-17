@@ -35,7 +35,7 @@ htmx requests and for requests whose ``Accept`` header names
   ``reason=session_ended``, so the person sees "Your session ended.
   Please sign in again." before the login.
 
-* **Sign-in or touch link that cannot finish** (G0.29 #2089; B-020) --
+* **Sign-in or touch link that cannot finish** (G0.29 #2089) --
   status ``400`` **and** detail
   :data:`~meho_backplane.ui.auth.routes.AUTHORIZATION_STATE_EXPIRED_DETAIL`
   or ``authorization_failed`` **and** path under ``/ui/``. The person
@@ -311,7 +311,7 @@ async def ui_session_expired_exception_handler(
     * ``401 session_expired`` on ``/ui/*`` (G0.25 #1694) -- refresh
       failed, bounce to login carrying ``return_to``.
     * ``400 authorization_state_expired`` / ``authorization_failed`` on
-      ``/ui/*`` (G0.29 #2089; B-020) -- the sign-in or touch link cannot
+      ``/ui/*`` (G0.29 #2089) -- the sign-in or touch link cannot
       finish, show the recovery page.
     * ``409 tenant_removed`` on ``/ui/*`` (#5240) -- the token no longer
       allows the session's tenant; go to the tenant picker.

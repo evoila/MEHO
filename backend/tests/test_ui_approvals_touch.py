@@ -1258,11 +1258,14 @@ def test_an_expired_touch_return_shows_the_recovery_page(monkeypatch: pytest.Mon
 
 
 def test_a_used_touch_link_shows_the_recovery_page(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The next step loaded a second time, as a page: the recovery page, nothing saved twice."""
+    """The next step loaded again after it approved, as a page: the recovery page, nothing twice."""
     touch = _Touch()
     challenge = touch.begin()
     page = touch.back(monkeypatch, touch.answer(touch.id_token(challenge)))
-    _switch_off(monkeypatch)
+    first = touch.finish(page)
+    assert first.status_code == 302, first.text
+    assert _request_status(touch.rid) == _APPROVED
+    touch.resume.assert_awaited_once()
     address = _finish_address(page.text)
     touch.client.cookies.set(SESSION_COOKIE_NAME, str(touch.session_id))
     with (
@@ -1277,8 +1280,8 @@ def test_a_used_touch_link_shows_the_recovery_page(monkeypatch: pytest.MonkeyPat
     # A script that asks for JSON keeps the machine-readable code.
     assert fetched.status_code == 400
     assert fetched.json() == {"detail": "authorization_state_expired"}
-    assert _request_status(touch.rid) == _PENDING
-    touch.resume.assert_not_awaited()
+    assert _request_status(touch.rid) == _APPROVED
+    touch.resume.assert_awaited_once()
 
 
 def test_a_touch_link_moved_to_another_tenants_request_shows_the_page(
