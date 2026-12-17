@@ -74,6 +74,7 @@ from meho_backplane.connectors._shared.cache_key import (
 )
 from meho_backplane.connectors._shared.dial_guard import screen_dial_addresses
 from meho_backplane.connectors._shared.fingerprint import failure_reason, unreachable_fingerprint
+from meho_backplane.connectors._shared.k8s_api_error import kubernetes_api_error_text
 from meho_backplane.connectors._shared.pinned_transport import build_pinned_async_transport
 from meho_backplane.connectors._shared.secret_readers import SecretReaders
 from meho_backplane.connectors._shared.system_operator import (
@@ -1494,7 +1495,11 @@ class KubernetesConnector(Connector):
                     {
                         "kind": kind_label,
                         "count": None,
-                        "error": f"{type(exc).__name__}: {exc}",
+                        "error": (
+                            f"{type(exc).__name__}: {kubernetes_api_error_text(exc)}"
+                            if isinstance(exc, client.ApiException)
+                            else f"{type(exc).__name__}: {exc}"
+                        ),
                     }
                 )
         return {
