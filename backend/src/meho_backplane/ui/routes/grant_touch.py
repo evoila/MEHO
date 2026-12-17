@@ -302,9 +302,14 @@ def add_grant_touch_routes(
     async def grant_touch_finish(
         request: Request,
         session: UISessionContext = _session,
+        operator: Operator = require_human_admin,
         state: Annotated[str, Query(max_length=200)] = "",
     ) -> Response:
-        """Make the grant change of a checked touch, for the session that started it."""
+        """Make the grant change of a checked touch, for the session that started it.
+
+        The admin check runs first, so a session that may not change grants
+        gets 403 before its ``state`` is read.
+        """
         _pending, touch, session_id = await _flow_of(request, state, checked=True)
         if not touch.grant_card:
             raise HTTPException(
@@ -318,7 +323,6 @@ def add_grant_touch_routes(
             )
         if not grant_touch_required():
             raise _not_required()
-        operator = await human_admin(session)
         result = touch.result or ""
         audit: dict[str, Any] | None = None
         if result == TOUCH_OK and touch.presence is not None:

@@ -13,6 +13,7 @@
 * Every new card is counted with the touch start limit first. Over it,
   no row is made.
 * Only a person who is a tenant admin starts or finishes a grant touch.
+  The finish checks this before it reads ``state``: 403, not 400.
 * The flow of an approval touch is refused on the next step of a grant
   touch (400).
 * An agent grant whose target is neither ``*`` nor a UUID is refused
@@ -448,6 +449,25 @@ def test_only_a_person_who_is_admin_finishes_a_grant_touch(
     assert response.status_code == 403, response.text
     assert _count(ServicePrincipalGrant) == 0
     assert all(row.used_at is None for row in _challenges())
+
+
+@pytest.mark.parametrize("who", [_operator_role, _machine_admin], ids=["operator", "machine"])
+@pytest.mark.parametrize(
+    "query",
+    ["", "?state=", "?state=not-a-flow", "?state=" + "x" * 201],
+    ids=["no-state", "empty-state", "unknown-state", "too-long-state"],
+)
+def test_a_non_admin_finish_is_403_before_the_state_is_read(who: Any, query: str) -> None:
+    """The admin check comes first: no, an unknown or a too long state is still 403."""
+    touch = _GrantTouch()
+    touch.operator = who()
+
+    touch.client.cookies.set(SESSION_COOKIE_NAME, str(touch.session_id))
+    with respx.mock(assert_all_called=False), touch.signed_in():
+        response = touch.client.get(f"/ui/grants/touch/finish{query}")
+
+    assert response.status_code == 403, response.text
+    assert _count(ServicePrincipalGrant) == 0
 
 
 def test_an_approval_touch_sent_to_the_grant_finish_is_400(
