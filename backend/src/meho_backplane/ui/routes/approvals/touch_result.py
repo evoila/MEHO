@@ -62,6 +62,7 @@ TOUCH_RESULT_TEXT: Final[dict[str, str]] = {
     "used": "This passkey touch was already used.",
     "expired": "The passkey touch took too long.",
     "request_changed": "The request changed after the passkey touch was started.",
+    "grant_changed": "The grant change is not the one the passkey touch was started for.",
     NOT_STARTED_UNAVAILABLE: "MEHO could not reach Keycloak to start the passkey touch.",
     NOT_STARTED_NOT_CONFIGURED: "MEHO is not set up to start the passkey touch.",
     NOT_STARTED_NOT_COUNTED: "MEHO could not count the passkey touch, so it did not start it.",

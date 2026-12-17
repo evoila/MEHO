@@ -9586,7 +9586,7 @@
           "agent-grants"
         ],
         "summary": "Create Grant",
-        "description": "Create a permission grant (permanent or time-bounded).\n\nA grant with ``expires_at`` is a time-bounded elevation. The grant\nis audited automatically via :class:`~meho_backplane.audit.AuditMiddleware`.\nReturns HTTP 422 when ``expires_at`` is in the past or\n``target_scope`` is an invalid UUID.",
+        "description": "Create a permission grant (permanent or time-bounded).\n\nA grant with ``expires_at`` is a time-bounded elevation. The grant\nis audited automatically via :class:`~meho_backplane.audit.AuditMiddleware`.\nReturns HTTP 422 when ``expires_at`` is in the past or\n``target_scope`` is an invalid UUID.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401\n``touch_required`` (``detail.touch_url`` is the console page).",
         "operationId": "create_grant_api_v1_agents_grants_post",
         "parameters": [
           {
@@ -9692,7 +9692,7 @@
           "agent-grants"
         ],
         "summary": "Revoke Grant",
-        "description": "Revoke (delete) a permission grant.\n\nReturns 204 on success; 404 when the grant is absent or belongs to\nanother tenant. A machine login (agent / service / runner) removes\nonly an ``auto-execute`` grant; a ``deny`` or ``needs-approval``\ngrant gets 403 ``human_principal_required`` and stays. The\nrevocation is audited via the audit middleware.",
+        "description": "Revoke (delete) a permission grant.\n\nReturns 204 on success; 404 when the grant is absent or belongs to\nanother tenant. A machine login (agent / service / runner) removes\nonly an ``auto-execute`` grant; a ``deny`` or ``needs-approval``\ngrant gets 403 ``human_principal_required`` and stays. The\nrevocation is audited via the audit middleware.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` a person gets 401\n``touch_required`` (``detail.touch_url`` is the console page), and a\nmachine login gets 403 ``human_principal_required`` for any verdict:\nit cannot make a passkey touch.",
         "operationId": "revoke_grant_api_v1_agents_grants__grant_id__delete",
         "parameters": [
           {
@@ -9739,7 +9739,7 @@
           "agent-grants"
         ],
         "summary": "Elevate Grant",
-        "description": "Create a time-bounded elevation grant (``expires_at`` required).\n\nShorthand route for change windows. The grant-expiry sweeper\nremoves the row automatically after ``expires_at``, reverting the\nagent to its baseline permissions.",
+        "description": "Create a time-bounded elevation grant (``expires_at`` required).\n\nShorthand route for change windows. The grant-expiry sweeper\nremoves the row automatically after ``expires_at``, reverting the\nagent to its baseline permissions.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401\n``touch_required`` (``detail.touch_url`` is the console page).",
         "operationId": "elevate_grant_api_v1_agents_grants_elevate_post",
         "parameters": [
           {
@@ -10397,7 +10397,7 @@
           "agents"
         ],
         "summary": "Create Agent",
-        "description": "Create one agent definition under the operator's tenant.\n\n``tenant_admin`` only. A duplicate ``(tenant, name)`` returns 409\n``agent_already_exists`` (the per-tenant name natural-key contract\nthe ``agent_definition_tenant_name_idx`` unique index enforces).\nThe system prompt / toolset content is never bound to the audit row;\nonly the agent name and the starting grant pick are. A missing pick\n(while the agent has no grant) or an unknown target name returns 422\nand writes nothing. A pick only adds grants and never takes one away;\nto narrow an agent that already has a wider grant, revoke that grant\n(``meho agent grant revoke``). A pick that adds grants is for a\nperson only, the same rule as the grant routes: an agent, service or\nrunner login gets 403 ``human_principal_required``.\nThe answer lists the live grants of the agent in ``live_grants``.",
+        "description": "Create one agent definition under the operator's tenant.\n\n``tenant_admin`` only. A duplicate ``(tenant, name)`` returns 409\n``agent_already_exists`` (the per-tenant name natural-key contract\nthe ``agent_definition_tenant_name_idx`` unique index enforces).\nThe system prompt / toolset content is never bound to the audit row;\nonly the agent name and the starting grant pick are. A missing pick\n(while the agent has no grant) or an unknown target name returns 422\nand writes nothing. A pick only adds grants and never takes one away;\nto narrow an agent that already has a wider grant, revoke that grant\n(``meho agent grant revoke``). A pick that adds grants is for a\nperson only, the same rule as the grant routes: an agent, service or\nrunner login gets 403 ``human_principal_required``. With\n``APPROVAL_PRESENCE_TOUCH=required`` such a pick gets 401\n``touch_required`` and nothing is written (``set='none'`` works).\nThe answer lists the live grants of the agent in ``live_grants``.",
         "operationId": "create_agent_api_v1_agents_post",
         "parameters": [
           {
@@ -10687,7 +10687,7 @@
           "agent-principals"
         ],
         "summary": "Register Agent Principal",
-        "description": "Register a new agent principal (creates Keycloak client + DB row).\n\n``tenant_admin`` only. Returns 409 on duplicate ``(tenant, name)``.\nReturns 503 when Keycloak admin is not configured. Returns 422 when\nthe starting grant pick is missing (``starting_grants_required``) or\nnames a target that does not resolve; nothing is created then.",
+        "description": "Register a new agent principal (creates Keycloak client + DB row).\n\n``tenant_admin`` only. Returns 409 on duplicate ``(tenant, name)``.\nReturns 503 when Keycloak admin is not configured. Returns 422 when\nthe starting grant pick is missing (``starting_grants_required``) or\nnames a target that does not resolve; nothing is created then. With\n``APPROVAL_PRESENCE_TOUCH=required`` a pick that adds grants gets 401\n``touch_required`` and nothing is created (``set='none'`` works).",
         "operationId": "register_agent_principal_api_v1_agent_principals_post",
         "parameters": [
           {
@@ -14298,7 +14298,7 @@
           "service-principal-grants"
         ],
         "summary": "Create Grant",
-        "description": "Create a standing grant (the operator's upfront review).\n\nOnly a person may create one: a machine principal gets 403\n``human_principal_required`` before this runs.\nReturns 422 when the op is delete-shaped, a scope field carries a\nwildcard, ``expires_at`` is in the past, or an active grant for the\nsame fully-scoped key already exists. MEHO makes no delete grant.\nA grant lets the service principal run\nthe op with no approval, so the caller needs the op's role floor\n(the ``topology.*`` writes need ``tenant_admin``); below it the answer\nis 403 ``role_floor_required``. A grant for ``targets.register`` or\n``targets.update`` is refused, because a person approves each call of\nthese ops: 422, or 403 ``role_floor_required`` below ``tenant_admin``.\nThe caller must also be a person who may approve the calls the grant\ncovers, by the same approve rule and stored policy entries\n(``approvals.levels``, ``approvals.operations``) as an approval of a\nwaiting call; otherwise the answer is 403 ``approval_group_required``.\nAudited via the audit middleware; the\npayload's ``created_via`` is ``api``.",
+        "description": "Create a standing grant (the operator's upfront review).\n\nOnly a person may create one: a machine principal gets 403\n``human_principal_required`` before this runs.\nReturns 422 when the op is delete-shaped, a scope field carries a\nwildcard, ``expires_at`` is in the past, or an active grant for the\nsame fully-scoped key already exists. MEHO makes no delete grant.\nA grant lets the service principal run\nthe op with no approval, so the caller needs the op's role floor\n(the ``topology.*`` writes need ``tenant_admin``); below it the answer\nis 403 ``role_floor_required``. A grant for ``targets.register`` or\n``targets.update`` is refused, because a person approves each call of\nthese ops: 422, or 403 ``role_floor_required`` below ``tenant_admin``.\nThe caller must also be a person who may approve the calls the grant\ncovers, by the same approve rule and stored policy entries\n(``approvals.levels``, ``approvals.operations``) as an approval of a\nwaiting call; otherwise the answer is 403 ``approval_group_required``.\nAudited via the audit middleware; the\npayload's ``created_via`` is ``api``.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401\n``touch_required``: create the grant in the web console with a\npasskey touch (``detail.touch_url``).",
         "operationId": "create_grant_api_v1_service_principals_grants_post",
         "parameters": [
           {
@@ -14404,7 +14404,7 @@
           "service-principal-grants"
         ],
         "summary": "Revoke Grant",
-        "description": "Revoke (soft-delete) a standing grant.\n\nOnly a person may revoke one: a machine principal gets 403\n``human_principal_required`` before this runs.\n``reason`` is optional, so a revoke without one stays valid. When given,\nit is stored as ``revoked_reason`` on the grant row and as ``reason`` in\nthe audit row payload, the same way create records its ``reason``.\nIt is a query parameter, not a body, because a DELETE body is not well\nsupported by HTTP clients and proxies.\n\nReturns 204 on success; 404 when the grant is absent, already revoked,\nor belongs to another tenant. Audited via the audit middleware.",
+        "description": "Revoke (soft-delete) a standing grant.\n\nOnly a person may revoke one: a machine principal gets 403\n``human_principal_required`` before this runs.\n``reason`` is optional, so a revoke without one stays valid. When given,\nit is stored as ``revoked_reason`` on the grant row and as ``reason`` in\nthe audit row payload, the same way create records its ``reason``.\nIt is a query parameter, not a body, because a DELETE body is not well\nsupported by HTTP clients and proxies.\n\nReturns 204 on success; 404 when the grant is absent, already revoked,\nor belongs to another tenant. Audited via the audit middleware.\n\nWith ``APPROVAL_PRESENCE_TOUCH=required`` the answer is 401\n``touch_required``: revoke the grant in the web console with a\npasskey touch (``detail.touch_url``).",
         "operationId": "revoke_grant_api_v1_service_principals_grants__grant_id__delete",
         "parameters": [
           {
@@ -21484,6 +21484,89 @@
                 "schema": {
                   "type": "string"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/grants/touch/start": {
+      "post": {
+        "tags": [
+          "ui-grants"
+        ],
+        "summary": "Grant Touch Start",
+        "description": "Send the browser to Keycloak for the touch of *challenge_id*.\n\nNo answer here makes a challenge row: a bad card is 422 or 404, an\nended challenge gets the closed window, and a refused start or a\nKeycloak error shows the same card again.",
+        "operationId": "grant_touch_start_ui_grants_touch_start_post",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_grant_touch_start_ui_grants_touch_start_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/grants/touch/finish": {
+      "get": {
+        "tags": [
+          "ui-grants"
+        ],
+        "summary": "Grant Touch Finish",
+        "description": "Make the grant change of a checked touch, for the session that started it.\n\nThe admin check runs first, so a session that may not change grants\ngets 403 before its ``state`` is read.",
+        "operationId": "grant_touch_finish_ui_grants_touch_finish_get",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -32118,6 +32201,26 @@
         },
         "type": "object",
         "title": "Body_corpus_search_ui_corpus_search_post"
+      },
+      "Body_grant_touch_start_ui_grants_touch_start_post": {
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Challenge Id"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 16384,
+            "title": "Card"
+          }
+        },
+        "type": "object",
+        "required": [
+          "challenge_id",
+          "card"
+        ],
+        "title": "Body_grant_touch_start_ui_grants_touch_start_post"
       },
       "Body_kb_editor_preview_ui_kb_editor_preview_post": {
         "properties": {

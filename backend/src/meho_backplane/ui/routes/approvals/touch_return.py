@@ -55,6 +55,7 @@ from meho_backplane.operations.approval_queue import (
     ApprovalAskerBlockedError,
     ApprovalTouchRequiredError,
 )
+from meho_backplane.operations.grant_touch import GRANT_TOUCH_URL
 from meho_backplane.operations.run_approval_touch import run_touch_page
 from meho_backplane.settings import get_settings
 from meho_backplane.ui.auth.flow import (
@@ -215,7 +216,9 @@ async def _started_by(
 
 
 def _back_page(touch: TouchFlow) -> str:
-    """The console page the touch belongs to: the request, or the run approval (#6220)."""
+    """The console page of the touch: the request, the run approval or the grants page (#6220)."""
+    if touch.grant_card:
+        return GRANT_TOUCH_URL
     if touch.run_approval:
         return run_touch_page(touch.request_id)
     return touch_page(touch.request_id)
@@ -223,6 +226,8 @@ def _back_page(touch: TouchFlow) -> str:
 
 def _finish_path(touch: TouchFlow) -> str:
     """The path of the next step, the one that saves the decision."""
+    if touch.grant_card:
+        return f"{GRANT_TOUCH_URL}/touch/finish"
     if touch.run_approval:
         return f"{run_touch_page(touch.request_id)}/touch/finish"
     return f"/ui/approvals/{touch.request_id}/touch/finish"
@@ -309,7 +314,7 @@ async def finish_touch(
        sentence of the approve dialog: the request waits.
     """
     _pending, touch, session_id = await _flow_of(request, state, checked=True)
-    if touch.run_approval or touch.request_id != request_id:
+    if touch.grant_card or touch.run_approval or touch.request_id != request_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=AUTHORIZATION_STATE_EXPIRED_DETAIL
         )

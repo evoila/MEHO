@@ -86,6 +86,7 @@ from meho_backplane.agents.service import (
 )
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.auth.rbac import ensure_human_principal, require_role
+from meho_backplane.operations.grant_touch import refuse_grant_change_without_touch
 
 __all__ = ["router"]
 
@@ -198,7 +199,9 @@ async def create_agent(
     to narrow an agent that already has a wider grant, revoke that grant
     (``meho agent grant revoke``). A pick that adds grants is for a
     person only, the same rule as the grant routes: an agent, service or
-    runner login gets 403 ``human_principal_required``.
+    runner login gets 403 ``human_principal_required``. With
+    ``APPROVAL_PRESENCE_TOUCH=required`` such a pick gets 401
+    ``touch_required`` and nothing is written (``set='none'`` works).
     The answer lists the live grants of the agent in ``live_grants``.
     """
     structlog.contextvars.bind_contextvars(
@@ -210,6 +213,7 @@ async def create_agent(
     )
     if writes_rows(body.starting_grants):
         ensure_human_principal(operator, remediation=PERSON_ONLY_REMEDIATION)
+        refuse_grant_change_without_touch()
     service = AgentDefinitionService()
     try:
         entry = await service.create(
@@ -270,6 +274,7 @@ async def edit_agent(
         )
     if writes_rows(body.starting_grants):
         ensure_human_principal(operator, remediation=PERSON_ONLY_REMEDIATION)
+        refuse_grant_change_without_touch()
     service = AgentDefinitionService()
     try:
         entry = await service.update(operator.tenant_id, name, body, updated_by_sub=operator.sub)

@@ -1,0 +1,27 @@
+{#-
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (c) 2026 evoila Group
+
+  The window of a grant touch that cannot go on.
+
+  Shown in ``#grants-modal-container`` instead of the touch card when the
+  touch challenge ended, or when the person is over the limit of touch
+  starts (429) or MEHO could not count the start (503). It has no form, so
+  nothing starts from it, and MEHO made no new challenge for it. The
+  refusals carry the ``Meho-Approval-Step-Refused`` header, so
+  ``approval-step-refused.js`` swaps them in like a good answer.
+
+  Context:
+    text -- str: one sentence that says why the touch cannot go on
+-#}
+<dialog id="grants-touch-modal" class="modal modal-bottom sm:modal-middle" aria-label="Passkey touch">
+  <div class="modal-box max-w-md" data-testid="grant-touch-closed">
+    <div role="alert" class="alert alert-warning text-sm">{{ text }}</div>
+    <div class="modal-action">
+      <button type="button" class="btn btn-sm" data-close-dialog>Close</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button type="submit">close</button>
+  </form>
+</dialog>

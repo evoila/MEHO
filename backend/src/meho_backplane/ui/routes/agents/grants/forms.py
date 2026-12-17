@@ -85,6 +85,7 @@ from meho_backplane.agents.grants import (
     GrantValidationError,
 )
 from meho_backplane.auth.operator import Operator, is_human_principal
+from meho_backplane.operations.grant_touch import grant_touch_required
 from meho_backplane.ui.auth.human import ensure_ui_human
 from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.csrf import CSRF_COOKIE_NAME, mint_csrf_token
@@ -97,6 +98,7 @@ __all__ = [
     "OP_PATTERN_MAX",
     "PRINCIPAL_SUB_MAX",
     "TARGET_SCOPE_MAX",
+    "TOUCH_ON_GRANTS_PAGE",
     "render_create_modal",
     "render_elevate_modal",
     "render_revoke_modal",
@@ -123,6 +125,14 @@ EXPIRES_AT_MAX: int = 64
 #: conservative default -- a slip while filling the form should land on
 #: the most restrictive verdict, never silently auto-execute.
 _DEFAULT_VERDICT: str = GrantVerdict.DENY.value
+
+#: With ``APPROVAL_PRESENCE_TOUCH=required`` (#6220) this console makes no
+#: grant change: the Permission grants page runs the passkey touch.
+TOUCH_ON_GRANTS_PAGE: str = (
+    "This change needs your passkey. Make it on the Permission grants page "
+    "(/ui/grants), which asks for your passkey touch. To raise a grant for a "
+    "time, issue it there with an expiry."
+)
 
 
 def _set_csrf_cookie(response: HTMLResponse, csrf_token: str) -> None:
@@ -314,6 +324,14 @@ async def _persist_grant(
     (past expiry, bad ``target_scope`` UUID, duplicate grant) re-renders
     inline with 422; a clean grant returns 204 + ``HX-Redirect``.
     """
+    if grant_touch_required():
+        return _render_form_with_errors(
+            request,
+            csrf_session_id=str(session_ctx.session_id),
+            mode=mode,
+            field_errors={"__root__": TOUCH_ON_GRANTS_PAGE},
+            values=raw_values,
+        )
     service = AgentGrantService()
     try:
         entry = await service.grant(session_ctx.tenant_id, operator.sub, payload)
@@ -483,8 +501,16 @@ async def submit_revoke(
     (which never auto-executes a dangerous op). A console session of a
     machine login removes only an ``auto-execute`` grant; a ``deny`` or
     ``needs-approval`` grant gets 403 ``human_principal_required`` and
-    stays, the same as on REST and MCP.
+    stays, the same as on REST and MCP. With
+    ``APPROVAL_PRESENCE_TOUCH=required`` (#6220) nothing is revoked here:
+    the form shows that the Permission grants page runs the passkey touch.
     """
+    if grant_touch_required():
+        # The form swaps itself for this sentence; nothing is revoked.
+        return HTMLResponse(
+            '<div class="alert alert-warning text-sm" role="alert" '
+            f'data-testid="grant-touch-on-grants-page">{TOUCH_ON_GRANTS_PAGE}</div>'
+        )
     service = AgentGrantService()
     try:
         deleted = await service.revoke(

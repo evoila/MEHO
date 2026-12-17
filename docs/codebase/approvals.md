@@ -5303,12 +5303,47 @@ today's check.
 - **Run approvals.** A run approval list with a `dangerous` entry needs
   the touch too, bound to the run approval id and its ordered entry list
   (#6220): see [run-approvals.md](run-approvals.md#a-list-with-a-dangerous-entry-needs-a-passkey-touch).
-- **Not yet in this step.** The 24-hour wait for a new passkey (#6219),
-  standing grants and rights changes (#6220).
+- **Not yet in this step.** The 24-hour wait for a new passkey (#6219).
+  Rights changes, standing grants and the command line (#6217) follow
+  below.
 
 Tests: `tests/test_approval_touch_required.py` (console),
 `tests/test_api_v1_approvals_touch_required.py` (REST and the service
 check), and one case in `tests/test_ui_approvals_in_order.py`.
+
+### Changes of rights need the touch at every risk level (#6220)
+
+With `APPROVAL_PRESENCE_TOUCH=required`, a request with the rights-change
+mark (`is_rights_change`) needs the passkey touch also when it is `safe`
+or `caution`. `touch_needed` (`operations/approval_queue.py`) is the one
+rule: a `dangerous` or `destructive` request, or a change of rights.
+`touch_missing` asks it, and `touch_applies`
+(`operations/approval_presence.py`) asks it too, so the console sends such
+a request to the touch card. The rule that only an admin approves a change
+of rights, with a click in the web console, stays: an operator's good
+touch approves nothing, and REST still answers 403 for a change of rights.
+With `off` and `observe` a low-level change of rights shows no touch card
+and needs no touch, as before.
+
+Tests: `tests/test_rights_change_touch_required.py` (the service check and
+REST) and `tests/test_ui_rights_change_touch.py` (console).
+
+### Standing grants need the touch too (#6220)
+
+A standing grant is a person's approval given in advance, so with
+`required` creating, raising (elevate) or revoking a service grant or an
+agent grant needs a passkey touch. Only the console's Permission grants
+page (`/ui/grants`) makes it; REST answers `401` `touch_required` with
+`touch_url` `/ui/grants`, and the MCP tools refuse. See
+`docs/codebase/service-principal-grants.md` and
+`docs/codebase/agent-permission-grants.md` for each surface, and
+`operations/grant_touch.py` for the binding: the touch challenge (the
+same table, with no request ids) binds a hash of the grant change as the
+card shows it (kind, principal, operation, target, expiry, reason or
+verdict; the grant id for a revoke). A changed grant change after the
+touch is refused (`grant_changed`). The audit row of the change carries
+the touch in `grant_touch` (`method` `passkey_touch`, `presence`,
+`binding`).
 
 ## The command line hands over to a touch link (#6217)
 
@@ -6086,7 +6121,9 @@ self-approval rules are preserved unchanged for **human** principals.
 `APPROVAL_PRESENCE_TOUCH=required`, REST approves no `dangerous` or
 `destructive` request: `/approve` and `/decide` answer `401`
 `touch_required` with the console link of the touch in `touch_url`. See
-"Passkey touch required" above.
+"Passkey touch required" above. A change of rights keeps its 403: only
+the web console approves it, and there it needs the touch at every risk
+level (#6220).
 
 **Approve needs a person's token of the approval client (#3979, #5515).**
 An approval is a person's decision. A normal session is enough for it. On

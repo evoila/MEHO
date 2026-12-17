@@ -63,6 +63,7 @@ from sqlalchemy.exc import IntegrityError
 
 from meho_backplane.agents.grant_sets import (
     StartingGrants,
+    refuse_rows_without_touch,
     require_pick,
     resolve_scopes,
     write_starting_grants,
@@ -217,6 +218,7 @@ class AgentPrincipalService:
                 "underscore, dot)"
             )
         require_pick(payload.starting_grants)
+        refuse_rows_without_touch(payload.starting_grants)
         async with get_sessionmaker()() as session:
             grant_scopes = await resolve_scopes(session, tenant_id, payload.starting_grants)
         owner = payload.owner_sub or created_by_sub

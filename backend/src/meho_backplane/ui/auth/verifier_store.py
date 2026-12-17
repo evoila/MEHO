@@ -94,6 +94,11 @@ class TouchFlow:
     (``acr``, ``amr``, ``auth_time``), ``None`` otherwise. The next step of
     the console saves the decision with them.
 
+    ``grant_card`` is set only for the touch of a standing grant change
+    (#6220): the canonical text of the change the person saw
+    (:func:`~meho_backplane.operations.grant_touch.grant_card`). Such a
+    flow approves no request; its ``request_id`` is the challenge id.
+
     ``run_approval`` is true for the touch of a run approval list (#6220):
     then ``request_id`` is the id of the run approval, and the next step is
     the one of the run approval page.
@@ -107,6 +112,7 @@ class TouchFlow:
     result: str | None = None
     nonce: str = ""
     presence: TouchPresence | None = None
+    grant_card: str = ""
 
 
 @dataclass(frozen=True)

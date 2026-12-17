@@ -3110,6 +3110,12 @@ type BodyCorpusSearchUiCorpusSearchPost struct {
 	Target     *string `json:"target,omitempty"`
 }
 
+// BodyGrantTouchStartUiGrantsTouchStartPost defines model for Body_grant_touch_start_ui_grants_touch_start_post.
+type BodyGrantTouchStartUiGrantsTouchStartPost struct {
+	Card        string             `json:"card"`
+	ChallengeId openapi_types.UUID `json:"challenge_id"`
+}
+
 // BodyKbEditorPreviewUiKbEditorPreviewPost defines model for Body_kb_editor_preview_ui_kb_editor_preview_post.
 type BodyKbEditorPreviewUiKbEditorPreviewPost struct {
 	Body *string `json:"body,omitempty"`
@@ -15871,6 +15877,11 @@ type IndexUiGrantsGetParams struct {
 	Limit          *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GrantTouchFinishUiGrantsTouchFinishGetParams defines parameters for GrantTouchFinishUiGrantsTouchFinishGet.
+type GrantTouchFinishUiGrantsTouchFinishGetParams struct {
+	State *string `form:"state,omitempty" json:"state,omitempty"`
+}
+
 // KbIndexUiKbGetParams defines parameters for KbIndexUiKbGet.
 type KbIndexUiKbGetParams struct {
 	Q      *string `form:"q,omitempty" json:"q,omitempty"`
@@ -16645,6 +16656,9 @@ type EditUiEventSourcesSlugEditPostFormdataRequestBody = BodyEditUiEventSourcesS
 
 // CreateUiGrantsCreatePostFormdataRequestBody defines body for CreateUiGrantsCreatePost for application/x-www-form-urlencoded ContentType.
 type CreateUiGrantsCreatePostFormdataRequestBody = BodyCreateUiGrantsCreatePost
+
+// GrantTouchStartUiGrantsTouchStartPostFormdataRequestBody defines body for GrantTouchStartUiGrantsTouchStartPost for application/x-www-form-urlencoded ContentType.
+type GrantTouchStartUiGrantsTouchStartPostFormdataRequestBody = BodyGrantTouchStartUiGrantsTouchStartPost
 
 // KbEditorPreviewUiKbEditorPreviewPostFormdataRequestBody defines body for KbEditorPreviewUiKbEditorPreviewPost for application/x-www-form-urlencoded ContentType.
 type KbEditorPreviewUiKbEditorPreviewPostFormdataRequestBody = BodyKbEditorPreviewUiKbEditorPreviewPost
@@ -20455,6 +20469,14 @@ type ClientInterface interface {
 	CreateUiGrantsCreatePostWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	CreateUiGrantsCreatePostWithFormdataBody(ctx context.Context, body CreateUiGrantsCreatePostFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GrantTouchFinishUiGrantsTouchFinishGet request
+	GrantTouchFinishUiGrantsTouchFinishGet(ctx context.Context, params *GrantTouchFinishUiGrantsTouchFinishGetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GrantTouchStartUiGrantsTouchStartPostWithBody request with any body
+	GrantTouchStartUiGrantsTouchStartPostWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	GrantTouchStartUiGrantsTouchStartPostWithFormdataBody(ctx context.Context, body GrantTouchStartUiGrantsTouchStartPostFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RevokeUiGrantsKindGrantIdRevokePost request
 	RevokeUiGrantsKindGrantIdRevokePost(ctx context.Context, kind string, grantId openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -27704,6 +27726,42 @@ func (c *Client) CreateUiGrantsCreatePostWithBody(ctx context.Context, contentTy
 
 func (c *Client) CreateUiGrantsCreatePostWithFormdataBody(ctx context.Context, body CreateUiGrantsCreatePostFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateUiGrantsCreatePostRequestWithFormdataBody(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GrantTouchFinishUiGrantsTouchFinishGet(ctx context.Context, params *GrantTouchFinishUiGrantsTouchFinishGetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrantTouchFinishUiGrantsTouchFinishGetRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GrantTouchStartUiGrantsTouchStartPostWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrantTouchStartUiGrantsTouchStartPostRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GrantTouchStartUiGrantsTouchStartPostWithFormdataBody(ctx context.Context, body GrantTouchStartUiGrantsTouchStartPostFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrantTouchStartUiGrantsTouchStartPostRequestWithFormdataBody(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -53505,6 +53563,95 @@ func NewCreateUiGrantsCreatePostRequestWithBody(server string, contentType strin
 	return req, nil
 }
 
+// NewGrantTouchFinishUiGrantsTouchFinishGetRequest generates requests for GrantTouchFinishUiGrantsTouchFinishGet
+func NewGrantTouchFinishUiGrantsTouchFinishGetRequest(server string, params *GrantTouchFinishUiGrantsTouchFinishGetParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/ui/grants/touch/finish")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.State != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "state", runtime.ParamLocationQuery, *params.State); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGrantTouchStartUiGrantsTouchStartPostRequestWithFormdataBody calls the generic GrantTouchStartUiGrantsTouchStartPost builder with application/x-www-form-urlencoded body
+func NewGrantTouchStartUiGrantsTouchStartPostRequestWithFormdataBody(server string, body GrantTouchStartUiGrantsTouchStartPostFormdataRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	bodyStr, err := runtime.MarshalForm(body, nil)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = strings.NewReader(bodyStr.Encode())
+	return NewGrantTouchStartUiGrantsTouchStartPostRequestWithBody(server, "application/x-www-form-urlencoded", bodyReader)
+}
+
+// NewGrantTouchStartUiGrantsTouchStartPostRequestWithBody generates requests for GrantTouchStartUiGrantsTouchStartPost with any type of body
+func NewGrantTouchStartUiGrantsTouchStartPostRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/ui/grants/touch/start")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewRevokeUiGrantsKindGrantIdRevokePostRequest generates requests for RevokeUiGrantsKindGrantIdRevokePost
 func NewRevokeUiGrantsKindGrantIdRevokePostRequest(server string, kind string, grantId openapi_types.UUID) (*http.Request, error) {
 	var err error
@@ -60393,6 +60540,14 @@ type ClientWithResponsesInterface interface {
 	CreateUiGrantsCreatePostWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateUiGrantsCreatePostResponse, error)
 
 	CreateUiGrantsCreatePostWithFormdataBodyWithResponse(ctx context.Context, body CreateUiGrantsCreatePostFormdataRequestBody, reqEditors ...RequestEditorFn) (*CreateUiGrantsCreatePostResponse, error)
+
+	// GrantTouchFinishUiGrantsTouchFinishGetWithResponse request
+	GrantTouchFinishUiGrantsTouchFinishGetWithResponse(ctx context.Context, params *GrantTouchFinishUiGrantsTouchFinishGetParams, reqEditors ...RequestEditorFn) (*GrantTouchFinishUiGrantsTouchFinishGetResponse, error)
+
+	// GrantTouchStartUiGrantsTouchStartPostWithBodyWithResponse request with any body
+	GrantTouchStartUiGrantsTouchStartPostWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrantTouchStartUiGrantsTouchStartPostResponse, error)
+
+	GrantTouchStartUiGrantsTouchStartPostWithFormdataBodyWithResponse(ctx context.Context, body GrantTouchStartUiGrantsTouchStartPostFormdataRequestBody, reqEditors ...RequestEditorFn) (*GrantTouchStartUiGrantsTouchStartPostResponse, error)
 
 	// RevokeUiGrantsKindGrantIdRevokePostWithResponse request
 	RevokeUiGrantsKindGrantIdRevokePostWithResponse(ctx context.Context, kind string, grantId openapi_types.UUID, reqEditors ...RequestEditorFn) (*RevokeUiGrantsKindGrantIdRevokePostResponse, error)
@@ -69812,6 +69967,52 @@ func (r CreateUiGrantsCreatePostResponse) StatusCode() int {
 	return 0
 }
 
+type GrantTouchFinishUiGrantsTouchFinishGetResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *interface{}
+	JSON422      *HTTPValidationError
+}
+
+// Status returns HTTPResponse.Status
+func (r GrantTouchFinishUiGrantsTouchFinishGetResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GrantTouchFinishUiGrantsTouchFinishGetResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GrantTouchStartUiGrantsTouchStartPostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *interface{}
+	JSON422      *HTTPValidationError
+}
+
+// Status returns HTTPResponse.Status
+func (r GrantTouchStartUiGrantsTouchStartPostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GrantTouchStartUiGrantsTouchStartPostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type RevokeUiGrantsKindGrantIdRevokePostResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -77135,6 +77336,32 @@ func (c *ClientWithResponses) CreateUiGrantsCreatePostWithFormdataBodyWithRespon
 		return nil, err
 	}
 	return ParseCreateUiGrantsCreatePostResponse(rsp)
+}
+
+// GrantTouchFinishUiGrantsTouchFinishGetWithResponse request returning *GrantTouchFinishUiGrantsTouchFinishGetResponse
+func (c *ClientWithResponses) GrantTouchFinishUiGrantsTouchFinishGetWithResponse(ctx context.Context, params *GrantTouchFinishUiGrantsTouchFinishGetParams, reqEditors ...RequestEditorFn) (*GrantTouchFinishUiGrantsTouchFinishGetResponse, error) {
+	rsp, err := c.GrantTouchFinishUiGrantsTouchFinishGet(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGrantTouchFinishUiGrantsTouchFinishGetResponse(rsp)
+}
+
+// GrantTouchStartUiGrantsTouchStartPostWithBodyWithResponse request with arbitrary body returning *GrantTouchStartUiGrantsTouchStartPostResponse
+func (c *ClientWithResponses) GrantTouchStartUiGrantsTouchStartPostWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrantTouchStartUiGrantsTouchStartPostResponse, error) {
+	rsp, err := c.GrantTouchStartUiGrantsTouchStartPostWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGrantTouchStartUiGrantsTouchStartPostResponse(rsp)
+}
+
+func (c *ClientWithResponses) GrantTouchStartUiGrantsTouchStartPostWithFormdataBodyWithResponse(ctx context.Context, body GrantTouchStartUiGrantsTouchStartPostFormdataRequestBody, reqEditors ...RequestEditorFn) (*GrantTouchStartUiGrantsTouchStartPostResponse, error) {
+	rsp, err := c.GrantTouchStartUiGrantsTouchStartPostWithFormdataBody(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGrantTouchStartUiGrantsTouchStartPostResponse(rsp)
 }
 
 // RevokeUiGrantsKindGrantIdRevokePostWithResponse request returning *RevokeUiGrantsKindGrantIdRevokePostResponse
@@ -90373,6 +90600,72 @@ func ParseCreateUiGrantsCreatePostResponse(rsp *http.Response) (*CreateUiGrantsC
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest HTTPValidationError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGrantTouchFinishUiGrantsTouchFinishGetResponse parses an HTTP response from a GrantTouchFinishUiGrantsTouchFinishGetWithResponse call
+func ParseGrantTouchFinishUiGrantsTouchFinishGetResponse(rsp *http.Response) (*GrantTouchFinishUiGrantsTouchFinishGetResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GrantTouchFinishUiGrantsTouchFinishGetResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest interface{}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest HTTPValidationError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGrantTouchStartUiGrantsTouchStartPostResponse parses an HTTP response from a GrantTouchStartUiGrantsTouchStartPostWithResponse call
+func ParseGrantTouchStartUiGrantsTouchStartPostResponse(rsp *http.Response) (*GrantTouchStartUiGrantsTouchStartPostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GrantTouchStartUiGrantsTouchStartPostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest interface{}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
 		var dest HTTPValidationError
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {

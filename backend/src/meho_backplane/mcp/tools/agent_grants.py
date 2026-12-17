@@ -79,7 +79,8 @@ from meho_backplane.auth.operator import Operator, TenantRole, is_human_principa
 from meho_backplane.input_refusal import refusal_text
 from meho_backplane.mcp.human_only import ensure_human_mcp_caller
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
-from meho_backplane.mcp.server import McpInvalidParamsError
+from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
+from meho_backplane.operations.grant_touch import GrantTouchRequiredError, grant_touch_required
 
 _log = structlog.get_logger(__name__)
 
@@ -233,6 +234,16 @@ register_mcp_tool(
 )
 
 
+def _refuse_without_touch() -> None:
+    """Refuse a grant create or revoke while ``APPROVAL_PRESENCE_TOUCH=required`` (#6220).
+
+    A standing grant change then needs a passkey touch, which only the web
+    console makes; MCP carries none.
+    """
+    if grant_touch_required():
+        raise McpPermissionDeniedError(f"touch_required: {GrantTouchRequiredError()}")
+
+
 # ---------------------------------------------------------------------------
 # meho_agents_grant_create
 # ---------------------------------------------------------------------------
@@ -248,6 +259,7 @@ async def _create_grant_handler(
         "A person creates an agent grant in the operator console, or with the CLI: "
         "`meho agent grant create --principal <sub> --op <pattern> --verdict <v>`.",
     )
+    _refuse_without_touch()
     try:
         payload = AgentGrantCreate.model_validate(arguments)
     except ValidationError as exc:
@@ -342,6 +354,7 @@ async def _revoke_grant_handler(
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     grant_id = _require_uuid(arguments, "grant_id")
+    _refuse_without_touch()
     structlog.contextvars.bind_contextvars(
         audit_op_id=_GRANT_OP_IDS["revoke"],
         audit_op_class="write",
