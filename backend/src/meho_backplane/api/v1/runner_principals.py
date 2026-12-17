@@ -196,6 +196,7 @@ async def list_runner_principals(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = RunnerPrincipalService()
     principals = await service.list_(
@@ -218,6 +219,7 @@ async def show_runner_principal(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = RunnerPrincipalService()
     entry = await service.get(operator.tenant_id, name)
@@ -259,6 +261,7 @@ async def register_runner_principal(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["register"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_runner_principal_name=body.name,
     )
     service = RunnerPrincipalService()
@@ -312,6 +315,7 @@ async def revoke_runner_principal(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["revoke"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_runner_principal_name=name,
     )
     service = RunnerPrincipalService()
@@ -339,6 +343,7 @@ async def list_runner_write_allowlist(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["write_allowlist_list"],
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_runner_principal_name=name,
     )
     service = RunnerWriteAllowlistService()
@@ -376,6 +381,7 @@ async def grant_runner_write_capability(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_IDS["write_allowlist_grant"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_runner_principal_name=name,
     )
     service = RunnerWriteAllowlistService()

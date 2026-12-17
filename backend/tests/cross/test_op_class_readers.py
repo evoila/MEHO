@@ -47,6 +47,14 @@ _ALLOWED_CALLS: dict[tuple[str, str, str], str] = {
         "the parent of a waiting step is a multi-step operation, written in code; "
         "no floor stores a class on it, so its op id gives the class"
     ),
+    (
+        "operations/op_class_of.py",
+        "is_audit_query_op",
+        "classify_op(op_id)",
+    ): (
+        "only the op id gives the audit-query class: no connector may store it, "
+        "and a stored class never replaces it"
+    ),
 }
 
 _CHECKED = {"classify_op", "resolve_op_class"}

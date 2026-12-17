@@ -342,6 +342,7 @@ async def draft_template(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_OP_IDS["draft"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=request.slug,
     )
     service = RunbookTemplateService()
@@ -398,6 +399,7 @@ async def list_templates(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     template_filter = ListTemplatesFilter(status=status, target_kind=target_kind)
     service = RunbookTemplateService()
@@ -452,6 +454,7 @@ async def show_template(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_OP_IDS["show"],
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_slug=slug,
     )
     template_service = RunbookTemplateService()
@@ -626,6 +629,7 @@ async def edit_template(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_OP_IDS["edit"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=slug,
     )
     edit_request = EditTemplateRequest(slug=slug, body=body)
@@ -675,6 +679,7 @@ async def publish_template(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_OP_IDS["publish"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=slug,
         audit_version=body.version,
     )
@@ -727,6 +732,7 @@ async def deprecate_template(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_OP_IDS["deprecate"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=slug,
         audit_version=body.version,
     )
@@ -780,6 +786,7 @@ async def discard_template(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_RUNBOOK_OP_IDS["discard"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=slug,
         audit_version=body.version,
     )

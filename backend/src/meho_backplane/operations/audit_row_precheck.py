@@ -39,6 +39,7 @@ from meho_backplane.auth.delegation import resolve_actor_sub
 from meho_backplane.auth.operator import MACHINE_PRINCIPAL_KINDS, Operator
 from meho_backplane.db.models import EndpointDescriptor
 from meho_backplane.operations._audit import _build_audit_payload, step_id_var, work_ref_var
+from meho_backplane.operations.op_class_of import is_audit_query_op
 
 __all__ = [
     "AFTER_CALL_JSON_COLUMNS",
@@ -185,7 +186,7 @@ def _first_problem(
             return AuditRowProblem(name, reason)
     payload = _build_audit_payload(descriptor, params_hash, "ok")
     apply_client_block(payload, operator)
-    apply_caller_block(payload, operator)
+    apply_caller_block(payload, operator, audit_query=is_audit_query_op(descriptor.op_id))
     # The name that ``_apply_principal_name`` stores (``principal_display_name``):
     # the token's name, else the client id of a machine login. The registered
     # agent name needs the database, so only the token's own values are checked.

@@ -128,6 +128,9 @@ _PARAMETER_SCHEMA: dict[str, Any] = {
             ),
         },
         "password_secret_ref": {
+            # The caller names the secret MEHO reads, so a call that sets
+            # it waits for a person (meho_backplane.operations.secret_ref).
+            "x-meho-secret-ref": True,
             "type": "string",
             "minLength": 1,
             "description": (

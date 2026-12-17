@@ -27,7 +27,7 @@ from meho_backplane.auth.operator import Operator, PrincipalKind
 from meho_backplane.connectors.registry import register_connector_v2
 from meho_backplane.db.engine import get_sessionmaker
 from meho_backplane.db.models import AgentPermission, ApprovalRequest
-from meho_backplane.operations import composite, declared_effects, dispatch
+from meho_backplane.operations import composite, dispatch
 from meho_backplane.operations._request_preview import preview_dispatch
 from meho_backplane.operations.approval_queue import (
     ApprovalResultState,
@@ -44,6 +44,7 @@ from meho_backplane.operations.deny_reasons import (
 from meho_backplane.operations.governed_subops import register_governed_subops
 from meho_backplane.operations.typed_register import register_composite_operation
 from tests._composite_wait_audit_helpers import store_step_rows
+from tests._declared_rows import store_step_row
 from tests.test_agent_grant_required import (
     _AGENT,
     _MULTI_OP,
@@ -320,7 +321,7 @@ async def _register_step_checker(
     """
     _COMPOSITE_RUNS.clear()
     for step in listed:
-        monkeypatch.setitem(declared_effects._READS, ("vault-1.x", step), True)
+        await store_step_row("vault-1.x", step, "read")
     register_connector_v2(product="vault", version="", impl_id="", cls=_NoOpVaultConnector)
     await register_composite_operation(
         product="vault",

@@ -273,6 +273,7 @@ def _bind_switch_audit(operator: Operator, *, old_tenant: str | None) -> None:
         tenant_id=new_tenant,
         audit_op_id=_SWITCH_OP_ID,
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_from_tenant_id=old_tenant,
         audit_to_tenant_id=new_tenant,
         audit_summary=f"tenant switched from {old_tenant or 'none'} to {new_tenant}",

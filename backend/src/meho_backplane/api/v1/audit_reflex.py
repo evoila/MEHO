@@ -90,6 +90,7 @@ def _bind_request_audit_context(
     structlog.contextvars.bind_contextvars(
         audit_op_id="meho.audit.reflex",
         audit_op_class="audit_query",
+        row_is_audit_query=True,
         audit_since=since,
         audit_until=until if until is not None else "now",
         audit_tenant_scope=(

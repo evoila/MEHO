@@ -129,6 +129,7 @@ async def _remove(
             AuditLog(
                 id=uuid.uuid4(),
                 event_class=AuditEventClass.OPERATION_EXECUTION,
+                audit_query=False,
                 occurred_at=datetime.now(UTC),
                 operator_sub=SYSTEM_OPERATOR_SUB,
                 tenant_id=tenant_id,

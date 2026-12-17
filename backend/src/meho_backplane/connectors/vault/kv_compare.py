@@ -103,6 +103,9 @@ _PARAMETER_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "paths": {
+            # The caller names the secret MEHO reads, so a call that sets
+            # it waits for a person (meho_backplane.operations.secret_ref).
+            "x-meho-secret-ref": True,
             "type": "array",
             "minItems": 2,
             "maxItems": 10,

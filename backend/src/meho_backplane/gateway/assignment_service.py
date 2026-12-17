@@ -60,6 +60,7 @@ from meho_backplane.gateway.schemas import AssignmentDocument, AuthoredCheckItem
 from meho_backplane.op_classes import call_always_waits, is_safe_write
 from meho_backplane.operations._lookup import lookup_descriptor, parse_connector_id
 from meho_backplane.operations._secret_values import split_reveal_secret
+from meho_backplane.operations.secret_ref import call_sets_secret_ref
 from meho_backplane.runner import wire
 from meho_backplane.runner.package_set import local_package_set, package_set_mismatch_message
 from meho_backplane.runner.satellite_tier import SatelliteMintTier, classify_satellite_tier
@@ -557,7 +558,8 @@ def runner_op_refusal(
     operator's rule that makes the op wait for approval counts at once. The
     rules are those of the central check loop, plus a handler the runner can
     import: the op is ``safe``, needs no approval, is not a write, and is not
-    a call that waits for a person on every call.
+    a call that waits for a person on every call (also one that names its
+    own secret in Vault, :mod:`~meho_backplane.operations.secret_ref`).
     """
     if not _is_runnable_safe(descriptor):
         return "op_unresolved_or_unsafe"
@@ -566,7 +568,7 @@ def runner_op_refusal(
         return "op_requires_approval"
     if is_safe_write(op_id):
         return "op_is_write"
-    if call_always_waits(op_id, params):
+    if call_always_waits(op_id, params) or call_sets_secret_ref(descriptor, params):
         return "op_waits_for_person"
     return None
 

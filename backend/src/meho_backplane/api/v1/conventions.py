@@ -244,6 +244,7 @@ async def list_conventions(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_ID_LIST,
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     entries, budget_status = await _service.list_conventions(
         session=session,
@@ -277,6 +278,7 @@ async def show_convention(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_ID_SHOW,
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_slug=slug,
     )
     try:
@@ -313,6 +315,7 @@ async def create_convention(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_ID_CREATE,
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=body.slug,
     )
     try:
@@ -362,6 +365,7 @@ async def update_convention(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_ID_UPDATE,
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=slug,
     )
     try:
@@ -412,6 +416,7 @@ async def delete_convention(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_ID_DELETE,
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_slug=slug,
     )
     try:
@@ -454,6 +459,7 @@ async def list_history(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_OP_ID_HISTORY,
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_slug=slug,
     )
     try:

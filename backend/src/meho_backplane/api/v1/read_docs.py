@@ -176,6 +176,7 @@ async def read_docs_endpoint(
     structlog.contextvars.bind_contextvars(
         audit_op_id="meho.docs.read",
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_collection=scope.collection_key,
         audit_read_mode=body.mode,
     )

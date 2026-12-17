@@ -505,6 +505,9 @@ _SECRET_CREATE_SCHEMA: dict[str, Any] = {
             "description": "Already-base64-encoded key→value map.",
         },
         "string_data_secret_ref": {
+            # The caller names the secret MEHO reads, so a call that sets
+            # it waits for a person (meho_backplane.operations.secret_ref).
+            "x-meho-secret-ref": True,
             "type": "object",
             "additionalProperties": {"type": "string"},
             "description": (
@@ -524,6 +527,9 @@ _SECRET_CREATE_SCHEMA: dict[str, Any] = {
             ),
         },
         "data_secret_ref": {
+            # The caller names the secret MEHO reads, so a call that sets
+            # it waits for a person (meho_backplane.operations.secret_ref).
+            "x-meho-secret-ref": True,
             "type": "object",
             "additionalProperties": {"type": "string"},
             "description": (

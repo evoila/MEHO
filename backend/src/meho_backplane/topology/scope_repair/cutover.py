@@ -208,6 +208,7 @@ def _write_audit_rows(
             AuditLog(
                 id=audit_ids[tenant_id],
                 event_class=AuditEventClass.OPERATION_EXECUTION,
+                audit_query=False,
                 occurred_at=now,
                 operator_sub=SCOPE_REPAIR_SUB,
                 tenant_id=tenant_id,

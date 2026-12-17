@@ -422,6 +422,7 @@ async def remember(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_MEMORY_OP_IDS["remember"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_scope=body.scope.value,
     )
     # Resolve the effective ``expires_at`` *before* calling the service
@@ -502,6 +503,7 @@ async def list_memories(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_MEMORY_OP_IDS["list"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     service = MemoryService()
     entries = await service.list_memories(
@@ -564,6 +566,7 @@ async def search_memories(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_MEMORY_OP_IDS["search"],
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_scope=body.scope.value if body.scope is not None else None,
     )
     hits = await MemoryService().search_memories(
@@ -619,6 +622,7 @@ async def recall(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_MEMORY_OP_IDS["recall"],
         audit_op_class="read",
+        row_is_audit_query=False,
         audit_scope=scope.value,
         audit_slug=slug,
     )
@@ -697,6 +701,7 @@ async def forget(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_MEMORY_OP_IDS["forget"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_scope=scope.value,
         audit_slug=slug,
     )
@@ -794,6 +799,7 @@ async def promote(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_MEMORY_OP_IDS["promote"],
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_scope=scope.value,
         audit_slug=slug,
         audit_promotion_target_scope=body.to.value,

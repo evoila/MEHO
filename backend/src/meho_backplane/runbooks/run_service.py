@@ -1591,7 +1591,9 @@ class RunbookRunService:
             kwargs["step_id"] = step_id
         if hasattr(AuditLog, "work_ref"):
             kwargs["work_ref"] = run.work_ref
-        return AuditLog(event_class=AuditEventClass.OPERATION_EXECUTION, **kwargs)
+        return AuditLog(
+            event_class=AuditEventClass.OPERATION_EXECUTION, audit_query=False, **kwargs
+        )
 
     def _build_abort_audit_row(
         self,
@@ -1655,7 +1657,9 @@ class RunbookRunService:
         # with a change ticket.
         if hasattr(AuditLog, "work_ref"):
             kwargs["work_ref"] = work_ref
-        return AuditLog(event_class=AuditEventClass.OPERATION_EXECUTION, **kwargs)
+        return AuditLog(
+            event_class=AuditEventClass.OPERATION_EXECUTION, audit_query=False, **kwargs
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -35,8 +35,12 @@ from meho_backplane.connectors.vault import VaultConnector, register_vault_typed
 from meho_backplane.connectors.vault import kv_compare as kv_compare_module
 from meho_backplane.connectors.vault.kv_compare import KV_COMPARE_OP_SPEC, vault_kv_compare
 from meho_backplane.db.engine import get_sessionmaker
-from meho_backplane.db.models import AuditLog, EndpointDescriptor
+from meho_backplane.db.models import ApprovalRequest, AuditLog, EndpointDescriptor
 from meho_backplane.operations import dispatch, reset_dispatcher_caches
+from meho_backplane.operations.approval_queue import (
+    approve_request,
+    resume_dispatch_after_approval,
+)
 from meho_backplane.redaction.flight_recorder import redact_span
 from meho_backplane.settings import get_settings
 
@@ -411,13 +415,32 @@ async def test_no_value_or_hash_reaches_result_audit_broadcast_or_trace(
     )
     params = {"paths": [{"path": f"{_BASE}/a", "key": "k"}, {"path": f"{_BASE}/b", "key": "k"}]}
 
-    result = await dispatch(
+    # The paths name the secrets MEHO reads, so the call waits for a person.
+    parked = await dispatch(
         operator=_operator(),
         connector_id="vault-1.x",
         op_id="vault.kv.compare",
         target=None,
         params=params,
     )
+    assert parked.status == "awaiting_approval", parked
+    reviewer = Operator(
+        sub="op-kv-compare-reviewer",
+        name=None,
+        email=None,
+        raw_jwt="kv-compare-reviewer.jwt",
+        tenant_id=_TENANT_ID,
+        tenant_role=TenantRole.TENANT_ADMIN,
+    )
+    async with get_sessionmaker()() as session:
+        (request,) = (await session.execute(select(ApprovalRequest))).scalars().all()
+        request = await approve_request(session, request.id, operator=reviewer)
+        await session.commit()
+        approval_blob = json.dumps(
+            {c.key: getattr(request, c.key) for c in ApprovalRequest.__mapper__.column_attrs},
+            default=str,
+        )
+    result = await resume_dispatch_after_approval(operator=reviewer, request=request, params=None)
     assert result.status == "ok", result.error
     assert result.result["same"] is False
     # The credential-read answer scrub keeps every field of this answer.
@@ -453,6 +476,7 @@ async def test_no_value_or_hash_reaches_result_audit_broadcast_or_trace(
     blobs = {
         "result": result.model_dump_json(),
         "audit": audit_blob,
+        "approval": approval_blob,
         "broadcast": json.dumps(broadcast),
         "trace": span.model_dump_json(),
     }

@@ -205,7 +205,7 @@ async def test_the_steps_of_every_list_count_for_a_call_on_either_connector(
         await _register_step(stub_embedding_service, connector_id, _OTHER_STEP, "caution")
 
     assert [s.connector_id for s in governed_subops_for(_RUN)] == list(order)
-    assert sorted(declared_write_steps(_RUN)) == sorted(
+    assert sorted(await declared_write_steps(g._TENANT, _RUN)) == sorted(
         [WriteStep(_NEW, _STEP), WriteStep(_OLD, _OTHER_STEP)]
     )
     for connector_id in (_NEW, _OLD):
@@ -295,7 +295,7 @@ async def test_no_steps_of_one_connector_does_not_cancel_the_list_of_another(
     await _register_step(stub_embedding_service, _OLD, _STEP, "caution")
 
     assert steps_declared(_RUN)
-    assert declared_write_steps(_RUN) == [WriteStep(_NEW, _STEP)]
+    assert await declared_write_steps(g._TENANT, _RUN) == [WriteStep(_NEW, _STEP)]
     for connector_id in (_NEW, _OLD):
         level = await call_level(g._TENANT, await _run_row(connector_id), None)
         assert level.level == "dangerous", (connector_id, level)

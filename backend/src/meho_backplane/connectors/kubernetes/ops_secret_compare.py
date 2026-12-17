@@ -29,6 +29,11 @@ A copy the caller may not read answers ``found: false, reason:
 caller's tenant); the call does not fail. The op id is declared
 ``credential_read`` in ``kubernetes/op_classes.py``, so the flight recorder never
 stores the Secret body and the broadcast feed shows only the outcome.
+
+The ``ref`` input names the Vault secret MEHO reads, so it carries the mark
+``x-meho-secret-ref``: every call waits for a person, no standing grant and
+no run approval covers it, and the approval card reads nothing
+(:mod:`meho_backplane.operations.secret_ref`).
 """
 
 from __future__ import annotations
@@ -139,6 +144,9 @@ _PARAMETER_SCHEMA: dict[str, Any] = {
         "ref": {
             "type": "object",
             "description": "The Vault copy {path, key, mount?} the Secret value should match.",
+            # The caller names the Vault secret MEHO reads, so every call
+            # waits for a person (meho_backplane.operations.secret_ref).
+            "x-meho-secret-ref": True,
             "properties": {
                 "mount": {
                     "type": "string",

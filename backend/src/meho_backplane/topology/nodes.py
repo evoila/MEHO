@@ -226,6 +226,7 @@ def _build_audit_row(
     return AuditLog(
         id=audit_id,
         event_class=AuditEventClass.OPERATION_EXECUTION,
+        audit_query=False,
         occurred_at=datetime.now(UTC),
         operator_sub=operator.sub,
         actor_sub=resolve_actor_sub(),

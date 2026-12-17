@@ -39,9 +39,11 @@ from meho_backplane.operations.grant_approval import (
     FOR_LOGIN,
     GRANT_REASON_CHANGED,
     grant_changed_since_request,
+    grant_facts,
 )
 from meho_backplane.operations.grant_cover_check import GRANT_COVER_REFUSAL, grant_cover_refusal
 from meho_backplane.policy.fixed_rules import fixed_rule_for
+from tests import _approval_address_helpers as _address
 from tests.test_api_v1_approvals_fresh_sign_in import (
     _settings_env,  # noqa: F401 -- autouse fixture: pins the env these tests need
 )
@@ -62,7 +64,9 @@ from tests.test_keycloak_login_realm_every_write import (
     _WRITES,
     _FakeKeycloak,
     _fill,
-    fake,  # noqa: F401 -- fixture: the fake Keycloak
+)
+from tests.test_keycloak_login_realm_every_write import (
+    fake as fake,
 )
 
 _APPROVER = "55555555-5555-5555-5555-555555555555"
@@ -136,7 +140,7 @@ async def _cover_refusal(
 
 @pytest.mark.parametrize("op_id", _NO_MARK)
 async def test_in_the_login_realm_no_grant_clears_the_write(
-    fake: _FakeKeycloak,  # noqa: F811
+    fake: _FakeKeycloak,
     monkeypatch: pytest.MonkeyPatch,
     op_id: str,
 ) -> None:
@@ -163,7 +167,7 @@ def test_the_writes_under_a_fixed_rule_are_known() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("op_id", _NO_MARK)
 async def test_in_another_realm_the_level_of_the_call_decides(
-    fake: _FakeKeycloak,  # noqa: F811
+    fake: _FakeKeycloak,
     monkeypatch: pytest.MonkeyPatch,
     op_id: str,
 ) -> None:
@@ -173,7 +177,7 @@ async def test_in_another_realm_the_level_of_the_call_decides(
 
 @pytest.mark.asyncio
 async def test_when_meho_cannot_read_its_login_realms_no_grant_clears_the_write(
-    fake: _FakeKeycloak,  # noqa: F811
+    fake: _FakeKeycloak,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def _broken() -> set[str]:
@@ -218,7 +222,7 @@ async def _sink_effect(fake_keycloak: _FakeKeycloak) -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_the_card_names_the_login_whose_password_the_move_sets(
-    fake: _FakeKeycloak,  # noqa: F811
+    fake: _FakeKeycloak,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _sink_login(monkeypatch, fake, _APPROVER)
@@ -232,7 +236,7 @@ async def test_the_card_names_the_login_whose_password_the_move_sets(
 
 @pytest.mark.asyncio
 async def test_a_platform_admin_never_approves_a_move_that_sets_their_own_password(
-    fake: _FakeKeycloak,  # noqa: F811
+    fake: _FakeKeycloak,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _sink_login(monkeypatch, fake, _APPROVER)
@@ -247,7 +251,7 @@ async def test_a_platform_admin_never_approves_a_move_that_sets_their_own_passwo
 
 @pytest.mark.asyncio
 async def test_another_platform_admin_approves_the_move_and_it_runs(
-    fake: _FakeKeycloak,  # noqa: F811
+    fake: _FakeKeycloak,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _sink_login(monkeypatch, fake, _APPROVER)
@@ -271,8 +275,72 @@ async def test_another_platform_admin_approves_the_move_and_it_runs(
 
 
 @pytest.mark.asyncio
+async def test_a_move_whose_inputs_are_in_the_encrypted_store_keeps_the_own_password_check(
+    fake: _FakeKeycloak,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reason that holds an address with a password moves the inputs off the row."""
+    _sink_login(monkeypatch, fake, _APPROVER)
+    params = {**_SINK, "reason": "copied from " + _address.with_login(scheme=None, slashes=False)}
+
+    async def _effect() -> dict[str, Any]:
+        ctx = _ctx("secret.move", dict(params), realm=_REALM, connector=fake.connector())
+        effect = await build_proposed_effect(ctx)
+        assert effect is not None
+        return effect
+
+    request_id = await _park(dict(params), await _effect(), op_id="secret.move")
+
+    row = await _row(request_id)
+    assert row.params is None
+    assert row.execution_handle is not None
+    assert row.rights_change is True
+    assert _address.VALUE not in repr(row.proposed_effect)
+    facts = grant_facts(row)
+    assert facts is not None
+    assert facts.for_login is True
+    assert facts.user_id == _APPROVER
+    with pytest.raises(ApprovalRoleFloorError) as exc:
+        await _approve(request_id, _person(_APPROVER, platform_admin=True), dict(params))
+    assert "your own login" in exc.value.reason_text
+    assert await _status(request_id) == ApprovalRequestStatus.PENDING.value
+
+    await _approve(request_id, _person("person-platform", platform_admin=True), dict(params))
+
+    async def _live_card(_operator: Any, **_kwargs: Any) -> dict[str, Any]:
+        return await _effect()
+
+    monkeypatch.setattr("meho_backplane.operations.approval_object_check.live_card", _live_card)
+    row = await _row(request_id)
+    assert await grant_changed_since_request(_person(_REQUESTER), row, None, dict(params)) is None
+    _sink_login(monkeypatch, fake, _OTHER_USER)
+    assert (
+        await grant_changed_since_request(_person(_REQUESTER), row, None, dict(params))
+        == GRANT_REASON_CHANGED
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_move_with_no_keycloak_side_in_the_encrypted_store_is_no_change_of_rights(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    params = {
+        "from": "vault:secret/meho/example#password",
+        "to": "vault:secret/meho/copy#password",
+        "reason": "copied from " + _address.with_login(scheme=None, slashes=False),
+    }
+
+    request_id = await _park(dict(params), None, op_id="secret.move")
+
+    row = await _row(request_id)
+    assert row.params is None
+    assert row.rights_change is not True
+    assert grant_facts(row) is None
+
+
+@pytest.mark.asyncio
 async def test_a_move_whose_login_meho_cannot_read_cannot_be_approved(
-    fake: _FakeKeycloak,  # noqa: F811
+    fake: _FakeKeycloak,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _sink_login(monkeypatch, fake, None)
@@ -288,7 +356,7 @@ async def test_a_move_whose_login_meho_cannot_read_cannot_be_approved(
 
 @pytest.mark.asyncio
 async def test_a_move_in_another_realm_names_no_login(
-    fake: _FakeKeycloak,  # noqa: F811
+    fake: _FakeKeycloak,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _sink_login(monkeypatch, fake, _APPROVER)

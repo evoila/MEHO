@@ -143,6 +143,7 @@ async def put_assignment(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_CHECKS_OP_IDS["put_assignment"],
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
@@ -183,6 +184,7 @@ async def get_assignment(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_CHECKS_OP_IDS["get_assignment"],
         audit_op_class="read",
+        row_is_audit_query=False,
     )
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
@@ -251,6 +253,7 @@ async def post_results(
     structlog.contextvars.bind_contextvars(
         audit_op_id=_CHECKS_OP_IDS["post_results"],
         audit_op_class="write",
+        row_is_audit_query=False,
     )
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:

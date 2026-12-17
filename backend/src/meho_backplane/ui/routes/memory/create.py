@@ -161,6 +161,7 @@ def _bind_audit_for_remember(
         tenant_id=str(session_ctx.tenant_id),
         audit_op_id="memory.remember",
         audit_op_class="write",
+        row_is_audit_query=False,
         audit_scope=scope.value,
     )
 

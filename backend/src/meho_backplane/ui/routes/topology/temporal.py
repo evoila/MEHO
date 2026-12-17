@@ -143,6 +143,7 @@ def _bind_audit_query(op_id: str) -> None:
     structlog.contextvars.bind_contextvars(
         audit_op_id=op_id,
         audit_op_class=_AUDIT_QUERY_CLASS,
+        row_is_audit_query=True,
     )
 
 
