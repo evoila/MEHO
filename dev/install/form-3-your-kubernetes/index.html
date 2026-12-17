@@ -3859,7 +3859,7 @@ needs no cluster and no DNS name.</p>
 </tr>
 <tr>
 <td><strong>A second platform admin</strong></td>
-<td>Plan for a second platform admin. An admin makes most changes of rights alone in the web console. A few changes in MEHO's own login realm need a platform admin other than you, and MEHO refuses some changes there completely. The approvals guide lists them. See <a href="../../guides/approvals-and-break-glass/#changes-of-rights-need-another-admin">who approves a change of rights</a>.</td>
+<td>Plan for a second platform admin. One platform admin is enough: as a platform admin you approve your own changes of rights, also in MEHO's own login realm. A second platform admin is good practice, in case the first one loses access, and for the one change only another person approves: a new password for your own login. MEHO refuses some changes in its own login realm completely. The approvals guide lists them. See <a href="../../guides/approvals-and-break-glass/#changes-of-rights-need-another-admin">who approves a change of rights</a>.</td>
 </tr>
 </tbody>
 </table>
@@ -4333,7 +4333,8 @@ Do not turn on the emergency switch for this.</p>
   one and when they approve one, also with break-glass on.</li>
 <li>In MEHO's own login realm, a change that can change the sign-in MEHO asks
   for before an approval never runs alone, also not for a platform admin
-  with a fresh sign-in. It waits, and a second platform admin approves it.
+  with a fresh sign-in. It waits, and a platform admin approves it; that
+  may be the platform admin who asked.
   This holds for a change that MEHO lets wait. MEHO refuses some of these
   changes at once, for example a change of the login flow of an approval
   client.</li>
@@ -4356,10 +4357,9 @@ Do not turn on the emergency switch for this.</p>
    <a href="../keycloak-realm/#the-console-admin">The console admin</a>.</p>
 </li>
 <li>Create the person and join them to the group <strong>MEHO-Admins</strong>. The
-   steps are in <a href="../login/local-users/">Local users</a>. An admin alone
-   cannot approve a change of rights that someone sent with a token in MEHO's own login realm. Only a second
-   person who is a platform admin approves it. If this person should do
-   that, also join them to the group <strong>MEHO-Platform-Admins</strong>. The rule
+   steps are in <a href="../login/local-users/">Local users</a>. In MEHO's own login
+   realm only a platform admin approves a change of rights. If this person
+   should do that, also join them to the group <strong>MEHO-Platform-Admins</strong>. The rule
    is in
    <a href="../../guides/approvals-and-break-glass/#more-rules-for-a-change-of-one-login-or-one-group">More rules for a change of one login or one group</a>.</li>
 <li>
