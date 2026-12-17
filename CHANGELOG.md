@@ -94,6 +94,62 @@ connector-related release-notes line.
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-17
+
+**Patch a Linux host from MEHO, and clearer Kubernetes errors.** Four new
+`linux-ssh` operations list, upgrade and reboot with the host's own package
+manager (`apt`, `dnf` or `zypper`). A Kubernetes API error now shows its HTTP
+status and the API server's message. This is a drop-in patch on `v0.51.0`: no
+new database migration (head stays `0211`), no new upgrade row, and no
+connector-kit version change (stays `1.18`).
+
+### Added
+- **Linux OS patching operations:** four new `linux-ssh` operations work
+  with `apt`, `dnf` and `zypper`. `linux.packages.installed` (`safe`) lists
+  every installed package. `linux.packages.updates` (`safe`) lists pending
+  updates with the current and new version, and `security` and
+  `reboot_required` only when the host says so (else `null`).
+  `linux.packages.upgrade` (`destructive`, waits for a person) installs all,
+  security-only or named updates under sudo and never reboots. The approval
+  card lists every package and exact version, the run installs exactly those
+  versions, and MEHO refuses the run if the pending list changed since the
+  approval (`object_changed_since_approval`). `linux.power.reboot`
+  (`dangerous`, waits for a person) runs `shutdown -r +N` with a 1 to 60
+  minute delay, so the answer comes back before the host goes down. An
+  unknown package manager, a non-zero exit, a timeout or output MEHO cannot
+  read is an error, never an empty list. Not yet run on a live host of each
+  family (#8202).
+
+### Fixed
+- **Kubernetes API errors show the status and message:** an error answer
+  from the Kubernetes API showed the start of the HTTP header dump, cut off
+  before the API server's reason. The error text is now
+  `HTTP <status> <reason>: <message>`, taken from the JSON `Status` body,
+  and the result sets `extras.http_status` and `extras.upstream_message`.
+  Headers are never part of the text. `k8s.ls` and the `k8s.apply` dry-run
+  note use the same text (#8240).
+
+### CI and tests
+- **Policy-plan acceptance run reads `registered_level`:** since #8216 a
+  preview gives the level in force in `safety_level` and the operation's own
+  level in `registered_level`. `scripts/acceptance/policy_plan_e2e.py` now
+  reads the registered level from `registered_level` and checks
+  `safety_level` as the level in force. A preview without either field fails
+  the line (#8241).
+- **Command-line touch-link tests no longer race the clock:** the tests for a
+  touch link that ends no longer depend on a 1-second wall clock, so a read
+  in progress can no longer meet the end of the link. The CLI waits the same
+  3 seconds between reads as before (#8239).
+
+### Documentation
+- **Passkey touch guide lists every approval that needs a touch:** the
+  approvals guide now lists what needs a touch with
+  `APPROVAL_PRESENCE_TOUCH=required`: a change of rights at every risk level,
+  creating, raising or revoking a standing grant, and a run approval list with
+  a `dangerous` operation. It also names the audit rows of a required touch
+  (`approval_auth` with `passkey_touch`, and `grant_touch` for a grant
+  change) (#8238).
+
 ## [0.51.0] - 2026-12-17
 
 **Passkey touch can now be required, and approvals and the policy are
