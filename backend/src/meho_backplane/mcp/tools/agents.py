@@ -75,11 +75,12 @@ from meho_backplane.agents.service import (
 )
 from meho_backplane.auth.operator import Operator, TenantRole
 from meho_backplane.input_refusal import refusal_text
-from meho_backplane.mcp.human_only import ensure_human_mcp_caller
+from meho_backplane.mcp.human_only import ensure_human_mcp_caller, person_only_check
 from meho_backplane.mcp.registry import ToolDefinition, ToolSurface, register_mcp_tool
 from meho_backplane.mcp.server import McpInvalidParamsError
 
 _log = structlog.get_logger(__name__)
+
 
 #: Canonical operation identifiers bound into ``audit_op_id`` per tool.
 #: Same identifiers the REST routes use so a row's op_id is transport-
@@ -330,6 +331,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=person_only_check("meho_agents_create", AGENT_SETUP_PERSON_ONLY),
     ),
     handler=_create_handler,
 )
@@ -424,6 +426,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=person_only_check("meho_agents_edit", AGENT_SETUP_PERSON_ONLY),
     ),
     handler=_edit_handler,
 )
@@ -479,6 +482,7 @@ register_mcp_tool(
         },
         required_role=TenantRole.TENANT_ADMIN,
         op_class="write",
+        caller_check=person_only_check("meho_agents_delete", AGENT_SETUP_PERSON_ONLY),
     ),
     handler=_delete_handler,
 )

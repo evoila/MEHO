@@ -37,7 +37,8 @@ from meho_backplane.db.models import (
     Tenant,
 )
 from meho_backplane.main import app
-from meho_backplane.mcp.server import McpPermissionDeniedError
+from meho_backplane.mcp.registry import get_tool
+from meho_backplane.mcp.server import McpInvalidParamsError, McpPermissionDeniedError
 from meho_backplane.mcp.tools import agents as mcp_agents
 from meho_backplane.mcp.tools import scheduler as mcp_scheduler
 from meho_backplane.settings import get_settings
@@ -342,7 +343,7 @@ def _operator(kind: PrincipalKind) -> Operator:
     )
 
 
-@pytest.mark.parametrize("kind", [PrincipalKind.SERVICE, PrincipalKind.RUNNER])
+@pytest.mark.parametrize("kind", [PrincipalKind.SERVICE, PrincipalKind.RUNNER, PrincipalKind.AGENT])
 @pytest.mark.asyncio
 async def test_mcp_machine_login_is_refused_on_every_write(
     client: TestClient, kind: PrincipalKind
@@ -352,7 +353,9 @@ async def test_mcp_machine_login_is_refused_on_every_write(
     machine = _operator(kind)
     calls = [
         (mcp_agents._create_handler, _definition("hijack")),
+        (mcp_agents._create_handler, _definition("hijack", starting_grants={"set": "none"})),
         (mcp_agents._edit_handler, {"name": "checker", "identity_ref": _SIBLING}),
+        (mcp_agents._edit_handler, {"name": "checker"}),
         (mcp_agents._delete_handler, {"name": "checker"}),
         (
             mcp_scheduler._create_handler,
@@ -369,6 +372,45 @@ async def test_mcp_machine_login_is_refused_on_every_write(
         with pytest.raises(McpPermissionDeniedError, match=_DENIED):
             await handler(machine, arguments)
     assert set(await _definitions()) == {"checker"}
+    assert [t.status for t in await _triggers()] == ["active"]
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "meho_agents_create",
+        "meho_agents_edit",
+        "meho_agents_delete",
+        "meho_scheduler_create",
+        "meho_scheduler_cancel",
+    ],
+)
+def test_mcp_write_tools_refuse_a_machine_login_before_the_input_check(tool: str) -> None:
+    """The who-calls check runs before the input check, so bad input still gets 403."""
+    entry = get_tool(tool)
+    assert entry is not None
+    check = entry[0].caller_check
+    assert check is not None
+    for kind in (PrincipalKind.SERVICE, PrincipalKind.RUNNER, PrincipalKind.AGENT):
+        with pytest.raises(McpPermissionDeniedError, match=_DENIED):
+            check(_operator(kind))
+    check(_operator(PrincipalKind.USER))
+
+
+@pytest.mark.asyncio
+async def test_mcp_person_of_another_tenant_cannot_touch_the_rows(client: TestClient) -> None:
+    await _seed()
+    _, trigger_id = _person_sets_up(client)
+    before = {n: (d.identity_ref, d.enabled) for n, d in (await _definitions()).items()}
+    other = _operator(PrincipalKind.USER).model_copy(update={"tenant_id": _TENANT_B})
+    with pytest.raises(McpInvalidParamsError, match="agent_not_found"):
+        await mcp_agents._edit_handler(other, {"name": "checker", "enabled": False})
+    with pytest.raises(McpInvalidParamsError, match="agent_not_found"):
+        await mcp_agents._delete_handler(other, {"name": "checker"})
+    with pytest.raises(McpInvalidParamsError, match="trigger_not_found"):
+        await mcp_scheduler._cancel_handler(other, {"trigger_id": trigger_id})
+    after = {n: (d.identity_ref, d.enabled) for n, d in (await _definitions()).items()}
+    assert after == before
     assert [t.status for t in await _triggers()] == ["active"]
 
 

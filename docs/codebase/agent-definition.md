@@ -175,8 +175,9 @@ the CLI relies on the backend's 403, rendered as `insufficient_role`.
 The service itself does not enforce roles — it assumes the caller has
 validated the tenant role, keeping it callable from unattended contexts.
 
-The REST and MCP writes are also for a person only. An agent, service or
-runner login gets 403 `human_principal_required` (MCP: the same prefix),
+The REST, MCP and console writes are also for a person only. An agent, service or
+runner login gets 403 `human_principal_required` (MCP: the same prefix;
+the console create, edit, toggle and delete pages and their modals too),
 even with `tenant_admin` and even without `starting_grants`. A definition
 names the agent login a run uses (`identity_ref`), so a machine login
 could otherwise point a definition at a sibling agent and run with that

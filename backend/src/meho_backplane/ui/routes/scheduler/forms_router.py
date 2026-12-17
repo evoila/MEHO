@@ -11,8 +11,9 @@ to the render / submit helpers in
 logic so neither module exceeds the chassis ~600-line cap and the helpers
 stay unit-testable without a FastAPI :class:`Request` fixture.
 
-Route inventory (all tenant_admin-gated server-side via
-:func:`~meho_backplane.ui.routes.scheduler.operator.resolve_operator_or_403`):
+Route inventory (all gated server-side to a tenant_admin who is a person via
+:func:`~meho_backplane.ui.routes.scheduler.operator.resolve_human_admin_or_403`;
+an agent, service or runner login gets 403 ``human_principal_required``):
 
 * ``GET  /ui/scheduler/create``              -- HTMX-loaded create modal.
 * ``POST /ui/scheduler/validate-cron``       -- live cron validate + preview.
@@ -42,14 +43,14 @@ from meho_backplane.ui.routes.scheduler.create import (
     render_create_modal,
     validate_cron,
 )
-from meho_backplane.ui.routes.scheduler.operator import resolve_operator_or_403
+from meho_backplane.ui.routes.scheduler.operator import resolve_human_admin_or_403
 
 __all__ = ["build_forms_router"]
 
 #: Module-level ``Depends`` closures -- ruff B008 idiom matching the
 #: connectors / memory routes.
 _require_session_dep = Depends(require_ui_session)
-_require_admin_dep = Depends(resolve_operator_or_403)
+_require_admin_dep = Depends(resolve_human_admin_or_403)
 
 #: Form-field length caps mirroring the
 #: :class:`~meho_backplane.scheduler.schemas.ScheduledTriggerCreate` field
