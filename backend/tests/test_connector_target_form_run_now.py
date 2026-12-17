@@ -374,11 +374,13 @@ async def test_an_agent_with_no_grant_is_not_allowed_while_grants_are_required(
 
 
 @pytest.mark.asyncio
-async def test_a_reader_gets_403_and_the_call_is_refused(client: TestClient) -> None:
+async def test_a_reader_gets_403_and_the_call_goes_on_to_the_policy_gate(
+    client: TestClient,
+) -> None:
     await _add(_row())
     form, call = _ask(client, _token(sub="reader", tenant_role="read_only"))
     assert form.status_code == 403
-    assert call.status_code == 403
+    assert call.status_code == 200, call.text
 
 
 @pytest.mark.asyncio

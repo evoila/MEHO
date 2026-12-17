@@ -60,6 +60,7 @@ from tests.test_ui_approvals import (
     _TENANT_A,
     _authenticated_client,
     _bff_env,  # noqa: F401 -- autouse fixture: pins the BFF env for these tests
+    _checked_operator,  # noqa: F401 -- autouse fixture: a checked operator login by default
     _csrf_token,
     _decision_approval_auth,
     _operator,

@@ -136,10 +136,11 @@ from meho_backplane.operations.approved_reveal import (
     waits_for_requester,
 )
 from meho_backplane.operations.uncertain_outcome import UNCERTAIN_ADVICE, UNCERTAIN_OUTCOME
-from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
+from meho_backplane.ui.auth.middleware import UISessionContext
 from meho_backplane.ui.csrf import mint_csrf_token
 from meho_backplane.ui.references import OperationRef
 from meho_backplane.ui.routes.approvals import routes as _routes
+from meho_backplane.ui.routes.approvals.access import require_ui_approvals_access
 from meho_backplane.ui.routes.approvals.render import (
     RESULT_STATE_PILL,
     STATUS_PILL_CLASS,
@@ -206,7 +207,7 @@ _TOUCH_NEEDED: Final[str] = (
 #: The machine-readable prefix of a refusal that a new sign-in fixes.
 _SIGN_IN_PREFIX: Final[str] = "fresh_sign_in_required"
 
-_require_session = Depends(require_ui_session)
+_require_session = Depends(require_ui_approvals_access)
 
 
 @dataclass

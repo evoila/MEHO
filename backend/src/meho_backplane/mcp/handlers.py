@@ -119,7 +119,6 @@ from meho_backplane.mcp.registry import (
     get_resource_for_uri,
     get_tool,
     has_addon_gated_tools,
-    plain_role_refusal,
     redacted_audit_uri,
     role_at_least,
     surface_visible,
@@ -496,9 +495,11 @@ async def handle_tools_call(
                 actual=operator.effective_tenant_role,
             )
             status_code = 403
-            raise McpInvalidParamsError(
-                await _role_refusal_message(name, defn, operator, arguments)
-            )
+            raise McpInvalidParamsError(tool_role_refusal(name, defn, operator))
+        reader_change = await _reader_call_refusal(name, operator, arguments)
+        if reader_change is not None:
+            status_code = 403
+            raise McpInvalidParamsError(reader_change)
 
         # Capability gate (G4.5-T1): the tool's required_capability gates
         # invocation too, not just listing. all_tools_for already hides a
@@ -966,27 +967,24 @@ def _decision_status(status_code: int, *, handler_rejected: bool) -> int:
     return 400 if handler_rejected else status_code
 
 
-async def _role_refusal_message(
-    name: str, defn: ToolDefinition, operator: Operator, arguments: dict[str, Any]
-) -> str:
-    """The error text when *operator*'s role is below the tool's role.
+async def _reader_call_refusal(
+    name: str, operator: Operator, arguments: dict[str, Any]
+) -> str | None:
+    """The error text when a Reader's ``call_operation`` asks for a change, or ``None``.
 
-    A Reader who calls a write tool gets the code and the plain sentence
-    (:func:`~meho_backplane.mcp.registry.tool_role_refusal`). For
-    ``call_operation`` the answer depends on the operation, so it is looked
-    up first (:func:`~meho_backplane.operations.reader_call.reader_call_refusal`):
-    a change gets the sentence; a plain read or an operation that cannot be
-    found gets ``forbidden: 'call_operation' requires a higher role``.
+    Every role may call ``call_operation``; the policy gate then decides. A
+    Reader's change is refused here already, the same way as on the REST
+    call route (:func:`~meho_backplane.operations.reader_call.reader_call_refusal`),
+    so MEHO stores nothing and runs nothing. A read, and an operation that
+    cannot be found, go on to the call.
     """
     if name != "call_operation":
-        return tool_role_refusal(name, defn, operator)
+        return None
     from meho_backplane.operations.reader_call import reader_call_refusal
     from meho_backplane.operations.role_floors import READER_CHANGE_CODE
 
     sentence = await reader_call_refusal(operator, arguments)
-    if sentence is not None:
-        return f"{READER_CHANGE_CODE}: {sentence}"
-    return plain_role_refusal(name)
+    return None if sentence is None else f"{READER_CHANGE_CODE}: {sentence}"
 
 
 def _visible_tool_audit_query(name: str, operator: Operator) -> bool:

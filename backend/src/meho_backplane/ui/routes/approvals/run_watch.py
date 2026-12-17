@@ -62,7 +62,8 @@ from meho_backplane.operations.approved_reveal import (
 from meho_backplane.operations.op_class_of import request_op_class
 from meho_backplane.operations.operation_run import TERMINAL_STATUSES
 from meho_backplane.operations.operation_run_service import get_operation_run_service
-from meho_backplane.ui.auth.middleware import UISessionContext, require_ui_session
+from meho_backplane.ui.auth.middleware import UISessionContext
+from meho_backplane.ui.routes.approvals.access import require_ui_approvals_access
 from meho_backplane.ui.routes.approvals.render import (
     RESULT_STATE_PILL,
     STATUS_PILL_CLASS,
@@ -87,7 +88,7 @@ __all__ = [
 
 log = structlog.get_logger(__name__)
 
-_require_session = Depends(require_ui_session)
+_require_session = Depends(require_ui_approvals_access)
 
 #: How long the approve waits for the run before it answers. A quick run
 #: shows its result at once; a longer one shows "running".

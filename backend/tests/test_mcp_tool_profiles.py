@@ -168,11 +168,11 @@ def test_profile_lists_exactly_its_tools(profile: str, elevated: bool) -> None:
 
 
 def test_profile_only_removes_tools() -> None:
-    """A read_only person in the operate profile still sees only meho_status."""
+    """A read_only person in the operate profile sees only the tools every role may call."""
     full = _listed(_operator(TenantRole.READ_ONLY))
     in_profile = _listed(_operator(TenantRole.READ_ONLY, profile="operate"))
     assert in_profile <= full
-    assert in_profile == {"meho_status"}
+    assert in_profile == {"meho_status", "call_operation", "preview_operation"}
 
 
 def test_no_profile_keeps_the_full_list() -> None:

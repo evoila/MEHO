@@ -728,6 +728,28 @@ design of the role groups is in the
 The rules are in the
 [decision record on approval groups](https://github.com/evoila/meho/blob/main/docs/decisions/approval-groups-and-self-approval.md).
 
+### What a Reader can do
+
+A person in **`MEHO-Readers`** reads. Over REST, MCP (`call_operation`,
+`preview_operation`) and the web console call form, a Reader may call an
+operation, and the policy decides as for every caller:
+
+- a `safe` read runs at once;
+- a read above `safe` waits for a person, for example a read of a stored
+  secret;
+- a change is refused with `insufficient_role` and one plain sentence.
+  MEHO stores no approval request and runs nothing.
+
+A Reader's agent gets the same answers. `meho policy explain` gives a
+Reader the answer that the call would give.
+
+A Reader does not see approval requests, approves nothing, makes no
+grant and changes no setting. The approval pages of the web console and
+`/api/v1/approvals` both answer a Reader with `403 insufficient_role`;
+the bell shows a Reader no count. A Reader also does not search the
+operation list: to call, the Reader needs the operation id, for example
+from a person with the Operator role.
+
 ### More than one tenant
 
 A person can be in role groups of several tenants, one group per

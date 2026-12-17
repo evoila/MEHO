@@ -150,8 +150,9 @@ __all__ = [
     "UISessionContext",
     "UISessionMiddleware",
     "require_ui_admin",
+    "require_ui_any_role",
+    "require_ui_call_role",
     "require_ui_operator",
-    "require_ui_operator_for_call",
     "require_ui_operator_read",
     "require_ui_session",
 ]
@@ -835,8 +836,7 @@ async def require_ui_operator(
     """FastAPI dependency: assert at least the ``operator`` role for the BFF session.
 
     The console twin of the REST ``require_role(TenantRole.OPERATOR)``
-    floor and the MCP ``required_role=OPERATOR`` on ``call_operation``.
-    Every console route that runs or queues an operation, or starts,
+    floor. Every console route that queues an operation, or starts,
     advances or aborts a runbook run, declares it: ``operator`` and
     ``tenant_admin`` pass, ``read_only`` gets ``403 operator_required``
     before the handler body runs. On a route that does not only read (any
@@ -882,28 +882,46 @@ async def require_ui_operator_read(
     )
 
 
-async def require_ui_operator_for_call(
+async def require_ui_call_role(
     request: Request,
     session: UISessionContext = Depends(require_ui_session),
 ) -> UISessionContext:
-    """:func:`require_ui_operator` for the console call form ``POST /ui/operations/call``.
+    """The role check of the console call form ``POST /ui/operations/call``.
 
-    A Reader's answer depends on the operation, so this check looks it up
-    from the form first, the same way the REST call route does
-    (:func:`~meho_backplane.operations.reader_call.reader_call_refusal`).
-    An operation that asks for a change gets ``403 insufficient_role`` with
-    the sentence in ``message``. A plain read, an operation that cannot be
-    found and a form that names no operation get ``403 operator_required``.
-    MEHO stores nothing and runs nothing.
+    Every role may call; the policy gate then decides. A Reader's call that
+    asks for a change is refused here already, the same way as on the REST
+    call route
+    (:func:`~meho_backplane.operations.reader_call.reader_call_refusal`):
+    ``403 insufficient_role`` with the sentence in ``message``, and MEHO
+    stores nothing and runs nothing. A Reader's read, an operation that
+    cannot be found and a form that names no operation go on to the call.
     """
     from meho_backplane.auth.operator import TenantRole
 
     return await _require_ui_role(
         session,
-        minimum=TenantRole.OPERATOR,
+        minimum=TenantRole.READ_ONLY,
         detail="operator_required",
         log_prefix="ui_operator_gate",
         call_request=request,
+    )
+
+
+async def require_ui_any_role(
+    session: UISessionContext = Depends(require_ui_session),
+) -> UISessionContext:
+    """Every role passes: the console preview of an operation, where the policy gate decides.
+
+    The same load and token check as :func:`require_ui_operator`, so a
+    session whose token no longer checks out gets ``401``.
+    """
+    from meho_backplane.auth.operator import TenantRole
+
+    return await _require_ui_role(
+        session,
+        minimum=TenantRole.READ_ONLY,
+        detail="operator_required",
+        log_prefix="ui_operator_gate",
     )
 
 
