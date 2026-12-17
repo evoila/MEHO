@@ -21438,7 +21438,7 @@
           "ui-grants"
         ],
         "summary": "Grant Touch Finish",
-        "description": "Make the grant change of a checked touch, for the session that started it.",
+        "description": "Make the grant change of a checked touch, for the session that started it.\n\nThe admin check runs first, so a session that may not change grants\ngets 403 before its ``state`` is read.",
         "operationId": "grant_touch_finish_ui_grants_touch_finish_get",
         "parameters": [
           {
