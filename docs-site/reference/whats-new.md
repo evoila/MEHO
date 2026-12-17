@@ -17,7 +17,7 @@ notes.
   every change of a standing grant only with a passkey touch made for that
   one change. The default stays `off`. A passkey added just now can still
   approve at once (the 24-hour wait for a new passkey comes later), so read
-  the known limits in the CHANGELOG first.
+  the known limit in the CHANGELOG first.
 - **Approve from the command line with a phone.** With `required`,
   `meho approvals approve` and `meho approvals runs approve` print a match
   code, a link and a QR code, and wait while you finish the touch in the

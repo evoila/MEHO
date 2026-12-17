@@ -157,7 +157,11 @@ table in `docs/deploying.md` (12 rows). No new database migration since
   `required`, a change of rights needs a touch at every risk level, and
   creating, raising or revoking a service grant or an agent grant needs a
   touch on the Permission grants page. The touch binds the grant change as
-  shown, and a changed grant is refused (#8232).
+  shown, and a changed grant is refused. Registering or defining an agent
+  with a starting grant pick that adds grants (`read-everything` or
+  `read-targets`) is refused too (`touch_required`): start with
+  `set='none'` and add the grants on the Permission grants page
+  (`/ui/grants`) (#8232).
 - **Passkey touch for run approvals:** with `required`, approving a run
   approval list with a `dangerous` entry needs a touch made for that list.
   A list that changed after the touch started stays pending (#8233).
@@ -168,11 +172,10 @@ table in `docs/deploying.md` (12 rows). No new database migration since
   link and exits). New routes `POST /api/v1/approvals/{request_id}/touch-link`
   and `POST /api/v1/service-principals/run-approvals/{run_approval_id}/touch-link`
   (#8230, #8233).
-- **Known limits of `required`:** a passkey added just now can approve at
-  once, because the 24-hour wait for a new passkey is not in this release,
-  and starting grants picked when an agent is registered are still written
-  without a touch. Update the `meho` command line to 0.51.0 on every
-  approver's machine before you set `required`.
+- **Known limit of `required`:** a passkey added just now can approve at
+  once, because the 24-hour wait for a new passkey is not in this release.
+  Update the `meho` command line to 0.51.0 on every approver's machine
+  before you set `required`.
 - **The read of one operation shows its stored facts:**
   `GET /api/v1/operations/{descriptor_id}` has a `facts` block with the nine
   facts the policy reads, and for an imported operation a
