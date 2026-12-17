@@ -115,6 +115,7 @@ from meho_backplane.operations.grant_approval import grant_changed_since_request
 from meho_backplane.operations.op_class_of import request_op_class
 from meho_backplane.operations.reveal_console_only import may_return_secret_values, reveal_refusal
 from meho_backplane.operations.role_floors import reader_change_refusal
+from meho_backplane.operations.secondary_target_policy import bind_approved_requester
 from meho_backplane.operations.uncertain_outcome import (
     LOGIN_ENDED_ADVICE,
     UNCERTAIN_OUTCOME,
@@ -627,15 +628,17 @@ async def _rights_refusal(
     # The rules of this call, as the dispatcher applies them to its row.
     raise_descriptor_for_call(descriptor, params, reveal_secret=reveal_secret)
     with _acting_agent(request), bind_approved_run(request):
-        refusal = await approved_run_refusal(
-            operator=operator,
-            requester_runs=True,
-            descriptor=descriptor,
-            connector_id=request.connector_id,
-            target=target,
-            params=params,
-            preview_hash=request.preview_hash,
-        )
+        # Who asked counts too, with the MCP profile of the session that asked.
+        with bind_approved_requester(request):
+            refusal = await approved_run_refusal(
+                operator=operator,
+                requester_runs=True,
+                descriptor=descriptor,
+                connector_id=request.connector_id,
+                target=target,
+                params=params,
+                preview_hash=request.preview_hash,
+            )
         step_reason = None
         if refusal is None:
             step_reason = await approved_step_refusal(

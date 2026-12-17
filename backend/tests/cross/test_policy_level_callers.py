@@ -61,12 +61,6 @@ _CELL_OF: dict[str, tuple[str, str]] = {
         "test_policy_switch_cells_callers.py",
         "test_the_azure_subscription_set_cell",
     ),
-    # The check before the wait asks the gate with the target the params
-    # name: a target-scoped agent grant that refuses it refuses the call.
-    "connectors/targets/high_risk_ops.py": (
-        "test_targets_high_risk_ops.py",
-        "test_an_agent_grant_that_refuses_one_target_refuses_the_call_before_it_waits",
-    ),
     "operations/_composite_preview.py": (
         "test_composite_preview_safe_view.py",
         "test_preview_hides_free_form_map_values_and_keeps_keys",

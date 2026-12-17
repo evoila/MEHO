@@ -131,6 +131,7 @@ from meho_backplane.operations.reveal_console_only import (
     reveal_refusal,
 )
 from meho_backplane.operations.switch_params import schema_for_checks
+from meho_backplane.operations.target_param import declared_target, declared_target_param
 from meho_backplane.operations.wait_when_set import raise_descriptor_for_params
 from meho_backplane.policy.stamp import final_rule, keep_preview_rule, take_rule
 from meho_backplane.redaction import apply_connector_boundary_redaction
@@ -1181,6 +1182,11 @@ async def preview_dispatch(
     not_started = await _not_started_envelope(operator, connector_id, op_id) if asked else None
     if not_started is not None:
         return not_started
+    # #8039: as ``dispatch``, an op that names its target in a param finds it
+    # after the op resolved; a target the call carries is only compared.
+    carried_target = target
+    if declared_target_param(op_id) is not None:
+        target = None
     resolved = await _resolve_descriptor(
         operator=operator,
         connector_id=connector_id,
@@ -1191,6 +1197,15 @@ async def preview_dispatch(
     if isinstance(resolved, dict):
         return resolved  # the op or the target did not resolve (see _resolve_descriptor)
     descriptor, connector_id = resolved
+    if declared_target_param(op_id) is not None:
+        target, no_target = await declared_target(operator, op_id, carried_target, params)
+        if no_target is not None:
+            return _refused_envelope(
+                no_target,
+                op_id=op_id,
+                connector_id=connector_id,
+                source_kind=descriptor.source_kind,
+            )
     if asked:
         stopped = await _stop_of_the_call(
             operator=operator,

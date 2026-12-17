@@ -342,8 +342,8 @@ rebuilt login with its profile (`run_step_caller`), and an operation that
 finds its target from its params looks it up with that profile
 (`seen_by_caller`, which asks `target_viewer`). Five operations of the
 target registry do that: `targets.update` and `targets.remove` (the
-handler, the preview and the card warnings), `targets.probe` (the handler
-and the check when the call starts to wait, `_seen_target` in
+handler, the preview and the card warnings), `targets.probe` (the dispatcher, which finds the target its `name`
+param names, and the handler, `_row_of` in
 `connectors/targets/probe.py`), and `targets.mark_high_risk` and
 `targets.unmark_high_risk` (`_find` in
 `connectors/targets/high_risk_ops.py`). A target outside the profile gets
@@ -1780,21 +1780,40 @@ one. Three surfaces show its answer, so they never say different things:
 - the refusal of a person who is not an admin for a change of rights
   ("Only a Platform Admin may approve it").
 
-The list is not worked out next to the approve. It is put together from
-the parts that `check_may_decide` asks, in the same order, for a second
-person with a click in the web console:
+The list is not worked out next to the approve. The approve, the reject
+and the list ask one function that takes values, not a login:
+`may_decide` in `operations/approval_queue.py`. The values are a
+`DecidingPerson` (`operations/deciding_person.py`): the role, the Platform
+Admin mark, the relation to the request, whether the click is in the web
+console, and whether the request sets the password of the person's own
+login. The approve and the reject turn the login into these values at the
+door (`check_may_decide`, with `deciding_person`). The list asks
+`may_decide` once per role, for a second person with a click in the web
+console (`second_person`), and names the roles that pass. So every check
+of the click decides the list too, in the same order:
 
-1. The login or the group of a change of rights is not known
-   (`unknown_login_or_group`): no role.
-2. A change of rights (`rights_change_needs`): an Admin, or a Platform
-   Admin when the approval card needs one.
-3. A change in MEHO's own login realm (`login_realm_role`): a Platform
-   Admin.
-4. The one approve rule (`roles_that_may_approve` in
-   `policy/approve_rule.py`), with the level in force of the request, the
-   relation of a second person to it (`second_person_relation`) and the
-   stricter entries of the stored policy files.
-5. The role the operation needs (`role_floor_denial`).
+1. A stored card that is not an object refuses every person
+   (`ApprovalCardUnreadableError`, "MEHO cannot tell ..."; the "may I
+   approve?" answer says `cannot_tell`).
+2. A machine login never decides; a Reader without the `approver` flag
+   cannot decide (`_check_person_may_decide`). Only the `user` kind counts
+   as a person: an empty or unknown kind never decides.
+3. A change of rights (`check_rights_change_approval`): an Admin, or a
+   Platform Admin when the approval card needs one, in the web console.
+4. A change of a login's or a group's rights (`check_grant_approval`):
+   in MEHO's own login realm a Platform Admin in a chosen tenant; never
+   the login whose password the change sets. The login that asked is the
+   same login in any spelling of its UUID (`same_login`).
+5. The one approve rule (`may_approve` in `policy/approve_rule.py`), with
+   the level in force of the request, the relation and the stricter
+   entries of the stored policy files.
+6. The role the operation needs (`_check_approver_role_floor`).
+
+The list names no role, and gives the reason, for a change of rights
+whose login or group is not known (`unknown_login_or_group`), for a
+request whose status is `expired` (the expiry reason), and for a stored
+card that is not an object ("MEHO cannot tell ..."; `{}` stays the
+supported empty card).
 
 `who_may_decide` asks two checks before these, the two that every click
 on Approve asks first, in the same order:
@@ -1805,7 +1824,10 @@ on Approve asks first, in the same order:
    holds also before the background job marks the request as expired.
 2. Can the change still run (`nobody_approves_reason`)? When it cannot,
    for example a policy import whose stored plan has mistakes, no role
-   may approve. The answer then holds the stored refusal.
+   may approve. The answer then holds the stored refusal. A stored card
+   that is not an object never reaches this check: the approve, the list
+   and the approvals list (`nobody_approves_on_policy`) all say "MEHO
+   cannot tell ..." for it, also for a policy import.
 
 There are three answers, and the texts follow them:
 
@@ -1842,8 +1864,12 @@ Tests: `tests/test_who_may_approve_list.py` (every level and relation,
 with the default policy and one stricter entry: the list of explain, the
 roles the Approve button works for and the window row are the set of the
 plan data), `tests/test_approval_window_names_who_decides.py` (the
-window before any click) and `tests/test_approval_deciders.py` (the edge
-cases of one request).
+window before any click), `tests/test_approval_deciders.py` (the edge
+cases of one request) and `tests/test_one_decide_function.py` (the table
+test: the list equals the roles whose click goes through, for every
+level, relation and special request; the door and `may_decide` give the
+same answer; no role for an expired request or a card that is not an
+object; a second tenant's policy never changes the list).
 
 **How a person approves.** The web interface is the normal place. An
 approval needs only a normal session.
@@ -5269,14 +5295,14 @@ today's check.
   `{"detail": {"detail": "touch_required", "message": ..., "touch_url":
   "/ui/approvals/{id}/touch"}}`. The approval sign-in is still checked
   first. There is no other REST way to approve these two levels. The
-  command line hand-over to the touch link is #6217.
+  command line hands over to a touch link (next section).
 - **Clock.** The ID token's `auth_time` may be up to
   `TOUCH_CLOCK_LEEWAY_SECONDS` (1 second, `ui/auth/touch_token.py`)
   before the challenge was made, so a Keycloak clock a little behind
   MEHO does not fail a good touch.
 - **Not yet in this step.** The 24-hour wait for a new passkey (#6219),
-  run approvals (#6220), and the command line (#6217). Rights changes and
-  standing grants follow below.
+  and run approvals (#6220). Rights changes, standing grants and the
+  command line (#6217) follow below.
 
 Tests: `tests/test_approval_touch_required.py` (console),
 `tests/test_api_v1_approvals_touch_required.py` (REST and the service
@@ -5316,6 +5342,57 @@ touch is refused (`grant_changed`). The audit row of the change carries
 the touch in `grant_touch` (`method` `passkey_touch`, `presence`,
 `binding`).
 
+## The command line hands over to a touch link (#6217)
+
+`POST /api/v1/approvals/{id}/touch-link` gives a person the console link
+of a passkey touch: `{touch_url, match_code, expires_in_seconds}`. It
+makes the challenge row (channel `cli_link`, session kind `cli`), so the
+code on the command line is the code the console shows. No passkey
+prompt starts and nothing is approved. Only a person gets a link
+(`403` for an agent or service login, a Reader, or a person the approve
+rule refuses: `may_not_approve`). A request of another tenant, or no
+request, is `404`. A request that no longer waits is `409`
+`approval_request_already_<status>`, and one whose deadline has passed
+is `409` `approval_request_expired`, also before the expiry job has run.
+A `safe` or `caution` request, or a setting other than `required`, is
+`409` `touch_not_required`. Each new link counts as a started passkey
+touch for the person in the tenant (`APPROVAL_TOUCH_START_LIMIT`, see
+the limits below): over the limit the answer is `429` with
+`Retry-After`, and when MEHO cannot count it is `503`. In both cases no
+row is made. The call has its own audit row (`approval.touch_link`).
+
+`touch_url` is `/ui/approvals/{id}/touch?challenge=<id>`
+(`touch_link_page` in `operations/approval_presence.py`). That console
+page shows the touch card of the challenge, open on a whole page, with a
+field for the reason, to the person who made the link only, while the
+challenge can be used (`open_touch`). Any other case, and the switch
+`off`, shows the result page. From the card the touch runs as in the
+console.
+
+`meho approvals approve` (`cli/internal/cmd/approvals/touch_link.go`)
+asks for the link before it opens the approval sign-in, for every
+request that is not `safe` or `caution`. `touch_not_required`, or a 404
+or 405 of an older MEHO without the route, keeps the sign-in. A `401`
+`touch_required` from `/decide` also hands over, and the CLI never signs
+in again for it. The CLI prints the card, the match code, the link and
+a QR code (`github.com/skip2/go-qrcode`), opens the browser when it
+can, and reads the request every 3 seconds until it is decided or the
+link has ended plus 60 seconds. That deadline also stops a read that
+hangs; when the last read did not work, the CLI says it does not know how
+the request ended and exits non-zero. `--no-wait` (one id) prints the
+link and exits; `--no-wait` with several ids, with `--in-order` or with
+`--wait` stops before any call. With several ids and `--in-order` each
+such request gets its own link. With several ids, a request that was
+rejected, expired or whose link ended is `not_approved`, and the run
+exits non-zero after the summary. A link that is not a console page
+(`/ui/...`) on the same server, also after `..` steps, with no match
+code, or with no lifetime or one over a day, stops the command, as does
+every other refusal.
+
+Tests: `tests/test_api_v1_approvals_touch_link.py` (the route),
+`tests/test_ui_approvals_touch_link.py` (the console page) and
+`cli/internal/cmd/approvals/touch_link_test.go`.
+
 ## Limits on approval steps per person (#6218)
 
 MEHO counts two kinds of approval steps for each person in each tenant.
@@ -5324,7 +5401,7 @@ A step over its limit changes nothing and gets one plain sentence:
 
 | What is counted | Setting | Default | Window |
 |---|---|---|---|
-| Started passkey touches (`POST /ui/approvals/{id}/touch/start`) | `APPROVAL_TOUCH_START_LIMIT` (chart `config.approvalTouchStartLimit`) | 10 | `APPROVAL_TOUCH_WINDOW_SECONDS`, default 60 (from 10 to 3600) |
+| Started passkey touches (`POST /ui/approvals/{id}/touch/start`) and touch links (`POST /api/v1/approvals/{id}/touch-link`) | `APPROVAL_TOUCH_START_LIMIT` (chart `config.approvalTouchStartLimit`) | 10 | `APPROVAL_TOUCH_WINDOW_SECONDS`, default 60 (from 10 to 3600) |
 | Decision calls: approve, reject and decide over REST; Approve, Deny and "Approve group in order" in the console | `APPROVAL_DECIDE_LIMIT` (chart `config.approvalDecideLimit`) | 60 | 60 seconds, fixed |
 
 A started touch sends a prompt to the person's phone or laptop. The

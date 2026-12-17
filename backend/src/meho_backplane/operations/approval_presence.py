@@ -96,6 +96,7 @@ __all__ = [
     "stop_presence_challenge_cleanup",
     "touch_applies",
     "touch_binding",
+    "touch_link_page",
     "use_touch",
 ]
 
@@ -255,6 +256,16 @@ def touch_binding(challenge: ApprovalPresenceChallenge) -> TouchBinding:
         card_hash=challenge.card_hash,
         challenge_id=str(challenge.id),
     )
+
+
+def touch_link_page(request_id: uuid.UUID, challenge_id: uuid.UUID) -> str:
+    """The console path that shows the touch card of *challenge_id* (#6217).
+
+    ``POST /api/v1/approvals/{id}/touch-link`` gives it to the command
+    line. The page shows the card only to the person who made the link,
+    while the challenge can still be used.
+    """
+    return f"/ui/approvals/{request_id}/touch?challenge={challenge_id}"
 
 
 def touch_applies(request: ApprovalRequest) -> bool:

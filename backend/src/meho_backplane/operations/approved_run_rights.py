@@ -92,7 +92,12 @@ from meho_backplane.operations.composite import (
     composite_dispatch_var,
 )
 from meho_backplane.operations.deny_reasons import LEVEL_ROSE_SINCE_APPROVAL, POLICY_DENIED
-from meho_backplane.operations.secondary_target_policy import act_binding, approved_agent_requester
+from meho_backplane.operations.secondary_target_policy import (
+    act_binding,
+    approved_agent_requester,
+    approved_requester,
+    text_for_others,
+)
 
 if TYPE_CHECKING:
     from meho_backplane.db.models import ApprovalRequest, EndpointDescriptor
@@ -105,7 +110,6 @@ __all__ = [
     "CallUnderApproval",
     "RightsRefusal",
     "Stop",
-    "approved_call_refusal_on",
     "approved_run_refusal",
     "approved_step_refusal_now",
     "bind_approved_run",
@@ -610,30 +614,40 @@ async def _call_level_now(
     return cast(str, card["safety_level"])
 
 
-def _no_record_refusal(op_id: str) -> str:
+def _no_record_refusal(op_id: str, *, agent: bool) -> str:
+    if agent:
+        return (
+            f"the grants of the agent that asked for {op_id!r} cannot be checked, because the "
+            "approval request has no record of the agent"
+        )
     return (
-        f"the grants of the agent that asked for {op_id!r} cannot be checked, because the "
-        "approval request has no record of the agent"
+        f"the rights of the login that asked for {op_id!r} cannot be checked, because the "
+        "approval request has no record of that login"
     )
 
 
 def _who_to_check(
     operator: Operator, op_id: str, *, requester_runs: bool
-) -> tuple[Operator, Any] | str | None:
-    """The login whose rights count and the context to bind.
+) -> list[tuple[Operator, Any]] | str:
+    """The logins whose rights count, each with the context to bind.
 
-    ``None`` when there is no agent to check; a refusal text when an agent
-    asked but its card has no readable record.
+    When the one who asked runs the call: that login as it runs now. With
+    an approved request bound, also the one who asked, of every kind (a
+    person, a service login, an agent), rebuilt from the request's record
+    with the MCP profile of the session that asked: so a person who asked
+    over MCP and runs the call from the console is still held to the
+    profile of the session that asked. Empty when nothing is to check; a
+    refusal text when the request has no readable record of who asked.
     """
-    if requester_runs:
-        return operator, nullcontext()
-    requester = approved_agent_requester()
+    checks: list[tuple[Operator, Any]] = [(operator, nullcontext())] if requester_runs else []
+    requester = approved_requester()
     if requester is None:
-        return None
+        return checks
     principal, act = requester
     if principal is None:
-        return _no_record_refusal(op_id)
-    return principal, structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: act})
+        return _no_record_refusal(op_id, agent=approved_agent_requester() is not None)
+    checks.append((principal, structlog.contextvars.bound_contextvars(**{ACTOR_SUB_KEY: act})))
+    return checks
 
 
 def _refusal_text(
@@ -642,7 +656,7 @@ def _refusal_text(
     """The answer to a refused approved run: the reason, and what to do next."""
     head = "the approved call" if run is None else f"approval request {run.request_id}"
     if no_record:
-        return f"{head} did not run: {why}. The agent must ask again with a new request."
+        return f"{head} did not run: {why}. Who asked must ask again with a new request."
     if new_approval:
         return (
             f"{head} did not run: {why}, so this approval does not cover it. "
@@ -777,8 +791,9 @@ async def _asker_rights_refusal(
 ) -> RightsRefusal | None:
     """Why a new call of the one who asked, made now on *target*, would be refused; or ``None``.
 
-    The policy gate of who asked, decide-only (:func:`_who_to_check`). An
-    agent's request with no readable record of the agent is refused.
+    The policy gate of who asked, decide-only (:func:`_who_to_check`), for
+    every kind of login. A request with no readable record of who asked is
+    refused.
     """
     from meho_backplane.db.models import PermissionVerdict
     from meho_backplane.operations._validate import policy_gate
@@ -786,82 +801,29 @@ async def _asker_rights_refusal(
     who = _who_to_check(operator, descriptor.op_id, requester_runs=requester_runs)
     if isinstance(who, str):
         return _refusal(run, who, new_approval=True, no_record=True, code=REQUESTER_RECORD_MISSING)
-    if who is None:
-        return None
-    principal, binding = who
-    with binding:
-        verdict, reason = await policy_gate(
-            operator=principal,
-            descriptor=descriptor,
-            target=target,
-            connector_id=connector_id,
-            preview_hash=preview_hash,
-            params=params,
-            decide_only=True,
+    for principal, binding in who:
+        with binding:
+            verdict, reason = await policy_gate(
+                operator=principal,
+                descriptor=descriptor,
+                target=target,
+                connector_id=connector_id,
+                preview_hash=preview_hash,
+                params=params,
+                decide_only=True,
+            )
+        if verdict is not PermissionVerdict.DENY:
+            continue
+        _log.info(
+            "approved_run_rights_refused",
+            op_id=descriptor.op_id,
+            requester_sub=principal.sub,
+            operator_sub=operator.sub,
         )
-    if verdict is not PermissionVerdict.DENY:
-        return None
-    _log.info(
-        "approved_run_rights_refused",
-        op_id=descriptor.op_id,
-        requester_sub=principal.sub,
-        operator_sub=operator.sub,
-    )
-    return _refusal(run, reason or POLICY_DENIED, new_approval=False, code=POLICY_DENIED)
-
-
-async def approved_call_refusal_on(
-    *,
-    operator: Operator,
-    requester_runs: bool,
-    descriptor: EndpointDescriptor,
-    connector_id: str,
-    target: Any,
-    params: dict[str, Any],
-) -> RightsRefusal | None:
-    """Why the approved call, running now, may not act on *target*; or ``None``.
-
-    For an operation that finds the object it changes from its approved
-    params: the one check of the approved call
-    (:func:`approved_run_refusal`) ran in the dispatcher on the call as it
-    was approved, which names no target. This checks again with *target*:
-    the rights of the one who asked on it, the card's levels, the rise of
-    the level of the call on *target* (its "high risk" mark counts) and
-    whether the person who approved may approve the card's level and that
-    level by the policy now. It does not ask again whether this is the
-    approved call, and takes no use of the approval: the one check did both.
-    """
-    run = _approved_run_var.get()
-    rights = await _asker_rights_refusal(
-        run,
-        operator=operator,
-        requester_runs=requester_runs,
-        descriptor=descriptor,
-        connector_id=connector_id,
-        target=target,
-        params=params,
-        preview_hash=None,
-    )
-    if rights is not None or run is None:
-        return rights
-    if not _card_has_levels(run):
-        why = "the approval card has no level, so it covers no call"
-        return _refusal(run, why, new_approval=True, code=CARD_HAS_NO_LEVEL)
-    registered = descriptor.safety_level
-    call = CallUnderApproval(
-        connector_id=connector_id,
-        op_id=descriptor.op_id,
-        target=target,
-        params=params,
-        row_level=registered,
-        level=await _call_level_now(run, descriptor, target, params, registered),
-        approved_call=True,
-    )
-    stop = await _rise_stop(run, call, exact=True) or await _approver_stop(run, call, exact=True)
-    if stop is None:
-        return None
-    _log.info("approved_call_refused_on_its_object", op_id=descriptor.op_id, code=stop.code)
-    return _refusal(run, stop.text, new_approval=True, code=stop.code)
+        # Another login never reads the name of the MCP profile of the session that asked.
+        why = reason if requester_runs else text_for_others(reason)
+        return _refusal(run, why or POLICY_DENIED, new_approval=False, code=POLICY_DENIED)
+    return None
 
 
 def _step_refusal_text(reason: str, parent_op: str | None = None) -> str:

@@ -137,7 +137,7 @@ async def test_a_target_that_leaves_the_view_and_moves_host_during_the_probe_say
     assert hidden.status == "error", hidden
     assert "Probe the target again" not in _error_text(hidden)
     assert _cut(hidden, value=row.name) == _cut(asked_again, value=row.name)
-    assert twin.name in _error_text(hidden)
+    assert twin.name in str(hidden.extras["matches"])
     shown = json.dumps(hidden.model_dump(mode="json"))
     assert "moved-away" not in shown and row.host not in shown
     assert await _stored_result(row.id) is None
