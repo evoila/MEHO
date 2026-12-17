@@ -20,6 +20,9 @@ The operator-supplied service ``name`` is interpolated only inside a
 single-quoted PowerShell literal via
 :func:`~meho_backplane.connectors._shared.pwsh.ps_single_quote` (embedded
 ``'`` doubled — complete escaping inside a single-quoted PowerShell string).
+``Start-Service`` / ``Stop-Service`` / ``Restart-Service`` read ``-Name`` as
+a wildcard pattern, so the lifecycle writes refuse a name with ``*``, ``?``,
+``[`` or ``]``: ``Stop-Service -Name '*'`` would stop every service.
 The transport is ``powershell -EncodedCommand`` (base64 UTF-16LE), so the
 shell never parses the script — only the PowerShell parser does.
 
@@ -32,6 +35,7 @@ References
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -125,6 +129,11 @@ async def _service_action(
     :class:`~meho_backplane.connectors._shared.pwsh.PwshRunError`. On success
     the trailing ``Get-Service`` reads back the resulting ``Status``.
     """
+    if _WILDCARD_RE.search(name):
+        raise ValueError(
+            f"service name {name!r} has a wildcard character (* ? [ ]); "
+            f"{cmdlet} would act on every service that matches. Give one exact service name."
+        )
     quoted = ps_single_quote(name)
     script = (
         "$ErrorActionPreference = 'Stop'; "
@@ -179,6 +188,20 @@ _NAME_PROP: dict[str, Any] = {
     "minLength": 1,
     "pattern": "\\S",
     "description": "The Windows service short name (the ``Name`` column, e.g. ``MSSQLSERVER``).",
+}
+
+#: The wildcard characters of a PowerShell ``-Name`` pattern.
+_WILDCARD_PATTERN: str = "[*?\\[\\]]"
+_WILDCARD_RE: re.Pattern[str] = re.compile(_WILDCARD_PATTERN)
+
+#: The name of a lifecycle write: one exact service, never a wildcard pattern.
+_ACTION_NAME_PROP: dict[str, Any] = {
+    **_NAME_PROP,
+    "not": {"pattern": _WILDCARD_PATTERN},
+    "description": (
+        "The Windows service short name (the ``Name`` column, e.g. ``MSSQLSERVER``). "
+        "One exact name: ``*``, ``?``, ``[`` and ``]`` are refused."
+    ),
 }
 
 _LIST_RESPONSE_SCHEMA: dict[str, Any] = {
@@ -238,7 +261,7 @@ def _action_op(
         ),
         parameter_schema={
             "type": "object",
-            "properties": {"name": _NAME_PROP},
+            "properties": {"name": _ACTION_NAME_PROP},
             "required": ["name"],
             "additionalProperties": False,
         },

@@ -114,7 +114,9 @@ floors at the approval queue until an operator approves in the console / CLI.
 feature cuts the way MEHO runs every call, so MEHO cannot install it again.
 `service.stop` declares `cannot_be_undone` too: stopping the SSH service cuts
 MEHO's own way into the host. `service.start` and `service.restart` can be
-undone.
+undone. The three lifecycle writes refuse a `name` with `*`, `?`, `[` or `]`
+(in the schema and in the handler): the cmdlets read `-Name` as a wildcard
+pattern, so `Stop-Service -Name '*'` would stop every service.
 Reads ride satellite runners; the `dangerous` ops are excluded from satellites
 by the tier ladder.
 
