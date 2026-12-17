@@ -863,9 +863,11 @@ def proposed_effect_for_agent(
     ``preview_operation`` gives while a card's switch is off:
 
     * the generic params echo of the stored params, for an op whose builder
-      switch is off (:func:`register_preview_builder_switch`);
+      switch is off (:func:`register_preview_builder_switch`), with no
+      top-level :data:`BLAST_RADIUS_KEY` copy of the card's block either;
     * the preview without the person-only keys
-      (:func:`register_person_only_preview_keys`);
+      (:func:`register_person_only_preview_keys`), and without the top-level
+      :data:`BLAST_RADIUS_KEY` copy when that key is one of them;
     * the preview as the op's filter gives it back
       (:func:`register_agent_preview_filter`), after the person-only keys
       are gone.
@@ -890,6 +892,7 @@ def proposed_effect_for_agent(
     switch = _PREVIEW_BUILDER_SWITCHES.get(op_id)
     if switch is not None and not switch() and any(key in effect for key in _BUILDER_RESULT_KEYS):
         shown = {key: value for key, value in effect.items() if key not in _BUILDER_RESULT_KEYS}
+        shown.pop(BLAST_RADIUS_KEY, None)
         shown.pop("preview_reason", None)
         if params:
             shown["params_echo"] = hide_secret_text_leaves(
@@ -913,6 +916,8 @@ def proposed_effect_for_agent(
         return effect
     if person_only is not None and not person_only[0]():
         preview = {key: value for key, value in preview.items() if key not in person_only[1]}
+        if BLAST_RADIUS_KEY in person_only[1]:
+            effect = {key: value for key, value in effect.items() if key != BLAST_RADIUS_KEY}
     if preview_filter is not None:
         preview = preview_filter(preview)
     return {**effect, "preview": preview}
