@@ -52,9 +52,12 @@ ADFS) work the same way. Only the clicks in Part 1 differ.
 - If a private CA signs authentik's certificate: that CA as a PEM file.
   Keycloak calls authentik directly to get the login result, so it must
   trust this certificate.
-- Every person who will use MEHO has an email address, a first name and
-  a last name in authentik. If one is missing, Keycloak shows the person
-  a short form to fill it in at their first login.
+- Every person who will use MEHO has an email address and a name in
+  authentik. authentik has one **Name** field only. Keycloak puts the
+  whole name into the first name, so at their first login it asks each
+  person once for a last name. This is expected. The web console then
+  shows the name with the last name added, for example "Rita Reader
+  Reader".
 
 ## How the groups work
 
@@ -146,6 +149,22 @@ curl -fsS https://authentik.example.com/application/o/meho/.well-known/openid-co
 
 `jwks_uri` must be set, and the list of signing methods must hold
 `RS256`.
+
+### 4. Turn on MFA
+
+If your authentik already asks everyone for a second login step (MFA),
+skip this step.
+
+By default, authentik lets a person in without MFA when they have no
+authenticator set up. To make every person set one up:
+
+1. Open **Flows and Stages > Stages**, find
+   `default-authentication-mfa-validation`, and click **Edit**.
+2. **Device Classes**: pick **TOTP** (an authenticator app).
+3. **Not configured action**: pick **Configure**. authentik then makes
+   the person set up an authenticator at their next login.
+4. **Configuration stages**: pick `default-authenticator-totp-setup`.
+5. Click **Update**.
 
 ## Part 2: MEHO (built-in Keycloak)
 
@@ -439,12 +458,20 @@ difference: `iss` is `https://<keycloak-host>/realms/<realm>`.
   does a long login for Claude Code (an offline login, up to 48 hours
   without use). To cut
   access now, also sign the person out in Keycloak, or disable the user
-  there: open **Users >** the person **> Sessions**, click
-  **Logout all sessions**, then **Revoke** on any row of type
-  **Offline**. A MEHO token already issued stays valid until it
-  expires, which takes a few minutes.
+  there. In the Keycloak admin console, open **Users >** the person:
+    - **Consents**: click **Revoke** on every `meho-*` client. This
+      ends the long logins: `meho-cli` (command line), `meho-mcp-code`
+      (Claude Code), `meho-mcp-desktop` (Claude Desktop) and `meho-mcp`
+      (other MCP clients). The **Sessions** tab often shows nothing for
+      these logins, so the Consents tab is the one that counts.
+    - **Sessions**: click **Logout all sessions**. This ends the
+      browser login.
+
+    A MEHO token already issued stays valid until it expires, which
+    takes a few minutes.
 - **MFA is authentik's job.** Keycloak does not check it again. Turn on
-  MFA in authentik for everyone who uses MEHO.
+  MFA in authentik for everyone who uses MEHO
+  ([Part 1, step 4](#4-turn-on-mfa)).
 - **The emergency way in when authentik is down.** The local Keycloak
   accounts still work. With the built-in Keycloak, these are the two
   people the install made (their passwords are in the Secret
@@ -503,4 +530,6 @@ Keycloak admin console. With the built-in Keycloak:
 | Keycloak shows "Unexpected error when authenticating with identity provider" | Keycloak does not trust authentik's certificate. | Set `caBundle` (built-in) or `KC_TRUSTSTORE_PATHS` (your own Keycloak). |
 | `401 missing_tenant_claim` | The person is in no MEHO group. | Check the person's authentik group, the `groupMap` line, and that `profile` is in the scopes. Log in again. |
 | `401 multiple_role_groups` | The person is in two MEHO groups. | Keep one group per person in authentik. |
-| Keycloak asks for a name or an email | authentik did not send that field. | Give the person a first name, a last name and an email in authentik. |
+| Keycloak asks for a last name at the first login | authentik sends one name only. Keycloak puts it into the first name. | Nothing to fix. The person types a last name once. |
+| Keycloak asks for an email | authentik did not send an email. | Give the person an email in authentik. |
+| The install waits, and Keycloak stays in `Init` | The CA ConfigMap is missing. Check with `kubectl get events -n <namespace>` and look for `FailedMount ... configmap "company-login-ca" not found`. | Create the ConfigMap (Part 2, step 1). Keycloak then starts by itself. |
